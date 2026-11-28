@@ -72,6 +72,10 @@ class SpendLedger:
                     charged INTEGER,
                     bound_breached INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS transport_faults (
+                    request TEXT PRIMARY KEY REFERENCES calls(request),
+                    code TEXT NOT NULL
+                );
             """)
 
     @contextmanager
@@ -107,6 +111,8 @@ class SpendLedger:
                 raise SpendRefused("The request has no admitted D11 chat.")
             if db.execute("SELECT 1 FROM calls WHERE bound_breached = 1 LIMIT 1").fetchone():
                 raise SpendRefused("A prior provider usage receipt exceeded its reserved bound.")
+            if db.execute("SELECT 1 FROM transport_faults LIMIT 1").fetchone():
+                raise SpendRefused("A prior provider receipt requires transport review.")
             current = db.execute("SELECT coalesce(sum(coalesce(charged, reserved)), 0) FROM calls").fetchone()[0]
             if current + reserved > CAP_NANODOLLARS:
                 raise SpendRefused("The request would exceed the D11 US$0.50 cap.")
@@ -143,6 +149,13 @@ class SpendLedger:
             raise SpendRefused("Provider usage exceeded the admitted token bound.")
         return charged
 
+    def record_transport_fault(self, request: str, code: str) -> None:
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO transport_faults VALUES (?, ?) ON CONFLICT(request) DO NOTHING",
+                (request, code),
+            )
+
     def summary(self) -> dict:
         with self._db() as db:
             count = db.execute("SELECT count(*) FROM chats").fetchone()[0]
@@ -151,6 +164,7 @@ class SpendLedger:
                        coalesce(sum(CASE WHEN charged IS NULL THEN reserved END), 0),
                        count(*) FILTER (WHERE charged IS NULL), coalesce(sum(bound_breached), 0) FROM calls
             """).fetchone()
+            faults = dict(db.execute("SELECT request, code FROM transport_faults ORDER BY request"))
         return {
             "provider": PROVIDER_ID,
             "model": MODEL,
@@ -161,5 +175,6 @@ class SpendLedger:
             "reserved_nano_usd": held,
             "unknown_calls": calls_unknown,
             "calls_outside_bound": breached,
+            "transport_faults": faults,
             "cap_nano_usd": CAP_NANODOLLARS,
         }
