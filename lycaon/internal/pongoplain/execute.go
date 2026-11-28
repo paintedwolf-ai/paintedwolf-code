@@ -29,7 +29,8 @@ type executionState struct {
 	// only while a recorder observes conditions.
 	includePath []string
 	// unobserved marks a render no reader receives; it records nothing.
-	unobserved bool
+	unobserved     bool
+	scopedRecorder *BranchRecorder
 }
 
 // recorder is the active branch recorder for a render that a reader receives,
@@ -37,6 +38,9 @@ type executionState struct {
 func (s *executionState) recorder() *BranchRecorder {
 	if s.unobserved {
 		return nil
+	}
+	if s.scopedRecorder != nil {
+		return s.scopedRecorder
 	}
 	return ActiveBranchRecorder.Load()
 }
@@ -117,6 +121,11 @@ func executeWithHook(
 	state := &executionState{ctx: ctx, onStep: onStep, unobserved: unobserved}
 	normalized[execStateKey] = state
 	if rec := state.recorder(); rec != nil {
+		if rec.SelectRecorder != nil {
+			if scoped := rec.SelectRecorder(ctx); scoped != nil {
+				state.scopedRecorder, rec = scoped, scoped
+			}
+		}
 		if name, ok := templateName(tpl); ok {
 			rec.recordRender(name)
 		}
