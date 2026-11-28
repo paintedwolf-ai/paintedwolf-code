@@ -2,16 +2,29 @@
 from __future__ import annotations
 
 from contextlib import closing
+import json
 from pathlib import Path
 import sqlite3
 
 
-def checkpoint_ids(db_path: Path, session_id: str) -> list[str]:
+def checkpoint_projection(db_path: Path, session_id: str) -> dict:
+    """Read the host's typed projected checkpoint, separate from the canonical transcript."""
     with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as db:
-        return [row[0] for row in db.execute(
-            "SELECT id FROM messages WHERE session_id = ? AND compaction_checkpoint = 1 ORDER BY ord",
-            (session_id,),
-        )]
+        row = db.execute(
+            "SELECT generation, view_json FROM compaction_views WHERE session_id = ?", (session_id,),
+        ).fetchone()
+    if row is None or not row[1]:
+        return {"generation": 0, "checkpoint_ids": []}
+    projection = json.loads(row[1])
+    if not isinstance(projection, dict) or projection.get("format") != 1:
+        return {"generation": row[0], "checkpoint_ids": []}
+    return {
+        "generation": row[0],
+        "checkpoint_ids": [
+            message["id"] for message in projection["messages"]
+            if message.get("compaction_checkpoint") is True and message.get("id")
+        ],
+    }
 
 
 def tool_result_ids(request: dict) -> set[str]:

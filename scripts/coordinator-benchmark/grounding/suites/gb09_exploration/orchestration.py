@@ -1,9 +1,11 @@
 """Run bounded GB09 chats through one admitted provider route per isolated engine."""
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import asdict
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -11,11 +13,11 @@ from uuid import uuid4
 from grounding.friction_probe import probe_store_db, probe_worker_report_refusals
 from grounding.sidecar_driver import IsolatedSidecarProcess, SidecarSessionClient, extract_product_observations
 
-from .compaction import checkpoint_ids, compaction_receipt
+from .compaction import checkpoint_projection, compaction_receipt
 from .fireworks_transport import admitting_transport
 from .fixtures import AFTER_COMPACTION, SCENARIOS, Scenario, prepare_workspace
 from .provider import configure_fireworks
-from .spend import SpendLedger
+from .spend import MODEL, PROVIDER_ID, SpendLedger
 
 
 class ExplorationSidecar(IsolatedSidecarProcess):
@@ -64,8 +66,9 @@ def _compacted_turn(
     # Finite fixture transcript, with one bounded request route per turn.
     for turn in range(32):
         reported = client.request(context)
-        if (checkpoint_ids(sidecar.store_db_path, session)
-                and reported["compaction_generation"] > initial_generation):
+        view = checkpoint_projection(sidecar.store_db_path, session)
+        if (view["checkpoint_ids"] and view["generation"] > initial_generation
+                and reported["compaction_generation"] >= view["generation"]):
             break
         padding = "\n".join(
             f"Shipping archive row {turn:02d}-{row:03d} has a distinct order catalog identifier."
@@ -74,7 +77,8 @@ def _compacted_turn(
         _turn(client, session, "Acknowledge these synthetic archive entries.\n" + padding, timeout)
         if turn >= 9:
             observations.append(client.request(compact_route, method="POST"))
-    checkpoints = checkpoint_ids(sidecar.store_db_path, session)
+    view = checkpoint_projection(sidecar.store_db_path, session)
+    checkpoints = view["checkpoint_ids"] if view["generation"] > initial_generation else []
     generation = client.request(context)["compaction_generation"]
     before_next = _requests(capture)
     next_turn = None
@@ -85,7 +89,17 @@ def _compacted_turn(
         initial_generation=initial_generation, generation=generation, checkpoints=checkpoints,
         original_requests=original, next_requests=next_requests,
     )
-    return {**proof, "explicit_route_receipts": observations}, next_turn
+    return {**proof, "persisted_projection": view, "explicit_route_receipts": observations}, next_turn
+
+
+def _model_calls(db_path: Path) -> list[dict]:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute(
+            """SELECT id, session_id, parent_session_id, provider_id, model, caller, status,
+                      prompt_tokens, completion_tokens, usage_source
+               FROM llm_calls ORDER BY started_at, id"""
+        )]
 
 
 def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, session: str) -> dict:
@@ -99,7 +113,9 @@ def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, sessio
         refusals = [
             {"message_id": row["message_id"], "grounding": row["grounding"]}
             for row in closeouts
-            if row["grounding"].get("hint_code") or row["grounding"].get("retry_count")
+            if row["grounding"].get("hint_code") or row["grounding"].get("retry_count") or any(
+                check.get("status") == "failed" for check in row["grounding"].get("checks", ())
+            )
         ]
         receipts[member] = {
             "record_inventory": [
@@ -186,6 +202,10 @@ def run_chat(
                 result["sessions"] = _typed_session_receipts(
                     sidecar, result["turns"][-1]["execution"], session,
                 )
+                result["host_model_calls"] = _model_calls(sidecar.store_db_path)
+                if any((call["provider_id"], call["model"]) != (PROVIDER_ID, MODEL)
+                       for call in result["host_model_calls"]):
+                    raise RuntimeError("An isolated engine call escaped the selected provider and model.")
     finally:
         result["calls"] = ledger.call_receipts(launch_id)
         result["spend"] = ledger.summary()
