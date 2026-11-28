@@ -306,7 +306,7 @@ def probe_worker_report_refusals(
                 continue
 
             # Extract typed rejection Code from structured fields only (never prose)
-            codes = {code for code in tr.get("codes", ()) if isinstance(code, str)}
+            codes = {code for code in (tr.get("codes") or ()) if isinstance(code, str)}
             codes |= _extract_codes_from_json(tr_raw)
             if "workflow_feedback_json" in cols:
                 codes |= _extract_codes_from_json(row["workflow_feedback_json"])

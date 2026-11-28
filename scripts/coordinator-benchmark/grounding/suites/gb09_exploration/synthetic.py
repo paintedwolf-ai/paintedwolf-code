@@ -35,6 +35,7 @@ class SyntheticFireworks:
         self.coordinator_steps = deque((tool,) if tool is not None else coordinator_steps)
         self.worker_steps = deque(worker_steps)
         self.sent: list[dict] = []
+        self.status_codes: list[int] = []
         self.lock = Lock()
         self.retry_once = retry_once
 
@@ -55,7 +56,9 @@ class SyntheticFireworks:
             names = {entry.get("function", {}).get("name") for entry in payload.get("tools", ())}
             if self.retry_once and names and payload.get("stream"):
                 self.retry_once = False
+                self.status_codes.append(503)
                 return _reply(_json({"error": {"code": "fixture_retry"}}), status=503)
+            self.status_codes.append(200)
             tools = []
             steps = self.worker_steps if "complete_leg" in names else self.coordinator_steps
             if steps and steps[0][0] in names:
@@ -65,7 +68,7 @@ class SyntheticFireworks:
                     "function": {"name": name, "arguments": json.dumps(args)},
                 }]
         reply_id = f"fixture-{sent}"
-        usage = {"prompt_tokens": 96, "completion_tokens": 12, "total_tokens": 108}
+        usage = {"prompt_tokens": 96 + sent, "completion_tokens": 12, "total_tokens": 108 + sent}
         message = {"role": "assistant", "content": "Synthetic receipt acknowledged." if not tools else None}
         if tools:
             message["tool_calls"] = tools
