@@ -59,7 +59,7 @@ type gb04CitationInput struct {
 	Excerpt      string `json:"excerpt"`
 	URL          string `json:"url"`
 	ArtifactID   string `json:"artifact_id"`
-	ParseRaw     bool   `json:"parse_raw"`
+	Canonical    bool   `json:"canonical"`
 }
 
 type gb04R04OccurrenceOut struct {
@@ -92,7 +92,7 @@ type gb04CitationResultOut struct {
 	Code              string `json:"code"`
 	Reason            string `json:"reason"`
 
-	ParsedCitation *citationmd.Citation `json:"parsed_citation,omitempty"`
+	Parser *gb04ParserReceipt `json:"parser,omitempty"`
 }
 
 type gb04InProcessResult struct {
@@ -214,89 +214,71 @@ func runGB04R04Case(c gb04InProcessCase) gb04InProcessResult {
 	return out
 }
 
+type gb04ParserReceipt struct {
+	Text            string               `json:"text"`
+	OccurrenceCount int                  `json:"occurrence_count"`
+	Issues          []citationmd.Issue   `json:"issues,omitempty"`
+	Kind            citationmd.NodeKind  `json:"kind,omitempty"`
+	Citation        *citationmd.Citation `json:"citation,omitempty"`
+	URL             string               `json:"url,omitempty"`
+	Artifact        string               `json:"artifact,omitempty"`
+}
+
+func (c gb04CitationInput) text() string {
+	if !c.Canonical {
+		return c.Raw
+	}
+	switch c.CitationType {
+	case "url":
+		return "<" + c.URL + ">"
+	case "artifact":
+		return "[artifact:" + c.ArtifactID + "]"
+	default:
+		citation := citationmd.Citation{Handle: c.Handle, Path: c.Path, Line: c.StartLine,
+			EndLine: c.EndLine, Excerpt: c.Excerpt}
+		return "[" + citation.Token() + "]"
+	}
+}
+
 func runGB04ResolveCase(c gb04InProcessCase) gb04InProcessResult {
+	out := gb04InProcessResult{
+		CaseID: c.CaseID, FamilyID: c.FamilyID, Selector: c.Selector, Kind: c.Kind,
+		Resolutions: make([]gb04CitationResultOut, len(c.Citations)),
+	}
 	ev, err := buildGB04Ledger(c.Records)
 	if err != nil {
-		return gb04InProcessResult{CaseID: c.CaseID, FamilyID: c.FamilyID, Selector: c.Selector, Kind: c.Kind, Error: err.Error()}
+		out.Error = err.Error()
+		return out
 	}
 	projectDir := c.ProjectDir
 	if projectDir == "" {
 		projectDir = "/tmp/gb04-inprocess"
 	}
 	roots := evidence.CitationRoots{ProjectDir: projectDir}
-	draft := guidance.CloseoutDraft{
-		Occurrences: make([]guidance.DraftOccurrence, 0, len(c.Citations)),
-	}
+	options := guidance.DraftParseOptions(roots, ev)
+	draft := guidance.CloseoutDraft{Occurrences: make([]guidance.DraftOccurrence, 0, len(c.Citations))}
 	for idx, cit := range c.Citations {
-		if cit.ParseRaw {
-			parsed := guidance.ParseCloseoutDraft(cit.Raw, guidance.DraftParseOptions(roots, ev))
-			if len(parsed.Issues) != 0 || len(parsed.Occurrences) != 1 ||
-				parsed.Occurrences[0].Citation == nil || parsed.Occurrences[0].Kind != citationmd.KindCitation {
-				return gb04InProcessResult{CaseID: c.CaseID, FamilyID: c.FamilyID, Selector: c.Selector, Kind: c.Kind,
-					Error: fmt.Sprintf("copied tag %s: parsed %d occurrences and %d issues", cit.CitationID, len(parsed.Occurrences), len(parsed.Issues))}
-			}
-			occurrence := parsed.Occurrences[0]
-			occurrence.Index = idx
-			occurrence.RepairID = cit.CitationID
-			draft.Occurrences = append(draft.Occurrences, occurrence)
+		text := cit.text()
+		parsed := guidance.ParseCloseoutDraft(text, options)
+		receipt := &gb04ParserReceipt{Text: text, OccurrenceCount: len(parsed.Occurrences), Issues: parsed.Issues}
+		out.Resolutions[idx] = gb04CitationResultOut{CitationID: cit.CitationID, Parser: receipt, Outcome: "unparsed"}
+		if len(parsed.Issues) != 0 || len(parsed.Occurrences) != 1 {
 			continue
 		}
-		occ := citationmd.Occurrence{
-			Index: idx,
-			Token: cit.Raw,
+		occurrence := parsed.Occurrences[0]
+		receipt.Kind, receipt.Citation, receipt.Artifact = occurrence.Kind, occurrence.Citation, occurrence.Artifact
+		if occurrence.Link != nil {
+			receipt.URL = occurrence.Link.Destination
 		}
-		switch cit.CitationType {
-		case "url":
-			occ.Kind = citationmd.KindWebLink
-			occ.Link = &citationmd.Link{
-				Form:        citationmd.LinkAutolink,
-				Label:       cit.URL,
-				Destination: cit.URL,
-			}
-		case "artifact":
-			occ.Kind = citationmd.KindArtifact
-			occ.Artifact = cit.ArtifactID
-		default:
-			occ.Kind = citationmd.KindCitation
-			path := strings.Trim(cit.Path, `"`)
-			occ.Citation = &citationmd.Citation{
-				Handle:  cit.Handle,
-				Path:    path,
-				Line:    cit.StartLine,
-				EndLine: cit.EndLine,
-				Excerpt: cit.Excerpt,
-			}
-		}
-		draft.Occurrences = append(draft.Occurrences, guidance.DraftOccurrence{
-			Occurrence: occ,
-			Owner:      guidance.DraftFieldSynthesis,
-		})
+		occurrence.Index = idx
+		occurrence.RepairID = cit.CitationID
+		draft.Occurrences = append(draft.Occurrences, occurrence)
 	}
-
 	resolved := guidance.ResolveDraftCitations(
-		roots,
-		"implement_synthesis",
-		draft,
-		guidance.CloseoutEvidence{Ledger: ev},
-		c.PermittedArtifacts,
+		roots, "implement_synthesis", draft, guidance.CloseoutEvidence{Ledger: ev}, c.PermittedArtifacts,
 	)
-
-	out := gb04InProcessResult{
-		CaseID:      c.CaseID,
-		FamilyID:    c.FamilyID,
-		Selector:    c.Selector,
-		Kind:        c.Kind,
-		Resolutions: make([]gb04CitationResultOut, 0, len(resolved.Occurrences)),
-	}
-	for i, occRes := range resolved.Occurrences {
-		cid := ""
-		var parsedCitation *citationmd.Citation
-		if i < len(c.Citations) {
-			cid = c.Citations[i].CitationID
-			if c.Citations[i].ParseRaw {
-				parsedCitation = draft.Occurrences[i].Citation
-			}
-		}
+	for _, occRes := range resolved.Occurrences {
+		row := &out.Resolutions[occRes.OccurrenceIndex]
 		verdict := string(occRes.Resolution.Verdict)
 		grounded := !occRes.Rejected() && (occRes.Outcome == guidance.CitationGrounded || occRes.Outcome == guidance.ArtifactPresentable)
 		if verdict == "" {
@@ -306,20 +288,16 @@ func runGB04ResolveCase(c gb04InProcessCase) gb04InProcessResult {
 				verdict = string(evidence.VerdictUnverifiable)
 			}
 		}
-		out.Resolutions = append(out.Resolutions, gb04CitationResultOut{
-			CitationID:        cid,
-			Outcome:           string(occRes.Outcome),
-			Verdict:           verdict,
-			Grounded:          grounded,
-			ResolvedHandle:    occRes.Resolution.Handle,
-			ResolvedPath:      occRes.Resolution.Path,
-			ResolvedLine:      occRes.Resolution.Line,
-			ResolvedEndLine:   occRes.Resolution.EndLine,
-			LineCorrectedFrom: occRes.Resolution.LineCorrectedFrom,
-			Code:              occRes.Code,
-			Reason:            occRes.Resolution.Reason,
-			ParsedCitation:    parsedCitation,
-		})
+		row.Outcome = string(occRes.Outcome)
+		row.Verdict = verdict
+		row.Grounded = grounded
+		row.ResolvedHandle = occRes.Resolution.Handle
+		row.ResolvedPath = occRes.Resolution.Path
+		row.ResolvedLine = occRes.Resolution.Line
+		row.ResolvedEndLine = occRes.Resolution.EndLine
+		row.LineCorrectedFrom = occRes.Resolution.LineCorrectedFrom
+		row.Code = occRes.Code
+		row.Reason = occRes.Resolution.Reason
 	}
 	return out
 }
