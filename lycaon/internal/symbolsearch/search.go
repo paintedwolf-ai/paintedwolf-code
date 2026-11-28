@@ -207,10 +207,10 @@ type symbolSearchRun struct {
 	roots         []symbolSearchRoot
 	excludes      []string
 	admits        func(rootID, path, name string) bool
-	filesLeft   int
-	matches     []Match
-	fileDigests map[projectsource.DeclarationFileKey]string
-	incomplete  bool
+	filesLeft     int
+	matches       []Match
+	fileDigests   map[projectsource.DeclarationFileKey]string
+	incomplete    bool
 	coverage      projectsource.DeclarationCoverage
 	passes        []Pass
 }
