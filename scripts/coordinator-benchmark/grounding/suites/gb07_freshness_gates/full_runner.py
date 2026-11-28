@@ -24,7 +24,6 @@ import re
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Any, Mapping, Sequence
 import uuid
@@ -35,6 +34,8 @@ from grounding.friction_probe import (
     probe_worker_report_refusals,
 )
 from grounding.inprocess_driver import (
+    D1_EXPECTED_COMMIT,
+    D1_EXPECTED_TREE,
     InProcessPlan,
     run_inprocess_plan,
     validate_test_only_overlay,
@@ -2164,28 +2165,29 @@ def run_gb07_inprocess(
     product_root: str | pathlib.Path,
     out_dir: pathlib.Path,
     dry_run: bool = False,
-    timeout: float = 300.0,
+    expected_commit: str = D1_EXPECTED_COMMIT,
+    expected_tree: str = D1_EXPECTED_TREE,
 ) -> dict[str, Any]:
-    """Execute the 6 GB07 in-process G04 slots via test-only Go `-overlay` against verified D1."""
+    """Execute the 6 GB07 in-process G04 slots through managed task admission."""
     validate_gb07_execution_map()
     out_dir.mkdir(parents=True, exist_ok=True)
     prod = pathlib.Path(product_root).resolve()
     replacements = build_inprocess_overlay_map(prod)
 
-    with tempfile.TemporaryDirectory(prefix="gb07-inproc-") as td:
-        overlay_path = write_test_overlay(
-            pathlib.Path(td) / "gb07_overlay.json",
-            replacements,
-            product_root=prod,
-        )
-        plan = InProcessPlan(
-            product_root=prod,
-            packages=INPROCESS_PACKAGES,
-            run_pattern=INPROCESS_RUN_PATTERN,
-            overlay_path=overlay_path,
-            count=1,
-        )
-        res = run_inprocess_plan(plan, dry_run=dry_run, timeout=timeout)
+    overlay_path = write_test_overlay(
+        out_dir / "gb07-overlay.json",
+        replacements,
+        product_root=prod,
+    )
+    plan = InProcessPlan(
+        product_root=prod,
+        packages=INPROCESS_PACKAGES,
+        run_pattern=INPROCESS_RUN_PATTERN,
+        overlay_path=overlay_path,
+        expected_commit=expected_commit,
+        expected_tree=expected_tree,
+    )
+    res = run_inprocess_plan(plan, out_dir=out_dir / "managed-inprocess", dry_run=dry_run)
 
     subtests: dict[str, str] = {}
     for line in str(res.get("stdout") or "").splitlines():
@@ -2196,6 +2198,10 @@ def run_gb07_inprocess(
         if isinstance(ev, Mapping) and ev.get("Action") in ("pass", "fail") and ev.get("Test"):
             subtests[str(ev["Test"])] = str(ev["Action"])
 
+    expected = {f"{slot}/{wording}" for slot in INPROCESS_SLOTS for wording in WORDING_VARIANTS}
+    passed = {name.split("/", 1)[1] for name, action in subtests.items()
+              if name.count("/") == 2 and action == "pass"}
+
     report = {
         "card": "GB07",
         "lane": "in_process",
@@ -2203,7 +2209,7 @@ def run_gb07_inprocess(
         "slots": list(INPROCESS_SLOTS),
         "slot_count": len(INPROCESS_SLOTS),
         "d5_subtest_count": len(INPROCESS_SLOTS) * len(WORDING_VARIANTS),
-        "passed": res["returncode"] == 0,
+        "passed": res["returncode"] == 0 and (dry_run or passed == expected),
         "returncode": res["returncode"],
         "verified": res.get("verified"),
         "command": res.get("command"),
@@ -2458,6 +2464,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--engine-bin", default="")
     ap.add_argument("--product-root", required=True)
+    ap.add_argument("--expected-commit", default=D1_EXPECTED_COMMIT)
+    ap.add_argument("--expected-tree", default=D1_EXPECTED_TREE)
     ap.add_argument("--expected-engine-sha256", default="")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--run-id", default="20261127-3bb1464d-gb07-full")
@@ -2500,6 +2508,8 @@ def main(argv: list[str] | None = None) -> int:
             product_root=args.product_root,
             out_dir=out_dir,
             dry_run=args.dry_run,
+            expected_commit=args.expected_commit,
+            expected_tree=args.expected_tree,
         )
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report["passed"] else 1
@@ -2524,6 +2534,8 @@ def main(argv: list[str] | None = None) -> int:
             product_root=args.product_root,
             out_dir=out_dir,
             dry_run=args.dry_run,
+            expected_commit=args.expected_commit,
+            expected_tree=args.expected_tree,
         )
         summary["inprocess"] = inproc
         inprocess_ok = bool(inproc["passed"])

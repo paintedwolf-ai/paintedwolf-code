@@ -4,14 +4,18 @@ Enforces:
 - Explicit verified D1 `--product-root` (never defaults to the D2 harness checkout)
 - Exact D1 commit (`3bb1464d22dd0a38a149d37610810e7a0324e8cf`) and tree
   (`a05c37487b1254b32be0640bcf47c0d52172f088`) verification
-- Go `-overlay` constrained strictly to test-only Go files (`*_test.go`) that
-  never replace any shipped or existing non-test product file
+- Validated test-only overlay files staged in a dedicated verification worktree
+- Managed Go test admission and retention of the captured source receipt
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+import fcntl
+import hashlib
 import json
+import os
 import pathlib
+import re
 import subprocess
 from typing import Any, Mapping
 
@@ -27,17 +31,17 @@ DEFAULT_INPROCESS_PACKAGES: tuple[str, ...] = (
 )
 
 
-def _git_rev(repo_root: pathlib.Path, rev: str) -> str:
+def _git(repo_root: pathlib.Path, *args: str) -> str:
     proc = subprocess.run(
-        ["git", "-C", str(repo_root), "rev-parse", rev],
+        ["git", "-C", str(repo_root), *args],
         capture_output=True,
         text=True,
         timeout=5,
         check=False,
     )
-    if proc.returncode != 0 or not proc.stdout.strip():
-        raise ValueError(f"Failed to resolve git {rev} in {repo_root}: {proc.stderr.strip()}")
-    return proc.stdout.strip()
+    if proc.returncode != 0:
+        raise ValueError(f"git {' '.join(args)} failed in {repo_root}: {proc.stderr.strip()}")
+    return proc.stdout
 
 
 def _is_within(child: pathlib.Path, parent: pathlib.Path) -> bool:
@@ -64,13 +68,13 @@ def verify_d1_product_root(
         raise ValueError(
             f"In-process product_root={root} must not reside inside harness_root={hroot}"
         )
-    commit = _git_rev(root, "HEAD")
-    tree = _git_rev(root, "HEAD^{tree}")
-    if expected_commit and commit != expected_commit:
+    commit = _git(root, "rev-parse", "HEAD").strip()
+    tree = _git(root, "rev-parse", "HEAD^{tree}").strip()
+    if commit != expected_commit:
         raise ValueError(
             f"D1 commit mismatch at {root}: got {commit}, expected {expected_commit}"
         )
-    if expected_tree and tree != expected_tree:
+    if tree != expected_tree:
         raise ValueError(
             f"D1 tree mismatch at {root}: got {tree}, expected {expected_tree}"
         )
@@ -87,7 +91,7 @@ def validate_test_only_overlay(
     Rejects:
     - Any virtual target path not ending in `_test.go`
     - Any virtual target path that already exists on disk (never replaces shipped files)
-    - Any non-empty replacement source path not ending in `_test.go`
+    - Missing or non-test source paths, and targets outside the product's Go tree
     """
     validated: dict[str, str] = {}
     root = pathlib.Path(product_root).resolve() if product_root is not None else None
@@ -99,12 +103,15 @@ def validate_test_only_overlay(
             raise ValueError(
                 f"Overlay target must be a test-only *_test.go file, got {t_str!r}"
             )
-        if s_str and not pathlib.Path(s_str).name.endswith("_test.go"):
+        if not pathlib.Path(s_str).name.endswith("_test.go"):
             raise ValueError(
                 f"Overlay source must be a test-only *_test.go file, got {s_str!r}"
             )
         if root is not None:
-            resolved_target = t_path.resolve() if t_path.is_absolute() else (root / t_path).resolve()
+            absolute_target = t_path if t_path.is_absolute() else root / t_path
+            resolved_target = absolute_target.resolve()
+            if not _is_within(resolved_target, root / "lycaon") or resolved_target != absolute_target:
+                raise ValueError(f"Overlay target must lie inside the product Go tree: {absolute_target}")
             if resolved_target.exists():
                 raise ValueError(
                     f"Overlay target must not replace an existing file in D1 checkout: {resolved_target}"
@@ -156,9 +163,6 @@ class InProcessPlan:
         if self.overlay_path is not None:
             object.__setattr__(self, "overlay_path", pathlib.Path(self.overlay_path).resolve())
 
-    def go_dir(self) -> pathlib.Path:
-        return self.product_root / "lycaon"
-
     def verify(self) -> dict[str, Any]:
         """Verify D1 checkout identity and (if present) test-only overlay constraints."""
         identity = verify_d1_product_root(
@@ -172,9 +176,7 @@ class InProcessPlan:
         return {**identity, "overlay_entries": overlay_entries}
 
     def build_command(self) -> list[str]:
-        cmd = ["go", "test", "-json", f"-count={self.count}"]
-        if self.overlay_path is not None:
-            cmd.append(f"-overlay={self.overlay_path}")
+        cmd = ["./task", "test:digest", "--", f"-count={self.count}"]
         if self.run_pattern:
             cmd.extend(["-run", self.run_pattern])
         cmd.extend(self.packages)
@@ -183,7 +185,7 @@ class InProcessPlan:
     def to_dict(self) -> dict[str, Any]:
         return {
             "product_root": str(self.product_root),
-            "go_dir": str(self.go_dir()),
+            "cwd": str(self.product_root),
             "packages": list(self.packages),
             "run_pattern": self.run_pattern,
             "overlay_path": str(self.overlay_path) if self.overlay_path else None,
@@ -191,37 +193,81 @@ class InProcessPlan:
         }
 
 
+def _retain_managed_receipt(
+    output: pathlib.Path, proc: subprocess.CompletedProcess[str]
+) -> tuple[dict[str, Any], str]:
+    output = output.resolve()
+    (output / "task.stdout.log").write_text(proc.stdout, encoding="utf-8")
+    (output / "task.stderr.log").write_text(proc.stderr, encoding="utf-8")
+    paths = set(re.findall(r"\breceipt (/[^\n]+?\.json)(?=\)|$)", proc.stdout + "\n" + proc.stderr, re.M))
+    if not paths and proc.returncode != 0:
+        return {}, ""
+    if len(paths) != 1:
+        raise RuntimeError(f"Expected one managed task receipt; see {output / 'task.stdout.log'}")
+    path = pathlib.Path(paths.pop())
+    receipt_bytes = path.read_bytes()
+    (output / "verification-receipt.json").write_bytes(receipt_bytes)
+    receipt = json.loads(receipt_bytes)
+    raw_paths = {
+        pathlib.Path(result.get("raw") or path.with_name(f"{result['stage_id']}-go.json"))
+        for stage in receipt["evidence"]
+        for result in stage.get("results", {}).values()
+    }
+    events = "".join(raw.read_text(encoding="utf-8") for raw in sorted(raw_paths) if raw.is_file())
+    (output / "go-events.jsonl").write_text(events, encoding="utf-8")
+    if proc.returncode == 0 and (receipt["status"] != "passed" or not events):
+        raise RuntimeError("Managed run returned success without a passed receipt and raw Go events")
+    return receipt, events
+
+
 def run_inprocess_plan(
     plan: InProcessPlan,
     *,
+    out_dir: pathlib.Path | None = None,
     dry_run: bool = False,
-    timeout: float = 300.0,
+    test_env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Verify D1 identity & test-only overlay, then execute or dry-run `go test`."""
+    """Stage validated fixture tests and invoke the owning package through task."""
     verified = plan.verify()
+    root = plan.product_root
     cmd = plan.build_command()
+    result = {"dry_run": dry_run, "verified": verified, "cwd": str(root), "command": cmd}
     if dry_run:
-        return {
-            "dry_run": True,
-            "verified": verified,
-            "cwd": str(plan.go_dir()),
-            "command": cmd,
-            "returncode": 0,
-        }
-    proc = subprocess.run(
-        cmd,
-        cwd=str(plan.go_dir()),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-    return {
-        "dry_run": False,
-        "verified": verified,
-        "cwd": str(plan.go_dir()),
-        "command": cmd,
-        "returncode": proc.returncode,
-        "stdout": proc.stdout,
-        "stderr": proc.stderr,
-    }
+        return {**result, "returncode": 0}
+    if out_dir is None or _is_within(out_dir, root):
+        raise ValueError("Managed in-process runs need an evidence directory outside the product checkout")
+    if not (root / ".git").is_file() or not _git(root, "branch", "--show-current").startswith("gnd-verify/"):
+        raise ValueError("Managed in-process tests require a dedicated gnd-verify/ worktree")
+    git_dir = pathlib.Path(_git(root, "rev-parse", "--absolute-git-dir").strip())
+    out_dir.mkdir(parents=True)
+    with (git_dir / "grounding-inprocess.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if _git(root, "status", "--porcelain", "--untracked-files=all"):
+            raise ValueError(f"Verification worktree must be clean before staging fixtures: {root}")
+        fixtures = {}
+        for target, source in verified["overlay_entries"].items():
+            path = root / target
+            body = pathlib.Path(source).read_bytes()
+            fixtures[str(path.relative_to(root))] = hashlib.sha256(body).hexdigest()
+            with path.open("xb") as staged:
+                staged.write(body)
+        (out_dir / "staged-fixtures.json").write_text(
+            json.dumps(fixtures, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        proc = subprocess.run(cmd, cwd=root, env={**os.environ, **(test_env or {})},
+                              capture_output=True, text=True, check=False)
+        receipt, events = _retain_managed_receipt(out_dir, proc)
+        if receipt.get("source_commit"):
+            source = receipt["source_commit"]
+            changed = _git(root, "diff", "--name-only", "-z", verified["commit"], source)
+            if set(changed.rstrip("\0").split("\0") if changed else ()) != fixtures.keys():
+                raise RuntimeError("Managed source captured changes outside the staged fixture set")
+            for path, digest in fixtures.items():
+                captured = subprocess.check_output(["git", "-C", str(root), "show", f"{source}:{path}"])
+                if hashlib.sha256(captured).hexdigest() != digest:
+                    raise RuntimeError(f"Managed source captured different fixture bytes: {path}")
+        for path in fixtures:
+            (root / path).unlink()
+    return {**result, "returncode": proc.returncode, "stdout": events,
+            "stderr": proc.stderr + (proc.stdout if proc.returncode else ""),
+            "evidence_dir": str(out_dir)}

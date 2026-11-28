@@ -24,7 +24,6 @@ import re
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -34,6 +33,8 @@ from grounding.checker import VALID_MID_TURN_NOTE_CODES
 from grounding.delivery_log import DeliveryLog, DeliveryRecord, LineRange
 from grounding.friction_probe import FrictionSnapshot, probe_store_db
 from grounding.inprocess_driver import (
+    D1_EXPECTED_COMMIT,
+    D1_EXPECTED_TREE,
     InProcessPlan,
     run_inprocess_plan,
     write_test_overlay,
@@ -2513,9 +2514,10 @@ def run_gb05_inprocess(
     product_root: str | pathlib.Path,
     out_dir: pathlib.Path,
     dry_run: bool = False,
-    timeout: float = 300.0,
+    expected_commit: str = D1_EXPECTED_COMMIT,
+    expected_tree: str = D1_EXPECTED_TREE,
 ) -> dict[str, Any]:
-    """Execute the 2 GB05 in-process crash slots via test-only Go `-overlay` against D1."""
+    """Execute the 2 GB05 in-process crash slots through managed task admission."""
     out_dir.mkdir(parents=True, exist_ok=True)
     prod = pathlib.Path(product_root).resolve()
     grounding_pkg_dir = pathlib.Path(__file__).resolve().parents[2]
@@ -2524,20 +2526,20 @@ def run_gb05_inprocess(
         raise FileNotFoundError(f"GB05 Go overlay source not found: {src}")
     target = prod / OVERLAY_TARGET_REL
 
-    with tempfile.TemporaryDirectory(prefix="gb05-inproc-") as td:
-        overlay_path = write_test_overlay(
-            pathlib.Path(td) / "gb05_overlay.json",
-            {str(target): str(src)},
-            product_root=prod,
-        )
-        plan = InProcessPlan(
-            product_root=prod,
-            packages=("./internal/coordinator/promptloop",),
-            run_pattern="TestGB05InProcessMidTurnCrash",
-            overlay_path=overlay_path,
-            count=1,
-        )
-        res = run_inprocess_plan(plan, dry_run=dry_run, timeout=timeout)
+    overlay_path = write_test_overlay(
+        out_dir / "gb05-overlay.json",
+        {str(target): str(src)},
+        product_root=prod,
+    )
+    plan = InProcessPlan(
+        product_root=prod,
+        packages=("./internal/coordinator/promptloop",),
+        run_pattern="TestGB05InProcessMidTurnCrash",
+        overlay_path=overlay_path,
+        expected_commit=expected_commit,
+        expected_tree=expected_tree,
+    )
+    res = run_inprocess_plan(plan, out_dir=out_dir / "managed-inprocess", dry_run=dry_run)
 
     subtests: dict[str, str] = {}
     for line in str(res.get("stdout") or "").splitlines():
@@ -2548,11 +2550,15 @@ def run_gb05_inprocess(
         if isinstance(ev, Mapping) and ev.get("Action") in ("pass", "fail") and ev.get("Test"):
             subtests[str(ev["Test"])] = str(ev["Action"])
 
+    expected = {f"{slot}/{wording}" for slot in INPROCESS_SLOTS for wording in WORDING_VARIANTS}
+    passed = {name.split("/", 1)[1] for name, action in subtests.items()
+              if name.count("/") == 2 and action == "pass"}
+
     report = {
         "card": "GB05",
         "lane": "in_process",
         "slots": list(INPROCESS_SLOTS),
-        "passed": res["returncode"] == 0,
+        "passed": res["returncode"] == 0 and (dry_run or passed == expected),
         "returncode": res["returncode"],
         "verified": res.get("verified"),
         "command": res.get("command"),
@@ -2577,6 +2583,8 @@ def run_gb05_full(
     shard: int = 0,
     shards: int = 1,
     trace_friction: bool = True,
+    expected_commit: str = D1_EXPECTED_COMMIT,
+    expected_tree: str = D1_EXPECTED_TREE,
     include_inprocess: bool = False,
     poll_timeout: float = 90.0,
 ) -> dict[str, Any]:
@@ -2684,7 +2692,10 @@ def run_gb05_full(
 
     inprocess_report: dict[str, Any] | None = None
     if include_inprocess:
-        inprocess_report = run_gb05_inprocess(product_root=product_root, out_dir=out_dir)
+        inprocess_report = run_gb05_inprocess(
+            product_root=product_root, out_dir=out_dir,
+            expected_commit=expected_commit, expected_tree=expected_tree,
+        )
 
     summary = {
         "card": "GB05",
@@ -2721,6 +2732,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--engine-bin", default="")
     ap.add_argument("--product-root", required=True)
+    ap.add_argument("--expected-commit", default=D1_EXPECTED_COMMIT)
+    ap.add_argument("--expected-tree", default=D1_EXPECTED_TREE)
     ap.add_argument("--expected-engine-sha256", default="")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--run-id", default="20261127-3bb1464d-gb05-full")
@@ -2736,7 +2749,10 @@ def main(argv: list[str] | None = None) -> int:
 
     out_dir = pathlib.Path(args.out_dir)
     if args.inprocess_only:
-        report = run_gb05_inprocess(product_root=args.product_root, out_dir=out_dir)
+        report = run_gb05_inprocess(
+            product_root=args.product_root, out_dir=out_dir,
+            expected_commit=args.expected_commit, expected_tree=args.expected_tree,
+        )
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report["passed"] else 1
 
@@ -2755,6 +2771,8 @@ def main(argv: list[str] | None = None) -> int:
         shards=args.shards,
         trace_friction=not args.no_trace_friction,
         include_inprocess=args.include_inprocess,
+        expected_commit=args.expected_commit,
+        expected_tree=args.expected_tree,
         poll_timeout=args.poll_timeout,
     )
     print(

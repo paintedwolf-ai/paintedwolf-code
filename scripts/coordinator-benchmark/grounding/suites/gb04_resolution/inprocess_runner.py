@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
-import os
 import pathlib
 import sys
 import time
@@ -525,7 +524,6 @@ def run_gb04_inprocess(
     families: tuple[str, ...] = INPROCESS_FAMILIES,
     limit_generated: int = 0,
     dry_run: bool = False,
-    timeout: float = 600.0,
     expected_commit: str | None = None,
     expected_tree: str | None = None,
 ) -> dict[str, Any]:
@@ -574,21 +572,10 @@ def run_gb04_inprocess(
         plan_kwargs["expected_tree"] = expected_tree
     plan = InProcessPlan(**plan_kwargs)
 
-    prev_cases = os.environ.get("GB04_CASES_FILE")
-    prev_results = os.environ.get("GB04_RESULTS_FILE")
-    try:
-        os.environ["GB04_CASES_FILE"] = str(cases_file)
-        os.environ["GB04_RESULTS_FILE"] = str(results_file)
-        go_run = run_inprocess_plan(plan, dry_run=dry_run, timeout=timeout)
-    finally:
-        if prev_cases is None:
-            os.environ.pop("GB04_CASES_FILE", None)
-        else:
-            os.environ["GB04_CASES_FILE"] = prev_cases
-        if prev_results is None:
-            os.environ.pop("GB04_RESULTS_FILE", None)
-        else:
-            os.environ["GB04_RESULTS_FILE"] = prev_results
+    go_run = run_inprocess_plan(
+        plan, out_dir=out_path / "managed-inprocess", dry_run=dry_run,
+        test_env={"GB04_CASES_FILE": str(cases_file.resolve()), "GB04_RESULTS_FILE": str(results_file.resolve())},
+    )
 
     family_stats: dict[str, dict[str, int]] = {}
     for fam in families:
@@ -709,7 +696,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--expected-commit", default="", help="Override expected product commit SHA (for fix PR qualification)")
     ap.add_argument("--expected-tree", default="", help="Override expected product tree SHA (for fix PR qualification)")
-    ap.add_argument("--timeout", type=float, default=600.0)
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
 
@@ -722,7 +708,6 @@ def main(argv: list[str] | None = None) -> int:
         families=families,
         limit_generated=args.limit_generated,
         dry_run=args.dry_run,
-        timeout=args.timeout,
         expected_commit=args.expected_commit or None,
         expected_tree=args.expected_tree or None,
     )

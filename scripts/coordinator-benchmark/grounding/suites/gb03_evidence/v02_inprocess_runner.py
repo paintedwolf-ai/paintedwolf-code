@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import pathlib
 import platform
-import subprocess
 import sys
 from typing import Any
 
@@ -22,6 +20,7 @@ from grounding.inprocess_driver import (
     D1_EXPECTED_COMMIT,
     D1_EXPECTED_TREE,
     InProcessPlan,
+    run_inprocess_plan,
     write_test_overlay,
 )
 
@@ -33,7 +32,10 @@ def run_gb03_v02_inprocess(
     base_seed: str = "20261127",
     count: int = 3000,
     run_id: str = "20261127-3bb1464d-gb03-v02-inprocess",
+    expected_commit: str = D1_EXPECTED_COMMIT,
+    expected_tree: str = D1_EXPECTED_TREE,
 ) -> dict[str, Any]:
+    out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     cases_path = out_dir / f"v02-cases-{base_seed}.jsonl"
     results_path = out_dir / f"v02-results-{base_seed}.jsonl"
@@ -69,28 +71,11 @@ def run_gb03_v02_inprocess(
         run_pattern="^TestGB03V02InProcessLookalikes$",
         overlay_path=overlay_json,
         count=1,
-        expected_commit=D1_EXPECTED_COMMIT,
-        expected_tree=D1_EXPECTED_TREE,
+        expected_commit=expected_commit,
+        expected_tree=expected_tree,
     )
-    verified = plan.verify()
-    cmd = plan.build_command()
-
-    env = os.environ.copy()
-    env["GND_GB03_V02_CASES_JSONL"] = str(cases_path)
-    env["GND_GB03_V02_RESULTS_JSONL"] = str(results_path)
-
-    proc = subprocess.run(
-        cmd,
-        cwd=str(plan.go_dir()),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=300.0,
-        check=False,
-    )
-    (out_dir / f"v02-gotest-{base_seed}.stdout.jsonl").write_text(proc.stdout, encoding="utf-8")
-    if proc.stderr:
-        (out_dir / f"v02-gotest-{base_seed}.stderr.log").write_text(proc.stderr, encoding="utf-8")
+    result = run_inprocess_plan(plan, out_dir=out_dir / "managed-v02",
+                                test_env={"GND_GB03_V02_CASES_JSONL": str(cases_path), "GND_GB03_V02_RESULTS_JSONL": str(results_path)})
 
     total = 0
     passed_count = 0
@@ -120,14 +105,14 @@ def run_gb03_v02_inprocess(
         "base_seed": base_seed,
         "platform": platform.system().lower(),
         "arch": platform.machine(),
-        "verified_d1": verified,
-        "go_test_returncode": proc.returncode,
+        "verified_d1": result["verified"],
+        "go_test_returncode": result["returncode"],
         "requested_instances": count,
         "executed_instances": total,
         "passed_instances": passed_count,
         "divergence_count": len(divergences),
         "sample_divergences": divergences[:10],
-        "passed": proc.returncode == 0 and total == count and len(divergences) == 0,
+        "passed": result["returncode"] == 0 and total == count and len(divergences) == 0,
     }
     (out_dir / f"gb03-v02-inprocess-summary-{base_seed}.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
@@ -142,6 +127,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base-seed", default="20261127")
     ap.add_argument("--count", type=int, default=3000)
     ap.add_argument("--run-id", default="20261127-3bb1464d-gb03-v02-inprocess")
+    ap.add_argument("--expected-commit", default=D1_EXPECTED_COMMIT)
+    ap.add_argument("--expected-tree", default=D1_EXPECTED_TREE)
     args = ap.parse_args(argv)
     summary = run_gb03_v02_inprocess(
         product_root=args.product_root,
@@ -149,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         base_seed=args.base_seed,
         count=args.count,
         run_id=args.run_id,
+        expected_commit=args.expected_commit,
+        expected_tree=args.expected_tree,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0 if summary["go_test_returncode"] == 0 and summary["executed_instances"] == args.count else 1

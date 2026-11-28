@@ -223,12 +223,14 @@ def _cmd_inprocess(args: argparse.Namespace) -> int:
     packages = tuple(args.packages) if args.packages else InProcessPlan(product_root).packages
     run_pattern = args.run_pattern or ""
 
+    out_dir = pathlib.Path(args.out_dir).resolve() if args.out_dir else pathlib.Path(
+        tempfile.mkdtemp(prefix="gb02-inprocess-")
+    )
     if args.controls_overlay:
         template = pathlib.Path(__file__).resolve().parent / "overlays" / "gb02_controls_test.go"
-        tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="gb02-inprocess-overlay-"))
         target_virtual = str(product_root / "lycaon" / "internal" / "grounding" / "gb02_controls_test.go")
         overlay_path = write_test_overlay(
-            tmp_dir / "overlay.json",
+            out_dir / "overlay.json",
             {target_virtual: str(template)},
             product_root=product_root,
         )
@@ -245,7 +247,7 @@ def _cmd_inprocess(args: argparse.Namespace) -> int:
         expected_commit=args.expected_commit,
         expected_tree=args.expected_tree,
     )
-    result = run_inprocess_plan(plan, dry_run=args.dry_run)
+    result = run_inprocess_plan(plan, out_dir=out_dir / "managed-inprocess", dry_run=args.dry_run)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["returncode"] == 0 else 1
 
@@ -287,6 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_inp.add_argument("--overlay", default="", help="Optional test-only (*_test.go) Go -overlay JSON path")
     p_inp.add_argument("--controls-overlay", action="store_true", help="Attach the built-in test-only GB02 in-process controls overlay")
     p_inp.add_argument("--packages", nargs="*", default=[], help="Go package patterns to test")
+    p_inp.add_argument("--out-dir", default="", help="Directory for retained managed test evidence")
     p_inp.add_argument("--dry-run", action="store_true", help="Verify D1 identity and print command without executing")
     p_inp.set_defaults(func=_cmd_inprocess)
 

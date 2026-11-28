@@ -13,10 +13,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import pathlib
 import platform
-import subprocess
 import sys
 from typing import Any
 
@@ -24,6 +22,7 @@ from grounding.inprocess_driver import (
     D1_EXPECTED_COMMIT,
     D1_EXPECTED_TREE,
     InProcessPlan,
+    run_inprocess_plan,
     write_test_overlay,
 )
 from grounding.suites.gb03_evidence.catalog import V07_SLOTS
@@ -39,7 +38,10 @@ def run_gb03_v07_inprocess(
     product_root: str | pathlib.Path,
     out_dir: pathlib.Path,
     run_id: str = "20261127-3bb1464d-gb03-v07-inprocess",
+    expected_commit: str = D1_EXPECTED_COMMIT,
+    expected_tree: str = D1_EXPECTED_TREE,
 ) -> dict[str, Any]:
+    out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     results_path = out_dir / "v07-inprocess-results.jsonl"
     divergences_path = out_dir / "v07-inprocess-divergences.jsonl"
@@ -58,27 +60,11 @@ def run_gb03_v07_inprocess(
         run_pattern="^TestGB03V07InProcessRestartAndUnreadableLedger$",
         overlay_path=overlay_json,
         count=1,
-        expected_commit=D1_EXPECTED_COMMIT,
-        expected_tree=D1_EXPECTED_TREE,
+        expected_commit=expected_commit,
+        expected_tree=expected_tree,
     )
-    verified = plan.verify()
-    cmd = plan.build_command()
-
-    env = os.environ.copy()
-    env["GND_GB03_V07_RESULTS_JSONL"] = str(results_path)
-
-    proc = subprocess.run(
-        cmd,
-        cwd=str(plan.go_dir()),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=300.0,
-        check=False,
-    )
-    (out_dir / "v07-gotest.stdout.jsonl").write_text(proc.stdout, encoding="utf-8")
-    if proc.stderr:
-        (out_dir / "v07-gotest.stderr.log").write_text(proc.stderr, encoding="utf-8")
+    result = run_inprocess_plan(plan, out_dir=out_dir / "managed-v07",
+                                test_env={"GND_GB03_V07_RESULTS_JSONL": str(results_path)})
 
     slot_results: list[dict[str, Any]] = []
     divergences: list[dict[str, Any]] = []
@@ -107,8 +93,8 @@ def run_gb03_v07_inprocess(
         "run_id": run_id,
         "platform": platform.system().lower(),
         "arch": platform.machine(),
-        "verified_d1": verified,
-        "go_test_returncode": proc.returncode,
+        "verified_d1": result["verified"],
+        "go_test_returncode": result["returncode"],
         "expected_slots": list(V07_INPROCESS_SELECTORS),
         "executed_slots": len(slot_results),
         "passed_slots": sum(1 for r in slot_results if r.get("passed")),
@@ -116,7 +102,7 @@ def run_gb03_v07_inprocess(
         "slots": slot_results,
         "divergences": divergences,
         "passed": (
-            proc.returncode == 0
+            result["returncode"] == 0
             and all_expected_executed
             and len(divergences) == 0
         ),
@@ -132,11 +118,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--product-root", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--run-id", default="20261127-3bb1464d-gb03-v07-inprocess")
+    ap.add_argument("--expected-commit", default=D1_EXPECTED_COMMIT)
+    ap.add_argument("--expected-tree", default=D1_EXPECTED_TREE)
     args = ap.parse_args(argv)
     summary = run_gb03_v07_inprocess(
         product_root=args.product_root,
         out_dir=pathlib.Path(args.out_dir),
         run_id=args.run_id,
+        expected_commit=args.expected_commit,
+        expected_tree=args.expected_tree,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0 if summary["passed"] else 1
