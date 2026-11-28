@@ -163,13 +163,40 @@ func gitDigest(t *testing.T, dir string) string {
 		{"status", "--porcelain=v2", "--untracked-files=all"},
 		{"ls-files", "--stage"},
 	} {
-		finishGitChild := refusalPhase(t, "GitChild")
+		finishGitChild := refusalPhase(t, "GitChild/"+args[0])
 		out, err := worldGit(dir, args...)
 		finishGitChild()
 		testutil.FailErr(t, "git "+strings.Join(args, " "), err)
 		parts = append(parts, out)
 	}
+	finishBranchedStatus := refusalPhase(t, "BranchedStatus")
+	branched, err := worldGit(dir, "status", "--porcelain=v2", "--branch", "--untracked-files=all")
+	finishBranchedStatus()
+	testutil.FailErr(t, "git status with branch", err)
+	head, status := branchStatusParts(t, branched)
+	if head != parts[0] || status != parts[3] {
+		t.Fatalf("combined Git query differs from separate HEAD and status in %s", dir)
+	}
 	return strings.Join(parts, "\x00")
+}
+
+func branchStatusParts(t *testing.T, output string) (string, string) {
+	t.Helper()
+	var head string
+	for strings.HasPrefix(output, "# ") {
+		line, rest, ok := strings.Cut(output, "\n")
+		if !ok {
+			t.Fatal("git status with branch returned an unterminated header")
+		}
+		if oid, found := strings.CutPrefix(line, "# branch.oid "); found {
+			head = oid + "\n"
+		}
+		output = rest
+	}
+	if head == "" {
+		t.Fatal("git status with branch did not report HEAD")
+	}
+	return head, output
 }
 
 func worldGit(dir string, args ...string) (string, error) {
