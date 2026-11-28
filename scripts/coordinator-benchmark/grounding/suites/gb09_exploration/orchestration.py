@@ -1,6 +1,7 @@
 """Run bounded GB09 chats through one admitted provider route per isolated engine."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import asdict
 import json
@@ -8,13 +9,15 @@ from pathlib import Path
 import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
+from urllib.parse import urljoin
+from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 from grounding.friction_probe import probe_store_db, probe_worker_report_refusals
 from grounding.sidecar_driver import IsolatedSidecarProcess, SidecarSessionClient, extract_product_observations
 
-from .compaction import checkpoint_projection, compaction_receipt
-from .fireworks_transport import admitting_transport
+from .compaction import capture_projection, checkpoint_projection, compaction_receipt
+from .fireworks_transport import PROJECTION_PATH, admitting_transport
 from .fixtures import AFTER_COMPACTION, SCENARIOS, Scenario, prepare_workspace
 from .provider import configure_fireworks
 from .spend import MODEL, PROVIDER_ID, SpendLedger
@@ -40,11 +43,6 @@ def _json(path: Path, value) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def _requests(capture: Path) -> dict[str, dict]:
-    return {p.name.removesuffix("-request.json"): json.loads(p.read_bytes())
-            for p in sorted(capture.glob("*-request.json"))}
-
-
 def _turn(client: SidecarSessionClient, session: str, text: str, timeout: float) -> dict:
     accepted = client.send_prompt(session, text)
     operation = accepted["operation_id"]
@@ -55,12 +53,13 @@ def _turn(client: SidecarSessionClient, session: str, text: str, timeout: float)
 
 
 def _compacted_turn(
-    client: SidecarSessionClient, sidecar: ExplorationSidecar, session: str, capture: Path,
-    timeout: float, *, before: dict[str, dict], initial_generation: int,
+    client: SidecarSessionClient, sidecar: ExplorationSidecar, session: str,
+    capture: Callable[[], dict[str, list[str]]], timeout: float, *,
+    before: dict[str, list[str]], initial_generation: int,
 ) -> tuple[dict, dict | None]:
     context = f"/v1/sessions/{session}/context"
     compact_route = f"/v1/sessions/{session}/compact"
-    after_original = _requests(capture)
+    after_original = capture()
     original = {key: body for key, body in after_original.items() if key not in before}
     observations = []
     # Finite fixture transcript, with one bounded request route per turn.
@@ -80,11 +79,11 @@ def _compacted_turn(
     view = checkpoint_projection(sidecar.store_db_path, session)
     checkpoints = view["checkpoint_ids"] if view["generation"] > initial_generation else []
     generation = client.request(context)["compaction_generation"]
-    before_next = _requests(capture)
+    before_next = capture()
     next_turn = None
     if checkpoints and generation > initial_generation:
         next_turn = _turn(client, session, AFTER_COMPACTION, timeout)
-    next_requests = {key: body for key, body in _requests(capture).items() if key not in before_next}
+    next_requests = {key: body for key, body in capture().items() if key not in before_next}
     proof = compaction_receipt(
         initial_generation=initial_generation, generation=generation, checkpoints=checkpoints,
         original_requests=original, next_requests=next_requests,
@@ -156,7 +155,8 @@ def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, sessio
 
 def _run_engine_case(
     *, scenario: Scenario, sidecar: ExplorationSidecar, workspace: Path, base: str, key: str,
-    result: dict, capture: Path | None, fixture_context_length: int | None, timeout: float,
+    result: dict, capture: Callable[[], dict[str, list[str]]] | None,
+    fixture_context_length: int | None, timeout: float,
 ) -> None:
     with sidecar as client:
         result["provenance"] = asdict(sidecar.build_run_manifest())
@@ -176,7 +176,7 @@ def _run_engine_case(
                 raise RuntimeError("The compaction case requires access to transport projections.")
             client.request("/harness/model-limit", {"session_id": session, "limit": 160})
             initial = client.request(f"/v1/sessions/{session}/context")["compaction_generation"]
-            before = _requests(capture)
+            before = capture()
         turn = _turn(client, session, scenario.prompt, timeout)
         result["turns"] = [turn]
         if is_compaction:
@@ -199,10 +199,31 @@ def run_forwarded_smoke(
     output: Path, provider_base: str, disposable_key: str, admission_id: str,
 ) -> dict:
     """Run the approved smoke with a remote client of the workstation admission transport."""
-    scenario = SCENARIOS[0]
+    return run_forwarded_case(
+        scenario=SCENARIOS[0], engine_bin=engine_bin, product_root=product_root,
+        expected_sha256=expected_sha256, expected_commit=expected_commit, output=output,
+        provider_base=provider_base, disposable_key=disposable_key, admission_id=admission_id,
+    )
+
+
+def run_forwarded_case(
+    *, scenario: Scenario, engine_bin: Path, product_root: Path, expected_sha256: str,
+    expected_commit: str, output: Path, provider_base: str, disposable_key: str,
+    admission_id: str, fixture_context_length: int | None = None,
+) -> dict:
+    """Run one fixed scenario behind an existing workstation admission."""
+    if scenario not in SCENARIOS:
+        raise ValueError("A forwarded run requires a fixed GB09 scenario.")
+
+    def projection() -> dict[str, list[str]]:
+        request = Request(urljoin(provider_base, PROJECTION_PATH),
+                          headers={"Authorization": "Bearer " + disposable_key})
+        with build_opener(ProxyHandler({})).open(request, timeout=10) as response:
+            return json.load(response)
+
     _require_product_commit(product_root, expected_commit)
     if not expected_sha256 or not disposable_key or not admission_id:
-        raise ValueError("The forwarded smoke requires an exact engine and an existing admission.")
+        raise ValueError("A forwarded run requires an exact engine and an existing admission.")
     output.mkdir(mode=0o700)
     result = {"selector": scenario.selector, "mode": scenario.mode, "admission_id": admission_id}
     try:
@@ -216,7 +237,9 @@ def run_forwarded_smoke(
             )
             _run_engine_case(
                 scenario=scenario, sidecar=sidecar, workspace=workspace, base=provider_base,
-                key=disposable_key, result=result, capture=None, fixture_context_length=None, timeout=120,
+                key=disposable_key, result=result,
+                capture=projection if scenario.selector == "answer-after-compaction" else None,
+                fixture_context_length=fixture_context_length, timeout=120,
             )
     finally:
         _json(output / "host-receipt.json", result)
@@ -267,7 +290,8 @@ def run_chat(
             ) as base:
                 _run_engine_case(
                     scenario=scenario, sidecar=sidecar, workspace=workspace, base=base, key=key,
-                    result=result, capture=capture, fixture_context_length=fixture_context_length, timeout=timeout,
+                    result=result, capture=lambda: capture_projection(capture),
+                    fixture_context_length=fixture_context_length, timeout=timeout,
                 )
     finally:
         result["calls"] = ledger.call_receipts(launch_id)

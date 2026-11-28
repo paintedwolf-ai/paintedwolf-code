@@ -34,23 +34,30 @@ def tool_result_ids(request: dict) -> set[str]:
     }
 
 
+def capture_projection(capture: Path) -> dict[str, list[str]]:
+    """Retain transport request IDs and the tool result IDs visible in each."""
+    return {
+        path.name.removesuffix("-request.json"): sorted(tool_result_ids(json.loads(path.read_bytes())))
+        for path in sorted(capture.glob("*-request.json"))
+    }
+
+
 def compaction_receipt(
     *,
     initial_generation: int,
     generation: int,
     checkpoints: list[str],
-    original_requests: dict[str, dict],
-    next_requests: dict[str, dict],
+    original_requests: dict[str, list[str]],
+    next_requests: dict[str, list[str]],
 ) -> dict:
-    original_ids = set().union(*(tool_result_ids(body) for body in original_requests.values()))
-    projected_ids = {request: sorted(tool_result_ids(body)) for request, body in next_requests.items()}
+    original_ids = set().union(*original_requests.values())
     # Absence must hold in every next-request projection, including retries.
-    any_retained = sorted(original_ids & set().union(*map(set, projected_ids.values())))
+    any_retained = sorted(original_ids & set().union(*next_requests.values()))
     checks = {
         "typed_checkpoint": bool(checkpoints),
         "context_generation_raised": generation > initial_generation,
         "original_tool_results_observed": bool(original_ids),
-        "next_request_observed": bool(projected_ids),
+        "next_request_observed": bool(next_requests),
         "original_tool_results_absent": not any_retained,
     }
     return {
@@ -60,6 +67,6 @@ def compaction_receipt(
         "generation": generation,
         "checkpoint_ids": checkpoints,
         "original_tool_result_ids": sorted(original_ids),
-        "next_request_tool_result_ids": projected_ids,
+        "next_request_tool_result_ids": next_requests,
         "tool_result_ids_retained_by_any_request": any_retained,
     }

@@ -1,16 +1,18 @@
-"""Workstation-side admission for the two D171 current-main smoke chats."""
+"""Workstation-side admission for cross-host GB09 Fireworks chats."""
 from __future__ import annotations
 
 import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import re
 import secrets
 import shlex
 import subprocess
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from .compaction import capture_projection
 from .fireworks_transport import _upstream, admitting_transport
 from .fixtures import SCENARIOS
 from .provider import read_development_key
@@ -24,9 +26,13 @@ IFS= read -r GND_D171_LOOPBACK_KEY
 export GND_D171_LOOPBACK_KEY
 export PATH="/usr/local/go/bin:$HOME/sdk/go1.26.11/bin:$HOME/go/bin:/opt/homebrew/bin:$PATH"
 root="$HOME/.local/share/paintedwolf-grounding-bug-bash"
-cd "$root/worktrees/verify-d171-smoke-harness-01a22298"
+cd "$root/worktrees/$GND_D171_HARNESS_WORKTREE"
 test "$(git rev-parse HEAD)" = "$GND_D171_HARNESS_HEAD"
-./task eval:tool-usage BENCHMARK=test -- -s "$root/evidence/d171-smoke-01a22298/tests" -p test_d171_forwarded_smoke.py -v
+if [ "$GND_D171_RUN_ID" = d171-smoke-01a22298 ]; then
+    ./task eval:tool-usage BENCHMARK=test -- -s "$root/evidence/$GND_D171_RUN_ID/tests" -p test_d171_forwarded_smoke.py -v
+else
+    ./task eval:tool-usage BENCHMARK=test -- -s scripts/coordinator-benchmark/grounding/suites/gb09_exploration -t scripts/coordinator-benchmark -p managed_case.py -v
+fi
 """
 
 
@@ -95,24 +101,53 @@ def main() -> int:
     parser.add_argument("--vault-dir", required=True, type=Path)
     parser.add_argument("--ledger", required=True, type=Path)
     parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--scenario", choices=tuple(row.selector for row in SCENARIOS),
+                        default=SCENARIOS[0].selector)
+    parser.add_argument("--phase", choices=("smoke", "qualification", "followup"), default="smoke")
+    parser.add_argument("--repetition", type=int, default=1)
+    parser.add_argument("--finding-class", default="")
+    parser.add_argument("--purpose", default="")
+    parser.add_argument("--remote-run-id")
     args = parser.parse_args()
+    if args.remote_run_id and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", args.remote_run_id):
+        parser.error("The remote run ID must be a lowercase path component.")
+    if args.phase != "smoke" and (
+        not args.remote_run_id or args.remote_run_id == "d171-smoke-01a22298"
+    ):
+        parser.error("A final or follow-up chat requires a distinct staged remote run.")
+    provider_key = read_development_key(args.vault_dir)
+    return run_remote_case(args, provider_key=provider_key, upstream=_upstream)
+
+
+def run_remote_case(args: argparse.Namespace, *, provider_key: str, upstream) -> int:
+    """Run a managed remote case through the supplied workstation transport."""
     args.out_dir.mkdir(mode=0o700)
     host = HOSTS[args.platform]
     remote_port = _remote_port(host)
     ledger = SpendLedger(args.ledger)
     launch_id = uuid4().hex
-    provider_key = read_development_key(args.vault_dir)
+    prior = ledger.summary()
+    if prior["unknown_calls"] or prior["transport_faults"] or prior["calls_outside_bound"]:
+        raise RuntimeError("A prior GB09 call requires spend and transport review before proceeding.")
     disposable = secrets.token_urlsafe(32)
-    ledger.admit_chat(args.platform, SCENARIOS[0].selector, launch_id, phase="smoke")
+    ledger.admit_chat(
+        args.platform, args.scenario, launch_id, phase=args.phase, repetition=args.repetition,
+        finding_class=args.finding_class, purpose=args.purpose,
+    )
+    run_id = args.remote_run_id or "d171-smoke-01a22298"
+    harness_worktree = (
+        "verify-d171-smoke-harness-01a22298" if run_id == "d171-smoke-01a22298" else f"verify-{run_id}-harness"
+    )
 
     def forward(_credential: str, path: str, body: bytes | None):
-        return _upstream(provider_key, path, body)
+        return upstream(provider_key, path, body)
 
     wire = args.out_dir / "wire"
     host_receipt = args.out_dir / "host-receipt.json"
     with admitting_transport(
         ledger, key=disposable, chat=launch_id, output_limit=2048, capture_dir=wire,
         upstream=forward, protected_values=(provider_key,),
+        projection=(lambda: capture_projection(wire)) if args.scenario == "answer-after-compaction" else None,
     ) as local_base:
         local_port = urlsplit(local_base).port
         env = {
@@ -121,6 +156,9 @@ def main() -> int:
             "GND_D171_PRODUCT_COMMIT": args.product_commit,
             "GND_D171_HARNESS_HEAD": args.harness_head,
             "GND_D171_ADMISSION": launch_id,
+            "GND_D171_RUN_ID": run_id,
+            "GND_D171_HARNESS_WORKTREE": harness_worktree,
+            "GND_D171_SCENARIO": args.scenario,
         }
         command = shlex.join(["env", *(f"{k}={v}" for k, v in env.items()), "bash", "-c", REMOTE_BOOT])
         managed_exit = None
@@ -136,7 +174,7 @@ def main() -> int:
                 transcript.write("Managed host command exceeded 360 seconds.\n")
         remote_receipt = (
             f"{host}:.local/share/paintedwolf-grounding-bug-bash/evidence/"
-            f"d171-smoke-01a22298/{launch_id}/host-receipt.json"
+            f"{run_id}/{launch_id}/host-receipt.json"
         )
         receipt_copy_exit = None
         try:
@@ -149,13 +187,19 @@ def main() -> int:
             pass
     receipt = json.loads(host_receipt.read_bytes()) if receipt_copy_exit == 0 else {}
     calls = ledger.call_receipts(launch_id)
+    spend = ledger.summary()
     reconciled = _reconciliation(receipt, calls, wire)
+    reconciled["checks"]["spend_complete"] = not (
+        spend["unknown_calls"] or spend["transport_faults"] or spend["calls_outside_bound"]
+    )
+    reconciled["passed"] = all(reconciled["checks"].values())
     report = {
-        "admission": ledger.admission_receipt(launch_id), "calls": calls, "spend": ledger.summary(),
+        "admission": ledger.admission_receipt(launch_id), "calls": calls, "spend": spend,
         "managed_exit": managed_exit, "receipt_copy_exit": receipt_copy_exit,
         "reconciliation": reconciled,
     }
-    (args.out_dir / "smoke-receipt.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n",
+    filename = "smoke-receipt.json" if args.phase == "smoke" else "chat-receipt.json"
+    (args.out_dir / filename).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n",
                                                      encoding="utf-8")
     return 0 if managed_exit == 0 and reconciled["passed"] else 1
 
