@@ -18,8 +18,7 @@ type coordinatorKickResult struct {
 }
 
 func (k *kickSweep) parallelCoordinatorKicks(ctx context.Context, tracker *hoststate.CoverageTracker, reg *anchor.Registry, kicks []string, reps []coordRep) error {
-	// Keep at most two kick recorders live alongside the shared authority set.
-	workers := min(runtime.GOMAXPROCS(0), 2)
+	workers := runtime.GOMAXPROCS(0)
 	if workers == 1 {
 		return k.coordinatorKicks(ctx, reg, kicks, reps)
 	}
