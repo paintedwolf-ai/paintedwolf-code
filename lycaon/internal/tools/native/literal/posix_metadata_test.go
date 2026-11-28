@@ -40,6 +40,10 @@ func TestLsLongReportsOwnerNamesAndUTCTimes(t *testing.T) {
 	seed(t, h.root, map[string]string{"void/": ""})
 	h.exec("", "ls", "-l", "void").expect(t, "ls -l empty dir", "total 0\n", "", 0)
 	h.exec("", "ls", "-ld", "input").expect(t, "ls -ld", row("-rw-r--r--", "10", "2026-01-02 03:04", "input"), "", 0)
+	linkOperand, err := os.Lstat(filepath.Join(h.root, "link"))
+	testutil.FailErr(t, "lstat link operand", err)
+	h.exec("", "ls", "-ldu", "link").expect(t, "ls -ldu link",
+		row("l"+linkOperand.Mode().Perm().String()[1:], "5", "2026-01-02 03:04", "link -> input"), "", 0)
 	big := strings.Repeat("x", 5000)
 	seed(t, h.root, map[string]string{"big/f": big})
 	bigBlocks := int64(rawStat(t, filepath.Join(h.root, "big", "f")).Blocks)
@@ -52,13 +56,18 @@ func TestStatDefaultIsGNUsDescription(t *testing.T) {
 	h := formHarness(t)
 	paths := mustPaths(t, h)
 	describe := func(name, shown, kind string) string {
-		raw := rawStat(t, filepath.Join(h.root, name))
-		st, err := os.Lstat(filepath.Join(h.root, name))
-		testutil.FailErr(t, "lstat", err)
+		path := filepath.Join(h.root, name)
 		bound, err := paths.Bind(t.Context(), name, false)
 		testutil.FailErr(t, "bind "+name, err)
 		observed, err := bound.Stat(false)
 		testutil.FailErr(t, "stat "+name, err)
+		if observed.Mode&os.ModeSymlink != 0 {
+			stamp := unix.NsecToTimeval(fixtureTime.UnixNano())
+			testutil.FailErr(t, "restore link timestamps", unix.Lutimes(path, []unix.Timeval{stamp, stamp}))
+		}
+		raw := rawStat(t, path)
+		st, err := os.Lstat(path)
+		testutil.FailErr(t, "lstat", err)
 		mode := fmt.Sprintf("%04o", uint32(st.Mode().Perm()))
 		perms := modeString(st.Mode())
 		user, group := accountName(lookupUser, raw.Uid), groupName(raw.Gid)
