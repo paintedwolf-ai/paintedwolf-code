@@ -3,12 +3,13 @@
 package repochange
 
 import (
+	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
-	"unsafe"
 
 	"github.com/fsnotify/fsnotify"
 	"golang.org/x/sys/unix"
@@ -73,8 +74,11 @@ func (s *inotifyStream) Add(path string) (uint64, error) {
 		return 0, fsnotify.ErrClosed
 	}
 	wd, err := unix.InotifyAddWatch(s.fd, path, inotifyWatchMask)
-	if wd == -1 {
+	if err != nil {
 		return 0, err
+	}
+	if wd < 0 || wd > math.MaxInt32 {
+		return 0, unix.EOVERFLOW
 	}
 	uwd := uint32(wd)
 	if existing, ok := s.byPath[path]; ok && existing.wd == uwd {
@@ -185,15 +189,26 @@ func (s *inotifyStream) readEvents() {
 			}
 			continue
 		}
-		var offset uint32
-		for offset <= uint32(n-unix.SizeofInotifyEvent) {
-			inEv := (*unix.InotifyEvent)(unsafe.Pointer(&buf[offset]))
-			if inEv.Mask&unix.IN_Q_OVERFLOW != 0 {
+		for offset := 0; offset+unix.SizeofInotifyEvent <= n; {
+			header := buf[offset : offset+unix.SizeofInotifyEvent]
+			wd := binary.NativeEndian.Uint32(header[0:4])
+			mask := binary.NativeEndian.Uint32(header[4:8])
+			nameLen := binary.NativeEndian.Uint32(header[12:16])
+			offset += unix.SizeofInotifyEvent
+			if uint64(nameLen) > uint64(n-offset) {
+				if !s.sendError(io.ErrUnexpectedEOF) {
+					return
+				}
+				break
+			}
+			nameBytes := buf[offset : offset+int(nameLen)]
+			offset += len(nameBytes)
+			if mask&unix.IN_Q_OVERFLOW != 0 {
 				if !s.sendError(fsnotify.ErrEventOverflow) {
 					return
 				}
 			}
-			ev, loss, ok := s.handleEvent(inEv, &buf, offset)
+			ev, loss, ok := s.handleEvent(wd, mask, nameBytes)
 			if !ok {
 				return
 			}
@@ -207,25 +222,23 @@ func (s *inotifyStream) readEvents() {
 					return
 				}
 			}
-			offset += unix.SizeofInotifyEvent + inEv.Len
 		}
 	}
 }
 
-func (s *inotifyStream) handleEvent(inEv *unix.InotifyEvent, buf *[unix.SizeofInotifyEvent * 4096]byte, offset uint32) (fsnotify.Event, watchLoss, bool) {
+func (s *inotifyStream) handleEvent(wd, mask uint32, nameBytes []byte) (fsnotify.Event, watchLoss, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return fsnotify.Event{}, watchLoss{}, false
 	}
-	wd := uint32(inEv.Wd)
 	entry, ok := s.byWd[wd]
 	if !ok {
 		return fsnotify.Event{}, watchLoss{}, true
 	}
 	// Unexpected kernel watch removal (IN_UNMOUNT or unexpected IN_IGNORED
 	// while still present in s.byWd; explicit Remove deletes before RmWatch).
-	if inEv.Mask&(unix.IN_UNMOUNT|unix.IN_IGNORED) != 0 {
+	if mask&(unix.IN_UNMOUNT|unix.IN_IGNORED) != 0 {
 		delete(s.byWd, wd)
 		if s.byPath[entry.path] == entry {
 			delete(s.byPath, entry.path)
@@ -234,10 +247,10 @@ func (s *inotifyStream) handleEvent(inEv *unix.InotifyEvent, buf *[unix.SizeofIn
 	}
 
 	name := entry.path
-	if inEv.Len > 0 {
-		name += "/" + decodeInotifyName(buf, offset, inEv.Len)
+	if len(nameBytes) > 0 {
+		name += "/" + decodeInotifyName(nameBytes)
 	}
-	if inEv.Mask&unix.IN_DELETE_SELF != 0 {
+	if mask&unix.IN_DELETE_SELF != 0 {
 		delete(s.byWd, wd)
 		if s.byPath[entry.path] == entry {
 			delete(s.byPath, entry.path)
@@ -246,19 +259,17 @@ func (s *inotifyStream) handleEvent(inEv *unix.InotifyEvent, buf *[unix.SizeofIn
 			return fsnotify.Event{}, watchLoss{}, true
 		}
 	}
-	if inEv.Mask&unix.IN_MOVE_SELF != 0 {
+	if mask&unix.IN_MOVE_SELF != 0 {
 		delete(s.byWd, wd)
 		if s.byPath[entry.path] == entry {
 			delete(s.byPath, entry.path)
 		}
 		_, _ = unix.InotifyRmWatch(s.fd, wd)
 	}
-	return fsnotify.Event{Name: name, Op: translateInotifyMask(inEv.Mask)}, watchLoss{}, true
+	return fsnotify.Event{Name: name, Op: translateInotifyMask(mask)}, watchLoss{}, true
 }
 
-func decodeInotifyName(buf *[unix.SizeofInotifyEvent * 4096]byte, offset, nameLen uint32) string {
-	start := int(offset + unix.SizeofInotifyEvent)
-	raw := buf[start : start+int(nameLen)]
+func decodeInotifyName(raw []byte) string {
 	end := len(raw)
 	for end > 0 && raw[end-1] == 0 {
 		end--
