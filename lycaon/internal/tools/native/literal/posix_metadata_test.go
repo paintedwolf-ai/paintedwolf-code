@@ -153,6 +153,22 @@ func TestLsInodeSizeTimesAndNumericOwners(t *testing.T) {
 	h.exec("", "ls", "--color=always", "dir").refused(t, "color always", "COMMAND_OPERAND_INVALID")
 }
 
+func TestLsSizeSortUsesMeasuredDirectorySize(t *testing.T) {
+	h := formHarness(t)
+	root := filepath.Join(h.root, "size-order")
+	dir := filepath.Join(root, "a-directory")
+	testutil.FailErr(t, "create size fixture directory", os.MkdirAll(dir, 0o755))
+	directory, err := os.Stat(dir)
+	testutil.FailErr(t, "stat size fixture directory", err)
+	testutil.FailErr(t, "create empty fixture", os.WriteFile(filepath.Join(root, "b-empty"), nil, 0o644))
+	larger := filepath.Join(root, "c-larger")
+	testutil.FailErr(t, "create larger fixture", os.WriteFile(larger, nil, 0o644))
+	testutil.FailErr(t, "size larger fixture", os.Truncate(larger, directory.Size()+1))
+
+	h.exec("", "ls", "-1", "-S", "-r", "size-order").expect(t, "ls reversed size order",
+		"b-empty\na-directory\nc-larger\n", "", 0)
+}
+
 // lsByAccessReversed is dir's names by access time, oldest first, with the
 // reversed name tie-break -r gives.
 func lsByAccessReversed(t *testing.T, h *harness) string {
