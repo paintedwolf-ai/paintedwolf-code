@@ -22,7 +22,7 @@ Matches the exact isolated D1 sidecar launch contract from
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 import os
@@ -59,6 +59,7 @@ from .friction_probe import (
     probe_store_db,
 )
 from .reference_resolver import Citation, PermittedScope, resolve_citation
+from .sidecar_processes import ProcessIdentity, sidecar_tree, signal_owned, stop_owned
 
 
 HARNESS_ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parents[3]
@@ -463,6 +464,8 @@ class IsolatedSidecarProcess:
         self._saved_signal_handlers: dict[int, Any] = {}
         self._interrupt_deferred = False
         self._pending_interrupt: int | None = None
+        self._engine_identity: ProcessIdentity | None = None
+        self._companion_identities: dict[int, ProcessIdentity] = {}
 
         if not self.product_root.is_dir():
             raise FileNotFoundError(f"D1 product_root directory not found: {self.product_root}")
@@ -640,6 +643,7 @@ class IsolatedSidecarProcess:
                 client.health()
                 client.disable_auto_llm()
                 client.probe_manual_boundary()
+                self._record_sidecar_tree()
                 self.manual_boundary_verified = True
                 return client
             except urllib.error.HTTPError as exc:
@@ -667,29 +671,56 @@ class IsolatedSidecarProcess:
             self._deliver_interrupt()
         self._pending_interrupt = None
 
-    def _stop_owned_process(self) -> None:
-        if self.process is None:
+    def _record_sidecar_tree(self) -> None:
+        if self.process is None or (not self.trace_friction and py_platform.system() != "Darwin"):
             return
-        if self.trace_friction and getattr(self, "log_path", None) and self.log_path.is_file():
+        inferior = None
+        if self.trace_friction and self.log_path.is_file():
+            inferior, _ = parse_friction_trace_log(
+                self.log_path.read_text(encoding="utf-8", errors="replace")
+            )
+        engine, children = sidecar_tree(self.process.pid, self.build_command(), inferior)
+        if engine is None:
+            return
+        self._engine_identity = engine
+        self._companion_identities.update((child.pid, child) for child in children)
+        ownership_path = self.config_dir / "ownership.json"
+        if ownership_path.is_file():
+            ownership = json.loads(ownership_path.read_text(encoding="utf-8"))
+            ownership["engine"] = asdict(engine)
+            ownership["companions"] = [asdict(child) for child in self._companion_identities.values()]
+            ownership_path.write_text(
+                json.dumps(ownership, indent=2, sort_keys=True), encoding="utf-8"
+            )
+
+    def _stop_owned_process(self) -> None:
+        process = self.process
+        if process is None:
+            return
+
+        try:
+            self._record_sidecar_tree()
+            if self.trace_friction and self._engine_identity is not None:
+                signal_owned(self._engine_identity, signal.SIGTERM)
+        finally:
             try:
-                owned_pid, _ = parse_friction_trace_log(self.log_path.read_text(encoding="utf-8", errors="replace"))
-                if owned_pid:
-                    check = subprocess.run(
-                        ["ps", "-ww", "-p", str(owned_pid), "-o", "args="],
-                        capture_output=True, text=True, check=False,
-                    )
-                    if check.returncode == 0 and check.stdout.strip() == " ".join(self.build_command()):
-                        os.kill(owned_pid, signal.SIGTERM)
-            except OSError:
-                pass
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=5)
-        self.process = None
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=5)
+            finally:
+                try:
+                    # LLDB can detach without delivering the inferior's pending signal.
+                    if self.trace_friction and self._engine_identity is not None:
+                        stop_owned([self._engine_identity])
+                finally:
+                    stop_owned(list(self._companion_identities.values()), wait_first=True)
+            self._engine_identity = None
+            self._companion_identities.clear()
+            self.process = None
 
     def __enter__(self) -> SidecarSessionClient:
         return self.start()
