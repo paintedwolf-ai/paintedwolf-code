@@ -258,6 +258,8 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	sum.CacheMisses = misses
 	sum.Coverage = tracker.Report()
 	sum.Conditions = tracker.Conditions()
+	// The stock summary outlives the recorder.
+	sum.setCase = nil
 	return sum, nil
 }
 
