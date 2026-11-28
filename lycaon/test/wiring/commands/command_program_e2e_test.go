@@ -229,8 +229,8 @@ func TestCommandProgramNativePipelineDeliversThroughProvider(t *testing.T) {
 	p := newProgramHost(t)
 	s := p.program(t, `cat notes.txt | head -n 1; grep -c note notes.txt | tr -d '\n'; printf ' %s\n' "${MISSING:-done}"`, "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-	if result := s.result(t); !strings.Contains(result, "first note") || strings.Contains(result, "second note") || !strings.Contains(result, `2 done`) {
-		t.Fatalf("delivered result = %q", result)
+	if result := s.outcome(t, "program-1"); result.State != "completed" || result.Stdout != "first note\n2 done\n" {
+		t.Fatalf("outcome = %+v", result)
 	}
 	requireExecutions(t, s.executions(t), "read=completed", "grep=completed")
 	if state := s.programState(t); state != "completed" {
@@ -242,8 +242,8 @@ func TestCommandProgramExternalLaunchDeliversThroughProvider(t *testing.T) {
 	p := newProgramHost(t)
 	s := p.program(t, "go version", "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-	if result := s.result(t); !strings.Contains(result, "go version go") {
-		t.Fatalf("delivered result = %q", result)
+	if result := s.outcome(t, "program-1"); result.State != "completed" || !strings.Contains(result.Stdout, "go version go") {
+		t.Fatalf("outcome = %+v", result)
 	}
 	requireExecutions(t, s.executions(t), "command=completed")
 }
@@ -275,8 +275,8 @@ func TestCommandProgramApprovalRequiredExternalRunsAfterApproval(t *testing.T) {
 	_, err := s.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(s.h.OwnerCtx(t, ctx), s.session, checkpoint.ID, "approve_current_action")
 	testutil.FailErr(t, "approve launch", err)
 	testutil.FailErr(t, "prompt", <-done)
-	if result := s.result(t); !strings.Contains(result, "darwin") && !strings.Contains(result, "linux") {
-		t.Fatalf("delivered result = %q", result)
+	if result := s.outcome(t, "program-1"); result.State != "completed" || (strings.TrimSpace(result.Stdout) != "darwin" && strings.TrimSpace(result.Stdout) != "linux") {
+		t.Fatalf("outcome = %+v", result)
 	}
 	requireExecutions(t, s.executions(t), "command=completed")
 }
@@ -347,9 +347,9 @@ func TestCommandProgramReceiptsCarryJobsConflictsAndPreviews(t *testing.T) {
 	p := newProgramHost(t)
 	s := p.program(t, `head -n 1 notes.txt; sleep 30 & kill %1; printf 'old\n' > target.txt; sh -c 'printf changed > target.txt; printf produced' > target.txt`, "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-	result := s.result(t)
-	if !strings.Contains(result, "COMMAND_REVISION_CONFLICT") || !strings.Contains(result, "first note") {
-		t.Fatalf("conflict program result = %q", result)
+	result := s.outcome(t, "program-1")
+	if result.StopCode != "COMMAND_REVISION_CONFLICT" || !strings.Contains(result.Stdout, "first note") {
+		t.Fatalf("conflict program result = %+v", result)
 	}
 	var path, expected, observed string
 	testutil.FailErr(t, "read conflict receipt", s.h.DB.QueryRowContext(t.Context(), `SELECT conflict_path, conflict_expected_revision, conflict_observed_revision FROM invocation_program_executions WHERE conflict_path != ''`).Scan(&path, &expected, &observed))
@@ -498,8 +498,8 @@ func TestCommandProgramTeeAndRedirectShareTheProgressGate(t *testing.T) {
 		t.Run(c.name+" with progress", func(t *testing.T) {
 			s := p.program(t, c.program, "")
 			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-			if result := s.result(t); strings.Contains(result, "PROGRESS_MISSING") || !strings.Contains(result, `"completed_effects": 1`) {
-				t.Fatalf("%s did not publish: %s", c.name, result)
+			if result := s.outcome(t, "program-1"); result.State != "completed" || result.StopCode != "" || result.CompletedEffects != 1 {
+				t.Fatalf("%s did not publish: %+v", c.name, result)
 			}
 			if got := s.programState(t); got != "completed" {
 				t.Fatalf("program state = %q, want completed", got)
@@ -550,9 +550,9 @@ func TestCommandProgramWcMultiFilePaddingMatchesGNU(t *testing.T) {
 	testutil.FailErr(t, "seed one.txt", os.WriteFile(filepath.Join(s.dir, "one.txt"), []byte("a\n"), 0o644))
 	testutil.FailErr(t, "seed ten.txt", os.WriteFile(filepath.Join(s.dir, "ten.txt"), []byte("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"), 0o644))
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-	result := s.result(t)
+	result := s.outcome(t, "program-1")
 	want := " 1 one.txt\n10 ten.txt\n11 total\n 1  1  2 one.txt\n10 10 21 ten.txt\n11 11 23 total\n"
-	if !strings.Contains(result, want) {
-		t.Fatalf("wc output = %q, want substring %q", result, want)
+	if result.Status != 0 || result.Stdout != want {
+		t.Fatalf("wc outcome = %+v, want stdout %q", result, want)
 	}
 }
