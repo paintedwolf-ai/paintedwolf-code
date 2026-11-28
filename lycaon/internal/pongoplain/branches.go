@@ -1,6 +1,7 @@
 package pongoplain
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -104,6 +105,14 @@ func (r *BranchRecorder) recordRender(name string) {
 
 // ActiveBranchRecorder is the opt-in global recorder consulted by tracked tags.
 var ActiveBranchRecorder atomic.Pointer[BranchRecorder]
+
+type branchRecorderKey struct{}
+
+// WithBranchRecorder directs a render's branch observations to recorder while
+// branch recording is active.
+func WithBranchRecorder(ctx context.Context, recorder *BranchRecorder) context.Context {
+	return context.WithValue(ctx, branchRecorderKey{}, recorder)
+}
 
 // InlineTemplateID returns the deterministic synthetic filename used when
 // Compile parses an isolated template string.
