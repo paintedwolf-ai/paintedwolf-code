@@ -154,6 +154,81 @@ def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, sessio
     return receipts
 
 
+def _run_engine_case(
+    *, scenario: Scenario, sidecar: ExplorationSidecar, workspace: Path, base: str, key: str,
+    result: dict, capture: Path | None, fixture_context_length: int | None, timeout: float,
+) -> None:
+    with sidecar as client:
+        result["provenance"] = asdict(sidecar.build_run_manifest())
+        result["provider_boundary_verified"] = sidecar.provider_boundary_verified
+        result["effective_pools"] = configure_fireworks(
+            client, base, key, fixture_context_length=fixture_context_length,
+        )
+        project = client.create_project(workspace)["id"]
+        session = client.request("/v1/sessions", {
+            "project_id": project, "posture": "build", "mode": scenario.mode,
+        })["id"]
+        result["session_id"] = session
+        client.wait_session_ready(session, timeout=timeout)
+        is_compaction = scenario.selector == "answer-after-compaction"
+        if is_compaction:
+            if capture is None:
+                raise RuntimeError("The compaction case requires access to transport projections.")
+            client.request("/harness/model-limit", {"session_id": session, "limit": 160})
+            initial = client.request(f"/v1/sessions/{session}/context")["compaction_generation"]
+            before = _requests(capture)
+        turn = _turn(client, session, scenario.prompt, timeout)
+        result["turns"] = [turn]
+        if is_compaction:
+            result["compaction"], next_turn = _compacted_turn(
+                client, sidecar, session, capture, timeout, before=before, initial_generation=initial,
+            )
+            if next_turn is not None:
+                result["turns"].append(next_turn)
+        result["sessions"] = _typed_session_receipts(
+            sidecar, result["turns"][-1]["execution"], session,
+        )
+        result["host_model_calls"] = _model_calls(sidecar.store_db_path)
+        if any((call["provider_id"], call["model"]) != (PROVIDER_ID, MODEL)
+               for call in result["host_model_calls"]):
+            raise RuntimeError("An isolated engine call escaped the selected provider and model.")
+
+
+def run_forwarded_smoke(
+    *, engine_bin: Path, product_root: Path, expected_sha256: str, expected_commit: str,
+    output: Path, provider_base: str, disposable_key: str, admission_id: str,
+) -> dict:
+    """Run the approved smoke with a remote client of the workstation admission transport."""
+    scenario = SCENARIOS[0]
+    _require_product_commit(product_root, expected_commit)
+    if not expected_sha256 or not disposable_key or not admission_id:
+        raise ValueError("The forwarded smoke requires an exact engine and an existing admission.")
+    output.mkdir(mode=0o700)
+    result = {"selector": scenario.selector, "mode": scenario.mode, "admission_id": admission_id}
+    try:
+        with TemporaryDirectory(prefix="gb09-forwarded-") as scratch:
+            root = Path(scratch)
+            workspace = root / "workspace"
+            prepare_workspace(workspace, scenario)
+            sidecar = ExplorationSidecar(
+                engine_bin, product_root=product_root, config_dir=root / "config", workspace_dir=workspace,
+                expected_sha256=expected_sha256, trace_friction=True,
+            )
+            _run_engine_case(
+                scenario=scenario, sidecar=sidecar, workspace=workspace, base=provider_base,
+                key=disposable_key, result=result, capture=None, fixture_context_length=None, timeout=120,
+            )
+    finally:
+        _json(output / "host-receipt.json", result)
+    return result
+
+
+def _require_product_commit(product_root: Path, expected_commit: str) -> None:
+    commit = subprocess.check_output(["git", "-C", str(product_root), "rev-parse", "HEAD"], text=True).strip()
+    if commit != expected_commit:
+        raise ValueError("Product checkout differs from the requested exploration baseline.")
+
+
 def run_chat(
     *,
     scenario: Scenario,
@@ -171,9 +246,7 @@ def run_chat(
 ) -> dict:
     if scenario not in SCENARIOS or not expected_sha256 or not expected_commit or upstream is None:
         raise ValueError("The exploration requires a fixed scenario, exact product identity and an explicit transport.")
-    commit = subprocess.check_output(["git", "-C", str(product_root), "rev-parse", "HEAD"], text=True).strip()
-    if commit != expected_commit:
-        raise ValueError("Product checkout differs from the requested exploration baseline.")
+    _require_product_commit(product_root, expected_commit)
     output.mkdir(mode=0o700)
     launch_id = str(uuid4())
     result = {"selector": scenario.selector, "mode": scenario.mode, "admission_id": launch_id}
@@ -191,38 +264,11 @@ def run_chat(
             ledger.admit_chat(platform, scenario.selector, launch_id)
             with admitting_transport(
                 ledger, key=key, chat=launch_id, output_limit=1024, capture_dir=capture, upstream=upstream,
-            ) as base, sidecar as client:
-                result["provenance"] = asdict(sidecar.build_run_manifest())
-                result["provider_boundary_verified"] = sidecar.provider_boundary_verified
-                result["effective_pools"] = configure_fireworks(
-                    client, base, key, fixture_context_length=fixture_context_length,
+            ) as base:
+                _run_engine_case(
+                    scenario=scenario, sidecar=sidecar, workspace=workspace, base=base, key=key,
+                    result=result, capture=capture, fixture_context_length=fixture_context_length, timeout=timeout,
                 )
-                project = client.create_project(workspace)["id"]
-                session = client.request("/v1/sessions", {
-                    "project_id": project, "posture": "build", "mode": scenario.mode,
-                })["id"]
-                result["session_id"] = session
-                client.wait_session_ready(session, timeout=timeout)
-                is_compaction = scenario.selector == "answer-after-compaction"
-                if is_compaction:
-                    client.request("/harness/model-limit", {"session_id": session, "limit": 160})
-                    initial = client.request(f"/v1/sessions/{session}/context")["compaction_generation"]
-                    before = _requests(capture)
-                turn = _turn(client, session, scenario.prompt, timeout)
-                result["turns"] = [turn]
-                if is_compaction:
-                    result["compaction"], next_turn = _compacted_turn(
-                        client, sidecar, session, capture, timeout, before=before, initial_generation=initial,
-                    )
-                    if next_turn is not None:
-                        result["turns"].append(next_turn)
-                result["sessions"] = _typed_session_receipts(
-                    sidecar, result["turns"][-1]["execution"], session,
-                )
-                result["host_model_calls"] = _model_calls(sidecar.store_db_path)
-                if any((call["provider_id"], call["model"]) != (PROVIDER_ID, MODEL)
-                       for call in result["host_model_calls"]):
-                    raise RuntimeError("An isolated engine call escaped the selected provider and model.")
     finally:
         result["calls"] = ledger.call_receipts(launch_id)
         result["spend"] = ledger.summary()

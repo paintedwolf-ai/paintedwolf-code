@@ -27,6 +27,34 @@ class SpendTests(TestCase):
             resumed.admit_chat("linux", "extra-case", "replacement")
         self.assertEqual(resumed.summary()["chat_count"], 12)
 
+    def test_distinguishes_smoke_repetitions_and_cross_platform_followups(self):
+        for platform in PLATFORMS:
+            self.ledger.admit_chat(platform, self.selector, f"{platform}-smoke", phase="smoke")
+            with self.assertRaises(SpendRefused):
+                self.ledger.admit_chat(platform, SCENARIOS[1].selector, f"{platform}-wrong", phase="smoke")
+            for case in SCENARIOS:
+                for repetition in range(1, 4):
+                    self.ledger.admit_chat(
+                        platform, case.selector, f"{platform}-{case.selector}-{repetition}",
+                        phase="qualification", repetition=repetition,
+                    )
+            with self.assertRaises(SpendRefused):
+                self.ledger.admit_chat(
+                    platform, self.selector, f"{platform}-repeat", phase="qualification", repetition=4,
+                )
+        for repetition, platform in enumerate(PLATFORMS, 1):
+            self.ledger.admit_chat(
+                platform, self.selector, f"{platform}-followup", phase="followup", repetition=repetition,
+                finding_class="path-binding", purpose="Shrink the coordinate mismatch.",
+            )
+        with self.assertRaises(SpendRefused):
+            self.ledger.admit_chat(
+                "linux", self.selector, "extra-followup", phase="followup", repetition=1,
+                finding_class="path-binding", purpose="Duplicate follow-up.",
+            )
+        self.assertEqual(self.ledger.summary()["chats_by_phase"], {"smoke": 2, "qualification": 36, "followup": 2})
+        self.assertEqual(self.ledger.admission_receipt("linux-followup")["purpose"], "Shrink the coordinate mismatch.")
+
     def test_reservations_are_transactional_and_reconcile_actual_cached_usage(self):
         self.ledger.admit_chat("linux", self.selector, "session")
 

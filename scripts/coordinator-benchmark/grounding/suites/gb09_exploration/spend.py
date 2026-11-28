@@ -60,6 +60,16 @@ class SpendLedger:
                     selector TEXT NOT NULL,
                     UNIQUE (platform, selector)
                 );
+                CREATE TABLE IF NOT EXISTS chat_admission_details (
+                    session TEXT PRIMARY KEY REFERENCES chats(session),
+                    selector TEXT NOT NULL,
+                    phase TEXT NOT NULL,
+                    repetition INTEGER NOT NULL,
+                    finding_class TEXT NOT NULL,
+                    purpose TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS unique_followup_per_finding
+                    ON chat_admission_details(finding_class, repetition) WHERE phase = 'followup';
                 CREATE TABLE IF NOT EXISTS calls (
                     request TEXT PRIMARY KEY,
                     session TEXT NOT NULL REFERENCES chats(session),
@@ -88,16 +98,54 @@ class SpendLedger:
         finally:
             db.close()
 
-    def admit_chat(self, platform: str, selector: str, session: str) -> None:
-        """Reserve one of the twelve enumerated chats before sending its first prompt."""
-        if platform not in PLATFORMS or selector not in {s.selector for s in SCENARIOS} or not session:
-            raise SpendRefused("Chat is outside the D11 scenario and platform matrix.")
+    def admit_chat(
+        self, platform: str, selector: str, session: str, *, phase: str = "offline",
+        repetition: int = 1, finding_class: str = "", purpose: str = "",
+    ) -> None:
+        """Reserve an identified scenario, repetition or bounded follow-up slot."""
+        if platform not in PLATFORMS or selector not in {case.selector for case in SCENARIOS} or not session:
+            raise SpendRefused("Chat is outside the GB09 scenario and platform matrix.")
+        if type(repetition) is not int:
+            raise SpendRefused("A chat repetition must be an integer.")
+        if phase == "offline":
+            admitted = repetition == 1 and not (finding_class or purpose)
+            slot = selector
+        elif phase == "smoke":
+            admitted = selector == "explain-four-files" and repetition == 1 and not (finding_class or purpose)
+            slot = f"smoke:{selector}"
+        elif phase == "qualification":
+            admitted = 1 <= repetition <= 3 and not (finding_class or purpose)
+            slot = f"qualification:{repetition}:{selector}"
+        elif phase == "followup":
+            finding_class, purpose = finding_class.strip(), purpose.strip()
+            admitted = 1 <= repetition <= 2 and bool(finding_class and purpose)
+            # The separate unique index imposes the cross-platform per-finding limit.
+            slot = f"followup:{repetition}:{finding_class}"
+        else:
+            raise SpendRefused("Invalid GB09 admission phase.")
+        if not admitted:
+            raise SpendRefused("Chat exceeds its GB09 phase or repetition scope.")
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                db.execute("INSERT INTO chats VALUES (?, ?, ?)", (session, platform, selector))
+                db.execute("INSERT INTO chats VALUES (?, ?, ?)", (session, platform, slot))
+                db.execute(
+                    "INSERT INTO chat_admission_details VALUES (?, ?, ?, ?, ?, ?)",
+                    (session, selector, phase, repetition, finding_class, purpose),
+                )
             except sqlite3.IntegrityError as error:
-                raise SpendRefused("The chat or its platform/scenario has already been admitted.") from error
+                raise SpendRefused("The chat or its GB09 slot has already been admitted.") from error
+
+    def admission_receipt(self, session: str) -> dict:
+        with self._db() as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute(
+                """SELECT chats.platform, details.* FROM chat_admission_details details
+                   JOIN chats USING (session) WHERE details.session = ?""", (session,),
+            ).fetchone()
+        if row is None:
+            raise SpendRefused("The requested GB09 admission has no phase receipt.")
+        return dict(row)
 
     def reserve(self, session: str, request: str, *, max_input: int, max_output: int) -> int:
         """Set aside a call's no-cache upper bound before it reaches Fireworks."""
@@ -166,6 +214,11 @@ class SpendLedger:
     def summary(self) -> dict:
         with self._db() as db:
             count = db.execute("SELECT count(*) FROM chats").fetchone()[0]
+            phases = dict(db.execute("""
+                SELECT coalesce(details.phase, 'offline'), count(*)
+                FROM chats LEFT JOIN chat_admission_details details USING (session)
+                GROUP BY coalesce(details.phase, 'offline')
+            """))
             charged, held, calls_unknown, breached = db.execute("""
                 SELECT coalesce(sum(charged), 0),
                        coalesce(sum(CASE WHEN charged IS NULL THEN reserved END), 0),
@@ -178,6 +231,7 @@ class SpendLedger:
             "price_schedule": "standard",
             "price_source": PRICING_URL,
             "chat_count": count,
+            "chats_by_phase": phases,
             "charged_nano_usd": charged,
             "reserved_nano_usd": held,
             "unknown_calls": calls_unknown,

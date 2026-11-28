@@ -101,12 +101,13 @@ def _usage(raw: bytes) -> Usage | None:
 @contextmanager
 def admitting_transport(
     ledger: SpendLedger, *, key: str, chat: str, output_limit: int,
-    capture_dir: Path | None = None, upstream=_upstream,
+    capture_dir: Path | None = None, upstream=_upstream, protected_values: tuple[str, ...] = (),
 ):
     """Yield the base URL used by every pool of one isolated engine."""
     if not key or type(output_limit) is not int or not 1 <= output_limit < CONTEXT_TOKENS:
         raise ValueError("Fireworks transport requires a credential and a positive output bound.")
     authenticate = "Bearer " + key
+    protected = tuple(value.encode("utf-8") for value in (key, *protected_values) if value)
     if capture_dir is not None:
         capture_dir.mkdir(mode=0o700)
 
@@ -156,7 +157,7 @@ def admitting_transport(
                 if len(source) != size:
                     raise ValueError("Incomplete request")
                 body, max_input, max_output = _request_with_bounds(source, output_limit)
-                if key.encode("utf-8") in body:
+                if any(value in body for value in protected):
                     raise SpendRefused("The provider credential must not occur in model input.")
                 request_id = uuid4().hex
                 ledger.reserve(chat, request_id, max_input=max_input, max_output=max_output)
@@ -173,10 +174,18 @@ def admitting_transport(
             try:
                 response = upstream(key, CHAT_PATH, body)
             except OSError:
+                self._record_transfer(request_id, "connection_error")
                 self._reject(502, "GB09_PROVIDER_TRANSFER_INCOMPLETE")
                 return
             with response:
+                self._record_transfer(request_id, "response_headers", status=response.status)
                 self._reply(response, request_id, max_input=max_input)
+
+        def _record_transfer(self, request_id: str, outcome: str, *, status: int | None = None):
+            if capture_dir is not None:
+                (capture_dir / f"{request_id}-transfer.json").write_bytes(
+                    _encode({"outcome": outcome, "status": status})
+                )
 
         def _reply(self, response, request_id: str = "", *, max_input: int = 0):
             content_type = response.headers.get("Content-Type", "application/json")
@@ -192,6 +201,10 @@ def admitting_transport(
             connected = True
             receipt = None
             for chunk in chunks:
+                if any(value in chunk for value in protected):
+                    if request_id:
+                        ledger.record_transport_fault(request_id, "credential_in_provider_response")
+                    return
                 encoded = chunk[6:].strip() if stream and chunk.startswith(b"data: ") else b""
                 if not stream:
                     encoded = chunk
