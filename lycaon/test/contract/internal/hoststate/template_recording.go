@@ -8,12 +8,19 @@ import (
 	"github.com/lycaon/lycaon/internal/pongoplain"
 )
 
+type templateRecorderKey struct{}
+
+func scopedTemplateRecorder(ctx context.Context) *pongoplain.BranchRecorder {
+	recorder, _ := ctx.Value(templateRecorderKey{}).(*pongoplain.BranchRecorder)
+	return recorder
+}
+
 // ForkTemplateRecording captures one render sequence with the current case
 // label and without installing a process-wide recorder.
 func (t *CoverageTracker) ForkTemplateRecording(ctx context.Context) (context.Context, *CoverageTracker) {
 	fork := t.Fork()
 	fork.currentCase.Store(t.currentCase.Load())
-	return pongoplain.WithBranchRecorder(ctx, fork.templateRec), fork
+	return context.WithValue(ctx, templateRecorderKey{}, fork.templateRec), fork
 }
 
 // MergeTemplateRecording joins a completed fork in original render order.

@@ -121,8 +121,10 @@ func executeWithHook(
 	state := &executionState{ctx: ctx, onStep: onStep, unobserved: unobserved}
 	normalized[execStateKey] = state
 	if rec := state.recorder(); rec != nil {
-		if scoped, _ := ctx.Value(branchRecorderKey{}).(*BranchRecorder); scoped != nil {
-			state.scopedRecorder, rec = scoped, scoped
+		if rec.SelectRecorder != nil {
+			if scoped := rec.SelectRecorder(ctx); scoped != nil {
+				state.scopedRecorder, rec = scoped, scoped
+			}
 		}
 		if name, ok := templateName(tpl); ok {
 			rec.recordRender(name)

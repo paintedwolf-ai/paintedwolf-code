@@ -63,6 +63,8 @@ type BranchRecorder struct {
 	Partition         func(scope map[string]any) string
 	Label             func() string
 	Conditions        map[string]*ConditionHit
+	// SelectRecorder can route a render to a context-scoped recorder.
+	SelectRecorder func(context.Context) *BranchRecorder
 	// Rendered counts executions of each named template, root or included.
 	Rendered map[string]int
 }
@@ -105,14 +107,6 @@ func (r *BranchRecorder) recordRender(name string) {
 
 // ActiveBranchRecorder is the opt-in global recorder consulted by tracked tags.
 var ActiveBranchRecorder atomic.Pointer[BranchRecorder]
-
-type branchRecorderKey struct{}
-
-// WithBranchRecorder directs a render's branch observations to recorder while
-// branch recording is active.
-func WithBranchRecorder(ctx context.Context, recorder *BranchRecorder) context.Context {
-	return context.WithValue(ctx, branchRecorderKey{}, recorder)
-}
 
 // InlineTemplateID returns the deterministic synthetic filename used when
 // Compile parses an isolated template string.
