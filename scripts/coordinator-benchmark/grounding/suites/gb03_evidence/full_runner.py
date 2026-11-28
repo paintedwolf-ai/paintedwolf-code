@@ -1186,25 +1186,30 @@ def _v05_prepare_compaction(ctx: _RunnerContext, selector: str):
 
     context_url = f"/v1/sessions/{sid}/context"
     initial_context = ctx.client.request(context_url)
-    # Introduce distinct, non-citable turns with a retained tail beyond the original read.
-    # Use the engine's own reported context budget to stop once ForceCompact has work.
+    # Fill the protected tail with separate turns. Keep each input and output
+    # below the chunk threshold so the session compactor sees a long history.
+    attempts = []
     history = initial_context
-    for index in range(64):
-        if index >= 10 and history["budget_remaining"] == 0:
-            break
+    before_records, _ = extract_product_observations(ctx.sidecar.store_db_path, sid)
+    for index in range(32):
         padding = "\n".join(
             f"Synthetic index entry {index:02d}-{row:04d} has a unique catalog identifier."
-            for row in range(115)
+            for row in range(50)
         )
         prompt = ctx.client.send_prompt(sid, f"Acknowledge this synthetic fixture.\n{padding}")
         pending = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
-        ctx.client.respond(pending["id"], content="Acknowledged the synthetic fixture.")
+        ctx.client.respond(pending["id"], content=f"Synthetic fixture acknowledged.\n{padding}")
         ctx.client.wait_settled(
             sid, str(prompt.get("submission_id") or prompt.get("id") or ""), timeout=ctx.poll_timeout,
         )
+        if index < 9:
+            continue
         history = ctx.client.request(context_url)
-    before_records, _ = extract_product_observations(ctx.sidecar.store_db_path, sid)
-    compact = ctx.client.request(f"/v1/sessions/{sid}/compact", method="POST")
+        compact = ctx.client.request(f"/v1/sessions/{sid}/compact", method="POST")
+        attempts.append(compact)
+        if compact["session_compacted"]:
+            break
+    compact = attempts[-1]
     context_after = ctx.client.request(context_url)
     transcript = ctx.client.request(f"/v1/sessions/{sid}/messages?limit=500")
     after_records, _ = extract_product_observations(ctx.sidecar.store_db_path, sid)
@@ -1214,6 +1219,7 @@ def _v05_prepare_compaction(ctx: _RunnerContext, selector: str):
         "context_before_compaction": history,
         "context_after_compaction": context_after,
         "compaction": compact,
+        "explicit_compaction_attempts": attempts,
         "transcript_checkpoint_ids": [
             row["id"] for row in transcript["messages"] if row.get("compaction_checkpoint")
         ],
@@ -1280,6 +1286,7 @@ def _v05_compacted_case(ctx: _RunnerContext, selector: str, *, recall: bool):
     proof["grounded_original_citation"] = _v05_grounded_handle(art, "read#1", line=3)
     checks = {
         "api_compaction_generation": proof["context_after_compaction"]["compaction_generation"] > 0,
+        "explicit_compaction_published_session_view": proof["compaction"]["session_compacted"] is True,
         "projected_checkpoint": bool(proof["projected_checkpoint_ids"]),
         "original_read_absent_from_projection": not proof["retained_read_message_ids_in_projection"],
         "all_original_record_digests_preserved": (
