@@ -783,6 +783,8 @@ func TestDiagnosticCancellationInWalkAndBeforeReportPublish(t *testing.T) {
 
 		writerEntered := make(chan struct{})
 		releaseWriter := make(chan struct{})
+		release := sync.OnceFunc(func() { close(releaseWriter) })
+		defer release()
 		var hookOnce sync.Once
 		sampler.beforeWrite = func() {
 			hookOnce.Do(func() {
@@ -808,6 +810,8 @@ func TestDiagnosticCancellationInWalkAndBeforeReportPublish(t *testing.T) {
 		// Writer 2 waits on cancellation-aware admission; canceling ctx2 must unblock it
 		// immediately WITHOUT waiting for Writer 1 to release.
 		ctx2, cancel2 := context.WithCancel(t.Context())
+		defer cancel2()
+		admission := &structuralWaitingContext{Context: ctx2, waiting: make(chan struct{})}
 		rep2 := &DiagnosticReport{
 			ProjectID:          "p2",
 			RootID:             "r2",
@@ -817,9 +821,13 @@ func TestDiagnosticCancellationInWalkAndBeforeReportPublish(t *testing.T) {
 		}
 		writer2Done := make(chan error, 1)
 		go func() {
-			writer2Done <- sampler.retainAndWrite(ctx2, reportPath, rep2, nil, 8, func() bool { return true })
+			writer2Done <- sampler.retainAndWrite(admission, reportPath, rep2, nil, 8, func() bool { return true })
 		}()
-		time.Sleep(15 * time.Millisecond)
+		select {
+		case <-admission.waiting:
+		case <-time.After(time.Second):
+			t.Fatal("second writer did not reach cancellation-aware admission")
+		}
 		cancel2()
 
 		select {
@@ -832,7 +840,7 @@ func TestDiagnosticCancellationInWalkAndBeforeReportPublish(t *testing.T) {
 		}
 
 		// Writer 1 (already admitted) completes cleanly when released.
-		close(releaseWriter)
+		release()
 		testutil.FailErr(t, "admitted writer1", <-writer1Done)
 
 		// Writer 3 rejected by owner admit() check (simulating detach/Drain after acquire).
