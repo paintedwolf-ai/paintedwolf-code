@@ -144,6 +144,10 @@ def build_inprocess_cases(
 
     def _add_fixed_slot(fx: GB04FixedFixture) -> None:
         cid = fx.spec.selector
+        copied_tags = {
+            tag for record in fx.delivery_log.records if record.printed_other_numbers
+            for tag in record.delivery_tags
+        }
         cases.append(
             {
                 "case_id": cid,
@@ -155,7 +159,11 @@ def build_inprocess_cases(
                     fx.delivery_log, fx.scope, confirm_numbered_source=fx.confirm_numbered_source,
                 ),
                 "permitted_artifacts": sorted(fx.scope.permitted_artifacts or ()),
-                "citations": [_serialize_citation(c) for c in fx.citations],
+                "citations": [
+                    {"citation_id": cit.citation_id, "raw": cit.raw, "parse_raw": True}
+                    if cit.raw in copied_tags else _serialize_citation(cit)
+                    for cit in fx.citations
+                ],
             }
         )
         exp_cits = tuple(

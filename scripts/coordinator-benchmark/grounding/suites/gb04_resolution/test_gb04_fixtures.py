@@ -199,9 +199,15 @@ class TestGB04FixedFixtures(unittest.TestCase):
         self.assertTrue(v_no_exc.disputed_expectation)
         self.assertEqual(v_with_exc.expected_exact_verdict, "matched")
         self.assertFalse(v_with_exc.disputed_expectation)
-        self.assertEqual(v_copied_tag.expected_exact_verdict, "matched")
+        self.assertEqual(v_copied_tag.expected_exact_verdict, "traced")
         self.assertEqual(v_copied_tag.reason, "copied_host_delivery_tag")
-        self.assertTrue(v_copied_tag.disputed_expectation)
+        self.assertFalse(v_copied_tag.disputed_expectation)
+        from grounding.suites.gb04_resolution.inprocess_runner import build_inprocess_cases
+        cases, _ = build_inprocess_cases(base_seed="20261127", platform="linux", families=("R03",))
+        copied_case = next(case for case in cases if case["selector"] == fx_f3.spec.selector)
+        self.assertEqual(copied_case["citations"][2], {
+            "citation_id": "c3", "raw": "[command#1 internal/b.go:1-2]", "parse_raw": True,
+        })
 
     def test_r05_refusal_reasons_and_replacement_uniqueness(self) -> None:
         reasons: set[str] = set()
