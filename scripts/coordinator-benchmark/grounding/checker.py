@@ -408,6 +408,7 @@ def check_slot(
     require_friction: bool = False,
     check_records: bool = True,
     assert_exact_verdicts: bool = False,
+    reference_verdicts: Sequence[ReferenceVerdict] | None = None,
 ) -> CheckResult:
     """Evaluate one slot outcome strictly in D4 priority order.
 
@@ -422,9 +423,12 @@ def check_slot(
     elif require_friction:
         missing_instr = "Missing D10 friction counters (friction_before / friction_after)"
 
-    ref_verdicts: list[ReferenceVerdict] = [
-        resolve_citation(delivery_log, c, scope) for c in citations
-    ]
+    ref_verdicts = (
+        [resolve_citation(delivery_log, citation, scope) for citation in citations]
+        if reference_verdicts is None else reference_verdicts
+    )
+    if len(ref_verdicts) != len(citations):
+        raise ValueError("Expected one reference verdict per citation")
     defects: list[Defect] = []
 
     # GB02-R1: Join citations and product verdicts by stable occurrence_id (citation_id)

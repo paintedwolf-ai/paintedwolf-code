@@ -86,6 +86,7 @@ class TestGB04FixedFixtures(unittest.TestCase):
                 fx.scope,
                 outcome,
                 assert_exact_verdicts=fx.spec.assert_exact_verdicts,
+                reference_verdicts=fx.expected_verdicts,
             )
             self.assertTrue(res.passed, f"{selector} failed healthy check_slot: {res.defects}")
             self.assertEqual(res.status, "pass")
