@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/test/commandconformance"
@@ -171,14 +172,26 @@ var baseContractCases = []contractCase{
 }
 
 func TestCommandLanguageContracts(t *testing.T) {
+	started := time.Now()
 	runner := newConformanceRunner(t, gate.PostureLight, true)
+	t.Logf("te04 runner_setup_ns=%d", time.Since(started).Nanoseconds())
 	for _, c := range contractCases {
 		t.Run(c.ID, func(t *testing.T) {
 			input := c.Case
+			started := time.Now()
 			if c.Prepare != nil {
 				input = c.Prepare(t, input)
 			}
-			verifyContract(t, c, runner.runCase(t, input))
+			prepare := time.Since(started)
+			phases := contractPhases{}
+			obs := runner.runMeasuredR11Case(t, input, phases)
+			started = time.Now()
+			verifyContract(t, c, obs)
+			compare := time.Since(started)
+			t.Logf("te04 phases_ns prepare=%d fixture=%d project_session=%d seed_progress=%d prompt=%d transcript=%d settlement=%d observation=%d compare=%d workspace_entries=%d command_receipts=%d",
+				prepare.Nanoseconds(), phases["fixture"].Nanoseconds(), phases["project_session"].Nanoseconds(), phases["seed_progress"].Nanoseconds(),
+				phases["prompt"].Nanoseconds(), phases["transcript"].Nanoseconds(), phases["settlement"].Nanoseconds(),
+				phases["read_observations"].Nanoseconds(), compare.Nanoseconds(), len(input.Workspace(runner.seed)), len(obs.ChildReceipts))
 		})
 	}
 }
