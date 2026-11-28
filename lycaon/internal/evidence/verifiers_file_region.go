@@ -29,6 +29,7 @@ func VerifyFileRegion(rec Record, claim Claim) (bool, string) {
 	}
 
 	if claim.Line <= 0 && excerpt != "" {
+		rec.Body, _ = providerExcerptBodies(rec)
 		if excerptInRecordBodies(rec, excerpt) {
 			return true, ""
 		}
@@ -39,8 +40,12 @@ func VerifyFileRegion(rec Record, claim Claim) (bool, string) {
 		if excerptAtCitedLine(rec, claimPath, claim.Line, excerpt, EvidenceLineBindWindow) {
 			return true, ""
 		}
-		if rec.Survey && excerptInRecordBodies(rec, excerpt) {
-			return true, ""
+		if rec.Survey {
+			var sourceVersion bool
+			rec.Body, sourceVersion = providerExcerptBodies(rec)
+			if !sourceVersion && excerptInRecordBodies(rec, excerpt) {
+				return true, ""
+			}
 		}
 		return false, ""
 	}
