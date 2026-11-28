@@ -35,6 +35,7 @@ func (k *kickSweep) parallelCoordinatorKicks(ctx context.Context, tracker *hosts
 				taskCtx, fork := tracker.ForkTemplateRecording(ctx)
 				result.recorder = fork
 				sweep := *k
+				sweep.cache = hoststate.NewRenderCache()
 				sweep.rendered = 0
 				sweep.report = func(violation string) {
 					result.violations = append(result.violations, violation)
