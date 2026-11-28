@@ -39,7 +39,7 @@ def read_development_key(config: Path) -> str:
     return key
 
 
-def configure_fireworks(client: SidecarSessionClient, base_url: str, key: str) -> None:
+def configure_fireworks(client: SidecarSessionClient, base_url: str, key: str) -> dict:
     """Assign coordinator, lite and worker calls to one admitted loopback route."""
     base = urlsplit(base_url)
     if (base.scheme, base.hostname, base.path) != ("http", "127.0.0.1", "/inference/v1") or (
@@ -70,3 +70,4 @@ def configure_fireworks(client: SidecarSessionClient, base_url: str, key: str) -
     resolved = client.request("/v1/settings/model-policy?effective=true")
     if any(resolved.get(field) != value for field, value in policy.items()):
         raise RuntimeError("At least one effective model pool is outside the admitted Fireworks route.")
+    return {field: resolved[field] for field in policy}

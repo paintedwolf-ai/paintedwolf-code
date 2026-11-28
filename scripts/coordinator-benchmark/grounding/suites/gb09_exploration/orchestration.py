@@ -1,0 +1,190 @@
+"""Run bounded GB09 chats through one admitted provider route per isolated engine."""
+from __future__ import annotations
+
+from dataclasses import asdict
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from grounding.friction_probe import probe_store_db, probe_worker_report_refusals
+from grounding.sidecar_driver import IsolatedSidecarProcess, SidecarSessionClient, extract_product_observations
+
+from .compaction import checkpoint_ids, compaction_receipt
+from .fireworks_transport import admitting_transport
+from .fixtures import AFTER_COMPACTION, SCENARIOS, Scenario, prepare_workspace
+from .provider import configure_fireworks
+from .spend import SpendLedger
+
+
+class ExplorationSidecar(IsolatedSidecarProcess):
+    def build_process_env(self, port: int | None = None) -> dict[str, str]:
+        env = super().build_process_env(port)
+        env.pop("LYCAON_LLM_MOCK")
+        env.pop("LYCAON_LLM_MANUAL")
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            env.pop(name, None)
+        return env
+
+    def _verify_model_boundary(self, client: SidecarSessionClient) -> bool:
+        if client.request("/harness/llm/pending", missing=True) is not None:
+            raise RuntimeError("The exploration sidecar unexpectedly exposes manual model routing.")
+        self.provider_boundary_verified = True
+        return False
+
+
+def _json(path: Path, value) -> None:
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _requests(capture: Path) -> dict[str, dict]:
+    return {p.name.removesuffix("-request.json"): json.loads(p.read_bytes())
+            for p in sorted(capture.glob("*-request.json"))}
+
+
+def _turn(client: SidecarSessionClient, session: str, text: str, timeout: float) -> dict:
+    accepted = client.send_prompt(session, text)
+    operation = accepted["operation_id"]
+    execution = client.wait_settled(session, operation, timeout=timeout)
+    if execution.get("submission_id") != operation or execution.get("settled") is not True:
+        raise RuntimeError("The submitted GB09 turn has no typed settlement receipt.")
+    return {"admission": accepted, "execution": execution}
+
+
+def _compacted_turn(
+    client: SidecarSessionClient, sidecar: ExplorationSidecar, session: str, capture: Path,
+    timeout: float, *, before: dict[str, dict], initial_generation: int,
+) -> tuple[dict, dict | None]:
+    context = f"/v1/sessions/{session}/context"
+    compact_route = f"/v1/sessions/{session}/compact"
+    after_original = _requests(capture)
+    original = {key: body for key, body in after_original.items() if key not in before}
+    observations = []
+    # Finite fixture transcript, with one bounded request route per turn.
+    for turn in range(32):
+        reported = client.request(context)
+        if (checkpoint_ids(sidecar.store_db_path, session)
+                and reported["compaction_generation"] > initial_generation):
+            break
+        padding = "\n".join(
+            f"Shipping archive row {turn:02d}-{row:03d} has a distinct order catalog identifier."
+            for row in range(50)
+        )
+        _turn(client, session, "Acknowledge these synthetic archive entries.\n" + padding, timeout)
+        if turn >= 9:
+            observations.append(client.request(compact_route, method="POST"))
+    checkpoints = checkpoint_ids(sidecar.store_db_path, session)
+    generation = client.request(context)["compaction_generation"]
+    before_next = _requests(capture)
+    next_turn = None
+    if checkpoints and generation > initial_generation:
+        next_turn = _turn(client, session, AFTER_COMPACTION, timeout)
+    next_requests = {key: body for key, body in _requests(capture).items() if key not in before_next}
+    proof = compaction_receipt(
+        initial_generation=initial_generation, generation=generation, checkpoints=checkpoints,
+        original_requests=original, next_requests=next_requests,
+    )
+    return {**proof, "explicit_route_receipts": observations}, next_turn
+
+
+def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, session: str) -> dict:
+    members = {session, *(
+        member.get("session_id") or member.get("id") for member in execution.get("sessions", ())
+    )}
+    trace = sidecar.log_path if sidecar.trace_friction else None
+    receipts = {}
+    for member in sorted(members - {None}):
+        records, closeouts = extract_product_observations(sidecar.store_db_path, member)
+        refusals = [
+            {"message_id": row["message_id"], "grounding": row["grounding"]}
+            for row in closeouts
+            if row["grounding"].get("hint_code") or row["grounding"].get("retry_count")
+        ]
+        receipts[member] = {
+            "record_inventory": [
+                {"handle": row.handle, "kind": row.kind, "path": row.path, "url": row.url,
+                 "body_sha256": row.effective_body_sha256(),
+                 "delivered_ranges": [item.to_dict() for item in row.delivered_ranges]}
+                for row in records
+            ],
+            "grounding": [{"message_id": row["message_id"], **row["grounding"]} for row in closeouts],
+            "refusals": refusals,
+            "friction": probe_store_db(
+                sidecar.store_db_path, member, trace_log_path=trace, include_legacy_text=False,
+            ).to_dict(),
+        }
+        if member != session:
+            receipts[member]["worker_report"] = probe_worker_report_refusals(
+                sidecar.store_db_path, member,
+            ).to_dict()
+    return receipts
+
+
+def run_chat(
+    *,
+    scenario: Scenario,
+    engine_bin: Path,
+    product_root: Path,
+    expected_sha256: str,
+    expected_commit: str,
+    output: Path,
+    ledger: SpendLedger,
+    key: str,
+    upstream,
+    trace_friction: bool = False,
+    timeout: float = 120.0,
+) -> dict:
+    if scenario not in SCENARIOS or not expected_sha256 or not expected_commit or upstream is None:
+        raise ValueError("The exploration requires a fixed scenario, exact product identity and an explicit transport.")
+    commit = subprocess.check_output(["git", "-C", str(product_root), "rev-parse", "HEAD"], text=True).strip()
+    if commit != expected_commit:
+        raise ValueError("Product checkout differs from the requested exploration baseline.")
+    output.mkdir(mode=0o700)
+    launch_id = str(uuid4())
+    result = {"selector": scenario.selector, "mode": scenario.mode, "admission_id": launch_id}
+    try:
+        with TemporaryDirectory(prefix="gb09-isolated-") as scratch:
+            root = Path(scratch)
+            workspace = root / "workspace"
+            prepare_workspace(workspace, scenario)
+            sidecar = ExplorationSidecar(
+                engine_bin, product_root=product_root, config_dir=root / "config",
+                workspace_dir=workspace, expected_sha256=expected_sha256, trace_friction=trace_friction,
+            )
+            capture = output / "wire"
+            platform = "darwin" if sidecar.provenance.platform in {"darwin", "macos"} else sidecar.provenance.platform
+            ledger.admit_chat(platform, scenario.selector, launch_id)
+            with admitting_transport(
+                ledger, key=key, chat=launch_id, output_limit=1024, capture_dir=capture, upstream=upstream,
+            ) as base, sidecar as client:
+                result["provenance"] = asdict(sidecar.build_run_manifest())
+                result["provider_boundary_verified"] = sidecar.provider_boundary_verified
+                result["effective_pools"] = configure_fireworks(client, base, key)
+                project = client.create_project(workspace)["id"]
+                session = client.request("/v1/sessions", {
+                    "project_id": project, "posture": "build", "mode": scenario.mode,
+                })["id"]
+                result["session_id"] = session
+                client.wait_session_ready(session, timeout=timeout)
+                is_compaction = scenario.selector == "answer-after-compaction"
+                if is_compaction:
+                    client.request("/harness/model-limit", {"session_id": session, "limit": 160})
+                    initial = client.request(f"/v1/sessions/{session}/context")["compaction_generation"]
+                    before = _requests(capture)
+                turn = _turn(client, session, scenario.prompt, timeout)
+                result["turns"] = [turn]
+                if is_compaction:
+                    result["compaction"], next_turn = _compacted_turn(
+                        client, sidecar, session, capture, timeout, before=before, initial_generation=initial,
+                    )
+                    if next_turn is not None:
+                        result["turns"].append(next_turn)
+                result["sessions"] = _typed_session_receipts(
+                    sidecar, result["turns"][-1]["execution"], session,
+                )
+    finally:
+        result["calls"] = ledger.call_receipts(launch_id)
+        result["spend"] = ledger.summary()
+        _json(output / "receipt.json", result)
+    return result

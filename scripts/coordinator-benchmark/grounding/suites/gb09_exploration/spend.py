@@ -156,6 +156,13 @@ class SpendLedger:
                 (request, code),
             )
 
+    def call_receipts(self, session: str) -> list[dict]:
+        with self._db() as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute(
+                "SELECT * FROM calls WHERE session = ? ORDER BY rowid", (session,),
+            )]
+
     def summary(self) -> dict:
         with self._db() as db:
             count = db.execute("SELECT count(*) FROM chats").fetchone()[0]
