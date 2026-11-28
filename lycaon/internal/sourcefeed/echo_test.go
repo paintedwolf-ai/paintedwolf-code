@@ -150,7 +150,7 @@ func TestHostRenameAdversarialPreCaptureAndBarrierControls(t *testing.T) {
 		// same inode, same size (13 bytes), same mode (0o644), preserved exact mtime!
 		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_TRUNC, 0o644)
 		testutil.FailErr(t, "open dst in place", err)
-		_, err = f.Write([]byte("EVIL CONTENT\n"))
+		_, err = f.WriteString("EVIL CONTENT\n")
 		testutil.FailErr(t, "write adversarial bytes", err)
 		testutil.FailErr(t, "close dst", f.Close())
 		testutil.FailErr(t, "restore mtime", os.Chtimes(dst, infoBefore.ModTime(), infoBefore.ModTime()))
@@ -206,7 +206,7 @@ func TestHostRenameAdversarialPreCaptureAndBarrierControls(t *testing.T) {
 		// Adversarial same-inode, same-size, preserved-mtime outside edit must break suppression.
 		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_TRUNC, 0o644)
 		testutil.FailErr(t, "open dst", err)
-		_, err = f.Write([]byte("EVIL CONTENT\n"))
+		_, err = f.WriteString("EVIL CONTENT\n")
 		testutil.FailErr(t, "write evil", err)
 		testutil.FailErr(t, "close dst", f.Close())
 		testutil.FailErr(t, "restore mtime", os.Chtimes(dst, infoBefore.ModTime(), infoBefore.ModTime()))
