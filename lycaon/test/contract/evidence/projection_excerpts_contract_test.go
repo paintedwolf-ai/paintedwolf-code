@@ -54,6 +54,14 @@ func TestEvidenceProducerProjectionExcerpts(t *testing.T) {
 			t.Errorf("projection contract row %q no longer has an evidence producer", tool)
 		}
 	}
+	t.Run("inspect_source_git_head", func(t *testing.T) {
+		const reference = "refs/heads/projection-fixture"
+		checkEvidenceProjection(t, "inspect_source", evidenceProjectionRow{
+			payload: `{"repository":true,"reference":"refs/heads/projection-fixture","commit":"1234567890abcdef1234567890abcdef12345678"}`,
+			args:    map[string]any{"operation": "git_head"},
+			quotes:  map[string]string{reference: reference},
+		})
+	})
 	t.Run("command_terminal_capture", func(t *testing.T) {
 		checkEvidenceProjection(t, "command", evidenceProjectionRow{
 			payload: projectionQuote, args: map[string]any{"terminal_capture": true},
@@ -126,15 +134,28 @@ func projectionRows() map[string]evidenceProjectionRow {
 			contract: "internal/evidence/verifiers_visual.go: authored visual intent cannot verify observed output",
 		},
 	}
+	rows["command_output"] = auxiliaryProjectionRow(`{"handle":"job-1","cursor":"0","next_cursor":"1","chunks":[{"cursor":1,"stream":"stdout","text":"the background pipeline printed this line"}],"running":false,"exit_code":0}`, "the background pipeline printed this line")
+	rows["command_stop"] = auxiliaryProjectionRow(`{"handle":"job-1","stop_requested":true,"running":false,"exit_code":0,"termination_reason":"stopped_by_agent"}`, "stopped_by_agent")
+	rows["verify"] = auxiliaryProjectionRow(`{"program_id":"program-1","state":"completed","status":0,"stdout":"the selected tests passed","stderr":""}`, "the selected tests passed")
+	rows["inspect_source"] = auxiliaryProjectionRow(`{"program_id":"program-1","state":"completed","status":0,"stdout":"the source fixture was inspected","stderr":""}`, "the source fixture was inspected")
 	for _, tool := range strings.Fields(`task instruct_worker stat wc write edit replace_lines restore_version code_rewrite jq_edit delete
-command_output command_stop verify preview_overlay promote_overlay reject_overlay shelve_overlay diff
+preview_overlay promote_overlay reject_overlay shelve_overlay diff
 git_commit git_restore git_checkout git_merge git_stash git_branches git_ref git_compare git_stash_list git_status
-git_diff git_log git_show git_blame inspect_source scan_pack scan_list scan_summary scan_query scan_compare
+git_diff git_log git_show git_blame scan_pack scan_list scan_summary scan_query scan_compare
 survey_repo skills_read capture_page page_open page_snapshot measure_page secret_generate secret_list secret_revoke
 http_request terminal_open terminal_send terminal_read terminal_snapshot terminal_close`) {
 		rows[tool] = text
 	}
 	return rows
+}
+
+func auxiliaryProjectionRow(payload, quote string) evidenceProjectionRow {
+	return evidenceProjectionRow{
+		program: true,
+		payload: payload,
+		quotes:  map[string]string{quote: quote},
+		hidden:  []string{"program_id: program-1", "state: completed", "status_code: 0"},
+	}
 }
 
 func checkEvidenceProjection(t *testing.T, tool string, row evidenceProjectionRow) {
@@ -150,12 +171,14 @@ func checkEvidenceProjection(t *testing.T, tool string, row evidenceProjectionRo
 		invocation = &wire.InvocationReceipt{ID: "invocation-1", Tool: tool, ToolCallID: "call-1", Invoked: true}
 		callID = invocation.ToolCallID
 		receipt = &wire.CommandProgramReceipt{ID: "program-1", ParentReceiptID: invocation.ID, State: "completed", StatusCode: &status}
-		payload, err := surveyjson.Marshal(map[string]any{
-			"program_id": receipt.ID, "detail_ref": "output:program-source:" + receipt.ID,
-			"state": receipt.State, "status": status, "stdout": content, "stderr": "",
-		})
-		testutil.FailErr(t, "encode program outcome", err)
-		content = string(payload)
+		if tool == "command" {
+			payload, err := surveyjson.Marshal(map[string]any{
+				"program_id": receipt.ID, "detail_ref": "output:program-source:" + receipt.ID,
+				"state": receipt.State, "status": status, "stdout": content, "stderr": "",
+			})
+			testutil.FailErr(t, "encode program outcome", err)
+			content = string(payload)
+		}
 		rec = evidence.BuildProgramObservation(tool, receipt, content)
 	} else {
 		rec = evidence.BuildEvidenceRecordRooted(roots, tool, row.args, content)
