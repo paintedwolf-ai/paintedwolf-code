@@ -607,38 +607,37 @@ def _capture_x11_window_png(xid: int, dest: pathlib.Path) -> dict[str, Any]:
             return {"tool": "gdk-x11", **info}
 
     if shutil.which("import"):
-        proc = subprocess.run(
-            ["import", "-window", xid_hex, str(dest)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=20,
-        )
-        info = parse_png_info(dest)
-        if proc.returncode == 0 and info["valid_png"]:
-            return {"tool": "import", **info}
+        try:
+            proc = subprocess.run(
+                ["import", "-window", xid_hex, str(dest)],
+                capture_output=True, text=True, check=False, timeout=10,
+            )
+        except subprocess.TimeoutExpired:
+            dest.unlink(missing_ok=True)
+        else:
+            info = parse_png_info(dest)
+            if proc.returncode == 0 and info["valid_png"]:
+                return {"tool": "import", **info}
 
     if shutil.which("xwd") and shutil.which("convert"):
         xwd_path = dest.with_suffix(".xwd")
-        p1 = subprocess.run(
-            ["xwd", "-id", xid_hex, "-out", str(xwd_path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=20,
-        )
-        if p1.returncode == 0 and xwd_path.is_file():
-            p2 = subprocess.run(
-                ["convert", str(xwd_path), str(dest)],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=20,
+        try:
+            dump = subprocess.run(
+                ["xwd", "-id", xid_hex, "-out", str(xwd_path)],
+                capture_output=True, text=True, check=False, timeout=10,
             )
+            if dump.returncode == 0 and xwd_path.is_file():
+                convert = subprocess.run(
+                    ["convert", str(xwd_path), str(dest)],
+                    capture_output=True, text=True, check=False, timeout=10,
+                )
+                info = parse_png_info(dest)
+                if convert.returncode == 0 and info["valid_png"]:
+                    return {"tool": "xwd+convert", **info}
+        except subprocess.TimeoutExpired:
+            dest.unlink(missing_ok=True)
+        finally:
             xwd_path.unlink(missing_ok=True)
-            info = parse_png_info(dest)
-            if p2.returncode == 0 and info["valid_png"]:
-                return {"tool": "xwd+convert", **info}
 
     return {"tool": "none", **parse_png_info(dest)}
 
