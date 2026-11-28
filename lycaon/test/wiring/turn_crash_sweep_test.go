@@ -417,20 +417,21 @@ func requirePinnedCommitPoints(t *testing.T, points []string) {
 
 // The sweep re-executes this test binary as a child in one of two modes.
 const (
-	crashModeEnv     = "PW_TURN_CRASH_MODE"
-	crashDirEnv      = "PW_TURN_CRASH_DIR"
-	crashAtEnv       = "PW_TURN_CRASH_AT"
-	crashExit        = 75
-	finishedExit     = 76
-	crashStore       = "wiring-test.db"
-	crashLog         = "commits.log"
-	crashSession     = "session-id"
-	crashCommandPath = "command-path"
-	crashKilled      = "killed.json"
-	crashBoot1       = "boot1.json"
-	crashBoot2       = "boot2.json"
-	crashPrompt      = "prompt.json"
+	crashModeEnv = "PW_TURN_CRASH_MODE"
+	crashDirEnv  = "PW_TURN_CRASH_DIR"
+	crashAtEnv   = "PW_TURN_CRASH_AT"
+	crashExit    = 75
+	finishedExit = 76
+	crashStore   = "wiring-test.db"
+	crashLog     = "commits.log"
+	crashSession = "session-id"
+	crashKilled  = "killed.json"
+	crashBoot1   = "boot1.json"
+	crashBoot2   = "boot2.json"
+	crashPrompt  = "prompt.json"
 )
+
+const crashCommandPath = "command-path"
 
 // commitTracer names each commit on the host's store by the table operations
 // it carried and that label's occurrence since arming, and can exit the
