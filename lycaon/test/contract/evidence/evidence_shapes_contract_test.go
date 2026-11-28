@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestEvidenceKindShapeMapUsesOnlyLockedShapes(t *testing.T) {
@@ -185,6 +186,26 @@ func registeredEvidenceShapes(t *testing.T) []string {
 func TestEvidenceSuppliedFieldsNeverWeakenToGroundedInvariant(t *testing.T) {
 	t.Parallel()
 	roots := evidence.CitationRoots{ProjectDir: "/tmp/gb10-i3"}
+
+	t.Run("command_program_envelope_metadata_never_grounds", func(t *testing.T) {
+		t.Parallel()
+		status := 0
+		receipt := &api.CommandProgramReceipt{ID: "program-1", ParentReceiptID: "invocation-1", State: "completed", StatusCode: &status}
+		const payload = `{"program_id":"program-1","detail_ref":"output:program-source:program-1","state":"completed","status":0,"stdout":"the command delivered this line\n","stderr":""}`
+		rec := evidence.BuildProgramObservation("command", receipt, payload)
+		rec.Handle = "command#1"
+		ev := evidence.AssembleLedger([]evidence.Record{rec})
+		for _, excerpt := range []string{"output:program-source:", "program_id", "detail_ref", "\"state\":"} {
+			res := evidence.ResolveObservation(roots, ev, rec.Handle, evidence.Triple{Excerpt: excerpt})
+			if res.Verdict.Grounded() {
+				t.Errorf("metadata excerpt %q grounded as %q", excerpt, res.Verdict)
+			}
+		}
+		matched := evidence.ResolveObservation(roots, ev, rec.Handle, evidence.Triple{Excerpt: "the command delivered this line"})
+		if matched.Verdict != evidence.VerdictMatched {
+			t.Fatalf("delivered command excerpt verified as %q, want matched", matched.Verdict)
+		}
+	})
 
 	t.Run("contradicting_supplied_fields_never_ground_across_all_shapes", func(t *testing.T) {
 		t.Parallel()
