@@ -734,7 +734,7 @@ func TestDiagnosticGlobalSingleSlotBoundsConcurrentRoots(t *testing.T) {
 			stores[idx].mu.Lock()
 			pub := stores[idx].status
 			stores[idx].mu.Unlock()
-			stores[idx].scheduleDiagnostic(pub)
+			stores[idx].scheduleDiagnostic(t.Context(), pub)
 		}()
 	}
 	wg.Wait()

@@ -92,7 +92,7 @@ type indexStore struct {
 	projections int
 	// holders counts open views that keep this root resident between reads;
 	// guarded by mu. Eviction passes over a held store.
-	holders    int
+	holders         int
 	work            atomicWorkCounters
 	diagCancel      context.CancelFunc
 	diagDone        chan struct{}

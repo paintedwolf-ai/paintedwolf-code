@@ -473,9 +473,9 @@ type TreeStores struct {
 	treeLifecycle sync.RWMutex
 	broker        *backgroundwork.Broker
 	Directories   *Directories
-	scopesMu    sync.RWMutex
-	scopes      ScopeProvider
-	diagMu      sync.Mutex
-	diagSampler *DiagnosticSampler
-	diagActive  bool
+	scopesMu      sync.RWMutex
+	scopes        ScopeProvider
+	diagMu        sync.Mutex
+	diagSampler   *DiagnosticSampler
+	diagActive    bool
 }

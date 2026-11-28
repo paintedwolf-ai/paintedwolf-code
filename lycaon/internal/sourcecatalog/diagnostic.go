@@ -370,7 +370,7 @@ func (c *TreeStores) releaseDiagnosticSlot() {
 // to this already-published indexStore and generation, admitted under both the
 // store's owner/drain boundary (s.retired || s.pins.drained) and TreeStores'
 // global single-slot admission.
-func (s *indexStore) scheduleDiagnostic(published TreeStatus) {
+func (s *indexStore) scheduleDiagnostic(ctx context.Context, published TreeStatus) {
 	if s == nil || s.stores == nil || !devCatalogDiagnosticEnabled() {
 		return
 	}
@@ -387,7 +387,7 @@ func (s *indexStore) scheduleDiagnostic(published TreeStatus) {
 		s.mu.Unlock()
 		return
 	}
-	diagCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	diagCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	done := make(chan struct{})
 	s.diagCancel = cancel
 	s.diagDone = done
@@ -607,31 +607,9 @@ func sampleStoreDiagnosticWithHook(
 		maxCatalogPath,
 	)
 
-	report.TotalObserved = len(rawDisagreements)
-	candidateKeys := make([]diagnosticDedupKey, 0, len(rawDisagreements))
-	for _, d := range rawDisagreements {
-		key := diagnosticDedupKey{
-			projectID: projectID,
-			rootID:    root.ID,
-			instance:  pinnedStatus.Instance,
-			revision:  pinnedStatus.Revision,
-			path:      d.Path,
-			kind:      d.Kind,
-		}
-		seen, seenErr := sampler.isSeen(ctx, key)
-		if seenErr != nil {
-			return nil, seenErr
-		}
-		if seen {
-			report.DedupedCount++
-			continue
-		}
-		candidateKeys = append(candidateKeys, key)
-		if len(report.Disagreements) >= cfg.MaxDisagreements {
-			report.Truncated = true
-			continue
-		}
-		report.Disagreements = append(report.Disagreements, d)
+	candidateKeys, err := sampler.selectDisagreements(ctx, report, rawDisagreements, cfg.MaxDisagreements)
+	if err != nil {
+		return nil, err
 	}
 
 	admitPublish := func() bool {
@@ -646,6 +624,38 @@ func sampleStoreDiagnosticWithHook(
 		return report, err
 	}
 	return report, nil
+}
+
+// selectDisagreements applies the sampler's deduplication and report-size limits.
+func (sampler *DiagnosticSampler) selectDisagreements(ctx context.Context, report *DiagnosticReport, rawDisagreements []DiagnosticDisagreement, maxDisagreements int) ([]diagnosticDedupKey, error) {
+	report.TotalObserved = len(rawDisagreements)
+	candidateKeys := make([]diagnosticDedupKey, 0, len(rawDisagreements))
+	for _, d := range rawDisagreements {
+		key := diagnosticDedupKey{
+			projectID: report.ProjectID,
+			rootID:    report.RootID,
+			instance:  report.GenerationInstance,
+			revision:  report.GenerationRevision,
+			path:      d.Path,
+			kind:      d.Kind,
+		}
+		seen, seenErr := sampler.isSeen(ctx, key)
+		if seenErr != nil {
+			return nil, seenErr
+		}
+		if seen {
+			report.DedupedCount++
+			continue
+		}
+		candidateKeys = append(candidateKeys, key)
+		if len(report.Disagreements) >= maxDisagreements {
+			report.Truncated = true
+			continue
+		}
+		report.Disagreements = append(report.Disagreements, d)
+	}
+
+	return candidateKeys, nil
 }
 
 func verifyGenerationConsistency(
@@ -666,7 +676,9 @@ func verifyGenerationConsistency(
 	afterSettledEpoch := s.epoch
 	s.mu.Unlock()
 
-	if retired {
+	// A faulted root makes the generation unsuitable for diagnosis. A partial
+	// or absent watch still requires direct validation of every sampled directory.
+	if retired || repochange.Coverage(s.root.Path).Faulted {
 		return false
 	}
 
