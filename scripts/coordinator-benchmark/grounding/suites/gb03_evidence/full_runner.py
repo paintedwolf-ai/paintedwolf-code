@@ -1194,7 +1194,7 @@ def _v05_prepare_compaction(ctx: _RunnerContext, selector: str):
     for index in range(32):
         padding = "\n".join(
             f"Synthetic index entry {index:02d}-{row:04d} has a unique catalog identifier."
-            for row in range(50)
+            for row in range(90 if index == 9 else 50)
         )
         prompt = ctx.client.send_prompt(sid, f"Acknowledge this synthetic fixture.\n{padding}")
         pending = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
