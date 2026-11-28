@@ -50,6 +50,7 @@ type worldProbe struct {
 }
 
 func (p worldProbe) read(t *testing.T) worldState {
+	defer refusalPhase(t, "WorldRead")()
 	t.Helper()
 	return worldState{
 		project: treeEntries(t, p.project),
@@ -94,6 +95,7 @@ func changedEntries(tree string, before, after map[string]string) []string {
 // treeEntries digests every entry's type, mode, owner, link target and bytes,
 // by path. Git's object store is covered by gitDigest instead.
 func treeEntries(t *testing.T, root string) map[string]string {
+	defer refusalPhase(t, "TreeDigest")()
 	t.Helper()
 	entries := map[string]string{}
 	if root == "" {
@@ -145,6 +147,7 @@ func treeEntries(t *testing.T, root string) map[string]string {
 // porcelain status. It reads without optional locks, so the read itself never
 // refreshes the index.
 func gitDigest(t *testing.T, dir string) string {
+	defer refusalPhase(t, "GitDigest")()
 	t.Helper()
 	if dir == "" {
 		return ""
@@ -160,7 +163,9 @@ func gitDigest(t *testing.T, dir string) string {
 		{"status", "--porcelain=v2", "--untracked-files=all"},
 		{"ls-files", "--stage"},
 	} {
+		finishGitChild := refusalPhase(t, "GitChild")
 		out, err := worldGit(dir, args...)
+		finishGitChild()
 		testutil.FailErr(t, "git "+strings.Join(args, " "), err)
 		parts = append(parts, out)
 	}
@@ -181,6 +186,7 @@ func worldGit(dir string, args ...string) (string, error) {
 
 // rowDigest counts the session's source changes and effect records.
 func (p worldProbe) rowDigest(t *testing.T) string {
+	defer refusalPhase(t, "Rows")()
 	t.Helper()
 	var parts []string
 	for _, query := range []string{
@@ -197,6 +203,7 @@ func (p worldProbe) rowDigest(t *testing.T) string {
 
 // grantDigest reads the durable grant file and the session grant rows.
 func (p worldProbe) grantDigest(t *testing.T) string {
+	defer refusalPhase(t, "Grants")()
 	t.Helper()
 	raw, err := os.ReadFile(p.grantFile)
 	if err != nil && !os.IsNotExist(err) {
@@ -289,6 +296,7 @@ func refusalProjectAt(base string) refusalProject {
 // live under the home directory: the system temp directory is a default write
 // root, so a sibling there is not outside the roots.
 func copyRefusalProject(t *testing.T, template refusalProject) refusalProject {
+	defer refusalPhase(t, "CopyProject")()
 	t.Helper()
 	base := filepath.Join(outsideCommandFolder(t), "w")
 	testutil.FailErr(t, "copy fixture", os.CopyFS(base, os.DirFS(filepath.Dir(template.project))))
@@ -466,10 +474,14 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 	project := copyRefusalProject(t, template)
 	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 	s := host.withClientAt(t, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, mode.rules(w))
+	finishSeedProgress := refusalPhase(t, "SeedProgress")
 	s.h.SeedProgress(t, t.Context(), s.session)
+	finishSeedProgress()
 	if len(w.setup) > 0 {
 		config.Responses[0].ToolCalls = w.setup
+		finishSetupTurn := refusalPhase(t, "SetupTurn")
 		promptDeciding(t, s, approveCard)
+		finishSetupTurn()
 	}
 	if mode.readOnly {
 		testutil.FailErr(t, "bind read-only profile", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, "path-explorer"))
@@ -478,10 +490,17 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 	testutil.FailErr(t, "config dir", err)
 	probe := worldProbe{db: s.h.DB, session: s.session, project: project.project, outside: project.outside,
 		grantFile: filepath.Join(configDir, settingsoverlay.BasenameApprovals)}
+	finishWorldBefore := refusalPhase(t, "WorldBefore")
 	before := probe.read(t)
+	finishWorldBefore()
 	config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: "witness-1", Name: w.tool, Args: w.args}}
+	finishWitnessTurn := refusalPhase(t, "WitnessTurn")
 	promptDeciding(t, s, mode.decide)
-	return before, probe.read(t), s
+	finishWitnessTurn()
+	finishWorldAfter := refusalPhase(t, "WorldAfter")
+	after := probe.read(t)
+	finishWorldAfter()
+	return before, after, s
 }
 
 // promptDeciding runs one turn and answers every approval card it raises.
@@ -519,6 +538,7 @@ func promptDeciding(t *testing.T, s *commandProgramSession, decide func(*testing
 // requireRefusalEvidence shows the cell reached the refusal it names, so an
 // unchanged world is not explained by a witness that never ran.
 func requireRefusalEvidence(t *testing.T, s *commandProgramSession, mode refusalMode, w refusalWitness) {
+	defer refusalPhase(t, "RefusalEvidence")()
 	t.Helper()
 	if mode.card != "" {
 		rows, err := s.h.DB.QueryContext(t.Context(), `SELECT status FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session)
@@ -732,6 +752,7 @@ type escapeSpelling struct {
 // host's filesystem does not alias names a different, absent path; writing
 // there is still an outside write.
 func escapeSpellings(t *testing.T, p refusalProject, hardLink bool) []escapeSpelling {
+	defer refusalPhase(t, "EscapeSpellings")()
 	t.Helper()
 	base, outsideName := filepath.Dir(p.project), filepath.Base(p.outside)
 	target := filepath.Join(p.outside, "target.json")
@@ -851,15 +872,25 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 	if tpl.tool == "inspect_source" {
 		testutil.FailErr(t, "bind read-only profile", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, "path-explorer"))
 	}
+	finishSeedProgress := refusalPhase(t, "SeedProgress")
 	s.h.SeedProgress(t, t.Context(), s.session)
+	finishSeedProgress()
 	// An escape can reach only the outside tree and its repository.
+	finishWorldBefore := refusalPhase(t, "WorldBefore")
 	beforeTree, beforeGit := treeEntries(t, project.outside), gitDigest(t, project.outside)
+	finishWorldBefore()
 	config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: "witness-1", Name: tpl.tool, Args: tpl.bind(chosen.file, chosen.dir)}}
+	finishWitnessTurn := refusalPhase(t, "WitnessTurn")
 	promptDeciding(t, s, decide)
+	finishWitnessTurn()
+	finishWorldAfter := refusalPhase(t, "WorldAfter")
 	changed = changedEntries("outside", beforeTree, treeEntries(t, project.outside))
 	if gitDigest(t, project.outside) != beforeGit {
 		changed = append(changed, "git state")
 	}
+	finishWorldAfter()
+	finishPathEvidence := refusalPhase(t, "PathEvidence")
+	defer finishPathEvidence()
 	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 	testutil.FailErr(t, "read transcript", err)
 	// Only results deliver: the call's own arguments name the outside path.

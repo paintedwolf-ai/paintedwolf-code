@@ -46,6 +46,7 @@ type commandProgramSession struct {
 
 // newProgramHost builds the host, optionally with an approval posture.
 func newProgramHost(t *testing.T, posture ...gate.Posture) *programHost {
+	defer refusalPhase(t, "HostBuild")()
 	t.Helper()
 	models := newSessionModels()
 	p := &programHost{h: wiring.BuildForTest(t, wiring.WithLLMClient(models)), models: models}
@@ -103,8 +104,10 @@ func (p *programHost) withClient(t *testing.T, model modelcall.LLMClient, reques
 
 // withClientAt starts an implementer session on an existing project directory.
 func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLMClient, request wire.CreateSessionRequest, approvals string) *commandProgramSession {
+	defer refusalPhase(t, "WithClientAt")()
 	t.Helper()
 	h := p.h
+	finishOverlay := refusalPhase(t, "ApprovalsOverlay")
 	overlay := filepath.Join(dir, settingsoverlay.DirName())
 	testutil.FailErr(t, "create overlay", os.MkdirAll(overlay, 0o700))
 	rules := "rules:\n  - category: tool\n    pattern: command\n    effect: allow\n  - category: tool\n    pattern: write\n    effect: allow\n" + approvals
@@ -112,24 +115,35 @@ func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLM
 		rules = "approval_posture: " + string(p.posture) + "\n" + rules
 	}
 	testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(overlay, "approvals.yaml"), []byte(rules), 0o600))
+	finishOverlay()
 	projectID := uuid.NewString()
+	finishProject := refusalPhase(t, "ProjectRow")
 	testdbseed.InsertProjectRoot(t, h.DB, projectID, dir)
+	finishProject()
 	request.ProjectID = projectID
+	finishSession := refusalPhase(t, "SessionRow")
 	sess, err := h.Store.Sessions.Create(t.Context(), request, projectID)
+	finishSession()
 	testutil.FailErr(t, "create session", err)
 	p.models.use(sess.ID, model)
+	finishAmbientAttach := refusalPhase(t, "AmbientAttach")
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
+	finishAmbientAttach()
+	finishScaffold := refusalPhase(t, "ScaffoldVars")
 	run, err := h.Workflows.Manager.Store.Runs.ActiveBySession(t.Context(), sess.ID)
 	testutil.FailErr(t, "active run", err)
 	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
 	testutil.FailErr(t, "get scaffold vars", err)
 	delete(vars, "content_review")
 	testutil.FailErr(t, "clear root content_review", h.Workflows.Manager.Store.State.UpdateVars(t.Context(), run, dir, vars))
+	finishScaffold()
 	h.Server.Admin.Capabilities.Access.Gate.PutAskQuiet(hitl.AskQuiet{
 		ChatSessionID: sess.ID,
 		Key:           string(wire.GateUnobservedChannel) + ":unconfined",
 	}, 0)
+	finishAgentType := refusalPhase(t, "AgentType")
 	testutil.FailErr(t, "set agent type", h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
+	finishAgentType()
 	return &commandProgramSession{h: h, dir: dir, project: projectID, session: sess.ID}
 }
 
@@ -323,7 +337,9 @@ func TestCommandProgramRefusesUnknownCapabilityRequestKeys(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, t.TempDir())
 	testutil.FailErr(t, "create session", err)
+	finishAgentType := refusalPhase(t, "AgentType")
 	testutil.FailErr(t, "set agent type", h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
+	finishAgentType()
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "run the program")
 	testutil.FailErr(t, "prompt", err)
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)

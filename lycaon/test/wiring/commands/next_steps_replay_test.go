@@ -24,7 +24,9 @@ func (p *programHost) replay(t *testing.T) *replaySession {
 	t.Helper()
 	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 	base := p.withClient(t, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
+	finishSeedProgress := refusalPhase(t, "SeedProgress")
 	base.h.SeedProgress(t, t.Context(), base.session)
+	finishSeedProgress()
 	return &replaySession{commandProgramSession: base, config: config}
 }
 
@@ -32,8 +34,12 @@ func (p *programHost) replay(t *testing.T) *replaySession {
 func (s *replaySession) call(t *testing.T, tool string, args map[string]any) *wire.ToolResult {
 	t.Helper()
 	s.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: t.Name() + tool, Name: tool, Args: args}}
+	finishReplayTurn := refusalPhase(t, "ReplayTurn")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+	finishReplayTurn()
+	finishReplayEvidence := refusalPhase(t, "ReplayEvidence")
 	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+	finishReplayEvidence()
 	testutil.FailErr(t, "read transcript", err)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == wire.MessageRoleTool && msgs[i].ToolResult != nil && msgs[i].ToolResult.Tool == tool {
