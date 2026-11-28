@@ -72,7 +72,9 @@ func TestStatDefaultIsGNUsDescription(t *testing.T) {
 			shown, st.Size(), raw.Blocks, raw.Blksize, kind, unix.Major(uint64(raw.Dev)), unix.Minor(uint64(raw.Dev)), raw.Ino, raw.Nlink, mode, perms, raw.Uid, user, raw.Gid, group, atime, ctime, btime)
 	}
 	h.exec("", "stat", "input").expect(t, "stat input", describe("input", "input", "regular file"), "", 0)
-	h.exec("", "stat", "link", "empty").expect(t, "stat link empty", describe("link", "link -> input", "symbolic link")+describe("empty", "empty", "regular empty file"), "", 0)
+	// Reading the link target can change its access time.
+	want := describe("link", "link -> input", "symbolic link") + describe("empty", "empty", "regular empty file")
+	h.exec("", "stat", "link", "empty").expect(t, "stat link empty", want, "", 0)
 	seed(t, h.root, map[string]string{"two words": "x"})
 	testutil.FailErr(t, "time", os.Chtimes(filepath.Join(h.root, "two words"), fixtureTime, fixtureTime))
 	h.exec("", "stat", "two words").expect(t, "quoted name", describe("two words", "'two words'", "regular file"), "", 0)
@@ -139,7 +141,8 @@ func TestLsInodeSizeTimesAndNumericOwners(t *testing.T) {
 	h.exec("", "ls", "-lc", "dir/a").expect(t, "ls -lc", fmt.Sprintf("-rw-r--r-- 1 %s %s 1 %s dir/a\n", owner, group, ctime), "", 0)
 	h.exec("", "ls", "-lu", "dir/a").expect(t, "ls -lu", fmt.Sprintf("-rw-r--r-- 1 %s %s 1 2026-01-03 03:04 dir/a\n", owner, group), "", 0)
 	h.exec("", "ls", "-u", "dir").expect(t, "ls -u sorts by access", "a\nb\nexe\nlink\n", "", 0)
-	h.exec("", "ls", "-ut", "-r", "dir").expect(t, "ls -utr", lsByAccessReversed(t, h), "", 0)
+	byAccess := lsByAccessReversed(t, h)
+	h.exec("", "ls", "-ut", "-r", "dir").expect(t, "ls -utr", byAccess, "", 0)
 	h.exec("", "ls", "-uc", "dir/a").expect(t, "last of -u and -c wins", "dir/a\n", "", 0)
 
 	h.exec("", "ls", "-lG", "input").expect(t, "ls -lG omits the group", fmt.Sprintf("-rw-r--r-- 1 %s 10 2026-01-02 03:04 input\n", owner), "", 0)
