@@ -9,6 +9,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// CommandResultProjectsStreams reports whether the provider replaces the result envelope with stream text.
+func CommandResultProjectsStreams(tool string) bool {
+	return tool == "command"
+}
+
 // DecodeCommandResult decodes the outcome bound to a host program receipt.
 func DecodeCommandResult(content string, receipt *api.CommandProgramReceipt) (CommandResult, string, bool) {
 	if receipt == nil || receipt.ID == "" {
