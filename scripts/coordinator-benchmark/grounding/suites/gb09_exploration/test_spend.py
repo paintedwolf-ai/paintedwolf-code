@@ -30,18 +30,23 @@ class SpendTests(TestCase):
     def test_reservations_are_transactional_and_reconcile_actual_cached_usage(self):
         self.ledger.admit_chat("linux", self.selector, "session")
 
+        # Each call can reserve US$0.20. Leave room for exactly one concurrent request.
+        for index in range(49):
+            self.ledger.reserve("session", f"held-{index}", max_input=800_000, max_output=160_000)
+
         def reserve(index):
             try:
-                self.ledger.reserve("session", str(index), max_input=1_000_000, max_output=400_000)
+                self.ledger.reserve("session", str(index), max_input=800_000, max_output=160_000)
                 return True
             except SpendRefused:
                 return False
 
         with ThreadPoolExecutor(max_workers=2) as execution:
             self.assertEqual(sum(execution.map(reserve, range(2))), 1)
-        self.assertEqual(self.ledger.summary()["reserved_nano_usd"], 350_000_000)
+        self.assertEqual(self.ledger.summary()["reserved_nano_usd"], 10_000_000_000)
+        self.assertEqual(self.ledger.summary()["cap_nano_usd"], 10_000_000_000)
         request = next(index for index in range(2) if self._settle_if_present(str(index)))
-        self.assertEqual(self.ledger.summary()["reserved_nano_usd"], 0)
+        self.assertEqual(self.ledger.summary()["reserved_nano_usd"], 9_800_000_000)
         self.assertEqual(self.ledger.summary()["charged_nano_usd"], 140_000)
         self.assertTrue(reserve(1 - request))
 

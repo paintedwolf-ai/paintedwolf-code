@@ -16,7 +16,7 @@ from .fixtures import SCENARIOS
 MODEL = "accounts/fireworks/models/glm-5p3-flash"
 PROVIDER_ID = "fireworks-1"
 PRICING_URL = "https://fireworks.ai/pricing"
-CAP_NANODOLLARS = 500_000_000
+CAP_NANODOLLARS = 10_000_000_000
 UNCACHED_INPUT_RATE = 150
 CACHED_INPUT_RATE = 30
 OUTPUT_RATE = 500
@@ -115,7 +115,7 @@ class SpendLedger:
                 raise SpendRefused("A prior provider receipt requires transport review.")
             current = db.execute("SELECT coalesce(sum(coalesce(charged, reserved)), 0) FROM calls").fetchone()[0]
             if current + reserved > CAP_NANODOLLARS:
-                raise SpendRefused("The request would exceed the D11 US$0.50 cap.")
+                raise SpendRefused("The request would exceed the GB09 US$10.00 cap.")
             try:
                 db.execute(
                     "INSERT INTO calls (request, session, input_limit, output_limit, reserved) VALUES (?, ?, ?, ?, ?)",
