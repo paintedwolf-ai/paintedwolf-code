@@ -2,6 +2,7 @@ package pongoplain
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -60,6 +61,7 @@ type conditionArm struct {
 	expr   *Expr
 	atoms  []string
 	tpls   []*pongo2.Template
+	roots  []string
 }
 
 // tokenSource rebuilds a tag argument's expression text from its tokens.
@@ -103,6 +105,12 @@ func (arm *conditionArm) compile() {
 		arm.expr = expr
 		for _, atom := range expr.Atoms() {
 			src := atom.Source()
+			for _, ident := range atom.Identifiers() {
+				root, _, _ := strings.Cut(ident, ".")
+				if !slices.Contains(arm.roots, root) {
+					arm.roots = append(arm.roots, root)
+				}
+			}
 			tpl, err := Compile("{% if " + src + " %}1{% else %}0{% endif %}")
 			if err != nil {
 				tpl = nil
@@ -129,12 +137,10 @@ type armObservation struct {
 // unparsable condition are not observed.
 func (arm *conditionArm) observe(ctx *pongo2.ExecutionContext, decision bool, partition func(map[string]any) string) armObservation {
 	arm.compile()
-	scope := pongo2.Context{}
-	for _, layer := range []pongo2.Context{ctx.Shared, ctx.Public, ctx.Private} {
-		for k, v := range layer {
-			scope[k] = v
-		}
-	}
+	scope := make(pongo2.Context, len(ctx.Shared)+len(ctx.Public)+len(ctx.Private))
+	maps.Copy(scope, ctx.Shared)
+	maps.Copy(scope, ctx.Public)
+	maps.Copy(scope, ctx.Private)
 	obs := armObservation{decision: decision}
 	if partition != nil {
 		obs.partition = partition(scope)
@@ -142,6 +148,7 @@ func (arm *conditionArm) observe(ctx *pongo2.ExecutionContext, decision bool, pa
 	if len(arm.atoms) == 0 {
 		return obs
 	}
+	scope = arm.replayScope(scope)
 	scope[atomReplayKey] = true
 	scope[execStateKey] = &executionState{ctx: context.Background()}
 	obs.atoms = arm.atoms
@@ -170,6 +177,28 @@ func (arm *conditionArm) observe(ctx *pongo2.ExecutionContext, decision bool, pa
 	}
 	obs.recomposes = arm.expr.Decide(known) == decision
 	return obs
+}
+
+// Replay only needs roots the parsed atoms read. Keep the full scope when
+// Pongo would reject a context key, so replay still reports unknown atoms.
+func (arm *conditionArm) replayScope(scope pongo2.Context) pongo2.Context {
+	for key := range scope {
+		if key == "" {
+			return scope
+		}
+		for i := range len(key) {
+			if !isWordByte(key[i]) {
+				return scope
+			}
+		}
+	}
+	selected := make(pongo2.Context, len(arm.roots)+2)
+	for _, root := range arm.roots {
+		if value, ok := scope[root]; ok {
+			selected[root] = value
+		}
+	}
+	return selected
 }
 
 func isAtomReplay(ctx *pongo2.ExecutionContext) bool {
