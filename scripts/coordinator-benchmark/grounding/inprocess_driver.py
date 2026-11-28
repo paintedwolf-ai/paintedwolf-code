@@ -154,7 +154,6 @@ class InProcessPlan:
     packages: tuple[str, ...] = DEFAULT_INPROCESS_PACKAGES
     run_pattern: str = ""
     overlay_path: pathlib.Path | None = None
-    count: int = 1
     expected_commit: str = D1_EXPECTED_COMMIT
     expected_tree: str = D1_EXPECTED_TREE
 
@@ -176,7 +175,7 @@ class InProcessPlan:
         return {**identity, "overlay_entries": overlay_entries}
 
     def build_command(self) -> list[str]:
-        cmd = ["./task", "test:digest", "--", f"-count={self.count}"]
+        cmd = ["./task", "test:digest", "--"]
         if self.run_pattern:
             cmd.extend(["-run", self.run_pattern])
         cmd.extend(self.packages)

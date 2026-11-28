@@ -564,7 +564,6 @@ def run_gb04_inprocess(
         "packages": ("./internal/guidance",),
         "run_pattern": "^TestGB04InProcess$",
         "overlay_path": overlay_file,
-        "count": 1,
     }
     if expected_commit:
         plan_kwargs["expected_commit"] = expected_commit

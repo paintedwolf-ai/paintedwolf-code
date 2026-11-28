@@ -59,7 +59,6 @@ def run_gb03_v07_inprocess(
         packages=("./internal/session/store",),
         run_pattern="^TestGB03V07InProcessRestartAndUnreadableLedger$",
         overlay_path=overlay_json,
-        count=1,
         expected_commit=expected_commit,
         expected_tree=expected_tree,
     )

@@ -70,7 +70,6 @@ def run_gb03_v02_inprocess(
         packages=("./internal/evidence",),
         run_pattern="^TestGB03V02InProcessLookalikes$",
         overlay_path=overlay_json,
-        count=1,
         expected_commit=expected_commit,
         expected_tree=expected_tree,
     )
