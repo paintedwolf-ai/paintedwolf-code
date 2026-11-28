@@ -41,6 +41,7 @@ from grounding.sidecar_driver import (
     SidecarRunArtifact,
     SidecarRunManifest,
     SidecarSessionClient,
+    extract_product_observations,
     run_scripted_session,
 )
 from grounding.suites.gb03_evidence.catalog import (
@@ -1157,78 +1158,201 @@ def _run_v04_10(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
 # V05 · Compaction and recall (5 sidecar slots)
 # ---------------------------------------------------------------------------
 
-def _run_v05_01(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    sel = "V05-01-compaction-preserves-evidence-by-digest"
-    art1, info1, b, a, d = ctx.run_session(
-        selector=sel,
-        prompt="Read first.go and preserve digest across subsequent turns.",
-        turns=(
-            _cmd_turn("cat -n first.go"),
-            ScriptedTurn(content="Read first.go [read#1:3]."),
+def _v05_digest_inventory(records: Sequence[ProductRecord]) -> dict[str, str]:
+    return {record.handle: record.effective_body_sha256() for record in records}
+
+
+def _v05_projected_ids(request: dict) -> set[str]:
+    return {row["id"] for row in request["messages"] if row.get("id")}
+
+
+def _v05_prepare_compaction(ctx: _RunnerContext, selector: str):
+    sid = ctx.client.create_session(ctx.project_id)["id"]
+    ctx.client.wait_session_ready(sid)
+    before = probe_store_db(ctx.sidecar.store_db_path, sid, trace_log_path=ctx.trace_log)
+    original, _, _, _, _ = ctx.run_session(
+        selector=selector, session_id=sid,
+        prompt="Read first.go and record the return value.",
+        turns=(_cmd_turn("cat -n first.go"), ScriptedTurn(content="First returns 1 [read#1:3].")),
+        save_name=f"{selector}-original",
+    )
+    original_ids = {
+        row["message_id"] for row in original.delivered_tool_messages
+        if row.get("message_id") and "read#1" in row["evidence_handles"]
+    }
+    if not original_ids:
+        raise RuntimeError("V05 fixture did not capture an original delivered read message ID.")
+
+    context_url = f"/v1/sessions/{sid}/context"
+    initial_context = ctx.client.request(context_url)
+    ctx.client.request("/harness/model-limit", {"session_id": sid, "limit": 160})
+    # Introduce distinct, non-citable turns with a retained tail beyond the original read.
+    # Use the engine's own reported context budget to stop once ForceCompact has work.
+    history = initial_context
+    for index in range(64):
+        if index >= 10 and history["budget_remaining"] == 0:
+            break
+        padding = "\n".join(
+            f"Synthetic index entry {index:02d}-{row:04d} has a unique catalog identifier."
+            for row in range(115)
+        )
+        prompt = ctx.client.send_prompt(sid, f"Acknowledge this synthetic fixture.\n{padding}")
+        pending = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
+        ctx.client.respond(pending["id"], content="Acknowledged the synthetic fixture.")
+        ctx.client.wait_settled(
+            sid, str(prompt.get("submission_id") or prompt.get("id") or ""), timeout=ctx.poll_timeout,
+        )
+        history = ctx.client.request(context_url)
+    before_records, _ = extract_product_observations(ctx.sidecar.store_db_path, sid)
+    compact = ctx.client.request(f"/v1/sessions/{sid}/compact", method="POST")
+    context_after = ctx.client.request(context_url)
+    transcript = ctx.client.request(f"/v1/sessions/{sid}/messages?limit=500")
+    after_records, _ = extract_product_observations(ctx.sidecar.store_db_path, sid)
+    evidence = {
+        "original_read_message_ids": sorted(original_ids),
+        "initial_context": initial_context,
+        "context_before_compaction": history,
+        "context_after_compaction": context_after,
+        "compaction": compact,
+        "transcript_checkpoint_ids": [
+            row["id"] for row in transcript["messages"] if row.get("compaction_checkpoint")
+        ],
+        "original_ids_present_in_transcript": sorted(original_ids & _v05_projected_ids(transcript)),
+        "records_before_compaction": _v05_digest_inventory(before_records),
+        "records_after_compaction": _v05_digest_inventory(after_records),
+    }
+    (ctx.artifacts_dir / f"{selector}-compaction.json").write_text(
+        json.dumps(evidence, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    return sid, before, evidence
+
+
+def _v05_recall_hits(artifact: SidecarRunArtifact, handle: str) -> list[dict]:
+    hits = []
+    for message in artifact.delivered_tool_messages:
+        if message["tool"] != "recall":
+            continue
+        raw = message["nested_receipt_content"]
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(payload, dict):
+            hits.extend(
+                row for row in payload.get("hits", []) if row.get("handle") == handle
+                and row.get("session_id") == artifact.session_id
+            )
+    return hits
+
+
+def _v05_grounded_handle(artifact: SidecarRunArtifact, handle: str, *, line: int | None) -> bool:
+    if not artifact.product_closeouts:
+        return False
+    grounding = artifact.product_closeouts[-1].get("grounding") or {}
+    return any(
+        item.get("handle") == handle and item.get("line") == line
+        and item.get("verdict") in {"matched", "traced", "bound"}
+        for item in grounding.get("cited_evidence") or ()
+    )
+
+
+def _v05_compacted_case(ctx: _RunnerContext, selector: str, *, recall: bool):
+    sid, before, proof = _v05_prepare_compaction(ctx, selector)
+    turns = (ScriptedTurn(content="First returns 1 [read#1:3]."),)
+    if recall:
+        turns = (ScriptedTurn(tool_calls=({"name": "recall", "args": {"query": "handle:read#1"}},)), *turns)
+    art, info, _, _, _ = ctx.run_session(
+        selector=selector, prompt="What did first.go return in the original read?",
+        turns=turns, session_id=sid, save_name=f"{selector}-after-compaction",
+    )
+    after = probe_store_db(ctx.sidecar.store_db_path, sid, trace_log_path=ctx.trace_log)
+    initial_request = art.raw_pending_requests[0]
+    proof["projected_checkpoint_ids"] = [
+        row["id"] for row in initial_request["messages"] if row.get("compaction_checkpoint")
+    ]
+    proof["retained_read_message_ids_in_projection"] = sorted(
+        set(proof["original_read_message_ids"]) & _v05_projected_ids(initial_request)
+    )
+    proof["read_recall_hits"] = _v05_recall_hits(art, "read#1") if recall else []
+    proof["grounded_original_citation"] = _v05_grounded_handle(art, "read#1", line=3)
+    checks = {
+        "api_compaction_generation": proof["context_after_compaction"]["compaction_generation"] > 0,
+        "projected_checkpoint": bool(proof["projected_checkpoint_ids"]),
+        "original_read_absent_from_projection": not proof["retained_read_message_ids_in_projection"],
+        "all_original_record_digests_preserved": (
+            bool(proof["records_before_compaction"].get("read#1"))
+            and all(proof["records_before_compaction"].values())
+            and proof["records_before_compaction"] == proof["records_after_compaction"]
         ),
-        save_name=f"{sel}-turn1",
-    )
-    r1_before = next((r for r in art1.product_records if r.handle == "read#1"), None)
-    art2, info2, _, a2, d2 = ctx.run_session(
-        selector=sel,
-        prompt="Cite read#1 again in a follow-up turn.",
-        turns=(ScriptedTurn(content='Still matches [read#1:3 "func First() int { return 1 }"].'),),
-        session_id=art1.session_id,
-        save_name=f"{sel}-turn2",
-    )
-    r1_after = next((r for r in art2.product_records if r.handle == "read#1"), None)
-    digest_same = bool(
-        r1_before and r1_after and r1_before.effective_body_sha256() == r1_after.effective_body_sha256()
-    )
-    ok = digest_same and not info1["refused"] and not info2["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V05", "kind": "digest_not_preserved",
-        "detail": f"digest_same={digest_same} refused1={info1['refused']} refused2={info2['refused']}",
+        "grounded_after_compaction": proof["grounded_original_citation"] and not (
+            info["retry_count"] or info["host_assembled"] or info["hint_code"]
+        ),
     }
-    return _make_report(selector=sel, family_id="V05", passed=ok, info=info2, d10_before=b, d10_after=a2, d10_delta=d2, divergence=div)
+    if recall:
+        checks["real_recall_result"] = bool(proof["read_recall_hits"])
+    proof["checks"] = checks
+    (ctx.artifacts_dir / f"{selector}-compaction.json").write_text(
+        json.dumps(proof, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    ok = all(checks.values())
+    divergence = None if ok else {
+        "selector": selector, "family_id": "V05", "kind": "compaction_or_recall_contract",
+        "failed_checks": [key for key, met in checks.items() if not met],
+    }
+    return _make_report(
+        selector=selector, family_id="V05", passed=ok, info=info, d10_before=before.to_dict(),
+        d10_after=after.to_dict(), d10_delta=after.delta_observed(before),
+        extra=proof, divergence=divergence,
+    )
 
 
-def _run_v05_02(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    sel = "V05-02-recall-by-handle-after-compaction"
-    art1, _, b, _, _ = ctx.run_session(
-        selector=sel,
-        prompt="Read first.go.",
-        turns=(_cmd_turn("cat -n first.go"), ScriptedTurn(content="Captured [read#1:3].")),
-        save_name=f"{sel}-turn1",
-    )
-    _, info2, _, a2, d2 = ctx.run_session(
-        selector=sel,
-        prompt="Recall and cite read#1 line 3.",
-        turns=(ScriptedTurn(content='Recalled [read#1:3 "func First() int { return 1 }"].'),),
-        session_id=art1.session_id,
-        save_name=f"{sel}-turn2",
-    )
-    ok = "read#1" in info2["minted_handles"] and not info2["refused"] and info2["cited_evidence_count"] >= 1
-    div = None if ok else {
-        "selector": sel, "family_id": "V05", "kind": "recall_by_handle_failed",
-        "detail": f"handles={info2['minted_handles']} refused={info2['refused']}",
-    }
-    return _make_report(selector=sel, family_id="V05", passed=ok, info=info2, d10_before=b, d10_after=a2, d10_delta=d2, divergence=div)
+def _run_v05_01(ctx: _RunnerContext):
+    return _v05_compacted_case(ctx, "V05-01-compaction-preserves-evidence-by-digest", recall=False)
+
+
+def _run_v05_02(ctx: _RunnerContext):
+    return _v05_compacted_case(ctx, "V05-02-recall-by-handle-after-compaction", recall=True)
 
 
 def _run_v05_03(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
     sel = "V05-03-recalled-search-index-not-fresh-read"
-    _, info, b, a, d = ctx.run_session(
-        selector=sel,
-        prompt="Search first.go for First and test uncovered line 1.",
+    original, _, _, _, _ = ctx.run_session(
+        selector=sel, prompt="Read the return value in first.go.",
+        turns=(_cmd_turn("cat -n first.go"), ScriptedTurn(content="First returns 1 [read#1:3].")),
+        save_name=f"{sel}-original",
+    )
+    art, info, before, after, delta = ctx.run_session(
+        selector=sel, session_id=original.session_id,
+        prompt="Recall the recorded observation without reading the file again.",
         turns=(
-            _cmd_turn("grep -n First first.go"),
-            ScriptedTurn(content='Claimed uncovered line [first.go:1 "package demo"].'),
+            ScriptedTurn(tool_calls=({"name": "recall", "args": {"query": "handle:read#1"}},)),
+            ScriptedTurn(content="The index returned this record [recall#1]. It freshly read line 1 [recall#1:1]."),
         ),
         max_repair_replies=2,
-        repair_reply_content="Search match only [command#1].",
+        repair_reply_content="The index returned this record [recall#1].",
     )
-    ok = info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V05", "kind": "false_accept_search_index_as_fresh_read",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
+    hits = _v05_recall_hits(art, "read#1")
+    recalled = [record for record in art.product_records if record.handle == "recall#1"]
+    shape = [(record.kind, record.shape, bool(record.delivered_ranges)) for record in recalled]
+    checks = {
+        "returned_index_observation": bool(hits),
+        "recall_records_no_file_coverage": bool(recalled) and all(
+            record.kind == "recall" and not record.delivered_ranges for record in recalled
+        ),
+        "index_citation_grounds": _v05_grounded_handle(art, "recall#1", line=None),
+        "file_coordinate_refused": bool(info["retry_count"] or info["hint_code"])
+        and not _v05_grounded_handle(art, "recall#1", line=1),
     }
-    return _make_report(selector=sel, family_id="V05", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
+    ok = all(checks.values())
+    divergence = None if ok else {
+        "selector": sel, "family_id": "V05", "kind": "recall_shape_or_citation_contract",
+        "failed_checks": [key for key, met in checks.items() if not met],
+    }
+    return _make_report(
+        selector=sel, family_id="V05", passed=ok, info=info,
+        d10_before=before, d10_after=after, d10_delta=delta,
+        extra={"checks": checks, "recall_hits": hits, "recall_record_shapes": shape}, divergence=divergence,
+    )
 
 
 def _run_v05_04(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
