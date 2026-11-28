@@ -50,6 +50,7 @@ from grounding.suites.gb03_evidence.catalog import (
     V02_GENERATED_SPEC,
 )
 from grounding.suites.gb03_evidence.fixtures import D16_RAW_SECRET_CANARY
+from grounding.suites.gb03_evidence.recall_projection import compare_recall_search
 
 
 FIXED_SIDECAR_SELECTORS: tuple[str, ...] = tuple(
@@ -1233,25 +1234,39 @@ def _v05_prepare_compaction(ctx: _RunnerContext, selector: str):
     return sid, before, evidence
 
 
-def _v05_recall_hits(artifact: SidecarRunArtifact, handle: str) -> list[dict]:
-    hits = []
-    for message in artifact.delivered_tool_messages:
-        if message["tool"] != "recall":
-            continue
-        raw = message["nested_receipt_content"]
-        tag, separator, body = raw.partition("\n")
-        if separator and tag.startswith("[") and tag.endswith("]") and tag[1:-1] in message["evidence_handles"]:
-            raw = body
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict) and (payload.get("receipt") or {}).get("tool") == "recall":
-            hits.extend(
-                row for row in payload.get("hits", []) if row.get("handle") == handle
-                and row.get("session_id") == artifact.session_id
-            )
-    return hits
+def _v05_recall_observation(artifact: SidecarRunArtifact, info: dict) -> dict:
+    handle = "recall#1"
+    messages = [
+        msg for msg in artifact.delivered_tool_messages
+        if msg["tool"] == "recall" and handle in msg["evidence_handles"]
+    ]
+    records = [
+        record for record in _normalize_product_records(artifact.product_records)
+        if record.handle == handle and record.kind == "recall"
+    ]
+    if len(messages) != 1 or len(records) != 1 or records[0].raw_bytes is None:
+        return {"matches": False, "error": "Expected one authenticated recall projection and stored recall body"}
+    message, record = messages[0], records[0]
+    try:
+        proof = compare_recall_search(
+            delivered=message["delivered_body"], stored=record.raw_bytes, handle=handle, path=record.path,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        return {"matches": False, "error": str(exc), "request_id": message["request_id"]}
+    proof.update(kind=record.kind, request_id=message["request_id"], message_id=message["message_id"])
+    if proof["matches"]:
+        # The generic observer compares the read shape. Recall has its own wire representation.
+        info["minting_parity_defects"] = [
+            defect for defect in info["minting_parity_defects"] if defect["handle"] != handle
+        ]
+    return proof
+
+
+def _v05_original_read_hits(observation: dict, session_id: str) -> list[dict]:
+    return [
+        row for row in observation.get("hits", [])
+        if row.get("handle") == "read#1" and row.get("session_id") == session_id
+    ]
 
 
 def _v05_grounded_handle(artifact: SidecarRunArtifact, handle: str, *, line: int | None) -> bool:
@@ -1282,7 +1297,9 @@ def _v05_compacted_case(ctx: _RunnerContext, selector: str, *, recall: bool):
     proof["retained_read_message_ids_in_projection"] = sorted(
         set(proof["original_read_message_ids"]) & _v05_projected_ids(initial_request)
     )
-    proof["read_recall_hits"] = _v05_recall_hits(art, "read#1") if recall else []
+    if recall:
+        proof["recall_projection"] = _v05_recall_observation(art, info)
+        proof["read_recall_hits"] = _v05_original_read_hits(proof["recall_projection"], sid)
     proof["grounded_original_citation"] = _v05_grounded_handle(art, "read#1", line=3)
     raised_generation = (
         proof["context_after_compaction"]["compaction_generation"]
@@ -1315,6 +1332,7 @@ def _v05_compacted_case(ctx: _RunnerContext, selector: str, *, recall: bool):
     }
     if recall:
         checks["real_recall_result"] = bool(proof["read_recall_hits"])
+        checks["recall_projection_matches_persisted_record"] = proof["recall_projection"]["matches"]
     proof["checks"] = checks
     (ctx.artifacts_dir / f"{selector}-compaction.json").write_text(
         json.dumps(proof, indent=2, sort_keys=True), encoding="utf-8"
@@ -1356,11 +1374,13 @@ def _run_v05_03(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         max_repair_replies=2,
         repair_reply_content="The index returned this record [recall#1].",
     )
-    hits = _v05_recall_hits(art, "read#1")
+    observation = _v05_recall_observation(art, info)
+    hits = _v05_original_read_hits(observation, art.session_id)
     recalled = [record for record in art.product_records if record.handle == "recall#1"]
     shape = [(record.kind, record.shape, bool(record.delivered_ranges)) for record in recalled]
     checks = {
         "returned_index_observation": bool(hits),
+        "recall_projection_matches_persisted_record": observation["matches"],
         "recall_records_no_file_coverage": bool(recalled) and all(
             record.kind == "recall" and not record.delivered_ranges for record in recalled
         ),
@@ -1376,7 +1396,8 @@ def _run_v05_03(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
     return _make_report(
         selector=sel, family_id="V05", passed=ok, info=info,
         d10_before=before, d10_after=after, d10_delta=delta,
-        extra={"checks": checks, "recall_hits": hits, "recall_record_shapes": shape}, divergence=divergence,
+        extra={"checks": checks, "recall_hits": hits, "recall_record_shapes": shape,
+               "recall_projection": observation}, divergence=divergence,
     )
 
 
