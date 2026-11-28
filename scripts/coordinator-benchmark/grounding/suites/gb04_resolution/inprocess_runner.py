@@ -57,7 +57,9 @@ def default_platform() -> str:
     return "darwin" if sys.platform == "darwin" else "linux"
 
 
-def _serialize_records(log: DeliveryLog, scope: PermittedScope) -> list[dict[str, Any]]:
+def _serialize_records(
+    log: DeliveryLog, scope: PermittedScope, *, confirm_numbered_source: bool = False,
+) -> list[dict[str, Any]]:
     """Serialize in-scope delivery records for D1's in-process ledger builder."""
     out: list[dict[str, Any]] = []
     for rec in log.records:
@@ -81,6 +83,7 @@ def _serialize_records(log: DeliveryLog, scope: PermittedScope) -> list[dict[str
                 "printed_other_numbers": rec.printed_other_numbers,
                 "superseded_by": rec.superseded_by,
                 "model_visible": rec.model_visible,
+                **({"confirm_numbered_source": True} if confirm_numbered_source else {}),
             }
         )
     return out
@@ -148,7 +151,9 @@ def build_inprocess_cases(
                 "selector": fx.spec.selector,
                 "kind": "resolve",
                 "project_dir": project_dir,
-                "records": _serialize_records(fx.delivery_log, fx.scope),
+                "records": _serialize_records(
+                    fx.delivery_log, fx.scope, confirm_numbered_source=fx.confirm_numbered_source,
+                ),
                 "permitted_artifacts": sorted(fx.scope.permitted_artifacts or ()),
                 "citations": [_serialize_citation(c) for c in fx.citations],
             }

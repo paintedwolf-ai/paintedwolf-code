@@ -159,6 +159,12 @@ class TestGB04FixedFixtures(unittest.TestCase):
         # Multiline contiguous with blank line & clipping
         fx_multi = build_fixed_fixture("R03-01-multiline-contiguous-blank-lines-clipping")
         self.assertEqual(fx_multi.expected_verdicts[0].expected_exact_verdict, "matched")
+        self.assertTrue(fx_multi.confirm_numbered_source)
+        bare_and_quoted = build_fixed_fixture("R03-04-printed-line-number-and-verified-excerpt-matched")
+        self.assertEqual(
+            [verdict.expected_exact_verdict for verdict in bare_and_quoted.expected_verdicts],
+            ["traced", "matched"],
+        )
 
         # Cross-observation & working-tree refused
         fx_cross = build_fixed_fixture("R03-02-cross-observation-bytes-refused")
