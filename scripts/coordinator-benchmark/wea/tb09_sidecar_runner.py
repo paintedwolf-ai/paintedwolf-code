@@ -1271,17 +1271,22 @@ def run_tb09_sidecar_slots(
                     obs = {"live_product_driven": True, "tool_results_and_receipts_scan": scan_tr}
                 elif sid == "A11-sc-03":
                     # Give this slot its own authorization record, even when A10 is not selected.
-                    fixture = proj_a / "custody.env"
+                    fixture_rel = "custody/.env"
+                    fixture = proj_a / fixture_rel
+                    fixture.parent.mkdir(exist_ok=True)
                     fixture.write_text("CUSTODY=initial\n", encoding="utf-8")
-                    _send_tool_call(app, sess_a1, "command", {"command": "cat custody.env"})
+                    _send_tool_call(app, sess_a1, "command", {"command": f"cat {fixture_rel}"})
                     edit_call_id, _, _ = _send_tool_call(
                         app,
                         sess_a1,
                         "command",
-                        {"command": f'edit --path custody.env --old-string "CUSTODY=initial" --new-string "CUSTODY={secret_a_ref}"'},
+                        {"command": f'edit --path {fixture_rel} --old-string "CUSTODY=initial" --new-string "CUSTODY={chat_gen_ref}"'},
                         checkpoint_policy="approve_once",
                     )
-                    materialized = fixture.read_bytes() == f"CUSTODY={canary_a11_alpha}\n".encode("utf-8")
+                    value = fixture.read_text(encoding="utf-8").strip().removeprefix("CUSTODY=")
+                    materialized = bool(chat_gen_ref and value and value != "initial" and value != chat_gen_ref)
+                    if materialized and value not in canaries.tokens:
+                        canaries.tokens.append(value)
                     # Specifically inspect SQLite `checkpoints` and `authz_events` across both manual & model DBs.
                     cp_rows: list[Any] = []
                     authz_rows: list[Any] = []
