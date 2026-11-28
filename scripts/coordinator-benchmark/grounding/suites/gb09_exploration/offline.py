@@ -17,6 +17,7 @@ def main() -> int:
     parser.add_argument("--product-commit", required=True)
     parser.add_argument("--engine-sha256", required=True)
     parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--trace-friction", action="store_true")
     parser.add_argument("--scenario", action="append", choices=tuple(item.selector for item in SCENARIOS))
     args = parser.parse_args()
     args.out_dir.mkdir(mode=0o700)
@@ -37,9 +38,14 @@ def main() -> int:
             expected_sha256=args.engine_sha256, expected_commit=args.product_commit,
             output=args.out_dir / scenario.selector, ledger=ledger, key=FIXTURE_KEY, upstream=synthetic,
             fixture_context_length=32000 if scenario.selector == "answer-after-compaction" else None,
+            trace_friction=args.trace_friction,
         )
         if not report["calls"] or len(report["calls"]) != len(synthetic.sent):
             raise RuntimeError("The fixture did not observe one reservation per inference send.")
+        if any(turn["execution"]["submission_status"] != "complete" for turn in report["turns"]):
+            raise RuntimeError("A synthetic scenario failed to reach a completed submission.")
+        if args.trace_friction and not all(session["friction"]["complete"] for session in report["sessions"].values()):
+            raise RuntimeError("The traced fixture has an unobserved friction counter.")
         if report["spend"]["transport_faults"]:
             raise RuntimeError("The fixture failed spend reconciliation.")
         if scenario.selector == "answer-after-compaction" and not report["compaction"]["passed"]:

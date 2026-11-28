@@ -102,6 +102,22 @@ def _model_calls(db_path: Path) -> list[dict]:
         )]
 
 
+def _tool_refusals(db_path: Path, session_id: str) -> list[dict]:
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as db:
+        rows = db.execute(
+            """SELECT id, tool_result_json FROM messages
+               WHERE session_id = ? AND role = 'tool' AND tool_result_json != '' ORDER BY ord""",
+            (session_id,),
+        ).fetchall()
+    fields = ("tool", "tool_call_id", "tool_args", "outcome", "codes", "feedback")
+    receipts = []
+    for message_id, raw in rows:
+        result = json.loads(raw)
+        if result.get("outcome") in {"rejected", "error"}:
+            receipts.append({"message_id": message_id, **{name: result[name] for name in fields if name in result}})
+    return receipts
+
+
 def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, session: str) -> dict:
     members = {session, *(
         member.get("session_id") or member.get("id") for member in execution.get("sessions", ())
@@ -126,13 +142,14 @@ def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, sessio
             ],
             "grounding": [{"message_id": row["message_id"], **row["grounding"]} for row in closeouts],
             "refusals": refusals,
+            "tool_refusals": _tool_refusals(sidecar.store_db_path, member),
             "friction": probe_store_db(
                 sidecar.store_db_path, member, trace_log_path=trace, include_legacy_text=False,
             ).to_dict(),
         }
         if member != session:
             receipts[member]["worker_report"] = probe_worker_report_refusals(
-                sidecar.store_db_path, member,
+                sidecar.store_db_path, member, include_legacy_text=False,
             ).to_dict()
     return receipts
 
