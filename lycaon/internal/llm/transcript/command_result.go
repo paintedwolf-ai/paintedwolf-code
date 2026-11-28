@@ -27,20 +27,8 @@ func projectCommandResult(message api.Message, parts []api.MessageContentPart) [
 	}
 	receipt := result.CommandProgram
 	handles, body := resultHandles(message, part.Content)
-	prefix, body, suffix, ok := hostmarker.SplitToolJSONBody(body)
-	if !ok || prefix != "" {
-		return parts
-	}
-	var state commandResultPayload
-	if json.Unmarshal([]byte(body), &state) != nil || state.ProgramID != receipt.ID || state.State != receipt.State || state.Status == nil {
-		return parts
-	}
-	if receipt.StatusCode != nil && *receipt.StatusCode != *state.Status {
-		return parts
-	}
-	switch state.State {
-	case "running", "completed", "rejected", "failed", "interrupted":
-	default:
+	state, suffix, ok := decodeCommandResult(body, receipt)
+	if !ok {
 		return parts
 	}
 	feedback, valid := state.projectRefusal(message.ID, receipt)
@@ -70,10 +58,45 @@ func projectCommandResult(message api.Message, parts []api.MessageContentPart) [
 		fence := sourceFence(text)
 		appendText(source, label+"\n"+fence+"\n", text+"\n"+fence)
 	}
-	appendStream("command_stderr", "Command stderr:", ansi.Strip(state.Stderr))
-	appendStream("command_stdout", "Command stdout:", ansi.Strip(state.Stdout))
+	stdout, stderr := state.streams()
+	appendStream("command_stderr", "Command stderr:", stderr)
+	appendStream("command_stdout", "Command stdout:", stdout)
 	appendText("result_suffix", "", suffix)
 	return out
+}
+
+// CommandResultStreams returns the stream text of an outcome bound to its program receipt.
+func CommandResultStreams(content string, receipt *api.CommandProgramReceipt) (stdout, stderr string, ok bool) {
+	state, _, ok := decodeCommandResult(content, receipt)
+	if !ok {
+		return "", "", false
+	}
+	stdout, stderr = state.streams()
+	return stdout, stderr, true
+}
+
+func decodeCommandResult(content string, receipt *api.CommandProgramReceipt) (commandResultPayload, string, bool) {
+	prefix, body, suffix, ok := hostmarker.SplitToolJSONBody(content)
+	if !ok || prefix != "" {
+		return commandResultPayload{}, "", false
+	}
+	var state commandResultPayload
+	if json.Unmarshal([]byte(body), &state) != nil || state.ProgramID != receipt.ID || state.State != receipt.State || state.Status == nil {
+		return commandResultPayload{}, "", false
+	}
+	if receipt.StatusCode != nil && *receipt.StatusCode != *state.Status {
+		return commandResultPayload{}, "", false
+	}
+	switch state.State {
+	case "running", "completed", "rejected", "failed", "interrupted":
+		return state, suffix, true
+	default:
+		return commandResultPayload{}, "", false
+	}
+}
+
+func (p commandResultPayload) streams() (stdout, stderr string) {
+	return ansi.Strip(p.Stdout), ansi.Strip(p.Stderr)
 }
 
 type commandResultPayload struct {
