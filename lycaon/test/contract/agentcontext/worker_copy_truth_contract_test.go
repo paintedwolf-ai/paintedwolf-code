@@ -29,7 +29,7 @@ func TestWorkerCopyStateMatrixAndReachability(t *testing.T) {
 	retired := retiredToolMention(t)
 	root := contractcheck.RepoRoot(t)
 	catalog, profiles := promptNameCatalog(t)
-	engine := contractcheck.BundledPromptEngineForRoot(t)
+	engine := bundledPromptSnapshot(t)
 	renderer := prompts.NewInjectRenderer(engine)
 	plans, err := surface.CompileToolPlans(1)
 	contractcheck.FailErr(t, "compile tool plans", err)

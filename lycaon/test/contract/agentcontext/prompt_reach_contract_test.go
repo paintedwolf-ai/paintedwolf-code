@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +30,16 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
 )
+
+func bundledPromptSnapshot(t *testing.T) *prompts.FileTemplateEngine {
+	t.Helper()
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
+		ModuleRoot: filepath.Join(contractcheck.RepoRoot(t), "lycaon"),
+	})
+	snapshot, err := engine.Snapshot()
+	contractcheck.FailErr(t, "snapshot bundled prompts", err)
+	return snapshot
+}
 
 func promptNameCatalog(t *testing.T) (*toolvocab.Catalog, []sandbox.ToolProfile) {
 	t.Helper()
@@ -74,7 +85,7 @@ func TestRenderedCoordinatorPromptsNameOnlyReachableTools(t *testing.T) {
 	folderless, err := hoststate.FolderlessSurfaces()
 	contractcheck.FailErr(t, "folderless surfaces", err)
 
-	engine := contractcheck.BundledPromptEngineForRoot(t)
+	engine := bundledPromptSnapshot(t)
 	injRenderer := prompts.NewInjectRenderer(engine)
 	unitCatalog, err := prompts.UnitCatalogForEngine(engine)
 	contractcheck.FailErr(t, "unit catalog", err)
