@@ -85,10 +85,10 @@ func gitAgentLaunchOutcome(t *testing.T, s *commandProgramSession) command.Progr
 	if stopped || status != 0 {
 		t.Fatalf("background git program stopped=%v, status=%d", stopped, status)
 	}
-	output, err := processes.GetBackgroundProcessOutput(t.Context(), s.session, received.Handle)
+	output, err := processes.Background.Output.ReadCommandOutput(t.Context(), s.session, received.Handle, 0)
 	testutil.FailErr(t, "read settled git program stdout", err)
-	if output.Running || output.Truncated {
-		t.Fatalf("git program output running=%v, truncated=%v", output.Running, output.Truncated)
+	if output.Output.Running || output.Output.Truncated {
+		t.Fatalf("git program output running=%v, truncated=%v", output.Output.Running, output.Output.Truncated)
 	}
 	raw, err := s.h.Commands.ProgramReceiptResult(t.Context(), s.session, received.ProgramID)
 	testutil.FailErr(t, "read settled git program receipt", err)
@@ -96,7 +96,7 @@ func gitAgentLaunchOutcome(t *testing.T, s *commandProgramSession) command.Progr
 	testutil.FailErr(t, "decode settled git program receipt", json.Unmarshal([]byte(raw), &outcome))
 
 	var stdout strings.Builder
-	for _, chunk := range output.Chunks {
+	for _, chunk := range output.Output.Chunks {
 		if chunk.Stream == "stdout" {
 			stdout.WriteString(chunk.Text)
 		}
