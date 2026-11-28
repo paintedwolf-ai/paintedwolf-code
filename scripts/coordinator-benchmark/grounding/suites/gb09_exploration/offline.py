@@ -7,7 +7,7 @@ from pathlib import Path
 from .fixtures import SCENARIOS
 from .orchestration import run_chat
 from .spend import SpendLedger
-from .synthetic import FIXTURE_KEY, SyntheticFireworks
+from .synthetic import FIXTURE_KEY, SyntheticFireworks, review_fixture
 
 
 def main() -> int:
@@ -25,10 +25,13 @@ def main() -> int:
     for scenario in SCENARIOS:
         if args.scenario and scenario.selector not in args.scenario:
             continue
-        synthetic = SyntheticFireworks(
-            tool=("inspect_source", {"operation": "read", "path": "shipping.go"})
-            if scenario.selector == "answer-after-compaction" else None,
-        )
+        if scenario.selector == "review-with-worker":
+            synthetic = review_fixture()
+        else:
+            synthetic = SyntheticFireworks(
+                tool=("inspect_source", {"operation": "read", "path": "shipping.go"})
+                if scenario.selector == "answer-after-compaction" else None,
+            )
         report = run_chat(
             scenario=scenario, engine_bin=args.engine_bin, product_root=args.product_root,
             expected_sha256=args.engine_sha256, expected_commit=args.product_commit,

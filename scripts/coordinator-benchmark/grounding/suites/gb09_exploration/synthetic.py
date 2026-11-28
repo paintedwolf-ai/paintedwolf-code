@@ -1,6 +1,7 @@
 """A local-only Fireworks fixture for the GB09 orchestration checkout."""
 from __future__ import annotations
 
+from collections import deque
 from io import BytesIO
 import json
 from threading import Lock
@@ -26,11 +27,15 @@ def _json(value) -> bytes:
 class SyntheticFireworks:
     """Record mock sends without constructing an outbound HTTP client."""
 
-    def __init__(self, *, tool: tuple[str, dict] | None = None, retry_once: bool = False) -> None:
-        self.tool = tool
+    def __init__(
+        self, *, tool: tuple[str, dict] | None = None, retry_once: bool = False,
+        coordinator_steps: tuple[tuple[str, dict], ...] = (),
+        worker_steps: tuple[tuple[str, dict], ...] = (),
+    ) -> None:
+        self.coordinator_steps = deque((tool,) if tool is not None else coordinator_steps)
+        self.worker_steps = deque(worker_steps)
         self.sent: list[dict] = []
         self.lock = Lock()
-        self.tool_sent = False
         self.retry_once = retry_once
 
     def __call__(self, key: str, path: str, body: bytes | None):
@@ -52,13 +57,13 @@ class SyntheticFireworks:
                 self.retry_once = False
                 return _reply(_json({"error": {"code": "fixture_retry"}}), status=503)
             tools = []
-            if self.tool is not None and not self.tool_sent and self.tool[0] in names:
-                name, args = self.tool
+            steps = self.worker_steps if "complete_leg" in names else self.coordinator_steps
+            if steps and steps[0][0] in names:
+                name, args = steps.popleft()
                 tools = [{
-                    "id": "call_d165_original", "type": "function",
+                    "id": f"call_d165_fixture_{sent}", "type": "function",
                     "function": {"name": name, "arguments": json.dumps(args)},
                 }]
-                self.tool_sent = True
         reply_id = f"fixture-{sent}"
         usage = {"prompt_tokens": 96, "completion_tokens": 12, "total_tokens": 108}
         message = {"role": "assistant", "content": "Synthetic receipt acknowledged." if not tools else None}
@@ -81,3 +86,29 @@ class SyntheticFireworks:
             b"data: " + _json({"id": reply_id, "object": "chat.completion.chunk", "model": MODEL, **event}) + b"\n\n"
             for event in events
         ) + b"data: [DONE]\n\n", "text/event-stream")
+
+
+def review_fixture() -> SyntheticFireworks:
+    return SyntheticFireworks(
+        coordinator_steps=(
+            ("update_progress", {"content": "## Progress\n- [ ] Review policy.go"}),
+            ("task", {
+                "name": "policy-review",
+                "agent_type": "repo-researcher",
+                "brief": {"goal": "Review policy.go", "done_when": ["The declared source is inspected."]},
+                "scope": {"mode": "read", "paths": ["policy.go"]},
+            }),
+            ("wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]}),
+        ),
+        worker_steps=(
+            ("command", {"command": "cat -n policy.go"}),
+            ("complete_leg", {
+                "leg_status": "complete", "brief": "Inspect the shipping policy.",
+                "findings": [{"path": "absent.go", "line": 90, "evidence": "read#999999", "note": "Unsupported fixture item."}],
+            }),
+            ("complete_leg", {
+                "leg_status": "complete", "brief": "Inspected the shipping policy.",
+                "findings": [{"path": "policy.go", "line": 6, "evidence": "read#1", "note": "Found the eligibility predicate."}],
+            }),
+        ),
+    )
