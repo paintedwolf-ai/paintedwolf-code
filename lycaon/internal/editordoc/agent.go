@@ -3,6 +3,7 @@ package editordoc
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -112,9 +113,10 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 	if err != nil {
 		return DirtyRootDrafts{}, err
 	}
+	defer func() { _ = metaRows.Close() }()
 	var (
 		out         DirtyRootDrafts
-		admittedIDs []any
+		admittedIDs []string
 		totalBytes  int64
 	)
 	for metaRows.Next() {
@@ -146,11 +148,13 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 	if len(admittedIDs) == 0 {
 		return out, nil
 	}
-	placeholders := strings.Repeat("?,", len(admittedIDs))
-	placeholders = placeholders[:len(placeholders)-1]
+	ids, err := json.Marshal(admittedIDs)
+	if err != nil {
+		return DirtyRootDrafts{}, err
+	}
 	draftRows, err := tx.QueryContext(ctx,
-		`SELECT path, draft FROM editor_documents WHERE id IN (`+placeholders+`) ORDER BY path, id`,
-		admittedIDs...,
+		`SELECT path, draft FROM editor_documents WHERE id IN (SELECT value FROM json_each(?)) ORDER BY path, id`,
+		string(ids),
 	)
 	if err != nil {
 		return DirtyRootDrafts{}, err
