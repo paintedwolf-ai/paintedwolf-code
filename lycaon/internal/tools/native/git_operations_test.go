@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -133,6 +134,7 @@ func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit
 }
 
 func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
+	phaseStart := time.Now()
 	trunkDir := t.TempDir()
 	gittest.Init(t, trunkDir)
 	gittest.Run(t, trunkDir, "config", "user.name", "Test")
@@ -142,7 +144,9 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 	gittest.Run(t, trunkDir, "commit", "-m", "initial")
 	gittest.Run(t, trunkDir, "branch", "-M", "main")
 	trunkHead := strings.TrimSpace(gittest.Run(t, trunkDir, "rev-parse", "HEAD"))
+	t.Logf("TE05 phase=trunk-fixture elapsed=%s fixture_git_calls=7", time.Since(phaseStart))
 
+	phaseStart = time.Now()
 	mgr, workerID, wtDir, writeViewFile := setupAdapterWorkerView(t, trunkDir, adapter)
 	tc := nativefixture.Context(wtDir)
 	tc.Identity.WorkerJobID = workerID
@@ -150,8 +154,11 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 	tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 	boundary := nativefixture.Boundary(t)
 	gitMgr := git.NewManager()
+	t.Logf("TE05 phase=adapter-setup elapsed=%s", time.Since(phaseStart))
 
+	phaseStart = time.Now()
 	writeViewFile("README.md", "hello worker\n")
+	t.Logf("TE05 phase=worker-edit elapsed=%s", time.Since(phaseStart))
 	mutations := GitMutations{Git: gitMgr, Boundary: boundary, PrivateGit: mgr}
 	runOp := func(req git.OperationRequest) {
 		t.Helper()
@@ -159,6 +166,7 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 		testutil.FailErr(t, "git "+req.Kind, opErr)
 	}
 
+	phaseStart = time.Now()
 	runOp(git.OperationRequest{Kind: "checkout", Branch: "worker-feature", Create: true})
 	if out := gittest.Run(t, wtDir, "branch", "--show-current"); strings.TrimSpace(out) != "worker-feature" {
 		t.Fatalf("checkout did not reach the view's repository: %q", out)
@@ -166,19 +174,26 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 	if out := gittest.Run(t, wtDir, "diff", "--", "README.md"); !strings.Contains(out, "+hello worker") {
 		t.Fatalf("view repository missing worker edit: %s", out)
 	}
+	t.Logf("TE05 phase=checkout-and-observations elapsed=%s", time.Since(phaseStart))
 
+	phaseStart = time.Now()
 	runOp(git.OperationRequest{Kind: "stash", Action: "save", Message: "wip-stash", Paths: []string{"README.md"}})
 	if out := gittest.Run(t, wtDir, "stash", "list"); !strings.Contains(out, "wip-stash") {
 		t.Fatalf("stash list missing entry: %s", out)
 	}
 	runOp(git.OperationRequest{Kind: "stash", Action: "apply", Ref: "stash@{0}"})
 	runOp(git.OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"})
+	t.Logf("TE05 phase=stash-and-observations elapsed=%s", time.Since(phaseStart))
 
+	phaseStart = time.Now()
 	verifyCommitAndRestore(t, tc, mutations, writeViewFile)
+	t.Logf("TE05 phase=commit-restore-and-observations elapsed=%s", time.Since(phaseStart))
 
+	phaseStart = time.Now()
 	if gotTrunkHead := strings.TrimSpace(gittest.Run(t, trunkDir, "rev-parse", "HEAD")); gotTrunkHead != trunkHead {
 		t.Fatalf("trunk HEAD mutated by worker write leg: got %s, want %s", gotTrunkHead, trunkHead)
 	}
+	t.Logf("TE05 phase=trunk-observation elapsed=%s", time.Since(phaseStart))
 }
 
 func verifyCommitAndRestore(t *testing.T, tc tools.ToolContext, mutations GitMutations, writeViewFile func(string, string)) {
