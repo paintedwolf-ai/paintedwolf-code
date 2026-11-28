@@ -16,7 +16,7 @@ func effectiveProfilesCached(key weak.Pointer[extpacks.EffectiveCatalog]) bool {
 	return ok
 }
 
-// loadThenDropEffective loads through the cache and returns only a weak key, so the catalog is unreachable afterwards.
+// loadThenDropEffective returns only a weak key, so the catalog is unreachable afterwards.
 func loadThenDropEffective(t *testing.T) weak.Pointer[extpacks.EffectiveCatalog] {
 	t.Helper()
 	content, err := extpacks.DiscoverStockContent()
