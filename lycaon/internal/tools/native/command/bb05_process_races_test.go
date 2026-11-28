@@ -40,7 +40,7 @@ func TestBB05HelperProcess(t *testing.T) {
 		if err != nil || syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX) != nil {
 			os.Exit(2)
 		}
-		if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		if err := bb05PublishPID(pidPath); err != nil {
 			os.Exit(3)
 		}
 		for {
@@ -63,7 +63,7 @@ func TestBB05HelperProcess(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if err := os.WriteFile(os.Getenv("PW_BB05_PARENT_PID"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		if err := bb05PublishPID(os.Getenv("PW_BB05_PARENT_PID")); err != nil {
 			os.Exit(6)
 		}
 		fmt.Println("parent-ready")
@@ -88,6 +88,15 @@ func TestBB05HelperProcess(t *testing.T) {
 		_, _ = desc.Process.Wait()
 		os.Exit(0)
 	}
+}
+
+// The PID file is also the readiness signal. Publish its complete contents at once.
+func bb05PublishPID(path string) error {
+	pending := path + ".tmp"
+	if err := os.WriteFile(pending, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(pending, path)
 }
 
 func bb05LockFree(t *testing.T, lockPath string) bool {
