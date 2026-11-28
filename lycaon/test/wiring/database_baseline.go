@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -22,7 +23,11 @@ var (
 // cloneDatabaseBaseline reuses one current-schema store per test process.
 func cloneDatabaseBaseline(t testing.TB, path string) {
 	t.Helper()
-	databaseBaselineOnce.Do(buildDatabaseBaseline)
+	databaseBaselineOnce.Do(func() {
+		started := time.Now()
+		buildDatabaseBaseline()
+		logCrashPhase("build-empty-store-template", started)
+	})
 	testutil.FailErr(t, "build database baseline", databaseBaselineErr)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		testutil.FailErr(t, "create baseline destination", err)

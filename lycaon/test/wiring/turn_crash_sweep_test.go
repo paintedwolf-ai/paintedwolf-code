@@ -359,6 +359,7 @@ func promptSettledPrefix(got, want []promptLine) bool {
 // acknowledged row, fences the turn, stays consistent, and the second boot
 // changes nothing (invariant P1).
 func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
+	logCrashPhase("test-main-to-body", crashPhaseTestMainAt)
 	switch os.Getenv(crashModeEnv) {
 	case "turn":
 		runTurnChild(t, os.Getenv(crashDirEnv), os.Getenv(crashAtEnv))
@@ -376,6 +377,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	points := readCommitPoints(t, dir)
 	boot, err := runCrashChild("boot", dir, "")
 	testutil.FailErr(t, "boot uninterrupted store", err)
+	logCrashCell(t, clean, boot)
 	reference := readCrashRun(t, dir, boot)
 	checkCrashRun(t, reference, reference)
 	slices.Sort(reference.recovered)
@@ -387,6 +389,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	for i, point := range points {
 		t.Run(point, func(t *testing.T) {
 			run := runs[i]
+			logCrashCell(t, run.kill, run.boot)
 			testutil.FailErr(t, "run children", run.err)
 			if run.kill.code != crashExit {
 				t.Fatalf("turn child exited %d, not at the commit point\n%s", run.kill.code, run.kill.output)
@@ -430,11 +433,12 @@ const (
 // it carried and that label's occurrence since arming, and can exit the
 // process as the commit happens, before it is durable.
 type commitTracer struct {
-	killAt string
-	armed  atomic.Bool
-	mu     sync.Mutex
-	seen   map[string]int
-	log    *os.File
+	killAt  string
+	armedAt time.Time
+	armed   atomic.Bool
+	mu      sync.Mutex
+	seen    map[string]int
+	log     *os.File
 }
 
 // Full-text shadow tables change with segment merges, not with the write.
@@ -468,6 +472,7 @@ func (c *commitTracer) commit(label string) {
 	c.seen[label]++
 	point := label + " #" + strconv.Itoa(c.seen[label])
 	if point == c.killAt {
+		logCrashPhase("armed-turn-to-exit", c.armedAt)
 		os.Exit(crashExit)
 	}
 	_, _ = fmt.Fprintln(c.log, point)
@@ -485,16 +490,21 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	tracer := newCommitTracer(t, killAt, filepath.Join(dir, crashLog))
 	disableScanCadence(t, dir)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
+	started := time.Now()
 	h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()), WithStoreCommitObserver(tracer.observe))
+	logCrashPhase("turn-build-host", started)
+	started = time.Now()
 	project := h.ProjectDir(t, "project")
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(project, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
 	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	testutil.FailErr(t, "record session", os.WriteFile(filepath.Join(dir, crashSession), []byte(sess.ID), 0o600))
+	logCrashPhase("turn-project-session", started)
 	settleProjectWatch(t, project, func() {
 		testutil.FailErr(t, "admit project roots before arming", h.Sessions.Manager.ToolContext.CredentialFiles.EnsureProject(t.Context(), sess.ProjectID))
 	})
+	tracer.armedAt = time.Now()
 	tracer.armed.Store(true)
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Read the notes.")
 	testutil.FailErr(t, "prompt", err)
@@ -502,6 +512,7 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
 	waitForOutboxDrained(t, h)
 	tracer.armed.Store(false)
+	logCrashPhase("armed-turn-to-exit", tracer.armedAt)
 	os.Exit(finishedExit)
 }
 
@@ -535,7 +546,10 @@ func settleProjectWatch(t *testing.T, project string, ensureWatch func()) {
 		}
 	})
 	defer unregister()
+	started := time.Now()
 	ensureWatch()
+	logCrashPhase("watch-register", started)
+	started = time.Now()
 	// Creating a directory is a single event on every platform stream.
 	testutil.FailErr(t, "create watch barrier", os.Mkdir(filepath.Join(project, watchBarrier), 0o755))
 	select {
@@ -545,26 +559,41 @@ func settleProjectWatch(t *testing.T, project string, ensureWatch func()) {
 	}
 	// An earlier batch may still be running observers beside the barrier's;
 	// with no grace this waits for the debouncer to hold no batch for the root.
+	logCrashPhase("watch-barrier", started)
+	started = time.Now()
 	repochange.WaitQuiet(t.Context(), project, 0, time.Hour)
+	logCrashPhase("watch-quiet", started)
 }
 
 // runBootChild boots the host left on dir twice, as the engine's next two
 // starts would, and writes the store after each and the prompt after the second.
 func runBootChild(t *testing.T, dir string) {
-	writeCrashJSON(t, filepath.Join(dir, crashKilled), dumpStore(t, filepath.Join(dir, crashStore)))
+	traceCrashDump(t, dir, crashKilled)
 	// Settled recovery entries are logged at debug.
 	t.Setenv("LYCAON_LOG_LEVEL", "debug")
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	boot := func(name, dump string) {
 		t.Run(name, func(t *testing.T) {
+			started := time.Now()
+			t.Cleanup(func() {
+				logCrashPhase(name+"-cleanup", started)
+			})
 			h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()))
+			logCrashPhase(name+"-build-host", started)
+			started = time.Now()
 			h.Start(t)
+			logCrashPhase(name+"-start", started)
+			started = time.Now()
 			waitForOutboxDrained(t, h)
+			logCrashPhase(name+"-drain-outbox", started)
 			if dump == crashBoot2 {
+				started = time.Now()
 				writeCrashJSON(t, filepath.Join(dir, crashPrompt), assembledPrompt(t, h, dir))
+				logCrashPhase("second-assemble-prompt", started)
 			}
+			started = time.Now()
 		})
-		writeCrashJSON(t, filepath.Join(dir, dump), dumpStore(t, filepath.Join(dir, crashStore)))
+		traceCrashDump(t, dir, dump)
 	}
 	boot("first", crashBoot1)
 	boot("second", crashBoot2)
@@ -627,8 +656,10 @@ type crashChild struct {
 // goroutine.
 func runCrashChild(mode, dir, killAt string) (crashChild, error) {
 	child := exec.Command(os.Args[0], "-test.run=^TestTurnSurvivesKillAtEveryCommitPoint$", "-test.count=1", "-test.v")
-	child.Env = append(os.Environ(), crashModeEnv+"="+mode, crashDirEnv+"="+dir, crashAtEnv+"="+killAt)
+	started := time.Now()
+	child.Env = append(os.Environ(), crashModeEnv+"="+mode, crashDirEnv+"="+dir, crashAtEnv+"="+killAt, crashPhaseParentStartEnv+"="+strconv.FormatInt(started.UnixNano(), 10))
 	output, err := child.CombinedOutput()
+	output = fmt.Appendf(output, "\n%s child-total=%s\n", crashPhasePrefix, time.Since(started))
 	var exited *exec.ExitError
 	switch {
 	case err == nil:
