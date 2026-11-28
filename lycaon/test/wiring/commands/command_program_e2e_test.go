@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -515,8 +517,13 @@ func TestCommandProgramTeeAndRedirectShareTheProgressGate(t *testing.T) {
 
 func TestCommandProgramHTTPMessagesEndpointReturnsContentAndReceipt(t *testing.T) {
 	p := newProgramHost(t)
-	s := p.program(t, `echo "http_messages_visible"`, "")
+	const stdout = "http_messages_visible"
+	s := p.program(t, "echo "+stdout, "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+	outcome := s.outcome(t, "program-1")
+	if outcome.State != "completed" || outcome.Status != 0 || outcome.Stdout != stdout+"\n" {
+		t.Fatalf("command outcome = %+v", outcome)
+	}
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/sessions/"+s.session+"/messages", nil)
 	req.Header.Set("Authorization", "Bearer "+s.h.APIToken)
@@ -527,21 +534,34 @@ func TestCommandProgramHTTPMessagesEndpointReturnsContentAndReceipt(t *testing.T
 	}
 	var page wire.SessionTranscriptPage
 	testutil.FailErr(t, "decode transcript page", json.Unmarshal(w.Body.Bytes(), &page))
-	found := false
 	for _, m := range page.Messages {
-		if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.Tool == "command" {
-			found = true
-			if !strings.Contains(m.Content, "http_messages_visible") || !strings.Contains(m.ToolResult.Content, "http_messages_visible") {
-				t.Fatalf("HTTP message missing command output: content=%q tool_result.content=%q", m.Content, m.ToolResult.Content)
-			}
-			if m.ToolResult.CommandProgram == nil || m.ToolResult.CommandProgram.ID == "" || m.ToolResult.CommandProgram.State != "completed" {
-				t.Fatalf("HTTP message missing command_program receipt: %+v", m.ToolResult)
-			}
+		if m.Role != wire.MessageRoleTool || m.ToolResult == nil || m.ToolResult.Tool != "command" {
+			continue
 		}
+		receipt := m.ToolResult.CommandProgram
+		if receipt == nil || receipt.ID != outcome.ProgramID {
+			t.Fatalf("HTTP message has command_program receipt %+v, want %s", receipt, outcome.ProgramID)
+		}
+		var running command.RunningProgramResult
+		if _, body, _, ok := hostmarker.SplitToolJSONBody(m.ToolResult.Content); ok {
+			testutil.FailErr(t, "decode projected command result", json.Unmarshal([]byte(body), &running))
+		}
+		if running.State == "running" {
+			var visible command.RunningProgramResult
+			_, body, _, ok := hostmarker.SplitToolJSONBody(m.Content)
+			if !ok {
+				t.Fatalf("HTTP message missing running command: %q", m.Content)
+			}
+			testutil.FailErr(t, "decode visible running command", json.Unmarshal([]byte(body), &visible))
+			if running.ProgramID != receipt.ID || running.Handle == "" || visible != running {
+				t.Fatalf("HTTP running result = %+v, tool result = %+v, program = %s", visible, running, receipt.ID)
+			}
+		} else if receipt.State != "completed" || !strings.Contains(m.Content, stdout) || !strings.Contains(m.ToolResult.Content, stdout) {
+			t.Fatalf("HTTP message missing command output: content=%q tool_result.content=%q receipt=%+v", m.Content, m.ToolResult.Content, receipt)
+		}
+		return
 	}
-	if !found {
-		t.Fatalf("no command tool message in HTTP response: %+v", page.Messages)
-	}
+	t.Fatalf("no command tool message in HTTP response: %+v", page.Messages)
 }
 
 func TestCommandProgramWcMultiFilePaddingMatchesGNU(t *testing.T) {
