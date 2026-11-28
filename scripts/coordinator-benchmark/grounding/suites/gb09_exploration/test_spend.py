@@ -48,7 +48,10 @@ class SpendTests(TestCase):
         request = next(index for index in range(2) if self._settle_if_present(str(index)))
         self.assertEqual(self.ledger.summary()["reserved_nano_usd"], 9_800_000_000)
         self.assertEqual(self.ledger.summary()["charged_nano_usd"], 140_000)
-        self.assertTrue(reserve(1 - request))
+        self.assertEqual(
+            self.ledger.reserve("session", str(1 - request), max_input=800_000, max_output=159_000),
+            199_500_000,
+        )
 
     def _settle_if_present(self, request):
         try:
