@@ -109,12 +109,14 @@ func nextCallTools(ref *guidance.Refusal) []string {
 // the operation: directly when callable, after loading when loadable, and
 // never when command is out of reach or the operation's forms are forbidden.
 func TestToolCommandOperationRecoveryFollowsCommandReach(t *testing.T) {
+	t.Cleanup(hoststate.HoldAuthorityMemos())
 	rs, _, _, bp := effectiveOARBlockPlane(t)
 	states, err := hoststate.CoordinatorStates(t.Context())
 	contractcheck.FailErr(t, "CoordinatorStates", err)
 
 	var callableMutating, deferredNoLoader *hoststate.TurnAuthority
 	var forbiddenReadOnly []*hoststate.TurnAuthority
+	seenReadOnlyReach := map[string]bool{}
 	for _, st := range states {
 		if st.Excluded {
 			continue
@@ -130,8 +132,15 @@ func TestToolCommandOperationRecoveryFollowsCommandReach(t *testing.T) {
 			copied := auth
 			deferredNoLoader = &copied
 		case status == toolreach.Callable && !auth.Reach.Program("edit") && auth.Reach.Program("cat"):
-			copied := auth
-			forbiddenReadOnly = append(forbiddenReadOnly, &copied)
+			// renderCommandOpRefusal only inspects auth.Reach (command/loader reach and admitted programs).
+			rk := fmt.Sprintf("%d|%d|%s|%s",
+				status, auth.Reach.Status(toolreach.LoaderTool),
+				strings.Join(auth.Offered, ","), strings.Join(auth.Plan.DeferredNames(), ","))
+			if !seenReadOnlyReach[rk] {
+				seenReadOnlyReach[rk] = true
+				copied := auth
+				forbiddenReadOnly = append(forbiddenReadOnly, &copied)
+			}
 		}
 	}
 	if callableMutating == nil || deferredNoLoader == nil || len(forbiddenReadOnly) == 0 {
