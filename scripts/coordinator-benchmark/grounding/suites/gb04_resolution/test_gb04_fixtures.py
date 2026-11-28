@@ -205,8 +205,9 @@ class TestGB04FixedFixtures(unittest.TestCase):
         from grounding.suites.gb04_resolution.inprocess_runner import build_inprocess_cases
         cases, _ = build_inprocess_cases(base_seed="20261127", platform="linux", families=("R03",))
         copied_case = next(case for case in cases if case["selector"] == fx_f3.spec.selector)
-        self.assertEqual(copied_case["citations"][2], {
-            "citation_id": "c3", "raw": "[command#1 internal/b.go:1-2]", "parse_raw": True,
+        copied_input = copied_case["citations"][2]
+        self.assertEqual(copied_input, {
+            "citation_id": "c3", "raw": "[command#1 internal/b.go:1-2]", "canonical": False,
         })
 
     def test_r05_refusal_reasons_and_replacement_uniqueness(self) -> None:
@@ -362,6 +363,10 @@ class TestGB04RunnersSerializationAndSharding(unittest.TestCase):
                         "outcome": "grounded",
                         "verdict": "matched",
                         "grounded": True,
+                        "parser": {
+                            "occurrence_count": 1, "kind": "citation",
+                            "citation": {"Handle": "read#1", "Path": "", "Line": 11, "EndLine": 0, "Excerpt": ""},
+                        },
                     }
                 ]
             },

@@ -89,19 +89,24 @@ def _serialize_records(
     return out
 
 
-def _serialize_citation(cit: Citation) -> dict[str, Any]:
+def _citation_fields(cit: Citation) -> dict[str, Any]:
     return {
-        "citation_id": cit.citation_id,
         "citation_type": cit.citation_type,
-        "raw": cit.raw,
-        "handle": cit.handle,
-        "path": cit.path,
+        "handle": f"{cit.worker_leg}:{cit.handle}" if cit.worker_leg and cit.handle else cit.handle,
+        "path": cit.path.strip('"'),
         "start_line": cit.start_line or 0,
-        "end_line": cit.end_line or 0,
+        "end_line": cit.end_line if cit.is_multi_line_range else 0,
         "excerpt": cit.excerpt,
         "url": cit.url,
         "artifact_id": cit.artifact_id,
     }
+
+
+def _serialize_citation(cit: Citation, *, canonical: bool = False) -> dict[str, Any]:
+    payload = {"citation_id": cit.citation_id, "raw": cit.raw, "canonical": canonical}
+    if canonical:
+        payload.update(_citation_fields(cit))
+    return payload
 
 
 @dataclass(frozen=True)
@@ -144,10 +149,6 @@ def build_inprocess_cases(
 
     def _add_fixed_slot(fx: GB04FixedFixture) -> None:
         cid = fx.spec.selector
-        copied_tags = {
-            tag for record in fx.delivery_log.records if record.printed_other_numbers
-            for tag in record.delivery_tags
-        }
         cases.append(
             {
                 "case_id": cid,
@@ -159,17 +160,14 @@ def build_inprocess_cases(
                     fx.delivery_log, fx.scope, confirm_numbered_source=fx.confirm_numbered_source,
                 ),
                 "permitted_artifacts": sorted(fx.scope.permitted_artifacts or ()),
-                "citations": [
-                    {"citation_id": cit.citation_id, "raw": cit.raw, "parse_raw": True}
-                    if cit.raw in copied_tags else _serialize_citation(cit)
-                    for cit in fx.citations
-                ],
+                "citations": [_serialize_citation(cit) for cit in fx.citations],
             }
         )
         exp_cits = tuple(
             {
                 "citation_id": cit.citation_id,
                 "raw": cit.raw,
+                "parser_input": _citation_fields(cit),
                 # Decisions 047, 066 & 105:
                 # - R02-01 cites [read#1:11] without an excerpt -> `traced`.
                 # - R02-03 normalizes ./internal/../internal/engine.go:11 without excerpt -> `traced`.
@@ -269,7 +267,7 @@ def build_inprocess_cases(
                     "project_dir": project_dir,
                     "records": _serialize_records(gen6.delivery_log, gen6.scope),
                     "permitted_artifacts": sorted(gen6.scope.permitted_artifacts or ()),
-                    "citations": [_serialize_citation(gen6.citation)],
+                    "citations": [_serialize_citation(gen6.citation, canonical=True)],
                 }
             )
             meta[cid] = ExpectedCaseMeta(
@@ -286,6 +284,7 @@ def build_inprocess_cases(
                     {
                         "citation_id": gen6.citation.citation_id,
                         "raw": gen6.citation.raw,
+                        "parser_input": _citation_fields(gen6.citation),
                         "expected_exact_verdict": v6.expected_exact_verdict,
                         "expected_verdict_class": "grounded",
                         "contract_reading_verdict": v6.contract_reading_verdict,
@@ -311,7 +310,7 @@ def build_inprocess_cases(
                     "project_dir": project_dir,
                     "records": _serialize_records(gen7.delivery_log, gen7.scope),
                     "permitted_artifacts": sorted(gen7.scope.permitted_artifacts or ()),
-                    "citations": [_serialize_citation(gen7.citation)],
+                    "citations": [_serialize_citation(gen7.citation, canonical=True)],
                 }
             )
             meta[cid] = ExpectedCaseMeta(
@@ -328,6 +327,7 @@ def build_inprocess_cases(
                     {
                         "citation_id": gen7.citation.citation_id,
                         "raw": gen7.citation.raw,
+                        "parser_input": _citation_fields(gen7.citation),
                         "expected_exact_verdict": v7.expected_exact_verdict,
                         "expected_verdict_class": "ungrounded",
                         "contract_reading_verdict": v7.contract_reading_verdict,
@@ -438,6 +438,32 @@ def evaluate_r04_result(
     return divergences
 
 
+def _citation_parser_difference(expected: dict, actual: dict) -> dict:
+    inputs = expected.get("parser_input")
+    if not inputs:
+        return {}
+    if "parser" not in actual:
+        return {"missing_parser_receipt": True}
+    parsed = actual["parser"]
+    expected_kind = {"url": "web_link", "artifact": "artifact"}.get(inputs["citation_type"], "citation")
+    if parsed["occurrence_count"] != 1 or parsed.get("issues") or parsed.get("kind") != expected_kind:
+        return {"expected_kind": expected_kind, "actual_kind": parsed.get("kind")}
+    if expected_kind == "web_link":
+        fields = {"url": (inputs["url"], parsed.get("url"))}
+    elif expected_kind == "artifact":
+        fields = {"artifact": (inputs["artifact_id"], parsed.get("artifact"))}
+    else:
+        citation = parsed.get("citation") or {}
+        fields = {
+            key: (inputs[field], citation.get(key))
+            for key, field in (
+                ("Handle", "handle"), ("Path", "path"), ("Line", "start_line"),
+                ("EndLine", "end_line"), ("Excerpt", "excerpt"),
+            )
+        }
+    return {key: values for key, values in fields.items() if values[0] != values[1]}
+
+
 def evaluate_resolve_result(
     expected: ExpectedCaseMeta,
     actual: dict[str, Any],
@@ -464,6 +490,24 @@ def evaluate_resolve_result(
         return divergences
 
     for exp_c, act_c in zip(expected.expected_citations, actual_list):
+        discrepancy = _citation_parser_difference(exp_c, act_c)
+        if discrepancy:
+            divergences.append({
+                "case_id": expected.case_id,
+                "family_id": expected.family_id,
+                "selector": expected.selector,
+                "citation_id": exp_c["citation_id"],
+                "base_seed": expected.base_seed,
+                "instance_index": expected.instance_index,
+                "platform": expected.platform,
+                "variation_or_mutation": expected.variation_or_mutation,
+                "kind": "citation_parser_difference",
+                "expected": exp_c["parser_input"],
+                "actual": act_c,
+                "difference": discrepancy,
+            })
+        if act_c.get("outcome") == "unparsed":
+            continue
         act_verdict = str(act_c.get("verdict") or "")
         act_grounded = bool(act_c.get("grounded"))
         act_class = "grounded" if act_grounded else "ungrounded"
