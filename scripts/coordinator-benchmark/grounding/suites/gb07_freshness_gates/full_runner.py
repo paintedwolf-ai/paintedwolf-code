@@ -41,7 +41,7 @@ from grounding.inprocess_driver import (
     validate_test_only_overlay,
     write_test_overlay,
 )
-from grounding.selectors import WORDING_VARIANTS
+from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.sidecar_driver import (
     IsolatedSidecarProcess,
     ScriptedTurn,

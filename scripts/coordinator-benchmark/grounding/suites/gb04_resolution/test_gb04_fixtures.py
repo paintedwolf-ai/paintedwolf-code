@@ -7,7 +7,7 @@ from grounding.checker import check_slot
 from grounding.delivery_log import ALL_VERDICTS, ProductVerdict
 from grounding.generators import BASE_SEEDS, R06_VARIATIONS, R07_MUTATIONS
 from grounding.reference_resolver import resolve_citation
-from grounding.selectors import FIXED_FAMILIES, GENERATED_FAMILIES
+from grounding.slot_selectors import FIXED_FAMILIES, GENERATED_FAMILIES
 from grounding.suites.gb04_resolution import (
     ALL_GB04_FIXED_SLOTS,
     GB04_GENERATED_SPECS,
@@ -41,7 +41,7 @@ class TestGB04CatalogManifest(unittest.TestCase):
         self.assertEqual(summary["fixed_in_process_slots"], 18)
         self.assertEqual(summary["exact_verdict_slots"], 18)
 
-        # Cross-check against core grounding/selectors.py ledger counts
+        # Cross-check against core grounding/slot_selectors.py ledger counts
         core_fixed = {f.family_id: f for f in FIXED_FAMILIES if f.card == "GB04"}
         self.assertEqual(core_fixed["R01"].sidecar_count, len(R01_SLOTS))
         self.assertEqual(core_fixed["R02"].in_process_count, len(R02_SLOTS))

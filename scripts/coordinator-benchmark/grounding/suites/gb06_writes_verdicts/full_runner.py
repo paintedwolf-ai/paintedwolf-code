@@ -28,7 +28,7 @@ from grounding.friction_probe import (
     probe_store_db,
     probe_worker_report_refusals,
 )
-from grounding.selectors import WORDING_VARIANTS
+from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.sidecar_driver import (
     IsolatedSidecarProcess,
     ScriptedTurn,

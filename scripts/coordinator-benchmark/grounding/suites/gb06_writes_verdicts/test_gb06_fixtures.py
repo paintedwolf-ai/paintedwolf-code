@@ -9,7 +9,7 @@ import unittest
 
 from grounding.checker import check_slot
 from grounding.reference_resolver import resolve_citation
-from grounding.selectors import WORDING_VARIANTS
+from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.suites.gb06_writes_verdicts import (
     ALL_GB06_SLOTS,
     SLOTS_BY_SELECTOR,

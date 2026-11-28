@@ -18,7 +18,7 @@ from .inprocess_driver import (
     write_test_overlay,
 )
 from .reference_resolver import Citation, resolve_citation
-from .selectors import validate_manifest
+from .slot_selectors import validate_manifest
 from .shrinker import ShrunkArtifact
 from .sidecar_driver import (
     IsolatedSidecarProcess,

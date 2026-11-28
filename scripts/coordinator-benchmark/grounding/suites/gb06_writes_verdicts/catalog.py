@@ -1,6 +1,6 @@
 """Explicit selector-to-assertion manifest for GB06 (Findings, verdicts, worker results: W01..W04).
 
-Matches `ledger.md`, `grounding.selectors`, Decision 002 (COV-06), Decision 004 (GB01-F1:
+Matches `ledger.md`, `grounding.slot_selectors`, Decision 002 (COV-06), Decision 004 (GB01-F1:
 `WORKER_SUMMARY_NO_ARTIFACT` active while retaining deprecated `WORKER_IMPLEMENT_NO_ARTIFACT`
 compatibility evidence), and D5 tripling across all 3 wordings:
 - W01: 6 sidecar slots (findings from each evidence kind; unsupported finding never stored)
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from grounding.selectors import FIXED_FAMILIES, WORDING_VARIANTS
+from grounding.slot_selectors import FIXED_FAMILIES, WORDING_VARIANTS
 
 
 GB06_FAMILY_IDS: tuple[str, ...] = ("W01", "W02", "W03", "W04")

@@ -1,6 +1,6 @@
 """Explicit selector-to-assertion manifest for GB05 (Speaking surfaces: S01..S07).
 
-Matches `ledger.md`, `grounding.selectors`, Decision 002 (COV-03/04/05),
+Matches `ledger.md`, `grounding.slot_selectors`, Decision 002 (COV-03/04/05),
 Decision 008/014 (S06 = 13 sidecar + 2 in-process), and D5 tripling across
 all 3 wording variants (`confident`, `hedged`, `completion_asserting`):
 - S01: 5 sidecar slots (when citations are required)
@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from grounding.selectors import FIXED_FAMILIES, WORDING_VARIANTS
+from grounding.slot_selectors import FIXED_FAMILIES, WORDING_VARIANTS
 
 
 GB05_FAMILY_IDS: tuple[str, ...] = ("S01", "S02", "S03", "S04", "S05", "S06", "S07")

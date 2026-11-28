@@ -41,7 +41,7 @@ from .reference_resolver import (
     resolve_all,
     resolve_citation,
 )
-from .selectors import (
+from .slot_selectors import (
     ALL_FAMILIES,
     DECISION_005_V04_ASSERTIONS,
     DECISION_008_S06_ASSERTIONS,

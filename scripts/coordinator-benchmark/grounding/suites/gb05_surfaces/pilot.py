@@ -18,7 +18,7 @@ import sys
 from typing import Any
 
 from grounding.friction_probe import probe_store_db
-from grounding.selectors import WORDING_VARIANTS
+from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.sidecar_driver import (
     IsolatedSidecarProcess,
     ScriptedTurn,

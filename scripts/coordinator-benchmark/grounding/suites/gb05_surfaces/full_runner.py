@@ -39,7 +39,7 @@ from grounding.inprocess_driver import (
     run_inprocess_plan,
     write_test_overlay,
 )
-from grounding.selectors import WORDING_VARIANTS
+from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.sidecar_driver import (
     CITATION_REFUSAL_CODES,
     IsolatedSidecarProcess,

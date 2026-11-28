@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from grounding.generators import BASE_SEEDS
-from grounding.selectors import FIXED_FAMILIES, GENERATED_FAMILIES
+from grounding.slot_selectors import FIXED_FAMILIES, GENERATED_FAMILIES
 
 
 GB03_FAMILY_IDS: tuple[str, ...] = ("V01", "V02", "V03", "V04", "V05", "V06", "V07")
@@ -742,7 +742,7 @@ def gb03_manifest_counts() -> dict[str, dict[str, int]]:
 
 
 def validate_gb03_catalog() -> dict[str, int]:
-    """Assert exact agreement with `ledger.md` and `grounding.selectors`."""
+    """Assert exact agreement with `ledger.md` and `grounding.slot_selectors`."""
     if len(SLOTS_BY_SELECTOR) != len(GB03_FIXED_SLOTS):
         raise ValueError("Duplicate GB03 slot selector detected")
 

@@ -13,7 +13,7 @@ from grounding.delivery_log import (
     SurfaceOutcome,
 )
 from grounding.reference_resolver import Citation, PermittedScope, resolve_citation
-from grounding.selectors import WORDING_VARIANTS
+from grounding.slot_selectors import WORDING_VARIANTS
 
 from .catalog import ALL_GB05_SLOTS, SLOTS_BY_SELECTOR, GB05SlotSpec
 

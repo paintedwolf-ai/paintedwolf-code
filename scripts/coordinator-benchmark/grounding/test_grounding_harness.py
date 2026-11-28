@@ -52,7 +52,7 @@ from grounding.reference_resolver import (
     is_recallable,
     resolve_citation,
 )
-from grounding.selectors import (
+from grounding.slot_selectors import (
     DECISION_005_V04_ASSERTIONS,
     DECISION_008_S06_ASSERTIONS,
     GB01_FINDINGS,

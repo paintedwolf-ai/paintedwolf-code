@@ -7,7 +7,7 @@ import unittest
 from grounding.checker import check_slot
 from grounding.inprocess_driver import validate_test_only_overlay
 from grounding.reference_resolver import resolve_citation
-from grounding.selectors import WORDING_VARIANTS
+from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.suites.gb05_surfaces import (
     ALL_GB05_SLOTS,
     S06_SLOTS,

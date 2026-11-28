@@ -1,6 +1,6 @@
 """Explicit selector-to-assertion manifest for GB07 (Freshness, closeout gates, friction: G01..G05).
 
-Matches `ledger.md`, `grounding.selectors`, Decision 002 (COV-07), D8 (in-process block mode),
+Matches `ledger.md`, `grounding.slot_selectors`, Decision 002 (COV-07), D8 (in-process block mode),
 D10 (friction counters), and D5 tripling across all 3 wordings:
 - G01: 7 sidecar slots (verification freshness: unchanged, content edit, unrelated file, touch/no-op)
 - G02: 4 sidecar slots (proof layers do not substitute for one another)
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from grounding.selectors import FIXED_FAMILIES, WORDING_VARIANTS
+from grounding.slot_selectors import FIXED_FAMILIES, WORDING_VARIANTS
 
 
 GB07_FAMILY_IDS: tuple[str, ...] = ("G01", "G02", "G03", "G04", "G05")

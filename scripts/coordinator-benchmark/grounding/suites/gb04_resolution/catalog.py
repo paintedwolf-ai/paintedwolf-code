@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from grounding.generators import BASE_SEEDS, R06_VARIATIONS, R07_MUTATIONS
-from grounding.selectors import PLATFORMS
+from grounding.slot_selectors import PLATFORMS
 
 
 GB04_BASE_COMMIT: str = "581ce2c0ec2fd5916bb2e032008fb52d5411c92d"
