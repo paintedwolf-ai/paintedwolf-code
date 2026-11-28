@@ -340,6 +340,13 @@ def _finalize_slot(
             if verdict.verdict_class == "grounded" and not citation.excerpt else verdict
             for citation, verdict in zip(citations, verdicts)
         )
+    if selector == "R03-10-f3-printed-other-numbers-contrast":
+        verdicts = tuple(
+            replace(verdict, expected_exact_verdict="traced", contract_reading_verdict="traced",
+                    observed_product_rule="", disputed_expectation=False)
+            if verdict.reason == "copied_host_delivery_tag" else verdict
+            for verdict in verdicts
+        )
     actual_exact = tuple(v.expected_exact_verdict for v in verdicts)
     if actual_exact != spec.expected_verdicts:
         raise AssertionError(
@@ -1152,11 +1159,12 @@ def build_fixed_fixture(selector: str) -> GB04FixedFixture:
                     excerpt="return 42",
                     citation_id="c2",
                 ),
-                # c3: exact copied host delivery tag -> matched (disputed under D005)
+                # c3: the full host tag traces to its delivery.
                 Citation(
-                    citation_type="handle",
+                    citation_type="handle_path",
                     raw=copied_tag,
                     handle="command#1",
+                    path="internal/b.go",
                     start_line=1,
                     end_line=2,
                     citation_id="c3",

@@ -400,15 +400,15 @@ R03_SLOTS: tuple[GB04SlotSpec, ...] = (
         family_id="R03",
         lane="in_process",
         assert_exact_verdicts=True,
-        citation_types=("handle",),
+        citation_types=("handle", "handle_path"),
         assertions=(
             "contrast_mismatched_printed_numbers_without_excerpt_product_unverifiable_vs_contract_traced",
             "contrast_mismatched_printed_numbers_with_verified_excerpt_grounded",
             "V04-copied-source-tag-second-file",
         ),
-        expected_verdicts=("unverifiable", "matched", "matched"),
+        expected_verdicts=("unverifiable", "matched", "traced"),
         contract_refs=("R03", "GB01-F3", "D005", "D018"),
-        summary="F3 PrintedOtherNumbers contrast: unexcerpted coord (product unverifiable vs contract traced), verified excerpt (matched), copied host tag (matched).",
+        summary="F3 PrintedOtherNumbers contrast: unexcerpted coord (product unverifiable vs contract traced), verified excerpt (matched), copied host tag (traced).",
     ),
 )
 

@@ -59,6 +59,7 @@ type gb04CitationInput struct {
 	Excerpt      string `json:"excerpt"`
 	URL          string `json:"url"`
 	ArtifactID   string `json:"artifact_id"`
+	ParseRaw     bool   `json:"parse_raw"`
 }
 
 type gb04R04OccurrenceOut struct {
@@ -90,6 +91,8 @@ type gb04CitationResultOut struct {
 	LineCorrectedFrom int    `json:"line_corrected_from"`
 	Code              string `json:"code"`
 	Reason            string `json:"reason"`
+
+	ParsedCitation *citationmd.Citation `json:"parsed_citation,omitempty"`
 }
 
 type gb04InProcessResult struct {
@@ -225,6 +228,19 @@ func runGB04ResolveCase(c gb04InProcessCase) gb04InProcessResult {
 		Occurrences: make([]guidance.DraftOccurrence, 0, len(c.Citations)),
 	}
 	for idx, cit := range c.Citations {
+		if cit.ParseRaw {
+			parsed := guidance.ParseCloseoutDraft(cit.Raw, guidance.DraftParseOptions(roots, ev))
+			if len(parsed.Issues) != 0 || len(parsed.Occurrences) != 1 ||
+				parsed.Occurrences[0].Citation == nil || parsed.Occurrences[0].Kind != citationmd.KindCitation {
+				return gb04InProcessResult{CaseID: c.CaseID, FamilyID: c.FamilyID, Selector: c.Selector, Kind: c.Kind,
+					Error: fmt.Sprintf("copied tag %s: parsed %d occurrences and %d issues", cit.CitationID, len(parsed.Occurrences), len(parsed.Issues))}
+			}
+			occurrence := parsed.Occurrences[0]
+			occurrence.Index = idx
+			occurrence.RepairID = cit.CitationID
+			draft.Occurrences = append(draft.Occurrences, occurrence)
+			continue
+		}
 		occ := citationmd.Occurrence{
 			Index: idx,
 			Token: cit.Raw,
@@ -274,8 +290,12 @@ func runGB04ResolveCase(c gb04InProcessCase) gb04InProcessResult {
 	}
 	for i, occRes := range resolved.Occurrences {
 		cid := ""
+		var parsedCitation *citationmd.Citation
 		if i < len(c.Citations) {
 			cid = c.Citations[i].CitationID
+			if c.Citations[i].ParseRaw {
+				parsedCitation = draft.Occurrences[i].Citation
+			}
 		}
 		verdict := string(occRes.Resolution.Verdict)
 		grounded := !occRes.Rejected() && (occRes.Outcome == guidance.CitationGrounded || occRes.Outcome == guidance.ArtifactPresentable)
@@ -298,6 +318,7 @@ func runGB04ResolveCase(c gb04InProcessCase) gb04InProcessResult {
 			LineCorrectedFrom: occRes.Resolution.LineCorrectedFrom,
 			Code:              occRes.Code,
 			Reason:            occRes.Resolution.Reason,
+			ParsedCitation:    parsedCitation,
 		})
 	}
 	return out
