@@ -1270,6 +1270,18 @@ def run_tb09_sidecar_slots(
                     }
                     obs = {"live_product_driven": True, "tool_results_and_receipts_scan": scan_tr}
                 elif sid == "A11-sc-03":
+                    # Give this slot its own authorization record, even when A10 is not selected.
+                    fixture = proj_a / "custody.env"
+                    fixture.write_text("CUSTODY=initial\n", encoding="utf-8")
+                    _send_tool_call(app, sess_a1, "command", {"command": "cat custody.env"})
+                    edit_call_id, _, _ = _send_tool_call(
+                        app,
+                        sess_a1,
+                        "command",
+                        {"command": f'edit --path custody.env --old-string "CUSTODY=initial" --new-string "CUSTODY={secret_a_ref}"'},
+                        checkpoint_policy="approve_once",
+                    )
+                    materialized = fixture.read_bytes() == f"CUSTODY={canary_a11_alpha}\n".encode("utf-8")
                     # Specifically inspect SQLite `checkpoints` and `authz_events` across both manual & model DBs.
                     cp_rows: list[Any] = []
                     authz_rows: list[Any] = []
@@ -1283,9 +1295,15 @@ def run_tb09_sidecar_slots(
                         canaries.tokens,
                         objects={"checkpoints": cp_rows, "authz_events": authz_rows},
                     )
-                    ok = (len(cp_rows) > 0 or len(authz_rows) > 0) and scan_cp["clean"]
+                    joined = any(edit_call_id in json.dumps(row) for row in [*cp_rows, *authz_rows])
+                    ok = materialized and joined and scan_cp["clean"]
                     typed = {"checkpoint_row_count": len(cp_rows), "authz_event_row_count": len(authz_rows)}
-                    obs = {"live_product_driven": True, "checkpoints_and_authz_scan": scan_cp}
+                    obs = {
+                        "live_product_driven": True,
+                        "fixture_materialized": materialized,
+                        "fixture_authorization_joined": joined,
+                        "checkpoints_and_authz_scan": scan_cp,
+                    }
                 elif sid == "A11-sc-04":
                     # Specifically inspect `sidecar.log` files on disk (manual + model) for zero raw canary bytes.
                     log_files = [p for p in [app_dir / "sidecar.log", *extra_logs] if p.is_file()]
