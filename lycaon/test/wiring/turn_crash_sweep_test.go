@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	hostexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -373,6 +374,10 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	if clean.code != finishedExit {
 		t.Fatalf("uninterrupted turn exited %d\n%s", clean.code, clean.output)
 	}
+	// Every child uses the uninterrupted turn's ordered executable search list.
+	commandPath, err := os.ReadFile(filepath.Join(dir, crashCommandPath))
+	testutil.FailErr(t, "read reference command PATH", err)
+	t.Setenv("LYCAON_COMMAND_PATH", string(commandPath))
 	points := readCommitPoints(t, dir)
 	boot, err := runCrashChild("boot", dir, "")
 	testutil.FailErr(t, "boot uninterrupted store", err)
@@ -412,18 +417,19 @@ func requirePinnedCommitPoints(t *testing.T, points []string) {
 
 // The sweep re-executes this test binary as a child in one of two modes.
 const (
-	crashModeEnv = "PW_TURN_CRASH_MODE"
-	crashDirEnv  = "PW_TURN_CRASH_DIR"
-	crashAtEnv   = "PW_TURN_CRASH_AT"
-	crashExit    = 75
-	finishedExit = 76
-	crashStore   = "wiring-test.db"
-	crashLog     = "commits.log"
-	crashSession = "session-id"
-	crashKilled  = "killed.json"
-	crashBoot1   = "boot1.json"
-	crashBoot2   = "boot2.json"
-	crashPrompt  = "prompt.json"
+	crashModeEnv     = "PW_TURN_CRASH_MODE"
+	crashDirEnv      = "PW_TURN_CRASH_DIR"
+	crashAtEnv       = "PW_TURN_CRASH_AT"
+	crashExit        = 75
+	finishedExit     = 76
+	crashStore       = "wiring-test.db"
+	crashLog         = "commits.log"
+	crashSession     = "session-id"
+	crashCommandPath = "command-path"
+	crashKilled      = "killed.json"
+	crashBoot1       = "boot1.json"
+	crashBoot2       = "boot2.json"
+	crashPrompt      = "prompt.json"
 )
 
 // commitTracer names each commit on the host's store by the table operations
@@ -486,6 +492,10 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	disableScanCadence(t, dir)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()), WithStoreCommitObserver(tracer.observe))
+	if killAt == "" {
+		commandPath := []byte(hostexec.ResolvedPathValue())
+		testutil.FailErr(t, "record reference command PATH", os.WriteFile(filepath.Join(dir, crashCommandPath), commandPath, 0o600))
+	}
 	project := h.ProjectDir(t, "project")
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(project, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
