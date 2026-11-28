@@ -15,6 +15,7 @@ from uuid import uuid4
 from .compaction import capture_projection
 from .fireworks_transport import _upstream, admitting_transport
 from .fixtures import SCENARIOS
+from .live_adjudication import adjudicate_refusals
 from .provider import read_development_key
 from .spend import SpendLedger
 
@@ -233,6 +234,15 @@ def run_remote_case(
         "managed_exit": managed_exit, "receipt_copy_exit": receipt_copy_exit,
         "reconciliation": reconciled,
     }
+    if args.phase != "smoke" and reconciled["passed"]:
+        try:
+            adjudication = adjudicate_refusals(receipt, reconciled["per_call"], wire)
+        except (KeyError, TypeError, ValueError) as error:
+            adjudication = [{
+                "verdict": "unresolved", "reason": "incompatible_receipt_shape",
+                "error_type": type(error).__name__,
+            }]
+        report["reference_adjudication"] = adjudication
     filename = "smoke-receipt.json" if args.phase == "smoke" else "chat-receipt.json"
     (args.out_dir / filename).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n",
                                                      encoding="utf-8")

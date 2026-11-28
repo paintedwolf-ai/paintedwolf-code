@@ -117,6 +117,33 @@ def _tool_refusals(db_path: Path, session_id: str) -> list[dict]:
     return receipts
 
 
+def _tool_delivery_witness(db_path: Path, members: set[str]) -> dict:
+    """Retain typed provenance separately from the independently captured provider bytes."""
+    deliveries = {}
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        for member in sorted(members):
+            deliveries[member] = []
+            rows = db.execute(
+                """SELECT id, tool_result_json, evidence_handles_json, trust_tier
+                   FROM messages WHERE session_id = ? AND role = 'tool' AND tool_result_json != ''
+                   ORDER BY ord""", (member,),
+            )
+            for row in rows:
+                tool = json.loads(row["tool_result_json"])
+                deliveries[member].append({
+                    "message_id": row["id"], "call_id": tool.get("tool_call_id"),
+                    "tool": tool.get("tool"), "args": tool.get("tool_args") or {},
+                    "handles": json.loads(row["evidence_handles_json"] or "[]"),
+                    "trust": row["trust_tier"], "dispatch": tool.get("dispatch"),
+                })
+        jobs = [dict(row) for row in db.execute(
+            """SELECT parent_session_id, child_session_id, leg_id, source_tool_call_id
+               FROM worker_jobs WHERE child_session_id IS NOT NULL ORDER BY created_at, id""",
+        ) if row["parent_session_id"] in members and row["child_session_id"] in members]
+    return {"tools_by_session": deliveries, "worker_jobs": jobs}
+
+
 def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, session: str) -> dict:
     members = {session, *(
         member.get("session_id") or member.get("id") for member in execution.get("sessions", ())
@@ -156,7 +183,7 @@ def _typed_session_receipts(sidecar: ExplorationSidecar, execution: dict, sessio
 def _run_engine_case(
     *, scenario: Scenario, sidecar: ExplorationSidecar, workspace: Path, base: str, key: str,
     result: dict, capture: Callable[[], dict[str, list[str]]] | None,
-    fixture_context_length: int | None, timeout: float,
+    fixture_context_length: int | None, timeout: float, retain_delivery_witness: bool = False,
 ) -> None:
     with sidecar as client:
         result["provenance"] = asdict(sidecar.build_run_manifest())
@@ -189,6 +216,10 @@ def _run_engine_case(
             sidecar, result["turns"][-1]["execution"], session,
         )
         result["host_model_calls"] = _model_calls(sidecar.store_db_path)
+        if retain_delivery_witness:
+            result["delivery_witness"] = _tool_delivery_witness(
+                sidecar.store_db_path, set(result["sessions"]),
+            )
         if any((call["provider_id"], call["model"]) != (PROVIDER_ID, MODEL)
                for call in result["host_model_calls"]):
             raise RuntimeError("An isolated engine call escaped the selected provider and model.")
@@ -203,13 +234,14 @@ def run_forwarded_smoke(
         scenario=SCENARIOS[0], engine_bin=engine_bin, product_root=product_root,
         expected_sha256=expected_sha256, expected_commit=expected_commit, output=output,
         provider_base=provider_base, disposable_key=disposable_key, admission_id=admission_id,
+        retain_delivery_witness=False,
     )
 
 
 def run_forwarded_case(
     *, scenario: Scenario, engine_bin: Path, product_root: Path, expected_sha256: str,
     expected_commit: str, output: Path, provider_base: str, disposable_key: str,
-    admission_id: str, fixture_context_length: int | None = None,
+    admission_id: str, fixture_context_length: int | None = None, retain_delivery_witness: bool = True,
 ) -> dict:
     """Run one fixed scenario behind an existing workstation admission."""
     if scenario not in SCENARIOS:
@@ -240,6 +272,7 @@ def run_forwarded_case(
                 key=disposable_key, result=result,
                 capture=projection if scenario.selector == "answer-after-compaction" else None,
                 fixture_context_length=fixture_context_length, timeout=120,
+                retain_delivery_witness=retain_delivery_witness,
             )
     finally:
         _json(output / "host-receipt.json", result)
