@@ -569,10 +569,43 @@ def _find_x11_window_for_pid(pid: int, *, timeout_s: float = 45.0, proc: subproc
     return 0
 
 
+def _capture_x11_gdk(xid: int, dest: pathlib.Path) -> bool:
+    # The foreign-window capture runs separately from the Den and screenshot driver.
+    source = """
+import sys
+import gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkX11", "3.0")
+from gi.repository import Gdk, GdkX11
+
+display = Gdk.Display.get_default()
+window = GdkX11.X11Window.foreign_new_for_display(display, int(sys.argv[1]))
+if window is None:
+    raise SystemExit(1)
+image = Gdk.pixbuf_get_from_window(window, 0, 0, window.get_width(), window.get_height())
+if image is None:
+    raise SystemExit(1)
+image.savev(sys.argv[2], "png", [], [])
+"""
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-c", source, str(xid), str(dest)],
+            capture_output=True, check=False, timeout=10,
+        )
+        return completed.returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
 def _capture_x11_window_png(xid: int, dest: pathlib.Path) -> dict[str, Any]:
-    """Capture ONLY the owned X11 window (`import -window <xid>` with `xwd`+`convert` fallback)."""
+    """Capture the attributed native X11 window."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     xid_hex = hex(int(xid))
+    if _capture_x11_gdk(xid, dest):
+        info = parse_png_info(dest)
+        if info["valid_png"]:
+            return {"tool": "gdk-x11", **info}
+
     if shutil.which("import"):
         proc = subprocess.run(
             ["import", "-window", xid_hex, str(dest)],
