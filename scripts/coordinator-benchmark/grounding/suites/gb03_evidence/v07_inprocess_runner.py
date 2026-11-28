@@ -24,6 +24,7 @@ from grounding.inprocess_driver import (
     InProcessPlan,
     run_inprocess_plan,
     write_test_overlay,
+    write_test_path_fixture,
 )
 from grounding.suites.gb03_evidence.catalog import V07_SLOTS
 
@@ -52,7 +53,16 @@ def run_gb03_v07_inprocess(
     prod = pathlib.Path(product_root).resolve()
     overlay_target = prod / "lycaon" / "internal" / "session" / "store" / "gb03_v07_inprocess_test.go"
     overlay_json = out_dir / "gb03-v07-overlay.json"
-    write_test_overlay(overlay_json, {str(overlay_target): str(overlay_src)}, product_root=prod)
+    paths_fixture = write_test_path_fixture(
+        out_dir / "gb03_v07_paths_test.go", "store",
+        {"gb03V07ResultsPath": results_path},
+    )
+    write_test_overlay(
+        overlay_json,
+        {str(overlay_target): str(overlay_src), str(overlay_target.with_name(paths_fixture.name)): str(paths_fixture)},
+        product_root=prod,
+    )
+
 
     plan = InProcessPlan(
         product_root=prod,
@@ -62,8 +72,7 @@ def run_gb03_v07_inprocess(
         expected_commit=expected_commit,
         expected_tree=expected_tree,
     )
-    result = run_inprocess_plan(plan, out_dir=out_dir / "managed-v07",
-                                test_env={"GND_GB03_V07_RESULTS_JSONL": str(results_path)})
+    result = run_inprocess_plan(plan, out_dir=out_dir / "managed-v07")
 
     slot_results: list[dict[str, Any]] = []
     divergences: list[dict[str, Any]] = []

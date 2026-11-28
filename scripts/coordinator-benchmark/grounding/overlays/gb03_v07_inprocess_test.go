@@ -375,18 +375,16 @@ func TestGB03V07InProcessRestartAndUnreadableLedger(t *testing.T) {
 		})
 	})
 
-	if resultsPath := strings.TrimSpace(os.Getenv("GND_GB03_V07_RESULTS_JSONL")); resultsPath != "" {
-		var sb strings.Builder
-		for _, r := range results {
-			enc, err := json.Marshal(r)
-			if err != nil {
-				t.Fatalf("marshal result: %v", err)
-			}
-			sb.Write(enc)
-			sb.WriteByte('\n')
+	var sb strings.Builder
+	for _, r := range results {
+		enc, err := json.Marshal(r)
+		if err != nil {
+			t.Fatalf("marshal result: %v", err)
 		}
-		if err := os.WriteFile(resultsPath, []byte(sb.String()), 0o600); err != nil {
-			t.Fatalf("write results: %v", err)
-		}
+		sb.Write(enc)
+		sb.WriteByte('\n')
+	}
+	if err := os.WriteFile(gb03V07ResultsPath, []byte(sb.String()), 0o600); err != nil {
+		t.Fatalf("write results: %v", err)
 	}
 }

@@ -35,19 +35,13 @@ type gb03V02Result struct {
 // against D1's real evidence.BuildEvidenceRecordRooted and evidence.Resolve via a
 // test-only Go overlay (zero edits to any shipped D1 file).
 func TestGB03V02InProcessLookalikes(t *testing.T) {
-	casesPath := strings.TrimSpace(os.Getenv("GND_GB03_V02_CASES_JSONL"))
-	resultsPath := strings.TrimSpace(os.Getenv("GND_GB03_V02_RESULTS_JSONL"))
-	if casesPath == "" || resultsPath == "" {
-		t.Skip("GND_GB03_V02_CASES_JSONL and GND_GB03_V02_RESULTS_JSONL not set")
-	}
-
-	inFile, err := os.Open(casesPath)
+	inFile, err := os.Open(gb03V02CasesPath)
 	if err != nil {
 		t.Fatalf("open cases: %v", err)
 	}
 	defer inFile.Close()
 
-	outFile, err := os.Create(resultsPath)
+	outFile, err := os.Create(gb03V02ResultsPath)
 	if err != nil {
 		t.Fatalf("create results: %v", err)
 	}

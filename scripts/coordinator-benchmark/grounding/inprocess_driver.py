@@ -13,7 +13,6 @@ from dataclasses import dataclass
 import fcntl
 import hashlib
 import json
-import os
 import pathlib
 import re
 import subprocess
@@ -134,6 +133,18 @@ def write_test_overlay(
     return out
 
 
+def write_test_path_fixture(
+    path: pathlib.Path, package: str, constants: Mapping[str, pathlib.Path]
+) -> pathlib.Path:
+    """Make fixture paths part of the verified Go source capture."""
+    declarations = "".join(
+        f"const {name} = {json.dumps(str(value.resolve()), ensure_ascii=False)}\n"
+        for name, value in constants.items()
+    )
+    path.write_text(f"package {package}\n\n{declarations}", encoding="utf-8")
+    return path
+
+
 def validate_overlay_file(
     overlay_path: str | pathlib.Path,
     *,
@@ -224,7 +235,6 @@ def run_inprocess_plan(
     *,
     out_dir: pathlib.Path | None = None,
     dry_run: bool = False,
-    test_env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Stage validated fixture tests and invoke the owning package through task."""
     verified = plan.verify()
@@ -253,8 +263,7 @@ def run_inprocess_plan(
         (out_dir / "staged-fixtures.json").write_text(
             json.dumps(fixtures, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
-        proc = subprocess.run(cmd, cwd=root, env={**os.environ, **(test_env or {})},
-                              capture_output=True, text=True, check=False)
+        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
         receipt, events = _retain_managed_receipt(out_dir, proc)
         if receipt.get("source_commit"):
             source = receipt["source_commit"]

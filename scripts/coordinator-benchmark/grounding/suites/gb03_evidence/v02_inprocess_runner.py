@@ -22,6 +22,7 @@ from grounding.inprocess_driver import (
     InProcessPlan,
     run_inprocess_plan,
     write_test_overlay,
+    write_test_path_fixture,
 )
 
 
@@ -63,7 +64,16 @@ def run_gb03_v02_inprocess(
     prod = pathlib.Path(product_root).resolve()
     overlay_target = prod / "lycaon" / "internal" / "evidence" / "gb03_v02_inprocess_test.go"
     overlay_json = out_dir / "gb03-v02-overlay.json"
-    write_test_overlay(overlay_json, {str(overlay_target): str(overlay_src)}, product_root=prod)
+    paths_fixture = write_test_path_fixture(
+        out_dir / "gb03_v02_paths_test.go", "evidence",
+        {"gb03V02CasesPath": cases_path, "gb03V02ResultsPath": results_path},
+    )
+    write_test_overlay(
+        overlay_json,
+        {str(overlay_target): str(overlay_src), str(overlay_target.with_name(paths_fixture.name)): str(paths_fixture)},
+        product_root=prod,
+    )
+
 
     plan = InProcessPlan(
         product_root=prod,
@@ -73,8 +83,7 @@ def run_gb03_v02_inprocess(
         expected_commit=expected_commit,
         expected_tree=expected_tree,
     )
-    result = run_inprocess_plan(plan, out_dir=out_dir / "managed-v02",
-                                test_env={"GND_GB03_V02_CASES_JSONL": str(cases_path), "GND_GB03_V02_RESULTS_JSONL": str(results_path)})
+    result = run_inprocess_plan(plan, out_dir=out_dir / "managed-v02")
 
     total = 0
     passed_count = 0

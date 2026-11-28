@@ -35,6 +35,7 @@ from grounding.inprocess_driver import (
     InProcessPlan,
     run_inprocess_plan,
     write_test_overlay,
+    write_test_path_fixture,
 )
 from grounding.reference_resolver import Citation, PermittedScope, resolve_citation
 
@@ -553,11 +554,19 @@ def run_gb04_inprocess(
             fh.write(json.dumps(item, ensure_ascii=False) + "\n")
 
     virtual_target = prod_root / "lycaon" / "internal" / "guidance" / "gb04_inprocess_test.go"
+    paths_fixture = write_test_path_fixture(
+        out_path / "gb04_paths_test.go", "guidance",
+        {"gb04CasesPath": cases_file, "gb04ResultsPath": results_file},
+    )
     write_test_overlay(
         overlay_file,
-        {str(virtual_target): str(OVERLAY_SOURCE_PATH.resolve())},
+        {
+            str(virtual_target): str(OVERLAY_SOURCE_PATH.resolve()),
+            str(virtual_target.with_name(paths_fixture.name)): str(paths_fixture),
+        },
         product_root=prod_root,
     )
+
 
     plan_kwargs: dict[str, Any] = {
         "product_root": prod_root,
@@ -571,10 +580,8 @@ def run_gb04_inprocess(
         plan_kwargs["expected_tree"] = expected_tree
     plan = InProcessPlan(**plan_kwargs)
 
-    go_run = run_inprocess_plan(
-        plan, out_dir=out_path / "managed-inprocess", dry_run=dry_run,
-        test_env={"GB04_CASES_FILE": str(cases_file.resolve()), "GB04_RESULTS_FILE": str(results_file.resolve())},
-    )
+    go_run = run_inprocess_plan(plan, out_dir=out_path / "managed-inprocess", dry_run=dry_run)
+
 
     family_stats: dict[str, dict[str, int]] = {}
     for fam in families:

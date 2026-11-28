@@ -290,19 +290,13 @@ func runGB04ResolveCase(c gb04InProcessCase) gb04InProcessResult {
 // TestGB04InProcess executes the GB04 in-process JSONL batch against D1's real
 // citationmd parser and guidance/evidence citation resolver.
 func TestGB04InProcess(t *testing.T) {
-	casesPath := strings.TrimSpace(os.Getenv("GB04_CASES_FILE"))
-	resultsPath := strings.TrimSpace(os.Getenv("GB04_RESULTS_FILE"))
-	if casesPath == "" || resultsPath == "" {
-		t.Skip("GB04_CASES_FILE and GB04_RESULTS_FILE not set")
-	}
-
-	inFile, err := os.Open(casesPath)
+	inFile, err := os.Open(gb04CasesPath)
 	if err != nil {
 		t.Fatalf("open cases file: %v", err)
 	}
 	defer inFile.Close()
 
-	outFile, err := os.Create(resultsPath)
+	outFile, err := os.Create(gb04ResultsPath)
 	if err != nil {
 		t.Fatalf("create results file: %v", err)
 	}
