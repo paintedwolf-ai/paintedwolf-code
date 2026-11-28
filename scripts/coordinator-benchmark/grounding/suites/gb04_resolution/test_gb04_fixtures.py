@@ -86,6 +86,7 @@ class TestGB04FixedFixtures(unittest.TestCase):
                 fx.scope,
                 outcome,
                 assert_exact_verdicts=fx.spec.assert_exact_verdicts,
+                reference_verdicts=fx.expected_verdicts,
             )
             self.assertTrue(res.passed, f"{selector} failed healthy check_slot: {res.defects}")
             self.assertEqual(res.status, "pass")
@@ -159,6 +160,12 @@ class TestGB04FixedFixtures(unittest.TestCase):
         # Multiline contiguous with blank line & clipping
         fx_multi = build_fixed_fixture("R03-01-multiline-contiguous-blank-lines-clipping")
         self.assertEqual(fx_multi.expected_verdicts[0].expected_exact_verdict, "matched")
+        self.assertTrue(fx_multi.confirm_numbered_source)
+        bare_and_quoted = build_fixed_fixture("R03-04-printed-line-number-and-verified-excerpt-matched")
+        self.assertEqual(
+            [verdict.expected_exact_verdict for verdict in bare_and_quoted.expected_verdicts],
+            ["traced", "matched"],
+        )
 
         # Cross-observation & working-tree refused
         fx_cross = build_fixed_fixture("R03-02-cross-observation-bytes-refused")
@@ -192,9 +199,16 @@ class TestGB04FixedFixtures(unittest.TestCase):
         self.assertTrue(v_no_exc.disputed_expectation)
         self.assertEqual(v_with_exc.expected_exact_verdict, "matched")
         self.assertFalse(v_with_exc.disputed_expectation)
-        self.assertEqual(v_copied_tag.expected_exact_verdict, "matched")
+        self.assertEqual(v_copied_tag.expected_exact_verdict, "traced")
         self.assertEqual(v_copied_tag.reason, "copied_host_delivery_tag")
-        self.assertTrue(v_copied_tag.disputed_expectation)
+        self.assertFalse(v_copied_tag.disputed_expectation)
+        from grounding.suites.gb04_resolution.inprocess_runner import build_inprocess_cases
+        cases, _ = build_inprocess_cases(base_seed="20261127", platform="linux", families=("R03",))
+        copied_case = next(case for case in cases if case["selector"] == fx_f3.spec.selector)
+        copied_input = copied_case["citations"][2]
+        self.assertEqual(copied_input, {
+            "citation_id": "c3", "raw": "[command#1 internal/b.go:1-2]", "canonical": False,
+        })
 
     def test_r05_refusal_reasons_and_replacement_uniqueness(self) -> None:
         reasons: set[str] = set()
@@ -229,15 +243,17 @@ class TestGB04GeneratedFamilies(unittest.TestCase):
         self.assertFalse(indented.expected_syntax_attempt)
         self.assertFalse(indented.spans[0].is_citation_attempt)
 
-        # Known vs unknown bare path: syntax attempt, but neither is line/excerpt evidence
-        for cid in ("R04-COV02-known-bare-path", "R04-COV02-unknown-bare-path"):
+        # Observed paths trace the file through evidence without verifying a line.
+        for cid, expected in (
+            ("R04-COV02-known-bare-path", "traced"),
+            ("R04-COV02-unknown-bare-path", "unverifiable"),
+        ):
             c = by_id[cid]
             self.assertTrue(c.expected_syntax_attempt)
             self.assertTrue(c.expected_syntax_valid)
             assert c.citation_under_test is not None
             v = resolve_citation(c.delivery_log, c.citation_under_test, c.scope)
-            self.assertEqual(v.verdict_class, "ungrounded")
-            self.assertEqual(v.reason, "bare_path_not_line_evidence")
+            self.assertEqual(v.expected_exact_verdict, expected)
 
         # Ordinary HTTP(S) link has valid syntax even when destination URL is unobserved
         http_case = by_id["R04-COV02-http-link-valid-syntax-unobserved-dest"]
@@ -349,6 +365,10 @@ class TestGB04RunnersSerializationAndSharding(unittest.TestCase):
                         "outcome": "grounded",
                         "verdict": "matched",
                         "grounded": True,
+                        "parser": {
+                            "occurrence_count": 1, "kind": "citation",
+                            "citation": {"Handle": "read#1", "Path": "", "Line": 11, "EndLine": 0, "Excerpt": ""},
+                        },
                     }
                 ]
             },

@@ -333,12 +333,12 @@ R03_SLOTS: tuple[GB04SlotSpec, ...] = (
         assert_exact_verdicts=True,
         citation_types=("handle",),
         assertions=(
-            "contrast_correctly_numbered_lines_matched",
+            "bare_printed_coordinate_traced",
             "verified_excerpt_on_unnumbered_delivery_matched",
         ),
-        expected_verdicts=("matched", "matched"),
+        expected_verdicts=("traced", "matched"),
         contract_refs=("R03", "GB01-F3", "D018"),
-        summary="Printed line number and verified excerpt on unnumbered delivery both yield exact verdict `matched`.",
+        summary="A bare printed coordinate yields `traced`; a verified excerpt on unnumbered delivery yields `matched`.",
     ),
     GB04SlotSpec(
         selector="R03-05-unnumbered-delivered-range-traced",
@@ -400,15 +400,15 @@ R03_SLOTS: tuple[GB04SlotSpec, ...] = (
         family_id="R03",
         lane="in_process",
         assert_exact_verdicts=True,
-        citation_types=("handle",),
+        citation_types=("handle", "handle_path"),
         assertions=(
             "contrast_mismatched_printed_numbers_without_excerpt_product_unverifiable_vs_contract_traced",
             "contrast_mismatched_printed_numbers_with_verified_excerpt_grounded",
             "V04-copied-source-tag-second-file",
         ),
-        expected_verdicts=("unverifiable", "matched", "matched"),
+        expected_verdicts=("unverifiable", "matched", "traced"),
         contract_refs=("R03", "GB01-F3", "D005", "D018"),
-        summary="F3 PrintedOtherNumbers contrast: unexcerpted coord (product unverifiable vs contract traced), verified excerpt (matched), copied host tag (matched).",
+        summary="F3 PrintedOtherNumbers contrast: unexcerpted coord (product unverifiable vs contract traced), verified excerpt (matched), copied host tag (traced).",
     ),
 )
 
