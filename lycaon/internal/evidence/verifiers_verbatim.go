@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -45,7 +45,8 @@ func commandExcerptBodies(bodies []string) []string {
 			output = append(output, content)
 			continue
 		}
-		if stdout, stderr, ok := transcript.CommandResultStreams(content, &receipt); ok {
+		if result, _, ok := toolpresentation.DecodeCommandResult(content, &receipt); ok {
+			stdout, stderr := result.Streams()
 			output = append(output, stdout, stderr)
 		}
 	}
