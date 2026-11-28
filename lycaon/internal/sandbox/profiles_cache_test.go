@@ -16,7 +16,7 @@ func toolProfilesCached(key weak.Pointer[extpacks.EffectiveCatalog]) bool {
 	return ok
 }
 
-// loadThenDropToolProfiles loads through the cache and returns only a weak key, so the catalog is unreachable afterwards.
+// loadThenDropToolProfiles returns only a weak key, so the catalog is unreachable afterwards.
 func loadThenDropToolProfiles(t *testing.T) weak.Pointer[extpacks.EffectiveCatalog] {
 	t.Helper()
 	content, err := extpacks.DiscoverStockContent()
