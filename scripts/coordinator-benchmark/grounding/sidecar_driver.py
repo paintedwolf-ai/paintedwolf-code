@@ -722,11 +722,6 @@ class IsolatedSidecarProcess:
             self._companion_identities.clear()
             self.process = None
 
-    def _verify_model_boundary(self, client: SidecarSessionClient) -> bool:
-        client.disable_auto_llm()
-        client.probe_manual_boundary()
-        return True
-
     def __enter__(self) -> SidecarSessionClient:
         return self.start()
 

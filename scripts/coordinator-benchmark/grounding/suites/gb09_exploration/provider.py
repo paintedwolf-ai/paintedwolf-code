@@ -24,7 +24,7 @@ def read_development_key(config: Path) -> str:
             raise ValueError("Invalid development identity")
         decrypted = subprocess.run(
             ["age", "--decrypt", "--identity", "-", str(ciphertext)], check=False,
-            input=(identity["identity"] + "\\n").encode(), capture_output=True, timeout=15,
+            input=(identity["identity"] + "\n").encode(), capture_output=True, timeout=15,
         )
         if decrypted.returncode != 0:
             raise ValueError("Credential vault decryption failed")
