@@ -120,3 +120,20 @@ class RefusalAdjudicationTests(unittest.TestCase):
             dispatch["dispatch"]["child_session_id"] = "different-worker"
             unresolved, = adjudicate_refusals(receipt, call_joins, wire)
             self.assertEqual(unresolved["reason"], "cross_leg_delivery_scope_requires_attribution")
+
+
+    def test_citations_required_host_assembly_without_retry_is_a_separate_outcome(self):
+        grounding = {"hint_code": "SYNTH_CITATIONS_REQUIRED", "host_assembled": True}
+        receipt = {
+            "provenance": {"platform": "linux"},
+            "sessions": {"root": {"tool_refusals": [], "refusals": [
+                {"message_id": "host-closeout", "grounding": grounding},
+            ]}},
+        }
+        with TemporaryDirectory() as directory:
+            initial, = adjudicate_refusals(receipt, [], Path(directory))
+            self.assertEqual(initial["verdict"], "host_assembly_without_retry")
+
+            grounding["retry_count"] = 1
+            retried, = adjudicate_refusals(receipt, [], Path(directory))
+            self.assertEqual(retried["verdict"], "unresolved")

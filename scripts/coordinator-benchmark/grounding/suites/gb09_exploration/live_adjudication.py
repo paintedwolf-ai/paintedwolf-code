@@ -132,11 +132,18 @@ def adjudicate_refusals(receipt: dict, call_joins: list[dict], wire: Path) -> li
             outcomes.append(outcome)
         typed_codes = {code for row in facts["tool_refusals"] for code in row.get("codes", ())}
         for refusal in facts["refusals"]:
-            hint = refusal["grounding"].get("hint_code")
-            if hint and hint not in typed_codes:
+            observation = refusal["grounding"]
+            hint = observation.get("hint_code")
+            envelope = {"session_id": session, "message_id": refusal["message_id"], "codes": [hint]}
+            # AC-CLO-05 assembles an uncited answer without submitting a repair to the model.
+            if (
+                hint in _REQUIRED_CODES and observation.get("host_assembled") is True
+                and observation.get("retry_count", 0) == 0
+            ):
+                outcomes.append({**envelope, "verdict": "host_assembly_without_retry"})
+            elif hint and hint not in typed_codes:
                 outcomes.append({
-                    "session_id": session, "message_id": refusal["message_id"], "codes": [hint],
-                    "verdict": "unresolved", "reason": "closeout_without_originating_typed_attempt",
+                    **envelope, "verdict": "unresolved", "reason": "closeout_without_originating_typed_attempt",
                 })
     return outcomes
 
