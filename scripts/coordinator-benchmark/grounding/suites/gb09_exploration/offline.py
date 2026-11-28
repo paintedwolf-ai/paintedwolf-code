@@ -26,13 +26,14 @@ def main() -> int:
         if args.scenario and scenario.selector not in args.scenario:
             continue
         synthetic = SyntheticFireworks(
-            tool=("command", {"program": "cat -n shipping.go"})
+            tool=("inspect_source", {"operation": "read", "path": "shipping.go"})
             if scenario.selector == "answer-after-compaction" else None,
         )
         report = run_chat(
             scenario=scenario, engine_bin=args.engine_bin, product_root=args.product_root,
             expected_sha256=args.engine_sha256, expected_commit=args.product_commit,
             output=args.out_dir / scenario.selector, ledger=ledger, key=FIXTURE_KEY, upstream=synthetic,
+            fixture_context_length=32000 if scenario.selector == "answer-after-compaction" else None,
         )
         if not report["calls"] or len(report["calls"]) != len(synthetic.sent):
             raise RuntimeError("The fixture did not observe one reservation per inference send.")

@@ -26,11 +26,12 @@ def _json(value) -> bytes:
 class SyntheticFireworks:
     """Record mock sends without constructing an outbound HTTP client."""
 
-    def __init__(self, *, tool: tuple[str, dict] | None = None) -> None:
+    def __init__(self, *, tool: tuple[str, dict] | None = None, retry_once: bool = False) -> None:
         self.tool = tool
         self.sent: list[dict] = []
         self.lock = Lock()
         self.tool_sent = False
+        self.retry_once = retry_once
 
     def __call__(self, key: str, path: str, body: bytes | None):
         if key != FIXTURE_KEY:
@@ -47,6 +48,9 @@ class SyntheticFireworks:
             self.sent.append(payload)
             sent = len(self.sent)
             names = {entry.get("function", {}).get("name") for entry in payload.get("tools", ())}
+            if self.retry_once and names and payload.get("stream"):
+                self.retry_once = False
+                return _reply(_json({"error": {"code": "fixture_retry"}}), status=503)
             tools = []
             if self.tool is not None and not self.tool_sent and self.tool[0] in names:
                 name, args = self.tool

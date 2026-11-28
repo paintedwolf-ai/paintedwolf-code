@@ -133,6 +133,7 @@ def run_chat(
     key: str,
     upstream,
     trace_friction: bool = False,
+    fixture_context_length: int | None = None,
     timeout: float = 120.0,
 ) -> dict:
     if scenario not in SCENARIOS or not expected_sha256 or not expected_commit or upstream is None:
@@ -160,7 +161,9 @@ def run_chat(
             ) as base, sidecar as client:
                 result["provenance"] = asdict(sidecar.build_run_manifest())
                 result["provider_boundary_verified"] = sidecar.provider_boundary_verified
-                result["effective_pools"] = configure_fireworks(client, base, key)
+                result["effective_pools"] = configure_fireworks(
+                    client, base, key, fixture_context_length=fixture_context_length,
+                )
                 project = client.create_project(workspace)["id"]
                 session = client.request("/v1/sessions", {
                     "project_id": project, "posture": "build", "mode": scenario.mode,

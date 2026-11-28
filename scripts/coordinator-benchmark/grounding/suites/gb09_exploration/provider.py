@@ -39,7 +39,9 @@ def read_development_key(config: Path) -> str:
     return key
 
 
-def configure_fireworks(client: SidecarSessionClient, base_url: str, key: str) -> dict:
+def configure_fireworks(
+    client: SidecarSessionClient, base_url: str, key: str, *, fixture_context_length: int | None = None,
+) -> dict:
     """Assign coordinator, lite and worker calls to one admitted loopback route."""
     base = urlsplit(base_url)
     if (base.scheme, base.hostname, base.path) != ("http", "127.0.0.1", "/inference/v1") or (
@@ -50,6 +52,8 @@ def configure_fireworks(client: SidecarSessionClient, base_url: str, key: str) -
         "id": PROVIDER_ID, "kind": "fireworks", "label": "GB09 Fireworks Standard",
         "base_url": base_url, "requires_api_key": True,
     }
+    if fixture_context_length is not None:
+        entry["models"] = [{"id": MODEL, "context_length": fixture_context_length}]
     client.request("/v1/providers", entry)
     try:
         client.request(f"/v1/providers/{PROVIDER_ID}/credential", {"api_key": key}, method="PUT")
