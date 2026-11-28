@@ -1,0 +1,63 @@
+"""The D11 guard must refuse before a modeled provider request can be sent."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from grounding.suites.gb09_exploration.fixtures import SCENARIOS
+from grounding.suites.gb09_exploration.spend import PLATFORMS, SpendLedger, SpendRefused, Usage
+
+
+class SpendTests(TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "spend.db"
+        self.ledger = SpendLedger(self.path)
+        self.selector = SCENARIOS[0].selector
+
+    def test_admits_each_case_once_per_platform_across_restarts(self):
+        for platform in PLATFORMS:
+            for case in SCENARIOS:
+                self.ledger.admit_chat(platform, case.selector, f"{platform}-{case.selector}")
+        resumed = SpendLedger(self.path)
+        with self.assertRaises(SpendRefused):
+            resumed.admit_chat("linux", self.selector, "replacement")
+        with self.assertRaises(SpendRefused):
+            resumed.admit_chat("linux", "extra-case", "replacement")
+        self.assertEqual(resumed.summary()["chat_count"], 12)
+
+    def test_reservations_are_transactional_and_reconcile_actual_cached_usage(self):
+        self.ledger.admit_chat("linux", self.selector, "session")
+
+        def reserve(index):
+            try:
+                self.ledger.reserve("session", str(index), max_input=1_000_000, max_output=400_000)
+                return True
+            except SpendRefused:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as execution:
+            self.assertEqual(sum(execution.map(reserve, range(2))), 1)
+        self.assertEqual(self.ledger.summary()["reserved_nano_usd"], 350_000_000)
+        request = next(index for index in range(2) if self._settle_if_present(str(index)))
+        self.assertEqual(self.ledger.summary()["reserved_nano_usd"], 0)
+        self.assertEqual(self.ledger.summary()["charged_nano_usd"], 140_000)
+        self.assertTrue(reserve(1 - request))
+
+    def _settle_if_present(self, request):
+        try:
+            self.ledger.settle(request, Usage(1000, 500, 100))
+            return True
+        except SpendRefused:
+            return False
+
+    def test_provider_bound_violation_preserves_charge_and_closes_admission(self):
+        self.ledger.admit_chat("darwin", self.selector, "session")
+        self.ledger.reserve("session", "first", max_input=1000, max_output=300)
+        with self.assertRaisesRegex(SpendRefused, "exceeded"):
+            self.ledger.settle("first", Usage(1001, 1001, 100))
+        with self.assertRaisesRegex(SpendRefused, "prior provider"):
+            self.ledger.reserve("session", "second", max_input=10, max_output=10)
+        self.assertEqual(self.ledger.summary()["charged_nano_usd"], 80_030)
+        self.assertEqual(self.ledger.summary()["calls_outside_bound"], 1)
