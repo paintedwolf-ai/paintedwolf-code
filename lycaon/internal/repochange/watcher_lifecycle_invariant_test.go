@@ -82,193 +82,191 @@ func TestSeedExistingDoesNotResurrectClosedRootWatcher(t *testing.T) {
 }
 
 func TestWatcherTransitionsToFaultedOnRootOutageAndRecoversOnRebind(t *testing.T) {
-	t.Run("missing root directory", func(t *testing.T) {
-		reg := newWatcherRegistry()
-		t.Cleanup(reg.CloseAll)
-		parent, err := filepath.EvalSymlinks(t.TempDir())
-		testutil.FailErr(t, "resolve parent", err)
-		root := filepath.Join(parent, "mounted")
-		testutil.FailErr(t, "mkdir root", os.MkdirAll(root, 0o755))
+	reg := newWatcherRegistry()
+	t.Cleanup(reg.CloseAll)
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve parent", err)
+	root := filepath.Join(parent, "mounted")
+	testutil.FailErr(t, "mkdir root", os.MkdirAll(root, 0o755))
 
-		var mu sync.Mutex
-		var paths []string
-		var resyncs atomic.Int32
-		unbind := RegisterObserver(func(_ context.Context, event Event) {
-			if event.ProjectDir != root || event.Kind != WorktreeChanged || event.Source != SourceWatcher {
-				return
-			}
+	var mu sync.Mutex
+	var paths []string
+	var resyncs atomic.Int32
+	unbind := RegisterObserver(func(_ context.Context, event Event) {
+		if event.ProjectDir != root || event.Kind != WorktreeChanged || event.Source != SourceWatcher {
+			return
+		}
+		mu.Lock()
+		paths = append(paths, event.Paths...)
+		mu.Unlock()
+		if slices.Contains(event.Paths, ".") {
+			resyncs.Add(1)
+		}
+	})
+	t.Cleanup(unbind)
+
+	reg.Ensure(t.Context(), root)
+	testutil.WaitFor(t, "initial coverage complete", func() bool {
+		return reg.Coverage(root).Complete
+	})
+	resyncsBefore := resyncs.Load()
+
+	// Simulate volume unmount where the root path disappears.
+	testutil.FailErr(t, "remove mounted root", os.RemoveAll(root))
+	cov := reg.Coverage(root)
+	if !cov.Watching || !cov.Faulted || cov.Complete {
+		t.Fatalf("coverage during missing-root outage = %+v, want Faulted=true Complete=false", cov)
+	}
+	testutil.WaitFor(t, "outage emits resync", func() bool {
+		ResetDebouncerForTest(t.Context())
+		return resyncs.Load() > resyncsBefore
+	})
+
+	// Ensure while still unavailable keeps the root faulted.
+	reg.Ensure(t.Context(), root)
+	if cov := reg.Coverage(root); !cov.Faulted || cov.Complete {
+		t.Fatalf("coverage during continued outage = %+v, want Faulted=true", cov)
+	}
+
+	// Simulate remount and rebind via Ensure.
+	testutil.FailErr(t, "recreate remounted root", os.MkdirAll(root, 0o755))
+	reg.Ensure(t.Context(), root)
+	testutil.WaitFor(t, "remounted coverage complete", func() bool {
+		cov := reg.Coverage(root)
+		return cov.Watching && !cov.Faulted && cov.Complete
+	})
+
+	mu.Lock()
+	paths = nil
+	mu.Unlock()
+	testutil.FailErr(t, "write after remount", os.WriteFile(filepath.Join(root, "recovered.txt"), []byte("after"), 0o644))
+	testutil.WaitFor(t, "post-remount write observed", func() bool {
+		ResetDebouncerForTest(t.Context())
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(paths, "recovered.txt")
+	})
+}
+
+func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
+	reg := newWatcherRegistry()
+	t.Cleanup(reg.CloseAll)
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve parent", err)
+	root := filepath.Join(parent, "mountpoint")
+	testutil.FailErr(t, "mkdir mountpoint", os.MkdirAll(root, 0o755))
+
+	var mu sync.Mutex
+	var paths []string
+	unbind := RegisterObserver(func(_ context.Context, event Event) {
+		if event.ProjectDir == root && event.Kind == WorktreeChanged && event.Source == SourceWatcher {
 			mu.Lock()
 			paths = append(paths, event.Paths...)
 			mu.Unlock()
-			if slices.Contains(event.Paths, ".") {
-				resyncs.Add(1)
-			}
-		})
-		t.Cleanup(unbind)
+		}
+	})
+	t.Cleanup(unbind)
 
-		reg.Ensure(t.Context(), root)
-		testutil.WaitFor(t, "initial coverage complete", func() bool {
-			return reg.Coverage(root).Complete
-		})
-		resyncsBefore := resyncs.Load()
+	reg.Ensure(t.Context(), root)
+	testutil.WaitFor(t, "initial coverage complete", func() bool {
+		return reg.Coverage(root).Complete
+	})
 
-		// Simulate volume unmount where the root path disappears.
-		testutil.FailErr(t, "remove mounted root", os.RemoveAll(root))
+	// Replace root with a different directory inode (models unmounting a
+	// mountpoint and exposing the underlying empty mountpoint directory).
+	testutil.FailErr(t, "move original mount aside", os.Rename(root, filepath.Join(parent, "unmounted-1")))
+	testutil.FailErr(t, "create empty mountpoint", os.MkdirAll(root, 0o755))
+
+	cov := reg.Coverage(root)
+	if !cov.Watching || !cov.Faulted || cov.Complete {
+		t.Fatalf("coverage during mountpoint outage = %+v, want Faulted=true Complete=false", cov)
+	}
+	// Ensure while still looking at the unmounted mountpoint stays faulted.
+	reg.Ensure(t.Context(), root)
+	if cov := reg.Coverage(root); !cov.Faulted || cov.Complete {
+		t.Fatalf("coverage while still unmounted = %+v, want Faulted=true", cov)
+	}
+
+	// Replace again with a fresh directory identity (models remount).
+	testutil.FailErr(t, "move empty mountpoint aside", os.Rename(root, filepath.Join(parent, "unmounted-2")))
+	testutil.FailErr(t, "create remounted volume", os.MkdirAll(root, 0o755))
+
+	reg.Ensure(t.Context(), root)
+	testutil.WaitFor(t, "remounted mountpoint coverage complete", func() bool {
 		cov := reg.Coverage(root)
-		if !cov.Watching || !cov.Faulted || cov.Complete {
-			t.Fatalf("coverage during missing-root outage = %+v, want Faulted=true Complete=false", cov)
-		}
-		testutil.WaitFor(t, "outage emits resync", func() bool {
-			ResetDebouncerForTest(t.Context())
-			return resyncs.Load() > resyncsBefore
-		})
+		return cov.Watching && !cov.Faulted && cov.Complete
+	})
 
-		// Ensure while still unavailable keeps the root faulted.
-		reg.Ensure(t.Context(), root)
-		if cov := reg.Coverage(root); !cov.Faulted || cov.Complete {
-			t.Fatalf("coverage during continued outage = %+v, want Faulted=true", cov)
-		}
-
-		// Simulate remount and rebind via Ensure.
-		testutil.FailErr(t, "recreate remounted root", os.MkdirAll(root, 0o755))
-		reg.Ensure(t.Context(), root)
-		testutil.WaitFor(t, "remounted coverage complete", func() bool {
-			cov := reg.Coverage(root)
-			return cov.Watching && !cov.Faulted && cov.Complete
-		})
-
+	mu.Lock()
+	paths = nil
+	mu.Unlock()
+	testutil.FailErr(t, "write after mountpoint remount", os.WriteFile(filepath.Join(root, "post-remount.txt"), []byte("live"), 0o644))
+	testutil.WaitFor(t, "post-remount mountpoint write observed", func() bool {
+		ResetDebouncerForTest(t.Context())
 		mu.Lock()
-		paths = nil
-		mu.Unlock()
-		testutil.FailErr(t, "write after remount", os.WriteFile(filepath.Join(root, "recovered.txt"), []byte("after"), 0o644))
-		testutil.WaitFor(t, "post-remount write observed", func() bool {
-			ResetDebouncerForTest(t.Context())
-			mu.Lock()
-			defer mu.Unlock()
-			return slices.Contains(paths, "recovered.txt")
-		})
+		defer mu.Unlock()
+		return slices.Contains(paths, "post-remount.txt")
 	})
+}
 
-	t.Run("replaced mountpoint directory identity", func(t *testing.T) {
-		reg := newWatcherRegistry()
-		t.Cleanup(reg.CloseAll)
-		parent, err := filepath.EvalSymlinks(t.TempDir())
-		testutil.FailErr(t, "resolve parent", err)
-		root := filepath.Join(parent, "mountpoint")
-		testutil.FailErr(t, "mkdir mountpoint", os.MkdirAll(root, 0o755))
-
-		var mu sync.Mutex
-		var paths []string
-		unbind := RegisterObserver(func(_ context.Context, event Event) {
-			if event.ProjectDir == root && event.Kind == WorktreeChanged && event.Source == SourceWatcher {
-				mu.Lock()
-				paths = append(paths, event.Paths...)
-				mu.Unlock()
-			}
-		})
-		t.Cleanup(unbind)
-
-		reg.Ensure(t.Context(), root)
-		testutil.WaitFor(t, "initial coverage complete", func() bool {
-			return reg.Coverage(root).Complete
-		})
-
-		// Replace root with a different directory inode (models unmounting a
-		// mountpoint and exposing the underlying empty mountpoint directory).
-		testutil.FailErr(t, "move original mount aside", os.Rename(root, filepath.Join(parent, "unmounted-1")))
-		testutil.FailErr(t, "create empty mountpoint", os.MkdirAll(root, 0o755))
-
-		cov := reg.Coverage(root)
-		if !cov.Watching || !cov.Faulted || cov.Complete {
-			t.Fatalf("coverage during mountpoint outage = %+v, want Faulted=true Complete=false", cov)
-		}
-		// Ensure while still looking at the unmounted mountpoint stays faulted.
-		reg.Ensure(t.Context(), root)
-		if cov := reg.Coverage(root); !cov.Faulted || cov.Complete {
-			t.Fatalf("coverage while still unmounted = %+v, want Faulted=true", cov)
-		}
-
-		// Replace again with a fresh directory identity (models remount).
-		testutil.FailErr(t, "move empty mountpoint aside", os.Rename(root, filepath.Join(parent, "unmounted-2")))
-		testutil.FailErr(t, "create remounted volume", os.MkdirAll(root, 0o755))
-
-		reg.Ensure(t.Context(), root)
-		testutil.WaitFor(t, "remounted mountpoint coverage complete", func() bool {
-			cov := reg.Coverage(root)
-			return cov.Watching && !cov.Faulted && cov.Complete
-		})
-
-		mu.Lock()
-		paths = nil
-		mu.Unlock()
-		testutil.FailErr(t, "write after mountpoint remount", os.WriteFile(filepath.Join(root, "post-remount.txt"), []byte("live"), 0o644))
-		testutil.WaitFor(t, "post-remount mountpoint write observed", func() bool {
-			ResetDebouncerForTest(t.Context())
-			mu.Lock()
-			defer mu.Unlock()
-			return slices.Contains(paths, "post-remount.txt")
-		})
-	})
-
-	t.Run("kernel dropped watch without stream event", func(t *testing.T) {
-		root := t.TempDir()
-		info, err := os.Stat(root)
-		testutil.FailErr(t, "stat root", err)
-		platform := &errorTestWatcher{events: make(chan fsnotify.Event), errors: make(chan error, 1), resync: make(chan struct{})}
-		w := &worktreeWatcher{root: root, watcher: platform, done: make(chan struct{}), watched: map[string]int{root: 1}, rootInfo: info}
-		if cov := w.coverage(); !cov.Complete || cov.Faulted {
-			t.Fatalf("initial coverage = %+v, want Complete=true Faulted=false", cov)
-		}
-		var resynced atomic.Bool
-		unbind := RegisterObserver(func(_ context.Context, event Event) {
-			if event.ProjectDir == root && event.Kind == WorktreeChanged && slices.Contains(event.Paths, ".") {
-				resynced.Store(true)
-			}
-		})
-		defer unbind()
-
-		// Simulate kernel watch loss on a still-current live root.
-		platform.watchOff.Store(true)
-		cov := w.coverage()
-		if !cov.Faulted || cov.Complete {
-			t.Fatalf("coverage after silent watch loss = %+v, want Faulted=true Complete=false", cov)
-		}
-		if !resynced.Load() {
-			t.Fatal("silent watch loss did not emit a resync event")
-		}
-		// Because the live root identity did not change into an unmounted
-		// mountpoint, needsRebind must immediately allow watch reinstallation.
-		if !w.needsRebind() {
-			t.Fatal("still-current root with dropped watch remained stuck in needsRebind=false")
+func TestWatcherDetectsSilentKernelWatchLoss(t *testing.T) {
+	root := t.TempDir()
+	info, err := os.Stat(root)
+	testutil.FailErr(t, "stat root", err)
+	platform := &errorTestWatcher{events: make(chan fsnotify.Event), errors: make(chan error, 1), resync: make(chan struct{})}
+	w := &worktreeWatcher{root: root, watcher: platform, done: make(chan struct{}), watched: map[string]int{root: 1}, rootInfo: info, loopContext: t.Context()}
+	if cov := w.coverage(); !cov.Complete || cov.Faulted {
+		t.Fatalf("initial coverage = %+v, want Complete=true Faulted=false", cov)
+	}
+	var resynced atomic.Bool
+	unbind := RegisterObserver(func(_ context.Context, event Event) {
+		if event.ProjectDir == root && event.Kind == WorktreeChanged && slices.Contains(event.Paths, ".") {
+			resynced.Store(true)
 		}
 	})
+	defer unbind()
 
-	t.Run("closed watcher suppresses late health notifications", func(t *testing.T) {
-		root := t.TempDir()
-		info, err := os.Stat(root)
-		testutil.FailErr(t, "stat root", err)
-		platform := &errorTestWatcher{events: make(chan fsnotify.Event), errors: make(chan error, 1), resync: make(chan struct{})}
-		w := &worktreeWatcher{root: root, watcher: platform, done: make(chan struct{}), watched: map[string]int{root: 1}, rootInfo: info}
-		var resyncs atomic.Int32
-		unbind := RegisterObserver(func(_ context.Context, event Event) {
-			if event.ProjectDir == root && event.Kind == WorktreeChanged && slices.Contains(event.Paths, ".") {
-				resyncs.Add(1)
-			}
-		})
-		defer unbind()
+	// Simulate kernel watch loss on a still-current live root.
+	platform.watchOff.Store(true)
+	cov := w.coverage()
+	if !cov.Faulted || cov.Complete {
+		t.Fatalf("coverage after silent watch loss = %+v, want Faulted=true Complete=false", cov)
+	}
+	if !resynced.Load() {
+		t.Fatal("silent watch loss did not emit a resync event")
+	}
+	// Because the live root identity did not change into an unmounted
+	// mountpoint, needsRebind must immediately allow watch reinstallation.
+	if !w.needsRebind() {
+		t.Fatal("still-current root with dropped watch remained stuck in needsRebind=false")
+	}
+}
 
-		w.close()
-		platform.watchOff.Store(true)
-		if w.verifyRootHealth() {
-			t.Fatal("closed watcher reported healthy")
-		}
-		if w.needsRebind() {
-			t.Fatal("closed watcher requested rebind")
-		}
-		if got := resyncs.Load(); got != 0 {
-			t.Fatalf("closed watcher emitted %d late resync notifications, want 0", got)
+func TestClosedWatcherSuppressesLateHealthNotifications(t *testing.T) {
+	root := t.TempDir()
+	info, err := os.Stat(root)
+	testutil.FailErr(t, "stat root", err)
+	platform := &errorTestWatcher{events: make(chan fsnotify.Event), errors: make(chan error, 1), resync: make(chan struct{})}
+	w := &worktreeWatcher{root: root, watcher: platform, done: make(chan struct{}), watched: map[string]int{root: 1}, rootInfo: info, loopContext: t.Context()}
+	var resyncs atomic.Int32
+	unbind := RegisterObserver(func(_ context.Context, event Event) {
+		if event.ProjectDir == root && event.Kind == WorktreeChanged && slices.Contains(event.Paths, ".") {
+			resyncs.Add(1)
 		}
 	})
+	defer unbind()
+
+	w.close()
+	platform.watchOff.Store(true)
+	if w.verifyRootHealth() {
+		t.Fatal("closed watcher reported healthy")
+	}
+	if w.needsRebind() {
+		t.Fatal("closed watcher requested rebind")
+	}
+	if got := resyncs.Load(); got != 0 {
+		t.Fatalf("closed watcher emitted %d late resync notifications, want 0", got)
+	}
 }
 
 type barrierCloseWatcher struct {

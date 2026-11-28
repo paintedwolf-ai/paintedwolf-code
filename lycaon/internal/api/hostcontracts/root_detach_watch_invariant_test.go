@@ -63,7 +63,8 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 
 	// Simulate watchers bound via both sourcefeed and direct root seeding (e.g. credential index).
 	srv.Sources.Watch.EnsureSourceWatch(t.Context(), p.ID)
-	repochange.SeedWatch(t.Context(), detached, []repochange.WatchDirectory{
+	repochange.EnsureRoot(t.Context(), detached)
+	repochange.SeedExistingWatch(t.Context(), detached, []repochange.WatchDirectory{
 		{Path: detached, EntryCount: 1},
 		{Path: detachedSub, EntryCount: 0},
 	})

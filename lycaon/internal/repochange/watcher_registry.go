@@ -58,11 +58,6 @@ type WatchDirectory struct {
 // EnsureRoot starts watching a root.
 func EnsureRoot(ctx context.Context, root string) { processWatchers().Ensure(ctx, root) }
 
-// SeedWatch registers catalog directories without walking the tree again.
-func SeedWatch(ctx context.Context, root string, directories []WatchDirectory) {
-	processWatchers().Seed(ctx, root, directories)
-}
-
 // SeedExistingWatch registers catalog directories only when root already holds
 // an active watcher, so delayed seeding never resurrects a closed root watch.
 func SeedExistingWatch(ctx context.Context, root string, directories []WatchDirectory) {
@@ -223,6 +218,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		r.mu.Unlock()
 		return
 	}
+	w.loopContext = loopCtx
 	r.byDir[key] = w
 	r.mu.Unlock()
 	coverage := w.coverage()
@@ -242,27 +238,6 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		w.mu.Unlock()
 		w.loop(loopCtx)
 	}()
-}
-
-// Seed extends an existing root watcher from deterministic catalog metadata.
-// Each pass recomputes the root's truncation from what it could register, so
-// coverage heals on a later pass once capacity frees.
-func (r *watcherRegistry) Seed(ctx context.Context, root string, directories []WatchDirectory) {
-	if r == nil {
-		return
-	}
-	key, err := filepath.Abs(strings.TrimSpace(root))
-	if err != nil || key == "" {
-		return
-	}
-	r.Ensure(ctx, key)
-	r.mu.Lock()
-	w := r.byDir[key]
-	r.mu.Unlock()
-	if w == nil {
-		return
-	}
-	r.seedWatcher(ctx, key, w, directories)
 }
 
 // SeedExisting extends an already-active root watcher without creating one if
