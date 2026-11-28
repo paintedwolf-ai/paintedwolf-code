@@ -15,6 +15,7 @@ class ManagedCase(unittest.TestCase):
         admission = os.environ["GND_D171_ADMISSION"]
         disposable = os.environ.pop("GND_D171_LOOPBACK_KEY")
         scenario = next(row for row in SCENARIOS if row.selector == os.environ["GND_D171_SCENARIO"])
+        fixture_limit = os.environ.get("GND_D171_FIXTURE_CONTEXT_LENGTH")
         report = run_forwarded_case(
             scenario=scenario, engine_bin=evidence / "bin/lycaon-dev",
             product_root=root / "worktrees" / f"verify-{run}-main",
@@ -22,6 +23,7 @@ class ManagedCase(unittest.TestCase):
             expected_commit=os.environ["GND_D171_PRODUCT_COMMIT"],
             output=evidence / admission, provider_base=os.environ["GND_D171_PROVIDER_BASE"],
             disposable_key=disposable, admission_id=admission,
+            fixture_context_length=int(fixture_limit) if fixture_limit else None,
         )
         self.assertIs(report["provider_boundary_verified"], True)
         self.assertEqual(set(report["effective_pools"]), {"coordinator", "lite", "agent_pool"})

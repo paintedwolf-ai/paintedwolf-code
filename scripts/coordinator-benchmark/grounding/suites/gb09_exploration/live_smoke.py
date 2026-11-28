@@ -51,11 +51,7 @@ def _remote_port(host: str) -> int:
 def _reconciliation(receipt: dict, calls: list[dict], wire: Path) -> dict:
     host_calls = receipt.get("host_model_calls", [])
     settled = [row for row in calls if row["charged"] is not None]
-    host_usage = Counter(
-        (row["prompt_tokens"], row["completion_tokens"])
-        for row in host_calls if row["status"] == "reported" and row["usage_source"] == "provider"
-    )
-    ledger_usage = Counter((row["input_tokens"], row["output_tokens"]) for row in settled)
+    joins, unmatched = _join_provider_usage(host_calls, settled, wire)
     wire_ids = {p.name.removesuffix("-request.json") for p in wire.glob("*-request.json")}
     transfers = {
         p.name.removesuffix("-transfer.json"): json.loads(p.read_bytes())
@@ -75,7 +71,7 @@ def _reconciliation(receipt: dict, calls: list[dict], wire: Path) -> dict:
         "transfers_received_success": bool(transfers) and all(
             value == {"outcome": "response_headers", "status": 200} for value in transfers.values()
         ),
-        "host_calls_match_settled_usage": len(host_calls) == len(settled) and host_usage == ledger_usage,
+        "per_call_usage_joined": len(joins) == len(calls) and not unmatched,
     }
     return {
         "checks": checks,
@@ -89,7 +85,42 @@ def _reconciliation(receipt: dict, calls: list[dict], wire: Path) -> dict:
         ),
         "settled_reservations": len(settled),
         "held_reservations": len(calls) - len(settled),
+        "per_call": joins,
+        "unmatched_host_call_ids": unmatched,
+        "unmatched_reservations": sorted(call_ids - {row["reservation_id"] for row in joins}),
     }
+
+
+def _join_provider_usage(host_calls: list[dict], calls: list[dict], wire: Path) -> tuple[list[dict], list[str]]:
+    """Join each reservation to distinct, typed host and billed provider usage."""
+    host_matches = {}
+    for row in host_calls:
+        if row["status"] == "reported" and row["usage_source"] == "provider":
+            pair = (row["prompt_tokens"], row["completion_tokens"])
+            host_matches.setdefault(pair, []).append(row)
+    ledger_pairs = Counter((row["input_tokens"], row["output_tokens"]) for row in calls)
+    joins = []
+    for row in calls:
+        pair = (row["input_tokens"], row["output_tokens"])
+        candidates = host_matches.get(pair, [])
+        path = wire / f"{row['request']}-usage.json"
+        if len(candidates) != 1 or ledger_pairs[pair] != 1 or not path.is_file():
+            continue
+        provider = json.loads(path.read_bytes())
+        usage = provider["usage"]
+        provider_tokens = (usage["prompt_tokens"], usage["completion_tokens"])
+        cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+        if provider_tokens != pair or cached != row["cached_input_tokens"] or not provider["provider_response_id"]:
+            continue
+        host = candidates[0]
+        joins.append({
+            "host_call_id": host["id"], "caller": host["caller"], "reservation_id": row["request"],
+            "provider_response_id": provider["provider_response_id"],
+            "prompt_tokens": pair[0], "completion_tokens": pair[1], "cached_prompt_tokens": cached,
+            "charged_nano_usd": row["charged"],
+        })
+    matched = {row["host_call_id"] for row in joins}
+    return joins, [row["id"] for row in host_calls if row["id"] not in matched]
 
 
 def main() -> int:
@@ -119,7 +150,9 @@ def main() -> int:
     return run_remote_case(args, provider_key=provider_key, upstream=_upstream)
 
 
-def run_remote_case(args: argparse.Namespace, *, provider_key: str, upstream) -> int:
+def run_remote_case(
+    args: argparse.Namespace, *, provider_key: str, upstream, fixture_context_length: int | None = None,
+) -> int:
     """Run a managed remote case through the supplied workstation transport."""
     args.out_dir.mkdir(mode=0o700)
     host = HOSTS[args.platform]
@@ -160,6 +193,8 @@ def run_remote_case(args: argparse.Namespace, *, provider_key: str, upstream) ->
             "GND_D171_HARNESS_WORKTREE": harness_worktree,
             "GND_D171_SCENARIO": args.scenario,
         }
+        if fixture_context_length is not None:
+            env["GND_D171_FIXTURE_CONTEXT_LENGTH"] = str(fixture_context_length)
         command = shlex.join(["env", *(f"{k}={v}" for k, v in env.items()), "bash", "-c", REMOTE_BOOT])
         managed_exit = None
         with (args.out_dir / "managed-host.log").open("w", encoding="utf-8") as transcript:
