@@ -586,8 +586,8 @@ def _attempt_stale_ordinal_binding(
     scope: PermittedScope,
     parsed_kind: str,
 ) -> ReferenceVerdict | None:
-    """Bind a stale ordinal ONLY when structured fields uniquely identify a current record."""
-    if not citation.path and not citation.has_coordinate and not citation.excerpt:
+    """Bind a stale ordinal only when one current record verifies the coordinate or excerpt."""
+    if not citation.has_coordinate and not citation.excerpt:
         return None
 
     norm_cited_path = normalize_path(citation.path, case_insensitive=scope.case_insensitive_paths)

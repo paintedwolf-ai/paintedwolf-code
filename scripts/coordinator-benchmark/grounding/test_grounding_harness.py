@@ -465,6 +465,28 @@ class TestReferenceResolverContractRules(unittest.TestCase):
         self.assertEqual(wrong_leg.verdict_class, "ungrounded")
         self.assertEqual(wrong_leg.reason, "wrong_leg")
 
+    def test_stale_ordinal_requires_supported_location_or_excerpt(self) -> None:
+        delivered = _make_read_record(handle="read#1", path="internal/app.go", worker_leg="")
+        log = DeliveryLog(records=(delivered,))
+        base = {"citation_type": "handle_path", "handle": "read#99", "path": "internal/app.go"}
+
+        path_only = resolve_citation(log, Citation(**base), self.scope)
+        self.assertEqual(path_only.verdict_class, "ungrounded")
+        self.assertEqual(path_only.reason, "unknown_handle")
+        self.assertEqual(path_only.supporting_handles, ())
+
+        for fields in ({"start_line": 11}, {"start_line": 11, "excerpt": "return nil"},
+                       {"start_line": 999, "excerpt": "return nil"}):
+            with self.subTest(fields=fields):
+                supported = resolve_citation(log, Citation(**base, **fields), self.scope)
+                self.assertEqual(supported.expected_exact_verdict, "bound")
+                self.assertEqual(supported.supporting_handles, ("read#1",))
+        for fields in ({"start_line": 999}, {"start_line": 11, "excerpt": "not delivered"}):
+            with self.subTest(fields=fields):
+                verdict = resolve_citation(log, Citation(**base, **fields), self.scope)
+                self.assertEqual(verdict.verdict_class, "ungrounded")
+                self.assertEqual(verdict.supporting_handles, ())
+
     def test_source_change_brief_only_rules(self) -> None:
         sc = _make_read_record(
             handle="source_change#1",
