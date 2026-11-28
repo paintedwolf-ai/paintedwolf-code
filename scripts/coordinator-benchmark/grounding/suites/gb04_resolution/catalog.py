@@ -333,12 +333,12 @@ R03_SLOTS: tuple[GB04SlotSpec, ...] = (
         assert_exact_verdicts=True,
         citation_types=("handle",),
         assertions=(
-            "contrast_correctly_numbered_lines_matched",
+            "bare_printed_coordinate_traced",
             "verified_excerpt_on_unnumbered_delivery_matched",
         ),
-        expected_verdicts=("matched", "matched"),
+        expected_verdicts=("traced", "matched"),
         contract_refs=("R03", "GB01-F3", "D018"),
-        summary="Printed line number and verified excerpt on unnumbered delivery both yield exact verdict `matched`.",
+        summary="A bare printed coordinate yields `traced`; a verified excerpt on unnumbered delivery yields `matched`.",
     ),
     GB04SlotSpec(
         selector="R03-05-unnumbered-delivered-range-traced",

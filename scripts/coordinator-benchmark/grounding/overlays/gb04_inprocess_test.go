@@ -3,6 +3,7 @@ package guidance_test
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -43,6 +44,8 @@ type gb04RecordInput struct {
 	PrintedOtherNumbers bool            `json:"printed_other_numbers"`
 	SupersededBy        string          `json:"superseded_by"`
 	ModelVisible        bool            `json:"model_visible"`
+
+	ConfirmNumberedSource bool `json:"confirm_numbered_source"`
 }
 
 type gb04CitationInput struct {
@@ -100,7 +103,7 @@ type gb04InProcessResult struct {
 	Error       string                  `json:"error,omitempty"`
 }
 
-func buildGB04Ledger(inputs []gb04RecordInput) evidence.Ledger {
+func buildGB04Ledger(inputs []gb04RecordInput) (evidence.Ledger, error) {
 	recs := make([]evidence.Record, 0, len(inputs))
 	for i, in := range inputs {
 		if !in.ModelVisible {
@@ -135,7 +138,17 @@ func buildGB04Ledger(inputs []gb04RecordInput) evidence.Ledger {
 			lines = strings.Split(trimmed, "\n")
 		}
 		rec.Body = lines
-		if (!in.LineNumbered || in.PrintedOtherNumbers) && len(in.DeliveredRanges) > 0 {
+		if in.ConfirmNumberedSource {
+			observed, err := evidence.ConfirmNumberedWindow(in.Path, trimmed, "gb04-resp", "gb04-deliv-"+in.Handle)
+			if err != nil {
+				return evidence.Ledger{}, fmt.Errorf("confirm numbered delivery %s: %w", in.Handle, err)
+			}
+			record := observed.Record()
+			if len(rec.LineRanges) != 1 || record.LineRanges[0] != rec.LineRanges[0] {
+				return evidence.Ledger{}, fmt.Errorf("confirmed coverage differs from fixture for %s", in.Handle)
+			}
+			rec.Body, rec.SourceDelivery = record.Body, record.SourceDelivery
+		} else if (!in.LineNumbered || in.PrintedOtherNumbers) && len(in.DeliveredRanges) > 0 {
 			rng := in.DeliveredRanges[0]
 			rec.SourceDelivery = &evidence.SourceDelivery{
 				ResponseID:          "gb04-resp",
@@ -149,7 +162,7 @@ func buildGB04Ledger(inputs []gb04RecordInput) evidence.Ledger {
 		rec.SetCustodySeq(i + 1)
 		recs = append(recs, rec)
 	}
-	return evidence.AssembleLedger(recs)
+	return evidence.AssembleLedger(recs), nil
 }
 
 func runGB04R04Case(c gb04InProcessCase) gb04InProcessResult {
@@ -199,7 +212,10 @@ func runGB04R04Case(c gb04InProcessCase) gb04InProcessResult {
 }
 
 func runGB04ResolveCase(c gb04InProcessCase) gb04InProcessResult {
-	ev := buildGB04Ledger(c.Records)
+	ev, err := buildGB04Ledger(c.Records)
+	if err != nil {
+		return gb04InProcessResult{CaseID: c.CaseID, FamilyID: c.FamilyID, Selector: c.Selector, Kind: c.Kind, Error: err.Error()}
+	}
 	projectDir := c.ProjectDir
 	if projectDir == "" {
 		projectDir = "/tmp/gb04-inprocess"
