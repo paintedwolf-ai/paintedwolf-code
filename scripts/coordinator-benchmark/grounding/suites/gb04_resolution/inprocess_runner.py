@@ -554,9 +554,10 @@ def run_gb04_inprocess(
             fh.write(json.dumps(item, ensure_ascii=False) + "\n")
 
     virtual_target = prod_root / "lycaon" / "internal" / "guidance" / "gb04_inprocess_test.go"
+    staged_cases = virtual_target.with_name("gb04_cases.jsonl")
     paths_fixture = write_test_path_fixture(
-        out_path / "gb04_paths_test.go", "guidance",
-        {"gb04CasesPath": cases_file, "gb04ResultsPath": results_file},
+        out_path / "gb04_paths_test.go", "guidance_test",
+        {"gb04CasesPath": staged_cases.name, "gb04ResultsPath": str(results_file.resolve())},
     )
     write_test_overlay(
         overlay_file,
@@ -573,6 +574,7 @@ def run_gb04_inprocess(
         "packages": ("./internal/guidance",),
         "run_pattern": "^TestGB04InProcess$",
         "overlay_path": overlay_file,
+        "input_files": {staged_cases: cases_file},
     }
     if expected_commit:
         plan_kwargs["expected_commit"] = expected_commit
@@ -580,7 +582,10 @@ def run_gb04_inprocess(
         plan_kwargs["expected_tree"] = expected_tree
     plan = InProcessPlan(**plan_kwargs)
 
-    go_run = run_inprocess_plan(plan, out_dir=out_path / "managed-inprocess", dry_run=dry_run)
+    go_run = run_inprocess_plan(
+        plan, out_dir=out_path / "managed-inprocess", dry_run=dry_run,
+        expected_count=len(cases), results_path=results_file,
+    )
 
 
     family_stats: dict[str, dict[str, int]] = {}

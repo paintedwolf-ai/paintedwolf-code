@@ -9,7 +9,7 @@ Enforces:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import fcntl
 import hashlib
 import json
@@ -134,11 +134,11 @@ def write_test_overlay(
 
 
 def write_test_path_fixture(
-    path: pathlib.Path, package: str, constants: Mapping[str, pathlib.Path]
+    path: pathlib.Path, package: str, constants: Mapping[str, str]
 ) -> pathlib.Path:
     """Make fixture paths part of the verified Go source capture."""
     declarations = "".join(
-        f"const {name} = {json.dumps(str(value.resolve()), ensure_ascii=False)}\n"
+        f"const {name} = {json.dumps(value, ensure_ascii=False)}\n"
         for name, value in constants.items()
     )
     path.write_text(f"package {package}\n\n{declarations}", encoding="utf-8")
@@ -165,6 +165,7 @@ class InProcessPlan:
     packages: tuple[str, ...] = DEFAULT_INPROCESS_PACKAGES
     run_pattern: str = ""
     overlay_path: pathlib.Path | None = None
+    input_files: Mapping[pathlib.Path, pathlib.Path] = field(default_factory=dict)
     expected_commit: str = D1_EXPECTED_COMMIT
     expected_tree: str = D1_EXPECTED_TREE
 
@@ -184,6 +185,18 @@ class InProcessPlan:
         if self.overlay_path is not None:
             overlay_entries = validate_overlay_file(self.overlay_path, product_root=self.product_root)
         return {**identity, "overlay_entries": overlay_entries}
+
+    def staged_sources(self, overlay_entries: Mapping[str, str]) -> dict[pathlib.Path, pathlib.Path]:
+        fixtures = {self.product_root / target: pathlib.Path(source)
+                    for target, source in overlay_entries.items()}
+        fixture_directories = {path.parent for path in fixtures}
+        for target, source in self.input_files.items():
+            path = self.product_root / target
+            if (path.parent not in fixture_directories or path.resolve() != path
+                    or not path.name.endswith("_cases.jsonl") or path.exists()):
+                raise ValueError(f"Case inputs must be new JSONL files beside a test fixture: {path}")
+            fixtures[path] = source
+        return fixtures
 
     def build_command(self) -> list[str]:
         cmd = ["./task", "test:digest", "--"]
@@ -230,13 +243,36 @@ def _retain_managed_receipt(
     return receipt, events
 
 
+def _retain_execution_count(
+    output: pathlib.Path, events: str, expected: int | None, results_path: pathlib.Path | None,
+) -> bool:
+    go_events = [json.loads(line) for line in events.splitlines() if line.startswith("{")]
+    skipped = [event["Test"] for event in go_events if event.get("Test") and event["Action"] == "skip"]
+    if results_path is None:
+        count = sum(event.get("Test", "").count("/") == 2 and event["Action"] in ("pass", "fail")
+                    for event in go_events)
+    elif results_path.is_file():
+        with results_path.open(encoding="utf-8") as stream:
+            count = sum(bool(line.strip()) and isinstance(json.loads(line), dict) for line in stream)
+    else:
+        count = 0
+    valid = not skipped and (expected is None or (expected > 0 and count == expected))
+    (output / "instance-count.json").write_text(
+        json.dumps({"expected": expected, "executed": count, "skipped_tests": skipped, "valid": valid},
+                   indent=2) + "\n", encoding="utf-8"
+    )
+    return valid
+
+
 def run_inprocess_plan(
     plan: InProcessPlan,
     *,
     out_dir: pathlib.Path | None = None,
     dry_run: bool = False,
+    expected_count: int | None = None,
+    results_path: pathlib.Path | None = None,
 ) -> dict[str, Any]:
-    """Stage validated fixture tests and invoke the owning package through task."""
+    """Stage fixture source and inputs before invoking the owning package through task."""
     verified = plan.verify()
     root = plan.product_root
     cmd = plan.build_command()
@@ -247,22 +283,31 @@ def run_inprocess_plan(
         raise ValueError("Managed in-process runs need an evidence directory outside the product checkout")
     if not (root / ".git").is_file() or not _git(root, "branch", "--show-current").startswith("gnd-verify/"):
         raise ValueError("Managed in-process tests require a dedicated gnd-verify/ worktree")
+    if results_path is not None and results_path.exists():
+        raise FileExistsError(f"Fixture result file already exists: {results_path}")
     git_dir = pathlib.Path(_git(root, "rev-parse", "--absolute-git-dir").strip())
     out_dir.mkdir(parents=True)
     with (git_dir / "grounding-inprocess.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if _git(root, "status", "--porcelain", "--untracked-files=all"):
             raise ValueError(f"Verification worktree must be clean before staging fixtures: {root}")
-        fixtures = {}
-        for target, source in verified["overlay_entries"].items():
-            path = root / target
-            body = pathlib.Path(source).read_bytes()
-            fixtures[str(path.relative_to(root))] = hashlib.sha256(body).hexdigest()
-            with path.open("xb") as staged:
-                staged.write(body)
+        sources = plan.staged_sources(verified["overlay_entries"])
+        bodies = {path: source.read_bytes() for path, source in sources.items()}
+        fixtures = {str(path.relative_to(root)): hashlib.sha256(body).hexdigest()
+                    for path, body in bodies.items()}
         (out_dir / "staged-fixtures.json").write_text(
             json.dumps(fixtures, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
+        staged_paths = []
+        try:
+            for path, body in bodies.items():
+                with path.open("xb") as staged:
+                    staged_paths.append(path)
+                    staged.write(body)
+        except BaseException:
+            for path in staged_paths:
+                path.unlink()
+            raise
         proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
         receipt, events = _retain_managed_receipt(out_dir, proc)
         if receipt.get("source_commit"):
@@ -274,8 +319,9 @@ def run_inprocess_plan(
                 captured = subprocess.check_output(["git", "-C", str(root), "show", f"{source}:{path}"])
                 if hashlib.sha256(captured).hexdigest() != digest:
                     raise RuntimeError(f"Managed source captured different fixture bytes: {path}")
-        for path in fixtures:
-            (root / path).unlink()
-    return {**result, "returncode": proc.returncode, "stdout": events,
+        executed = _retain_execution_count(out_dir, events, expected_count, results_path)
+        for path in staged_paths:
+            path.unlink()
+    return {**result, "returncode": proc.returncode or int(not executed), "stdout": events,
             "stderr": proc.stderr + (proc.stdout if proc.returncode else ""),
             "evidence_dir": str(out_dir)}

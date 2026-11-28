@@ -2539,7 +2539,10 @@ def run_gb05_inprocess(
         expected_commit=expected_commit,
         expected_tree=expected_tree,
     )
-    res = run_inprocess_plan(plan, out_dir=out_dir / "managed-inprocess", dry_run=dry_run)
+    res = run_inprocess_plan(
+        plan, out_dir=out_dir / "managed-inprocess", dry_run=dry_run,
+        expected_count=len(INPROCESS_SLOTS) * len(WORDING_VARIANTS),
+    )
 
     subtests: dict[str, str] = {}
     for line in str(res.get("stdout") or "").splitlines():

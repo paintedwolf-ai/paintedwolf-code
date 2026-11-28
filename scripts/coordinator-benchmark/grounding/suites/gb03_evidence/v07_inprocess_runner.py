@@ -54,8 +54,8 @@ def run_gb03_v07_inprocess(
     overlay_target = prod / "lycaon" / "internal" / "session" / "store" / "gb03_v07_inprocess_test.go"
     overlay_json = out_dir / "gb03-v07-overlay.json"
     paths_fixture = write_test_path_fixture(
-        out_dir / "gb03_v07_paths_test.go", "store",
-        {"gb03V07ResultsPath": results_path},
+        out_dir / "gb03_v07_paths_test.go", "store_test",
+        {"gb03V07ResultsPath": str(results_path)},
     )
     write_test_overlay(
         overlay_json,
@@ -72,7 +72,10 @@ def run_gb03_v07_inprocess(
         expected_commit=expected_commit,
         expected_tree=expected_tree,
     )
-    result = run_inprocess_plan(plan, out_dir=out_dir / "managed-v07")
+    result = run_inprocess_plan(
+        plan, out_dir=out_dir / "managed-v07",
+        expected_count=len(V07_INPROCESS_SELECTORS), results_path=results_path,
+    )
 
     slot_results: list[dict[str, Any]] = []
     divergences: list[dict[str, Any]] = []

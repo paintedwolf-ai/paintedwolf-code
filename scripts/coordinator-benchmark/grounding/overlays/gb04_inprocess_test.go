@@ -347,6 +347,9 @@ func TestGB04InProcess(t *testing.T) {
 	if err := scanner.Err(); err != nil {
 		t.Fatalf("scan cases file: %v", err)
 	}
+	if count == 0 {
+		t.Fatal("case corpus is empty")
+	}
 	if err := writer.Flush(); err != nil {
 		t.Fatalf("flush results file: %v", err)
 	}

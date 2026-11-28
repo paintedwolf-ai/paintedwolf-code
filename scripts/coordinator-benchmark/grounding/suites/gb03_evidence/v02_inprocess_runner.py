@@ -64,9 +64,10 @@ def run_gb03_v02_inprocess(
     prod = pathlib.Path(product_root).resolve()
     overlay_target = prod / "lycaon" / "internal" / "evidence" / "gb03_v02_inprocess_test.go"
     overlay_json = out_dir / "gb03-v02-overlay.json"
+    staged_cases = overlay_target.with_name("gb03_v02_cases.jsonl")
     paths_fixture = write_test_path_fixture(
-        out_dir / "gb03_v02_paths_test.go", "evidence",
-        {"gb03V02CasesPath": cases_path, "gb03V02ResultsPath": results_path},
+        out_dir / "gb03_v02_paths_test.go", "evidence_test",
+        {"gb03V02CasesPath": staged_cases.name, "gb03V02ResultsPath": str(results_path)},
     )
     write_test_overlay(
         overlay_json,
@@ -80,10 +81,13 @@ def run_gb03_v02_inprocess(
         packages=("./internal/evidence",),
         run_pattern="^TestGB03V02InProcessLookalikes$",
         overlay_path=overlay_json,
+        input_files={staged_cases: cases_path},
         expected_commit=expected_commit,
         expected_tree=expected_tree,
     )
-    result = run_inprocess_plan(plan, out_dir=out_dir / "managed-v02")
+    result = run_inprocess_plan(
+        plan, out_dir=out_dir / "managed-v02", expected_count=count, results_path=results_path,
+    )
 
     total = 0
     passed_count = 0

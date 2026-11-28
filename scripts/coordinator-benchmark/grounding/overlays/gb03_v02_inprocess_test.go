@@ -144,6 +144,9 @@ func TestGB03V02InProcessLookalikes(t *testing.T) {
 	if err := scanner.Err(); err != nil {
 		t.Fatalf("scan cases: %v", err)
 	}
+	if total == 0 {
+		t.Fatal("case corpus is empty")
+	}
 	if err := outBuf.Flush(); err != nil {
 		t.Fatalf("flush results: %v", err)
 	}

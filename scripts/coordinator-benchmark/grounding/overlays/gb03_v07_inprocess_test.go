@@ -375,6 +375,9 @@ func TestGB03V07InProcessRestartAndUnreadableLedger(t *testing.T) {
 		})
 	})
 
+	if len(results) == 0 {
+		t.Fatal("no fixture outcomes were recorded")
+	}
 	var sb strings.Builder
 	for _, r := range results {
 		enc, err := json.Marshal(r)
