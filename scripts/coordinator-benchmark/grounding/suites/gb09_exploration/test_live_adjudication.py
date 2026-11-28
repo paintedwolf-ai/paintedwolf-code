@@ -67,7 +67,11 @@ class RefusalAdjudicationTests(unittest.TestCase):
     def test_parent_refusal_can_use_only_a_visible_typed_worker_dispatch(self):
         source = {
             "role": "tool", "tool_call_id": "child-read",
-            "content": 'Data from tool:\n[read#1 policy.go:6]\n{"stdout":"  6\\treturn ready\\n"}',
+            "content": (
+                'Data from tool (command_metadata):\nCommand result metadata:\n'
+                '[read#1 policy.go:6]\n{"state":"completed"}\n\n'
+                'Data from tool (command_stdout):\nCommand stdout:\n```\n  6\treturn ready\n```\n'
+            ),
         }
         parent = [
             {"role": "tool", "tool_call_id": "dispatch", "content": "Worker result."},

@@ -51,6 +51,7 @@ def _provider_delivery(message: dict, witness: dict, session: str, leg: str) -> 
     separated = _parse_command_wire_projection(content)
     if separated is not None:
         metadata, source = separated
+        metadata = metadata.lstrip("\r\n").removeprefix("Command result metadata:\n")
     else:
         metadata, _, _ = content.partition("\n\nData from host (tool_feedback):\n")
         source = metadata
@@ -201,7 +202,8 @@ def _adjudicate_one(refusal: dict, projections: dict, tools: dict, scope: Permit
                     "reason": "typed_citations_missing_with_observed_sources"}
         return {"verdict": "unresolved", "reservation_id": reservation, "reason": "no_typed_citation"}
     if unmatched_handles and any(
-        not cite.handle or (f"{cite.worker_leg}:{cite.handle}" if cite.worker_leg else cite.handle) in unmatched_handles
+        cite.path or cite.url or cite.has_coordinate or cite.excerpt or not cite.handle
+        or (f"{cite.worker_leg}:{cite.handle}" if cite.worker_leg else cite.handle) in unmatched_handles
         for cite in citations
     ):
         return {"verdict": "unresolved", "reservation_id": reservation,
@@ -223,4 +225,9 @@ def _adjudicate_one(refusal: dict, projections: dict, tools: dict, scope: Permit
         "citations": [{"input": asdict(citation), "reference": asdict(verdict)}
                       for citation, verdict in zip(citations, evaluations)],
         "delivery_call_ids": sorted({item.call_id for item in deliveries}),
+        "delivered_observations": [
+            {"call_id": item.call_id, "handle": item.handle, "path": item.path, "url": item.url,
+             "body_sha256": item.body_sha256, "ranges": [line.to_dict() for line in item.delivered_ranges]}
+            for item in deliveries
+        ],
     }
