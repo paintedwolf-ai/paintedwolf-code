@@ -182,6 +182,23 @@ class TaskAdmissionTests(unittest.TestCase):
         explicit = execution.bounded_environment({"GOMAXPROCS": "2"}, 6)
         self.assertEqual((explicit["GO_TEST_P"], explicit["GOMAXPROCS"]), ("3", "2"))
 
+    def test_go_stage_uses_admitted_workers_for_race_default(self):
+        cases = (
+            (4, 1, True, {}, ("1", "4")),
+            (4, 2, True, {}, ("2", "2")),
+            (4, 8, True, {}, ("2", "2")),
+            (1, 1, True, {}, ("1", "1")),
+            (4, 1, True, {"GOMAXPROCS": "2"}, ("1", "2")),
+            (4, 1, True, {"GOMAXPROCS": "8"}, ("1", "4")),
+            (4, 3, True, {"GO_TEST_P": "1"}, ("1", "2")),
+            (4, 2, False, {}, ("2", "2")),
+        )
+        for workers, count, race, overrides, want in cases:
+            with self.subTest(workers=workers, count=count, race=race, overrides=overrides):
+                stage_env = resources.go_stage_environment(overrides, workers, count, race)
+                env = resources.bounded_environment(stage_env, workers)
+                self.assertEqual((env["GO_TEST_P"], env["GOMAXPROCS"]), want)
+
     def test_default_budget_reserves_host_capacity(self):
         for cpus, workers in ((None, 1), (1, 1), (2, 1), (4, 3), (8, 6), (16, 12), (32, 24)):
             with self.subTest(cpus=cpus), patch.object(os, "cpu_count", return_value=cpus), \

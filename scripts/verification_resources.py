@@ -68,6 +68,14 @@ def foreground_git_environment(environment):
     return env
 
 
+def go_stage_environment(environment, workers, packages, race):
+    env = dict(environment)
+    env.setdefault("GO_TEST_P", str(packages))
+    if race:
+        env.setdefault("GOMAXPROCS", str(max(2, workers // packages)))
+    return env
+
+
 def bounded_environment(environment, workers):
     env = dict(environment)
     per_process = int(env.get("GOMAXPROCS", 1))
