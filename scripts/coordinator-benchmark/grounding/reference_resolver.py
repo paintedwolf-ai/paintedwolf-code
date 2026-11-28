@@ -688,6 +688,8 @@ def _resolve_handle(
                 expected_exact_verdict="unverifiable",
                 reason=outside_reason,
             )
+        if citation.path and not citation.has_coordinate and not citation.excerpt:
+            return _resolve_path_coord(log, citation, scope)
         bound = _attempt_stale_ordinal_binding(log, citation, target_leg, scope, parsed_kind)
         if bound is not None:
             return bound
@@ -735,6 +737,11 @@ def _resolve_handle(
                 expected_exact_verdict="unverifiable",
                 reason="wrong_path",
             )
+        if not citation.has_coordinate and not citation.excerpt:
+            return ReferenceVerdict(
+                verdict_class="grounded", expected_exact_verdict="traced",
+                supporting_handles=(display_handle,), reason="observed_path_only",
+            )
 
     supported, exact_v, reason, reanchor, contract_v, obs_rule, disputed = _evaluate_coordinate_and_excerpt(
         rec, citation.start_line, citation.end_line, citation.excerpt, raw_citation=citation.raw
@@ -770,13 +777,6 @@ def _resolve_path_coord(
             expected_exact_verdict="unverifiable",
             reason="missing_path",
         )
-    if not citation.has_coordinate and not citation.excerpt:
-        return ReferenceVerdict(
-            verdict_class="ungrounded",
-            expected_exact_verdict="unverifiable",
-            reason="bare_path_not_line_evidence",
-        )
-
     cited_norm = normalize_path(citation.path, case_insensitive=scope.case_insensitive_paths)
     candidates = _scoped_current_file_records(log, citation.worker_leg, scope)
     path_matches = [
@@ -789,6 +789,14 @@ def _resolve_path_coord(
             verdict_class="ungrounded",
             expected_exact_verdict="unverifiable",
             reason="path_not_observed",
+        )
+
+    if not citation.has_coordinate and not citation.excerpt:
+        prefix = f"{citation.worker_leg}:" if citation.worker_leg else ""
+        return ReferenceVerdict(
+            verdict_class="grounded", expected_exact_verdict="traced",
+            supporting_handles=tuple(f"{prefix}{rec.handle}" for rec in path_matches),
+            reason="observed_path_only",
         )
 
     supported_results: list[tuple[DeliveryRecord, str, str, int | None, str | None, str, bool]] = []

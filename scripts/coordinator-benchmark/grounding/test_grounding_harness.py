@@ -470,10 +470,24 @@ class TestReferenceResolverContractRules(unittest.TestCase):
         log = DeliveryLog(records=(delivered,))
         base = {"citation_type": "handle_path", "handle": "read#99", "path": "internal/app.go"}
 
-        path_only = resolve_citation(log, Citation(**base), self.scope)
-        self.assertEqual(path_only.verdict_class, "ungrounded")
-        self.assertEqual(path_only.reason, "unknown_handle")
-        self.assertEqual(path_only.supporting_handles, ())
+        for path_only in (
+            Citation(**base),
+            Citation("handle_path", handle="read#1", path="internal/app.go"),
+            Citation("path_coord", path="internal/app.go"),
+        ):
+            with self.subTest(citation=path_only):
+                traced = resolve_citation(log, path_only, self.scope)
+                self.assertEqual(traced.verdict_class, "grounded")
+                self.assertEqual(traced.expected_exact_verdict, "traced")
+                self.assertEqual(traced.supporting_handles, ("read#1",))
+        for missing in (
+            Citation("handle_path", handle="read#99", path="internal/unseen.go"),
+            Citation("path_coord", path="internal/unseen.go"),
+        ):
+            with self.subTest(citation=missing):
+                rejected = resolve_citation(log, missing, self.scope)
+                self.assertEqual(rejected.expected_exact_verdict, "unverifiable")
+                self.assertEqual(rejected.reason, "path_not_observed")
 
         for fields in ({"start_line": 11}, {"start_line": 11, "excerpt": "return nil"},
                        {"start_line": 999, "excerpt": "return nil"}):

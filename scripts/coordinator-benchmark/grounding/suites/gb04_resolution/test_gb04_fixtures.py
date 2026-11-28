@@ -243,15 +243,17 @@ class TestGB04GeneratedFamilies(unittest.TestCase):
         self.assertFalse(indented.expected_syntax_attempt)
         self.assertFalse(indented.spans[0].is_citation_attempt)
 
-        # Known vs unknown bare path: syntax attempt, but neither is line/excerpt evidence
-        for cid in ("R04-COV02-known-bare-path", "R04-COV02-unknown-bare-path"):
+        # Observed paths trace the file through evidence without verifying a line.
+        for cid, expected in (
+            ("R04-COV02-known-bare-path", "traced"),
+            ("R04-COV02-unknown-bare-path", "unverifiable"),
+        ):
             c = by_id[cid]
             self.assertTrue(c.expected_syntax_attempt)
             self.assertTrue(c.expected_syntax_valid)
             assert c.citation_under_test is not None
             v = resolve_citation(c.delivery_log, c.citation_under_test, c.scope)
-            self.assertEqual(v.verdict_class, "ungrounded")
-            self.assertEqual(v.reason, "bare_path_not_line_evidence")
+            self.assertEqual(v.expected_exact_verdict, expected)
 
         # Ordinary HTTP(S) link has valid syntax even when destination URL is unobserved
         http_case = by_id["R04-COV02-http-link-valid-syntax-unobserved-dest"]
