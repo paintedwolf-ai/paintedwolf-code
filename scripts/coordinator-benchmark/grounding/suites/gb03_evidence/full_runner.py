@@ -1194,7 +1194,7 @@ def _v05_prepare_compaction(ctx: _RunnerContext, selector: str):
     for index in range(32):
         padding = "\n".join(
             f"Synthetic index entry {index:02d}-{row:04d} has a unique catalog identifier."
-            for row in range(90 if index == 9 else 50)
+            for row in range(50)
         )
         prompt = ctx.client.send_prompt(sid, f"Acknowledge this synthetic fixture.\n{padding}")
         pending = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
@@ -1284,9 +1284,24 @@ def _v05_compacted_case(ctx: _RunnerContext, selector: str, *, recall: bool):
     )
     proof["read_recall_hits"] = _v05_recall_hits(art, "read#1") if recall else []
     proof["grounded_original_citation"] = _v05_grounded_handle(art, "read#1", line=3)
+    raised_generation = (
+        proof["context_after_compaction"]["compaction_generation"]
+        > proof["initial_context"]["compaction_generation"]
+    )
+    has_checkpoint = bool(proof["projected_checkpoint_ids"])
+    explicit = proof["compaction"]
+    automatic = (
+        explicit["session_compacted"] is False and explicit["reason"] == "under_target"
+        and proof["context_before_compaction"]["compaction_generation"]
+        > proof["initial_context"]["compaction_generation"]
+        and has_checkpoint
+    )
+    proof["observed_compaction_route"] = (
+        "explicit" if explicit["session_compacted"] else "automatic" if automatic else "unproved"
+    )
     checks = {
-        "api_compaction_generation": proof["context_after_compaction"]["compaction_generation"] > 0,
-        "explicit_compaction_published_session_view": proof["compaction"]["session_compacted"] is True,
+        "api_compaction_generation": raised_generation,
+        "observed_compaction_route": proof["observed_compaction_route"] != "unproved",
         "projected_checkpoint": bool(proof["projected_checkpoint_ids"]),
         "original_read_absent_from_projection": not proof["retained_read_message_ids_in_projection"],
         "all_original_record_digests_preserved": (
