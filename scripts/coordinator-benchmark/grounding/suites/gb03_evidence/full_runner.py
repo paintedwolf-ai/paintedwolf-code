@@ -1167,7 +1167,8 @@ def _v05_projected_ids(request: dict) -> set[str]:
 
 
 def _v05_prepare_compaction(ctx: _RunnerContext, selector: str):
-    sid = ctx.client.create_session(ctx.project_id)["id"]
+    sid = ctx.client.request("/v1/sessions", {"project_id": ctx.project_id, "posture": "build"})["id"]
+    ctx.client.request("/harness/model-limit", {"session_id": sid, "limit": 160})
     ctx.client.wait_session_ready(sid)
     before = probe_store_db(ctx.sidecar.store_db_path, sid, trace_log_path=ctx.trace_log)
     original, _, _, _, _ = ctx.run_session(
@@ -1185,7 +1186,6 @@ def _v05_prepare_compaction(ctx: _RunnerContext, selector: str):
 
     context_url = f"/v1/sessions/{sid}/context"
     initial_context = ctx.client.request(context_url)
-    ctx.client.request("/harness/model-limit", {"session_id": sid, "limit": 160})
     # Introduce distinct, non-citable turns with a retained tail beyond the original read.
     # Use the engine's own reported context budget to stop once ForceCompact has work.
     history = initial_context
@@ -1233,11 +1233,14 @@ def _v05_recall_hits(artifact: SidecarRunArtifact, handle: str) -> list[dict]:
         if message["tool"] != "recall":
             continue
         raw = message["nested_receipt_content"]
+        tag, separator, body = raw.partition("\n")
+        if separator and tag.startswith("[") and tag.endswith("]") and tag[1:-1] in message["evidence_handles"]:
+            raw = body
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError:
             continue
-        if isinstance(payload, dict):
+        if isinstance(payload, dict) and (payload.get("receipt") or {}).get("tool") == "recall":
             hits.extend(
                 row for row in payload.get("hits", []) if row.get("handle") == handle
                 and row.get("session_id") == artifact.session_id
