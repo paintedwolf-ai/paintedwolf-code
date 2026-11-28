@@ -2,12 +2,11 @@ package wiring
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	hostexec "github.com/lycaon/lycaon/internal/exec"
@@ -20,18 +19,16 @@ const sampleCrashCommandPath = "resolved-command-path"
 func TestTE02SampleCrashChildBuildPhases(t *testing.T) {
 	referenceDir := t.TempDir()
 	clean := sampleCrashChildBuilds(t, referenceDir, "turn", "", finishedExit)
-	commandPath, err := os.ReadFile(filepath.Join(referenceDir, sampleCrashCommandPath))
+	commandPath, err := os.ReadFile(filepath.Join(referenceDir, sampleCrashCommandPath+"-turn"))
 	testutil.FailErr(t, "read reference command PATH", err)
 	if len(commandPath) == 0 {
 		t.Fatal("reference command PATH is empty")
 	}
-	want := fmt.Sprintf("%x", sha256.Sum256(commandPath))
-	requireCrashPath(t, clean, want, "turn")
 
 	points := readCommitPoints(t, referenceDir)
 	requirePinnedCommitPoints(t, points)
 	boot := sampleCrashChildBuilds(t, referenceDir, "boot", "", 0)
-	requireCrashPath(t, boot, want, "first", "second")
+	requireCrashPath(t, referenceDir, commandPath, "turn", "first", "second")
 	reference := readCrashRun(t, referenceDir, boot)
 	checkCrashRun(t, reference, reference)
 	logCrashCell(t, clean, boot)
@@ -49,8 +46,7 @@ func TestTE02SampleCrashChildBuildPhases(t *testing.T) {
 			dir := t.TempDir()
 			killed := sampleCrashChildBuilds(t, dir, "turn", middle, crashExit)
 			boot := sampleCrashChildBuilds(t, dir, "boot", "", 0)
-			requireCrashPath(t, killed, want, "turn")
-			requireCrashPath(t, boot, want, "first", "second")
+			requireCrashPath(t, dir, commandPath, "turn", "first", "second")
 			checkCrashRun(t, readCrashRun(t, dir, boot), reference)
 			logCrashCell(t, killed, boot)
 		})
@@ -63,28 +59,19 @@ func logCrashPath(t *testing.T, dir, phase string) {
 		return
 	}
 	value := []byte(hostexec.ResolvedPathValue())
-	fmt.Fprintf(os.Stderr, "TE02_PATH %s %x\n", phase, sha256.Sum256(value))
-	if phase == "turn" {
-		testutil.FailErr(t, "record effective command PATH", os.WriteFile(filepath.Join(dir, sampleCrashCommandPath), value, 0o600))
-	}
+	testutil.FailErr(t, "record effective command PATH", os.WriteFile(filepath.Join(dir, sampleCrashCommandPath+"-"+phase), value, 0o600))
 }
 
-func requireCrashPath(t *testing.T, child crashChild, want string, phases ...string) {
+func requireCrashPath(t *testing.T, dir string, want []byte, phases ...string) {
 	t.Helper()
-	var got []string
-	for line := range strings.SplitSeq(child.output, "\n") {
-		if path, ok := strings.CutPrefix(line, "TE02_PATH "); ok {
-			got = append(got, path)
+	for _, phase := range phases {
+		got, err := os.ReadFile(filepath.Join(dir, sampleCrashCommandPath+"-"+phase))
+		testutil.FailErr(t, "read effective command PATH for "+phase, err)
+		digest := sha256.Sum256(got)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("effective command PATH changed in %s: got digest %x, want %x", phase, digest, sha256.Sum256(want))
 		}
-	}
-	if len(got) != len(phases) {
-		t.Fatalf("recorded command PATH for %d builds, want %d", len(got), len(phases))
-	}
-	for i, phase := range phases {
-		if expected := phase + " " + want; got[i] != expected {
-			t.Fatalf("effective command PATH changed: got %q, want %q", got[i], expected)
-		}
-		t.Logf("TE02 ordered command PATH digest %s", got[i])
+		t.Logf("TE02 ordered command PATH digest %s %x", phase, digest)
 	}
 }
 
