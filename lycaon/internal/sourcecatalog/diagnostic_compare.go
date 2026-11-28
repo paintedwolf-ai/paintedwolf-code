@@ -43,14 +43,17 @@ func readBoundedDiagnosticCatalogSnapshot(
 		if qErr != nil {
 			return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, qErr
 		}
+		defer func() { _ = fRows.Close() }()
 		for fRows.Next() {
 			var p string
 			if err := fRows.Scan(&p); err != nil {
-				_ = fRows.Close()
 				return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
 			}
 			faults[p] = struct{}{}
 			rowsRead++
+		}
+		if err := fRows.Err(); err != nil {
+			return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
 		}
 		if err := fRows.Close(); err != nil {
 			return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
@@ -61,14 +64,17 @@ func readBoundedDiagnosticCatalogSnapshot(
 		if qErr != nil {
 			return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, qErr
 		}
+		defer func() { _ = rRows.Close() }()
 		for rRows.Next() {
 			var p, ref string
 			if err := rRows.Scan(&p, &ref); err != nil {
-				_ = rRows.Close()
 				return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
 			}
 			refusedDirs[p] = ref
 			rowsRead++
+		}
+		if err := rRows.Err(); err != nil {
+			return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
 		}
 		if err := rRows.Close(); err != nil {
 			return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
@@ -88,14 +94,17 @@ func readBoundedDiagnosticCatalogSnapshot(
 	if err != nil {
 		return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
 	}
+	defer func() { _ = subFaultRows.Close() }()
 	for subFaultRows.Next() {
 		var p string
 		if err := subFaultRows.Scan(&p); err != nil {
-			_ = subFaultRows.Close()
 			return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
 		}
 		faults[p] = struct{}{}
 		rowsRead++
+	}
+	if err := subFaultRows.Err(); err != nil {
+		return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
 	}
 	if err := subFaultRows.Close(); err != nil {
 		return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
@@ -115,11 +124,11 @@ func readBoundedDiagnosticCatalogSnapshot(
 	}
 	scannedNodes := 0
 	maxCatalogPath := ""
+	defer func() { _ = nodeRows.Close() }()
 	for nodeRows.Next() {
 		var p, refused string
 		var isDir, isSymlink, isRegular, indexed bool
 		if err := nodeRows.Scan(&p, &isDir, &isSymlink, &isRegular, &refused, &indexed); err != nil {
-			_ = nodeRows.Close()
 			return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
 		}
 		rowsRead++
@@ -141,6 +150,9 @@ func readBoundedDiagnosticCatalogSnapshot(
 			isDir:     isDir,
 			isSymlink: isSymlink,
 		}
+	}
+	if err := nodeRows.Err(); err != nil {
+		return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err
 	}
 	if err := nodeRows.Close(); err != nil {
 		return IndexCoverage{}, nil, nil, nil, "", rowsRead, false, err

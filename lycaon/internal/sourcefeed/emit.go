@@ -39,8 +39,8 @@ type Change struct {
 	ToolCallID    string                  `json:",omitempty"`
 	AfterSHA256   string                  `json:",omitempty"`
 	// AbsPath and FromAbsPath suppress watcher echoes.
-	AbsPath     string    `json:",omitempty"`
-	FromAbsPath string    `json:",omitempty"`
+	AbsPath     string `json:",omitempty"`
+	FromAbsPath string `json:",omitempty"`
 	// EchoSHA256, EchoGitOID, and AfterMode carry internal pre-rename/committed
 	// identity for watcher echo suppression without altering the wire event contract.
 	EchoSHA256   string      `json:"-"`

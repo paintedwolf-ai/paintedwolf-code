@@ -55,6 +55,7 @@ type worktreeWatcher struct {
 	faultedInfo os.FileInfo
 	refs        refObserver
 	debounce    *debouncer
+	loopContext context.Context
 }
 
 func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *watchfd.Budget) (*worktreeWatcher, error) {
@@ -233,10 +234,12 @@ func (w *worktreeWatcher) noteUnwatchedDir() {
 }
 
 func (w *worktreeWatcher) coverage() WatchCoverage {
-	w.verifyRootHealth()
+	healthy := w.verifyRootHealth()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.coverageLocked()
+	coverage := w.coverageLocked()
+	coverage.Complete = healthy && coverage.Complete
+	return coverage
 }
 
 // verifyRootHealth detects root outages (missing root directory, mountpoint
@@ -326,10 +329,10 @@ func (w *worktreeWatcher) needsRebind() bool {
 
 func (w *worktreeWatcher) notifyResync() {
 	if w.debounce != nil {
-		w.debounce.NotifyWorktreeChanges(context.Background(), w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+		w.debounce.NotifyWorktreeChanges(w.loopContext, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 		return
 	}
-	Notify(context.Background(), Event{
+	Notify(w.loopContext, Event{
 		ProjectDir: w.root, Kind: WorktreeChanged,
 		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher,
 	})

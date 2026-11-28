@@ -3,6 +3,7 @@ package editordoc
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -145,5 +147,62 @@ func TestOpenAbsentReloadsDocumentUnderLockAcrossConcurrentReconcile(t *testing.
 	testutil.FailErr(t, "concurrent absent reopen must not fail", res.err)
 	if !res.doc.Absent || !res.doc.Dirty || res.doc.Draft != "top [draft]\nmiddle alpha\nbottom\n" {
 		t.Fatalf("unexpected absent doc = %+v", res.doc)
+	}
+}
+
+// Reopening a name must recheck the row after taking its document lock. A
+// concurrent eviction or rename can invalidate the result of GetByIdentity.
+func TestOpenDiscardsDocumentIdentityChangedWhileWaiting(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		absent bool
+		change string
+	}{
+		{"observed and evicted", false, "DELETE FROM editor_documents WHERE id=?"},
+		{"observed and renamed", false, "UPDATE editor_documents SET path='renamed.txt' WHERE id=?"},
+		{"absent and evicted", true, "DELETE FROM editor_documents WHERE id=?"},
+		{"absent and renamed", true, "UPDATE editor_documents SET path='renamed.txt' WHERE id=?"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newExternalFixture(t, map[string]string{"a.txt": "saved\n"})
+			old := f.open(t, "a.txt")
+			if tt.absent {
+				testutil.FailErr(t, "remove source", os.Remove(filepath.Join(f.root, "a.txt")))
+			}
+
+			key := documentLockKey(old.ID)
+			unlock := f.service.docLocks.lock(key)
+			t.Cleanup(func() {
+				if unlock != nil {
+					unlock()
+				}
+			})
+			type result struct {
+				doc *Document
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				doc, err := f.service.Open(t.Context(), f.project, "a.txt", f.rootID, "", "second-window", nil)
+				done <- result{doc: doc, err: err}
+			}()
+			waitForDocumentLockWaiter(t, &f.service.docLocks, key, 2)
+			_, err := f.store.db.ExecContext(t.Context(), tt.change, old.ID)
+			testutil.FailErr(t, "change the retained document under lock", err)
+			unlock()
+			unlock = nil
+
+			got := <-done
+			if tt.absent {
+				if !errors.Is(got.err, projectsource.ErrSourceNotFound) || got.doc != nil {
+					t.Fatalf("absent open returned stale document %+v with error %v", got.doc, got.err)
+				}
+				return
+			}
+			testutil.FailErr(t, "open observed source at its original name", got.err)
+			if got.doc == nil || got.doc.ID == old.ID || got.doc.Path != "a.txt" || got.doc.Draft != "saved\n" {
+				t.Fatalf("observed open returned stale or invalid document %+v", got.doc)
+			}
+		})
 	}
 }

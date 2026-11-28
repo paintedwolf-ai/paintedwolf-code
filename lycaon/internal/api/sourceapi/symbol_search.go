@@ -31,7 +31,7 @@ type SymbolExecutor struct {
 	registry      project.Registry
 	progress      symbolProgressCache
 	legBudget     SymbolLegBudget
-	beforeRetain  func()                  // nil in production; test hook between outline extraction and retention
+	beforeRetain  func()                   // nil in production; test hook between outline extraction and retention
 	onRevalidated func(files int, b int64) // nil in production; test observer for bounded revalidation work
 }
 

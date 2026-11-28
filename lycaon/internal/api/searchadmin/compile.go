@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/search"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 )
 
@@ -174,11 +176,10 @@ func searchProjectDisplayName(p *project.Project) string {
 // editor buffers visible to the authorized caller and workspace resolved from r
 // (never used for exports or unauthorized callers).
 func (s *Handler) searchService(r *http.Request) *search.Service {
-	var drafts search.CodeDraftProvider
-	if r != nil && s.editorDocuments != nil {
-		drafts = s.authorizedCodeDrafts(r)
+	if r == nil || s.editorDocuments == nil {
+		return search.NewService(s.database, s.rerank, s.symbolExecutor)
 	}
-	return search.NewServiceWithDrafts(s.database, s.rerank, s.symbolExecutor, drafts)
+	return search.NewServiceWithDrafts(s.database, s.rerank, s.symbolExecutor, s.authorizedCodeDrafts(r))
 }
 
 // authorizedCodeDrafts resolves dirty editor drafts strictly from the
@@ -195,17 +196,23 @@ func (s *Handler) authorizedCodeDrafts(r *http.Request) search.CodeDraftProvider
 			return search.CodeDraftOverlay{}, nil
 		}
 		p, err := s.projectRegistry.Get(ctx, strings.TrimSpace(projectID))
-		if err != nil || p == nil {
+		if errors.Is(err, project.ErrNotFound) {
 			return search.CodeDraftOverlay{}, nil
+		}
+		if err != nil || p == nil {
+			return search.CodeDraftOverlay{}, err
 		}
 		if sessionID != "" {
 			if s.sessionStore == nil {
 				return search.CodeDraftOverlay{}, nil
 			}
 			scoped, err := requestscope.ResolveSessionProject(s.sessionStore, ctx, p, sessionID)
-			if err != nil {
-				// Invalid, cross-project, or stale workspace session never falls back to trunk drafts.
+			if errors.Is(err, store.ErrSessionNotFound) || errors.Is(err, sessionscope.ErrWorktreeStale) {
+				// Invalid, cross-project, or stale workspace sessions cannot read trunk drafts.
 				return search.CodeDraftOverlay{}, nil
+			}
+			if err != nil {
+				return search.CodeDraftOverlay{}, err
 			}
 			// A session bound to a separate worktree workspace does not share trunk drafts.
 			if scoped.Binding != nil || scoped.Project.WorkspaceID() != p.WorkspaceID() {

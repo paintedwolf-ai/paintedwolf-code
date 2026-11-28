@@ -206,7 +206,8 @@ func TestSourceListingReportsWatchCoveragePerDirectory(t *testing.T) {
 			unseeded.WatchComplete, watchfd.Recursive)
 	}
 
-	repochange.SeedWatch(t.Context(), rootPath, []repochange.WatchDirectory{
+	repochange.EnsureRoot(t.Context(), rootPath)
+	repochange.SeedExistingWatch(t.Context(), rootPath, []repochange.WatchDirectory{
 		{Path: filepath.Join(rootPath, "src"), EntryCount: 1},
 	})
 	seeded, _, _, err := observeSourceListing(root, p.WorkspaceID(), "src")

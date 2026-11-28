@@ -137,7 +137,7 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 	if beforeAdmit != nil {
 		beforeAdmit()
 	}
-	w.store.scheduleDiagnostic(status)
+	w.store.scheduleDiagnostic(ctx, status)
 	return nil
 }
 

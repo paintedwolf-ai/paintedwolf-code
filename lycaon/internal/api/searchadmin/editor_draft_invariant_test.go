@@ -209,7 +209,7 @@ func TestSearchCodeOverlaysAuthorizedEditorDraftsAndRespectsLifecycleAndIsolatio
 	absentDoc, err := f.editors.Open(t.Context(), projA, "new_unsaved_draft.txt", projA.Roots[0].ID, "", "window-1", nil)
 	testutil.FailErr(t, "open new_unsaved_draft.txt", err)
 	testutil.FailErr(t, "remove new_unsaved_draft.txt from disk", os.Remove(newPath))
-	absentDoc, err = f.editors.ReplaceSnapshot(t.Context(), absentDoc.ID, projA.ID, editordoc.SnapshotReplacement{
+	_, err = f.editors.ReplaceSnapshot(t.Context(), absentDoc.ID, projA.ID, editordoc.SnapshotReplacement{
 		DocumentCommand: editordoc.DocumentCommand{
 			ClientID:         "window-1",
 			OperationID:      uuid.NewString(),
@@ -228,6 +228,46 @@ func TestSearchCodeOverlaysAuthorizedEditorDraftsAndRespectsLifecycleAndIsolatio
 		t.Fatalf("absent draft bypassed path filter: %+v", filteredNewResp.Hits)
 	}
 
+	f.requireDraftIsolation(t, ownerCtx, guestCtx, projA, projB)
+
+	// 6. Lifecycle: Discard reverts search to disk; Save persists to disk and clears dirty overlay.
+	doc, err = f.editors.Discard(t.Context(), doc.ID, projA.ID, editordoc.DocumentCommand{
+		ClientID:         "window-1",
+		OperationID:      uuid.NewString(),
+		ExpectedRevision: doc.Revision,
+	})
+	testutil.FailErr(t, "discard draft", err)
+	afterDiscardDraft := f.searchCode(t, ownerCtx, "/v1/search", projA.ID, "project:current kind:code unsaved_draft_s02_token", wire.SearchBudgetComplete)
+	if len(afterDiscardDraft.Hits) != 0 {
+		t.Fatalf("discarded draft token still matched: %+v", afterDiscardDraft.Hits)
+	}
+	afterDiscardDisk := f.searchCode(t, ownerCtx, "/v1/search", projA.ID, "project:current kind:code disk_only_original_s02", wire.SearchBudgetComplete)
+	if len(afterDiscardDisk.Hits) != 1 || afterDiscardDisk.Hits[0].Path != "draft_target.txt" {
+		t.Fatalf("discard did not restore disk visibility: %+v", afterDiscardDisk.Hits)
+	}
+	doc, err = f.editors.ReplaceSnapshot(t.Context(), doc.ID, projA.ID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{
+			ClientID:         "window-1",
+			OperationID:      uuid.NewString(),
+			ExpectedRevision: doc.Revision,
+		},
+		Content: "saved_after_edit_s02_token\n",
+		EOL:     "lf",
+	})
+	testutil.FailErr(t, "re-dirty before save", err)
+	savedDoc, err := f.editors.Save(t.Context(), projA, doc.ID, "window-1", uuid.NewString(), "", 0, doc.Revision)
+	testutil.FailErr(t, "save draft", err)
+	if savedDoc.Dirty {
+		t.Fatal("expected saved document to be clean")
+	}
+	afterSaveResp := f.searchCode(t, ownerCtx, "/v1/search", projA.ID, "project:current kind:code saved_after_edit_s02_token", wire.SearchBudgetComplete)
+	if len(afterSaveResp.Hits) != 1 || afterSaveResp.Hits[0].Path != "draft_target.txt" {
+		t.Fatalf("saved token not found after save: %+v", afterSaveResp.Hits)
+	}
+}
+
+func (f *draftSearchFixture) requireDraftIsolation(t *testing.T, ownerCtx, guestCtx context.Context, projA, projB *project.Project) {
+	t.Helper()
 	// 4. Negative controls: missing caller, non-owner caller, other project, other root, export.
 	noCallerResp := f.searchCode(t, t.Context(), "/v1/search", projA.ID, "project:current kind:code unsaved_draft_s02_token", wire.SearchBudgetComplete)
 	if len(noCallerResp.Hits) != 0 {
@@ -277,41 +317,6 @@ func TestSearchCodeOverlaysAuthorizedEditorDraftsAndRespectsLifecycleAndIsolatio
 	workerLeakResp := f.searchCode(t, ownerCtx, "/v1/search", projA.ID, "project:current kind:code worker_only_isolated_draft_token", wire.SearchBudgetComplete)
 	if len(workerLeakResp.Hits) != 0 {
 		t.Fatalf("worker-branch dirty draft leaked into trunk search: %+v", workerLeakResp.Hits)
-	}
-
-	// 6. Lifecycle: Discard reverts search to disk; Save persists to disk and clears dirty overlay.
-	doc, err = f.editors.Discard(t.Context(), doc.ID, projA.ID, editordoc.DocumentCommand{
-		ClientID:         "window-1",
-		OperationID:      uuid.NewString(),
-		ExpectedRevision: doc.Revision,
-	})
-	testutil.FailErr(t, "discard draft", err)
-	afterDiscardDraft := f.searchCode(t, ownerCtx, "/v1/search", projA.ID, "project:current kind:code unsaved_draft_s02_token", wire.SearchBudgetComplete)
-	if len(afterDiscardDraft.Hits) != 0 {
-		t.Fatalf("discarded draft token still matched: %+v", afterDiscardDraft.Hits)
-	}
-	afterDiscardDisk := f.searchCode(t, ownerCtx, "/v1/search", projA.ID, "project:current kind:code disk_only_original_s02", wire.SearchBudgetComplete)
-	if len(afterDiscardDisk.Hits) != 1 || afterDiscardDisk.Hits[0].Path != "draft_target.txt" {
-		t.Fatalf("discard did not restore disk visibility: %+v", afterDiscardDisk.Hits)
-	}
-	doc, err = f.editors.ReplaceSnapshot(t.Context(), doc.ID, projA.ID, editordoc.SnapshotReplacement{
-		DocumentCommand: editordoc.DocumentCommand{
-			ClientID:         "window-1",
-			OperationID:      uuid.NewString(),
-			ExpectedRevision: doc.Revision,
-		},
-		Content: "saved_after_edit_s02_token\n",
-		EOL:     "lf",
-	})
-	testutil.FailErr(t, "re-dirty before save", err)
-	savedDoc, err := f.editors.Save(t.Context(), projA, doc.ID, "window-1", uuid.NewString(), "", 0, doc.Revision)
-	testutil.FailErr(t, "save draft", err)
-	if savedDoc.Dirty {
-		t.Fatal("expected saved document to be clean")
-	}
-	afterSaveResp := f.searchCode(t, ownerCtx, "/v1/search", projA.ID, "project:current kind:code saved_after_edit_s02_token", wire.SearchBudgetComplete)
-	if len(afterSaveResp.Hits) != 1 || afterSaveResp.Hits[0].Path != "draft_target.txt" {
-		t.Fatalf("saved token not found after save: %+v", afterSaveResp.Hits)
 	}
 }
 
