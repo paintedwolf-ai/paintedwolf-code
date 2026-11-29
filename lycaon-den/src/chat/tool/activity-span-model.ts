@@ -328,15 +328,6 @@ export function projectActivitySpans(
       continue;
     }
     flushWorkerRun();
-    if (
-      opts?.layout !== "worker" &&
-      item.kind === "tool" &&
-      item.part.tool === "instruct_worker"
-    ) {
-      flushRun();
-      out.push(item);
-      continue;
-    }
     if (item.kind !== "tool" && item.kind !== "index_warming" && item.kind !== "turn_load") {
       flushRun();
       // Flush pending folds before the next user segment.

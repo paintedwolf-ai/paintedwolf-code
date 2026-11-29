@@ -11,12 +11,12 @@
 
 .den-chat-stream-inner .den-transcript-visual {
   margin: var(--transcript-visual-before) var(--transcript-visual-right) var(--transcript-visual-after) 0;
-  max-width: min(100%, 520px);
+  max-width: min(100%, var(--transcript-visual-inline-max));
 }
 
 .den-action-card .den-transcript-visual {
   margin: 0;
-  max-width: min(100%, 520px);
+  max-width: min(100%, var(--transcript-visual-inline-max));
 }
 
 .den-transcript-visual--prominent {

@@ -1,4 +1,4 @@
-import { DEFAULT_TRANSCRIPT_SPACING } from "./transcript-spacing.ts";
+import { collapsedActivityGroupHeightPx, DEFAULT_TRANSCRIPT_SPACING, publishTranscriptRootRemPx, TRANSCRIPT_ROOT_REM_PX } from "./transcript-spacing.ts";
 import { describe, expect, it } from "vitest";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { SessionTranscript } from "../../../components/transcript/transcript-viewport-test-harness.tsx";
@@ -83,17 +83,28 @@ describe("transcript scale bounds", () => {
     }
   });
 
+  it("estimates each collapsed section at the shared transcript type size", () => {
+    const sections = ["activities", "approvals", "files"];
+    try {
+      for (const rem of [12, 14, 20]) {
+        publishTranscriptRootRemPx(rem);
+        for (let count = 1; count <= sections.length; count++) {
+          expect(transcriptRowEstimatedHeight({
+            kind: "activity_group", sectionOrder: sections.slice(0, count),
+          })).toBe(collapsedActivityGroupHeightPx(count, rem));
+        }
+      }
+    } finally {
+      publishTranscriptRootRemPx(TRANSCRIPT_ROOT_REM_PX);
+    }
+  });
+
   it("bounds expanded 300-command 45-file activity groups, preserves proportional ord span, and avoids collapsed estimate misses", () => {
     const heavy = heavyActivityGroupMessages(300, 45);
     const items = createTranscriptDisplayProjector()(heavy, undefined, { layout: "chat" })[0] ?? [];
     const group = items.find((item) => item.kind === "activity_group");
     expect(group?.kind).toBe("activity_group");
     expect(transcriptRowOrdSpan(group!)).toBeGreaterThanOrEqual(300);
-
-    // Collapsed 1-, 2-, and 3-section groups match the 30px row + 1px seam + 10px card/gap geometry within <24px.
-    expect(transcriptRowEstimatedHeight({ kind: "activity_group", sectionOrder: ["activities"] })).toBe(40);
-    expect(transcriptRowEstimatedHeight({ kind: "activity_group", sectionOrder: ["activities", "files"] })).toBe(71);
-    expect(transcriptRowEstimatedHeight({ kind: "activity_group", sectionOrder: ["activities", "approvals", "files"] })).toBe(102);
 
     const { container } = render(() => (
       <SessionTranscript layout="chat" sessionId="scale-heavy-group" messages={heavy} />

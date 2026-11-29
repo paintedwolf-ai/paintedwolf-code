@@ -1,9 +1,9 @@
+import { transcriptItemActionToolCallIds } from "../transcript/projection/activity-group-anchors.ts";
 import { cancelScrollportFrame, scheduleScrollportFrame } from "../../platform/scrolling/scrollport-frame.ts";
 import type { TranscriptRevealAnchor } from "../transcript/presentation/transcript-reveal-target.ts";
 import type { TranscriptDisclosureKey } from "../transcript/presentation/transcript-disclosure-key.ts";
 import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import {
-  transcriptItemActionToolCallIds,
   transcriptItemContainsMessage,
   transcriptItemToolCallIds,
 } from "../transcript/projection/transcript-item-anchors.ts";

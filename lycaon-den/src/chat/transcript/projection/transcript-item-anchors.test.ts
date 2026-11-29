@@ -1,3 +1,4 @@
+import { transcriptToolTarget, visibleTranscriptToolTarget } from "./activity-group-anchors.ts";
 // @vitest-environment jsdom
 import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
@@ -9,8 +10,6 @@ import {
   reconcileRegroupedActivitySpans,
   resolveTranscriptItemAnchor,
   transcriptItemContainsMessage,
-  transcriptToolTarget,
-  visibleTranscriptToolTarget,
 } from "./transcript-item-anchors.ts";
 
 describe("visibleTranscriptToolTarget", () => {
@@ -41,7 +40,7 @@ describe("visibleTranscriptToolTarget", () => {
 describe("transcriptToolTarget", () => {
   it("finds a folded diff through its row's tool-call identities", () => {
     const root = document.createElement("div");
-    root.innerHTML = '<div data-tool-call-ids="first second"><div class="den-diff-group den-transcript-disclosure-card" data-transcript-disclosure><button>1 file changed</button></div></div>';
+    root.innerHTML = '<div data-tool-call-ids="first second"><div class="den-diff-group" data-tool-call-ids="first second" data-transcript-disclosure><button>1 file changed</button></div></div>';
     expect(transcriptToolTarget(root, "second")).toBe(root.querySelector(".den-diff-group"));
     expect(transcriptToolTarget(root, "sec")).toBeNull();
   });
@@ -297,7 +296,7 @@ describe("regrouped activity span anchors", () => {
           <div class="den-transcript-disclosure-card" data-transcript-disclosure="">Approvals</div>
         </div>
         <div data-activity-group-section="activities">
-          <div id="act-shell" class="den-activity-span den-transcript-disclosure-card" data-transcript-disclosure="">Activities</div>
+          <div id="act-shell" data-tool-call-ids="c1" data-transcript-disclosure="">Activities</div>
         </div>
       </div>
     `;
@@ -305,10 +304,12 @@ describe("regrouped activity span anchors", () => {
 
     const openRoot = document.createElement("div");
     openRoot.innerHTML = `
-      <div class="den-tool-part" data-tool-call-id="cmd-348" data-activity-mutate-path="a.go">Write a.go</div>
+      <div class="den-tool-part" data-tool-call-id="cmd-348" data-activity-mutate-path="a.go">Write a.go and pkg/b_test.go and data.go</div>
       <div id="target-b" class="den-tool-part" data-tool-call-id="cmd-348" data-activity-mutate-path="pkg/b_test.go">Write b_test.go</div>
     `;
     expect(transcriptToolTarget(openRoot, "cmd-348", "pkg/b_test.go")?.id).toBe("target-b");
+    expect(transcriptToolTarget(openRoot, "cmd-348", "data.go")).toBeNull();
+    expect(transcriptToolTarget(openRoot, "unknown", "a.go")).toBeNull();
   });
 });
 

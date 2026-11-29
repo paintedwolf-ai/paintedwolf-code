@@ -1,10 +1,8 @@
-import type { Message } from "../../../api/types.ts";
 import { fileEditStepsFromPart, foldIntervalFileEdits, type FileEditStep } from "../../file-edit/file-edit-fold.ts";
 import {
   activityCandidate, activityHeadline, activitySpanEntryKey, emitWorkerRun, runHasWork, type ActivityCandidate,
 } from "../../tool/activity-span-model.ts";
 import { isTaskToolName, toolPartStableId } from "../../tool/tool-part-model.ts";
-import { toolDrawsWhileRunning } from "../../tool/tool-transcript-visibility.ts";
 import {
   TIER, UNORDERED, callOrd, compareTranscriptOrdSortKeys, transcriptItemOrdKey,
   type TranscriptOrdSortKey, type TranscriptOrder,
@@ -15,8 +13,7 @@ import type {
 
 type ActivityGroupProjectionOptions = {
   verboseMode?: boolean;
-  messages?: readonly Message[];
-  order?: TranscriptOrder;
+  order: TranscriptOrder;
 };
 
 type TimedFileStep = { step: FileEditStep; key: TranscriptOrdSortKey };
@@ -30,29 +27,6 @@ type IntervalSlice = {
 type PlacedBoundary = { item: DisplayTranscriptItem; key: TranscriptOrdSortKey };
 
 const emptySlice = (): IntervalSlice => ({ candidates: [], approvals: [], fileSteps: [], omitted: [] });
-
-function syntheticOrder(items: readonly RawTranscriptItem[], verboseMode: boolean): TranscriptOrder {
-  const ordById = new Map<string, number>();
-  let nextOrd = 1;
-  const assign = (...ids: (string | undefined)[]) => {
-    for (const raw of ids) {
-      const id = raw?.trim();
-      if (id && !ordById.has(id)) ordById.set(id, nextOrd++);
-    }
-  };
-  for (const item of items) {
-    if (item.kind === "tool") assign(item.part.assistantMessageId, item.part.messageId);
-    else if (item.kind === "checkpoint") assign(item.parentMessageId, item.call?.resultMessageId);
-    else if (item.kind === "turn_load") assign(item.row.anchorMessageId);
-    else if (item.kind === "worker_file_edit") assign(item.anchorMessageId);
-    else assign(item.key);
-  }
-  return {
-    ordById,
-    noteIds: new Set(),
-    drawsWhileRunning: (tool) => toolDrawsWhileRunning(tool, { verboseMode, layout: "chat" }),
-  };
-}
 
 function isRenderableProgressUpdate(item: Extract<RawTranscriptItem, { kind: "progress_update" }>): boolean {
   return item.initial || item.summary != null || item.changes.length > 0;
@@ -72,23 +46,6 @@ function coalesceCarrierNotes(items: readonly RawTranscriptItem[], order: Transc
       order.ordById.get(current.key) === order.ordById.get(next.key)
     );
   });
-}
-
-function resolveApprovalToolCallId(
-  item: Extract<RawTranscriptItem, { kind: "checkpoint" }>,
-  messagesById: ReadonlyMap<string, Message>,
-  candidates: readonly ActivityCandidate[],
-): string | undefined {
-  const direct = item.toolCallId?.trim() || item.call?.toolCallId?.trim();
-  if (direct) return direct;
-  const index = item.call?.index;
-  if (index === undefined || index < 0) return undefined;
-  const fromParent = messagesById.get(item.parentMessageId)?.tool_calls?.[index]?.id?.trim();
-  if (fromParent) return fromParent;
-  const match = candidates.find(
-    (c) => c.entry.kind === "tool" && c.entry.part.assistantMessageId === item.parentMessageId && c.entry.batchOrder === index,
-  );
-  return match?.entry.kind === "tool" ? match.entry.part.toolCallId : undefined;
 }
 
 function workEntryOrdKey(candidate: ActivityCandidate, order: TranscriptOrder): TranscriptOrdSortKey {
@@ -179,15 +136,11 @@ function resolveAnchorMessageId(
 
 function buildGroupFromSlice(
   slice: IntervalSlice,
-  messagesById: ReadonlyMap<string, Message>,
   order: TranscriptOrder,
 ): ActivityGroupItem | null {
   const hasWork = runHasWork(slice.candidates);
   const workCandidates = hasWork ? slice.candidates.filter((c) => c.entry.kind !== "turn_load") : [];
-  const approvals: ActivityGroupApproval[] = slice.approvals.map((approval) => {
-    const toolCallId = resolveApprovalToolCallId(approval, messagesById, slice.candidates);
-    return toolCallId && toolCallId !== approval.toolCallId ? { ...approval, toolCallId } : approval;
-  });
+  const approvals = slice.approvals;
   const filesOmitted = slice.omitted.reduce((sum, entry) => sum + entry.count, 0);
   if (!hasWork && approvals.length === 0 && slice.fileSteps.length === 0 && filesOmitted === 0) return null;
 
@@ -222,15 +175,9 @@ function buildGroupFromSlice(
 /** Project canonically ordered chat items into interval-scoped activity groups. */
 export function projectActivityGroups(
   items: readonly RawTranscriptItem[],
-  opts?: ActivityGroupProjectionOptions,
+  { order, verboseMode = false }: ActivityGroupProjectionOptions,
 ): DisplayTranscriptItem[] {
-  const verboseMode = opts?.verboseMode ?? false;
-  const order = opts?.order ?? syntheticOrder(items, verboseMode);
   const deduped = coalesceCarrierNotes(items, order);
-  const messagesById = new Map<string, Message>();
-  for (const msg of opts?.messages ?? []) {
-    if (!messagesById.has(msg.id)) messagesById.set(msg.id, msg);
-  }
 
   const slices: IntervalSlice[] = [emptySlice()];
   const boundaries: PlacedBoundary[] = [];
@@ -263,7 +210,7 @@ export function projectActivityGroups(
     }
     if (item.kind === "checkpoint") {
       const { kind, key, parentMessageId, call, meta } = item;
-      slices[slices.length - 1]!.approvals.push({ kind, key, parentMessageId, call, toolCallId: item.toolCallId ?? call?.toolCallId, meta });
+      slices[slices.length - 1]!.approvals.push({ kind, key, parentMessageId, call, toolCallId: item.toolCallId, meta });
       continue;
     }
     if (item.kind === "tool" || item.kind === "index_warming" || item.kind === "turn_load") {
@@ -303,7 +250,7 @@ export function projectActivityGroups(
 
   const out: DisplayTranscriptItem[] = [];
   for (let i = 0; i < slices.length; i++) {
-    const group = buildGroupFromSlice(slices[i]!, messagesById, order);
+    const group = buildGroupFromSlice(slices[i]!, order);
     if (group) out.push(group);
     if (i < boundaries.length) out.push(boundaries[i]!.item);
   }

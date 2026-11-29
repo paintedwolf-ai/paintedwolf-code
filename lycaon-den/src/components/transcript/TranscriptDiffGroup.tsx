@@ -17,7 +17,6 @@ import {
 } from "../../chat/transcript/presentation/transcript-disclosure.tsx";
 import { transcriptDisclosureKey, type TranscriptDisclosureKey } from "../../chat/transcript/presentation/transcript-disclosure-key.ts";
 import { useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
-import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
 import { bindFindRevealHost } from "../../find/use-findable-view.ts";
 import { observeSurfaceFailure } from "../../notices/surface-failure.ts";
 import { heightToggleDirectionFor } from "../../ui/height-toggle-motion.ts";
@@ -162,23 +161,9 @@ export function TranscriptDiffGroup(props: Props) {
   const pinnedFoldKeys = createMemo(() =>
     props.folds.filter((fold) => accordion.heldOpen(fold.key)).map((fold) => fold.key),
   );
-  const showActivity = (target: { toolCallId: string; path: string }) => {
-    if (props.onShowActivity) {
-      props.onShowActivity(target.toolCallId, target.path);
-      return;
-    }
-    const sid = props.sessionId?.trim();
-    if (!sid || props.layout !== "chat") return;
-    void revealChicklet(
-      () => hostEl()?.closest<HTMLElement>(".den-chat-stream") ?? document.querySelector<HTMLElement>(".den-chat-stream"),
-      {
-        sessionId: sid,
-        anchor: { chicklet: "tool", anchorId: target.toolCallId, path: target.path, persistExpansion: true },
-      },
-    );
-  };
-  const canShowActivity = () =>
-    Boolean(props.onShowActivity || (props.layout === "chat" && props.sessionId?.trim()));
+  const showActivity = (target: { toolCallId: string; path: string }) =>
+    props.onShowActivity?.(target.toolCallId, target.path);
+  const canShowActivity = () => Boolean(props.onShowActivity);
 
   const handleSummaryClick: JSX.EventHandler<HTMLButtonElement, MouseEvent> = (event) => {
     const host = hostEl();
@@ -203,6 +188,7 @@ export function TranscriptDiffGroup(props: Props) {
           : "den-diff-group den-transcript-card den-transcript-disclosure-card den-transcript-disclosure-link"
       }
       data-testid="diff-group"
+      data-tool-call-ids={[...new Set(props.folds.flatMap(fold => fold.steps.map(step => step.toolCallId).filter(Boolean)))].join(" ") || undefined}
       data-chrome={asSection() ? "section" : "card"}
       data-files={summary().files}
       data-layout={props.layout}

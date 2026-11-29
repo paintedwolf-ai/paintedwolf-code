@@ -398,7 +398,7 @@ export function CheckpointDecisionChicklet(props: Props) {
             <Show when={toolCallId() && props.onShowActivity}>
               <button
                 type="button"
-                class="den-checkpoint-decision-chicklet__activity-btn"
+                class="den-show-activity-button"
                 data-testid="checkpoint-decision-show-activity"
                 onClick={() => {
                   const id = toolCallId();

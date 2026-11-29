@@ -146,7 +146,7 @@ function appendToolResultRow(
       kind: "checkpoint",
       key: `checkpoint:${decision.checkpoint_id}`,
       parentMessageId: assistantMessageId,
-      call: { tool: toolName, index: Math.max(callIndex, 0), resultMessageId: msg.id, toolCallId },
+      call: { tool: toolName, index: Math.max(callIndex, 0), resultMessageId: msg.id },
       toolCallId,
       meta: enrichCheckpointDecision(decision, call, msg.tool_result),
     });
@@ -177,16 +177,9 @@ export function finalizeTranscriptItems(
   if (layout === "worker") {
     return projectActivitySpans(visible, { layout, verboseMode: opts?.verboseMode });
   }
-  let order = opts?.order;
-  if (!order && opts?.messages) {
-    order = buildTranscriptOrder(opts.messages, { layout, verboseMode: opts.verboseMode });
-    visible = sortItemsInOrder(visible, order);
-  }
-  return projectActivityGroups(visible, {
-    verboseMode: opts?.verboseMode,
-    messages: opts?.messages,
-    order,
-  });
+  const order = opts?.order ?? buildTranscriptOrder(opts?.messages ?? [], { layout, verboseMode: opts?.verboseMode });
+  if (!opts?.order && opts?.messages) visible = sortItemsInOrder(visible, order);
+  return projectActivityGroups(visible, { verboseMode: opts?.verboseMode, order });
 }
 
 /** Pair tool results with assistant calls by durable parent and call identity. */

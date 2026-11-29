@@ -1,3 +1,4 @@
+import type { Message } from "../../../api/types.ts";
 import { describe, expect, it } from "vitest";
 import { finalizeTranscriptItems, messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
@@ -285,7 +286,7 @@ describe("transcript-items", () => {
   it("keeps task cards before later user turns in message order", () => {
     // One job, one row — the task tool-result row carries the worker_summary
     // metadata in place; there is no separate assistant worker_summary message.
-    const items = messagesToTranscriptItems([
+    const messages: Message[] = [
       { id: "u1", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "build game", created_at: "t" },
       {
         id: "a1",
@@ -329,9 +330,9 @@ describe("transcript-items", () => {
         created_at: "t",
       },
       { id: "u2", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "what happened next?", created_at: "t" },
-    ]);
+    ];
 
-    const display = finalizeTranscriptItems(items);
+    const display = finalizeTranscriptItems(messagesToTranscriptItems(messages), { messages });
     const taskIdx = display.findIndex((i) => i.kind === "worker_group");
     const followUpIdx = display.findIndex(
       (i) => i.kind === "user" && i.text === "what happened next?",

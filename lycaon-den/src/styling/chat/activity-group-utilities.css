@@ -1,6 +1,5 @@
 @utility den-activity-group {
   container-type: inline-size;
-  container-name: den-activity-group;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -245,23 +244,7 @@
   min-width: 0;
 }
 
-@utility den-file-edit-diff-activity-btn {
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--den-text-muted);
-  font: inherit;
-  font-size: var(--text-den-caption);
-  cursor: pointer;
-
-  &:hover,
-  &:focus-visible {
-    color: var(--den-text);
-    text-decoration: underline;
-  }
-}
-
-@utility den-checkpoint-decision-chicklet__activity-btn {
+@utility den-show-activity-button {
   padding: 0;
   border: none;
   background: transparent;

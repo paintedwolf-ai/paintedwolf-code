@@ -1,3 +1,4 @@
+import { normalizeRepoRelativePath } from "../../api/project-path.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
 
@@ -12,11 +13,11 @@ export function findMatchingActivityToolEntry(
   toolCallId: string,
   preferredPath?: string,
 ): Extract<ActivitySpanEntry, { kind: "tool" }> | undefined {
-  const path = preferredPath?.trim();
+  const path = normalizeRepoRelativePath(preferredPath ?? "");
   return entries.find(
     (entry): entry is Extract<ActivitySpanEntry, { kind: "tool" }> =>
       entry.kind === "tool" && partOwnsToolCallId(entry.part, toolCallId) &&
-      (!path || entry.part.commandActivity?.fact.subject?.trim() === path),
+      (!path || normalizeRepoRelativePath(entry.part.commandActivity?.fact.subject ?? "") === path),
   );
 }
 

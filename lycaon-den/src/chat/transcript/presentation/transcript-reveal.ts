@@ -13,7 +13,7 @@ import type {
   TranscriptRevealAnchor,
   TranscriptRevealTarget,
 } from "./transcript-reveal-target.ts";
-import { transcriptToolTarget } from "../projection/transcript-item-anchors.ts";
+import { transcriptToolTarget } from "../projection/activity-group-anchors.ts";
 
 type PinnedRevealTool = {
   sessionId: string;

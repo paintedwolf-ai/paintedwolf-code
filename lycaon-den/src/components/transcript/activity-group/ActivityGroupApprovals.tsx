@@ -77,7 +77,7 @@ export function ActivityGroupApprovals(props: Props) {
   const resolvedHint = createMemo(() => resolvedApprovalsHint(props.approvals));
   const approvalToolCallIds = createMemo(() => {
     const ids = props.approvals
-      .map((approval) => (approval.toolCallId ?? approval.call?.toolCallId)?.trim())
+      .map((approval) => approval.toolCallId?.trim())
       .filter((id): id is string => Boolean(id));
     return ids.length > 0 ? [...new Set(ids)].join(" ") : undefined;
   });
@@ -94,7 +94,7 @@ export function ActivityGroupApprovals(props: Props) {
               sessionId={props.sessionId}
               projectId={props.projectId}
               entryKey={solo.key}
-              toolCallId={solo.toolCallId ?? solo.call?.toolCallId}
+              toolCallId={solo.toolCallId}
               onShowActivity={props.onShowActivity}
               client={props.client}
               onError={props.onError}
@@ -216,7 +216,7 @@ export function ActivityGroupApprovals(props: Props) {
                 sessionId={props.sessionId}
                 projectId={props.projectId}
                 entryKey={approval().key}
-                toolCallId={approval().toolCallId ?? approval().call?.toolCallId}
+                toolCallId={approval().toolCallId}
                 onShowActivity={props.onShowActivity}
                 client={props.client}
                 onError={props.onError}

@@ -1,3 +1,4 @@
+import { collapsedActivityGroupHeightPx } from "./transcript-spacing.ts";
 import { createTranscriptRowMeasurements, type RowSize } from "./transcript-row-measurements.ts";
 import {
   createTranscriptRunwayBudget,
@@ -105,7 +106,7 @@ export function transcriptRowEstimatedHeight(
   switch (item.kind) {
     case "worker_file_edit":
     case "file_edit": return 120;
-    case "activity_group": return Math.max(1, item.sectionOrder?.length ?? 1) * 31 + 9;
+    case "activity_group": return collapsedActivityGroupHeightPx(item.sectionOrder?.length ?? 1);
     case "activity_span": return 64;
     case "worker_group": return 136;
     case "blueprint_card": return 160;

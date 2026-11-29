@@ -1,3 +1,4 @@
+import { normalizeRepoRelativePath } from "../../../api/project-path.ts";
 import { activitySpanEntryKey, activitySpanToolParts } from "../../tool/activity-span-model.ts";
 import { isTranscriptDisclosureOpen, isTranscriptDisclosureShell } from "../presentation/transcript-disclosure-shell.ts";
 import type { ActivityGroupItem, TranscriptItem } from "./transcript-item-model.ts";
@@ -104,61 +105,22 @@ export function measureActivityGroupMemberOffsetPx(
   return entryDelta > 0 ? entryDelta + seamPx : undefined;
 }
 
-function matchesPreferredToolPath(card: HTMLElement, preferredPath: string): boolean {
-  const normalized = preferredPath.trim();
-  if (!normalized) return false;
-  const mutatePath = card.dataset.activityMutatePath?.trim();
-  if (
-    mutatePath &&
-    (mutatePath === normalized ||
-      normalized.endsWith(`/${mutatePath}`) ||
-      mutatePath.endsWith(`/${normalized}`))
-  ) {
-    return true;
-  }
-  const base = normalized.split("/").pop() ?? normalized;
-  const text = card.textContent ?? "";
-  return base.length > 0 && text.includes(base);
-}
-
 export function transcriptToolTarget(
   root: ParentNode,
   toolCallId: string,
   preferredPath?: string,
 ): HTMLElement | null {
-  let firstCard: HTMLElement | null = null;
-  let fallback: HTMLElement | null = null;
+  const targetPath = normalizeRepoRelativePath(preferredPath ?? "");
   for (const element of root.querySelectorAll<HTMLElement>("[data-tool-call-id]")) {
     if (element.dataset.toolCallId !== toolCallId) continue;
-    const card = element.matches('.den-tool-part, [data-testid="task-card"]')
-      ? element
-      : element.closest<HTMLElement>('.den-tool-part, [data-testid="task-card"]');
-    if (card) {
-      if (!preferredPath) return card;
-      if (matchesPreferredToolPath(card, preferredPath)) return card;
-      firstCard ??= card;
-      continue;
+    const card = element.closest<HTMLElement>('.den-tool-part, [data-testid="task-card"]') ?? element;
+    if (!targetPath || normalizeRepoRelativePath(card.dataset.activityMutatePath ?? "") === targetPath) {
+      return card;
     }
-    fallback ??= element;
   }
-  if (firstCard) return firstCard;
-  if (fallback) return fallback;
   for (const row of root.querySelectorAll<HTMLElement>("[data-tool-call-ids]")) {
-    if (!row.dataset.toolCallIds?.split(" ").includes(toolCallId)) continue;
-    if (isTranscriptDisclosureShell(row)) return row;
-    for (const inner of row.querySelectorAll<HTMLElement>("[data-tool-call-ids]")) {
-      if (inner.dataset.toolCallIds?.split(" ").includes(toolCallId) && isTranscriptDisclosureShell(inner)) {
-        return inner;
-      }
-    }
-    for (const cp of row.querySelectorAll<HTMLElement>("[data-approval-tool-call-id]")) {
-      if (cp.dataset.approvalToolCallId === toolCallId) return cp;
-    }
-    const activitiesShell = row.querySelector<HTMLElement>(
-      '[data-activity-group-section="activities"] [data-transcript-disclosure], .den-activity-span.den-transcript-disclosure-card',
-    );
-    if (activitiesShell) return activitiesShell;
-    return row.querySelector<HTMLElement>(".den-transcript-disclosure-card") ?? row;
+    if (!row.dataset.toolCallIds?.split(/\s+/).includes(toolCallId)) continue;
+    if (isTranscriptDisclosureShell(row) && !isTranscriptDisclosureOpen(row)) return row;
   }
   return null;
 }
@@ -195,7 +157,7 @@ export function transcriptItemActionToolCallIds(item: TranscriptItem): string | 
       if (part.toolCallId) ids.add(part.toolCallId);
     }
     for (const approval of item.approvals) {
-      const id = approval.toolCallId ?? approval.call?.toolCallId;
+      const id = approval.toolCallId;
       if (id) ids.add(id);
     }
     return ids.size > 0 ? [...ids].join(" ") : undefined;

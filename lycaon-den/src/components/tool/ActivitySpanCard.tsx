@@ -42,44 +42,83 @@ export type ActivitySpanCardProps = {
   renderToolEntry: (part: () => ToolPartView) => JSX.Element;
 };
 
+function ActivitySpanToolEntryRow(props: {
+  entry: () => ActivitySpanEntry;
+  renderToolEntry: (part: () => ToolPartView) => JSX.Element;
+}) {
+  const part = (): ToolPartView => {
+    const entry = props.entry();
+    if (entry.kind !== "tool") {
+      throw new Error("activity span entry kind flipped under stable key");
+    }
+    return entry.part;
+  };
+  return props.renderToolEntry(part);
+}
+
+function ActivitySpanWarmingEntryRow(props: {
+  entry: () => ActivitySpanEntry;
+  layout: TranscriptLayout;
+  sessionId?: string;
+}) {
+  const warming = () => {
+    const entry = props.entry();
+    if (entry.kind !== "index_warming") {
+      throw new Error("activity span entry kind flipped under stable key");
+    }
+    return entry;
+  };
+  return (
+    <IndexWarmingChicklet
+      meta={warming().meta}
+      layout={props.layout}
+      sessionId={props.sessionId}
+      entryKey={warming().key}
+    />
+  );
+}
+
+function ActivitySpanTurnLoadEntryRow(props: {
+  entry: () => ActivitySpanEntry;
+  layout: TranscriptLayout;
+  sessionId?: string;
+}) {
+  const row = () => {
+    const entry = props.entry();
+    if (entry.kind !== "turn_load") {
+      throw new Error("activity span entry kind flipped under stable key");
+    }
+    return entry.row;
+  };
+  return <TurnLoadCard row={row()} layout={props.layout} sessionId={props.sessionId} />;
+}
+
 function ActivitySpanEntryRow(props: {
   entry: () => ActivitySpanEntry;
   layout: TranscriptLayout;
   sessionId?: string;
   renderToolEntry: (part: () => ToolPartView) => JSX.Element;
 }) {
+  // Stable row keys preserve card state across stream updates.
   return (
     <Switch
       fallback={
-        <IndexWarmingChicklet
-          meta={(() => {
-            const entry = props.entry();
-            if (entry.kind !== "index_warming") throw new Error("activity span entry kind flipped under stable key");
-            return entry.meta;
-          })()}
+        <ActivitySpanWarmingEntryRow
+          entry={props.entry}
           layout={props.layout}
           sessionId={props.sessionId}
-          entryKey={(() => {
-            const entry = props.entry();
-            return entry.kind === "index_warming" ? entry.key : "";
-          })()}
         />
       }
     >
       <Match when={props.entry().kind === "tool"}>
-        {props.renderToolEntry(() => {
-          const entry = props.entry();
-          if (entry.kind !== "tool") throw new Error("activity span entry kind flipped under stable key");
-          return entry.part;
-        })}
+        <ActivitySpanToolEntryRow
+          entry={props.entry}
+          renderToolEntry={props.renderToolEntry}
+        />
       </Match>
       <Match when={props.entry().kind === "turn_load"}>
-        <TurnLoadCard
-          row={(() => {
-            const entry = props.entry();
-            if (entry.kind !== "turn_load") throw new Error("activity span entry kind flipped under stable key");
-            return entry.row;
-          })()}
+        <ActivitySpanTurnLoadEntryRow
+          entry={props.entry}
           layout={props.layout}
           sessionId={props.sessionId}
         />
@@ -184,6 +223,7 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
   });
   const count = () => entries().length;
   const countChip = () => formatActivityCountChip(entries(), props.waitCount ?? 0, asSection());
+  const announcedCount = () => formatActivityCountChip(entries(), props.waitCount ?? 0, true);
   const [processRevision, setProcessRevision] = createSignal(0);
   onCleanup(
     subscribeBackgroundProcessStore(
@@ -234,9 +274,10 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
       <TranscriptDisclosureToggle
         disclosure={disclosure}
         onClick={handleSummaryClick}
-        aria-label={`${label()}, ${summary().status}, ${count()} ${count() === 1 ? "action" : "actions"}${
-          (props.waitCount ?? 0) > 0 ? `, ${props.waitCount} ${props.waitCount === 1 ? "wait" : "waits"}` : ""
-        }${summary().failureCount > 0 ? `, ${summary().failureCount} failed` : ""}`}
+        aria-label={[
+          label(), summary().status, announcedCount(),
+          summary().failureCount > 0 ? `${summary().failureCount} failed` : null,
+        ].filter(Boolean).join(", ")}
       >
         <span class={asSection() ? "den-activity-span-chicklet--section" : "den-activity-span-chicklet"}>
           <span class="den-activity-span-chip">

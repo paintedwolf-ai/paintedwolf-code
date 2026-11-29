@@ -9,12 +9,8 @@ import {
   activityGroupMembers,
   measureActivityGroupMemberOffsetPx,
   transcriptItemActionToolCallIds,
-  transcriptToolTarget,
-  visibleTranscriptToolTarget,
 } from "./activity-group-anchors.ts";
 import type { ActivityGroupItem, TranscriptItem } from "./transcript-item-model.ts";
-
-export { transcriptItemActionToolCallIds, transcriptToolTarget, visibleTranscriptToolTarget };
 
 export type TranscriptSpanState = {
   entryToSpanKey: ReadonlyMap<string, string>;
@@ -44,7 +40,7 @@ export function transcriptItemToolCallIds(item: TranscriptItem): string | undefi
     const ids = new Set<string>();
     for (const part of activitySpanToolParts(item.entries)) if (part.toolCallId) ids.add(part.toolCallId);
     for (const approval of item.approvals) {
-      const id = approval.toolCallId ?? approval.call?.toolCallId;
+      const id = approval.toolCallId;
       if (id) ids.add(id);
     }
     for (const fold of item.folds) {

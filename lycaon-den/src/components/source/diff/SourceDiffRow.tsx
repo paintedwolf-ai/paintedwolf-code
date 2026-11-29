@@ -325,7 +325,7 @@ export function SourceDiffRow(props: Props) {
                 {(target) => (
                   <button
                     type="button"
-                    class="den-file-edit-diff-activity-btn"
+                    class="den-show-activity-button"
                     data-testid="file-edit-show-activity"
                     onClick={() => props.onShowActivity?.(target)}
                   >

@@ -30,7 +30,7 @@ export type ActivityGroupApproval = {
   kind: "checkpoint";
   key: string;
   parentMessageId: string;
-  call?: { tool: string; index: number; resultMessageId?: string; toolCallId?: string };
+  call?: { tool: string; index: number; resultMessageId?: string };
   toolCallId?: string;
   meta: CheckpointDecisionMeta;
 };
@@ -159,7 +159,7 @@ export type TranscriptItem =
       key: string;
       parentMessageId: string;
       /** The call it decides for, when this transcript holds it; the row follows that call's. */
-      call?: { tool: string; index: number; resultMessageId?: string; toolCallId?: string };
+      call?: { tool: string; index: number; resultMessageId?: string };
       toolCallId?: string;
       /** True when anchored from a delegated worker session rather than coordinator calls. */
       childSession?: boolean;

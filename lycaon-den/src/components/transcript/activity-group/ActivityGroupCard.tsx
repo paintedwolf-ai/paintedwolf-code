@@ -106,7 +106,7 @@ export function ActivityGroupCard(props: Props) {
     const sid = props.sessionId?.trim();
     if (!sid || !toolCallId.trim()) return;
     void revealChicklet(
-      () => cardEl?.closest<HTMLElement>(".den-chat-stream") ?? document.querySelector<HTMLElement>(".den-chat-stream"),
+      () => cardEl?.closest<HTMLElement>(".den-chat-stream") ?? null,
       {
         sessionId: sid,
         anchor: {
