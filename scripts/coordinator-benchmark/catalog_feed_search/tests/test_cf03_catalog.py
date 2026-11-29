@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -317,8 +317,14 @@ class TestCF03Families(unittest.TestCase):
                         binary.write_text("#!/bin/sh\nprintf 'fixture startup error'\nexit 7\n", encoding="utf-8")
                         binary.chmod(0o755)
                     sidecar = ManagedSidecar(binary, root / binary.name.replace("fixture-", "config-"), repo_root=root)
-                    expected = RuntimeError if early_exit else FileNotFoundError
-                    with self.assertRaises(expected):
+                    # A confined runner can refuse exec before resolving a missing path.
+                    # Inject the launch error and keep the early-exit child real.
+                    expected = RuntimeError if early_exit else PermissionError
+                    launch = nullcontext() if early_exit else patch(
+                        "catalog_feed_search.families.cf03_common.subprocess.Popen",
+                        side_effect=PermissionError("fixture launch refused"),
+                    )
+                    with launch, self.assertRaises(expected):
                         with sidecar:
                             self.fail("failed startup unexpectedly admitted the sidecar")
                     self.assertIsNone(sidecar.proc)
