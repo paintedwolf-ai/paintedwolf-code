@@ -290,4 +290,3 @@ func GradeRepoWorkbookWithMode(manifestYAML, xlsxBytes []byte, mode WorkbookGrad
 	}
 	return nil
 }
-

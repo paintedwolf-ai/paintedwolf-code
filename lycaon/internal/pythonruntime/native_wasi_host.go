@@ -510,4 +510,3 @@ func (h *nativeWASIHost) handlePollOneoff(mem []byte, args []uint64) uint32 {
 	}
 	return wasiErrnoSuccess
 }
-

@@ -532,4 +532,3 @@ func (h *nativeWASIHost) handleFdReaddir(mem []byte, args []uint64) uint32 {
 	}
 	return wasiErrnoSuccess
 }
-
