@@ -55,7 +55,7 @@ it("opens and stops a pending launch, then restores its proposed edit to Home", 
   expect(shell.state.launch?.launchId).toBe(id);
   expect(showProjects).toHaveBeenCalledOnce();
   await waitForHomeSubmission(id);
-  expect(driveLaunch).toHaveBeenCalledWith(id);
+  await vi.waitFor(() => expect(driveLaunch).toHaveBeenCalledWith(id));
 
   controller.open(id);
   expect(wakeLaunch).toHaveBeenCalledWith(id);
