@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wea/tb07_sidecar_runner.py",
+  "cap": 1593,
+  "reason": "The approval slots share request routing, checkpoint handling, and durable witness extraction. Keep scenario dispatch with its cleanup so selected cases and full batches use the same decision boundary."
+}
