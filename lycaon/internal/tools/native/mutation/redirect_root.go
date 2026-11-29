@@ -25,7 +25,7 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 	if p.ReviewRoot == nil || !p.reviewable(err, path, true) {
 		return bound, tc, err
 	}
-	root, ok := redirectWriteRoot(path, destination.RequestedWriteRoot)
+	root, ok := redirectWriteRoot(path, destination.RequestedWriteRoots...)
 	if !ok {
 		return bound, tc, err
 	}
@@ -76,7 +76,7 @@ func (p *Publication) rebind(ctx context.Context, tc tools.ToolContext, path str
 // otherwise the enclosing repository or folder. A declared write_root that
 // covers the path replaces it when a grant there could be installed. A path no
 // grant could cover is not reviewed.
-func redirectWriteRoot(path, requested string) (string, bool) {
+func redirectWriteRoot(path string, requested ...string) (string, bool) {
 	subject := confine.ClassifyBlockedWrite(path)
 	switch subject.Kind {
 	case confine.WriteSubjectCredentialStore:
@@ -87,15 +87,23 @@ func redirectWriteRoot(path, requested string) (string, bool) {
 	default:
 		return "", false
 	}
-	declared := filepath.IsAbs(requested) && confine.PathWithinRoots(path, []string{requested})
-	if temp := confine.SharedTempLocation(path); temp != "" {
-		if declared && confine.PathWithinRoots(requested, []string{temp}) {
-			return requested, true
+	temp := confine.SharedTempLocation(path)
+	var narrowest string
+	for _, root := range requested {
+		if !filepath.IsAbs(root) || !confine.PathWithinRoots(path, []string{root}) {
+			continue
 		}
-		return temp, true
+		withinTemp := temp != "" && confine.PathWithinRoots(root, []string{temp})
+		if (withinTemp || temp == "" && grantable(root)) &&
+			(narrowest == "" || confine.PathWithinRoots(root, []string{narrowest})) {
+			narrowest = root
+		}
 	}
-	if declared && grantable(requested) {
-		return requested, true
+	if narrowest != "" {
+		return narrowest, true
+	}
+	if temp != "" {
+		return temp, true
 	}
 	root := confine.FloorRecovery{Grant: confine.GrantRepositoryTree}.GrantPath(path)
 	return root, grantable(root)
