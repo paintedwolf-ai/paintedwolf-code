@@ -183,14 +183,18 @@ func SecretReadDenyRoots() []string {
 	if secretReadDenyDisabled() {
 		return nil
 	}
+	return resolveEach(append(controlPlaneReadDenyRoots(), configuredReadDenyRoots()...))
+}
+
+func configuredReadDenyRoots() []string {
 	env := strings.TrimSpace(os.Getenv("LYCAON_SANDBOX_DENY_READ"))
-	raw := controlPlaneReadDenyRoots()
-	for _, e := range filepath.SplitList(env) {
-		if strings.TrimSpace(e) != "" {
-			raw = append(raw, e)
+	var roots []string
+	for _, entry := range filepath.SplitList(env) {
+		if strings.TrimSpace(entry) != "" {
+			roots = append(roots, entry)
 		}
 	}
-	return resolveEach(raw)
+	return roots
 }
 
 // traversalAncestors returns denied parents needed for path traversal.

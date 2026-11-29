@@ -101,17 +101,21 @@ func ControlPlanePathDenied(path string, write bool, sessionScratch, sessionOutp
 		return false
 	}
 	canonical := fspath.CanonicalPath(p)
-	if write && writeRootContainsStateTree(canonical) {
+	if !write {
+		if !underSecretReadDeny(canonical) {
+			return false
+		}
+		return !filepath.IsAbs(p) ||
+			(!withinCanonicalSessionDirectory(canonical, sessionScratch) &&
+				!withinCanonicalSessionDirectory(canonical, sessionOutput))
+	}
+	if writeRootContainsStateTree(canonical) {
 		return true
 	}
-	if filepath.IsAbs(p) && (withinCanonicalSessionDirectory(canonical, sessionScratch) ||
-		(!write && withinCanonicalSessionDirectory(canonical, sessionOutput))) {
+	if filepath.IsAbs(p) && withinCanonicalSessionDirectory(canonical, sessionScratch) {
 		return false
 	}
-	if write {
-		return controlPlaneContains(canonical)
-	}
-	return underSecretReadDeny(canonical)
+	return controlPlaneContains(canonical)
 }
 
 // ControlPlaneWriteRootDenied checks a declaration to grant a folder. A
