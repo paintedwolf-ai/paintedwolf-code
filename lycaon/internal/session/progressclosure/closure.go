@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -60,11 +59,15 @@ func (m *Service) Forget(id string) {
 
 // Arm latches a completed worker job until its result is accounted for.
 func (m *Service) Arm(ctx context.Context, rootID, jobID string) {
-	if m == nil || m.progress == nil {
+	if m == nil || m.progress == nil || m.names == nil {
 		return
 	}
-	rootID = strings.TrimSpace(rootID)
-	if rootID == "" {
+	rootID, jobID = strings.TrimSpace(rootID), strings.TrimSpace(jobID)
+	if rootID == "" || jobID == "" {
+		return
+	}
+	names, found, err := m.names.NamesByJob(ctx, jobID)
+	if err != nil || !found || strings.TrimSpace(names.Handle) == "" {
 		return
 	}
 	m.mu.Lock()
@@ -73,17 +76,14 @@ func (m *Service) Arm(ctx context.Context, rootID, jobID string) {
 	if err != nil {
 		return
 	}
-	pending := snapshot.OpenStepCount()
 	baseline, armed := m.baselines.Load(rootID)
-	if pending == 0 && !armed {
+	if (snapshot.OpenStepCount() == 0 && !armed) || slices.Contains(baseline.JobIDs, jobID) {
 		return
 	}
-	if jobID != "" && !slices.Contains(baseline.JobIDs, jobID) {
-		settled, unaccounted := m.describeFinish(ctx, jobID, len(baseline.JobIDs)+1)
-		baseline.JobIDs = append(slices.Clone(baseline.JobIDs), jobID)
-		baseline.Settled = append(slices.Clone(baseline.Settled), settled)
-		baseline.Unaccounted = append(slices.Clone(baseline.Unaccounted), unaccounted)
-	}
+	settled, unaccounted := m.describeFinish(jobID, names)
+	baseline.JobIDs = append(slices.Clone(baseline.JobIDs), jobID)
+	baseline.Settled = append(slices.Clone(baseline.Settled), settled)
+	baseline.Unaccounted = append(slices.Clone(baseline.Unaccounted), unaccounted)
 	m.baselines.Store(rootID, baseline)
 }
 
@@ -126,14 +126,9 @@ func (m *Service) Release(rootID string, jobIDs []string) {
 	m.baselines.Store(rootID, baseline)
 }
 
-func (m *Service) describeFinish(ctx context.Context, jobID string, seq int) (string, progress.UnaccountedResult) {
-	var name, handle, agent, brief, summary string
-	if m.names != nil {
-		if names, ok, err := m.names.NamesByJob(ctx, jobID); err == nil && ok {
-			name = strings.TrimSpace(names.Worker)
-			handle = strings.TrimSpace(names.Handle)
-		}
-	}
+func (m *Service) describeFinish(jobID string, names workerrecords.JobNames) (string, progress.UnaccountedResult) {
+	name, handle := strings.TrimSpace(names.Worker), strings.TrimSpace(names.Handle)
+	var agent, brief, summary string
 	if m.tasks != nil {
 		if task, ok := m.tasks.Get(jobID); ok && task != nil {
 			agent = strings.TrimSpace(task.AgentType)
@@ -143,13 +138,6 @@ func (m *Service) describeFinish(ctx context.Context, jobID string, seq int) (st
 			} else {
 				summary = brief
 			}
-		}
-	}
-	if handle == "" {
-		if name != "" {
-			handle = name + "#1"
-		} else {
-			handle = "result#" + strconv.Itoa(seq)
 		}
 	}
 	entry := agent

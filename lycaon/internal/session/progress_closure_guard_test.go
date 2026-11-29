@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,8 +14,16 @@ import (
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type closureTestNames map[string]workerrecords.JobNames
+
+func (f closureTestNames) NamesByJob(_ context.Context, jobID string) (workerrecords.JobNames, bool, error) {
+	names, ok := f[jobID]
+	return names, ok, nil
+}
 
 func newClosureGuardManager(t *testing.T, store progress.Store) *Host {
 	t.Helper()
@@ -25,6 +34,10 @@ func newClosureGuardManager(t *testing.T, store progress.Store) *Host {
 	mgr, _ := newTestManager(t)
 	mgr.SetRejectFormatter(rejectFmt)
 	mgr.SetProgressStore(store)
+	mgr.Coordinator.ProgressClosure.SetNames(closureTestNames{
+		"job-1": {Worker: "first", Handle: "first#1"},
+		"job-2": {Worker: "second", Handle: "second#1"},
+	})
 	mgr.SetOARPipeline(testCoordinatorPreInvokePipeline(t), oar.NewRenderer(rejectFmt, nil))
 	return mgr
 }
