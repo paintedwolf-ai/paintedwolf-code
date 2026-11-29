@@ -80,13 +80,12 @@ func TestOutsideWriteGrantOffersHomeRepository(t *testing.T) {
 	}
 }
 
-// A broad reviewed root such as ~/.config is grantable when state is outside it;
-// the control plane and credential stores stay refused by their floors.
+// An ancestor grant keeps the control-plane and credential floors in force.
 func TestBroadWriteGrantKeepsInnerFloors(t *testing.T) {
 	home := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("HOME", home)
 	config := filepath.Join(home, ".config")
-	control := filepath.Join(fspath.CanonicalPath(t.TempDir()), "paintedwolf")
+	control := filepath.Join(config, "paintedwolf")
 	t.Setenv("LYCAON_CONFIG_DIR", control)
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	mkdirFixture(t, control)

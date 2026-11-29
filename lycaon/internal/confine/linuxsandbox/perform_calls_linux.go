@@ -386,6 +386,14 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 	}
 	defer target.close()
 	exchange := call.Flags&unix.RENAME_EXCHANGE != 0
+	if pin := f.pinnedAncestorForMove(old.path, exchange); pin != "" {
+		old.path = pin
+		return refusal(refusalUnlink, old)
+	}
+	if pin := f.pinnedAncestorForMove(target.path, true); pin != "" {
+		target.path = pin
+		return refusal(refusalUnlink, target)
+	}
 	crosses := f.crossesNamedFloor(old.path, target.path)
 	switch {
 	case f.refuses(renameSource, old.path), exchange && f.refuses(renameSource, target.path):
@@ -477,6 +485,10 @@ func (f creationFloors) unlink(dirfd int, call pathCall) pathResult {
 		return errnoResult(err)
 	}
 	defer p.close()
+	if pin := f.pinnedAncestorForMove(p.path, false); pin != "" {
+		p.path = pin
+		return refusal(refusalUnlink, p)
+	}
 	if f.refuses(renameSource, p.path) {
 		return refusal(refusalUnlink, p)
 	}

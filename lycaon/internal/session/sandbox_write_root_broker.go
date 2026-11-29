@@ -68,7 +68,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return out, nil
 	}
 	// Control-plane writes are denied without prompting.
-	if confine.ControlPlanePathDenied(proposed, true, in.SessionScratchRoot, in.SessionOutputRoot) {
+	if confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot) {
 		return command.SandboxWriteRootResult{
 			Denied:            true,
 			DenialCause:       isolation.PathDenialControlPlanePolicy,
@@ -151,10 +151,11 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}
 		creation = target
 	}
+	broad := confine.WriteRootContainsControlPlane(proposed)
 	// The posture decides whether declared authority needs a prompt.
 	target := &gate.FileTarget{
 		Path: proposed, Mode: gate.ModeWrite,
-		OutsideRoots: !inRoots,
+		OutsideRoots: !inRoots, Sensitive: broad,
 	}
 	// Protected subjects ask regardless of root or catalog coverage.
 	if subject.Kind != confine.WriteSubjectOrdinary {
@@ -180,12 +181,12 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		posture = gate.PostureStrict
 	}
 	verdict, decision := gate.Evaluate(facts, posture)
-	if in.AfterRefusal && verdict != gate.Ask {
+	if in.AfterRefusal && !broad && verdict != gate.Ask {
 		return out, nil
 	}
 
 	autoGrant := !in.AfterRefusal && (verdict != gate.Ask || (b.ApprovalsDisabled != nil && b.ApprovalsDisabled(projectDir)))
-	if autoGrant && creation == nil {
+	if autoGrant && !broad && creation == nil {
 		b.Runtime.GrantSessionWriteRoot(rootSessionID, proposed)
 		return command.SandboxWriteRootResult{
 			Authorized:        true,
@@ -325,6 +326,11 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 		card.impactLine = "Create " + proposed + " as a private folder and allow this chat to write within it."
 		card.allowLine = "creating " + proposed + " and writing within it for this chat"
 	}
+	broad := subject.Kind == confine.WriteSubjectOrdinary && confine.WriteRootContainsControlPlane(proposed)
+	if broad {
+		details["control_plane_within"] = true
+		card.ifWrongLine = "Programs can create or modify files anywhere under this folder. Host settings and credential files retain their own protections."
+	}
 	if len(protectedWithin) > 0 {
 		details["protected_paths_within"] = protectedWithin
 	}
@@ -358,7 +364,7 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 		continuing.TTLSeconds = offer.TTLSeconds
 		options = append(options, hitl.ContinuingLeaseOption(offer, continuing))
 	}
-	if creation == nil {
+	if creation == nil && !broad {
 		options = append(options, hitl.QuietOptions(grantAction, decision, nil, func(key string) bool {
 			if b.Authority == nil {
 				return false
