@@ -2,10 +2,8 @@ package migrations
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	_ "embed"
-	"fmt"
 )
 
 const (
@@ -35,38 +33,6 @@ func RecoveryFormatSource() Baseline {
 // the released route before the recovery-format marker is installed.
 func ComposedRecoveryFormatSource() Baseline {
 	return Baseline{Revision: 5, Shape: "540563389eb86f17e9cae79710c77076e9be5730b054b49217d87968f5ce3e7c"}
-}
-
-// WithRecoveryFormat admits the exact RC and milestone shapes. Every accepted
-// route reaches the sealed physical schema before a writer can open the store.
-func (r *Registry) WithRecoveryFormat(target Baseline) (*Registry, error) {
-	if r.current != ComposedRecoveryFormatSource() || target != (Baseline{Revision: 5, Shape: recoveryFormatTargetShape}) ||
-		fmt.Sprintf("%x", sha256.Sum256(recoveryFormatSQL)) != recoveryFormatChecksum {
-		return nil, fmt.Errorf("unrecognized recovery storage format route")
-	}
-	unsealed := RecoveryFormatSource()
-	sealed := Baseline{Revision: 5, Shape: "264f7c5506b3cba98950ab66893b7df1c6abe4c476577d7bd12c3b40ea01d316"}
-	priorMilestone := Baseline{Revision: 5, Shape: "7e46fe7aec6166d625259a5b5e0de4528203dd725c494902878a9621452803d6"}
-	seal := formatSQL(recoveryFormatSQL, recoveryStorageWriteBytes)
-	milestone := []Part{
-		frozenRCProgressRows(), frozenRCWindowCoverage(), formatSQL(recoveryFormatAskLatchSQL, recoveryStorageWriteBytes),
-		Watches(), WorktreeInventory(), WorktreeChatUsage(), HomeStarts(), CommandCompletions(), CompletionCues(), ScratchNames(),
-	}
-	out := *r
-	out.current = target
-	out.formatSteps = map[Baseline]Step{
-		r.current:      formatStep("sealed-recovery-storage", r.current, target, seal),
-		unsealed:       formatStep("compose-and-seal-rc-recovery", unsealed, target, append(milestone, seal)...),
-		sealed:         formatStep("compose-sealed-rc-recovery", sealed, target, milestone...),
-		priorMilestone: formatStep("seal-milestone-recovery", priorMilestone, target, ScratchNames(), seal),
-	}
-	return &out, nil
-}
-
-func formatStep(id string, from, to Baseline, parts ...Part) Step {
-	step := composeStep(Step{ID: id, From: from, To: to}, parts...)
-	step.Checksum = fmt.Sprintf("%x", sha256.Sum256(step.Source))
-	return step
 }
 
 func formatSQL(source []byte, writeBytes uint64) Part {
