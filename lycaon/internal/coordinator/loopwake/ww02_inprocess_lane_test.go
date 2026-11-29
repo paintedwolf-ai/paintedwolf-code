@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TestWW02C01LeaseInstallationReleaseInProcess exercises C01 exit-17 completion
@@ -65,7 +66,7 @@ func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
 		leaseEdges = append(leaseEdges, lease)
 		mu.Unlock()
 		// Inject barrier mid-lease-installation when the active lease edge is published.
-		if lease.Active {
+		if lease.Active && lease.Delivery == api.WaitDeliveryStateWaiting {
 			reachOnce.Do(func() {
 				close(barrierReached)
 				<-barrierRelease
