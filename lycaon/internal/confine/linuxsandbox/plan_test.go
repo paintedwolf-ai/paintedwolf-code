@@ -154,3 +154,20 @@ func TestSessionSocketPlanRequiresAnAbsoluteRootAndDedicatedDescriptor(t *testin
 	network.SocketGrants[0].FD = SocketReferenceFD
 	testutil.FailErr(t, "validate socket reference", (Plan{Version: PlanVersion, Network: network}).Validate())
 }
+
+func TestReviewedSocketDirectoriesRequireWriteAuthorityAndSessionCustody(t *testing.T) {
+	const folder = "/ordinary/reviewed"
+	plan := Plan{
+		Version: PlanVersion,
+		Network: Network{Mode: NetworkDeny, SessionSocketRoot: "/scratch/one", ReviewedSocketRoots: []string{folder}},
+	}
+	if err := plan.Validate(); err == nil {
+		t.Fatal("socket directory was admitted without a write root")
+	}
+	plan.Filesystem.WriteRoots = []string{folder}
+	testutil.FailErr(t, "validate reviewed socket directory", plan.Validate())
+	plan.Network.SessionSocketRoot = ""
+	if err := plan.Validate(); err == nil {
+		t.Fatal("socket directory was admitted without live session custody")
+	}
+}

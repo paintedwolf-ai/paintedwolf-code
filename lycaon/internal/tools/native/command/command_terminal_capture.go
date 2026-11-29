@@ -106,7 +106,7 @@ func runCommandTerminalCapture(
 	if bound.lease != nil {
 		facts.Network = bound.lease.ObservedHosts
 	}
-	if err := tctx.Effects.Secrets.HandOff(ctx, nil); err != nil {
+	if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 		// Nothing ran: release the action's boundary before refusing.
 		bound.close(ctx)
 		if directIPApplied {
@@ -114,6 +114,7 @@ func runCommandTerminalCapture(
 		}
 		return RunOutcome{}, toolrejection.HeldHandOffReject(toolName, err)
 	}
+	request.Launch.PrepareStage = tctx.ProcessStageDelivery(args, stages, toolName)
 	var drafts toolcontract.LaunchDrafts
 	var source commandSourceIdentity
 	request.BeforeStart = func(ctx context.Context) (hostcmd.SourceIdentity, error) {

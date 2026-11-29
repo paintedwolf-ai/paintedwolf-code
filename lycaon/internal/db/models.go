@@ -1360,6 +1360,11 @@ type PromptSubmissions struct {
 	SubmittedBy  sql.NullString `json:"submitted_by"`
 }
 
+type RecoveryStorage struct {
+	Owner string `json:"owner"`
+	State string `json:"state"`
+}
+
 type RewindOperations struct {
 	ID                      string         `json:"id"`
 	SessionID               string         `json:"session_id"`
@@ -1698,6 +1703,7 @@ type Sessions struct {
 	Mode                 sql.NullString `json:"mode"`
 	Started              int64          `json:"started"`
 	UpgradedFromAsk      int64          `json:"upgraded_from_ask"`
+	ScratchName          string         `json:"scratch_name"`
 }
 
 type SourceAgentPresentations struct {

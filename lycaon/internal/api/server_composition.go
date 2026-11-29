@@ -81,7 +81,8 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Briefings: deps.Source.Briefings, FileOperations: deps.Source.FileOperations, ManagedSecrets: deps.Approvals.ManagedSecrets,
 		ProjectRegistry: deps.Core.Projects, ScanCadence: deps.Scans.ScanCadence,
 		SecretSpans: deps.Approvals.SecretSpans, SessionStore: deps.Core.Store, SourceInventory: deps.Source.SourceInventory,
-		SourceLedger: deps.Source.SourceLedger, SourceMutations: deps.Source.SourceMutations, VisualStore: deps.Source.VisualStore,
+		ScratchFolders: deps.Core.Sessions.Runner.Execution.ScratchFolders(),
+		SourceLedger:   deps.Source.SourceLedger, SourceMutations: deps.Source.SourceMutations, VisualStore: deps.Source.VisualStore,
 		Workers: deps.Workflow.Workers, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) }, TryRunPromotion: func(ctx context.Context, id string) { tryRunPromotion(ctx, id) },
 	})
 	s.Search = searchadmin.New(&s.responses, searchadmin.Dependencies{Database: deps.Core.Database, Projects: deps.Core.Projects, SessionStore: deps.Core.Store.Sessions, Rerank: deps.Providers.Rerank, EditorDocuments: deps.Source.EditorDocuments, SourceMutations: deps.Source.SourceMutations, ChatAffiliation: s.Sources.Workspace.UserSourceChatAffiliation, WriteSourceError: s.Sources.Workspace.WriteProjectSourceError})

@@ -40,8 +40,8 @@ func (r Resolved) EffectLocation() fseffect.Location {
 	return fseffect.Location{Root: r.Root.Path, Rel: filepath.FromSlash(r.ScopeRel)}
 }
 
-// controlPlaneReject refuses an absolute path inside the host's own state tree
-// with the approval gate's code. Relative paths are answered by root resolution.
+// controlPlaneReject refuses an absolute or resolved path inside the host state
+// with the approval gate's code.
 func controlPlaneReject(tctx tools.ToolContext, modelPath string, op sandbox.PathOp) *toolrejection.ToolReject {
 	abs := modelPath
 	if abs == "" || !filepath.IsAbs(abs) {
@@ -206,6 +206,9 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 	if branch := strings.TrimSpace(tctx.Source.WorkerBranchRoot); branch != "" {
 		resolved, err := resolveUnderBranch(ctx, b, tctx, branch, modelPath, op)
 		if err == nil {
+			if reject := controlPlaneReject(tctx, resolved.Abs, op); reject != nil {
+				return Resolved{}, reject
+			}
 			return resolved, nil
 		}
 		if op == sandbox.PathOpRead {
@@ -231,6 +234,9 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 			return ordinary, scopeErr
 		}
 		return Resolved{}, mapResolveErr(err, modelPath)
+	}
+	if reject := controlPlaneReject(tctx, abs, op); reject != nil {
+		return Resolved{}, reject
 	}
 	if reject := currentRootReject(tctx, root, abs); reject != nil {
 		return Resolved{}, reject

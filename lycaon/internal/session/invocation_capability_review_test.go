@@ -429,6 +429,11 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	if len(req.ApprovalPlan.Subject.Targets) != 2 || targets["read_path"] != read || targets["write_root"] != filepath.Dir(write) {
 		t.Fatalf("review targets = %+v", req.ApprovalPlan.Subject.Targets)
 	}
+	in.ActionID = "detached-job"
+	broker.ReviewPathRefusals(t.Context(), in)
+	if len(f.checkpoints.requests) != 1 {
+		t.Fatalf("overlapping observations created %d reviews for one call", len(f.checkpoints.requests))
+	}
 	if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID); len(roots) != 0 {
 		t.Fatalf("pending approval installed write roots: %v", roots)
 	}

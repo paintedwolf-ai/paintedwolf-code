@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -24,9 +25,10 @@ import (
 
 // WriteRootCheckpointBroker resolves write-root approval plans.
 type WriteRootCheckpointBroker struct {
-	Checkpoints hitl.CheckpointManager
-	Store       sessiontree.Reader
-	Runtime     *approvalstate.SandboxPathGrantRuntime
+	pathReviewClaims scopedstore.LRU[struct{}]
+	Checkpoints      hitl.CheckpointManager
+	Store            sessiontree.Reader
+	Runtime          *approvalstate.SandboxPathGrantRuntime
 	// ReadRuntime holds chat read-path leases, a separate namespace from
 	// write roots: a grant in one never covers the other.
 	ReadRuntime *approvalstate.SandboxPathGrantRuntime
