@@ -52,6 +52,14 @@ class StageEngineFloorTests(unittest.TestCase):
             home = work / "home"
             home.mkdir()
             (fixture / "scripts" / "generation").mkdir(parents=True)
+            python_stager = fixture / "scripts" / "portable-python" / "stage-bundled.sh"
+            python_stager.parent.mkdir()
+            python_stager.write_text(
+                'set -eu\n'
+                '[[ "$1" == --root && "$3" == --target && "$4" == aarch64-apple-darwin ]]\n'
+                '[[ "$5" == --require-engine && "$6" == --require-image ]]\n'
+                'mkdir -p "$2/portable-python"\n'
+            )
             shutil.copy2(ROOT / "scripts" / "stage-engine.sh", fixture / "scripts" / "stage-engine.sh")
             for name in (*STUBBED_SCRIPTS, "gitengine-fetch.sh"):
                 (fixture / "scripts" / name).write_text("")
@@ -84,6 +92,7 @@ class StageEngineFloorTests(unittest.TestCase):
             self.assertFalse((home / ".config" / "paintedwolf").exists())
             self.assertTrue((home / ".config" / "paintedwolf-dev" / "browser-cache").is_dir())
             self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/browser/chrome-headless-shell").is_file())
+            self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/portable-python").is_dir())
             self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/decide/models/model@rev/.complete").is_file())
 
     def test_verify_bundle_does_not_create_release_config_dir_in_caller_home(self):
