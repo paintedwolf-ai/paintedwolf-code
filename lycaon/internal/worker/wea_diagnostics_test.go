@@ -2,10 +2,10 @@ package worker
 
 import (
 	"fmt"
-	"sync"
 	"testing"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -26,34 +26,20 @@ func TestObserveCommittedPromotionWEAParityAndBounds(t *testing.T) {
 	}
 
 	// 1. Disabled: zero allocations, returns false.
-	restoreOff := cmddiag.SetObserver(cmddiag.NewObserver(cmddiag.Config{Enabled: false}))
+	capture := debugretentiontest.NewCapture[cmddiag.Finding](t, debugpaths.KindCommandDiagnostics, cmddiag.Close)
 	if observeCommittedPromotionWEA(in) {
-		restoreOff()
 		t.Fatal("expected false when diagnostics disabled")
 	}
 	allocs := testing.AllocsPerRun(100, func() {
 		_ = observeCommittedPromotionWEA(in)
 	})
-	restoreOff()
+
 	if allocs != 0 {
 		t.Fatalf("disabled observeCommittedPromotionWEA allocated %v allocs/op, want 0", allocs)
 	}
 
 	// 2. Enabled: collect findings across clean, missing-proof, truncated, and contradiction cases.
-	var mu sync.Mutex
-	var findings []cmddiag.Finding
-	obs := cmddiag.NewObserver(cmddiag.Config{
-		Enabled:       true,
-		QueueCapacity: 16,
-		Now:           func() time.Time { return time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC) },
-		Sink: func(f cmddiag.Finding) {
-			mu.Lock()
-			findings = append(findings, f)
-			mu.Unlock()
-		},
-	})
-	restoreOn := cmddiag.SetObserver(obs)
-	defer restoreOn()
+	capture.Enable()
 
 	// 2a. Clean promotion within bounds -> 0 findings.
 	if !observeCommittedPromotionWEA(in) {
@@ -94,10 +80,7 @@ func TestObserveCommittedPromotionWEAParityAndBounds(t *testing.T) {
 	if !observeCommittedPromotionWEA(bad) {
 		t.Fatal("expected contradiction promotion to enqueue")
 	}
-	obs.Close()
-
-	mu.Lock()
-	defer mu.Unlock()
+	findings := capture.Read()
 	byHandle := map[string]cmddiag.Finding{}
 	for _, f := range findings {
 		byHandle[f.ProgramID] = f

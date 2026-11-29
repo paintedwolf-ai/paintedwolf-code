@@ -1,10 +1,10 @@
 package editordoc
 
 import (
-	"sync"
 	"testing"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 )
@@ -34,34 +34,20 @@ func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *te
 	results := []*AgentEditResult{{Document: batch[0].document, Saved: true}}
 
 	// 1. Disabled: 0 allocs/op.
-	restoreOff := cmddiag.SetObserver(cmddiag.NewObserver(cmddiag.Config{Enabled: false}))
+	capture := debugretentiontest.NewCapture[cmddiag.Finding](t, debugpaths.KindCommandDiagnostics, cmddiag.Close)
 	if svc.observeAcceptedAgentEditsWEA(batch, results) {
-		restoreOff()
 		t.Fatal("expected false when diagnostics disabled")
 	}
 	allocs := testing.AllocsPerRun(100, func() {
 		_ = svc.observeAcceptedAgentEditsWEA(batch, results)
 	})
-	restoreOff()
+
 	if allocs != 0 {
 		t.Fatalf("disabled observeAcceptedAgentEditsWEA allocated %v allocs/op, want 0", allocs)
 	}
 
 	// 2. Enabled with NO owning read recorded -> incomplete (must NOT fabricate qualifying read).
-	var mu sync.Mutex
-	var findings []cmddiag.Finding
-	obs := cmddiag.NewObserver(cmddiag.Config{
-		Enabled:       true,
-		QueueCapacity: 16,
-		Now:           func() time.Time { return time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC) },
-		Sink: func(f cmddiag.Finding) {
-			mu.Lock()
-			findings = append(findings, f)
-			mu.Unlock()
-		},
-	})
-	restoreOn := cmddiag.SetObserver(obs)
-	defer restoreOn()
+	capture.Enable()
 
 	if !svc.observeAcceptedAgentEditsWEA(batch, results) {
 		t.Fatal("expected enabled observation to enqueue")
@@ -107,10 +93,7 @@ func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *te
 	if !svcPartial.observeAcceptedAgentEditsWEA(batchPartial, results) {
 		t.Fatal("expected partial-read observation to enqueue")
 	}
-	obs.Close()
-
-	mu.Lock()
-	defer mu.Unlock()
+	findings := capture.Read()
 	findBy := func(scope string, rule cmddiag.RuleID) (cmddiag.Finding, bool) {
 		for _, f := range findings {
 			if f.ProgramID == scope && f.RuleID == rule {

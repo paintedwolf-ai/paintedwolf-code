@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 )
 
 func cleanWEAObservation() WEAObservation {
@@ -935,38 +936,22 @@ func TestWEAEnabledDisabledRuntimeParityAndBoundedBurst(t *testing.T) {
 	}
 
 	// 1. Disabled run: zero findings, zero side effects.
-	restoreOff := SetObserver(NewObserver(Config{Enabled: false}))
+	capture := debugretentiontest.NewCapture[Finding](t, debugpaths.KindCommandDiagnostics, Close)
 	aOff, eOff, rOff := runProductWorkflow()
-	restoreOff()
 
 	// 2. Enabled run: identical product outcomes, zero warnings on healthy run.
-	var mu sync.Mutex
-	var got []Finding
-	obsOn := NewObserver(Config{
-		Enabled:       true,
-		QueueCapacity: 16,
-		Now:           func() time.Time { return fixed },
-		Sink: func(f Finding) {
-			mu.Lock()
-			got = append(got, f)
-			mu.Unlock()
-		},
-	})
-	restoreOn := SetObserver(obsOn)
+	capture.Enable()
 	aOn, eOn, rOn := runProductWorkflow()
-	restoreOn()
-	obsOn.Close()
 
 	if aOff != aOn || eOff != eOn || rOff != rOn {
 		t.Fatalf("enabled/disabled product parity mismatch: off=(%d,%d,%d) on=(%d,%d,%d)", aOff, eOff, rOff, aOn, eOn, rOn)
 	}
-	mu.Lock()
-	if len(got) != 0 {
+	if got := capture.Read(); len(got) != 0 {
 		t.Fatalf("expected 0 warnings on healthy revalidation/supersession run, got %+v", got)
 	}
-	mu.Unlock()
 
 	// 3. Bounded queue under burst: never blocks, explicitly records drops.
+	var mu sync.Mutex
 	gate := make(chan struct{})
 	firstEntered := make(chan struct{})
 	var closeGateOnce sync.Once
