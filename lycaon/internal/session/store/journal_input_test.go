@@ -1,6 +1,9 @@
 package store
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -39,7 +42,25 @@ func TestRecoveryJournalsPreserveDeviceReplay(t *testing.T) {
 	testutil.FailErr(t, "seed legacy submission", err)
 	_, err = st.DB().ExecContext(ctx, "UPDATE turns SET input_json=? WHERE id=?", private, oldTurn.Turn.ID)
 	testutil.FailErr(t, "seed legacy turn", err)
+	database := st.DB().(*db.Store)
+	dbPath := filepath.Join(db.DataDir(database), "turns.db")
+	_, err = db.CheckpointWAL(ctx, database)
+	testutil.FailErr(t, "checkpoint fixture", err)
+	assertMarker := func(path string, want bool) {
+		t.Helper()
+		raw, readErr := os.ReadFile(path)
+		testutil.FailErr(t, "read physical fixture", readErr)
+		if bytes.Contains(raw, []byte("adjacent public text")) != want {
+			t.Fatalf("unexpected public marker presence in %s", filepath.Base(path))
+		}
+	}
+	assertMarker(dbPath, true)
 	testutil.FailErr(t, "screen historical inputs", MigratePromptRecovery(ctx, st.DB().(*db.Store), dir))
+	assertMarker(dbPath, false)
+	assertMarker(dbPath+"-wal", false)
+	snapshot := filepath.Join(t.TempDir(), "snapshot.db")
+	testutil.FailErr(t, "snapshot protected recovery", db.CreateSnapshot(ctx, database, snapshot))
+	assertMarker(snapshot, false)
 	older, err := st.core.queries.GetPromptSubmission(ctx, legacy.ID)
 	testutil.FailErr(t, "read historical admission", err)
 	olderTurn, err := st.core.queries.GetTurn(ctx, oldTurn.Turn.ID)
