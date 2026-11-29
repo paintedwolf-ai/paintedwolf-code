@@ -72,11 +72,11 @@ func TestValidateEffectiveWriteRootsRefusesStateAncestors(t *testing.T) {
 	testutil.FailErr(t, "resolve home", err)
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "fixture-state"))
 	for _, root := range []string{home, string(filepath.Separator)} {
-		if err := validateEffectiveWriteRoots([]string{root}); err == nil || err.Code != WriteRootCodeContainsState {
+		if err := validateEffectiveWriteRoots([]string{root}, nil); err == nil || err.Code != WriteRootCodeContainsState {
 			t.Fatalf("state ancestor %s admitted: %v", root, err)
 		}
 	}
-	if err := validateEffectiveWriteRoots([]string{"relative"}); err == nil {
+	if err := validateEffectiveWriteRoots([]string{"relative"}, nil); err == nil {
 		t.Fatal("relative root accepted")
 	}
 }
