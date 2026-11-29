@@ -214,6 +214,9 @@ func networkPlan(c Confinement) linuxsandbox.Network {
 		SocksProxyAddr:       c.SocksProxyAddr,
 		Browser:              c.Browser,
 	}
+	if n.SessionSocketRoot != "" {
+		n.ReviewedSocketRoots = reviewedSocketDirectories(c)
+	}
 	for _, p := range c.DirectIPPermits {
 		n.DirectIPPermits = append(n.DirectIPPermits, linuxsandbox.DirectIPPermit{Protocol: p.Protocol, Port: p.Port})
 	}

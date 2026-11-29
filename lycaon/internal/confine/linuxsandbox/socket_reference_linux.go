@@ -138,6 +138,10 @@ func (s *supervisor) connectUnix(socket, referenceID int) unix.Errno {
 }
 
 func (s *supervisor) performSessionSocket(target *targetProcess, req SocketRequest, socket int) (int64, unix.Errno) {
+	socketRoot := s.network.sessionSocketRoot(req)
+	if socketRoot == "" {
+		return 0, unix.EACCES
+	}
 	channel, err := s.socketRefs.duplicate(SocketReferenceFD + len(s.network.SocketGrants))
 	if err != nil {
 		return 0, unix.EACCES
@@ -147,7 +151,7 @@ func (s *supervisor) performSessionSocket(target *targetProcess, req SocketReque
 		if s.performer == nil {
 			return 0, unix.EACCES
 		}
-		call := pathCall{Op: callSessionBind, Path: req.Unix, NewPath: s.network.SessionSocketRoot,
+		call := pathCall{Op: callSessionBind, Path: req.Unix, NewPath: socketRoot,
 			Dirs: 2, Notification: target.id, Caller: target.pid, Umask: target.caller.umask}
 		if err := s.performer.forward(call, []int{socket, int(channel.Fd())}); err != nil {
 			return 0, unix.EACCES
