@@ -14,14 +14,13 @@ type ComposerEditMenuOptions = {
   input: Accessor<HTMLTextAreaElement | undefined>;
   text: Accessor<string>;
   sessionId: Accessor<string>;
-  projectId: Accessor<string>;
   destination: Accessor<ChatDestination>;
   removeMarkedDraftRange: (start: number, end: number, nextDraft: string) => void;
   growDraft: () => void;
 };
 
 export function createComposerEditMenu(options: ComposerEditMenuOptions) {
-  const { text, sessionId, projectId, destination, removeMarkedDraftRange, growDraft } = options;
+  const { text, sessionId, destination, removeMarkedDraftRange, growDraft } = options;
   const input = { get current() { return options.input(); } };
   const [editMenuAnchor, setEditMenuAnchor] = createSignal<ContextMenuAnchor | null>(null);
   const [editMenuRetainsFocus, setEditMenuRetainsFocus] = createSignal(false);
@@ -92,12 +91,15 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
         }
         const client = getLycaonClient();
         if (!client) throw new Error("The app backend is unavailable.");
+        const originalDraft = text();
+        const target = destination();
+        const shape = previewSecretSelection(selection, trim).shape;
         const captured = captureSelection(selection, trim);
         if (!captured.value) throw new Error("Select at least one character.");
         const metadata = await createComposerSecretForMark(
           client,
-          sessionId(),
-          projectId(),
+          target.sessionId,
+          target.projectId,
           {
             name,
             purpose,
@@ -105,24 +107,26 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
             operation_id: crypto.randomUUID(),
           },
         );
-        const nextDraft = `${text().slice(0, captured.start)}${text().slice(captured.end)}`;
+        const nextDraft = originalDraft.slice(0, captured.start) + originalDraft.slice(captured.end);
         try {
-          await protectComposerSelection(destination(), nextDraft, {
+          await protectComposerSelection(target, originalDraft, nextDraft, {
             id: crypto.randomUUID(),
             kind: "secret",
             name: metadata.name,
-            projectId: projectId(),
+            projectId: target.projectId,
             reference: metadata.reference,
             scope: metadata.scope,
-            shape: previewSecretSelection(selection, trim).shape,
+            shape,
             runeLength: Array.from(captured.value).length,
           });
         } catch (error) {
           // Marking failure revokes the capability.
-          await revokeComposerSecret(client, projectId(), metadata.reference);
+          await revokeComposerSecret(client, target.projectId, metadata.reference);
           throw error;
         }
-        removeMarkedDraftRange(captured.start, captured.end, nextDraft);
+        if (sessionId() === target.sessionId && text() === originalDraft) {
+          removeMarkedDraftRange(captured.start, captured.end, nextDraft);
+        }
         queueMicrotask(() => {
           if (!input.current) return;
           input.current.setSelectionRange(captured.start, captured.start);

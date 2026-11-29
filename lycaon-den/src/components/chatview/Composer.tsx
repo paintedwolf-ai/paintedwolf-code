@@ -296,7 +296,6 @@ export function Composer(props: Props) {
     input: () => inputRef,
     text,
     sessionId: () => props.sessionId,
-    projectId: () => props.projectId,
     destination,
     removeMarkedDraftRange,
     growDraft,

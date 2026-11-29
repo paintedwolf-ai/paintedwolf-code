@@ -15,6 +15,7 @@ import {
   consumeComposerDocument,
   ensureComposerDocument,
   flushComposerDocumentsToDisk,
+  protectComposerSelection,
   resetComposerDocumentStoreForTests,
   stageComposerMutation,
   updateComposerDocumentDraft,
@@ -81,6 +82,24 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("shared composer mutation boundary", () => {
+  it("preserves a revised draft when a pending mark finishes", async () => {
+    const target = { projectId: "project-1", sessionId: "session-a" };
+    await ensureComposerDocument(target);
+    await acquireComposerDocumentLease(target);
+    updateComposerDocumentDraft(target, "original public note");
+    updateComposerDocumentDraft(target, "new public note");
+    const attachment = {
+      kind: "secret", id: "public-fixture", name: "sample", projectId: target.projectId,
+      reference: "{{paintedwolf-secret:7b3e1234-abcd-4567-8901-23456789abcd}}",
+      scope: "chat", shape: "6 characters", runeLength: 6,
+    } as const;
+    await expect(protectComposerSelection(target, "original public note", "original note", attachment))
+      .rejects.toThrow("The selected draft changed");
+    await flushComposerDocumentsToDisk();
+    expect(sharedComposerDocument(target)?.draft).toBe("new public note");
+    expect(pendingAttachmentsForSession(target.sessionId)).toEqual([]);
+  });
+
   it.each([0, 119, 299])("preserves every pending draft when closing after %i ms", async (delay) => {
     vi.useFakeTimers();
     const destinations = [
