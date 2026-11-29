@@ -52,6 +52,7 @@ type readEffect struct {
 
 // hostReadEffects are the effects the host's reads may declare.
 var hostReadEffects = map[string]readEffect{
+	"worktree_inventory": {tables: []string{"source_worktrees"}},
 	"file_briefing": {
 		tables: []string{"file_briefings", "briefing_epochs", "briefing_manifests", "briefing_results", "briefing_records", "briefing_record_sections", "briefing_targets", "briefing_checkpoint_pins"},
 		topics: []string{string(wire.EventTopicFileBriefing)},

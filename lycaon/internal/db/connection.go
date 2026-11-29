@@ -130,6 +130,10 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 		_ = writer.Close()
 		return nil, ClassifyStoreFailure(err)
 	}
+	if err := initializeHomeStartStoreID(ctx, writer); err != nil {
+		_ = writer.Close()
+		return nil, ClassifyStoreFailure(fmt.Errorf("initialize Home start store identity: %w", err))
+	}
 
 	if created {
 		if err := os.Chmod(dbPath, defaultDBFileMode); err != nil { // #nosec G703 -- local SQLite store path

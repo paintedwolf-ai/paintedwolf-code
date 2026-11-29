@@ -88,16 +88,9 @@ func NewStore(database db.Handle) *Store {
 	return &Store{db: database, queries: db.New(database), now: func() time.Time { return time.Now().UTC() }}
 }
 
-const storeIDMetaKey = "home_start_store_id"
-
-// StoreID returns this store's durable identity, minting it on first use.
+// StoreID reads the durable identity initialized when the store opened.
 func (s *Store) StoreID(ctx context.Context) (string, error) {
-	if err := s.queries.InsertStoreMetaIfAbsent(ctx, db.InsertStoreMetaIfAbsentParams{
-		Key: storeIDMetaKey, Value: uuid.NewString(),
-	}); err != nil {
-		return "", err
-	}
-	return s.queries.GetStoreMetaValue(ctx, storeIDMetaKey)
+	return db.HomeStartStoreID(ctx, s.db)
 }
 
 // Reserve records a launch and its project, chat and first-prompt IDs, or

@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -326,14 +325,10 @@ func (h *Watches) handleListWatchRuns(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	limit := 50
-	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
-		parsed, err := strconv.Atoi(rawLimit)
-		if err != nil || parsed < 1 || parsed > 50 {
-			h.responses.Fail(w, wire.ApiErrorCodeInvalidQuery, "limit must be between 1 and 50")
-			return
-		}
-		limit = parsed
+	page, err := httpio.ReadPageQuery(r, httpio.PageLimit{Default: 50, Min: 1, Max: 50})
+	if err != nil {
+		h.responses.InvalidQuery(w, err)
+		return
 	}
 	if h.watches == nil || h.watches.Standing() == nil {
 		h.responses.Fail(w, wire.ApiErrorCodeWatchNotFound, "watch not found")
@@ -345,12 +340,11 @@ func (h *Watches) handleListWatchRuns(w http.ResponseWriter, r *http.Request) {
 		h.failActionWatchError(w, r, err)
 		return
 	}
-	cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
-	if cursor != "" && uuid.Validate(cursor) != nil {
+	if page.Cursor != "" && uuid.Validate(page.Cursor) != nil {
 		h.responses.Fail(w, wire.ApiErrorCodeInvalidPageCursor, "invalid page cursor")
 		return
 	}
-	runs, nextCursor, err := h.watches.Standing().ListRuns(ctx, proj.ID, watchID, cursor, limit)
+	runs, nextCursor, err := h.watches.Standing().ListRuns(ctx, proj.ID, watchID, page.Cursor, page.Limit)
 	if err != nil {
 		var valErr *watch.ValidationError
 		if errors.As(err, &valErr) && valErr.Field == "cursor" {

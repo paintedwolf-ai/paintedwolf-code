@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/api/sessionadmin"
@@ -103,12 +104,18 @@ func (h *Handler) HandlePut(w http.ResponseWriter, r *http.Request) {
 		h.responses.Fail(w, wire.ApiErrorCodeForbidden, "no authenticated person")
 		return
 	}
-	var req wire.ReserveHomeStartRequest
+	var req struct {
+		Choices *wire.HomeStartChoices `json:"choices"`
+	}
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		h.responses.DecodeError(w, r, err)
 		return
 	}
-	choices := homestart.NormalizeChoices(req.Choices)
+	if req.Choices == nil {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "choices is required")
+		return
+	}
+	choices := homestart.NormalizeChoices(*req.Choices)
 	if !h.validChoices(w, r, choices) {
 		return
 	}
@@ -183,6 +190,14 @@ func (h *Handler) HandleReissueFirstPrompt(w http.ResponseWriter, r *http.Reques
 	var req wire.ReissueHomeStartFirstPromptRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		h.responses.DecodeError(w, r, err)
+		return
+	}
+	if req.ExpectedRevision < 1 {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "expected_revision must be positive")
+		return
+	}
+	if uuid.Validate(strings.TrimSpace(req.OperationID)) != nil || uuid.Validate(strings.TrimSpace(req.ReplacementOperationID)) != nil {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "operation_id and replacement_operation_id must be UUIDs")
 		return
 	}
 	unlock := h.deps.FirstTurns.LockOperation(strings.TrimSpace(req.OperationID))
