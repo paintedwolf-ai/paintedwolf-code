@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
+	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/cost"
@@ -50,6 +51,11 @@ type ContextDeps struct {
 	ProjectRootCount      func(ctx context.Context, sess *api.Session) int
 	// HostFacts resolves the session facts every request Reader derives from.
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
+
+	CompletionCues       *completioncue.Tracker
+	CompletionCueRules   func(context.Context, string) *oar.RuleSet
+	PendingProgressCount func(ctx context.Context, sess *api.Session) (int, bool)
+	ConfirmCheckCurrent  func(ctx context.Context, sess *api.Session, check completioncue.CheckFact) bool
 	ContextSurfaceDeps
 }
 
