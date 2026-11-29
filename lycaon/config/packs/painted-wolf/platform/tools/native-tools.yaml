@@ -708,6 +708,7 @@ ask_allowed:
   - instruct_worker
   - message_coordinator
   - pack_board
+  - python
   - read_findings
   - read_review
   - recall

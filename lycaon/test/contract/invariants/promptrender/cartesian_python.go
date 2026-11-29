@@ -10,10 +10,30 @@ import (
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
+
+func checkPythonFloor(label string, auth hoststate.TurnAuthority, sum *CartesianSummary) {
+	command, python := auth.Reach.Status("command"), auth.Reach.Status("python")
+	if command != python {
+		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
+			fmt.Sprintf("%s: command and Python disagree: command callable=%t requestable=%t, Python callable=%t requestable=%t",
+				label, command == toolreach.Callable, command == toolreach.Loadable, python == toolreach.Callable, python == toolreach.Loadable))
+		return
+	}
+	if command == toolreach.Callable {
+		for _, field := range []string{"code", "script", "module", "cwd", "args"} {
+			if !toolschema.SchemaAcceptsField(auth.Schemas["python"], field) {
+				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
+					fmt.Sprintf("%s: callable Python schema omitted %s", label, field))
+			}
+		}
+	}
+}
 
 func runPythonRoutingMatrix(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) {
 	type recipient struct {
@@ -30,6 +50,7 @@ func runPythonRoutingMatrix(ctx context.Context, s *Stock, h *oarproducers.Harne
 	roles := map[string]bool{}
 	modes := map[api.SessionMode]bool{}
 	routed := map[string]bool{}
+	askRouted := map[string]bool{}
 	boundaries := map[recipient]bool{}
 	for _, cell := range cells {
 		if cell.IsBoundary {
@@ -56,6 +77,9 @@ func runPythonRoutingMatrix(ctx context.Context, s *Stock, h *oarproducers.Harne
 			continue
 		}
 		routed[cell.Role] = true
+		if cell.Mode == api.SessionModeAsk {
+			askRouted[cell.Role] = true
+		}
 		checkPythonRecovery(ctx, h, cell, []string{"python"}, sum)
 
 		if boundaries[rec] {
@@ -104,6 +128,9 @@ func runPythonRoutingMatrix(ctx context.Context, s *Stock, h *oarproducers.Harne
 	for _, role := range []string{"coordinator", "worker"} {
 		if !roles[role] || !routed[role] {
 			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, "Python routing has no production command-and-Python witness for "+role)
+		}
+		if !askRouted[role] {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, "Python routing has no production Ask witness for "+role)
 		}
 	}
 	for _, mode := range []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk} {

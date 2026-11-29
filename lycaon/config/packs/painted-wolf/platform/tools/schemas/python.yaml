@@ -1,7 +1,8 @@
 tags: [process]
 description: >-
-  Run helper scripts here with the standard library and fixed packages. Run
-  project code and tests in the project environment.
+  Run helper scripts with the standard library and fixed packages. Read-only
+  turns can run Python and read workspace files. Run project code and tests
+  in the project environment.
 schema:
   type: object
   properties:
