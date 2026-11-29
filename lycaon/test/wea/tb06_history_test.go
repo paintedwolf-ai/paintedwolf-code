@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -186,15 +187,7 @@ func newTB06Env(t *testing.T, withGit bool) *tb06Env {
 		tb06InitGitRepo(t, projectDir)
 	}
 
-	sqlDB, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	t.Cleanup(func() {
-		if cerr := sqlDB.Close(); cerr != nil {
-			t.Errorf("close db: %v", cerr)
-		}
-	})
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
 
 	repos := sessionstore.NewSQL(sqlDB)
 	owner, err := repos.People.HostOwner(ctx)

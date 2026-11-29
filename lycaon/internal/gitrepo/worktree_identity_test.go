@@ -8,19 +8,20 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
-func initGitRepo(t *testing.T, files map[string]string) string {
+func seedLinkedCheckoutRepo(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := canonicalTempDir(t)
-	runGit(t, root, "init", "-q")
+	gittest.Init(t, root)
 	for rel, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		testutil.FailErr(t, "mkdir parent "+rel, os.MkdirAll(filepath.Dir(full), 0o755))
 		testutil.FailErr(t, "write "+rel, os.WriteFile(full, []byte(content), 0o644))
 	}
-	runGit(t, root, "add", ".")
-	runGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "initial")
+	gittest.Run(t, root, "add", ".")
+	gittest.Run(t, root, "commit", "--allow-empty", "-qm", "initial")
 	return root
 }
 
@@ -36,7 +37,7 @@ func rewriteWorktreeRelativePointers(t *testing.T, mainRepo, wt string) {
 }
 
 func TestCheckoutResolverVerifiesReciprocalLinkedWorktrees(t *testing.T) {
-	mainRepo := initGitRepo(t, map[string]string{
+	mainRepo := seedLinkedCheckoutRepo(t, map[string]string{
 		"packages/a/a.go": "package a\n",
 		"packages/b/b.go": "package b\n",
 	})
@@ -95,7 +96,7 @@ func TestCheckoutResolverVerifiesReciprocalLinkedWorktrees(t *testing.T) {
 }
 
 func TestCheckoutResolverHandlesAttachedLinkedWorktreeAndPartialSubtrees(t *testing.T) {
-	mainRepo := initGitRepo(t, map[string]string{
+	mainRepo := seedLinkedCheckoutRepo(t, map[string]string{
 		"packages/a/src/file.go": "package src\n",
 		"packages/b/other.go":    "package b\n",
 	})
@@ -133,7 +134,7 @@ func TestCheckoutResolverHandlesAttachedLinkedWorktreeAndPartialSubtrees(t *test
 }
 
 func TestCheckoutResolverRejectsTruncatedAndAmbiguousMetadata(t *testing.T) {
-	mainRepo := initGitRepo(t, map[string]string{"a.go": "package main\n"})
+	mainRepo := seedLinkedCheckoutRepo(t, map[string]string{"a.go": "package main\n"})
 	sandboxDir := canonicalTempDir(t)
 	wt := filepath.Join(sandboxDir, "wt")
 	runGit(t, mainRepo, "worktree", "add", "-q", "-b", "wt-branch", wt)

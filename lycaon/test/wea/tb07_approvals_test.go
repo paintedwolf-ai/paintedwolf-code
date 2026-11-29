@@ -833,10 +833,7 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "tb07-a12.db")
 
 	// Boot 1: Create pending approval #1 (leaves pending across restart) and approve #2 (installs chat grant).
-	sqlDB1, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("db.Open boot1: %v", err)
-	}
+	sqlDB1 := testdbfixture.OpenPath(t, dbPath)
 	owner := tb07SeedSession(t, sqlDB1, "proj-a12", "sess-a12")
 	ownerCtx := people.WithCaller(ctx, owner)
 	mgr1 := tb07NewManager(t, sqlDB1)
@@ -934,11 +931,7 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 	}
 
 	// Boot 2: Fresh manager on same DB.
-	sqlDB2, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("db.Open boot2: %v", err)
-	}
-	defer func() { _ = sqlDB2.Close() }()
+	sqlDB2 := testdbfixture.OpenPath(t, dbPath)
 	mgr2 := tb07NewManager(t, sqlDB2)
 	inst2 := &tb07InstallRecorder{}
 	mgr2.Authority.SetApprovalAuthorityInstaller(inst2)

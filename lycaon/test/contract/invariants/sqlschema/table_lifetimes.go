@@ -36,6 +36,9 @@ var tableLifetimes = map[string]tableLifetime{
 	"store_meta":            {Class: lifetimeForever, Reason: "store initialization metadata"},
 	"history_storage_clock": {Class: lifetimeForever, Reason: "global monotonic storage clock"},
 	"managed_secrets":       {Class: lifetimeForever, Reason: "secret credential identity records"},
+	"home_starts":           {Class: lifetimeForever, Reason: "Home submission identity and retirement prevent replay after project or session removal"},
+	"home_start_operations": cascadeOwnedBy("home_starts"),
+	"recovery_storage":      {Class: lifetimeForever, Reason: "recovery storage format and conversion markers"},
 	"person_actions":        {Class: lifetimeForever, Reason: "record of API operations people invoked"},
 
 	"approval_operations":          {Class: lifetimeReceiptWithRetention, Reason: "human approval decision receipts"},

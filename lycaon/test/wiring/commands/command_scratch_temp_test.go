@@ -56,6 +56,7 @@ func TestApprovedSharedTempRecordsWhatWasTouched(t *testing.T) {
 	temp := outsideCommandFolder(t)
 	loose := filepath.Join(temp, "loose.txt")
 	folder := filepath.Join(temp, "build")
+	testutil.FailErr(t, "create the fixture subdirectory", os.Mkdir(folder, 0o700))
 	program := "printf 'x\\n' > '" + loose + "'; printf 'y\\n' > '" + folder + "/out.txt'; rm '" + loose + "'"
 	args := map[string]any{
 		"command":            program,
