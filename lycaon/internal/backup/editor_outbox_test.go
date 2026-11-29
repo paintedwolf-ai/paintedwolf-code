@@ -70,6 +70,9 @@ func TestEditorOutboxSurvivesRelocatedRestoreAndRecoveryPreimage(t *testing.T) {
 	testutil.FailErr(t, "apply relocated installation", backup.ApplyPending(t.Context(), target))
 	testutil.FailErr(t, "validate restored editor envelope", editoroutbox.Validate(t.Context(), target))
 	for _, root := range []string{target, result.RecoveryCopyPath} {
+		if _, err := os.Stat(filepath.Join(root, filepath.Dir(relative), "records-7.log")); !os.IsNotExist(err) {
+			t.Fatal("retired generation entered restored work")
+		}
 		actual, err := os.ReadFile(filepath.Join(root, relative))
 		testutil.FailErr(t, "read retained editor work", err)
 		if string(actual) != string(want) {
