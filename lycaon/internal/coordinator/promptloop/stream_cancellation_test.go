@@ -5,8 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/llm/policytest"
-
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/guidance"
