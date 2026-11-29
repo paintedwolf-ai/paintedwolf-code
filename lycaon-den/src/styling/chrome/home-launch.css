@@ -14,12 +14,12 @@
 .den-launch__stream {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--transcript-item-gap);
   box-sizing: border-box;
   width: 100%;
-  max-width: 760px;
+  max-width: var(--transcript-visual-width);
   margin: 0 auto;
-  padding: var(--den-stage-inset-y) 26px 24px;
+  padding: var(--den-stage-inset-y) var(--den-stage-inset-x) var(--spacing-den-6);
 }
 .den-launch__status {
   min-height: 1.4em;
@@ -87,6 +87,7 @@
   font-weight: 600;
 }
 .den-launch-notice__body {
+  max-width: var(--den-prose-measure);
   color: var(--den-text-muted);
 }
 .den-launch-notice__actions {
@@ -119,7 +120,7 @@
 .den-launch__footer {
   box-sizing: border-box;
   width: 100%;
-  max-width: 760px;
+  max-width: var(--transcript-visual-width);
   margin: 0 auto;
-  padding: 8px 26px 16px;
+  padding: var(--spacing-den-2) var(--den-stage-inset-x) var(--spacing-den-4);
 }
