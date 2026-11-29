@@ -26,7 +26,7 @@ func (s *Service) VisitAgentPublications(ctx context.Context, projectID string, 
 			return err
 		}
 		return visit(state, func(ctx context.Context) (*Document, func(context.Context) (*Document, error), error) {
-			doc, err := s.store.get(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE id=? AND project_id=? AND revision=? AND length(CAST(draft AS BLOB))=? AND length(CAST(base_content AS BLOB))=?`, state.ID, p.ID, state.Revision, state.DraftBytes, state.BaseBytes)
+			doc, err := s.store.get(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE id=? AND project_id=? AND revision=? AND length(CAST(draft AS BLOB))=? AND length(CAST(base_content AS BLOB))=?`, state.ID, p.ID, state.Revision, s.store.storedEditorBytes(state.DraftBytes), s.store.storedEditorBytes(state.BaseBytes))
 			if err != nil {
 				return nil, nil, err
 			}

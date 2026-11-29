@@ -92,7 +92,6 @@ describe("shell-store", () => {
     expect(store.state).toMatchObject({
       activeProjectId: null,
       foreground: null,
-      materializingDraft: false,
       opening: { token, label: "widgets" },
     });
   });

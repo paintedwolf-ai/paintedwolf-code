@@ -104,6 +104,7 @@ func (m *Lifetime) Running(sessionID string) bool {
 }
 
 func (m *Lifetime) SetScratch(folders *scratch.Folders) { m.scratch = folders }
+func (m *Lifetime) ScratchFolders() *scratch.Folders    { return m.scratch }
 func (m *Lifetime) SetProcesses(processes interface{ HasRunning(string) bool }) {
 	m.processes = processes
 }

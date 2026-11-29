@@ -33,3 +33,5 @@ func commandHistoryJSON(history *CommandHistory) ([]byte, error) {
 	}
 	return json.Marshal(history)
 }
+
+func commandHistoryBinding(operationID string) string { return "command_history:" + operationID }

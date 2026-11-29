@@ -114,7 +114,7 @@ func ControlPlaneWriteRootDenied(root, sessionScratch string) bool {
 
 // SessionScratchOwner names the session scratch folder holding path, if any,
 // under the host's current state root.
-func SessionScratchOwner(path string) (scratch, sessionID string, ok bool) {
+func SessionScratchOwner(path string) (scratch, folderName string, ok bool) {
 	state, err := configdir.Root()
 	if err != nil || strings.TrimSpace(state) == "" {
 		return "", "", false
@@ -166,9 +166,6 @@ func AttachedWriteRootRefused(root string) (refused bool, code string) {
 	resolved := fspath.CanonicalPath(p)
 	if attachedWriteRootForbidden(resolved) {
 		return true, WriteRootCodeSecretStore
-	}
-	if writeRootContainsStateTree(resolved) {
-		return true, WriteRootCodeContainsState
 	}
 	return false, ""
 }

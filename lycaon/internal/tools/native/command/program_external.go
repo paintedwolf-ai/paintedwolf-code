@@ -102,7 +102,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if err := tctx.CheckPolicyTargets(ctx, policyTargets); err != nil {
 		return externalLaunchFailure(err, refusedResult("POLICY_CONTEXT_CHANGED")), err
 	}
-	if err := tctx.Effects.Secrets.HandOff(ctx, nil); err != nil {
+	if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
 		}
@@ -126,6 +126,15 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
 	}
 	defer release()
+	if tctx.Effects.Secrets.HasBoundValues() {
+		opts.Launch.PrepareStage = func(ctx context.Context, _ int) (confine.ProcessDelivery, error) {
+			delivery, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx)
+			if err != nil {
+				return nil, toolrejection.HeldHandOffReject("command", err)
+			}
+			return delivery, nil
+		}
+	}
 	opts.Started = func(pid int) { noteJobProcess(ctx, pid, launchArgv) }
 	async, err := lycexec.StartPipelineAsync(ctx, []lycexec.Stage{{Name: launchArgv[0], Args: launchArgv[1:]}}, opts, nonNilWriter(streams.Output), nonNilWriter(streams.Error))
 	if err != nil {

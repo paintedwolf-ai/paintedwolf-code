@@ -42,7 +42,11 @@ func (b *serveBuilder) programOutputDirectory(ctx context.Context, sessionID str
 	if sess == nil || sess.ID != sessionID {
 		return "", fmt.Errorf("command output session %q is unavailable", sessionID)
 	}
-	output := b.sessions.Manager.Runner.Execution.SessionDirectories(ctx, sess).Output
+	directories, err := b.sessions.Manager.Runner.Execution.SessionDirectories(ctx, sess)
+	if err != nil {
+		return "", err
+	}
+	output := directories.Output
 	if output == "" {
 		return "", fmt.Errorf("command output directory for session %q is unavailable", sessionID)
 	}

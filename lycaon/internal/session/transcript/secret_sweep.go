@@ -142,9 +142,7 @@ func (m *Service) sweepSessionTreeOnce(ctx context.Context, rootSessionID string
 
 // sweepSession rescreens one session's stale rows, returning the rewrite count.
 func (m *Service) sweepSession(ctx context.Context, rootSessionID, sessionID string, generation uint64) (int, error) {
-	if err := m.transcriptStore.ScreenRecoveryInputs(ctx, sessionID); err != nil {
-		return 0, err
-	}
+
 	stale, err := m.transcriptStore.MessageIDsBelowScreenGeneration(ctx, sessionID, generation)
 	if err != nil || len(stale) == 0 {
 		return 0, err
@@ -198,7 +196,7 @@ func (m *Service) rescreenStoredMessage(ctx context.Context, sessionID string, m
 	// Seq advances so a client holding the earlier row accepts the rewrite; ord
 	// and ts are creation-time.
 	screened.Seq = msg.Seq + 1
-	if _, err := m.transcriptStore.UpdateMessage(ctx, sessionID, msg.ID, screened); err != nil {
+	if _, err := m.transcriptStore.ReplaceScreenedMessage(ctx, sessionID, msg.ID, screened); err != nil {
 		return false, err
 	}
 	if err := m.transcriptStore.StampMessageScreenGeneration(ctx, sessionID, msg.ID, generation); err != nil {

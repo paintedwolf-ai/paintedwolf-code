@@ -2,24 +2,30 @@ package execution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/scratch"
+	"errors"
 	"log/slog"
+
+	"github.com/lycaon/lycaon/internal/scratch"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SessionDirectories prepares the writable scratch and host-owned output
 // capabilities before the iteration can launch a command.
-func (m *Lifetime) SessionDirectories(ctx context.Context, sess *api.Session) scratch.Directories {
+func (m *Lifetime) SessionDirectories(ctx context.Context, sess *api.Session) (scratch.Directories, error) {
 	if m == nil || m.scratch == nil || sess == nil {
-		return scratch.Directories{}
+		return scratch.Directories{}, nil
 	}
-	dirs, err := m.scratch.Ensure(sess.ID)
+	name, err := m.scratch.SessionName(ctx, sess.ID)
+	if err != nil {
+		return scratch.Directories{}, err
+	}
+	dirs, err := m.scratch.Ensure(name)
 	if err != nil {
 		slog.ErrorContext(ctx, "prepare session folders", "session_id", sess.ID, "error", err)
-		return scratch.Directories{}
+		return scratch.Directories{}, nil
 	}
-	return dirs
+	return dirs, nil
 }
 
 // ReclaimScratch clears every idle session's scratch. A session with a turn in
@@ -28,8 +34,27 @@ func (m *Lifetime) ReclaimScratch(ctx context.Context) error {
 	if m == nil || m.scratch == nil {
 		return nil
 	}
-	_, err := m.scratch.Reclaim(ctx, m.holdIdleScratch)
-	return err
+	var lookupErrors []error
+	_, err := m.scratch.Reclaim(ctx, func(name string) (func(), bool) {
+		id, found, err := m.scratch.SessionFor(ctx, name)
+		if errors.Is(err, scratch.ErrMigrationPending) {
+			return nil, false
+		}
+		if err != nil {
+			lookupErrors = append(lookupErrors, err)
+			return nil, false
+		}
+		if found {
+			return m.holdIdleScratch(id)
+		}
+		legacy, err := m.scratch.IsLegacySessionName(ctx, name)
+		if err != nil {
+			lookupErrors = append(lookupErrors, err)
+			return nil, false
+		}
+		return func() {}, !legacy
+	})
+	return errors.Join(append(lookupErrors, err)...)
 }
 
 // holdIdleScratch claims a session's turn lock so no turn starts while its

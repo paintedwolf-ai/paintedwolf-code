@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -101,6 +102,7 @@ const (
 // datagram itself.
 type Network struct {
 	SessionSocketRoot    string           `json:"session_socket_root,omitempty"`
+	ReviewedSocketRoots  []string         `json:"reviewed_socket_roots,omitempty"`
 	Mode                 string           `json:"mode"`
 	LoopbackConnect      bool             `json:"loopback_connect,omitempty"`
 	LoopbackConnectPorts []uint16         `json:"loopback_connect_ports,omitempty"`
@@ -242,6 +244,14 @@ func (p Plan) Validate() error {
 	}
 	if root := n.SessionSocketRoot; root != "" && (!filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" || strings.ContainsRune(root, 0)) {
 		return &Unsupported{Code: UnsupportedNetworkGrant, Detail: "invalid session socket root"}
+	}
+	seenSocketRoots := map[string]bool{n.SessionSocketRoot: true}
+	for _, root := range n.ReviewedSocketRoots {
+		if n.SessionSocketRoot == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" ||
+			strings.ContainsRune(root, 0) || seenSocketRoots[root] || !slices.Contains(p.Filesystem.WriteRoots, root) {
+			return &Unsupported{Code: UnsupportedNetworkGrant, Detail: "reviewed socket directory needs session custody and write authority"}
+		}
+		seenSocketRoots[root] = true
 	}
 	if len(n.SocketGrants) > 8 {
 		return &Unsupported{Code: UnsupportedNetworkGrant, Detail: "too many socket references"}
