@@ -561,7 +561,7 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 		},
 	}
 	offered := []tools.ToolMeta{
-		tool("update_progress", "content", "expected_revision"),
+		tool("update_progress", "replace", "update", "acknowledge_results"),
 		askUserMeta,
 		tool("command", "command"),
 		waitNarrowed,
@@ -572,15 +572,15 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 	}{
 		"guide names an unoffered tool":                  {message: system("Store the checklist, then call `promote_overlay`."), want: 1},
 		"guide reworded":                                 {message: system("Keep the checklist current with `update_progress`."), want: 0},
-		"recovery names an unoffered tool":               {message: refused("Rejected: stale revision.\nFix: call `edit` on the board."), want: 1},
-		"recovery gives an unknown argument":             {message: refused("Rejected: stale revision.\nFix: call `update_progress(path=…)`."), want: 1},
-		"recovery reworded":                              {message: refused("Rejected: stale revision.\nFix: resend `update_progress` with the current `expected_revision`."), want: 0},
+		"recovery names an unoffered tool":               {message: refused("Rejected: unknown row ID.\nFix: call `edit` on the board."), want: 1},
+		"recovery names an unknown argument":             {message: refused("Rejected: unknown row ID.\nFix: pass `path` to `update_progress`."), want: 1},
+		"recovery reworded":                              {message: refused("Rejected: unknown row ID.\nFix: resend `update_progress` with `update` using IDs from the snapshot."), want: 0},
 		"user text is not host text":                     {message: api.Message{Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "call `promote_overlay`"}, want: 0},
 		"guide gives command a dropped argument":         {message: system("Run it with `command(command=…, timeout_ms=60000)`."), want: 1},
 		"guide names a dropped dotted argument":          {message: system("Raise `command.timeout_ms` for slow builds."), want: 1},
 		"guide gives command an argument never schemaed": {message: system("Run it with `command(command=…, wait_ms=5)`."), want: 1},
 		"guide gives command its own argument":           {message: system("Run it with `command(command=…)`."), want: 0},
-		"guide call reworded":                            {message: system("Retry with `update_progress(content=…, expected_revision=…)`."), want: 0},
+		"guide call reworded":                            {message: system("Retry with `update_progress(update=…, acknowledge_results=…)`."), want: 0},
 		"cross-tool questions attributed to command":     {message: system("Run `command(command=\"ls\", questions=[\"proceed?\"])`."), want: 1},
 		"cross-tool questions reworded":                  {message: system("Run `command(command=\"ls\")` and ask via `ask_user(questions=[…])`."), want: 0},
 		"narrowed wait enum process_done":                {message: system("Await completion via `wait(timeout_ms=5000, conditions=[{\"kind\":\"process_done\"}])`."), want: 1},
