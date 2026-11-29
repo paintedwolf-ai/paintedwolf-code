@@ -129,7 +129,7 @@ The callable set is compiled per turn: `ListForPrompt` plus activated open-world
 
 Unified bus: `GET/POST …/checkpoints` and SSE topic `checkpoint`. Branch on **`kind`** and resolve payloads, not free-form titles.
 
-Tool permission is evaluated before this bus. A `tool_approval` checkpoint is human consent for an invocation that has already passed its profile and policy gates; its resolution does not add a tool capability. A path inside the app's own state tree never reaches this bus: the gate denies it with `Code: SANDBOX_CONTROL_PLANE_DENIED` from the same predicate the path resolver enforces. Tell the person the folder is not reachable by tools; do not retry it.
+Tool permission is evaluated before this bus. A `tool_approval` checkpoint records consent for an invocation that has passed its profile and policy gates. To review an eligible protected file for a command, name the exact file using `capability_request.read_path` or `capability_request.write_root`. A protected-file decision applies to one use. If the operation still reports `SANDBOX_CONTROL_PLANE_DENIED`, ask the person to use Files, Settings or export as appropriate.
 
 | Kind | Blocks | Resolve |
 |------|--------|---------|
