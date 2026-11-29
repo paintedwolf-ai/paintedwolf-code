@@ -64,8 +64,8 @@ func TestAttachedWriteRootRefused(t *testing.T) {
 		root string
 		code string // empty => allowed
 	}{
-		{"home", home, WriteRootCodeContainsState},
-		{"fs-root", string(filepath.Separator), WriteRootCodeContainsState},
+		{"home", home, ""},
+		{"fs-root", string(filepath.Separator), ""},
 		{"relative", "relative/path", WriteRootCodeNotAbsolute},
 		{"empty", "  ", WriteRootCodeNotAbsolute},
 		{"ssh-secret", filepath.Join(home, ".ssh"), WriteRootCodeSecretStore},

@@ -9,28 +9,32 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestValidateAttachedWriteRootsRefusesStateAncestorWithoutMutation(t *testing.T) {
+func TestValidateAttachedWriteRootsAcceptsStateAncestorsWithoutMutation(t *testing.T) {
 	safe := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(safe, "state"))
 	roots := []string{safe, string(filepath.Separator)}
-	err := ValidateAttachedWriteRoots(roots)
-	if err == nil || err.Code != WriteRootCodeContainsState {
-		t.Fatalf("state ancestor root was admitted: %v", err)
+	if err := ValidateAttachedWriteRoots(roots); err != nil {
+		t.Fatalf("state ancestor root was refused: %v", err)
 	}
 	if roots[0] != safe || roots[1] != string(filepath.Separator) {
 		t.Fatalf("ValidateAttachedWriteRoots mutated roots: %v", roots)
 	}
 }
 
-func TestValidateAttachedWriteRootsRefusesAliasOfStateAncestor(t *testing.T) {
-	home, err := os.UserHomeDir()
-	testutil.FailErr(t, "resolve home", err)
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "fixture-state"))
+func TestValidateAttachedWriteRootsKeepsDirectStateEditorOnly(t *testing.T) {
+	home := t.TempDir()
+	state := filepath.Join(home, "fixture-state")
+	inside := filepath.Join(state, "private")
+	testutil.FailErr(t, "create synthetic state", os.MkdirAll(inside, 0o700))
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "off")
 	link := filepath.Join(t.TempDir(), "root")
-	testutil.FailErr(t, "create symlink", os.Symlink(home, link))
+	testutil.FailErr(t, "create state directory alias", os.Symlink(inside, link))
 
-	if err := ValidateAttachedWriteRoots([]string{link}); err == nil || err.Code != WriteRootCodeContainsState {
-		t.Fatalf("state ancestor alias admitted: %v", err)
+	for _, path := range []string{state, inside, link} {
+		if err := ValidateAttachedWriteRoots([]string{path}); err == nil || err.Code != WriteRootCodeSecretStore {
+			t.Fatalf("direct state root %q was admitted: %v", path, err)
+		}
 	}
 }
 

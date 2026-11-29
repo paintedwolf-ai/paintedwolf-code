@@ -54,13 +54,13 @@ func validateWriteRootList(roots []string, refusal func(string) (bool, string)) 
 }
 
 // validateEffectiveWriteRoots checks the final canonical write authority.
-func validateEffectiveWriteRoots(roots, reviewed []string) *WriteRootRefusalError {
+func validateEffectiveWriteRoots(roots, explicit []string) *WriteRootRefusalError {
 	for _, root := range normalizePathList(roots) {
 		resolved := fspath.CanonicalPath(root)
 		if resolved == "" || !filepath.IsAbs(resolved) {
 			return &WriteRootRefusalError{Path: root, Code: WriteRootCodeNotAbsolute}
 		}
-		if writeRootContainsStateTree(resolved) && !slices.Contains(reviewed, resolved) && !defaultRootAbovePlacementOnly(resolved) {
+		if writeRootContainsStateTree(resolved) && !slices.Contains(explicit, resolved) && !defaultRootAbovePlacementOnly(resolved) {
 			return &WriteRootRefusalError{Path: root, Code: WriteRootCodeContainsState}
 		}
 	}
