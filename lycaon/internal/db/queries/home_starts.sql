@@ -3,16 +3,17 @@
 -- name: InsertHomeStart :execrows
 INSERT INTO home_starts (
     launch_id, person_id, choices_json, choices_digest, project_id, session_id,
-    progress, disposition, prompt_operation_id, revision, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    progress, disposition, revision, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
 ON CONFLICT(launch_id) DO NOTHING;
 
 -- name: GetHomeStart :one
-SELECT launch_id, person_id, choices_json, choices_digest, project_id, session_id,
-       progress, disposition, prompt_operation_id, revision, failure_code,
-       failure_resumable, created_at, updated_at
-FROM home_starts
-WHERE launch_id = ?;
+SELECT h.launch_id, h.person_id, h.choices_json, h.choices_digest, h.project_id, h.session_id,
+       h.progress, h.disposition, o.operation_id AS prompt_operation_id, h.revision, h.failure_code,
+       h.failure_resumable, h.created_at, h.updated_at
+FROM home_starts h
+JOIN home_start_operations o ON o.launch_id = h.launch_id AND o.state = 'current'
+WHERE h.launch_id = ?;
 
 -- name: AdvanceHomeStartProgress :execrows
 UPDATE home_starts
@@ -43,10 +44,8 @@ WHERE launch_id = ?;
 
 -- name: ReplaceHomeStartPromptOperation :execrows
 UPDATE home_starts
-SET prompt_operation_id = sqlc.arg(replacement), revision = revision + 1,
-    updated_at = sqlc.arg(updated_at)
-WHERE launch_id = sqlc.arg(launch_id) AND prompt_operation_id = sqlc.arg(current)
-  AND revision = sqlc.arg(expected_revision) AND disposition = 'active';
+SET revision = revision + 1, updated_at = sqlc.arg(updated_at)
+WHERE launch_id = sqlc.arg(launch_id) AND revision = sqlc.arg(expected_revision) AND disposition = 'active';
 
 -- name: ListResumableHomeStarts :many
 SELECT launch_id

@@ -66,16 +66,34 @@ func (q *Queries) FailHomeStart(ctx context.Context, arg FailHomeStartParams) (i
 }
 
 const getHomeStart = `-- name: GetHomeStart :one
-SELECT launch_id, person_id, choices_json, choices_digest, project_id, session_id,
-       progress, disposition, prompt_operation_id, revision, failure_code,
-       failure_resumable, created_at, updated_at
-FROM home_starts
-WHERE launch_id = ?
+SELECT h.launch_id, h.person_id, h.choices_json, h.choices_digest, h.project_id, h.session_id,
+       h.progress, h.disposition, o.operation_id AS prompt_operation_id, h.revision, h.failure_code,
+       h.failure_resumable, h.created_at, h.updated_at
+FROM home_starts h
+JOIN home_start_operations o ON o.launch_id = h.launch_id AND o.state = 'current'
+WHERE h.launch_id = ?
 `
 
-func (q *Queries) GetHomeStart(ctx context.Context, launchID string) (HomeStarts, error) {
+type GetHomeStartRow struct {
+	LaunchID          string `json:"launch_id"`
+	PersonID          string `json:"person_id"`
+	ChoicesJson       string `json:"choices_json"`
+	ChoicesDigest     string `json:"choices_digest"`
+	ProjectID         string `json:"project_id"`
+	SessionID         string `json:"session_id"`
+	Progress          string `json:"progress"`
+	Disposition       string `json:"disposition"`
+	PromptOperationID string `json:"prompt_operation_id"`
+	Revision          int64  `json:"revision"`
+	FailureCode       string `json:"failure_code"`
+	FailureResumable  int64  `json:"failure_resumable"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
+}
+
+func (q *Queries) GetHomeStart(ctx context.Context, launchID string) (GetHomeStartRow, error) {
 	row := q.db.QueryRowContext(ctx, getHomeStart, launchID)
-	var i HomeStarts
+	var i GetHomeStartRow
 	err := row.Scan(
 		&i.LaunchID,
 		&i.PersonID,
@@ -117,23 +135,22 @@ const insertHomeStart = `-- name: InsertHomeStart :execrows
 
 INSERT INTO home_starts (
     launch_id, person_id, choices_json, choices_digest, project_id, session_id,
-    progress, disposition, prompt_operation_id, revision, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    progress, disposition, revision, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
 ON CONFLICT(launch_id) DO NOTHING
 `
 
 type InsertHomeStartParams struct {
-	LaunchID          string `json:"launch_id"`
-	PersonID          string `json:"person_id"`
-	ChoicesJson       string `json:"choices_json"`
-	ChoicesDigest     string `json:"choices_digest"`
-	ProjectID         string `json:"project_id"`
-	SessionID         string `json:"session_id"`
-	Progress          string `json:"progress"`
-	Disposition       string `json:"disposition"`
-	PromptOperationID string `json:"prompt_operation_id"`
-	CreatedAt         string `json:"created_at"`
-	UpdatedAt         string `json:"updated_at"`
+	LaunchID      string `json:"launch_id"`
+	PersonID      string `json:"person_id"`
+	ChoicesJson   string `json:"choices_json"`
+	ChoicesDigest string `json:"choices_digest"`
+	ProjectID     string `json:"project_id"`
+	SessionID     string `json:"session_id"`
+	Progress      string `json:"progress"`
+	Disposition   string `json:"disposition"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 // Home submissions and their first-prompt operations.
@@ -147,7 +164,6 @@ func (q *Queries) InsertHomeStart(ctx context.Context, arg InsertHomeStartParams
 		arg.SessionID,
 		arg.Progress,
 		arg.Disposition,
-		arg.PromptOperationID,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -225,28 +241,18 @@ func (q *Queries) ListResumableHomeStarts(ctx context.Context) ([]string, error)
 
 const replaceHomeStartPromptOperation = `-- name: ReplaceHomeStartPromptOperation :execrows
 UPDATE home_starts
-SET prompt_operation_id = ?1, revision = revision + 1,
-    updated_at = ?2
-WHERE launch_id = ?3 AND prompt_operation_id = ?4
-  AND revision = ?5 AND disposition = 'active'
+SET revision = revision + 1, updated_at = ?1
+WHERE launch_id = ?2 AND revision = ?3 AND disposition = 'active'
 `
 
 type ReplaceHomeStartPromptOperationParams struct {
-	Replacement      string `json:"replacement"`
 	UpdatedAt        string `json:"updated_at"`
 	LaunchID         string `json:"launch_id"`
-	Current          string `json:"current"`
 	ExpectedRevision int64  `json:"expected_revision"`
 }
 
 func (q *Queries) ReplaceHomeStartPromptOperation(ctx context.Context, arg ReplaceHomeStartPromptOperationParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, replaceHomeStartPromptOperation,
-		arg.Replacement,
-		arg.UpdatedAt,
-		arg.LaunchID,
-		arg.Current,
-		arg.ExpectedRevision,
-	)
+	result, err := q.db.ExecContext(ctx, replaceHomeStartPromptOperation, arg.UpdatedAt, arg.LaunchID, arg.ExpectedRevision)
 	if err != nil {
 		return 0, err
 	}

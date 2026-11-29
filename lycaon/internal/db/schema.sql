@@ -5276,7 +5276,6 @@ CREATE TABLE IF NOT EXISTS home_starts (
     session_id TEXT NOT NULL,
     progress TEXT NOT NULL CHECK (progress IN ('reserved', 'project_created', 'session_bound')),
     disposition TEXT NOT NULL CHECK (disposition IN ('active', 'stopped', 'retired')),
-    prompt_operation_id TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK (revision > 0),
     failure_code TEXT NOT NULL DEFAULT '',
     failure_resumable INTEGER NOT NULL DEFAULT 0 CHECK (failure_resumable IN (0, 1)),
