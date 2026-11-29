@@ -9,7 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -68,11 +70,14 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 		r.paths.SetSessionWriteRootOverlay(writeRoot.SessionWriteRoots)
 		r.paths.SetWriteRootPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, root string) (toolexecution.PathPreflightResult, error) {
 			declared, _ := capabilityrequest.ParseCapabilityRequest(args)
+			inputs := tools.ActionConfineInputsForContext(tc, nil)
+			executionID, scope := controlPlaneReviewScope(tc, inputs)
 			result, err := writeRoot.Authorize(ctx, command.SandboxWriteRootAsk{
 				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedWriteRoot: root,
-				DeclaredDirectory:  declared != nil && slices.Contains(declared.DirectoryWriteRoots, root),
+				DeclaredDirectory: declared != nil && slices.Contains(declared.DirectoryWriteRoots, root),
+				ExecutionID:       executionID, ControlPlaneScope: scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
 			})
@@ -82,15 +87,21 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				ApprovalResolvedBy: result.ApprovalResolvedBy,
 				DeniedRules:        result.DeniedRules,
 				UserGuidance:       result.UserGuidance,
+				ControlPlanePermit: result.ControlPlanePermit,
 			}, err
 		})
 		r.paths.SetSessionReadPathOverlay(writeRoot.SessionReadPaths)
 		r.paths.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, path string) (toolexecution.PathPreflightResult, error) {
+			inputs := tools.ActionConfineInputsForContext(tc, nil)
+			executionID, scope := controlPlaneReviewScope(tc, inputs)
 			result, err := writeRoot.AuthorizeRead(ctx, command.SandboxReadPathAsk{
-				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
+				NativeRead: tc.NativeControlPlaneReadIdentity().NativeRead,
+				SessionID:  tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedReadPath: path,
-				ReadDenyPaths:      tools.ActionConfineInputsForContext(tc, nil).ReadDenyPaths,
+				ExecutionID:        executionID,
+				ReadDenyPaths:      inputs.ReadDenyPaths,
+				ControlPlaneScope:  scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
 			})
@@ -100,8 +111,19 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				ApprovalResolvedBy: result.ApprovalResolvedBy,
 				DeniedRules:        result.DeniedRules,
 				UserGuidance:       result.UserGuidance,
+				ControlPlanePermit: result.ControlPlanePermit,
 			}, err
 		})
+	}
+}
+
+func controlPlaneReviewScope(tc tools.ToolContext, inputs hitl.ActionConfineInputs) (string, confine.ControlPlaneAccessScope) {
+	executionID := tc.EffectActionID()
+	if executionID == tc.Identity.ToolCallID {
+		executionID = ""
+	}
+	return executionID, confine.ControlPlaneAccessScope{
+		Roots: inputs.Roots, View: inputs.View, SessionScratch: inputs.SessionScratchRoot, SessionOutput: inputs.SessionOutputRoot,
 	}
 }
 

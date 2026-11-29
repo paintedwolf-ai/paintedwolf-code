@@ -170,6 +170,9 @@ type Confinement struct {
 	ProtectedReadGrants []ProtectedPathGrant
 	// DroppedProtectedReadGrants records rejected read grants.
 	DroppedProtectedReadGrants []ProtectedPathDrop
+	ControlPlanePermits        []*ControlPlanePermit
+	controlPlaneAccess         []ControlPlaneAccessBinding
+	sessionOutputRoot          string
 	// Network is the egress policy.
 	Network NetworkMode
 	// ProxyAddr is the action lease's HTTP endpoint.
@@ -213,6 +216,9 @@ type sessionSocketOwner struct {
 // DefaultConfinement builds the boundary for a valid rooted request.
 func DefaultConfinement(req Request) (*Confinement, bool) {
 	if req.HostExecution {
+		if len(req.ControlPlanePermits) != 0 {
+			return nil, false
+		}
 		return &Confinement{HostExecution: true, Network: NetworkDirectIP, Roots: append([]string(nil), req.Roots...)}, true
 	}
 	prepared, err := prepareRequest(req)
@@ -241,6 +247,8 @@ func DefaultConfinement(req Request) (*Confinement, bool) {
 		DroppedProtectedWriteGrants: prepared.DroppedProtected,
 		ProtectedReadGrants:         prepared.ProtectedReads,
 		DroppedProtectedReadGrants:  prepared.DroppedProtectedReads,
+		ControlPlanePermits:         slices.Clone(req.ControlPlanePermits),
+		sessionOutputRoot:           req.SessionOutputRoot,
 		LocalListen:                 prepared.LocalListen,
 		LocalListenPorts:            prepared.LocalListenPorts,
 		LoopbackConnect:             prepared.LoopbackConnect,
@@ -293,6 +301,14 @@ var ErrNestedHelper = errors.New("confine: this process is already applying a sa
 func validateProfileInputs(c Confinement) (Confinement, error) {
 	if c.HostExecution {
 		return c, fmt.Errorf("host execution has no sandbox profile")
+	}
+	if len(c.controlPlaneAccess) > 0 {
+		scope := c.controlPlaneAccessScope()
+		for _, grant := range c.controlPlaneAccess {
+			if err := grant.Validate(scope); err != nil {
+				return c, err
+			}
+		}
 	}
 	policy, err := ValidatePolicyWriteGrants(c.PolicyWriteGrants, c.Roots)
 	if err != nil {
@@ -494,6 +510,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		return rules, err
 	}
 	closeViewStorage(&rules, c.View)
+	addControlPlaneAccess(&rules, c)
 	// An ordinary directory grant must not move a control-plane parent.
 	pins := controlPlaneAncestorPins(writeRoots, controlPlaneReadDenyRootsResolved())
 	rules.add(fsRule{op: opUnlink, matches: literalMatches(pins, FloorControlPlane)})

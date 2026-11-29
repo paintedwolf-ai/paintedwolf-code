@@ -11,8 +11,6 @@ const roots: ProjectRoot[] = [
     is_primary: true,
     added_at: "2025-01-01T00:00:00Z",
     kind: "attached",
-    admitted: true,
-    admission_code: null,
   },
   {
     id: "root-b",
@@ -21,13 +19,11 @@ const roots: ProjectRoot[] = [
     is_primary: false,
     added_at: "2025-01-01T00:00:00Z",
     kind: "attached",
-    admitted: true,
-    admission_code: null,
   },
 ];
 
 describe("WorkspaceFoldersPanel", () => {
-  it("marks only the roots the host reports as editor-only", () => {
+  it("shows the same folder controls for each attached root", () => {
     const withHome: ProjectRoot[] = [
       ...roots,
       {
@@ -37,11 +33,9 @@ describe("WorkspaceFoldersPanel", () => {
         is_primary: false,
         added_at: "2025-01-01T00:00:00Z",
         kind: "attached",
-        admitted: false,
-        admission_code: "write_root_contains_control_plane",
       },
     ];
-    const { queryByTestId, getByTestId } = render(() => (
+    const { getByTestId } = render(() => (
       <WorkspaceFoldersPanel
         open
         projectId="proj-1"
@@ -58,9 +52,8 @@ describe("WorkspaceFoldersPanel", () => {
     expect(panel.getAttribute("role")).toBe("dialog");
     expect(panel.getAttribute("aria-modal")).toBe("true");
     expect(panel.querySelector(`#${panel.getAttribute("aria-labelledby")}`)).not.toBeNull();
-    expect(queryByTestId("workspace-folder-editor-only-root-home")).not.toBeNull();
-    expect(queryByTestId("workspace-folder-editor-only-root-a")).toBeNull();
-    expect(queryByTestId("workspace-folder-editor-only-root-b")).toBeNull();
+    expect(getByTestId("workspace-folder-set-main-root-home").hasAttribute("disabled")).toBe(false);
+    expect(getByTestId("workspace-folder-remove-root-home").hasAttribute("disabled")).toBe(false);
   });
 
   it("calls detachProjectRoot after remove confirm", async () => {

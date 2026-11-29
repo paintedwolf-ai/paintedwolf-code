@@ -313,6 +313,9 @@ func (s *Lifecycle) prepareSessionWorkspace(
 	rootID string,
 	workspacePath string,
 ) error {
+	if workspacePath == "" {
+		return nil
+	}
 	s.Git.WarmRepoBrief(workspacePath)
 	overlay, err := project.ResolveProjectOverlay(p, rootID)
 	if err != nil {

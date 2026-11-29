@@ -88,6 +88,33 @@ func (inv *invocation) openField(field commandprogram.Field, whole bool) (*input
 		in.data, in.stream, in.closer = captured.Bytes, nil, nil
 		return in, nil
 	}
+	maxBytes := int64(0)
+	if whole {
+		maxBytes = inv.owners.readBytes()
+	}
+	if reviewed, applies, err := inv.owners.Revisions.OpenReviewedNativeStream(inv.ctx, inv.tc, operand, maxBytes); applies {
+		if err != nil {
+			return inv.ordinaryInput(operand, err)
+		}
+		inv.currentStream = reviewed.Reader
+		if err := inv.recordPin(reviewed.Revision); err != nil {
+			return nil, err
+		}
+		in := &input{label: operand, stream: reviewed.Reader}
+		if pin, ok := reviewed.Revision.SourcePin(); ok {
+			in.pin = &pin
+		}
+		if whole {
+			captured, err := inv.owners.Revisions.ReadWholeInput(inv.ctx, in.stream, maxBytes)
+			inv.closeCurrentStream()
+			if err != nil {
+				return nil, err
+			}
+			inv.releases = append(inv.releases, captured.Close)
+			in.data, in.stream = captured.Bytes, nil
+		}
+		return in, nil
+	}
 	bound, err := inv.paths.Bind(inv.ctx, operand, false)
 	if err != nil {
 		return inv.ordinaryInput(operand, err)

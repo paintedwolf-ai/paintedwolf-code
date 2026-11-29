@@ -94,8 +94,9 @@ type ActionConfineInputs struct {
 	SessionScratchRoot string
 	SessionOutputRoot  string
 	// OverlayWriteRoots contains chat-scoped write grants.
-	OverlayWriteRoots []string
-	PolicyWriteGrants []confine.ProtectedPathGrant
+	OverlayWriteRoots   []string
+	PolicyWriteGrants   []confine.ProtectedPathGrant
+	ControlPlanePermits []*confine.ControlPlanePermit
 	// OverlayReadPaths contains chat-scoped protected read grants.
 	OverlayReadPaths []string
 	// ReadDenyPaths are host-selected read exclusions.
@@ -132,6 +133,7 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		SocketGrants:         append([]confine.SocketGrant(nil), in.SocketGrants...),
 		ProtectedWriteGrants: protected,
 		PolicyWriteGrants:    append([]confine.ProtectedPathGrant(nil), in.PolicyWriteGrants...),
+		ControlPlanePermits:  append([]*confine.ControlPlanePermit(nil), in.ControlPlanePermits...),
 		ProtectedReadGrants:  reads,
 		ReadDenyPaths:        append([]string(nil), in.ReadDenyPaths...),
 		View:                 in.View,

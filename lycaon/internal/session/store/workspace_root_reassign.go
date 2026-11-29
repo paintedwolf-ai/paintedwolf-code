@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -82,7 +83,7 @@ func resolveWorkspaceRoot(ctx context.Context, s *sqlCore, projectID, workspaceR
 		if err != nil {
 			return "", "", err
 		}
-		return root.ID, root.Path, nil
+		return root.ID, workspaceObservationPath(root.Path), nil
 	}
 	primary, err := s.queries.GetPrimaryProjectRoot(ctx, projectID)
 	if db.IsNoRows(err) {
@@ -91,7 +92,7 @@ func resolveWorkspaceRoot(ctx context.Context, s *sqlCore, projectID, workspaceR
 	if err != nil {
 		return "", "", err
 	}
-	return primary.ID, primary.Path, nil
+	return primary.ID, workspaceObservationPath(primary.Path), nil
 }
 
 func hydrateWorkspacePath(ctx context.Context, s *sqlCore, sess *api.Session) error {
@@ -109,7 +110,7 @@ func hydrateWorkspacePath(ctx context.Context, s *sqlCore, sess *api.Session) er
 		if err != nil {
 			return err
 		}
-		sess.WorkspacePath = root.Path
+		sess.WorkspacePath = workspaceObservationPath(root.Path)
 		return nil
 	}
 	_, path, err := resolveWorkspaceRoot(ctx, s, sess.ProjectID, "")
@@ -122,6 +123,13 @@ func hydrateWorkspacePath(ctx context.Context, s *sqlCore, sess *api.Session) er
 	}
 	sess.WorkspacePath = path
 	return nil
+}
+
+func workspaceObservationPath(path string) string {
+	if confine.PathObservationRestricted(path) {
+		return ""
+	}
+	return path
 }
 
 // HasActiveProjectSessions reports whether a project has unarchived active sessions.

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -92,6 +93,34 @@ func TestWorkspaceRootsPromptMarksSessionFolderAndOmittedCount(t *testing.T) {
 				t.Fatalf("block does not state the omitted count %d:\n%s", omitted, block)
 			}
 		})
+	}
+}
+
+func TestWorkspaceRootsPromptKeepsProtectedAttachmentQualified(t *testing.T) {
+	root := projectroot.RootRef{
+		ID: "state", Label: "private-folder", Path: rootfacts.Install(t).InsideState, IsPrimary: true,
+	}
+	refs := []projectroot.RootRef{root}
+	engine := contractcheck.BundledPromptEngineForRoot(t)
+	ctx := t.Context()
+	vars := map[string]any{"root_count": len(refs)}
+	prompts.MergeWorkspaceRootsVars(vars, refs, root.ID)
+	if _, ok := vars["project_dir"]; ok {
+		t.Fatal("protected attachment supplied an automatic working directory")
+	}
+	block, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
+	contractcheck.FailErr(t, "render workspace roots", err)
+	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
+	contractcheck.FailErr(t, "build coordinator reader", err)
+	change := projectroot.DiffRoots(nil, refs)
+	kick, err := engine.RenderKick(ctx, reader, "coordinator-roots-changed", prompts.RootsChangedKickData(change, refs, root.ID))
+	contractcheck.FailErr(t, "render roots changed", err)
+
+	for kind, text := range map[string]string{"workspace": block, "notice": kick} {
+		assertNoHostPaths(t, kind, text, refs)
+		if !strings.Contains(text, "@private-folder (exact item access requires approval)") || strings.Contains(text, "(session folder)") {
+			t.Errorf("%s did not explain the exact-approval folder: %q", kind, text)
+		}
 	}
 }
 

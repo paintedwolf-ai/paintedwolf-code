@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -197,6 +198,21 @@ func (d *ProgramDispatcher) validateCandidateInFrame(ctx context.Context, paths 
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
 	return bound, review, true
+}
+
+func nativeReviewPathTargets(ctx context.Context, tc tools.ToolContext, command, cwd string, targets []commandprogram.PathTarget) []commandprogram.PathTarget {
+	resolved := absolutePathTargets(cwd, tc.Host.SessionScratchDir, targets)
+	if !tools.SupportsNativeControlPlaneRead(command) {
+		return resolved
+	}
+	for i, target := range targets {
+		if !target.Write {
+			if path := tc.ExactControlPlaneReadPath(ctx, target.Path); path != "" {
+				resolved[i].Path = path
+			}
+		}
+	}
+	return resolved
 }
 
 func absolutePathTargets(cwd, scratch string, targets []commandprogram.PathTarget) []commandprogram.PathTarget {

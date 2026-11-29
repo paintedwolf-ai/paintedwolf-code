@@ -340,7 +340,15 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 		switch rule.op {
 		case opRead:
 			pc.readRule(rule)
-		case opWrite:
+		case opWrite, opWriteData:
+			if rule.controlPlaneWrite {
+				for _, match := range rule.matches {
+					pc.fs.ControlPlaneWriteFiles = append(pc.fs.ControlPlaneWriteFiles, match.literal)
+					if rule.writeOnly {
+						pc.fs.WriteOnlyFiles = append(pc.fs.WriteOnlyFiles, match.literal)
+					}
+				}
+			}
 			if err := pc.writeRule(rule); err != nil {
 				lastPlanReadDirs.Store(pc.readDirs)
 				return linuxsandbox.Filesystem{}, err

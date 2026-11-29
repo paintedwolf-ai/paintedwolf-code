@@ -74,17 +74,34 @@ func landlockRules(fs Filesystem, abi int) ([]landlockRule, error) {
 // applyLandlock restricts the calling thread with the plan's rules. Paths that
 // do not exist at launch get no rule, so nothing can create them.
 func applyLandlock(fs Filesystem, abi int) error {
-	attr := unix.LandlockRulesetAttr{Handled_access_fs: handledAccesses(abi)}
+	rules, err := landlockRules(fs, abi)
+	if err != nil {
+		return err
+	}
+	var readOnlyPolicy []landlockRule
+	if len(fs.WriteOnlyFiles) > 0 {
+		readOnlyPolicy, err = readRulesExcluding(fs.WriteOnlyFiles)
+		if err != nil {
+			return err
+		}
+	}
+	if err := restrictFilesystem(handledAccesses(abi), rules); err != nil {
+		return err
+	}
+	if len(readOnlyPolicy) > 0 {
+		return restrictFilesystem(landlockReadExecute, readOnlyPolicy)
+	}
+	return nil
+}
+
+func restrictFilesystem(handled uint64, rules []landlockRule) error {
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: handled}
 	// Pass only the filesystem field, which every Landlock ABI defines.
 	ruleset, err := landlockCreateRuleset(&attr, unsafe.Offsetof(attr.Handled_access_net), 0)
 	if err != nil {
 		return fmt.Errorf("landlock ruleset: %w", err)
 	}
 	defer func() { _ = unix.Close(ruleset) }()
-	rules, err := landlockRules(fs, abi)
-	if err != nil {
-		return err
-	}
 	for _, rule := range rules {
 		fd, err := unix.Open(rule.path, unix.O_PATH|unix.O_CLOEXEC, 0)
 		if err != nil {
