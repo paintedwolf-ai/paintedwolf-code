@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -61,20 +62,22 @@ func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
 
 	exit, stopped, err := jobs.Lifecycle.Wait(t.Context(), s.session, handle)
 	testutil.FailErr(t, "wait for background job settlement", err)
-	output, err := processes.GetBackgroundProcessOutput(t.Context(), s.session, handle)
+	settled, err := jobs.Output.ReadCommandOutput(t.Context(), s.session, handle, 0)
 	testutil.FailErr(t, "read settled background output", err)
-	if exit == 0 || stopped {
-		t.Fatalf("background command must fail on its refused write: exit=%d stopped=%t output=%+v", exit, stopped, output)
+	if exit == 0 || stopped || settled.Output.Running {
+		t.Fatalf("background command must fail on its refused write: exit=%d stopped=%t output=%+v", exit, stopped, settled.Output)
 	}
-	witness := jobs.LedgerJobs(s.session)
-	if len(witness) != 1 || witness[0].Refusals == 0 {
-		t.Fatalf("background failure is missing a recorded sandbox refusal: ledger=%+v output=%+v", witness, output)
+	witness := settled.Confinement.Refusals()
+	if !settled.Confinement.Boundary.Applied || !slices.ContainsFunc(witness.With(confine.RecoverWriteRoot), func(refusal confine.SandboxRefusal) bool {
+		return refusal.Target == target
+	}) {
+		t.Fatalf("background failure is missing a recorded write-root refusal for %s: witness=%+v output=%+v", target, witness, settled.Output)
 	}
 	kind := wire.CheckpointKindToolApproval
 	cards, err := s.h.Sessions.Checkpoints.ListPending(t.Context(), s.session, &kind)
 	testutil.FailErr(t, "list path reviews after settlement", err)
 	if len(cards) != 1 || cards[0].ToolApproval == nil {
-		t.Fatalf("path reviews = %+v, want one card: ledger=%+v output=%+v", cards, witness, output)
+		t.Fatalf("path reviews = %+v, want one card: witness=%+v output=%+v", cards, witness, settled.Output)
 	}
 	targets := cards[0].ToolApproval.Plan.Subject.Targets
 	if len(targets) != 1 || targets[0].Kind != "write_root" || targets[0].Label != outside {
