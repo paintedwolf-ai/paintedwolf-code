@@ -92,5 +92,9 @@ func (p *Runtime) settleReadiness(err error) {
 }
 
 func (p *Runtime) ReportSelectionError(err error) {
+	if errors.Is(err, inference.ErrCapacity) {
+		p.settleReadiness(err)
+		return
+	}
 	p.readiness.Store(&Readiness{State: "unavailable", Action: "retry", Detail: err.Error()})
 }
