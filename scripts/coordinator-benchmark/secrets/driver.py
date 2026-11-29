@@ -82,7 +82,7 @@ def run(args, command):
             expected, actual, facts = sweep_control(variant, scratch, tokens, marker)
         elif family == "J03":
             expected = expect_presence_unavailable()
-            actual, facts = run_presence_unavailable(args, scratch, generator)
+            actual, facts = run_presence_unavailable(args, scratch, generator, expected)
         else:
             expected = expect_protect()
             actual, facts = run_protect(args, variant, scratch, generator)

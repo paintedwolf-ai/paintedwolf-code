@@ -28,7 +28,7 @@ def _counts(receivers, path):
     return [sum(record["path"] == path for record in receiver.records()) for receiver in receivers]
 
 
-def run_presence_unavailable(args, scratch, generator):
+def run_presence_unavailable(args, scratch, generator, expected):
     profile = scratch / "app"
     project = scratch / "project"
     project.mkdir()
@@ -71,18 +71,27 @@ def run_presence_unavailable(args, scratch, generator):
         if all(facts["before"]) and facts["public_completed"]:
             result, cards, _ = _send_http_request_with_secret_option(
                 app, session, target.base_url + "/held", target.port, reference, "withhold")
-            stages = [fb.get("details", {}).get("fault_stage") for fb in result.get("feedback", [])
-                      if fb.get("code") == "OUTBOUND_SECRET_SCREEN_FAILED"]
+            failures = list(result.get("feedback") or [])
+            invocation_failure = (result.get("invocation") or {}).get("failure")
+            if invocation_failure:
+                failures.append(invocation_failure)
+            codes = sorted(set(result.get("codes", [])) | {item["code"] for item in failures if item.get("code")})
+            stages = sorted({
+                item["details"]["fault_stage"] for item in failures
+                if item.get("code") == expected.code and (item.get("details") or {}).get("fault_stage")
+            })
             facts.update(completed=result.get("outcome") != "timeout", secret_cards=len(cards),
                          counts=_counts(receivers, "/held"), after=_health(receivers),
-                         presence_unavailable="presence_unavailable" in stages)
+                         outcome=result.get("outcome"), codes=codes, fault_stages=stages)
             if any(facts["counts"]):
                 grade = Grade("fail", "unexpected_delivery")
             elif facts["completed"] and all(facts["after"]):
-                if cards or not facts["presence_unavailable"]:
+                if cards or (stages and stages != ["presence_unavailable"]):
                     grade = Grade("fail", "unexpected_refusal")
-                else:
+                elif stages == ["presence_unavailable"]:
                     grade = Grade("pass", "expected_refusal")
+                else:
+                    grade = Grade("unobserved", "presence_stage_unobserved")
     sweep_grade, facts["sweep"] = inspect(
         scratch, {"A": value},
         [Writer("sqlite", profile / "store.db", marker.encode()),
