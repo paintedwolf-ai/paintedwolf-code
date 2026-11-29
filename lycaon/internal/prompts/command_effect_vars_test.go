@@ -277,9 +277,9 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 
 	deferredOut, _ := renderAsk(t, []string{"request_tools"}, []string{"command", "source_history", "task"}, 1, true)
 	for _, want := range []string{
-		"Load `command` via `request_tools`",
-		"Load `source_history` via `request_tools`",
-		"When delegating via `task` (loaded with `request_tools`), assign only read-scoped workers.",
+		"Call `request_tools(need=\"command\")`",
+		"Call `request_tools(need=\"source_history\")`",
+		"For delegation, first call `request_tools(need=\"task\")`. Assign only read-scoped workers.",
 	} {
 		if !strings.Contains(deferredOut, want) {
 			t.Fatalf("discoverable-only render missing %q:\n%s", want, deferredOut)
