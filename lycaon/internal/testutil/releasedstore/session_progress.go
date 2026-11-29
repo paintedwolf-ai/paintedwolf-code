@@ -10,7 +10,7 @@ import (
 
 // SeedSessionProgress populates revision 4 checklist shapes in a released store,
 // covering distinct goal headers with identical rows, a goal-only document,
-// multi-state markers, and labels exceeding 240 runes.
+// multi-state markers, Unicode label boundaries, and labels exceeding 240 runes.
 func SeedSessionProgress(t *testing.T, database *sql.DB) {
 	t.Helper()
 	ctx := t.Context()
@@ -50,6 +50,11 @@ func SeedSessionProgress(t *testing.T, database *sql.DB) {
 			id:      "00000000-0000-4000-8000-000000000024",
 			runID:   "run-long-and-markers",
 			content: "## Progress\n- [ ] " + longLabel + "\n- [~] Skip legacy shim\n- [>] Optional rollout note\n",
+		},
+		{
+			id:      "00000000-0000-4000-8000-000000000025",
+			runID:   "run-unicode-labels",
+			content: "## Progress\n- [ ] \u00a0Check output\u0085\n\u0085- [x] Keep prefix\u00a0\n",
 		},
 	}
 	for _, s := range seeds {
