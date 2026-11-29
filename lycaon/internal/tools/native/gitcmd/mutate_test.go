@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -221,7 +223,16 @@ func TestSequenceCommandsCherryPickRevertAndRebase(t *testing.T) {
 
 func TestStashRetainsIDAndPopConflictKeepsStashEntry(t *testing.T) {
 	t.Parallel()
+	beforeWork := db.ProcessWork()
+	setupStarted := time.Now()
 	h := newHarness(t)
+	setupElapsed := time.Since(setupStarted)
+	stashStarted := time.Now()
+	defer func() {
+		afterWork := db.ProcessWork()
+		t.Logf("TE05 fixture=%s stash_and_observations=%s wrapped_sql_statements=%d committed_transactions=%d",
+			setupElapsed, time.Since(stashStarted), afterWork.Statements-beforeWork.Statements, afterWork.Transactions-beforeWork.Transactions)
+	}()
 	stashPush := h.exec("git", "stash", "push", "-u", "-m", "wip-stash")
 	if stashPush.err != nil || stashPush.result.Status != 0 || stashPush.result.EffectCertainty != toolcontract.EffectCompleted {
 		t.Fatalf("stash push: %+v %v %s", stashPush.result, stashPush.err, stashPush.stderr)
