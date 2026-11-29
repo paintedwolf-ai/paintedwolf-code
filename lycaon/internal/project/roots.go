@@ -193,6 +193,9 @@ const gitRemoteHashTimeout = 3 * time.Second
 // gitRemoteHash identifies origin's repository under a bounded timeout, so ssh and https
 // spellings of one repository hash alike.
 func gitRemoteHash(ctx context.Context, dir string) string {
+	if confine.PathObservationRestricted(dir) {
+		return ""
+	}
 	ctx, cancel := context.WithTimeout(ctx, gitRemoteHashTimeout)
 	defer cancel()
 	out, code, err := gitexec.Run(gitexec.WithHostPurpose(ctx, "project_identity"), dir, []string{"remote", "get-url", "origin"}, gitexec.Opts{

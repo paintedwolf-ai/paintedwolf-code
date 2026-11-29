@@ -94,7 +94,7 @@ func RootsChangedKickData(change projectroot.RootChange, after []projectroot.Roo
 	}
 	if active, err := projectroot.ActiveRoot(after, activeRootID); err == nil {
 		activeID = active.ID
-		data["active_root"] = map[string]any{"id": active.ID, "label": active.Label}
+		data["active_root"] = map[string]any{"id": active.ID, "label": active.Label, "requires_exact_approval": confine.PathObservationRestricted(active.Path)}
 	}
 	afterRows := rootsKickRows(after, activeID)
 	data["after"] = afterRows
@@ -109,11 +109,16 @@ func rootsKickRows(roots []projectroot.RootRef, activeID string) []map[string]an
 	}
 	out := make([]map[string]any, 0, limit)
 	for _, r := range roots[:limit] {
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"id":        r.ID,
 			"label":     r.Label,
 			"is_active": activeID != "" && r.ID == activeID,
-		})
+		}
+		if confine.PathObservationRestricted(r.Path) {
+			row["requires_exact_approval"] = true
+			row["path"] = r.Path
+		}
+		out = append(out, row)
 	}
 	return out
 }

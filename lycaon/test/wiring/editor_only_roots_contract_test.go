@@ -48,11 +48,13 @@ func TestProtectedAttachmentsAppearWithoutExpandingStandingScope(t *testing.T) {
 	}
 
 	before := captureAgentView(t, h, sess)
+	var attachedRoots []wire.ProjectRoot
 	for _, root := range facts.Protected() {
 		attached := attachRootOverHTTP(t, h, sess.ProjectID, root.Path)
 		if attached.ID == "" || attached.Path != root.Path {
 			t.Fatalf("%s: attached root = %+v", root.Name, attached)
 		}
+		attachedRoots = append(attachedRoots, attached)
 	}
 	after := captureAgentView(t, h, sess)
 	if after.PromptRootCount != 1+len(facts.Protected()) {
@@ -67,9 +69,25 @@ func TestProtectedAttachmentsAppearWithoutExpandingStandingScope(t *testing.T) {
 			t.Errorf("prompt is missing exact-approval root %s", root.Name)
 		}
 	}
+	if after.RootHistoryVersion <= before.RootHistoryVersion {
+		t.Fatal("protected attachment changes did not advance root history")
+	}
 	after.PromptRows, after.PromptRootCount = before.PromptRows, before.PromptRootCount
+	after.RootHistoryVersion = before.RootHistoryVersion
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("standing scope changed after attaching protected folders\nbefore: %+v\nafter:  %+v", before, after)
+	}
+	for _, attached := range attachedRoots {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/projects/"+sess.ProjectID+"/roots/"+attached.ID, nil)
+		req.Header.Set("Authorization", "Bearer "+h.APIToken)
+		w := httptest.NewRecorder()
+		h.Server.ServeHTTP(w, req)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("detach protected root %s: status %d body %s", attached.Label, w.Code, w.Body.String())
+		}
+		if _, err := os.Stat(filepath.Join(attached.Path, "AGENTS.md")); err != nil {
+			t.Fatalf("detach must preserve the person's files: %v", err)
+		}
 	}
 }
 
