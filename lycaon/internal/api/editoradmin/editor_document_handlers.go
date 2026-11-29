@@ -458,7 +458,7 @@ func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Reques
 	case errors.Is(err, projectsource.ErrSourcePathDenied):
 		s.responses.Fail(w, wire.ApiErrorCodeSourcePathDenied, "source path is outside the project")
 	case errors.Is(err, editordoc.ErrRecoveryUnavailable):
-		s.responses.Fail(w, wire.ApiErrorCodeSourceReadOnly, "This editor draft needs its original device vault. The working file can still be read independently.")
+		s.responses.FailDetails(w, wire.ApiErrorCodeSourceReadOnly, map[string]any{"reason": "editor_recovery_unavailable"}, "This editor draft needs its original device vault. The working file can still be read independently.")
 	case errors.Is(err, editordoc.ErrReadOnly):
 		s.responses.Fail(w, wire.ApiErrorCodeSourceReadOnly, "the file is read-only")
 	case errors.Is(err, projectsource.ErrSourceBinary):
