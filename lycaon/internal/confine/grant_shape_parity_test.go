@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -291,7 +292,7 @@ conn.close()
 time.sleep(30)
 `
 	c.Roots = liveBoundaryRoots(c.Roots...)
-	cmd, cleanup, err := confine.Command(t.Context(), self, requirePython(t), []string{"-c", probe, strconv.Itoa(int(port))}, c)
+	cmd, cleanup, err := confinetest.Command(t.Context(), self, requirePython(t), []string{"-c", probe, strconv.Itoa(int(port))}, c)
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	cmd.WaitDelay = 5 * time.Second

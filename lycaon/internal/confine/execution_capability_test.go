@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	pwexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -44,7 +45,7 @@ func TestHostExecutionSelectsExplicitUnconfinedCommand(t *testing.T) {
 	if report.Confined || !report.HostExecution {
 		t.Fatalf("misleading report: %+v", report)
 	}
-	command, cleanup, err := confine.Command(t.Context(), "not-the-helper", "/usr/bin/true", nil, *c)
+	command, cleanup, err := confinetest.Command(t.Context(), "not-the-helper", "/usr/bin/true", nil, *c)
 	testutil.FailErr(t, "build host command", err)
 	defer cleanup()
 	wantArgs := []string{"not-the-helper", "__confine-exec", "--profile-fd", "3", "--launch-host-execution", "--", "/usr/bin/true"}

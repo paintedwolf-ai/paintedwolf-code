@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -46,7 +47,7 @@ func TestControlPlaneReadPermitAppliesToOneConfinedLaunch(t *testing.T) {
 		if cat "$2" 2>/dev/null; then exit 91; fi
 		if printf changed > "$1" 2>/dev/null; then exit 92; fi
 	`
-	cmd, closeCommand, err := confine.Command(t.Context(), self, "/bin/sh",
+	cmd, closeCommand, err := confinetest.Command(t.Context(), self, "/bin/sh",
 		[]string{"-c", script, "one-use-reader", target, sibling}, c)
 	testutil.FailErr(t, "build reviewed command", err)
 	out, err := cmd.Output()
@@ -92,7 +93,7 @@ func TestControlPlaneWritePermitDoesNotAuthorizeReading(t *testing.T) {
 		if ln "$1" "$3" 2>/dev/null; then exit 93; fi
 		printf reviewed > "$1"
 	`
-	cmd, closeCommand, err := confine.Command(t.Context(), self, "/bin/sh",
+	cmd, closeCommand, err := confinetest.Command(t.Context(), self, "/bin/sh",
 		[]string{"-c", script, "one-use-writer", target, sibling, filepath.Join(root, "export")}, c)
 	testutil.FailErr(t, "build write-only command", err)
 	out, err := cmd.CombinedOutput()
@@ -127,7 +128,7 @@ func TestControlPlaneCreationCannotReplaceEntryAfterBinding(t *testing.T) {
 	testutil.FailErr(t, "bind creation command", err)
 	defer lease.Close(t.Context())
 	testutil.FailErr(t, "publish somebody else's file", os.WriteFile(target, []byte("existing"), 0o600))
-	_, cleanup, err := confine.Command(t.Context(), self, "/bin/true", nil, c)
+	_, cleanup, err := confinetest.Command(t.Context(), self, "/bin/true", nil, c)
 	cleanup()
 	if err == nil {
 		t.Fatal("a changed entry was admitted to the confined launch")
@@ -168,7 +169,7 @@ func TestReviewedAncestorGrantProtectsStateAndAllowsOrdinaryWrites(t *testing.T)
 		if printf changed > "$state"; then exit 92; fi
 		if cat "$state"; then exit 93; fi
 	`
-	cmd, cleanup, err := confine.Command(t.Context(), self, "/bin/sh",
+	cmd, cleanup, err := confinetest.Command(t.Context(), self, "/bin/sh",
 		[]string{"-c", script, "reviewed-ancestor", home, config, protected}, c)
 	testutil.FailErr(t, "build confined fixture command", err)
 	out, err := cmd.CombinedOutput()

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -150,7 +151,7 @@ func TestProfileIsNotStagedInAFile(t *testing.T) {
 		before[e.Name()] = true
 	}
 
-	cmd, cleanup, err := confine.Command(context.Background(), self, "true", nil, c)
+	cmd, cleanup, err := confinetest.Command(context.Background(), self, "true", nil, c)
 	testutil.FailErr(t, "confine.Command failed", err)
 	defer cleanup()
 	for _, arg := range cmd.Args {

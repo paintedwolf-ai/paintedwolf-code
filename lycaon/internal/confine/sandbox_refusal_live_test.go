@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -20,7 +21,7 @@ func refusalsOf(t *testing.T, self string, roots []string, name string, args ...
 	c := &confine.Confinement{Roots: roots, Network: confine.NetworkDeny}
 	lease, err := confine.BindAction(c, confine.EgressCommand{SessionID: "refusal-live", ToolName: "command", CommandLine: name})
 	testutil.FailErr(t, "bind action", err)
-	cmd, cleanup, err := confine.Command(context.Background(), self, name, args, *c)
+	cmd, cleanup, err := confinetest.Command(context.Background(), self, name, args, *c)
 	testutil.FailErr(t, "build confined command", err)
 	out, _ := cmd.CombinedOutput()
 	cleanup()

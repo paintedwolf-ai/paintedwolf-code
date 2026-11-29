@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -38,7 +39,7 @@ func runMetadata(t *testing.T, c confine.Confinement, script []string, input *os
 	self := requireLinuxSandbox(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{"-test.run=^TestLinuxMetadataProbeProcess$"}, c)
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{"-test.run=^TestLinuxMetadataProbeProcess$"}, c)
 	testutil.FailErr(t, "prepare metadata command", err)
 	defer cleanup()
 	cmd.Stdin = input

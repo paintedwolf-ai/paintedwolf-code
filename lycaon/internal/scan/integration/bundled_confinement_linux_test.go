@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -51,7 +52,7 @@ else:
 `
 	self, err := os.Executable()
 	testutil.FailErr(t, "scanner helper executable", err)
-	cmd, cleanup, err := confine.Command(t.Context(), self, python, []string{"-I", "-c", script, input, result}, *box)
+	cmd, cleanup, err := confinetest.Command(t.Context(), self, python, []string{"-I", "-c", script, input, result}, *box)
 	testutil.FailErr(t, "confined scanner fixture", err)
 	defer cleanup()
 	if data, err := cmd.CombinedOutput(); err != nil {
