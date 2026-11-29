@@ -175,7 +175,8 @@ class PwClient:
                 raw = resp.read()
                 return resp.status, json.loads(raw.decode("utf-8")) if raw else None
         except urllib.error.HTTPError as e:
-            err_body = e.read().decode("utf-8", errors="replace")
+            with e:
+                err_body = e.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"{method} {path} -> HTTP {e.code}: {err_body}") from e
 
 

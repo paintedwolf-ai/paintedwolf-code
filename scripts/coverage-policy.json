@@ -65,6 +65,10 @@
       "portable Python installed qualification": {
         "start": "scripts/portable-python-qual/native-qual",
         "pattern": "test_*.py"
+      },
+      "portable Python receipt grading": {
+        "start": "scripts/portable-python-qual/paired",
+        "pattern": "test_receipt_grader.py"
       }
     }
   }
