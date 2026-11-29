@@ -293,18 +293,3 @@ func (s *Store) AccountJobsTx(ctx context.Context, tx *sql.Tx, jobIDs []string) 
 	}
 	return nil
 }
-
-// AccountJobs records that the coordinator accounted for the results of the
-// named jobs' rounds. Jobs without a worker round are skipped, and a result
-// already accounted for keeps its first accounting.
-func (s *Store) AccountJobs(ctx context.Context, jobIDs []string) error {
-	tx, err := s.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := s.AccountJobsTx(ctx, tx, jobIDs); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
