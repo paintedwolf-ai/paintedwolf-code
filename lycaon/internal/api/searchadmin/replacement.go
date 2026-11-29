@@ -27,6 +27,11 @@ func (s *Handler) HandlePreviewSearchReplacement(w http.ResponseWriter, r *http.
 	}
 	origin := strings.TrimSpace(req.OriginProjectID)
 	compileCtx := s.searchCompileContext(r.Context(), origin)
+	if origin != "" {
+		compileCtx.AttachedProjectIDs = func() ([]string, error) {
+			return []string{origin}, nil
+		}
+	}
 	compileCtx.IncludeDependencies = req.IncludeDependencies
 	compileCtx.Flags = matchFlagsFromReplacePreview(req)
 	plan, err := search.CompileQuery(query, compileCtx)
@@ -97,6 +102,9 @@ func (s *Handler) HandleApplySearchReplacement(w http.ResponseWriter, r *http.Re
 		return
 	}
 	compileCtx := s.searchCompileContext(r.Context(), origin)
+	compileCtx.AttachedProjectIDs = func() ([]string, error) {
+		return []string{origin}, nil
+	}
 	compileCtx.Flags = matchFlagsFromReplaceApply(req)
 	plan, err := search.CompileQuery(query, compileCtx)
 	if err != nil {
@@ -152,9 +160,9 @@ func (s *Handler) HandleApplySearchReplacement(w http.ResponseWriter, r *http.Re
 		if s.writeSearchQueryError(w, err) {
 			return
 		}
-		if errors.Is(err, projectsource.ErrSourceMutationConflict) || errors.Is(err, projectsource.ErrSourceMutationDiverged) ||
-			errors.Is(err, projectsource.ErrSourceWriteConflict) || errors.Is(err, projectsource.ErrSourceNotFound) ||
-			errors.Is(err, projectsource.ErrSourcePathDenied) {
+		if errors.Is(err, projectsource.ErrSourceBusy) || errors.Is(err, projectsource.ErrSourceMutationConflict) ||
+			errors.Is(err, projectsource.ErrSourceMutationDiverged) || errors.Is(err, projectsource.ErrSourceWriteConflict) ||
+			errors.Is(err, projectsource.ErrSourceNotFound) || errors.Is(err, projectsource.ErrSourcePathDenied) {
 			s.writeSourceError(w, r, err)
 			return
 		}
