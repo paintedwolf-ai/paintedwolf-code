@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
@@ -289,12 +290,21 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}); err != nil {
 		return api.Message{}, err
 	}
+	observerMessage := observedRow(msg)
 	if rescreen {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM event_outbox WHERE topic=? AND session_id=? AND json_extract(data_json,'$.message.id')=?", api.EventTopicMessage, sessionID, messageID); err != nil {
+		// Preserve append/patch delivery order for clients still catching up.
+		// Keep the sequence of each pending event and replace its rendered row.
+		projected, err := json.Marshal(observerMessage)
+		if err != nil {
+			return api.Message{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE event_outbox
+			SET data_json=json_set(data_json,'$.message',json_set(json(?),'$.seq',json_extract(data_json,'$.seq')))
+			WHERE topic=? AND session_id=? AND CASE WHEN json_valid(data_json) THEN json_extract(data_json,'$.message.id') END=?`,
+			string(projected), api.EventTopicMessage, sessionID, messageID); err != nil {
 			return api.Message{}, err
 		}
 	}
-	observerMessage := observedRow(msg)
 	if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicMessage, events.PublishKey{Project: projectID, Session: sessionID}, api.MessageEvent{
 		SessionID: sessionID, Op: api.MessageChangePatch, Seq: observerMessage.Seq, Message: observerMessage,
 	}); err != nil {
