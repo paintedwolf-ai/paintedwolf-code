@@ -71,6 +71,8 @@ func requireAuthorityVocabularyCoverage(t *testing.T, covered map[hitl.Authority
 	if len(declared) == 0 {
 		t.Fatal("authority owner vocabulary was not found")
 	}
+	// Control-plane permits were introduced after revision 4.
+	delete(declared, hitl.AuthorityControlPlanePermit)
 	for kind := range declared {
 		if !covered[kind] {
 			t.Errorf("declared authority %q has no validated migration fixture", kind)

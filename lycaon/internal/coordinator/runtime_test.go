@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -140,6 +141,9 @@ func TestRuntimeBetweenTurnAskToAgentUpgradeEmitsAgentEnabledOnce(t *testing.T) 
 	ask := api.SessionModeAsk
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Mode: &ask, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create Ask session", err)
+
+	_, err = st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	testutil.FailErr(t, "latch Ask turn start", err)
 
 	_, err = rt.RunPrompt(ctx, promptloop.PromptRunInput{
 		SessionID: sess.ID, Session: sess,
