@@ -40,6 +40,7 @@ type Service struct {
 	credentialDecisions        credentialDecisions
 	authorship                 touchedpaths.AuthoredSource
 	candidateReader            candidateReader
+	optionalReads              optionalReadNotices
 }
 
 // observeSocketResources names the host resources whose local service each
@@ -67,10 +68,14 @@ func (m *Service) FillSessionFacts(ctx context.Context, gc *oar.GuardContext, se
 		gc.Session.ProjectID = sess.ProjectID
 		gc.Session.SessionID = sess.ID
 		gc.Session.SessionPosture = string(sess.Posture)
+		gc.Session.SessionMode = string(sess.Mode)
 		gc.Session.Principal = sess.OwnerPersonID
 		gc.Session.WorkerLeg = sess.IsWorkerChild()
-		if sess.ParentSessionID == "" {
+		if !gc.Session.WorkerLeg {
 			gc.Session.Role = "coordinator"
+			if gc.Session.Surface == "" && m.surface != nil && sess.ID != "" {
+				gc.Session.Surface = m.surface.PromptTurnSurfaceID(sess.ID)
+			}
 		}
 		gc.RegisterProvider("profile", func(gc *oar.GuardContext) error {
 			profile, err := m.profiles.PromptToolProfile(ctx, sess)

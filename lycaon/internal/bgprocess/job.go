@@ -67,6 +67,37 @@ func (r TerminationReason) DeliversToSession() bool {
 
 type terminationReasonKey struct{}
 
+type causeTerminationReason struct {
+	err    error
+	reason TerminationReason
+}
+
+func (e causeTerminationReason) Error() string {
+	if e.err != nil {
+		return e.err.Error()
+	}
+	return string(e.reason)
+}
+
+func (e causeTerminationReason) Unwrap() error { return e.err }
+
+// WithCauseReason attaches a typed termination reason to a cancellation cause.
+func WithCauseReason(cause error, reason TerminationReason) error {
+	if reason == "" {
+		return cause
+	}
+	return causeTerminationReason{err: cause, reason: reason}
+}
+
+// TerminationReasonOf returns the typed termination reason carried by err, if any.
+func TerminationReasonOf(err error) TerminationReason {
+	var typed causeTerminationReason
+	if errors.As(err, &typed) {
+		return typed.reason
+	}
+	return ""
+}
+
 // WithTerminationReason records the outer teardown reason on ctx when none is already set.
 func WithTerminationReason(ctx context.Context, reason TerminationReason) context.Context {
 	if ctx == nil || reason == "" {
@@ -82,6 +113,9 @@ func WithTerminationReason(ctx context.Context, reason TerminationReason) contex
 func TerminationReasonFromContext(ctx context.Context, fallback TerminationReason) TerminationReason {
 	if ctx != nil {
 		if reason, ok := ctx.Value(terminationReasonKey{}).(TerminationReason); ok && reason != "" {
+			return reason
+		}
+		if reason := TerminationReasonOf(context.Cause(ctx)); reason != "" {
 			return reason
 		}
 	}
@@ -107,22 +141,20 @@ type CompletionPublisher func(ctx context.Context, completion Completion)
 
 // PipelineSpec is the complete, immutable identity and lifecycle policy for a command job.
 type PipelineSpec struct {
-	IsCheck          bool
-	SourceRevision   string
-	SourceRootDigest string
-	Cwd              string
-	SessionID        string
-	RootSessionID    string
-	ProjectID        string
-	Request          hostcmd.Request
-	Runner           *hostcmd.Runner
-	Mode             JobMode
-	OriginTool       string
-	ToolCallID       string
-	RunID            string
-	Timeout          time.Duration
-	AllowConcurrent  bool
-	Facts            confine.SpawnFacts
+	IsCheck         bool
+	Cwd             string
+	SessionID       string
+	RootSessionID   string
+	ProjectID       string
+	Request         hostcmd.Request
+	Runner          *hostcmd.Runner
+	Mode            JobMode
+	OriginTool      string
+	ToolCallID      string
+	RunID           string
+	Timeout         time.Duration
+	AllowConcurrent bool
+	Facts           confine.SpawnFacts
 }
 
 // JobSnapshot is the bounded command ledger exposed to coordinator assembly.
@@ -164,6 +196,10 @@ func (e *StartConflict) Unwrap() error { return e.Kind }
 
 // Completion is the terminal, host-authoritative result for one command job.
 type Completion struct {
+	ExitObservation *ExitObservation
+	ProgramStop     ProgramStop
+	// ReleaseNotices returns admission after the completion consumer finishes.
+	ReleaseNotices   func()
 	IsCheck          bool
 	SourceRevision   string
 	SourceRootDigest string

@@ -6,6 +6,7 @@ import shlex
 import time
 import uuid
 
+from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
 from verification_lifecycle.terminal import retained
 from verification_history import estimate, read_history
@@ -65,6 +66,17 @@ def foreground_git_environment(environment):
             env[f"GIT_CONFIG_KEY_{count}"], env[f"GIT_CONFIG_VALUE_{count}"] = key, value
             count += 1
     env["GIT_CONFIG_COUNT"] = str(count)
+    return env
+
+
+def go_stage_environment(environment, workers, packages, race):
+    env = dict(environment)
+    env.setdefault("GO_TEST_P", str(len(packages)))
+    if race:
+        env.setdefault("GOMAXPROCS", str(max(2, workers // len(packages))))
+        if (cap := race_worker_cap(packages)) is not None:
+            for name in ("GOMAXPROCS", "GO_TEST_PARALLEL"):
+                env[name] = str(min(int(env.get(name, cap)), cap))
     return env
 
 

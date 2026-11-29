@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -145,7 +146,7 @@ func reportTopology(t *testing.T, message api.Message) bool {
 		ID: "reporttest", Version: "1.0.0",
 		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
-			{ID: "report", CompleteWhen: workflowdef.CompleteWhenGatesSatisfied, Gates: []string{"topology_report_delivered"}, Next: "done"},
+			{ID: "report", CompleteWhen: vocabulary.CompleteWhenGatesSatisfied, Gates: []string{"topology_report_delivered"}, Next: "done"},
 			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
 		},
 	})
@@ -406,8 +407,8 @@ func TestWorkerCoordinateRepairsToTheOfferedBareHandle(t *testing.T) {
 	r.deps.Context.Limits = loopTestLimits(4)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	var kick string
-	r.deps.Closeout.RenderHostKick = func(ctx context.Context, id string, data map[string]any) (string, error) {
-		rendered, err := engine.RenderKick(ctx, id, data)
+	r.deps.Closeout.RenderHostKick = func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
+		rendered, err := engine.RenderKick(ctx, reader, id, data)
 		kick = rendered
 		return rendered, err
 	}

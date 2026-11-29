@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -383,6 +384,13 @@ func (b feedBudgets) RequestBudget(ctx context.Context, _ string, req modelcall.
 	return catalog.RequestBudget(ctx, req)
 }
 
+func requestForWithRecall(t *testing.T, sess *api.Session, frame string, rows []api.Message) modelcall.CompletionRequest {
+	t.Helper()
+	req := requestFor(sess, frame, rows)
+	req.Tools = []tools.ToolMeta{recallToolMeta(t)}
+	return req
+}
+
 func requestFor(sess *api.Session, frame string, rows []api.Message) modelcall.CompletionRequest {
 	standing := api.Message{ID: "standing", Role: api.MessageRoleSystem, ContextPinned: true, Content: frame}
 	return modelcall.CompletionRequest{Model: sess.Model, Messages: append([]api.Message{standing}, rows...)}
@@ -462,7 +470,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
 		hard := svc.compactionConfig(t.Context(), sess).HardCeilingTokens
-		fitted, err := svc.FitRequest(t.Context(), sess, history, requestFor(sess, frame, history), feedBudgets{feed}, nil)
+		fitted, err := svc.FitRequest(t.Context(), sess, history, requestForWithRecall(t, sess, frame, history), feedBudgets{feed}, nil)
 		testutil.FailErr(t, "bounded representation", err)
 		if input := modelcall.EstimateRequestInput(fitted); input > hard {
 			t.Fatalf("input %d exceeds hard ceiling %d", input, hard)
@@ -490,9 +498,9 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 }
 
 func TestRestoredCoverageNeverClipsSummaryProse(t *testing.T) {
-	prior := &messageview.Continuation{ThroughOrd: 80, SummaryThroughOrd: 60, Reason: "summarized",
+	prior := &messageview.Continuation{ThroughOrd: 80, SummaryThroughOrd: 60, Reason: "summarized", RecordedRows: 3,
 		Summary: messageview.ContinuationSummary{Facts: []string{"fact"}},
-		Sources: []messageview.ContinuationSource{{MessageID: "kept", Ord: 40}, {MessageID: "restored", Ord: 70}}}
+		Sources: []messageview.ContinuationSource{{MessageID: "kept", Ord: 40, Command: "go test ./inventory"}, {MessageID: "restored", Ord: 70, Conclusion: "Inventory checks passed."}}}
 	for _, tc := range []struct {
 		name      string
 		tailStart int64
@@ -501,13 +509,14 @@ func TestRestoredCoverageNeverClipsSummaryProse(t *testing.T) {
 		facts     int
 		reason    string
 		sources   int
+		recorded  int
 	}{
-		{name: "tail after the summary keeps it", tailStart: 71, through: 70, summary: 60, facts: 1, reason: "summarized", sources: 2},
-		{name: "tail inside the summary drops prose", tailStart: 50, through: 49, reason: "references_only", sources: 1},
+		{name: "tail after the summary keeps it", tailStart: 71, through: 70, summary: 60, facts: 1, reason: "summarized", sources: 2, recorded: 2},
+		{name: "tail inside the summary drops prose", tailStart: 50, through: 49, reason: "references_only", sources: 1, recorded: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := restoredCoverage(prior, tc.tailStart)
-			if got.ThroughOrd != tc.through || got.SummaryThroughOrd != tc.summary || len(got.Summary.Facts) != tc.facts || got.Reason != tc.reason || len(got.Sources) != tc.sources {
+			if got.ThroughOrd != tc.through || got.SummaryThroughOrd != tc.summary || len(got.Summary.Facts) != tc.facts || got.Reason != tc.reason || len(got.Sources) != tc.sources || got.RecordedRows != tc.recorded || !got.RecordedRowsClipped {
 				t.Fatalf("restored coverage = %+v", got)
 			}
 		})

@@ -15,12 +15,15 @@ from verification_batch import active_members, child_options, stop_child, write_
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
-                                    order_of, profile)
+                                    go_stage_environment, order_of, profile)
 from verification_health import identity
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
 from verification_state import read_json, read_state, write_json
+
+if os.name != "nt":
+    from verification_lifecycle.run_lease import operation_temp, temp_environment
 
 MAX_ADDED_PACKAGES = 16
 
@@ -255,7 +258,9 @@ class StageEvents:
         fresh = set()
         for event in self.lines("events"):
             if isinstance(event.get("package"), str) and type(event.get("exit_code")) is int and event["exit_code"] > 0:
-                self.known[event["package"]] = {key: event[key] for key in ("output", "tests", "resource_limit") if key in event}
+                self.known[event["package"]] = {
+                    key: event[key] for key in ("output", "tests", "resource_limit", "memory") if key in event
+                }
                 fresh.add(event["package"])
         for event in self.lines("raw"):
             if event.get("Action") == "fail" and isinstance(event.get("Package"), str) and not event.get("Test"):
@@ -322,6 +327,10 @@ class Executor:
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
             options = child_options()
             options["pass_fds"] = (*options.get("pass_fds", ()), reservation.file.fileno())
+            if os.name != "nt":
+                temp, temp_lease = files.enter_context(operation_temp("stage"))
+                env = temp_environment(env, temp)
+                options["pass_fds"] = (*options["pass_fds"], temp_lease)
             output = files.enter_context(log.open("wb"))
             error_output = files.enter_context(errors.open("wb")) if errors else subprocess.STDOUT
             child = None
@@ -534,9 +543,6 @@ class Executor:
             env.update(PW_TEST_STAGE_RESULT=str(result_path), PW_TEST_STAGE_RAW=str(raw),
                        PW_TEST_STAGE_EVENTS=str(events), PW_TEST_STAGE_ID=stage_id,
                        PW_TEST_BATCH_DIRECTORY=str(self.directory))
-            env.setdefault("GO_TEST_P", str(len(packages)))
-            if "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"]):
-                env.setdefault("GOMAXPROCS", "2")
         names = sorted({s["name"] for _, s, _, _ in peers})
         print(f"test execution: {stage_id}: {', '.join(names)} ({len(consumers)} requests); log {log}", flush=True)
         reservation = Reservation(self.queue, self.queue.lock_file, self.plan["batch"]["ticket"],
@@ -544,6 +550,9 @@ class Executor:
                                   self.arrival(consumers))
         reservation.__enter__()
         try:
+            if first["kind"] == "go":
+                race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
+                env = go_stage_environment(env, reservation.entry["workers"], packages, race)
             future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation)
         except BaseException:
             reservation.__exit__(None, None, None)
@@ -636,9 +645,12 @@ class Executor:
                     "failed" if action == "fail" else "passed")
                 if package in failures:
                     status = "failed"
-                cache[package] = {"status": status, "exit_code": {"passed": 0, "failed": 1, "unverified": 2}[status],
-                                  "stage_id": stage_id, "log": str(log), "report": str(result_path),
-                                  **failures.get(package, {})}
+                entry = {"status": status, "exit_code": {"passed": 0, "failed": 1, "unverified": 2}[status],
+                         "stage_id": stage_id, "log": str(log), "report": str(result_path),
+                         **failures.get(package, {})}
+                if isinstance(outcomes.get(package, {}).get("memory"), dict):
+                    entry["memory"] = outcomes[package]["memory"]
+                cache[package] = entry
             scans = [outcomes[p]["child_scan_seconds"] for p in packages if "child_scan_seconds" in outcomes.get(p, {})]
             if scans:
                 print(f"test execution: {stage_id}: child process scans took {sum(scans):.1f} s over "

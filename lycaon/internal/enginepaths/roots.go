@@ -22,6 +22,7 @@ const (
 	// CacheDirName groups rebuildable caches that have their own subtree.
 	CacheDirName              = "cache"
 	DecideCacheDirName        = "decide"
+	OpengrepRuntimeDirName    = "opengrep-runtime"
 	SourceCatalogDirName      = "sourcecatalog"
 	SessionWorktreesDirName   = "session-worktrees"
 	SessionCheckpointsDirName = "session-checkpoints"
@@ -88,6 +89,12 @@ func SourceCatalogCacheRootUnder(stateRoot string) string {
 	return filepath.Join(strings.TrimSpace(stateRoot), CacheDirName, SourceCatalogDirName)
 }
 
+// OpengrepRuntimeRootUnder returns the host-prepared read-only runtime store
+// for the bundled OpenGrep engine, keyed by installed binary digest.
+func OpengrepRuntimeRootUnder(stateRoot string) string {
+	return filepath.Join(strings.TrimSpace(stateRoot), CacheDirName, OpengrepRuntimeDirName)
+}
+
 // PricingCacheRootUnder returns the pricing-feed disk cache directory.
 func PricingCacheRootUnder(stateRoot string) string {
 	return filepath.Join(strings.TrimSpace(stateRoot), PricingCacheDirName)
@@ -134,6 +141,9 @@ func ProjectCheckpointDir(checkpointRoot, projectDir string) string {
 	return filepath.Join(strings.TrimSpace(checkpointRoot), ProjectKey(projectDir))
 }
 
+// ActionWorkRootUnder holds private staging directories for active tool invocations.
+func ActionWorkRootUnder(stateRoot string) string { return filepath.Join(stateRoot, "action-work") }
+
 // ScratchRootUnder returns the parent of every session's scratch folder. Only
 // the engine writes it, so no agent can replace another session's folder.
 func ScratchRootUnder(stateRoot string) string {
@@ -163,7 +173,5 @@ func AgentWorkspaceRootsUnder(stateRoot string) []string {
 		WorkerBranchesRootUnder(stateRoot),
 		SessionWorktreesRootUnder(stateRoot),
 		BrowserCacheRootUnder(stateRoot),
-		// Confined commands read the host-key mirror.
-		SSHRootUnder(stateRoot),
 	}
 }

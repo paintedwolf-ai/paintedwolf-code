@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/projectliveness"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"io"
 	"log/slog"
@@ -53,6 +54,7 @@ type ServeApp struct {
 	CoordinatorRuntime   *coordinator.Runtime
 	AgentRegistry        *orchestration.MemoryAgentRegistry
 	ToolRegistry         *tools.DefaultRegistry
+	Commands             *toolhost.CommandServices
 	DB                   db.ReadHandle
 	Events               events.ReplayHub
 	ConfigRoot           string
@@ -102,7 +104,9 @@ func (a *ServeApp) Close() error {
 	a.stopRunnersWithin(drainCtx)
 	if a.Server != nil {
 		a.Server.StopBackground(drainCtx)
-		a.Server.WaitForBackground(drainCtx)
+		if err := a.Server.WaitForBackground(drainCtx); err != nil {
+			slog.Warn("background work did not reach a fixed point during serve drain", "err", err)
+		}
 	}
 	cancelDrain()
 
@@ -110,8 +114,8 @@ func (a *ServeApp) Close() error {
 	releaseCtx, cancelRelease := context.WithTimeout(context.Background(), resourceReleaseTimeout)
 	defer cancelRelease()
 	if a.Server != nil {
-		a.Server.WaitForBackground(releaseCtx)
-		if err := releaseCtx.Err(); err != nil {
+		if err := a.Server.WaitForBackground(releaseCtx); err != nil {
+			slog.Warn("background work did not reach a fixed point before resource release", "err", err)
 			return err
 		}
 	}
@@ -205,7 +209,11 @@ func (a *ServeApp) Run(ctx context.Context) error {
 	}
 
 	if a.projects != nil && a.eventPub != nil {
-		sock, err := clisocket.Listen(ctx, a.projects, a.eventPub)
+		var models clisocket.LocalModels
+		if a.Server != nil && a.Server.Admin.Models != nil {
+			models = a.Server.Admin.Models
+		}
+		sock, err := clisocket.Listen(ctx, a.projects, a.eventPub, models)
 		if err != nil {
 			slog.WarnContext(ctx, "cli socket unavailable", "err", err)
 		} else {

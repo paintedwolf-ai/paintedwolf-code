@@ -28,14 +28,14 @@ func testProcedureReader(t *testing.T, profileID string, offered []string) promp
 	if visible == nil {
 		visible = []string{}
 	}
-	reader, err := prompts.NewReader(prompts.ReaderInput{
-		ProfileID: profileID,
+	reader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
-		Plan:      toolsurface.Compile(offered, nil),
-		Loaded:    loaded,
-		Visible:   visible,
 		RootCount: 1,
 		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: profileID,
+		Plan:      readerLoadedPlan(toolsurface.Compile(offered, nil), loaded),
+		Offered:   readerLoadedOffer(toolsurface.Compile(offered, nil), visible, loaded),
 	})
 	testutil.FailErr(t, "new reader", err)
 	return reader
@@ -45,7 +45,7 @@ func TestToolProceduresRenderTheUnitsTheirOfferedToolsAttach(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
 	catalog, err := renderer.UnitCatalog()
 	testutil.FailErr(t, "load instruction catalog", err)
-	selection := promptunit.Selection{Host: promptunit.HostCoordinator, Held: map[string]bool{"command_mutation": true, "update_progress": true}}
+	selection := promptunit.Selection{Host: promptunit.HostCoordinator, Held: map[string]bool{"command_external_exec": true, "update_progress": true}}
 	rendered := catalog.Rendered(selection)
 	for _, id := range []string{"coordinator-progress-procedure", "visual-show-the-design"} {
 		found := false

@@ -153,9 +153,12 @@ type Mutations struct {
 	SourceLedger    *sourceledger.Store
 	SourceMutations *projectsource.SourceMutationService
 	Workspace       *Workspace
-	background      *taskgroup.Group
-	operations      Operations
-	responses       *httpio.Responder
+	// SyncWindow replaces the one-second synchronous response window for newly
+	// admitted source requests when non-nil; nil uses time.NewTimer(time.Second).
+	SyncWindow func(ctx context.Context) <-chan struct{}
+	background *taskgroup.Group
+	operations Operations
+	responses  *httpio.Responder
 }
 
 type Presentation struct {
@@ -176,6 +179,7 @@ type Review struct {
 }
 
 type Trees struct {
+	LocationAccess  func(chat, project, anchor string, exact bool) *wire.SourceLocationAccess
 	Presentation    *Presentation
 	ProjectRegistry project.Registry
 	Review          *Review
@@ -260,7 +264,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	// Editor publications share source path reservations.
 	deps.EditorDocuments.SetSourcePaths(deps.SourceMutations.Paths)
 
-	editor := editoradmin.New(responses, background, editoradmin.Dependencies{EditorClients: deps.EditorClients, EditorDocuments: deps.EditorDocuments, ProjectViews: deps.ProjectViews, Events: deps.Events, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionStore: deps.SessionStore.Sessions, TryRunPromotion: deps.TryRunPromotion})
+	editor := editoradmin.New(responses, background, editoradmin.Dependencies{EditorClients: deps.EditorClients, EditorDocuments: deps.EditorDocuments, ProjectViews: deps.ProjectViews, Events: deps.Events, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, TryRunPromotion: deps.TryRunPromotion})
 	sourceViews := &sourceViewService{}
 	sourceReaders := sourcecomparison.NewCache(nil)
 	warmupPolls := newWarmupClock()

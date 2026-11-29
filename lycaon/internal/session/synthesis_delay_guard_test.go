@@ -42,6 +42,7 @@ func newSynthesisDelayManager(t *testing.T) (*Host, *api.Session, *sessionstore.
 		Posture: api.SessionPostureBuild,
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create coordinator session", err)
+	testdbseed.InsertWorkflowRun(t, store.DB(), "run-"+sess.ID, sess.ID, testdbseed.DefaultProjectID)
 	rejectFmt := guidance.NewStaticRejectFormatter(hints)
 	mgr := NewHost(store, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	mgr.SetProgressStore(progress.NewSQLStore(store.DB()))
@@ -284,8 +285,8 @@ func (s stubWorkflowManifest) ActivePhaseGuardState(context.Context, string) wor
 	return workflowfacts.WorkflowPhaseGuardState{}
 }
 func (s stubWorkflowManifest) AllowedAgents(context.Context, string) []string { return nil }
-func (s stubWorkflowManifest) ResolvedRequest(context.Context, string) workflowfacts.ResolvedWorkflowRequest {
-	return workflowfacts.ResolvedWorkflowRequest{}
+func (s stubWorkflowManifest) ResolvedRequest(context.Context, string) (workflowfacts.ResolvedWorkflowRequest, error) {
+	return workflowfacts.ResolvedWorkflowRequest{}, nil
 }
 
 func (s stubWorkflowManifest) ActiveManifest(context.Context, string) (workflowfacts.ActiveWorkflowManifest, bool) {

@@ -57,7 +57,7 @@ type WorkflowPolicy interface {
 	AssertSessionCompletion(context.Context, string) error
 	AllowedAgents(ctx context.Context, sessionID string) []string
 	ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool)
-	ResolvedRequest(ctx context.Context, sessionID string) workflowfacts.ResolvedWorkflowRequest
+	ResolvedRequest(ctx context.Context, sessionID string) (workflowfacts.ResolvedWorkflowRequest, error)
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
 	ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) bool
 }
@@ -148,6 +148,7 @@ func (m *Host) SetWorkflowDomains(v *WorkflowDomains) {
 
 	m.Coordinator.Control.Workflow = nil
 	m.Coordinator.Control.WorkerCycles = nil
+	m.Coordinator.Context.ActivateAgentWorkflow = nil
 	m.Coordinator.Projection.Workflow = nil
 	m.Coordinator.Projection.Reviews = nil
 	m.Coordinator.Assembly.Workflow = promptsource.AssemblyWorkflow{}
@@ -155,6 +156,14 @@ func (m *Host) SetWorkflowDomains(v *WorkflowDomains) {
 	if v != nil {
 		m.Coordinator.Control.Workflow = v.Policy
 		m.Coordinator.Control.WorkerCycles = v.Fanout
+		if ambient, ok := v.Ambient.(interface {
+			EnsureSessionWorkflow(context.Context, string) (*api.WorkflowRun, error)
+		}); ok {
+			m.Coordinator.Context.ActivateAgentWorkflow = func(ctx context.Context, id string) error {
+				_, err := ambient.EnsureSessionWorkflow(ctx, id)
+				return err
+			}
+		}
 		m.Coordinator.Projection.Workflow = v.Asks
 		m.Coordinator.Projection.Reviews = v.Reviews
 		var manifests assembly.WorkflowManifestSource

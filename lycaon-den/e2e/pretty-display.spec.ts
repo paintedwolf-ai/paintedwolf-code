@@ -235,6 +235,21 @@ modelIndependentWebE2e("moves by visual rows and stops line keys at the visual l
   await page.keyboard.press("Shift+End");
   await page.keyboard.press("Shift+End");
   expect(await selection(page)).toMatchObject({ anchor: startPos, head: short.line.to });
+  for (const [key, anchor, head, assoc] of [
+    ["Shift+End", short.line.to + 1, short.line.to, -1],
+    ["Shift+Home", short.line.from - 1, short.line.from, 1],
+  ] as const) {
+    await page.evaluate(({ anchor, inside }) => {
+      window.__pretty.view().dispatch({ selection: { anchor, head: inside } });
+    }, { anchor, inside: startPos });
+    for (let repeat = 0; repeat < 2; repeat++) {
+      await page.keyboard.press(key);
+      expect(await selection(page)).toEqual({ anchor, head, assoc });
+      const marker = page.getByTestId("files-editor-host").locator(".pw-pretty-active-line");
+      const caret = await coords(page, head, assoc);
+      await expect.poll(async () => Math.abs((await marker.boundingBox())!.y - caret!.top)).toBeLessThan(3);
+    }
+  }
   if (process.platform === "darwin") {
     for (const [end, start_] of [["Meta+ArrowRight", "Meta+ArrowLeft"], ["Control+e", "Control+a"]] as const) {
       await page.mouse.click(start!.left + 1, (start!.top + start!.bottom) / 2);
@@ -283,6 +298,44 @@ modelIndependentWebE2e("moves by visual rows and stops line keys at the visual l
   expect(rows.length).toBeGreaterThan(1);
   for (const left of rows) expect(Math.abs(left - rows[0]!)).toBeLessThan(1.5);
   await expect(content).toBeFocused();
+});
+
+modelIndependentWebE2e("reserves text width at every Pretty indent depth", async ({ page, request }) => {
+  const long = "x".repeat(180);
+  const text = `["${long}",${"[".repeat(62)}"${long}"${"]".repeat(62)}]`;
+  await page.setViewportSize({ width: 2100, height: 950 });
+  const { scroller } = await openPretty(page, request, { name: "deep.json", text });
+  for (const columns of [30, 60, 120]) {
+    await page.evaluate((columns) => {
+      const view = window.__pretty.view();
+      view.dom.style.width = `${columns * view.defaultCharacterWidth}px`;
+      view.requestMeasure();
+    }, columns);
+    await settle(page);
+    const boxes = await scroller.evaluate((element) => {
+      const view = window.__pretty.view();
+      const marks = [...view.contentDOM.querySelectorAll<HTMLElement>(".pw-pretty-line")];
+      return {
+        overflow: element.scrollWidth - element.clientWidth,
+        lines: marks.filter(mark => mark.textContent?.includes("x".repeat(180))).map((mark) => {
+          const line = mark.closest<HTMLElement>(".cm-line")!;
+          const style = getComputedStyle(line);
+          const width = line.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          const left = mark.getBoundingClientRect().left - line.getBoundingClientRect().left - parseFloat(style.paddingLeft);
+          const indent = Number([...mark.classList].find(name => name.startsWith("pw-pretty-line-"))!.slice("pw-pretty-line-".length));
+          return { width, left, indent, textWidth: mark.getBoundingClientRect().width, ch: view.defaultCharacterWidth };
+        }),
+      };
+    });
+    expect(boxes.overflow).toBeLessThanOrEqual(1);
+    expect(boxes.lines.length).toBeGreaterThan(1);
+    expect(boxes.lines.some(line => line.indent * line.ch > line.width - 20 * line.ch)).toBe(true);
+    for (const line of boxes.lines) {
+      const expected = Math.min(line.indent * line.ch, Math.max(0, line.width - 20 * line.ch));
+      expect(Math.abs(line.left - expected)).toBeLessThan(2);
+      expect(line.textWidth).toBeGreaterThanOrEqual(Math.min(line.width, 20 * line.ch) - 2);
+    }
+  }
 });
 
 modelIndependentWebE2e("shades exactly the visual line holding the caret", async ({ page, request }) => {
@@ -410,17 +463,16 @@ modelIndependentWebE2e("marks tabs in indentation while laid out", async ({ page
 modelIndependentWebE2e("keeps the text at the top of the view across line layout changes when the caret is off screen", async ({ page, request }) => {
   // With Off the one-line document is unwrapped, so the place to keep is sideways.
   const { scroller } = await openPretty(page, request, ITEMS_1_MB);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const layoutIdle = () => page.evaluate(async () => {
+    const scroll = await import(/* @vite-ignore */ String("/src/components/source/editor/editor-settled-scroll.ts")) as typeof import("../src/components/source/editor/editor-settled-scroll.ts");
+    const view = window.__pretty.view();
+    return view.state.facet(window.__pretty.active) && !scroll.isSettlingScroll(view);
+  });
+  await expect.poll(layoutIdle).toBe(true);
   await page.evaluate(() => window.__pretty.view().dispatch({ selection: { anchor: 0 } }));
   await scroller.evaluate((element) => { element.scrollTop = (element.scrollHeight - element.clientHeight) / 2; });
   await settle(page);
-  await settle(page);
-  // The document position drawn at the top left of the view, as the editor reads it.
-  const topText = () => page.evaluate(async () => {
-    const view = window.__pretty.view();
-    const scroll = await import(/* @vite-ignore */ String("/src/components/source/editor/editor-settled-scroll.ts")) as typeof import("../src/components/source/editor/editor-settled-scroll.ts");
-    return { pos: view.posAtCoords(scroll.topEdgePoint(view), false), line: view.defaultLineHeight };
-  });
-  const width = await scroller.evaluate((element) => element.clientWidth);
   const placeOf = (pos: number) => page.evaluate((pos) => {
     const view = window.__pretty.view();
     const rect = view.coordsAtPos(pos);
@@ -429,26 +481,39 @@ modelIndependentWebE2e("keeps the text at the top of the view across line layout
   }, pos);
   // Off, Pretty, Wrap and Off again: every change between line layouts.
   for (const [i, layout] of ["off", "pretty", "wrap", "off"].entries()) {
-    const before = await topText();
-    const placeBefore = (await placeOf(before.pos))!;
-    const start = await page.evaluate(() => {
-      const view = window.__pretty.view();
-      const rect = view.coordsAtPos(0);
-      const port = view.scrollDOM.getBoundingClientRect();
-      const visible = Boolean(rect && rect.bottom > port.top && rect.top < port.bottom && rect.right >= port.left && rect.left <= port.right);
-      return { visible, scrollTop: view.scrollDOM.scrollTop, scrollLeft: view.scrollDOM.scrollLeft };
+    const button = page.getByTestId(`files-editor-layout-${layout}`);
+    // Capture the text the reader actually sees when pressing the control.
+    const sample = await button.evaluateHandle(async (element) => {
+      const scroll = await import(/* @vite-ignore */ String("/src/components/source/editor/editor-settled-scroll.ts")) as typeof import("../src/components/source/editor/editor-settled-scroll.ts");
+      const read = () => {
+        const view = window.__pretty.view();
+        const port = view.scrollDOM.getBoundingClientRect();
+        const point = scroll.topEdgePoint(view);
+        const pos = view.posAtCoords(point, false);
+        const rect = view.coordsAtPos(pos);
+        if (!rect || rect.bottom < point.y - 1 || rect.top > point.y + 1) throw new Error("The editor has not drawn the text at its reading line");
+        const caret = view.coordsAtPos(0);
+        return { pos, line: view.defaultLineHeight, top: rect.top - port.top, left: rect.left - port.left,
+          width: port.width, caretVisible: !!caret && caret.bottom > port.top && caret.top < port.bottom && caret.right >= port.left && caret.left <= port.right };
+      };
+      let reading: ReturnType<typeof read> | undefined;
+      element.addEventListener("pointerdown", () => { reading = read(); }, { capture: true, once: true });
+      return { reading: () => reading };
     });
-    expect(start.visible, `before switch ${i}: the caret is on screen at ${start.scrollTop}, ${start.scrollLeft}`).toBe(false);
-    await page.getByTestId(`files-editor-layout-${layout}`).click();
-    await expect(page.getByTestId(`files-editor-layout-${layout}`)).toHaveAttribute("aria-pressed", "true");
+    await button.click();
+    const before = await sample.evaluate(sample => sample.reading());
+    await sample.dispose();
+    if (!before) throw new Error("Missing reading position at layout switch");
+    expect(before.caretVisible).toBe(false);
+    await expect(button).toHaveAttribute("aria-pressed", "true");
     let place: { top: number; left: number } | null = null;
     await expect.poll(async () => {
       place = await placeOf(before.pos);
       // Vertically held to within a line; sideways, still on screen (wrapped text has no sideways scroll).
-      return place !== null && Math.abs(place.top - placeBefore.top) < 2 * before.line && place.left >= 0 && place.left < width;
+      return place !== null && Math.abs(place.top - before.top) < 2 * before.line && place.left >= 0 && place.left < before.width;
       // Laying out a megabyte and measuring the line it becomes takes seconds on a loaded machine.
     }, { timeout: 15_000 }).toBe(true).catch((error: unknown) => {
-      throw new Error(`switch ${i} to ${layout}: pos ${before.pos} was at ${JSON.stringify(placeBefore)}, now ${JSON.stringify(place)}`, { cause: error });
+      throw new Error(`switch ${i} to ${layout}: pos ${before.pos} was at ${JSON.stringify(before)}, now ${JSON.stringify(place)}`, { cause: error });
     });
     await settle(page);
   }

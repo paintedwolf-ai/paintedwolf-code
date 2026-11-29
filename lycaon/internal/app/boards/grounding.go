@@ -110,7 +110,7 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	}, r.Findings, r.rootSessionKey); err != nil {
 		return fmt.Errorf("record_finding tool: %w", err)
 	}
-	r.Progress = progress.NewSQLStore(r.deps.Storage.Database)
+	r.Progress = progress.NewSQLStore(r.deps.Storage.Database, r.deps.Storage.Sessions)
 	r.deps.Workflows.Manager.Fanout.Progress = r.Progress
 	r.deps.Sessions.Manager.SetProgressStore(r.Progress)
 	if err := native.RegisterUpdateProgressTool(r.deps.Execution.Host.Registry, r.Progress, r.rootSessionKey, r.deps.Sessions.Manager.Coordinator.ProgressClosure); err != nil {
@@ -303,7 +303,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
 	})
 
-	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls, Sessions: callLookup}); err != nil {
+	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
 		return fmt.Errorf("handoff tools: %w", err)
 	}
 	return nil

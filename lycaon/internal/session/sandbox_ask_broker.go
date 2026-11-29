@@ -59,10 +59,14 @@ type sandboxAskRequest struct {
 // sandboxAskResolution is the capability-neutral answer to one ask.
 type sandboxAskResolution struct {
 	// Answered reports whether the request reached a terminal answer.
-	Answered     bool
-	Raised       bool
-	Authorized   bool
-	Denied       bool
+	Answered      bool
+	Raised        bool
+	Authorized    bool
+	Denied        bool
+	HumanDeclined bool
+	DenialCause   isolation.PathDenialCause
+	// ResolvedBy names who ended a rejection no person decided.
+	ResolvedBy   string
 	UserGuidance string
 }
 
@@ -90,15 +94,18 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	if err != nil {
 		return out, err
 	}
-	reviewKeys := hitl.ApprovalReviewKeys(hitl.CheckpointRequest{ReviewKeys: append(req.ReviewKeys, "sandbox:"+req.AskFamily+":"+req.Key)})
-	for _, key := range reviewKeys {
+	checkpoint := req.checkpoint(card)
+	for _, key := range checkpoint.ReviewKeys {
 		suppressed, err := req.Checkpoints.ApprovalReviewSuppressed(ctx, req.InvokingSessionID, key)
 		if err != nil {
 			return out, err
 		}
 		if suppressed {
 			recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCausePriorDeny)
-			return sandboxAskResolution{Answered: true, Raised: true, Denied: true}, nil
+			return sandboxAskResolution{
+				Answered: true, Raised: true, Denied: true,
+				DenialCause: isolation.PathDenialPriorUserDeclined,
+			}, nil
 		}
 	}
 	begin, existing := req.Gate.Begin(req.InvokingSessionID, req.Key, req.ToolCallID)
@@ -113,12 +120,6 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		return out, nil
 	}
 
-	checkpoint := hitl.CheckpointRequest{
-		SessionID: req.InvokingSessionID, Kind: api.CheckpointKindToolApproval, Title: card.Title,
-		ToolCallID: req.ToolCallID, ProjectID: req.ProjectID, Type: hitl.DecisionTypeApprove,
-		ProposedAction: &card.Action, ApprovalPlan: card.Plan, Decision: card.Decision,
-		ApprovalMatches: card.ApprovalMatches, ReviewKeys: reviewKeys,
-	}
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
 		req.Gate.AbortMint(req.InvokingSessionID, req.ToolCallID)
 		return out, err
@@ -130,6 +131,16 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	}
 	req.Gate.RegisterPending(req.InvokingSessionID, req.Key, resp.CheckpointID)
 	return settleSandboxAsk(ctx, req, resp.CheckpointID, true)
+}
+
+func (req sandboxAskRequest) checkpoint(card sandboxAskCard) hitl.CheckpointRequest {
+	keys := hitl.ApprovalReviewKeys(hitl.CheckpointRequest{ReviewKeys: append(req.ReviewKeys, "sandbox:"+req.AskFamily+":"+req.Key)})
+	return hitl.CheckpointRequest{
+		SessionID: req.InvokingSessionID, Kind: api.CheckpointKindToolApproval, Title: card.Title,
+		ToolCallID: req.ToolCallID, ProjectID: req.ProjectID, Type: hitl.DecisionTypeApprove,
+		ProposedAction: &card.Action, ApprovalPlan: card.Plan, Decision: card.Decision,
+		ApprovalMatches: card.ApprovalMatches, ReviewKeys: keys,
+	}
 }
 
 // settleSandboxAsk clears the guard only for the minting request.
@@ -149,9 +160,28 @@ func settleSandboxAsk(ctx context.Context, req sandboxAskRequest, checkpointID s
 
 func sandboxAskAnswer(final *hitl.CheckpointResponse) sandboxAskResolution {
 	authorized := hitl.CheckpointAuthorizes(final)
+	rejected := final != nil && final.Status == hitl.DecisionStatusRejected
+	humanDeclined := rejected && final.ResolvedBy == authzledger.ResolvedByHuman
+	cause, resolvedBy := isolation.PathDenialNone, ""
+	switch {
+	case humanDeclined:
+		cause = isolation.PathDenialUserDeclined
+	case rejected:
+		cause, resolvedBy = isolation.PathDenialNonHumanRejected, final.ResolvedBy
+	}
+	guidance := ""
+	if humanDeclined {
+		guidance = resolvedUserGuidance(final)
+	}
 	return sandboxAskResolution{
-		Answered: true, Raised: true, Authorized: authorized, Denied: !authorized,
-		UserGuidance: resolvedUserGuidance(final),
+		Answered:      true,
+		Raised:        true,
+		Authorized:    authorized,
+		Denied:        rejected,
+		HumanDeclined: humanDeclined,
+		DenialCause:   cause,
+		ResolvedBy:    resolvedBy,
+		UserGuidance:  guidance,
 	}
 }
 
