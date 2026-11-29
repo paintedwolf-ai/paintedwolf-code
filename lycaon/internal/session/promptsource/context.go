@@ -125,7 +125,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 				return 0, false
 			}
 			snap, err := m.Progress.Snapshot(ctx, root)
-			if err != nil || len(snap.Items()) == 0 {
+			if err != nil || len(snap.Rows) == 0 {
 				return 0, false
 			}
 			return progress.Summarize(snap.Rows).Pending, true
