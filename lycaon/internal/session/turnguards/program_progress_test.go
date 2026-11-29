@@ -8,7 +8,9 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -50,7 +52,9 @@ func TestProgramProgressRejectsMissingIdentityAndCancellation(t *testing.T) {
 
 type readOnlyProgramProgress struct{}
 
-func (readOnlyProgramProgress) Get(context.Context, string) string { return "- [ ] Read only" }
+func (readOnlyProgramProgress) Snapshot(context.Context, string) (progress.Snapshot, error) {
+	return progress.Snapshot{}, nil
+}
 
 func TestProgramProgressExposesOnlyInstalledMutationDependencies(t *testing.T) {
 	t.Parallel()
@@ -62,7 +66,7 @@ func TestProgramProgressExposesOnlyInstalledMutationDependencies(t *testing.T) {
 	}
 
 	store := progresstest.New(t, "session")
-	reconciler := progressclosure.New()
+	reconciler := progressclosure.New(workerrecords.New(testdbfixture.Open(t, "worker-progress.db")))
 	svc := &Service{progress: store, ProgressClosure: reconciler}
 	if svc.ProgramProgressStore() != store || svc.ProgramProgressReconciler() != reconciler {
 		t.Fatal("command envelope did not receive the installed mutation dependencies")

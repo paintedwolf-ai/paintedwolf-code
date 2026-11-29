@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func cf07G03Seed(base, family string, idx int) int64 {
@@ -25,9 +26,10 @@ type cf07G03Summary struct {
 	RegexUnsupportedPassed int    `json:"regex_unsupported_passed"`
 	MatchBudgetPassed      int    `json:"match_budget_passed"`
 	WorkStepsRefused       int    `json:"work_steps_refused"`
+	WorkStepsStopped       int    `json:"work_steps_stopped"`
 	PatternBytesRefused    int    `json:"pattern_bytes_refused"`
 	INC01WorkBudgetRepro   bool   `json:"inc01_work_budget_repro"`
-	INC01PartialStdout     bool   `json:"inc01_partial_stdout_before_refusal"`
+	INC01PartialStdout     bool   `json:"inc01_partial_stdout_before_stop"`
 	INC02PartialStdoutExit bool   `json:"inc02_partial_stdout_exit2"`
 	INC02Terminal          string `json:"inc02_terminal"`
 	INC02Complete          bool   `json:"inc02_complete"`
@@ -64,6 +66,7 @@ func TestCF07G03InProcessBudgetsAndRefusals(t *testing.T) {
 		"secondary.txt": "alpha secondary\n",
 	}
 	h := newHarness(t, corpus)
+	h.owners.regex.WorkSteps = 20000
 
 	for i := 0; i < totalInstances; i++ {
 		rng := rand.New(rand.NewSource(cf07G03Seed(seedBase, "G03", i)))
@@ -87,9 +90,19 @@ func TestCF07G03InProcessBudgetsAndRefusals(t *testing.T) {
 			if rng.Intn(4) == 0 {
 				// Deterministic regex_work_steps overrun via Perl backtracking on input.txt.
 				pat := `(a+)+b`
+				stops := &tools.GrepStops{}
+				h.tc.Effects.GrepStops = stops
 				r := h.exec("", tool, "-P", pat, "input.txt")
-				r.refused(t, fmt.Sprintf("G03-%03d work-steps %s", i, tool), "GREP_MATCH_BUDGET")
-				summary.WorkStepsRefused++
+				if useRg {
+					if r.err != nil || r.result.Status != 2 {
+						t.Fatalf("G03-%03d recursive rg work budget: result=%+v err=%v", i, r.result, r.err)
+					}
+					requireCF07G03WorkStop(t, stops, "input.txt")
+					summary.WorkStepsStopped++
+				} else {
+					r.refused(t, fmt.Sprintf("G03-%03d work-steps %s", i, tool), "GREP_MATCH_BUDGET")
+					summary.WorkStepsRefused++
+				}
 			} else {
 				// Deterministic regex_pattern_bytes overrun (> 512 bytes).
 				extraLen := 520 + rng.Intn(200)
@@ -102,15 +115,21 @@ func TestCF07G03InProcessBudgetsAndRefusals(t *testing.T) {
 		}
 	}
 
-	// Incident edge slot G03-INC-01: partial match emitted before regex_work_steps refusal.
+	// Incident edge slot G03-INC-01: retain an earlier match when a later input hits the work budget.
 	t.Run("G03-INC-01-work-budget-after-partial-match", func(t *testing.T) {
 		incCorpus := map[string]string{
 			"01_first.txt":  "aaab\n",
 			"02_budget.txt": strings.Repeat("a", 30) + "!\n",
 		}
 		ih := newHarness(t, incCorpus)
+		ih.owners.regex.WorkSteps = 20000
+		stops := &tools.GrepStops{}
+		ih.tc.Effects.GrepStops = stops
 		r := ih.exec("", "rg", "-P", `(a+)+b`, "01_first.txt", "02_budget.txt")
-		r.refused(t, "G03-INC-01 work budget", "GREP_MATCH_BUDGET")
+		if r.err != nil || r.result.Status != 2 || !strings.Contains(r.stdout, "aaab") {
+			t.Fatalf("G03-INC-01 work budget: result=%+v err=%v stdout=%q", r.result, r.err, r.stdout)
+		}
+		requireCF07G03WorkStop(t, stops, "02_budget.txt")
 		summary.INC01WorkBudgetRepro = true
 		summary.INC01PartialStdout = strings.Contains(r.stdout, "aaab")
 	})
@@ -138,4 +157,13 @@ func TestCF07G03InProcessBudgetsAndRefusals(t *testing.T) {
 	encoded, err := json.Marshal(summary)
 	testutil.FailErr(t, "marshal g03 summary", err)
 	t.Logf("CF07_G03_INPROCESS_SUMMARY: %s", string(encoded))
+}
+
+func requireCF07G03WorkStop(t *testing.T, stops *tools.GrepStops, path string) {
+	t.Helper()
+	searches := stops.Searches()
+	if len(searches) != 1 || len(searches[0].Stopped) != 1 ||
+		searches[0].Stopped[0].Resource != "regex_work_steps" || searches[0].Stopped[0].Path != path {
+		t.Fatalf("expected work budget stop for %s: %+v", path, searches)
+	}
 }
