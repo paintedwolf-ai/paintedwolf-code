@@ -105,7 +105,7 @@ in {
     }];
     environment.systemPackages = [ (lib.hiPrio desktopEntry) cfg.package ];
     security.wrappers.pw-launch = {
-      source = "${cfg.package}/libexec/painted-wolf-code/pw-launch";
+      source = "${cfg.package}/lib/painted-wolf-code-bootstrap/pw-launch";
       owner = "root";
       group = "root";
       setuid = true;
