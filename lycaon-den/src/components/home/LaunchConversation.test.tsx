@@ -1,12 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  resetHomeLaunchesForTest,
-  setLaunchRuntime,
-  submitHomeLaunch,
-  updateLaunch,
-} from "../../home/launch/home-launches.ts";
-import { memoryHomeOutbox } from "../../home/launch/home-outbox.ts";
+import { setLaunchRuntime, submitHomeLaunch, updateLaunch } from "../../home/launch/home-launches.ts";
+import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
+import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
 import type { LaunchChip } from "../../home/launch/home-launch-model.ts";
 import type { HomeLaunchController } from "../shell/home-launch-controller.ts";
 import { LaunchConversation } from "./LaunchConversation.tsx";

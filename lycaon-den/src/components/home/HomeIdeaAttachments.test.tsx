@@ -6,8 +6,9 @@ import { syncChatPrefsFromSnapshot } from "../../settings/chat/chat-prefs.ts";
 import { HomeView } from "./HomeView.tsx";
 import type { FrozenComposition } from "../../home/home-composition.ts";
 import type { SessionMode } from "../../api/types.ts";
-import { homeLaunches, resetHomeLaunchesForTest, readLaunchBytes } from "../../home/launch/home-launches.ts";
-import { memoryHomeOutbox } from "../../home/launch/home-outbox.ts";
+import { homeLaunches, readLaunchBytes } from "../../home/launch/home-launches.ts";
+import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
+import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
 
 type Submitted = FrozenComposition & { mode: SessionMode };
 import { loaded } from "../../store/load-state.ts";
