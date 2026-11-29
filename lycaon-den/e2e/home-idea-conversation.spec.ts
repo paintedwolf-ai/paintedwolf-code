@@ -1,5 +1,17 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { bootstrapChatSession, liveChatStage, webE2e } from "./helpers.ts";
+import type { HomeStart, Message } from "../src/api/types.ts";
+import {
+  apiJson,
+  bootstrapChatSession,
+  liveChatStage,
+  settledChatSessionId,
+  waitForSessionReady,
+  waitHarnessConnected,
+  webE2e,
+} from "./helpers.ts";
 
 const IDEA = "Build a tic tac game with AI I can beat";
 
@@ -94,6 +106,81 @@ webE2e("a dropped reservation reply recovers the same chat and one first turn", 
   expect(dropped).toBe(1);
   expect([...prompts().values()]).toEqual([1]);
   await expect(liveChatStage(page).getByTestId("transcript-article-user")).toHaveCount(1);
+});
+
+webE2e("an admitted Home idea opens once after the window and engine restart", async ({ page, context, request }, testInfo) => {
+  webE2e.setTimeout(360_000);
+  await bootstrapChatSession(page, request);
+  await goHome(page);
+  const originalSends = countPrompts(page);
+  let releaseReply!: () => void;
+  const withheldReply = new Promise<void>((resolve) => { releaseReply = resolve; });
+  let admission: { operationId: string; status: number } | undefined;
+  await page.route("**/v1/sessions/*/prompts", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const operationId = (route.request().postDataJSON() as { operation_id: string }).operation_id;
+    const response = await route.fetch();
+    admission = { operationId, status: response.status() };
+    await withheldReply;
+    await route.abort("failed").catch(() => undefined);
+  });
+
+  try {
+    await ideaInput(page).fill(IDEA);
+    await ideaInput(page).press("Enter");
+    await expect(page.getByTestId("launch-conversation").getByTestId("pending-send-bubble")).toContainText(IDEA);
+    await expect.poll(() => admission?.status, { timeout: 60_000 }).toBeGreaterThanOrEqual(200);
+    if (!admission) throw new Error("Expected a first-prompt response from the host");
+    const operationId = admission.operationId;
+    expect(admission.status).toBeLessThan(300);
+    const launchPath = `/v1/home-starts/${operationId}`;
+    const accepted = await apiJson<HomeStart>(request, "GET", launchPath);
+    const { project_id: projectId, session_id: sessionId } = accepted;
+    if (!projectId || !sessionId) throw new Error("Expected durable Home project and chat identities");
+    expect(accepted.first_prompt).toMatchObject({ admitted: true, operation_id: operationId });
+
+    await page.close();
+    releaseReply();
+    expect([...originalSends().entries()]).toEqual([[operationId, 1]]);
+    const restart = fileURLToPath(new URL("../../scripts/harness/crash-restart.sh", import.meta.url));
+    await promisify(execFile)("bash", [restart], { timeout: 300_000 });
+    await waitForSessionReady(request, sessionId);
+
+    const reopened = await context.newPage();
+    try {
+      const recoveredSends = countPrompts(reopened);
+      await reopened.goto("/");
+      await waitHarnessConnected(reopened);
+      await expect.poll(() => settledChatSessionId(reopened), { timeout: 60_000 }).toBe(sessionId);
+      await expect(liveChatStage(reopened).getByTestId("transcript-article-user")).toHaveCount(1);
+      await expect(liveChatStage(reopened).getByTestId("transcript-article-user")).toContainText(IDEA);
+      expect(recoveredSends().size).toBe(0);
+
+      const recovered = await apiJson<HomeStart>(request, "GET", launchPath);
+      expect(recovered).toMatchObject({
+        launch_id: operationId,
+        project_id: projectId,
+        session_id: sessionId,
+        first_prompt: { admitted: true, operation_id: operationId },
+      });
+      const transcript = await apiJson<{ messages: Message[] }>(request, "GET", `/v1/sessions/${sessionId}/messages`);
+      const userRows = transcript.messages.filter((message) => message.role === "user");
+      expect(userRows).toHaveLength(1);
+      expect(userRows[0]?.content).toBe(IDEA);
+      await testInfo.attach("home-restart-evidence", {
+        body: JSON.stringify({ operationId, projectId, sessionId, userRows: userRows.length }, null, 2),
+        contentType: "application/json",
+      });
+      await testInfo.attach("recovered-home-conversation", {
+        body: await reopened.screenshot(),
+        contentType: "image/png",
+      });
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    releaseReply();
+  }
 });
 
 webE2e("an attachment-only idea opens its chat and sends the file", async ({ page, request }) => {
