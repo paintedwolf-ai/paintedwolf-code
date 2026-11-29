@@ -38,7 +38,7 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 		return PathPreflightResult{Authorized: true}, nil
 	}
 	decline := func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
-		return PathPreflightResult{Declined: true}, nil
+		return PathPreflightResult{DenialCause: isolation.PathDenialUserDeclined}, nil
 	}
 	ask := &gate.Decision{Primary: api.GateOutsideRootsRead}
 	cases := []struct {
