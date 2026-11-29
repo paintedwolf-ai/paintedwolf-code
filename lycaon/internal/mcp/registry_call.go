@@ -130,10 +130,6 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 			return "", err
 		}
 	}
-	// Keep host handoff refusals outside the breaker.
-	if err := secretcap.ResolutionFrom(ctx).HandOff(ctx, mcpOutboundArgument); err != nil {
-		return "", toolrejection.HeldHandOffReject("mcp", err)
-	}
 	br := r.breakerFor(providerID)
 	raw, err := br.Execute(func() (any, error) {
 		sess := verified
@@ -143,6 +139,9 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 			if err != nil {
 				return "", err
 			}
+		}
+		if err := secretcap.ResolutionFrom(ctx).HandOff(ctx, mcpOutboundArgument); err != nil {
+			return "", toolrejection.HeldHandOffReject("mcp", err)
 		}
 		res, err := sess.CallTool(ctx, toolName, args)
 		if err != nil {
