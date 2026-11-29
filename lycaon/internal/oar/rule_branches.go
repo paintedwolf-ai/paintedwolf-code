@@ -80,13 +80,10 @@ func selectRuleRecorder(ctx context.Context, recorder *RuleBranchRecorder) *Rule
 }
 
 func scopedNextStepObserver(ctx context.Context, recorder *RuleBranchRecorder, gc *GuardContext) NextStepObserver {
-	if gc != nil && gc.FromScenario {
+	if recorder == nil || recorder.SelectNextSteps == nil || ctx == nil || (gc != nil && gc.FromScenario) {
 		return nil
 	}
-	if recorder != nil && recorder.SelectNextSteps != nil && ctx != nil {
-		return recorder.SelectNextSteps(ctx)
-	}
-	return nil
+	return recorder.SelectNextSteps(ctx)
 }
 
 // NextStepObserver receives each non-scenario ResolvedSteps produced by
