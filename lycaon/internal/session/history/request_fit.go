@@ -344,7 +344,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 			if record.Level == "references" && row.CompactionCheckpoint {
 				continue
 			}
-			if len(row.ContentParts) == 1 && row.ContentParts[0].Source == "compaction_summary" {
+			if messageview.IsCompactionSummary(row.ContentParts) {
 				row.Content = text
 				row.ContentParts = append([]api.MessageContentPart(nil), row.ContentParts...)
 				row.ContentParts[0].Content = text
@@ -357,7 +357,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		// An unvalidated summary establishes nothing; dropped rows get a named omission.
 		kept := rows[:0:0]
 		for _, row := range rows {
-			if !row.CompactionCheckpoint && !(len(row.ContentParts) == 1 && row.ContentParts[0].Source == "compaction_summary") {
+			if !isCompactionSummaryOrCheckpoint(row) {
 				kept = append(kept, row)
 			}
 		}
