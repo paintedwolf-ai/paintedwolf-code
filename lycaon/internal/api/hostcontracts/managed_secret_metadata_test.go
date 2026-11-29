@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
@@ -31,14 +33,33 @@ func TestManagedSecretResponsesKeepTheMetadataContract(t *testing.T) {
 	}
 	var created wire.ManagedSecret
 	decode(contractfixture.CallSecrets(t, srv, http.MethodPost, base, map[string]any{"name": "Registry", "purpose": "test fixture", "operation_id": uuid.NewString(), "secret_value": first}, http.StatusCreated), &created)
+	if _, err := time.Parse(time.RFC3339Nano, created.CreatedAt); err != nil {
+		t.Fatal("invalid creation time")
+	}
+	expected := wire.ManagedSecret{
+		Reference: created.Reference, CreatedAt: created.CreatedAt, Name: "Registry",
+		Purpose: "test fixture", Scope: "project", Origin: "settings_entered",
+		Custody: "person", State: "active", Version: 1,
+	}
+	if !reflect.DeepEqual(created, expected) {
+		t.Fatal("unexpected creation metadata")
+	}
 	target := base + "/" + contractfixture.ReferenceID(t, created.Reference) + "/value"
 	var previous []string
 	for i, value := range []string{first, next} {
 		body := contractfixture.CallSecrets(t, srv, http.MethodPut, target, map[string]any{"secret_value": value}, http.StatusOK)
 		var updated wire.ManagedSecret
 		decode(body, &updated)
-		if updated.Reference != created.Reference || updated.Version != int64(i+2) {
-			t.Fatal("rotation changed identity or did not advance the version")
+		if updated.ValueReplacedAt == nil {
+			t.Fatal("rotation did not record its timestamp")
+		}
+		if _, err := time.Parse(time.RFC3339Nano, *updated.ValueReplacedAt); err != nil {
+			t.Fatal("invalid replacement time")
+		}
+		expected.Version++
+		expected.ValueReplacedAt = updated.ValueReplacedAt
+		if !reflect.DeepEqual(updated, expected) {
+			t.Fatal("unexpected rotation metadata")
 		}
 		var fields map[string]json.RawMessage
 		testutil.FailErr(t, "read field names", json.Unmarshal([]byte(body), &fields))
@@ -49,7 +70,7 @@ func TestManagedSecretResponsesKeepTheMetadataContract(t *testing.T) {
 		previous = keys
 		var listed wire.ManagedSecretList
 		decode(contractfixture.CallSecrets(t, srv, http.MethodGet, base, nil, http.StatusOK), &listed)
-		if len(listed.Secrets) != 1 || listed.Secrets[0].Reference != created.Reference || listed.Secrets[0].Version != updated.Version {
+		if len(listed.Secrets) != 1 || !reflect.DeepEqual(listed.Secrets[0], expected) {
 			t.Fatal("list disagrees with rotation response")
 		}
 		item, err := service.Describe(t.Context(), project, "root-chat", created.Reference)
@@ -58,7 +79,7 @@ func TestManagedSecretResponsesKeepTheMetadataContract(t *testing.T) {
 		testutil.FailErr(t, "encode capability metadata", err)
 		var got wire.ManagedSecret
 		decode(string(payload), &got)
-		if got.Reference != updated.Reference || got.Version != updated.Version {
+		if !reflect.DeepEqual(got, expected) {
 			t.Fatal("get disagrees with rotation response")
 		}
 	}
