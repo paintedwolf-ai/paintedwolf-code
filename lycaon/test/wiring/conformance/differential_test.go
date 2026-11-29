@@ -82,6 +82,8 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 // command entry and compares it with the stored reference snapshots. A status
 // case runs one source of each kind of job owner: the evaluator's table covers
 // every source, and TestLiveReferenceDifferential runs the whole corpus here.
+//
+//nolint:tparallel // The host harness sets a process-wide config directory.
 func TestPortableCommandDifferentialConformance(t *testing.T) {
 	cases := corpus(t)
 	stored, err := commandconformance.LoadSnapshots()
