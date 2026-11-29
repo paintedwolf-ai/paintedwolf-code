@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/prompttest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -63,7 +64,7 @@ func prefixAssemblyEngine(t *testing.T, m *Service) *assembly.AssemblyEngine {
 		Injects:          prompts.NewInjectRenderer(pe),
 		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		CoordinatorFrame: prefixCoordCtx{},
-		TurnReader:       turnreadertest.Fixture{}.TurnReader,
+		TurnReader:       turnreadertest.Fixture{Lister: prompttest.CoordinatorTools}.TurnReader,
 		AgentsMD: assembly.AgentsMD{
 			Index: m.Index,
 			Policies: func(ctx context.Context, sess *api.Session, history []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
