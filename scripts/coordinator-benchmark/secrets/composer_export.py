@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from app_journeys import _api, _application, _deliver, _idle, _register_primary
 from checker import Grade
+from capture_exports import CaptureWitness
 from sweep import Receiver, Writer, encoded_forms, inspect
 from vault_recovery import screen_profile
 from wea.tb09_sidecar_runner import RecordingOpenAIFixture, _api_call
@@ -83,6 +84,7 @@ def composer_export(args, scratch, tokens):
     marker = "publiccomposer" + uuid4().hex
     forms = [spelling.decode() for _, spelling in encoded_forms(tokens["A"])]
     variant = args.slot.split("/")[1]
+    capture = CaptureWitness(scratch, variant, marker)
     collection = scratch / "training"
     with ExitStack() as stack:
         if variant == "training-capture":
@@ -93,7 +95,7 @@ def composer_export(args, scratch, tokens):
             }))
         providers = [stack.enter_context(RecordingOpenAIFixture(redact_tokens=forms, public_markers=(marker,)))
                      for _ in range(2)]
-        with _application(args, scratch / "app") as app:
+        with _application(args, scratch / "app", debug_files=capture.files) as app:
             project = _register_primary(app, providers[0], scratch / "project")
             session = _api(app, "/v1/sessions", (200, 201, 202), {"project_id": project, "posture": "build"})["id"]
             _idle(app, session)
@@ -102,6 +104,7 @@ def composer_export(args, scratch, tokens):
                 "secret_value": tokens["A"],
             })
             reference = created["reference"]
+            capture.subscribe(stack, app, project)
             turn = _deliver(app, session, providers, marker + " " + reference, 0, protect=False)
             run = turn["receivers"]
             facts = {
@@ -112,7 +115,7 @@ def composer_export(args, scratch, tokens):
                 "no_raw_provider_match": not any(r["protected_input_matched"] for r in run),
                 "provider_complete": bool(turn["complete"] and all(turn["before"]) and all(turn["after"])),
             }
-            additional = None
+            additional = capture.observe(app, project, session, reference, tokens)
             if variant == "transcript-insert":
                 additional = transcript_insert(scratch / "app", scratch, tokens, session, marker)
             if variant in ("index", "search-export"):
