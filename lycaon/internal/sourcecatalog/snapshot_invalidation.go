@@ -294,11 +294,16 @@ func treeStoreEvictableLocked(store projectionStore) bool {
 	return true
 }
 
-// Admission can change after candidate selection, so retirement rechecks under the same lock.
 func retireTreeStore(store projectionStore) bool {
 	core := store.core()
 	core.mu.Lock()
 	defer core.mu.Unlock()
+	return retireTreeStoreLocked(store)
+}
+
+// retireTreeStoreLocked rechecks all store-local admissions before retirement.
+func retireTreeStoreLocked(store projectionStore) bool {
+	core := store.core()
 	if !treeStoreEvictableLocked(store) {
 		return false
 	}

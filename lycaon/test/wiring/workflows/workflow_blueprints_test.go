@@ -97,7 +97,7 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	scripts.Push("implementer",
 		api.ToolCall{ID: "r1-read", Name: "command", Args: map[string]any{"command": "cat app.go"}},
 		api.ToolCall{ID: "r1-done", Name: "complete_leg", Args: map[string]any{
-			"leg_status":     "complete",
+			"leg_status":     "partial",
 			"brief":          "Inspected app.go without editing.",
 			"objectives_met": []any{"Inspected file"},
 		}},

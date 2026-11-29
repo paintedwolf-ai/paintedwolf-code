@@ -9,16 +9,17 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
 
-// RememberCommandSourceDelivery credits only complete source lines whose exact
-// saved bytes were delivered. Transformed, screened or omitted bytes grant no read.
+// RememberCommandSourceDelivery credits complete lines and whole documents whose
+// exact saved bytes were delivered. Transformed, screened or omitted bytes grant no read.
 func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *toolcontract.ProgramMemory, mapping toolcontract.StreamSourceMapping, delivered []byte) {
 	documents, ok := ProjectDocuments(tc)
 	if !ok {
 		return
 	}
-	location, ok := tc.ResolveSourceCapture(mapping.Source.SourceID)
+	rootID, path, ok := commandReadDocumentLocation(tc, mapping.Source.SourceID)
 	if !ok {
 		return
 	}
@@ -38,11 +39,11 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 		return
 	}
 	defer release()
-	branch, err := tc.SourceBranch(location.RootID)
+	branch, err := tc.SourceBranch(rootID)
 	if err != nil {
 		return
 	}
-	doc, open, err := documents.OpenDocument(ctx, tc.Identity.ProjectID, branch, location.RootID, location.Path)
+	doc, open, err := documents.OpenDocument(ctx, tc.Identity.ProjectID, branch, rootID, path)
 	if err != nil || !open {
 		return
 	}
@@ -74,6 +75,16 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 	if start < 0 || end <= start || end > int64(len(raw)) || !bytes.Equal(raw[start:end], delivered) {
 		return
 	}
+	if start == 0 && end == int64(len(raw)) {
+		documents.RememberAgentRead(tc.Identity.ProjectID, tc.Identity.SessionID, doc)
+		return
+	}
+	if mapping.Source.StartByte == 0 && mapping.Source.EndByte == int64(len(raw)) {
+		documents.RememberAgentReadBytes(tc.Identity.ProjectID, tc.Identity.SessionID, doc, documentcore.ReadSource{
+			ID: mapping.Source.SourceID, SHA256: mapping.Source.SHA256,
+			Representation: string(mapping.Source.Representation), Bytes: int64(len(raw)),
+		}, start, end)
+	}
 	// Discard partial boundary lines; seeing a fragment never authorizes replacing
 	// the rest of that line.
 	first := start
@@ -95,11 +106,71 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 	if last <= first {
 		return
 	}
-	if first == 0 && last == int64(len(raw)) {
-		documents.RememberAgentRead(tc.Identity.ProjectID, tc.Identity.SessionID, doc)
-		return
-	}
 	line := 1 + bytes.Count(raw[:first], []byte{'\n'})
 	endLine := line + bytes.Count(bytes.TrimSuffix(raw[first:last], []byte{'\n'}), []byte{'\n'})
 	documents.RememberAgentReadSpans(tc.Identity.ProjectID, tc.Identity.SessionID, doc, []documentcore.LineSpan{{StartLine: line, EndLine: endLine}})
+}
+
+// commandReadDocumentLocation resolves locations from the recorded stream
+// mapping. An admitted outside read is captured by absolute path; only its
+// delivered bytes may establish the outside document's conversational basis.
+func commandReadDocumentLocation(tc ToolContext, sourceID string) (rootID, path string, ok bool) {
+	if location, found := tc.ResolveSourceCapture(sourceID); found {
+		return location.RootID, location.Path, true
+	}
+	abs, rootless := strings.CutPrefix(sourceID, "disk:/")
+	if !rootless {
+		return "", "", false
+	}
+	root, rel, found := tc.RecordedLocation(abs)
+	if !found || !root.Outside {
+		return "", "", false
+	}
+	return root.ID, rel, true
+}
+
+// RememberCommandDocumentWindow credits the conversational read basis only
+// when the exact whole shared-document window reached the model under its
+// authenticated source identity and matching document ID and revision.
+func RememberCommandDocumentWindow(ctx context.Context, tc ToolContext, window ProgramWindow) {
+	if window.StartLine != 1 || window.Body == "" || window.Path == "inline" {
+		return
+	}
+	if window.RootID == "" || window.ScopeRel == "" || window.ScopeRel == "." {
+		return
+	}
+	if window.DocumentID == "" || window.DocumentRevision <= 0 {
+		return
+	}
+	rootID := strings.TrimSpace(window.RootID)
+	found := false
+	for _, root := range tc.Source.Roots {
+		if strings.TrimSpace(root.ID) == rootID {
+			found = true
+			break
+		}
+	}
+	if !found || rootID == "" {
+		return
+	}
+	documents, ok := ProjectDocuments(tc)
+	if !ok {
+		return
+	}
+	branch, err := tc.SourceBranch(rootID)
+	if err != nil {
+		return
+	}
+	doc, open, err := documents.OpenDocument(ctx, tc.Identity.ProjectID, branch, rootID, window.ScopeRel)
+	if err != nil || !open {
+		return
+	}
+	if doc.ID != window.DocumentID || doc.Revision != window.DocumentRevision {
+		return
+	}
+	lines := toolkit.SplitLines(doc.Text)
+	if !MatchesWholeDocumentWindow(doc, lines, window.StartLine, window.EndLine, window.Body) {
+		return
+	}
+	documents.RememberAgentRead(tc.Identity.ProjectID, tc.Identity.SessionID, doc)
 }

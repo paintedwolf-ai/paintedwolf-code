@@ -9,6 +9,7 @@ pub(crate) use activation::present_main_window;
 
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc, Mutex,
@@ -49,6 +50,7 @@ struct Worker {
 
 thread_local! {
     static WORKER: RefCell<Option<Worker>> = const { RefCell::new(None) };
+    static REQUESTS: RefCell<VecDeque<Request>> = const { RefCell::new(VecDeque::new()) };
 }
 
 pub(super) struct NativeNotifications {
@@ -157,14 +159,21 @@ pub(super) async fn cancel(app: &AppHandle, sessions: Vec<String>) -> Result<(),
 }
 
 fn handle(request: Request) {
-    let result = WORKER.with(|worker| {
-        let mut worker = worker.borrow_mut();
-        let Some(worker) = worker.as_mut() else {
-            return Err("Desktop notifications have stopped".into());
+    REQUESTS.with(|requests| requests.borrow_mut().push_back(request));
+    WORKER.with(|worker| {
+        // Waiting for a D-Bus reply can dispatch another callback on this context.
+        // Leave its request for the outer callback to process in order.
+        let Ok(mut worker) = worker.try_borrow_mut() else {
+            return;
         };
-        worker.serve(&request.command, request.deadline)
+        while let Some(request) = REQUESTS.with(|requests| requests.borrow_mut().pop_front()) {
+            let result = match worker.as_mut() {
+                Some(worker) => worker.serve(&request.command, request.deadline),
+                None => Err("Desktop notifications have stopped".into()),
+            };
+            let _ = request.reply.send(result);
+        }
     });
-    let _ = request.reply.send(result);
 }
 
 impl Worker {
@@ -211,6 +220,39 @@ impl Worker {
                 delivery.cancel(sessions, deadline).map(|_| String::new())
             }
             _ => Err("The desktop notification service is unavailable".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nested_callback_leaves_its_request_for_the_active_worker() {
+        let (nested_reply, nested_response) = mpsc::sync_channel(1);
+        WORKER.with(|worker| {
+            let _active_request = worker.borrow_mut();
+            handle(Request {
+                command: Command::Permission,
+                deadline: Instant::now() + REQUEST_TIMEOUT,
+                reply: nested_reply,
+            });
+            assert_eq!(nested_response.try_recv(), Err(mpsc::TryRecvError::Empty));
+        });
+
+        let (next_reply, next_response) = mpsc::sync_channel(1);
+        handle(Request {
+            command: Command::Permission,
+            deadline: Instant::now() + REQUEST_TIMEOUT,
+            reply: next_reply,
+        });
+
+        for response in [nested_response, next_response] {
+            assert_eq!(
+                response.try_recv(),
+                Ok(Err("Desktop notifications have stopped".into()))
+            );
         }
     }
 }

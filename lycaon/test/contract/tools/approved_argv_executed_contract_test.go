@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -13,6 +14,7 @@ import (
 // Substitutions are admitted as the argv the external process receives.
 func TestApprovedVerificationProgramIsTheExecutedPlan(t *testing.T) {
 	f, gate := verificationProgramFixture(t)
+	f.Runtime.Clock = programtest.NewManualClock()
 	for _, source := range []string{
 		`value='two words'; external -- /usr/bin/printf '<%s>\n' "$value"`,
 		`external -- /usr/bin/printf '<%s>\n' "$(printf substituted)"`,

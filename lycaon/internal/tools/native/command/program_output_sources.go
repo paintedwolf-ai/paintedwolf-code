@@ -239,6 +239,7 @@ func (r *ProgramRuntime) commitProgramWindows(ctx context.Context, run *programR
 		reference, err := observer.CommitDeliveredSource(ctx, run.tc.Identity.SessionID, obs)
 		if err == nil {
 			tagDelivery(run, reference, window.Path, obs)
+			tools.RememberCommandDocumentWindow(ctx, run.tc, window)
 		}
 	}
 }

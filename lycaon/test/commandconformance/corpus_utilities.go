@@ -64,7 +64,7 @@ var utilityCases = []Case{
 		Description: "Ls with -1, -a, -A, -d, -F, -R, -S, -r.",
 		Commands:    []string{"ls"},
 		Forms:       []string{"ls:-1", "ls:-a", "ls:-A", "ls:-d", "ls:-F", "ls:-R", "ls:-S", "ls:-r", "ls:-t", "ls:-l", "ls:-h"},
-		Program:     `ls -1 sub; ls -1 -a sub; ls -1 -A .; ls -d -F sub empty.txt; ls -1 -R sub; ls -1 -S -r sub`,
+		Program:     `ls -1 sub; ls -1 -a sub; ls -1 -A .; ls -d -F sub empty.txt; ls -1 -R sub; ls -1 -S -r sub/a.txt sub/b.txt sub/bad.sh sub/script.sh`,
 		References:  allUserlands,
 	},
 	{

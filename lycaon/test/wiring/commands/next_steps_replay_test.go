@@ -94,6 +94,7 @@ func TestOfferedCallsWorkWhenFollowed(t *testing.T) {
 func TestProgramOperationAdvisoriesReachTheReader(t *testing.T) {
 	s := newProgramHost(t).replay(t)
 	testutil.FailErr(t, "seed editorconfig", os.WriteFile(filepath.Join(s.dir, ".editorconfig"), []byte("root = true\n[*]\ntrim_trailing_whitespace = true\n"), 0o644))
+	s.h.SeedDeliveredEditorReads(t, s.session, "notes.txt")
 	result := s.call(t, "command", map[string]any{"command": "edit --path notes.txt --old-string 'first note' --new-string 'first note  '"})
 	if result.Outcome == wire.ToolResultOutcomeRejected {
 		t.Fatalf("write form refused: %+v", result.Feedback)

@@ -124,6 +124,7 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 			"text":        "Scope touches validation too.",
 			"needs_reply": true,
 		}},
+		api.ToolCall{ID: "observe-mod", Name: "command", Args: map[string]any{"command": "cat -n mod.go"}},
 		api.ToolCall{ID: "f1", Name: "record_finding", Args: map[string]any{
 			"summary": "Input parser skips empty lines",
 			"ref":     "mod.go",

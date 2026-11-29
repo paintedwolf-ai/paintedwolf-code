@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -229,8 +231,8 @@ func TestCommandProgramNativePipelineDeliversThroughProvider(t *testing.T) {
 	p := newProgramHost(t)
 	s := p.program(t, `cat notes.txt | head -n 1; grep -c note notes.txt | tr -d '\n'; printf ' %s\n' "${MISSING:-done}"`, "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-	if result := s.result(t); !strings.Contains(result, "first note") || strings.Contains(result, "second note") || !strings.Contains(result, `2 done`) {
-		t.Fatalf("delivered result = %q", result)
+	if result := s.outcome(t, "program-1"); result.State != "completed" || result.Stdout != "first note\n2 done\n" {
+		t.Fatalf("outcome = %+v", result)
 	}
 	requireExecutions(t, s.executions(t), "read=completed", "grep=completed")
 	if state := s.programState(t); state != "completed" {
@@ -242,8 +244,8 @@ func TestCommandProgramExternalLaunchDeliversThroughProvider(t *testing.T) {
 	p := newProgramHost(t)
 	s := p.program(t, "go version", "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-	if result := s.result(t); !strings.Contains(result, "go version go") {
-		t.Fatalf("delivered result = %q", result)
+	if result := s.outcome(t, "program-1"); result.State != "completed" || !strings.Contains(result.Stdout, "go version go") {
+		t.Fatalf("outcome = %+v", result)
 	}
 	requireExecutions(t, s.executions(t), "command=completed")
 }
@@ -275,8 +277,8 @@ func TestCommandProgramApprovalRequiredExternalRunsAfterApproval(t *testing.T) {
 	_, err := s.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(s.h.OwnerCtx(t, ctx), s.session, checkpoint.ID, "approve_current_action")
 	testutil.FailErr(t, "approve launch", err)
 	testutil.FailErr(t, "prompt", <-done)
-	if result := s.result(t); !strings.Contains(result, "darwin") && !strings.Contains(result, "linux") {
-		t.Fatalf("delivered result = %q", result)
+	if result := s.outcome(t, "program-1"); result.State != "completed" || (strings.TrimSpace(result.Stdout) != "darwin" && strings.TrimSpace(result.Stdout) != "linux") {
+		t.Fatalf("outcome = %+v", result)
 	}
 	requireExecutions(t, s.executions(t), "command=completed")
 }
@@ -347,9 +349,9 @@ func TestCommandProgramReceiptsCarryJobsConflictsAndPreviews(t *testing.T) {
 	p := newProgramHost(t)
 	s := p.program(t, `head -n 1 notes.txt; sleep 30 & kill %1; printf 'old\n' > target.txt; sh -c 'printf changed > target.txt; printf produced' > target.txt`, "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-	result := s.result(t)
-	if !strings.Contains(result, "COMMAND_REVISION_CONFLICT") || !strings.Contains(result, "first note") {
-		t.Fatalf("conflict program result = %q", result)
+	result := s.outcome(t, "program-1")
+	if result.StopCode != "COMMAND_REVISION_CONFLICT" || !strings.Contains(result.Stdout, "first note") {
+		t.Fatalf("conflict program result = %+v", result)
 	}
 	var path, expected, observed string
 	testutil.FailErr(t, "read conflict receipt", s.h.DB.QueryRowContext(t.Context(), `SELECT conflict_path, conflict_expected_revision, conflict_observed_revision FROM invocation_program_executions WHERE conflict_path != ''`).Scan(&path, &expected, &observed))
@@ -498,8 +500,8 @@ func TestCommandProgramTeeAndRedirectShareTheProgressGate(t *testing.T) {
 		t.Run(c.name+" with progress", func(t *testing.T) {
 			s := p.program(t, c.program, "")
 			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-			if result := s.result(t); strings.Contains(result, "PROGRESS_MISSING") || !strings.Contains(result, `"completed_effects": 1`) {
-				t.Fatalf("%s did not publish: %s", c.name, result)
+			if result := s.outcome(t, "program-1"); result.State != "completed" || result.StopCode != "" || result.CompletedEffects != 1 {
+				t.Fatalf("%s did not publish: %+v", c.name, result)
 			}
 			if got := s.programState(t); got != "completed" {
 				t.Fatalf("program state = %q, want completed", got)
@@ -515,8 +517,13 @@ func TestCommandProgramTeeAndRedirectShareTheProgressGate(t *testing.T) {
 
 func TestCommandProgramHTTPMessagesEndpointReturnsContentAndReceipt(t *testing.T) {
 	p := newProgramHost(t)
-	s := p.program(t, `echo "http_messages_visible"`, "")
+	const stdout = "http_messages_visible"
+	s := p.program(t, "echo "+stdout, "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+	outcome := s.outcome(t, "program-1")
+	if outcome.State != "completed" || outcome.Status != 0 || outcome.Stdout != stdout+"\n" {
+		t.Fatalf("command outcome = %+v", outcome)
+	}
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/sessions/"+s.session+"/messages", nil)
 	req.Header.Set("Authorization", "Bearer "+s.h.APIToken)
@@ -527,21 +534,34 @@ func TestCommandProgramHTTPMessagesEndpointReturnsContentAndReceipt(t *testing.T
 	}
 	var page wire.SessionTranscriptPage
 	testutil.FailErr(t, "decode transcript page", json.Unmarshal(w.Body.Bytes(), &page))
-	found := false
 	for _, m := range page.Messages {
-		if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.Tool == "command" {
-			found = true
-			if !strings.Contains(m.Content, "http_messages_visible") || !strings.Contains(m.ToolResult.Content, "http_messages_visible") {
-				t.Fatalf("HTTP message missing command output: content=%q tool_result.content=%q", m.Content, m.ToolResult.Content)
-			}
-			if m.ToolResult.CommandProgram == nil || m.ToolResult.CommandProgram.ID == "" || m.ToolResult.CommandProgram.State != "completed" {
-				t.Fatalf("HTTP message missing command_program receipt: %+v", m.ToolResult)
-			}
+		if m.Role != wire.MessageRoleTool || m.ToolResult == nil || m.ToolResult.Tool != "command" {
+			continue
 		}
+		receipt := m.ToolResult.CommandProgram
+		if receipt == nil || receipt.ID != outcome.ProgramID {
+			t.Fatalf("HTTP message has command_program receipt %+v, want %s", receipt, outcome.ProgramID)
+		}
+		var running command.RunningProgramResult
+		if _, body, _, ok := hostmarker.SplitToolJSONBody(m.ToolResult.Content); ok {
+			testutil.FailErr(t, "decode projected command result", json.Unmarshal([]byte(body), &running))
+		}
+		if running.State == "running" {
+			var visible command.RunningProgramResult
+			_, body, _, ok := hostmarker.SplitToolJSONBody(m.Content)
+			if !ok {
+				t.Fatalf("HTTP message missing running command: %q", m.Content)
+			}
+			testutil.FailErr(t, "decode visible running command", json.Unmarshal([]byte(body), &visible))
+			if running.ProgramID != receipt.ID || running.Handle == "" || visible != running {
+				t.Fatalf("HTTP running result = %+v, tool result = %+v, program = %s", visible, running, receipt.ID)
+			}
+		} else if receipt.State != "completed" || !strings.Contains(m.Content, stdout) || !strings.Contains(m.ToolResult.Content, stdout) {
+			t.Fatalf("HTTP message missing command output: content=%q tool_result.content=%q receipt=%+v", m.Content, m.ToolResult.Content, receipt)
+		}
+		return
 	}
-	if !found {
-		t.Fatalf("no command tool message in HTTP response: %+v", page.Messages)
-	}
+	t.Fatalf("no command tool message in HTTP response: %+v", page.Messages)
 }
 
 func TestCommandProgramWcMultiFilePaddingMatchesGNU(t *testing.T) {
@@ -550,9 +570,9 @@ func TestCommandProgramWcMultiFilePaddingMatchesGNU(t *testing.T) {
 	testutil.FailErr(t, "seed one.txt", os.WriteFile(filepath.Join(s.dir, "one.txt"), []byte("a\n"), 0o644))
 	testutil.FailErr(t, "seed ten.txt", os.WriteFile(filepath.Join(s.dir, "ten.txt"), []byte("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"), 0o644))
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-	result := s.result(t)
+	result := s.outcome(t, "program-1")
 	want := " 1 one.txt\n10 ten.txt\n11 total\n 1  1  2 one.txt\n10 10 21 ten.txt\n11 11 23 total\n"
-	if !strings.Contains(result, want) {
-		t.Fatalf("wc output = %q, want substring %q", result, want)
+	if result.Status != 0 || result.Stdout != want {
+		t.Fatalf("wc outcome = %+v, want stdout %q", result, want)
 	}
 }

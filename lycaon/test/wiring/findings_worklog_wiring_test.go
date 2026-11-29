@@ -1,25 +1,33 @@
 package wiring
 
 import (
-	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
-	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRecordFindingPublishesFindingsSSE(t *testing.T) {
-	h := BuildForTest(t)
-	ctx := context.Background()
-	dir := t.TempDir()
-	sess1, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
+	const ref = "pkg/foo.go"
+	var h *Harness
+	scripts := NewQueuedWorkerScripts()
+	h = BuildForTest(t, WithLLMClient(scripts.Mock(&h)), WithoutCoordinatorLoop())
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "findings-sse")
+	WriteTestProjectApprovalsAllowWrite(t, dir)
+	testutil.FailErr(t, "create fixture directory", os.Mkdir(filepath.Join(dir, "pkg"), 0o700))
+	testutil.FailErr(t, "write fixture source", os.WriteFile(filepath.Join(dir, ref), []byte("package foo\n"), 0o600))
+	sess1, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "Create session 1", err)
+	h.SeedProgress(t, ctx, sess1.ID)
 
 	hub := h.MemoryHub()
 	if hub == nil {
@@ -29,18 +37,33 @@ func TestRecordFindingPublishesFindingsSSE(t *testing.T) {
 	testutil.FailErr(t, "Subscribe", err)
 	defer unsub()
 
-	reg := h.ToolRegistry
-	_, err = reg.Run(ctx, "record_finding", map[string]any{
-		"summary": "peer-visible finding",
-		"ref":     "pkg/foo.go",
-	}, tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
-			ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{SessionID: sess1.ID,
-			Agent:       "implementer",
-			WorkerJobID: "job-a"},
-	})
-	testutil.FailErr(t, "record_finding", err)
+	scripts.Push("implementer",
+		wire.ToolCall{ID: "observe-finding-source", Name: "command", Args: map[string]any{
+			"command": "cat -n " + ref,
+		}},
+		wire.ToolCall{ID: "record-observed-finding", Name: "record_finding", Args: map[string]any{
+			"summary": "peer-visible finding",
+			"ref":     ref,
+		}},
+		wire.ToolCall{ID: "complete-finding-leg", Name: "complete_leg", Args: map[string]any{
+			"leg_status":     "partial",
+			"brief":          "Recorded the finding.",
+			"objectives_met": []any{"Recorded a finding about the observed file."},
+			"remaining_risk": []any{"No edit was requested."},
+		}},
+	)
+	call := h.CoordinatorToolContext(t, ctx, sess1, dir)
+	call.Identity.ToolCallID = "dispatch-findings-worker"
+	_, err = h.ToolRegistry.Run(ctx, "task", TaskToolArgs("implementer", "Read the file and record a finding.", ref), call)
+	testutil.FailErr(t, "dispatch findings worker", err)
+	testutil.FailErr(t, "drain findings worker", DrainPendingWorkerJobs(ctx, h, sess1.ProjectID, ""))
+
+	store := findings.NewSQLStore(h.DB)
+	recorded, _, err := store.Recent(ctx, sess1.ID, "", 0, 2, time.Time{})
+	testutil.FailErr(t, "read recorded finding", err)
+	if len(recorded) != 1 || recorded[0].Ref != ref {
+		t.Fatalf("finding with observed bare-path ref %q was not recorded: %+v", ref, recorded)
+	}
 
 	for {
 		select {

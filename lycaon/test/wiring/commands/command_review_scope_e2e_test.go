@@ -136,5 +136,6 @@ func newReviewScopeRun(t *testing.T, ruleTool, file, seed, command string) *revi
 	testutil.FailErr(t, "create session", err)
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	h.SeedProgress(t, t.Context(), sess.ID)
+	h.SeedDeliveredEditorReads(t, sess.ID, file)
 	return &reviewScopeRun{h: h, session: sess.ID, path: path}
 }
