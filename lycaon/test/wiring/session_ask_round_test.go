@@ -217,9 +217,12 @@ func TestAskContinuedTurnsAndBetweenTurnUpgradeDeliverAccurateContextAndOneTimeN
 				return modelcall.Completion{Content: "Turn 2 continued in Ask mode [note.txt:1]."}
 			case 3:
 				if r == 1 {
-					return askRoundToolCall("agent-write-1", "command", map[string]any{"command": "printf 'upgraded\\n' > between.txt"})
+					return askRoundToolCall("agent-plan-1", "update_progress", h.ProgressUpdateArgs(t, ctx, id, "## Progress\n- [ ] between-turn upgrade\n"))
 				}
 				if r == 2 {
+					return askRoundToolCall("agent-write-1", "command", map[string]any{"command": "printf 'upgraded\\n' > between.txt"})
+				}
+				if r == 3 {
 					return askRoundToolCall("agent-progress-1", "update_progress", h.ProgressUpdateArgs(t, ctx, id, "## Progress\n- [x] between-turn upgrade\n"))
 				}
 				return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Completed between-turn upgrade write.", "")}
@@ -236,7 +239,6 @@ func TestAskContinuedTurnsAndBetweenTurnUpgradeDeliverAccurateContextAndOneTimeN
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: new(api.SessionModeAsk)}, dir)
 	testutil.FailErr(t, "create Ask session", err)
 	id = sess.ID
-	h.SeedProgress(t, ctx, id)
 	h.Start(t)
 
 	// 1. First Ask turn: standing context names Ask mode, no transition notice.
@@ -305,6 +307,11 @@ func TestAskContinuedTurnsAndBetweenTurnUpgradeDeliverAccurateContextAndOneTimeN
 	roundInTurn.Store(0)
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, id, "Now write between.txt in Agent mode.")
 	testutil.FailErr(t, "run third turn in Agent mode", err)
+	content, err := os.ReadFile(filepath.Join(dir, "between.txt"))
+	testutil.FailErr(t, "read between-turn upgrade result", err)
+	if string(content) != "upgraded\n" {
+		t.Fatalf("between-turn write = %q", content)
+	}
 	reqsAfterTurn3 := mock.AllRequests()
 	if len(reqsAfterTurn3) <= len(reqsAfterTurn2) {
 		t.Fatalf("expected new requests in Turn 3")
@@ -343,7 +350,6 @@ func TestAskContinuedTurnsAndBetweenTurnUpgradeDeliverAccurateContextAndOneTimeN
 	testutil.FailErr(t, "create unstarted Ask session", err)
 	_, err = h.Store.Sessions.SetMode(ctx, ordinarySess.ID, api.SessionModeAgent)
 	testutil.FailErr(t, "switch unstarted Ask session to Agent", err)
-	h.SeedProgress(t, ctx, ordinarySess.ID)
 	turnNum.Store(5)
 	roundInTurn.Store(0)
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, ordinarySess.ID, "Run ordinary Agent turn.")
