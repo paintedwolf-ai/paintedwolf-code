@@ -33,7 +33,7 @@ func (p *developmentIdentityProvider) LoadOrCreate(vaultExists bool) (identityDo
 		return identityDocument{}, fmt.Errorf("read development credential vault identity: %w", err)
 	}
 	if vaultExists {
-		return identityDocument{}, fmt.Errorf("%w: development identity is missing", ErrVaultCorrupt)
+		return identityDocument{}, fmt.Errorf("%w: development identity is missing", ErrIdentityMissing)
 	}
 	doc, err := generateIdentityDocument()
 	if err != nil {

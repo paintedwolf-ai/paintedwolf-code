@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -124,7 +125,7 @@ func (m *Service) sweepSessionTreeOnce(ctx context.Context, rootSessionID string
 	}
 	rewritten := 0
 	for _, sessionID := range sessionIDs {
-		n, err := m.sweepSession(ctx, sessionID, generation)
+		n, err := m.sweepSession(ctx, rootSessionID, sessionID, generation)
 		// Count successful rewrites even when a session reports an error.
 		rewritten += n
 		if err != nil {
@@ -140,10 +141,24 @@ func (m *Service) sweepSessionTreeOnce(ctx context.Context, rootSessionID string
 }
 
 // sweepSession rescreens one session's stale rows, returning the rewrite count.
-func (m *Service) sweepSession(ctx context.Context, sessionID string, generation uint64) (int, error) {
+func (m *Service) sweepSession(ctx context.Context, rootSessionID, sessionID string, generation uint64) (int, error) {
+	if err := m.transcriptStore.ScreenRecoveryInputs(ctx, sessionID); err != nil {
+		return 0, err
+	}
 	stale, err := m.transcriptStore.MessageIDsBelowScreenGeneration(ctx, sessionID, generation)
 	if err != nil || len(stale) == 0 {
 		return 0, err
+	}
+	ctx = m.SecretContext(ctx, sessionID)
+	if m.sweepEvidence != nil {
+		projectID := secretmatch.AskAttributionFrom(ctx).ProjectID
+		values, err := m.sweepEvidence(ctx, projectID, rootSessionID)
+		if err != nil {
+			// The durable matcher can still remove protected bytes without scoped references.
+			secretSweepLog.WarnContext(ctx, "could not load scoped evidence for transcript sweep", "session_id", observability.ShortSessionID(sessionID), "error", err)
+		} else {
+			ctx = secretmatch.WithScreeningValues(ctx, values)
+		}
 	}
 	staleIDs := make(map[string]struct{}, len(stale))
 	for _, id := range stale {
@@ -176,7 +191,7 @@ func (m *Service) sweepSession(ctx context.Context, sessionID string, generation
 
 // rescreenStoredMessage rewrites a row when current evidence changes it.
 func (m *Service) rescreenStoredMessage(ctx context.Context, sessionID string, msg api.Message, generation uint64) (bool, error) {
-	screened, changed := m.redactMessageForStorage(m.SecretContext(ctx, sessionID), msg)
+	screened, changed := m.redactMessageForStorage(ctx, msg)
 	if !changed {
 		return false, m.transcriptStore.StampMessageScreenGeneration(ctx, sessionID, msg.ID, generation)
 	}
