@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -92,8 +93,8 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		if reject.Data == nil {
 			reject.Data = map[string]any{}
 		}
-		if _, ok := reject.Data["session_mode"]; !ok {
-			reject.Data["session_mode"] = string(api.SessionModeAsk)
+		if _, ok := reject.Data[commandsurface.RejectSessionMode]; !ok {
+			reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAsk)
 		}
 		if run.sessions != nil {
 			sessionID := run.tc.ChatSessionID()
@@ -101,7 +102,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				sessionID = run.tc.Identity.SessionID
 			}
 			if sess, sessErr := run.sessions.Get(ctx, sessionID); sessErr == nil && sess != nil && sess.Mode == api.SessionModeAgent {
-				reject.Data["session_mode"] = string(api.SessionModeAgent)
+				reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
 				reject.Data["mode_denied"] = true
 			}
 		}

@@ -5,8 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
-
-	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 //go:embed scratch_names.sql
@@ -59,8 +58,8 @@ func scratchNameBatch(ctx context.Context, tx *sql.Tx, after *string) ([]string,
 }
 
 func backfillScratchName(ctx context.Context, tx *sql.Tx, id string) error {
-	for range scratch.NameAttempts {
-		name := scratch.NewName()
+	for range enginepaths.ScratchNameAttempts {
+		name := enginepaths.NewScratchName()
 		res, err := tx.ExecContext(ctx, `UPDATE sessions SET scratch_name = ?
 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE scratch_name = ? AND scratch_name != '')`, name, id, name)
 		if err != nil {
