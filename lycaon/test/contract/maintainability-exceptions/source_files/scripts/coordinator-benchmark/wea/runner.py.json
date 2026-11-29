@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wea/runner.py",
+  "cap": 1122,
+  "reason": "The worker campaign sidecar driver shares startup, manual model admission, receipt extraction and cleanup with the three control tracks. Those controls exercise the same driver contracts as the product cases."
+}

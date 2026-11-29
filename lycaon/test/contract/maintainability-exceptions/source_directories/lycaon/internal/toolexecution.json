@@ -1,0 +1,6 @@
+{
+  "category": "source_directories",
+  "artifact": "lycaon/internal/toolexecution",
+  "cap": 77,
+  "reason": "Preparation, approval and replay share the same invocation types and effect ledger. Keep command effect review and host diagnostics beside the runner so they share its validation and settlement boundaries."
+}
