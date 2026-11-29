@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import plistlib
 import signal
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import call, patch
@@ -103,6 +104,46 @@ class MacProbeBoundaryTests(unittest.TestCase):
                     else:
                         with self.assertRaises(RuntimeError):
                             window.drive(self.root / name, "fixture-open")
+
+    def test_desktop_releases_the_selected_window_when_capture_raises(self):
+        ticket = "fixture-attach-token"
+        engine = SimpleNamespace(config_dir=self.root / "engine", token=ticket)
+        response = object()
+        failure = OSError("fixture capture failed")
+        released = []
+
+        def release():
+            released.append(response)
+
+        with (
+            patch.object(native_desktop.sys, "platform", "darwin"),
+            patch.object(native_desktop, "_mac_boot", return_value=(response, release)) as boot,
+        ):
+            with self.assertRaises(OSError) as raised:
+                with native_desktop._desktop(self.bundle, self.root / "den", self.root, engine) as window:
+                    self.assertIs(window, response)
+                    raise failure
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(released, [response])
+        self.assertEqual(boot.call_args.args[3], {
+            "LYCAON_ATTACH_ONLY": "1", "LYCAON_DEV": "1",
+            "LYCAON_CONFIG_DIR": str(engine.config_dir), "LYCAON_API_TOKEN": ticket,
+        })
+
+    def test_failed_gui_launch_never_echoes_the_fixture_bearer(self):
+        key = "fixture-attach-token"
+        error = SimpleNamespace(returncode=9, stderr=f"failed with {key}")
+        with (
+            patch.object(native_desktop, "_command", return_value="fixture-user"),
+            patch.object(native_desktop.subprocess, "run", return_value=error) as execute,
+        ):
+            with self.assertRaises(RuntimeError) as raised:
+                native_desktop._gui_open(self.bundle, self.root, env={"LYCAON_API_TOKEN": key}, args=(72,))
+        self.assertNotIn(key, str(raised.exception))
+        command = execute.call_args.args[0]
+        self.assertIn("LYCAON_API_TOKEN=" + key, command)
+        self.assertEqual(command[-2:], ["--args", "72"])
+        self.assertFalse(execute.call_args.kwargs["check"])
 
     def test_staged_probe_manifest_pins_the_signed_executable(self):
         invocations = []
