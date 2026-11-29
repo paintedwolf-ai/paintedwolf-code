@@ -7,7 +7,7 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
-from app_journeys import _application
+from app_journeys import _api, _application
 from checker import Grade
 from vault_recovery import populate, recovery_result
 
@@ -47,15 +47,20 @@ def backup_restore(args, scratch, tokens):
         config = target / "config"
         local = {p.name: p.read_bytes() for p in config.iterdir() if p.is_file()
                  and p.name in {"credential-vault.age", ".credential-vault-development-identity"}}
-        transfer(fresh, "/v1/backup/restore", data)
-        pending = json.loads((config / "restore.pending.json").read_text())
-        staging = (config / pending["staging_dir"]).resolve()
-        if staging.parent != config.resolve() or not staging.name.startswith(".restore-staging-"):
+        response = json.loads(transfer(fresh, "/v1/backup/restore", data))
+        destination = Path(response["recovery_copy_path"]).resolve().parent
+        if not destination.is_relative_to(target.resolve()):
+            raise ValueError("restore staged outside its disposable profile")
+        pending_file = destination / "restore.pending.json"
+        pending = json.loads(pending_file.read_text())
+        staging = (destination / pending["staging_dir"]).resolve()
+        if staging.parent != destination or not staging.name.startswith(".restore-staging-"):
             raise ValueError("unexpected disposable staging location")
         staged = [p.relative_to(staging).as_posix() for p in staging.rglob("*") if p.is_file()]
         staged_scope = excluded(staged)
-    with _application(args, target, reopen=True):
-        applied = not (config / "restore.pending.json").exists()
+    with _application(args, target, reopen=True) as restored:
+        saved = _api(restored, f"/v1/sessions/{session}", (200,))
+        applied = not pending_file.exists() and saved.get("id") == session
         preserved = bool(local) and all((config / name).read_bytes() == before for name, before in local.items())
     facts = {"archived_session": has_session, "archive_excludes_credentials": excluded(entries),
              "manifest_excludes_credentials": excluded(manifest["replace_rel_paths"]),
