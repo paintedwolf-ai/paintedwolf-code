@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -126,9 +124,10 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 			rootID = "default"
 		}
 		req.Roots = []pythondocuments.HostRootConfig{{
-			ID:       rootID,
-			Dir:      cmdReq.RootPath,
-			ReadOnly: req.ReadOnly,
+			ID:        rootID,
+			Dir:       cmdReq.RootPath,
+			ReadOnly:  req.ReadOnly,
+			AdmitPath: newPythonPathGuard(ctx, boundary, cmdReq.ToolCtx, cmdReq.RootPath),
 		}}
 		req.RootSpecs = []pythondocuments.RootSpec{{
 			ID:       rootID,
@@ -183,7 +182,7 @@ func buildPortablePythonRequest(
 	if readOnly {
 		allowedEffects.AllowMutation = false
 	}
-	roots, rootSpecs := buildPythonRoots(tc, readOnly)
+	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
 
 	var mutationDoor pythondocuments.MutationDoor
 	if len(roots) > 0 {
@@ -376,43 +375,6 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 	}
 
 	return &ae
-}
-
-// buildPythonRoots preserves logical root IDs and labels while addressing the
-// same physical view as command. Worker writes go to the worker branch.
-func buildPythonRoots(tc tools.ToolContext, readOnly bool) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
-	roots := make([]pythondocuments.HostRootConfig, 0, len(tc.Source.Roots))
-	specs := make([]pythondocuments.RootSpec, 0, len(tc.Source.Roots))
-	active, _ := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
-	for _, root := range tc.Source.Roots {
-		if root.Path == "" || root.ID == "" {
-			continue
-		}
-		dir := root.Path
-		if branchRoot := tc.Source.WorkerBranchRoot; branchRoot != "" {
-			dir = branchRoot
-			if len(tc.Source.Roots) > 1 {
-				subdir, err := projectroot.BranchDirForID(root.ID)
-				if err != nil {
-					continue
-				}
-				dir = filepath.Join(dir, subdir)
-			}
-		}
-		branch, err := tc.SourceBranch(root.ID)
-		if err != nil {
-			continue
-		}
-		label := root.Label
-		if label == "" {
-			label = root.ID
-		}
-		roots = append(roots, pythondocuments.HostRootConfig{ID: root.ID, Branch: branch.String(), Dir: dir, ReadOnly: readOnly})
-		specs = append(specs, pythondocuments.RootSpec{
-			ID: root.ID, Label: label, Branch: branch.String(), Default: root.ID == active.ID, ReadOnly: readOnly,
-		})
-	}
-	return roots, specs
 }
 
 // formTools are callable tools that run through their native command form.

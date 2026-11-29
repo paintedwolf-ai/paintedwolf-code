@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -58,6 +59,8 @@ type HostRootConfig struct {
 	Branch   string
 	Dir      string
 	ReadOnly bool
+	// AdmitPath checks live source authority before reading or publishing data.
+	AdmitPath func(ctx context.Context, rel string, write, directory bool) error
 }
 
 // HostDocumentStore is the production DocumentStore backed by real workspace
@@ -111,6 +114,10 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 	rel := cleanRelPath(target.RelPath)
 	abs := filepath.Join(root.Dir, filepath.FromSlash(rel))
 	linfo, lstatErr := os.Lstat(abs)
+	dir := lstatErr == nil && linfo.IsDir()
+	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, dir) != nil {
+		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
+	}
 	if lstatErr == nil {
 		if linfo.IsDir() {
 			return DocumentSnapshot{
@@ -221,6 +228,9 @@ func (s *HostDocumentStore) StatDocument(ctx context.Context, target pythonrunti
 	}
 	rel := cleanRelPath(target.RelPath)
 	if rel == "" {
+		if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, true) != nil {
+			return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
+		}
 		info, err := os.Stat(root.Dir)
 		if err != nil {
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
@@ -235,18 +245,29 @@ func (s *HostDocumentStore) StatDocument(ctx context.Context, target pythonrunti
 	return s.ReadDocument(ctx, target)
 }
 
-func (s *HostDocumentStore) ListDir(_ context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
+func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
 	root, errno := s.rootFor(target)
 	if errno != pythonruntime.ErrnoSuccess {
 		return nil, errno
 	}
-	abs := filepath.Join(root.Dir, filepath.FromSlash(cleanRelPath(target.RelPath)))
-	entries, err := os.ReadDir(abs)
+	rel := cleanRelPath(target.RelPath)
+	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, true) != nil {
+		return nil, pythonruntime.ErrnoEACCES
+	}
+	dir, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)})
+	if err != nil {
+		return nil, mapOSErrno(err)
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return nil, mapOSErrno(err)
 	}
 	out := make([]pythonruntime.DirEntry, 0, len(entries))
 	for _, e := range entries {
+		if root.AdmitPath != nil && root.AdmitPath(ctx, path.Join(rel, e.Name()), false, e.IsDir()) != nil {
+			continue
+		}
 		info, ierr := e.Info()
 		var mode fs.FileMode
 		if ierr == nil {
@@ -270,6 +291,11 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 	}
 	if root.ReadOnly {
 		return PublishResult{}, pythonruntime.ErrnoEROFS
+	}
+	if root.AdmitPath != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
+			return PublishResult{}, err
+		}
 	}
 	rel := cleanRelPath(req.Target.RelPath)
 	if s.editor != nil {
@@ -303,6 +329,11 @@ func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDelete
 	if root.ReadOnly {
 		return PublishResult{}, pythonruntime.ErrnoEROFS
 	}
+	if root.AdmitPath != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
+			return PublishResult{}, err
+		}
+	}
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
@@ -310,12 +341,29 @@ func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDelete
 }
 
 func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequest) (PublishResult, error) {
+	source, errno := s.rootFor(req.Source)
+	if errno != pythonruntime.ErrnoSuccess {
+		return PublishResult{}, errno
+	}
+	if source.ReadOnly {
+		return PublishResult{}, pythonruntime.ErrnoEROFS
+	}
+	if source.AdmitPath != nil {
+		if err := source.AdmitPath(ctx, req.Source.RelPath, true, false); err != nil {
+			return PublishResult{}, err
+		}
+	}
 	root, errno := s.rootFor(req.Target)
 	if errno != pythonruntime.ErrnoSuccess {
 		return PublishResult{}, errno
 	}
 	if root.ReadOnly {
 		return PublishResult{}, pythonruntime.ErrnoEROFS
+	}
+	if root.AdmitPath != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
+			return PublishResult{}, err
+		}
 	}
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
@@ -330,6 +378,11 @@ func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRe
 	}
 	if root.ReadOnly {
 		return PublishResult{}, pythonruntime.ErrnoEROFS
+	}
+	if root.AdmitPath != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, true, false); err != nil {
+			return PublishResult{}, err
+		}
 	}
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
