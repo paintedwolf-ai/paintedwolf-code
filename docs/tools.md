@@ -41,8 +41,8 @@ keyed to the session's attached roots. The model-facing grammar:
   projects label their scratch root `Draft`, and single-root projects still
   carry a mandatory label — so the grammar is uniform across layouts.
 - **`.` or an empty path in discovery operations** (`find`, `grep`, `ls` in
-  `command`, `survey_repo`) walks **every attached folder**; bare file operands
-  and `cwd` still resolve in the session folder.
+  `command`, `survey_repo`) walks the standing workspace scope. Use a specific
+  `@label/<path>` to request an exact protected operation.
 - **`@scratch/<path>`** addresses the session's temporary scratch directory and
   **`@output/<path>`** addresses retained command/tool output spills. These
   virtual labels are host-owned; no attached root may carry a virtual label.
@@ -52,8 +52,8 @@ keyed to the session's attached roots. The model-facing grammar:
 
 The prompt partials teach the same rule
 ([`workspace-roots.md`](../lycaon/config/packs/painted-wolf/platform/shared/partials/workspace-roots.md)
-lists every attached folder as an `@<label>` row with `(session folder)` on the
-active one), and [Compatibility](compatibility.md#agent-public-vocabulary)
+lists attached folders by `@<label>` and marks the active ordinary working
+folder as `(session folder)`), and [Compatibility](compatibility.md#agent-public-vocabulary)
 records the grammar as agent-public vocabulary. Git operations are the one
 deliberate exception: their pathspecs stay repository-relative on the session
 folder rather than root-labelled, because they name Git revisions and index
