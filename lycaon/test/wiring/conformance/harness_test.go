@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -67,7 +68,7 @@ func loadGitSeed(t *testing.T) commandconformance.GitSeed {
 // newConformanceRunner runs case programs through the assembled command entry.
 func newConformanceRunner(t *testing.T, posture gate.Posture, neverAsk bool) *conformanceRunner {
 	t.Helper()
-	model := &caseModel{}
+	model := &caseModel{clients: make(map[string]*llm.MockProvider)}
 
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(model))
 	testutil.FailErr(t, "set approval posture", h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{
@@ -126,12 +127,12 @@ func (r *conformanceRunner) runCase(t *testing.T, c commandconformance.Case) run
 // option, as a person would, and fails unless exactly expectedCards appear.
 func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c commandconformance.Case, expectedCards int) runtimeObservation {
 	t.Helper()
-	r.model.use(t, c)
 	dir := r.seedWorkspace(t, c)
 	projectID := uuid.NewString()
 	testdbseed.InsertProjectRoot(t, r.h.DB, projectID, dir)
 	sess, err := r.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID}, projectID)
 	testutil.FailErr(t, "create session", err)
+	defer r.model.use(t, sess.ID, c)()
 	testutil.FailErr(t, "set implementer agent", r.h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
 	r.h.SeedProgress(t, t.Context(), sess.ID)
 	var plans []wire.ApprovalPlan
@@ -245,19 +246,17 @@ func (r *conformanceRunner) joinRunningProgram(t *testing.T, projectID, sessionI
 			Text   string `json:"text"`
 		} `json:"chunks"`
 	}
-	read := func() (outputPage, string) {
-		raw, err := r.h.ToolRegistry.Run(t.Context(), "command_output", map[string]any{"handle": running.Handle, "cursor": 0},
-			tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: projectID, SessionID: sessionID}})
-		testutil.FailErr(t, "read running program", err)
-		var page outputPage
-		testutil.FailErr(t, "decode running program output", json.Unmarshal([]byte(raw), &page))
-		return page, raw
-	}
+	background := r.h.Sessions.Manager.Processes.Background
+	status, _, err := background.Lifecycle.Wait(t.Context(), sessionID, running.Handle)
+	testutil.FailErr(t, "wait for program settlement", err)
+	raw, err := r.h.ToolRegistry.Run(t.Context(), "command_output", map[string]any{"handle": running.Handle, "cursor": 0},
+		tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: projectID, SessionID: sessionID}})
+	testutil.FailErr(t, "read settled program output", err)
 	var page outputPage
-	testutil.WaitFor(t, "program "+running.ProgramID+" settles", func() bool {
-		page, _ = read()
-		return !page.Running
-	})
+	testutil.FailErr(t, "decode settled program output", json.Unmarshal([]byte(raw), &page))
+	if page.Running {
+		t.Fatalf("program %s still reports running after settlement", running.ProgramID)
+	}
 	if page.Truncated {
 		t.Fatalf("running program output truncated: %+v", page)
 	}
@@ -269,10 +268,13 @@ func (r *conformanceRunner) joinRunningProgram(t *testing.T, projectID, sessionI
 			stdout.WriteString(chunk.Text)
 		}
 	}
-	raw, err := r.h.Commands.ProgramReceiptResult(t.Context(), sessionID, running.ProgramID)
+	raw, err = r.h.Commands.ProgramReceiptResult(t.Context(), sessionID, running.ProgramID)
 	testutil.FailErr(t, "read settled program receipt", err)
 	var outcome command.ProgramOutcome
 	testutil.FailErr(t, "decode settled program", json.Unmarshal([]byte(raw), &outcome))
+	if outcome.Status != status {
+		t.Fatalf("program %s process status = %d, receipt status = %d", running.ProgramID, status, outcome.Status)
+	}
 	outcome.Stdout, outcome.Stderr = stdout.String(), stderr.String()
 	return outcome
 }

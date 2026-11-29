@@ -15,7 +15,7 @@ from verification_batch import active_members, child_options, stop_child, write_
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
-                                    order_of, profile)
+                                    go_stage_environment, order_of, profile)
 from verification_health import identity
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
@@ -543,9 +543,6 @@ class Executor:
             env.update(PW_TEST_STAGE_RESULT=str(result_path), PW_TEST_STAGE_RAW=str(raw),
                        PW_TEST_STAGE_EVENTS=str(events), PW_TEST_STAGE_ID=stage_id,
                        PW_TEST_BATCH_DIRECTORY=str(self.directory))
-            env.setdefault("GO_TEST_P", str(len(packages)))
-            if "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"]):
-                env.setdefault("GOMAXPROCS", "2")
         names = sorted({s["name"] for _, s, _, _ in peers})
         print(f"test execution: {stage_id}: {', '.join(names)} ({len(consumers)} requests); log {log}", flush=True)
         reservation = Reservation(self.queue, self.queue.lock_file, self.plan["batch"]["ticket"],
@@ -553,6 +550,9 @@ class Executor:
                                   self.arrival(consumers))
         reservation.__enter__()
         try:
+            if first["kind"] == "go":
+                race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
+                env = go_stage_environment(env, reservation.entry["workers"], packages, race)
             future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation)
         except BaseException:
             reservation.__exit__(None, None, None)
