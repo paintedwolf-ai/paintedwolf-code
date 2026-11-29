@@ -440,7 +440,7 @@ func TestShedRefreshLeavesTheRecordStaleNotFailed(t *testing.T) {
 	key := rootKey("p1", roots[0])
 
 	// A cold record whose only build was shed carries no answer about the tree.
-	catalog.claim(t.Context(), key, "p1", roots)
+	catalog.claim(t.Context(), key, "p1", roots, rebuildAlways)
 	catalog.publish(key, Snapshot{Roots: roots}, backgroundwork.ErrAcquireTimeout)
 
 	catalog.mu.Lock()
