@@ -56,10 +56,14 @@ func TestApprovedSharedTempRecordsWhatWasTouched(t *testing.T) {
 	temp := outsideCommandFolder(t)
 	loose := filepath.Join(temp, "loose.txt")
 	folder := filepath.Join(temp, "build")
-	program := "printf 'x\\n' > '" + loose + "'; mkdir -p '" + folder + "'; printf 'y\\n' > '" + folder + "/out.txt'; rm '" + loose + "'"
-	s := newProgramHost(t, gate.PostureBalanced).program(t, program, "")
+	program := "printf 'x\\n' > '" + loose + "'; printf 'y\\n' > '" + folder + "/out.txt'; rm '" + loose + "'"
+	args := map[string]any{
+		"command":            program,
+		"capability_request": map[string]any{"write_root": folder + "/"},
+	}
+	s := newProgramHost(t, gate.PostureBalanced).programWithArgs(t, args, wire.CreateSessionRequest{}, "")
 	t.Setenv("TMPDIR", temp)
-	cards := runCommandWithApprovals(t, s, "recommended")
+	cards := runCommandWithApprovals(t, s, "recommended", "recommended")
 	if plan := cards[0].ToolApproval.Plan; plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet {
 		t.Fatalf("shared temp review = %+v", plan)
 	}
