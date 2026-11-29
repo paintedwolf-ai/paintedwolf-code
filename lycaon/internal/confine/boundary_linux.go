@@ -342,6 +342,10 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 				lastPlanReadDirs.Store(pc.readDirs)
 				return linuxsandbox.Filesystem{}, err
 			}
+		case opUnlink:
+			for _, match := range rule.matches {
+				pc.fs.PinnedAncestors = append(pc.fs.PinnedAncestors, match.literal)
+			}
 		case opReadMetadata:
 			// A placeholder's own directories carry traversal into a restored path.
 		}
