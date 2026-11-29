@@ -129,6 +129,25 @@ func startRotatingSSHGitServer(t *testing.T, repoDir string, authorizedUserKey s
 	return port, activeSigner
 }
 
+func assertDirectSSHTrustRefusal(t *testing.T, raw, knownHosts string) {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		// The Linux feed has no witness for a direct Landlock read denial.
+		if !strings.Contains(raw, "Host key verification failed") {
+			t.Fatalf("expected the client's host-key failure:\n%s", raw)
+		}
+		if strings.Contains(raw, "SANDBOX_TRY_READ_PATH") || strings.Contains(raw, "`capability_request.read_path`") {
+			t.Fatalf("unwitnessed host-key failure offered a read grant:\n%s", raw)
+		}
+		return
+	}
+	for _, want := range []string{"SANDBOX_TRY_READ_PATH", knownHosts, "`capability_request.read_path`"} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("witnessed trust refusal missing %q:\n%s", want, raw)
+		}
+	}
+}
+
 func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 	confinefixture.RequireRefusalReports(t)
 	installBundledKeyMaterialFloor(t)
@@ -148,7 +167,7 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 	sockRef, _ := confine.SocketEndpointReferences(agentSock)
 	boundSSHCmd := fmt.Sprintf("SSH_AUTH_SOCK=%q %s", sockRef, defaultSSHCmd)
 
-	// A trust refusal offers its exact path. A follow-up with explicit trust and signing authority succeeds.
+	// A follow-up with explicit trust and signing authority succeeds after a trust failure.
 	t.Run("witnessed trust refusal and explicit signing grant", func(t *testing.T) {
 		mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 			{
@@ -186,15 +205,7 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, sess, "run the program")
 
 		raw1 := rawToolResult(t, p.h, sess.session, "ssh-attempt-1")
-		for _, want := range []string{
-			"SANDBOX_TRY_READ_PATH",
-			knownHosts,
-			"`capability_request.read_path`",
-		} {
-			if !strings.Contains(raw1, want) {
-				t.Fatalf("attempt 1 missing %q in:\n%s", want, raw1)
-			}
-		}
+		assertDirectSSHTrustRefusal(t, raw1, knownHosts)
 		if strings.Contains(raw1, "`capability_request.socket_paths`") {
 			t.Fatalf("trust refusal offered an unwitnessed agent grant:\n%s", raw1)
 		}
@@ -214,7 +225,7 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		}
 	})
 
-	// 2. Missing trust alone (agent already bound & granted -> SANDBOX_TRY_READ_PATH for known_hosts only).
+	// An already granted signing socket does not change the trust result.
 	t.Run("missing trust alone", func(t *testing.T) {
 		sess := p.programWithArgs(t, map[string]any{
 			"command": boundSSHCmd,
@@ -227,11 +238,7 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, sess, "run the program")
 
 		raw := rawToolResult(t, p.h, sess.session, "program-1")
-		for _, want := range []string{"SANDBOX_TRY_READ_PATH", knownHosts, "`capability_request.read_path`"} {
-			if !strings.Contains(raw, want) {
-				t.Fatalf("missing trust alone lacked %q in:\n%s", want, raw)
-			}
-		}
+		assertDirectSSHTrustRefusal(t, raw, knownHosts)
 		if strings.Contains(raw, "SANDBOX_TRY_CAPABILITIES") || strings.Contains(raw, "`capability_request.socket_paths`") {
 			t.Fatalf("missing trust alone redundantly requested socket grant:\n%s", raw)
 		}
