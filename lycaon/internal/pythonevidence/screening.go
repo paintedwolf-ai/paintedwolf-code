@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -68,18 +69,20 @@ func ScreenToOutput(s SecretScreener, text string) (tooloutput.ScreenedOutput, i
 	return tooloutput.Screened(screened), n
 }
 
-// TestSecretScreener is a standalone regex-based screener for unit tests and
-// offline fixtures where no host secretmatch catalog is loaded. Production
-// callers MUST use NewHostSecretScreener.
+// TestSecretScreener uses the bundled catalog and structural credential rules
+// for standalone fixtures. Production uses the active host matcher.
 type TestSecretScreener struct{}
 
 var (
 	rePrivateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	reAuthHeader      = regexp.MustCompile(`(?i)\b(Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{8,})`)
-	reKnownToken      = regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{12,}|sk-[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9]{12,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})\b`)
 	reURLWithCreds    = regexp.MustCompile(`https?://[^\s"'<>]+`)
 	reKVSecret        = regexp.MustCompile(`(?i)\b(password|passwd|secret|api_key|apikey|access_token|auth_token|client_secret|aws_secret_access_key|token)\s*([=:])\s*([^\s&"',;]+)`)
 )
+
+var fixtureSecretMatcher = sync.OnceValues(func() (*secretmatch.Matcher, error) {
+	return secretmatch.BuildMatcher(secretmatch.Bundled())
+})
 
 var secretQueryKeys = map[string]struct{}{
 	"api_key":       {},
@@ -126,11 +129,6 @@ func (TestSecretScreener) ScreenText(text string) (string, int) {
 		return parts[1] + " " + redactedMarker
 	})
 
-	out = reKnownToken.ReplaceAllStringFunc(out, func(_ string) string {
-		total++
-		return redactedMarker
-	})
-
 	out = reKVSecret.ReplaceAllStringFunc(out, func(match string) string {
 		parts := reKVSecret.FindStringSubmatch(match)
 		if len(parts) < 4 || strings.Contains(parts[3], redactedMarker) {
@@ -140,7 +138,12 @@ func (TestSecretScreener) ScreenText(text string) (string, int) {
 		return parts[1] + parts[2] + redactedMarker
 	})
 
-	return out, total
+	matcher, err := fixtureSecretMatcher()
+	if err != nil {
+		return redactedMarker, 1
+	}
+	hits := matcher.ScreenContext(context.Background(), out)
+	return secretmatch.RedactMatches(out, hits), total + len(hits)
 }
 
 func screenRawURL(raw string) (string, int) {

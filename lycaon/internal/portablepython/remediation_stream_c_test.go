@@ -286,13 +286,13 @@ func TestStreamCRemediationCommandEffectsFailClosedProtectedPathsEditorAndEviden
 			Actor:       "agent:coder",
 			View:        "workspace",
 			Mode:        pythonruntime.ModeCode,
-			Code:        `print("key=sk-live-secret1234567890abcdef tok=ghp_1234567890abcdefghijklmnop1234567890")`,
+			Code:        `print("api_key=sk-live-secret1234567890abcdef tok=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3")`,
 		})
 		testutil.FailErr(t, "execute secret screening run", err)
 		if !secretResp.CleanCompletion || secretResp.ExitCode != 0 {
 			t.Fatalf("secret screening run failed: %+v", secretResp)
 		}
-		if strings.Contains(secretResp.Stdout, "sk-live-secret1234567890abcdef") || strings.Contains(secretResp.Stdout, "ghp_1234567890") {
+		if strings.Contains(secretResp.Stdout, "sk-live-secret1234567890abcdef") || strings.Contains(secretResp.Stdout, "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") {
 			t.Fatalf("secret leaked in ToolResponse.Stdout: %q", secretResp.Stdout)
 		}
 		if secretResp.RedactedCount <= 0 {
