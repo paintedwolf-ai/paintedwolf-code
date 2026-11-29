@@ -341,16 +341,16 @@ func commitAmbientWakeAdmission(ctx context.Context, s *Store, sessionID, delive
 		nowStr, deliveryID); err != nil {
 		return err
 	}
-	observer := s.diagnostics()
+	diagEnabled := s.diagnostics.Enabled()
 	var watchIDs []string
 	_ = json.Unmarshal([]byte(watchIDsJSON), &watchIDs)
 	var regOwners map[string]regOwnerFact
-	if observer != nil {
+	if diagEnabled {
 		regOwners = make(map[string]regOwnerFact, len(watchIDs))
 	}
 	for _, wID := range watchIDs {
 		if reg, err := loadRegistrationByIDTx(ctx, tx, wID); err == nil {
-			if observer != nil {
+			if diagEnabled {
 				regOwners[reg.WatchID] = regOwnerFact{
 					watchID:     reg.WatchID,
 					handle:      reg.Handle,
@@ -365,7 +365,7 @@ func commitAmbientWakeAdmission(ctx context.Context, s *Store, sessionID, delive
 	var rawStamps string
 	var stopFenceSeq int64
 	var stoppedAtRaw sql.NullString
-	if observer != nil {
+	if diagEnabled {
 		_ = tx.QueryRowContext(ctx,
 			`SELECT wake_admissions_json, stop_fence_seq, stopped_at FROM watch_session_state WHERE session_id = ?`, sessionID).
 			Scan(&rawStamps, &stopFenceSeq, &stoppedAtRaw)
@@ -392,9 +392,9 @@ func commitAmbientWakeAdmission(ctx context.Context, s *Store, sessionID, delive
 		for _, m := range batch.Matches {
 			_ = MarkPresentationAdmitted(ctx, s, SessionOwner(sessionID), m.OccurrenceID, deliveryID)
 		}
-		if observer != nil {
+		if diagEnabled {
 			historicalFence := parseHistoricalStopFence(sessionID, stopFenceSeq, stoppedAtRaw, diagClockDomain(s.clock))
-			observeCommittedDeliveryBoundary(s, observer, sessionID, "", deliveryID, "ambient_wake", true, regOwners, historicalFence, batch, now.UTC())
+			observeCommittedDeliveryBoundary(s, s.diagnostics, sessionID, "", deliveryID, "ambient_wake", true, regOwners, historicalFence, batch, now.UTC())
 		}
 	}
 	return nil
