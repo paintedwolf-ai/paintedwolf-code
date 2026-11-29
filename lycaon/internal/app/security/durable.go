@@ -8,10 +8,11 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/transcript"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, redactor func(func(context.Context, wire.Message) (wire.Message, bool)), sweep func(context.Context, string, uint64)) {
+func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcript.Service) {
 	// Store and pre-spill projection share the same evidence and field walker.
 	redact := func(ctx context.Context, msg wire.Message) (wire.Message, bool) {
 		return llm.RedactMessageForStorage(ctx, matcher, msg)
@@ -20,11 +21,14 @@ func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, redactor func(fun
 		b.releaseMessageRedactor()
 	}
 	b.releaseMessageRedactor = sessionstore.SetMessageRedactor(redact)
-	b.sweep = sweep
-	if redactor != nil {
-		redactor(redact)
+	b.sweep = nil
+	if service == nil {
+		return
 	}
-	if b.Capabilities != nil && sweep != nil {
+	service.SetRedactor(redact)
+	b.sweep = service.SweepSessionTree
+	if b.Capabilities != nil {
+		service.SetSweepEvidence(b.Capabilities.ScreeningValues)
 		b.Capabilities.AddScreeningInvalidationObserver(func(_ context.Context, projectID string) {
 			// Scheduling runs after writer release and completes within the request drain.
 			b.sweepManagedSecretTrees(b.ctx, projectID) //nolint:contextcheck // Committed protection survives request cancellation.
