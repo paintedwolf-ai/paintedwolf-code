@@ -145,7 +145,13 @@ func (p *Runtime) Close() error {
 func (p *Runtime) unload() {
 	p.prepared = nil
 	if p.loaded != nil {
-		p.loaded.process.close()
+		if p.config.Backend == "mlx" {
+			ctx, cancel := context.WithTimeout(context.Background(), modelShutdownTimeout)
+			p.loaded.process.shutdown(ctx)
+			cancel()
+		} else {
+			p.loaded.process.close()
+		}
 		p.loaded = nil
 	}
 }

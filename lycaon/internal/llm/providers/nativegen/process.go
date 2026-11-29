@@ -121,6 +121,27 @@ func (p *rpcProcess) retain(reservations ...*inference.Reservation) error {
 func (p *rpcProcess) kill()  { _ = p.cmd.Process.Kill() }
 func (p *rpcProcess) close() { p.kill(); <-p.done }
 
+const modelShutdownTimeout = 2 * time.Second
+
+func (p *rpcProcess) shutdown(ctx context.Context) {
+	if err := p.call(ctx, command{Method: "shutdown"}, "shutdown", inference.Foreground, true, nil); err != nil {
+		p.close()
+	}
+}
+
+func (p *rpcProcess) settleShutdown(ctx context.Context, err error) error {
+	if err == nil {
+		select {
+		case <-p.done:
+			return nil
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+	}
+	p.close()
+	return err
+}
+
 // call settles device work before returning a permit to the shared queue.
 func (p *rpcProcess) call(ctx context.Context, request command, kind string, priority inference.Priority, compute bool, target any) error {
 	p.callMu.Lock()
@@ -192,6 +213,9 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		if checked, ok := target.(interface{ validate() error }); err == nil && ok {
 			err = checked.validate()
 		}
+	}
+	if request.Method == "shutdown" {
+		return p.settleShutdown(ctx, err)
 	}
 	if err != nil {
 		var service *ServiceError
