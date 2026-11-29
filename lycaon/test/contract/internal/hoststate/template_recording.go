@@ -68,7 +68,8 @@ func (t *CoverageTracker) ScopeTemplateRecording(ctx context.Context) (context.C
 func (t *CoverageTracker) ForkTemplateRecording(ctx context.Context) (context.Context, *CoverageTracker) {
 	fork := t.Fork()
 	fork.currentCase.Store(t.currentCase.Load())
-	return fork.TemplateRecordingContext(ctx), fork
+	ctx = fork.TemplateRecordingContext(ctx)
+	return ctx, fork
 }
 
 // MergeTemplateRecording joins a completed fork in original render order.
