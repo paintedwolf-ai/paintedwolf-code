@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/test/wiring"
 
-	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
@@ -19,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -165,12 +163,7 @@ func TestCoordinatorBatchTaskAndReadFollowUpE2E(t *testing.T) {
 		if msg.ToolResult == nil || msg.ToolResult.Tool != "command" || msg.ToolResult.ToolCallID != "tc2" {
 			continue
 		}
-		_, body, _, ok := hostmarker.SplitToolJSONBody(msg.ToolResult.Content)
-		if !ok {
-			t.Fatalf("command read has no outcome: %s", msg.Content)
-		}
-		var outcome command.ProgramOutcome
-		testutil.FailErr(t, "decode command read", json.Unmarshal([]byte(body), &outcome))
+		outcome := h.SettledCommandOutcome(t, sess.ID, msg.ToolResult.Content)
 		if outcome.Status != 0 || outcome.CompletedEffects != 0 || outcome.UncertainEffects != 0 || outcome.Stdout != "# batch read fixture\n" {
 			t.Fatalf("command read = %+v", outcome)
 		}
