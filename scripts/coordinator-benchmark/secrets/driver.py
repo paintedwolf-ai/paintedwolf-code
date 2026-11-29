@@ -24,6 +24,7 @@ sys.path.insert(1, str(BENCHMARK))
 from wea.canary import CanaryGenerator
 from wea.provenance import inspect_harness_source, inspect_product_source
 
+from vault_recovery import vault_recovery
 from acquisition import file_mark, settings_enter
 from app_journeys import J01, run_protect
 from model import expect_presence_unavailable, expect_protect
@@ -32,7 +33,7 @@ from presence_journey import run_presence_unavailable
 
 def _receipt(output, selector, attempt, data):
     family, variant, target = selector.split("/")
-    directory = output / ("S05" if family == "A01" else "S02")
+    directory = output / {"A01": "S05", "V02": "S09"}.get(family, "S02")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / f"{family}-{variant}-{target}-{attempt}.json"
     data["evidence"] = [str(path.relative_to(output))]
@@ -106,10 +107,10 @@ def run(args, command):
     actual_platform = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
-    variants = {"A01": {"settings-enter", "file-mark", "already-protected"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
+    variants = {"V02": {"missing-key", "corrupt-vault"}, "A01": {"settings-enter", "file-mark", "already-protected"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
     if family not in variants or variant not in variants[family]:
         raise ValueError("unknown driver selector")
-    if family in {"J01", "J03", "A01"} and not (args.engine and args.engine_root):
+    if family in {"J01", "J03", "A01", "V02"} and not (args.engine and args.engine_root):
         raise ValueError("app selectors require a verified engine and staged resource root")
     component = (family, variant) == ("J03", "restart-lock")
     if component and target != "Linux":
@@ -123,7 +124,9 @@ def run(args, command):
         product = _product_source(args, scratch)
         if args.engine and not product["verified"]:
             raise ValueError("engine provenance verification failed")
-        if family == "A01" and variant != "settings-enter":
+        if family == "V02":
+            expected, actual, facts = vault_recovery(args, scratch, variant, tokens)
+        elif family == "A01" and variant != "settings-enter":
             expected, actual, facts = file_mark(args, scratch, tokens["A"], variant)
         elif family == "A01":
             expected, actual, facts = settings_enter(args, scratch, tokens["A"])
@@ -144,7 +147,7 @@ def run(args, command):
     control = family in ("H01", "H02")
     grade = (Grade("pass", "control_agrees") if actual == expected else Grade("fail", "control_mismatch")) if control else actual
     lane = "component" if component else ("driver" if control else "app")
-    invariants = {"A01": ["K06"], "H01": ["K02"], "H02": ["K01", "K03"], "J01": ["K01", "K08"], "J03": ["K06", "K07"]}
+    invariants = {"V02": {"missing-key", "corrupt-vault"}, "A01": ["K06"], "H01": ["K02"], "H02": ["K01", "K03"], "J01": ["K01", "K08"], "J03": ["K06", "K07"]}
     harness = inspect_harness_source(REPO)
     receipt = {
         "run_id": run_id, "selector": args.slot, "child_observation": None, "attempt": args.attempt,
