@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 )
 
@@ -113,4 +114,17 @@ func (s *AgentSSH) BindError() error { return s.service.BindError() }
 func (s *AgentSSH) Close() error {
 	s.closeOnce.Do(func() { s.closeErr = s.service.Close() })
 	return s.closeErr
+}
+
+// StartWithheldAgent observes signing-identity requests without contacting the host agent.
+func StartWithheldAgent(ctx context.Context) (*sshproxy.WithheldAgent, error) {
+	git, err := productionExecution().binaryPath()
+	if err != nil {
+		return nil, err
+	}
+	ssh, err := exec.LookPath("ssh")
+	if err != nil {
+		return nil, err
+	}
+	return sshproxy.ServeWithheldAgent(ctx, git, ssh)
 }

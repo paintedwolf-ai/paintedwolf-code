@@ -125,6 +125,7 @@ var factDecls = []factDecl{
 	{"ssh_stage", oarcore.TypeString, FactTierHost, ""},
 	{"ssh_destination", oarcore.TypeString, FactTierHost, ""},
 	{"ssh_trust_path", oarcore.TypeString, FactTierHost, ""},
+	{"ssh_agent_socket", oarcore.TypeString, FactTierHost, ""},
 	{"ssh_probed_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"ssh_client_is_native_git", oarcore.TypeBool, FactTierHost, ""},
 	{"ordinary_write_paths", oarcore.TypeListString, FactTierHost, ""},
