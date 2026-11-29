@@ -236,7 +236,7 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 		return err
 	}
 	if !linuxsandbox.Inside(plan) {
-		releaseSockets, err := linuxsandbox.OwnSocketReferences(plan.Network)
+		releaseSockets, err := linuxsandbox.OwnSocketReferences(plan)
 		if err != nil {
 			return err
 		}

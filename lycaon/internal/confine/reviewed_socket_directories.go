@@ -35,7 +35,7 @@ func reviewedSocketDirectories(c Confinement) []string {
 		if reserved != nil && reserved.MatchString(root) {
 			continue
 		}
-		if underAnyTempRoot(root, sharedTemp) || slices.ContainsFunc(protected, func(path string) bool {
+		if containsSharedTempRoot(root, sharedTemp) || slices.ContainsFunc(protected, func(path string) bool {
 			return PathAtOrUnder(path, root) || PathAtOrUnder(root, path)
 		}) {
 			continue
@@ -47,6 +47,6 @@ func reviewedSocketDirectories(c Confinement) []string {
 	return out
 }
 
-func underAnyTempRoot(root string, locations []string) bool {
+func containsSharedTempRoot(root string, locations []string) bool {
 	return slices.ContainsFunc(locations, func(location string) bool { return PathAtOrUnder(location, root) })
 }

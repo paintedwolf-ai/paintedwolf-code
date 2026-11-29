@@ -15,10 +15,11 @@ import (
 
 // OwnSocketReferences validates the outer helper's inherited destinations and
 // prevents their inheritance by the inner helper or target.
-func OwnSocketReferences(network Network) (func(), error) {
-	if err := (Plan{Version: PlanVersion, Network: network}).Validate(); err != nil {
+func OwnSocketReferences(plan Plan) (func(), error) {
+	if err := plan.Validate(); err != nil {
 		return nil, err
 	}
+	network := plan.Network
 	files := make([]*os.File, 0, len(network.SocketGrants))
 	closeFiles := func() {
 		for _, file := range files {
