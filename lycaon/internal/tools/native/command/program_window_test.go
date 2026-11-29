@@ -41,6 +41,7 @@ type countingOpener struct {
 	inner  sourceledger.CommandWindowOpener
 	opens  atomic.Int32
 	before func(context.Context) error
+	last   atomic.Pointer[sourceledger.OpenCommandWindow]
 }
 
 func (o *countingOpener) OpenCommandWindow(ctx context.Context, in sourceledger.CommandWindowInput) (*sourceledger.OpenCommandWindow, error) {
@@ -50,7 +51,11 @@ func (o *countingOpener) OpenCommandWindow(ctx context.Context, in sourceledger.
 			return nil, err
 		}
 	}
-	return o.inner.OpenCommandWindow(ctx, in)
+	win, err := o.inner.OpenCommandWindow(ctx, in)
+	if win != nil {
+		o.last.Store(win)
+	}
+	return win, err
 }
 
 func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
@@ -81,31 +86,43 @@ func (f *windowFixture) run(t *testing.T, source string) command.ProgramOutcome 
 	testutil.FailErr(t, "run program", err)
 	var running command.RunningProgramResult
 	if json.Unmarshal([]byte(out), &running) == nil && running.State == "running" && running.Handle != "" {
-		return f.continued(t, running.Handle)
+		return f.continued(t, running)
 	}
 	return decodeOutcome(t, out)
 }
 
-// continued follows a program that outlasted its call to the outcome its job
-// writes to stderr when it ends.
-func (f *windowFixture) continued(t *testing.T, handle string) command.ProgramOutcome {
+// continued follows a program that outlasted its call to its settled receipt.
+func (f *windowFixture) continued(t *testing.T, running command.RunningProgramResult) command.ProgramOutcome {
 	t.Helper()
-	testutil.WaitFor(t, "the continued program ends", func() bool {
-		_, running := f.Background.State(f.Session, handle)
-		return !running
-	})
-	snap, err := f.Background.Snapshot(t.Context(), f.Session, handle, 1<<20)
-	testutil.FailErr(t, "read continued program", err)
-	lines := strings.Split(snap.Output, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		body, ok := strings.CutPrefix(lines[i], "stderr: ")
-		var outcome command.ProgramOutcome
-		if ok && json.Unmarshal([]byte(body), &outcome) == nil && outcome.ProgramID != "" {
-			return outcome
+	_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+	testutil.FailErr(t, "wait for continued program", err)
+	raw, err := f.Runtime.ReceiptResult(t.Context(), f.Session, running.ProgramID)
+	testutil.FailErr(t, "read continued program receipt", err)
+	outcome := decodeOutcome(t, raw)
+	outcome.Stdout, outcome.Stderr = f.retainedStreams(t, running.Handle)
+	if win := f.opener.last.Load(); win != nil && outcome.SourceWindow == nil {
+		outcome.SourceWindow = &hostcmd.SourceWindow{ID: win.ID, Settled: win.IsSettled()}
+	}
+	return outcome
+}
+
+// retainedStreams reads a settled program's delivered streams the way an
+// agent's output read would; the receipt keeps the settlement separate from
+// them, so its outcome carries no stdout or stderr text.
+func (f *windowFixture) retainedStreams(t *testing.T, handle string) (string, string) {
+	t.Helper()
+	output, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, handle, 0)
+	testutil.FailErr(t, "read retained program output", err)
+	var stdout, stderr strings.Builder
+	for _, chunk := range output.Output.Chunks {
+		switch chunk.Stream {
+		case "stdout":
+			stdout.WriteString(chunk.Text)
+		case "stderr":
+			stderr.WriteString(chunk.Text)
 		}
 	}
-	t.Fatalf("continued program wrote no outcome:\n%s", snap.Output)
-	return command.ProgramOutcome{}
+	return stdout.String(), stderr.String()
 }
 
 // effects reads the session's recorded effects by path.

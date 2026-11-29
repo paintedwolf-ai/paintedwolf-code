@@ -102,13 +102,13 @@ func TestActiveWorkflowInjectRendersFlowBrief(t *testing.T) {
 	}
 	block := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
 	for _, want := range []string{
-		"phase 2/3 — `review`",
+		"phase 2/3 — review",
 		"· terminal",
 		"Gates:",
 		"[ ] `evidence_passed:plan_review`",
 		"### Phase exit",
 		"call `workflow_advance`",
-		"Next: `approve`",
+		"Next: approve",
 	} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("missing %q in:\n%s", want, block)
@@ -245,14 +245,16 @@ func testSynthesisSpawnReader(t *testing.T) prompts.Reader {
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	plan, err := prompts.CompileSurfacePlan(spawn.SurfaceImplementSynthesis, 1)
 	testutil.FailErr(t, "CompileSurfacePlan", err)
-	reader, err := prompts.NewReader(prompts.ReaderInput{
-		ProfileID:      prompts.CoordinatorProfileID,
-		SurfaceID:      spawn.SurfaceImplementSynthesis,
+	reader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:       profiles,
-		Plan:           plan,
 		RootCount:      1,
 		WebSearch:      true,
 		SpawnAllowlist: spawn.AmbientAllowedAgents(),
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: spawn.SurfaceImplementSynthesis,
+		Plan:      plan,
+		Offered:   (plan).ImmediateNames(),
 	})
 	testutil.FailErr(t, "NewReader", err)
 	return reader

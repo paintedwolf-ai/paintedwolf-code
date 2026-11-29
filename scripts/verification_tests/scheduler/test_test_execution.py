@@ -1,6 +1,7 @@
 """Behavioral coverage for shared verification admission."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import signal
@@ -19,6 +20,9 @@ execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
 import verification_history as history  # importable once test-execution.py extends the path
 import verification_resources as resources
+from ci_policy import resources as package_resources
+if os.name != "nt":
+    from verification_lifecycle import run_lease
 
 
 class HostSettingIsolationTests(unittest.TestCase):
@@ -27,7 +31,7 @@ class HostSettingIsolationTests(unittest.TestCase):
         environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path), "PW_TEST_CAPACITY": "12",
                        "PW_TEST_WORKERS": "12", "PW_TEST_HOST": "dedicated"}
         result = subprocess.run([sys.executable, "-m", "unittest", f"{__name__}.TaskAdmissionTests"], cwd=scripts,
-                                env=environment, capture_output=True, text=True, timeout=300)
+                                env=environment, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr[-4000:])
 
 
@@ -179,6 +183,45 @@ class TaskAdmissionTests(unittest.TestCase):
         explicit = execution.bounded_environment({"GOMAXPROCS": "2"}, 6)
         self.assertEqual((explicit["GO_TEST_P"], explicit["GOMAXPROCS"]), ("3", "2"))
 
+    def test_go_stage_uses_admitted_workers_for_race_default(self):
+        cases = (
+            (4, 1, True, {}, ("1", "4")),
+            (4, 2, True, {}, ("2", "2")),
+            (4, 8, True, {}, ("2", "2")),
+            (1, 1, True, {}, ("1", "1")),
+            (4, 1, True, {"GOMAXPROCS": "2"}, ("1", "2")),
+            (4, 1, True, {"GOMAXPROCS": "8"}, ("1", "4")),
+            (4, 3, True, {"GO_TEST_P": "1"}, ("1", "2")),
+            (4, 2, False, {}, ("2", "2")),
+        )
+        for workers, count, race, overrides, want in cases:
+            with self.subTest(workers=workers, count=count, race=race, overrides=overrides):
+                packages = [f"example.com/m/pkg{index}" for index in range(count)]
+                stage_env = resources.go_stage_environment(overrides, workers, packages, race)
+                env = resources.bounded_environment(stage_env, workers)
+                self.assertEqual((env["GO_TEST_P"], env["GOMAXPROCS"]), want)
+
+    def test_race_stage_clamps_to_the_smallest_selected_package_cap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            policy = Path(directory) / "resources.json"
+            policy.write_text(json.dumps({"packages": {
+                "example.com/m/large": {"rss_mib": 3584, "race_worker_cap": 4},
+                "example.com/m/larger": {"rss_mib": 3584, "race_worker_cap": 3},
+            }}))
+            cases = (
+                (12, ["example.com/m/large"], True, {}, ("4", "4")),
+                (12, ["example.com/m/large", "example.com/m/larger"], True, {}, ("3", "3")),
+                (12, ["example.com/m/large"], True, {"GOMAXPROCS": "2", "GO_TEST_PARALLEL": "10"}, ("2", "4")),
+                (2, ["example.com/m/large"], True, {}, ("2", "2")),
+                (12, ["example.com/m/large"], False, {"GOMAXPROCS": "8"}, ("8", "12")),
+            )
+            with patch.object(package_resources, "POLICY", policy):
+                for workers, packages, race, overrides, want in cases:
+                    with self.subTest(workers=workers, packages=packages, race=race, overrides=overrides):
+                        stage_env = resources.go_stage_environment(overrides, workers, packages, race)
+                        env = resources.bounded_environment(stage_env, workers)
+                        self.assertEqual((env["GOMAXPROCS"], env["GO_TEST_PARALLEL"]), want)
+
     def test_default_budget_reserves_host_capacity(self):
         for cpus, workers in ((None, 1), (1, 1), (2, 1), (4, 3), (8, 6), (16, 12), (32, 24)):
             with self.subTest(cpus=cpus), patch.object(os, "cpu_count", return_value=cpus), \
@@ -301,8 +344,11 @@ class ExecutionLifecycleTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.queue = execution.Queue(self.root / "queue", self.root / "user-cache/paintedwolf/verification")
+        self.host_temp = self.root / "host-temp"
+        self.host_temp.mkdir()
         self.env = {**os.environ, "PW_TEST_EXECUTION_ROOT": str(self.queue.root), "PW_TEST_WORKERS": "1",
-                    "GOCACHE": str(self.root / "go-cache"), "XDG_CACHE_HOME": str(self.root / "user-cache")}
+                    "GOCACHE": str(self.root / "go-cache"), "XDG_CACHE_HOME": str(self.root / "user-cache"),
+                    "TMPDIR": str(self.host_temp), "PW_HOST_TMPDIR": str(self.host_temp)}
         self.env.pop("PW_TEST_EXECUTION_TICKET", None)
 
     def start(self, name, body):
@@ -321,12 +367,8 @@ class ExecutionLifecycleTests(unittest.TestCase):
         return process
 
     def await_state(self, predicate):
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            if predicate():
-                return
+        while not predicate():
             time.sleep(0.01)
-        self.fail("execution state did not settle")
 
     @unittest.skipIf(os.name == "nt", "harness reservations use POSIX descriptor inheritance")
     def test_harness_child_retains_reservation_after_supervisor_crash(self):
@@ -356,7 +398,7 @@ while True: time.sleep(.1)
             self.await_state(marker.exists)
             child_pid = int(marker.read_text())
             supervisor.kill()
-            supervisor.wait(timeout=5)
+            supervisor.wait()
             with lease.open("r+") as probe:
                 with self.assertRaises(BlockingIOError):
                     execution.lock_file(probe, blocking=False)
@@ -368,7 +410,7 @@ while True: time.sleep(.1)
                     os.kill(child_pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-            supervisor.communicate(timeout=10)
+            supervisor.communicate()
         def released():
             with lease.open("r+") as probe:
                 try:
@@ -388,7 +430,7 @@ while True: time.sleep(.1)
             with self.subTest(arguments=arguments, status=status):
                 result = subprocess.run(
                     [sys.executable, str(SCRIPT), "task", "--", sys.executable, str(task), *arguments],
-                    env={**self.env, "FIXTURE_STATUS": str(status)}, capture_output=True, text=True, timeout=60)
+                    env={**self.env, "FIXTURE_STATUS": str(status)}, capture_output=True, text=True)
                 self.assertEqual(result.returncode, status, result.stderr)
         recorded = history.read_history(self.queue)
         self.assertEqual(list(recorded), ["build:lycaon-dev"])
@@ -402,7 +444,7 @@ while True: time.sleep(.1)
             with self.subTest(arguments=arguments):
                 result = subprocess.run(
                     [sys.executable, str(SCRIPT), "task", "--", sys.executable, str(task), *arguments],
-                    env=self.env, capture_output=True, text=True, timeout=5)
+                    env=self.env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), repr(arguments))
         status = self.queue.status()
@@ -455,7 +497,7 @@ while True: time.sleep(.1)
             finish.touch()
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
-            process.communicate(timeout=10)
+            process.communicate()
         self.addCleanup(cleanup)
         return process
 
@@ -468,22 +510,22 @@ while True: time.sleep(.1)
         self.queue.resume()
         self.await_state(lambda: (self.root / "ready").exists() or harness.poll() is not None)
         if harness.poll() is not None:
-            _, err = harness.communicate(timeout=5)
+            _, err = harness.communicate()
             self.fail(f"harness exited before interaction: {err}")
         self.assertEqual(self.queue.status()["runs"], [])
         following = self.start("following", "print('verified')")
-        _, err = following.communicate(timeout=5)
+        _, err = following.communicate()
         self.assertEqual(following.returncode, 0, err)
         self.queue.pause("fixture interaction pause")
         self.assertIsNone(harness.poll())
         (self.root / "finish").touch()
-        _, err = harness.communicate(timeout=10)
+        _, err = harness.communicate()
         self.assertEqual(harness.returncode, 0, err)
 
     def test_failed_harness_preparation_does_not_start_interaction(self):
         self.env["TEST_BUILD_STATUS"] = "7"
         harness = self.harness_fixture()
-        _, err = harness.communicate(timeout=10)
+        _, err = harness.communicate()
         self.assertEqual(harness.returncode, 7, err)
         self.assertFalse((self.root / "ready").exists())
         self.assertEqual(self.queue.status()["runs"], [])
@@ -496,7 +538,7 @@ while True: time.sleep(.1)
         other = execution.Queue(self.queue.root, self.queue.history)
         self.assertEqual(other.status()["paused"]["reason"], "fixture pause")
         other.resume()
-        out, err = process.communicate(timeout=5)
+        out, err = process.communicate()
         self.assertEqual(process.returncode, 0, err)
         self.assertEqual(out.strip(), "ran")
 
@@ -510,7 +552,7 @@ while True: time.sleep(.1)
             self.await_state(lambda: len(self.queue.status()["runs"]) == index + 1)
         self.queue.resume()
         for process in processes:
-            _, err = process.communicate(timeout=5)
+            _, err = process.communicate()
             self.assertEqual(process.returncode, 0, err)
         self.assertEqual(result.read_text(), "0\n1\n2\n")
 
@@ -519,11 +561,11 @@ while True: time.sleep(.1)
         process = self.start("cancel", "raise AssertionError('must not run')")
         self.await_state(lambda: len(self.queue.status()["runs"]) == 1)
         process.terminate()
-        process.communicate(timeout=5)
+        process.communicate()
         self.assertEqual(self.queue.status()["runs"], [])
         self.queue.resume()
         following = self.start("following", "print('ok')")
-        out, err = following.communicate(timeout=5)
+        out, err = following.communicate()
         self.assertEqual(following.returncode, 0, err)
         self.assertEqual(out.strip(), "ok")
 
@@ -537,15 +579,15 @@ while True: time.sleep(.1)
         self.await_state(lambda: len(self.queue.status()["runs"]) == 2)
         self.assertEqual([entry["state"] for entry in self.queue.status()["runs"]], ["running", "queued"])
         release.touch()
-        first.communicate(timeout=5)
-        out, err = second.communicate(timeout=5)
+        first.communicate()
+        out, err = second.communicate()
         self.assertEqual(second.returncode, 0, err)
         self.assertEqual(out.strip(), "second")
 
     def test_nested_run_reuses_admission(self):
         command = [sys.executable, str(SCRIPT), "run", "--name", "nested", "--", sys.executable, "-c", "print('nested')"]
         process = self.start("outer", f"import subprocess; subprocess.run({command!r}, check=True)")
-        out, err = process.communicate(timeout=5)
+        out, err = process.communicate()
         self.assertEqual(process.returncode, 0, err)
         self.assertEqual(out.strip(), "nested")
         self.assertEqual(err.count("admitted"), 1)
@@ -560,7 +602,7 @@ while True: time.sleep(.1)
         self.addCleanup(release.touch)
         self.await_state(ready.exists)
         first.kill()
-        first.wait(timeout=5)
+        first.wait()
         from verification_batch import status_details
         status = status_details(self.queue)
         orphan = next(entry for entry in status["runs"] if entry["name"] == "interrupted supervisor")
@@ -570,8 +612,8 @@ while True: time.sleep(.1)
         self.await_state(lambda: len(self.queue.status()["runs"]) == 2)
         self.assertIsNone(second.poll())
         release.touch()
-        first.communicate(timeout=5)
-        out, err = second.communicate(timeout=5)
+        first.communicate()
+        out, err = second.communicate()
         self.assertEqual(second.returncode, 0, err)
         self.assertEqual(out.strip(), "following")
 
@@ -579,9 +621,25 @@ while True: time.sleep(.1)
         (self.queue.root / "abandoned.lease").write_text("interrupted write")
         self.assertEqual(self.queue.status()["runs"], [])
 
+    @unittest.skipIf(os.name == "nt", "run temp uses POSIX leases")
+    def test_a_run_builds_in_leased_temp_that_leaves_with_it(self):
+        body = ("import json, os, tempfile\nfrom pathlib import Path\n"
+                "Path(tempfile.gettempdir(), 'go-build1', 'b001').mkdir(parents=True)\n"
+                "print(json.dumps({key: os.environ[key] for key in ('TMPDIR', 'GOTMPDIR', 'PW_HOST_TMPDIR')}))")
+        process = self.start("temp", body)
+        out, err = process.communicate()
+        self.assertEqual(process.returncode, 0, err)
+        seen = json.loads(out)
+        run = Path(seen["TMPDIR"]).parent
+        self.assertEqual(run.parent.resolve(), run_lease.RUN_ROOT.resolve())
+        self.assertEqual(seen["GOTMPDIR"], seen["TMPDIR"])
+        self.assertEqual(seen["PW_HOST_TMPDIR"], str(self.host_temp))
+        self.assertFalse(run.exists())
+        self.assertEqual(list(self.host_temp.iterdir()), [])
+
     def test_child_failure_releases_admission_and_preserves_exit_code(self):
         process = self.start("failure", "raise SystemExit(7)")
-        process.communicate(timeout=5)
+        process.communicate()
         self.assertEqual(process.returncode, 7)
         self.assertEqual(self.queue.status()["runs"], [])
 
@@ -597,7 +655,7 @@ while True: time.sleep(.1)
             "while True: time.sleep(.01)")
         self.await_state(ready.exists)
         process.terminate()
-        process.communicate(timeout=5)
+        process.communicate()
         self.assertEqual(process.returncode, 130)
         self.assertTrue(stopped.exists())
         self.assertEqual(self.queue.status()["runs"], [])

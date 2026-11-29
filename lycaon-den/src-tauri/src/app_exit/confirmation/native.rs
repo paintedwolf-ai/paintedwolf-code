@@ -92,7 +92,7 @@ mod tests {
 
         let foreground_only = ConfirmationPrompt {
             title: TITLE,
-            description: "Work is still active.".into(),
+            description: "Work is still in progress.".into(),
             confirm_label: QUIT,
             cancel_label: KEEP_WORKING,
             has_background_commands: false,

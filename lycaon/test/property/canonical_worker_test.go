@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/api/apitest"
 	"pgregory.net/rapid"
 )
 
@@ -40,7 +39,7 @@ func TestOneCanonicalWorkerCardAndSupersedeInPlace(t *testing.T) {
 		}))
 		canonicalOrd := mustFindMessage(t, ctx, store, sess.ID, canonicalID).Ord
 
-		statusGen := rapid.SampledFrom(apitest.AllWorkerSummaryStatuses())
+		statusGen := rapid.SampledFrom(api.AllWorkerSummaryStatusValues())
 		stepCount := rapid.IntRange(1, 6).Draw(t, "steps")
 		var lastStatus api.WorkerSummaryStatus
 		var lastEnvelope string

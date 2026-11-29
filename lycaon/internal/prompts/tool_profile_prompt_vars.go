@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -18,7 +19,6 @@ var (
 	nativeMutationTools      []string
 	nativeWriteTools         []string
 	nativeSecretTools        []string
-	nativeWebResearchTools   []string
 	nativeProgressGatedTools []string
 	nativeOperationSet       map[string]bool
 	commandGatedByOperations bool
@@ -45,11 +45,8 @@ func loadNativeToolFamilies() {
 			if !ok {
 				continue
 			}
-			switch contract.Owner {
-			case "secrets":
+			if contract.Owner == "secrets" {
 				nativeSecretTools = append(nativeSecretTools, name)
-			case "web_research":
-				nativeWebResearchTools = append(nativeWebResearchTools, name)
 			}
 		}
 		for _, name := range progress.GatedToolOrder() {
@@ -152,7 +149,7 @@ func holdsAllCommandPrograms(held map[string]bool, programs ...string) bool {
 }
 
 func deriveOfferedGitFacts(
-	in ReaderInput,
+	in HostFacts,
 	hasAnyGit bool,
 	held map[string]bool,
 ) (canGitRead, canAnyGitRead, canGitCommit, canGitBisect bool) {
@@ -171,7 +168,7 @@ func deriveOfferedGitFacts(
 }
 
 func deriveLoadableGitFacts(
-	in ReaderInput,
+	in HostFacts,
 	canRequestCommand, canGitRead, canGitCommit, canGitBisect bool,
 	loadableHeld map[string]bool,
 ) (canRequestGitRead, canRequestGitCommit, canRequestGitBisect bool) {
@@ -187,7 +184,7 @@ func deriveLoadableGitFacts(
 }
 
 func resolveProjectedToolSchemas(
-	in ReaderInput,
+	projected map[string]map[string]any,
 	profile sandbox.ToolProfile,
 	offered []string,
 	schemas *toolschema.Config,
@@ -197,9 +194,9 @@ func resolveProjectedToolSchemas(
 	out := make(map[string]map[string]any, len(offered))
 	// An explicitly supplied projection map freezes tool schemas; missing entries
 	// certify zero schema fields instead of falling back to the raw catalog.
-	if in.ProjectedSchemas != nil {
+	if projected != nil {
 		for _, name := range offered {
-			if explicit, ok := in.ProjectedSchemas[name]; ok && explicit != nil {
+			if explicit, ok := projected[name]; ok && explicit != nil {
 				out[name] = explicit
 			}
 		}
@@ -333,20 +330,57 @@ func loadAgentSurfaceForCheck(agentType string) (AgentToolSurfaceData, []sandbox
 	if err != nil {
 		return AgentToolSurfaceData{}, nil, profileID, false
 	}
-	surface, err := LoadAgentToolSurface(profileID, nil, nil, ReaderInput{}, profiles)
+	surface, err := LoadAgentToolSurface(profileID, nil, nil, nil, nil, profiles)
 	if err != nil {
 		return AgentToolSurfaceData{}, profiles, profileID, false
 	}
 	return surface, profiles, profileID, true
 }
 
+type agentSurfaceCheckEntry struct {
+	mutationCapable    bool
+	surveysProjectTree bool
+	ok                 bool
+}
+
+var (
+	agentSurfaceCheckMu    sync.RWMutex
+	agentSurfaceCheckCache = map[string]agentSurfaceCheckEntry{}
+)
+
+func cachedAgentSurfaceChecks(agentType string) agentSurfaceCheckEntry {
+	agentType = strings.TrimSpace(agentType)
+	if agentType == "" {
+		return agentSurfaceCheckEntry{}
+	}
+	catalog, _ := extpacks.CatalogForConsumers()
+	key := catalogRevisionKey(catalog) + "\x00" + agentType
+	agentSurfaceCheckMu.RLock()
+	if entry, found := agentSurfaceCheckCache[key]; found {
+		agentSurfaceCheckMu.RUnlock()
+		return entry
+	}
+	agentSurfaceCheckMu.RUnlock()
+
+	surface, _, _, ok := loadAgentSurfaceForCheck(agentType)
+	entry := agentSurfaceCheckEntry{ok: ok}
+	if ok {
+		entry.mutationCapable = ProfileMutationCapable(surface)
+		entry.surveysProjectTree = ProfileSurveysProjectTree(surface)
+	}
+	agentSurfaceCheckMu.Lock()
+	if len(agentSurfaceCheckCache) >= 256 {
+		agentSurfaceCheckCache = map[string]agentSurfaceCheckEntry{}
+	}
+	agentSurfaceCheckCache[key] = entry
+	agentSurfaceCheckMu.Unlock()
+	return entry
+}
+
 // AgentMutationCapable resolves an agent's mutation capability.
 func AgentMutationCapable(agentType string) (capable bool, ok bool) {
-	surface, _, _, ok := loadAgentSurfaceForCheck(agentType)
-	if !ok {
-		return false, false
-	}
-	return ProfileMutationCapable(surface), true
+	entry := cachedAgentSurfaceChecks(agentType)
+	return entry.mutationCapable, entry.ok
 }
 
 // ToolProfileMutationCapable reports ProfileMutationCapable for one tool profile.
@@ -354,8 +388,17 @@ func ToolProfileMutationCapable(profile sandbox.ToolProfile) bool {
 	if strings.TrimSpace(profile.ID) == "" {
 		return false
 	}
-	surface, err := LoadAgentToolSurface(profile.ID, nil, nil, ReaderInput{}, []sandbox.ToolProfile{profile})
-	return err == nil && ProfileMutationCapable(surface)
+	loadNativeToolFamilies()
+	cmdMutates := commandEffectFlags(true, profile.CommandEffects).mutation
+	for _, name := range nativeMutationTools {
+		if name == "command" && !cmdMutates {
+			continue
+		}
+		if profile.Tools[name] && !strings.HasSuffix(name, "*") {
+			return true
+		}
+	}
+	return false
 }
 
 // ProfileSurveysProjectTree reports whether a surface can survey the tree.
@@ -366,25 +409,20 @@ func ProfileSurveysProjectTree(data AgentToolSurfaceData) bool {
 
 // AgentSurveysProjectTree resolves an agent's tree-survey capability.
 func AgentSurveysProjectTree(agentType string) (surveys bool, ok bool) {
-	surface, _, _, ok := loadAgentSurfaceForCheck(agentType)
-	if !ok {
-		return false, false
-	}
-	return ProfileSurveysProjectTree(surface), true
+	entry := cachedAgentSurfaceChecks(agentType)
+	return entry.surveysProjectTree, entry.ok
 }
 
 // AgentRunsWithoutWorkspace accepts agents with no tree capability.
 func AgentRunsWithoutWorkspace(agentType string) bool {
-	capable, okCap := AgentMutationCapable(agentType)
-	surveys, okSur := AgentSurveysProjectTree(agentType)
-	return !okCap || !okSur || (!capable && !surveys)
+	entry := cachedAgentSurfaceChecks(agentType)
+	return !entry.ok || (!entry.mutationCapable && !entry.surveysProjectTree)
 }
 
 // KeepSpawnAgentOnEmptyRepo filters survey-only workers from empty projects.
 func KeepSpawnAgentOnEmptyRepo(agentType string) bool {
-	capable, okCap := AgentMutationCapable(agentType)
-	surveys, okSur := AgentSurveysProjectTree(agentType)
-	return !okCap || !okSur || capable || !surveys
+	entry := cachedAgentSurfaceChecks(agentType)
+	return !entry.ok || entry.mutationCapable || !entry.surveysProjectTree
 }
 
 func verifyToolsForCheck(enabled map[string]bool, commandRuns bool) []string {
@@ -406,27 +444,6 @@ func scanDrilldownToolsForCheck(enabled map[string]bool) []string {
 		}
 	}
 	return out
-}
-
-// AgentFetchesURLs resolves an agent's URL retrieval capability.
-func AgentFetchesURLs(agentType string) (fetches bool, ok bool) {
-	loadNativeToolFamilies()
-	_, profiles, profileID, _ := loadAgentSurfaceForCheck(agentType)
-	if profileID == "" {
-		return false, false
-	}
-	for _, p := range profiles {
-		if p.ID != profileID {
-			continue
-		}
-		for _, tool := range nativeWebResearchTools {
-			if p.ToolAllowed(tool) {
-				return true, true
-			}
-		}
-		return false, true
-	}
-	return false, false
 }
 
 // profileHasRetrievalTool detects tools that can import content.

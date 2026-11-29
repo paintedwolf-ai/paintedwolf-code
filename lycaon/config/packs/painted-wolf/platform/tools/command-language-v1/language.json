@@ -597,7 +597,7 @@
     },
     {
       "id": "regex_work_steps",
-      "maximum": 268435456,
+      "maximum": 1000000,
       "unit": "steps",
       "scope": "operation",
       "exceeded": "COMMAND_LIMIT_EXCEEDED",
@@ -1177,7 +1177,6 @@
     "pkill",
     "printenv",
     "printf",
-    "private-service",
     "ps",
     "pwd",
     "read",

@@ -24,6 +24,8 @@ type contractCase struct {
 	External bool
 	// Prepare supplies local services and their captured input files.
 	Prepare func(*testing.T, commandconformance.Case) commandconformance.Case
+	// MutatesManagedSecrets requires the shared host's serial test slot.
+	MutatesManagedSecrets bool
 }
 
 var contractCases = slices.Concat(baseContractCases, textFormContracts, pathFormContracts, metadataFormContracts, shellFormContracts, archiveFormContracts, gitReadFormContracts, gitMutationFormContracts, httpFormContracts)
@@ -157,15 +159,6 @@ var baseContractCases = []contractCase{
 	},
 	{
 		Case: commandconformance.Case{
-			ID:          "process-private-service-release",
-			Description: "private-service release succeeds cleanly when no private service runtime is active.",
-			Commands:    []string{"private-service", "printf"},
-			Program:     `private-service release && printf 'released-ok\n'`,
-		},
-		Stdout: "released-ok\n",
-	},
-	{
-		Case: commandconformance.Case{
 			ID:          "git-diff-separated-u-flag",
 			Description: "git diff accepts the context length as a separate argument.",
 			Commands:    []string{"git diff"},
@@ -181,15 +174,32 @@ var baseContractCases = []contractCase{
 
 func TestCommandLanguageContracts(t *testing.T) {
 	runner := newConformanceRunner(t, gate.PostureLight, true)
+	secrets := runner.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets
+	generation := secrets.ScreeningGeneration()
 	for _, c := range contractCases {
-		t.Run(c.ID, func(t *testing.T) {
+		passed := t.Run(c.ID, func(t *testing.T) {
+			if !c.MutatesManagedSecrets {
+				t.Parallel()
+			}
 			input := c.Case
 			if c.Prepare != nil {
 				input = c.Prepare(t, input)
 			}
 			verifyContract(t, c, runner.runCase(t, input))
 		})
+		if c.MutatesManagedSecrets {
+			current := secrets.ScreeningGeneration()
+			if passed && current <= generation {
+				t.Errorf("%s left screening generation at %d in its serial slot", c.ID, current)
+			}
+			generation = current
+		}
 	}
+	t.Cleanup(func() {
+		if current := secrets.ScreeningGeneration(); current != generation {
+			t.Errorf("parallel contracts changed screening generation from %d to %d", generation, current)
+		}
+	})
 }
 
 func verifyContract(t *testing.T, c contractCase, obs runtimeObservation) {

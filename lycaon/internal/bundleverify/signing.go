@@ -97,9 +97,6 @@ func checkCodesign(ctx context.Context, runner Runner, opts Options, target stri
 		}), ""
 	}
 
-	if rel == serviceGuestHelper {
-		findings = append(findings, checkGuestHelperSignature(opts.AppPath, stderr)...)
-	}
 	flags, haveFlags := parseCodesignFlags(stderr)
 	if isAdhocSignature(stderr, flags, haveFlags) {
 		findings = append(findings, Finding{

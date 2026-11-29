@@ -3,7 +3,6 @@ package hoststate
 import (
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -180,8 +179,7 @@ func dedupeEnvelopeMaps(in []map[string]any) []map[string]any {
 	seen := make(map[string]bool, len(in))
 	out := make([]map[string]any, 0, len(in))
 	for _, m := range in {
-		enc, _ := encodeAdmittedValue(reflect.ValueOf(m), map[ptrVisit]bool{})
-		digest := sha256CanonicalJSON(enc)
+		digest, _ := digestAdmittedValue(m)
 		if seen[digest] {
 			continue
 		}
@@ -190,6 +188,11 @@ func dedupeEnvelopeMaps(in []map[string]any) []map[string]any {
 	}
 	return out
 }
+
+// AnchorVarDomain returns the typed values an envelope variable takes in the
+// envelope sweep: both truths, zero, one and a plural count, empty and sample
+// strings, and empty, one- and two-item collections.
+func AnchorVarDomain(v AnchorVarSpec) ([]any, error) { return boundaryValuesForVar(v) }
 
 func boundaryValuesForVar(v AnchorVarSpec) ([]any, error) {
 	switch v.Type {
@@ -258,6 +261,8 @@ func sampleStringForVar(name string) string {
 		return "implement"
 	case "phase", "phase_id", "run_phase", "batch_phase":
 		return "work"
+	case "scope_mode":
+		return "write"
 	default:
 		return "sample-" + strings.ReplaceAll(name, "_", "-")
 	}
@@ -270,9 +275,10 @@ func sampleListItemsForVar(name string) (string, string) {
 	case "promoted_paths", "diffs":
 		return "internal/app/a.go", "internal/app/b.go"
 	case "failed_leaves":
-		return "tests_green", "checklist_closed"
+		return "fanout_planned", "worker_cycle_ready"
 	default:
-		return name + "-1", name + "-2"
+		clean := strings.ReplaceAll(name, "_", "-")
+		return clean + "-1", clean + "-2"
 	}
 }
 
@@ -302,8 +308,16 @@ func sampleObjectForVar(name string, index int) map[string]any {
 		}
 	case "roots":
 		return map[string]any{"id": "r" + suffix, "label": "root-" + suffix, "path": "/tmp/root-" + suffix, "is_primary": index == 0}
+	case "after":
+		return map[string]any{"label": "root-" + suffix, "is_active": index == 0}
+	case "changes":
+		kinds := []string{"added", "removed", "renamed"}
+		return map[string]any{"kind": kinds[index%len(kinds)], "label": "root-" + suffix, "old_label": "prev-" + suffix}
+	case "session_folder_changed", "new_primary", "active_root":
+		return map[string]any{"label": "root-" + suffix}
 	case "gate_obligations":
-		return map[string]any{"id": "gate_" + suffix, "description": "Complete obligation " + suffix}
+		ids := []string{"fanout_planned", "worker_cycle_ready"}
+		return map[string]any{"id": ids[index%len(ids)], "description": "Complete obligation " + suffix}
 	default:
 		return map[string]any{"id": name + "-" + suffix, "summary": "item " + suffix, "status": "ok"}
 	}

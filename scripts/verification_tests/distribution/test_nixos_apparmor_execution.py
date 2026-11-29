@@ -43,23 +43,6 @@ class SelectedEngineAppArmorTests(unittest.TestCase):
                                       "size": len(data), "sha256": digest}]}
         self.save()
 
-    def test_guest_attachment_requires_its_own_manifest_identity(self):
-        guest = self.root / "engine-root/service-guest/rootfs/init"
-        guest.parent.mkdir(parents=True)
-        guest.write_bytes(self.engine.read_bytes())
-        guest.chmod(0o755)
-        with self.assertRaisesRegex(ValueError, "bytes differ"):
-            APPARMOR.profile(self.package)
-        entry = self.manifest["executables"][0] | {"path": str(guest)}
-        payload = self.manifest["payload"][-1] | {"path": str(guest.relative_to(self.root))}
-        self.manifest["executables"].append(entry)
-        self.manifest["payload"].append(payload)
-        self.save()
-        self.assertIn(str(guest), APPARMOR.profile(self.package))
-        guest.write_bytes(guest.read_bytes() + b"changed")
-        with self.assertRaisesRegex(ValueError, "bytes differ"):
-            APPARMOR.profile(self.package)
-
     def save(self):
         (self.root / "manifest.json").write_text(json.dumps(self.manifest))
 
@@ -151,7 +134,7 @@ class SelectedEngineAppArmorTests(unittest.TestCase):
             shutil.copyfile(SOURCE, renderer)
             result = subprocess.run([sys.executable, str(renderer), str(self.package)], cwd=staged,
                 env={'PATH': os.defpath, 'PYTHONPATH': str(grammar.parent)},
-                capture_output=True, text=True, timeout=10)
+                capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, 'abi <abi/4.0>,\n' + APPARMOR.profile(self.package) + '\n')
 
@@ -187,3 +170,29 @@ class NixAppArmorGrantTests(unittest.TestCase):
                 nix_apparmor.main(["engine", str(executable), str(other)])
             self.assertEqual(refused.exception.code, 1)
             self.assertFalse((other / "share").exists())
+
+    def test_verification_setup_loads_exact_scanner_builder_grant_after_nix_provisioning(self):
+        import yaml
+
+        action_path = SOURCE.parents[2] / ".github/actions/setup-verification/action.yml"
+        action = yaml.safe_load(action_path.read_text(encoding="utf-8"))
+        steps = action["runs"]["steps"]
+        nix_prepare = next(
+            i for i, step in enumerate(steps)
+            if step.get("name") == "Provision pinned Nix and locked inputs"
+        )
+        grant_step = next(
+            (i, step) for i, step in enumerate(steps)
+            if step.get("name") == "Grant the Nix scanner builder user namespaces"
+        )
+        self.assertGreater(grant_step[0], nix_prepare)
+        condition = grant_step[1].get("if", "")
+        self.assertIn("inputs.nix == 'true'", condition)
+        self.assertIn("runner.os == 'Linux'", condition)
+        self.assertIn("inputs.lookup-only != 'true'", condition)
+        script = grant_step[1].get("run", "")
+        self.assertIn("apparmor_restrict_unprivileged_userns", script)
+        self.assertIn("nix_closure_notices", script)
+        self.assertIn("paintedwolf-scanner-builder-*", script)
+        self.assertIn("apparmor_parser -r", script)
+        self.assertNotIn("/nix/store/**", script)

@@ -7,11 +7,24 @@ import (
 )
 
 func installTrackedControlTags() {
-	if err := pongo2.ReplaceTag("if", parseTrackedIfTag); err != nil {
-		panic(fmt.Sprintf("pongoplain: install tracked if tag: %v", err))
-	}
-	if err := pongo2.ReplaceTag("for", parseTrackedForTag); err != nil {
-		panic(fmt.Sprintf("pongoplain: install tracked for tag: %v", err))
+	for _, entry := range []struct {
+		name   string
+		parser pongo2.TagParser
+	}{
+		{"if", parseTrackedIfTag},
+		{"for", parseTrackedForTag},
+		{"include", parseTrackedIncludeTag},
+		{"set", parseTrackedSetTag},
+		{"with", parseTrackedWithTag},
+		{"ifequal", parseTrackedIfEqualTag},
+		{"ifnotequal", parseTrackedIfNotEqualTag},
+		{"firstof", parseTrackedFirstofTag},
+		{"widthratio", parseTrackedWidthratioTag},
+		{"autoescape", parseTrackedAutoescapeTag},
+	} {
+		if err := pongo2.ReplaceTag(entry.name, entry.parser); err != nil {
+			panic(fmt.Sprintf("pongoplain: install tracked %s tag: %v", entry.name, err))
+		}
 	}
 }
 
@@ -24,14 +37,23 @@ type branchSite struct {
 
 type trackedIfNode struct {
 	conditions []pongo2.IEvaluator
+	arms       []*conditionArm
 	sites      []branchSite
 	wrappers   []*pongo2.NodeWrapper
 	elseSite   *branchSite
 }
 
 func (node *trackedIfNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) *pongo2.Error {
-	rec := ActiveBranchRecorder.Load()
+	state, stateErr := requireExecState(ctx)
+	if stateErr != nil {
+		return stateErr
+	}
+	rec := state.recorder()
+	if rec != nil && isAtomReplay(ctx) {
+		rec = nil
+	}
 	for i, condition := range node.conditions {
+		state.step()
 		result, err := condition.Evaluate(ctx)
 		if err != nil {
 			return err
@@ -40,6 +62,11 @@ func (node *trackedIfNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.T
 		if rec != nil {
 			site := node.sites[i]
 			rec.record(site.filename, site.line, site.col, site.kind, taken)
+			if rec.ObserveConditions {
+				obs := node.arms[i].observe(ctx, taken, rec.Partition)
+				obs.path = state.includePath
+				rec.recordCondition(site, node.arms[i].source, obs)
+			}
 		}
 		if taken {
 			if rec != nil && node.elseSite != nil {
@@ -48,6 +75,7 @@ func (node *trackedIfNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.T
 			return node.wrappers[i].Execute(ctx, writer)
 		}
 		if len(node.conditions) == i+1 && len(node.wrappers) > i+1 {
+			state.step()
 			if rec != nil && node.elseSite != nil {
 				rec.record(node.elseSite.filename, node.elseSite.line, node.elseSite.col, BranchElse, true)
 			}
@@ -58,9 +86,6 @@ func (node *trackedIfNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.T
 }
 
 func siteFromToken(tok *pongo2.Token, kind BranchKind) branchSite {
-	if tok == nil {
-		return branchSite{kind: kind}
-	}
 	return branchSite{
 		filename: tok.Filename,
 		line:     tok.Line,
@@ -71,6 +96,7 @@ func siteFromToken(tok *pongo2.Token, kind BranchKind) branchSite {
 
 func parseTrackedIfTag(doc *pongo2.Parser, start *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
 	ifNode := &trackedIfNode{}
+	ifNode.arms = append(ifNode.arms, &conditionArm{source: tokenSource(arguments)})
 	condition, err := arguments.ParseExpression()
 	if err != nil {
 		return nil, err
@@ -90,6 +116,7 @@ func parseTrackedIfTag(doc *pongo2.Parser, start *pongo2.Token, arguments *pongo
 		endTok := doc.GetR(-(tagArgs.Count() + 2))
 
 		if wrapper.Endtag == "elif" {
+			ifNode.arms = append(ifNode.arms, &conditionArm{source: tokenSource(tagArgs)})
 			elifCond, condErr := tagArgs.ParseExpression()
 			if condErr != nil {
 				return nil, condErr
@@ -139,7 +166,18 @@ type trackedForLoopInfo struct {
 }
 
 func (node *trackedForNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) (forError *pongo2.Error) {
-	rec := ActiveBranchRecorder.Load()
+	state, stateErr := requireExecState(ctx)
+	if stateErr != nil {
+		return stateErr
+	}
+	state.forDepth++
+	defer func() { state.forDepth-- }()
+	if state.forDepth > MaxForNesting {
+		panic(executionAbort{err: fmt.Errorf("%w: for nesting exceeds %d", ErrExecutionLimit, MaxForNesting)})
+	}
+	state.step()
+
+	rec := state.recorder()
 	forCtx := pongo2.NewChildExecutionContext(ctx)
 	loopInfo := &trackedForLoopInfo{First: true}
 	if parent, ok := forCtx.Private["forloop"].(*trackedForLoopInfo); ok {
@@ -154,6 +192,7 @@ func (node *trackedForNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.
 
 	entered := false
 	obj.IterateOrder(func(idx, count int, key, value *pongo2.Value) bool {
+		state.step()
 		entered = true
 		forCtx.Private[node.key] = key
 		if value != nil && node.value != "" {
@@ -177,6 +216,7 @@ func (node *trackedForNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.
 		return true
 	}, func() {
 		if node.emptyWrapper != nil {
+			state.step()
 			if execErr := node.emptyWrapper.Execute(forCtx, writer); execErr != nil {
 				forError = execErr
 			}

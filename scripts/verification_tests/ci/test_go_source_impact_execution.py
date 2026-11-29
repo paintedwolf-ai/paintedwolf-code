@@ -79,12 +79,12 @@ class GoSourceImpactTests(unittest.TestCase):
         for paths in (["docs/git.md"], ["README.md", "lycaon/AGENTS.md", "docs/operations/release.md"]):
             with self.subTest(paths=paths):
                 self.assertEqual(hosted_plan.matrix("fast", scope=dict(full=False, paths=paths)), {"include": []})
-                # The merge queue still runs its own lanes for the same change.
-                self.assertTrue(hosted_plan.matrix("integration", scope=dict(full=False, paths=paths))["include"])
+                self.assertEqual(hosted_plan.matrix("integration", scope=dict(full=False, paths=paths)), {"include": []})
         for paths in (["docs/git.md", "lycaon/internal/a/a.go"], ["docs/openapi/paths.yaml"], ["CHANGELOG.md"]):
             with self.subTest(paths=paths):
                 self.assertFalse(impact.docs_only(paths))
                 self.assertTrue(hosted_plan.matrix("fast", scope=dict(full=impact.broad_scope(paths)[0], paths=paths))["include"])
+                self.assertTrue(hosted_plan.matrix("integration", scope=dict(full=impact.broad_scope(paths)[0], paths=paths))["include"])
 
     def test_files_that_run_every_lane_widen(self):
         for path in [".github/workflows/ci.yml", ".github/workflows/verification.yml",
@@ -193,8 +193,10 @@ class QueueScopeTests(unittest.TestCase):
 
     def test_changed_packages_are_the_edited_go_source_without_the_database_or_deleted_packages(self):
         scope = {"paths": ["lycaon/internal/confine/seatbelt_darwin.go", "lycaon/internal/confine/testdata/x.json",
+                           "lycaon/internal/archlint/analyzers/testdata/src/copies/copies.go",
                            "lycaon/internal/db/store.go", "lycaon/internal/removed/gone.go", "lycaon-den/src/a.ts",
                            "lycaon/test/wiring/main_test.go"]}
-        self.assertEqual(impact.changed_packages(scope), ["./internal/confine", "./test/wiring"])
+        self.assertEqual(impact.changed_packages(scope),
+                         ["./internal/archlint/analyzers", "./internal/confine", "./test/wiring"])
         self.assertEqual(impact.changed_packages({"paths": ["lycaon/internal/db/store.go"]}), [])
         self.assertNotIn(live(phase="changed-packages"), self.queue(["lycaon/internal/db/store.go"]))

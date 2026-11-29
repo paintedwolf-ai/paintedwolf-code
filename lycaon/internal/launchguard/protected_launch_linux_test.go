@@ -82,7 +82,6 @@ type protectedFacts struct {
 
 // engineProbe mirrors the fixture's report on the engine's launch paths.
 type engineProbe struct {
-	PrivateService         string `json:"private_service"`
 	HostOutput             string `json:"host_output"`
 	HostCode               int    `json:"host_code"`
 	HostError              string `json:"host_error,omitempty"`
@@ -138,6 +137,7 @@ func startLaunch(t *testing.T, f launchFixture, env []string, args ...string) ru
 	t.Helper()
 	cmd := exec.Command(f.bootstrap, args...)
 	cmd.Env = env
+	cmd.WaitDelay = 5 * time.Second
 	stdin, err := cmd.StdinPipe()
 	testutil.FailErr(t, "desktop input", err)
 	stdout, err := cmd.StdoutPipe()
@@ -147,7 +147,7 @@ func startLaunch(t *testing.T, f launchFixture, env []string, args ...string) ru
 	cmd.Stderr = &stderr
 	stopProbe := make(chan struct{})
 	probeErr := make(chan error, 1)
-	var bootstrap atomic.Int32
+	var bootstrap, desktopPID atomic.Int32
 	go probeEarlyBrokerAgent(&bootstrap, stopProbe, probeErr)
 	// Registered before the wait below so it runs after the bootstrap has
 	// exited and its standard error is complete.
@@ -165,6 +165,9 @@ func startLaunch(t *testing.T, f launchFixture, env []string, args ...string) ru
 		select {
 		case <-result.done:
 		case <-time.After(10 * time.Second):
+			if pid := int(desktopPID.Load()); pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
 			_ = cmd.Process.Kill()
 			<-result.done
 		}
@@ -189,6 +192,7 @@ func startLaunch(t *testing.T, f launchFixture, env []string, args ...string) ru
 	if err := json.Unmarshal([]byte(line), &facts); err != nil {
 		t.Fatalf("decode desktop report %q: %v; bootstrap stderr: %s", line, err, stderr.String())
 	}
+	desktopPID.Store(int32(facts.PID))
 	return runningLaunch{cmd: cmd, stdin: stdin, reader: reader, facts: facts, result: result, stderr: &stderr}
 }
 
@@ -468,9 +472,6 @@ func TestProtectedLaunchRoutesEngineLaunchesThroughTheBroker(t *testing.T) {
 	}
 	initial, err := os.Readlink("/proc/self/ns/user")
 	testutil.FailErr(t, "initial user namespace", err)
-	if probe.PrivateService != initial {
-		t.Fatalf("private service bootstrap reported %q, want %q; stderr: %s", probe.PrivateService, initial, launch.stderr.String())
-	}
 	protected := fmt.Sprintf("user:[%d]", launch.facts.Namespace.Inode)
 	for name, run := range map[string]struct {
 		output, err string

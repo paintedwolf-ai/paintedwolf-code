@@ -160,7 +160,6 @@ func renderProfile(c Confinement) (string, error) {
 	}
 	fs.SharedTemp = SharedTempLocations()
 	plan := linuxsandbox.Plan{
-		FixedCPU:       c.privateUserland,
 		Version:        linuxsandbox.PlanVersion,
 		ProcessControl: c.ProcessControl,
 		Attest:         linuxsandbox.Attest{HostNamespaces: linuxsandbox.HostNamespaces()},

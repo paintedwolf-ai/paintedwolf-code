@@ -277,16 +277,16 @@ func ObserveHTTPRequestLoopbackOtherSession(gc *oar.GuardContext, raised guidanc
 
 // DeferredUnactivatedCount is how many of surfaceID's deferred tools this
 // session has not loaded.
-func (m *Service) DeferredUnactivatedCount(sessionID, surfaceID string) int64 {
+func (m *Service) DeferredUnactivatedCount(ctx context.Context, sessionID, surfaceID string) int64 {
 	if m == nil || surfaceID == "" {
 		return 0
 	}
 	rootCount := 1
 	var sess *api.Session
 	if m.sessionStore != nil && sessionID != "" {
-		sess, _ = m.sessionStore.Get(context.Background(), sessionID)
+		sess, _ = m.sessionStore.Get(ctx, sessionID)
 		if sess != nil && m.workspace != nil {
-			if roots, err := m.workspace.Roots(context.Background(), sess); err == nil {
+			if roots, err := m.workspace.Roots(ctx, sess); err == nil {
 				rootCount = len(roots)
 			}
 		}
@@ -311,10 +311,10 @@ func (m *Service) DeferredUnactivatedCount(sessionID, surfaceID string) int64 {
 }
 
 // ObserveDeferredUnactivated publishes the count for the session's turn surface.
-func (m *Service) ObserveDeferredUnactivated(gc *oar.GuardContext, sessionID string) {
+func (m *Service) ObserveDeferredUnactivated(ctx context.Context, gc *oar.GuardContext, sessionID string) {
 	if m == nil || gc == nil {
 		return
 	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sessionID)
-	gc.SetDeferredUnactivated(m.DeferredUnactivatedCount(sessionID, surfaceID))
+	gc.SetDeferredUnactivated(m.DeferredUnactivatedCount(ctx, sessionID, surfaceID))
 }

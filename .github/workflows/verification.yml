@@ -124,6 +124,7 @@ jobs:
         if: matrix.setup != 'analysis'
         with:
           setup: ${{ matrix.setup }}
+          ci-input-profile: ${{ matrix.ci_input_profile }}
           runtime-engines: ${{ matrix.runtime_engines }}
           notices: ${{ matrix.notices }}
           analysis: ${{ matrix.analysis }}
@@ -131,6 +132,7 @@ jobs:
           # build them from each distribution as it ships that day.
           containers: ${{ matrix.containers && (inputs.profile == 'fast' || inputs.profile == 'integration') }}
           browser: ${{ matrix.browser }}
+          managed-browser: ${{ matrix.managed_browser }}
           playwright: ${{ matrix.playwright }}
           linux-launch: ${{ matrix.linux_launch }}
           repository-tools: ${{ matrix.repository_tools }}
@@ -157,7 +159,11 @@ jobs:
           # Admission runs with loopback networking only, where the runner can isolate it.
           OFFLINE: ${{ (inputs.profile == 'fast' || inputs.profile == 'integration') && runner.os == 'Linux' }}
           PW_CI_PACKAGE_TIMINGS: ${{ needs.plan.outputs.package-timings }}
+          # A lane sharded by its selection runs the packages its row names.
+          PW_CI_SHARD_PACKAGES: ${{ toJSON(matrix.packages) }}
           PROFILE: ${{ inputs.profile }}
+          PW_FUZZ_FINDINGS_DIR: ${{ matrix.lane == 'fuzz' && format('{0}/fuzz-findings', runner.temp) || '' }}
+          PW_FUZZ_SOURCE_SHA: ${{ inputs.source-sha || github.sha }}
           PYTHONPATH: scripts
         run: |
           if [[ "$OFFLINE" == true ]]; then
@@ -165,6 +171,15 @@ jobs:
           else
             python3 scripts/ci_verification.py run "$LANE" --shard "$SHARD" --profile "$PROFILE"
           fi
+
+      - name: Upload fuzz findings
+        if: always() && matrix.lane == 'fuzz'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-findings
+          path: ${{ runner.temp }}/fuzz-findings
+          if-no-files-found: ignore
+          retention-days: 14
 
       - uses: ./.github/actions/verification-evidence
         if: always()

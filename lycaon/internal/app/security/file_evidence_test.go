@@ -13,9 +13,8 @@ type fileEvidenceAdmission struct {
 	err     error
 }
 
-func (*fileEvidenceAdmission) Start(string) {}
-func (f *fileEvidenceAdmission) Await(_ context.Context, wait tools.CredentialWait) error {
-	f.project = wait.ProjectID
+func (f *fileEvidenceAdmission) EnsureProject(_ context.Context, project string) error {
+	f.project = project
 	return f.err
 }
 func (*fileEvidenceAdmission) Delivered(context.Context, tools.CredentialFileRead) error { return nil }

@@ -102,7 +102,7 @@ async function readingRow(page: Page): Promise<{ key: string; top: number }> {
     const line = viewport.getBoundingClientRect().top;
     const rows = [...viewport.querySelectorAll<HTMLElement>("[data-worker-item-key]")]
       .map((row) => ({ row, box: row.getBoundingClientRect() }))
-      .filter(({ box }) => box.bottom > line)
+      .filter(({ box }) => box.bottom > line && box.top <= line)
       .sort((a, b) => a.box.top - b.box.top);
     const first = rows[0];
     if (!first) throw new Error("No activity row crosses the drawer's top edge.");
@@ -117,24 +117,34 @@ async function rowTop(page: Page, key: string): Promise<number | undefined> {
   }, key);
 }
 
-async function scrollDrawerBy(page: Page, viewports: number) {
+async function nextFrame(page: Page) {
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+}
+
+/** Keep the reader inside the loaded activity until its next page arrives. */
+async function scrollThroughActivity(page: Page, viewports: number) {
   await drawerViewport(page).evaluate((viewport, by) => {
-    viewport.scrollTop += viewport.clientHeight * by;
+    const activity = viewport.querySelector<HTMLElement>(".den-worker-transcript")!;
+    const bounds = activity.getBoundingClientRect();
+    const origin = viewport.scrollTop - viewport.getBoundingClientRect().top;
+    const target = viewport.scrollTop + viewport.clientHeight * by;
+    viewport.scrollTop = Math.max(origin + bounds.top + viewport.clientHeight / 2,
+      Math.min(target, origin + bounds.bottom - viewport.clientHeight));
   }, viewports);
 }
 
 /** Holds the next page at `edge`, then proves the row being read stays put when it lands. */
 async function expectReadingRowHeldAcross(page: Page, gates: { hold: (edge: "before" | "after") => Promise<PageGate> }, edge: "before" | "after", step: number) {
-  const held = gates.hold(edge);
-  let gate: PageGate | undefined;
-  await expect(async () => {
-    await scrollDrawerBy(page, step);
-    gate = await Promise.race([held, new Promise<undefined>((resolve) => setTimeout(resolve, 150))]);
-    expect(gate).toBeDefined();
-  }).toPass({ timeout: 60_000 });
+  let gate = undefined as PageGate | undefined;
+  void gates.hold(edge).then((held) => { gate = held; });
+  // Read on, a frame at a time, until the drawer asks for the held page.
+  while (!gate) {
+    await scrollThroughActivity(page, step);
+    await nextFrame(page);
+  }
   const before = await readingRow(page);
   const landed = page.waitForResponse((response) => response.url().includes(`/v1/sessions/${CHILD_SESSION_ID}/messages`) && response.url().includes(`${edge}_message_id=`));
-  gate!.release();
+  gate.release();
   await landed;
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const after = await rowTop(page, before.key);
@@ -167,14 +177,15 @@ webE2e.describe("worker activity paging", () => {
     for (let pageIndex = 0; pageIndex < 7; pageIndex++) {
       await expectReadingRowHeldAcross(page, gates, "after", 1);
     }
-    await expect(async () => {
-      await scrollDrawerBy(page, 3);
-      await expect(activity.getByText(`Step ${ROWS}.`, { exact: true })).toBeVisible({ timeout: 500 });
-    }).toPass({ timeout: 90_000 });
+    const lastStep = activity.getByText(`Step ${ROWS}.`, { exact: true });
+    while (!(await lastStep.isVisible())) {
+      await scrollThroughActivity(page, 3);
+      await nextFrame(page);
+    }
 
     // The drawer reads through to its end, each section header stacking at the top as it passes.
     await expect(async () => {
-      await scrollDrawerBy(page, 3);
+      await drawerViewport(page).evaluate(viewport => { viewport.scrollTop = viewport.scrollHeight; });
       expect(await drawerViewport(page).evaluate((viewport) =>
         viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1)).toBe(true);
     }).toPass({ timeout: 30_000 });

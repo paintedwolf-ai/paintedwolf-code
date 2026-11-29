@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,9 +52,6 @@ type BoardPrependHook interface {
 	BoardInjectHash(sessionID string) string
 	InvalidateOrientation(sessionID string)
 }
-
-// PromptToolLister returns prompt-visible tool metas for this session turn.
-type PromptToolLister func(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error)
 
 // BoardOrientReadyRecorder marks recon_or_board_ready after pack-board inject.
 type BoardOrientReadyRecorder interface {
@@ -105,6 +101,9 @@ type Workers struct {
 	Branch func(ctx context.Context, sess *api.Session) (string, bool)
 }
 
+// TurnReaderSource derives the Reader of the request a frame projects.
+type TurnReaderSource func(ctx context.Context, sess *api.Session, history []api.Message, frame inject.CoordinatorTurnFrame) (prompts.Reader, error)
+
 type AssemblyDeps struct {
 	Prompts                 prompts.PromptTemplateEngine
 	Injects                 *prompts.InjectRenderer
@@ -129,7 +128,9 @@ type AssemblyDeps struct {
 	Board            BoardPrependHook
 	BoardOrientReady BoardOrientReadyRecorder
 	EnrichHistory    func(sessionID string, history []api.Message) []api.Message
-	PromptToolLister PromptToolLister
+	// TurnReader projects a request through the live turn pipeline; the
+	// runtime binds it.
+	TurnReader TurnReaderSource
 	// ReadMessageWindow reads canonical rows for projections that must not vary
 	// with compaction. Unwired, they read the supplied history.
 	ReadMessageWindow     inject.MessageWindowReader

@@ -24,11 +24,6 @@ func osDefaultWriteRoots() []string {
 	return append(standardCacheDataRoots(), platformUserCache())
 }
 
-// PrivateServiceBoundary confines a guest command to its session workspace.
-func PrivateServiceBoundary(scratch string, process ProcessAttributes) Confinement {
-	return Confinement{privateUserland: true, Workspaces: WorkspaceRoots{SessionScratch: scratch}, Process: process, Network: NetworkDeny, EgressOff: EgressOffOverride}
-}
-
 // WorkspaceRoots separates session storage from a single invocation’s private stage.
 type WorkspaceRoots struct {
 	SessionScratch string
@@ -64,9 +59,6 @@ func (c Confinement) privateWorkRoots() []string {
 }
 
 func (c Confinement) writeRoots() ([]string, error) {
-	if c.privateUserland {
-		return filesystemRoots("", nil, nil, c.Workspaces.SessionScratch, nil)
-	}
 	granted := c.GrantedWriteRoots
 	if c.Workspaces.Action.Path() != "" {
 		granted = append(slices.Clone(granted), c.Workspaces.Action.Path())

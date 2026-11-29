@@ -310,21 +310,6 @@ On Linux an action settles when every launch's report pipe has closed, which hap
 
 A refusal is a fact about the boundary, not a verdict on the command. Recovery guidance appears only when the invocation failed or is still running; a successful command lists the refusals it absorbed without a card. A running job the kernel refuses ends a wait on it with the refusal, the same way a denied readiness destination ends a wait: a process waiting on a refused operation may never finish, and the wait must not run to its deadline in silence.
 
-### Private service isolation
-
-The Go host binds a private service environment to one session. The process subsystem owns the job lifetime. The confinement adapter provisions the environment and returns a retained channel. Opening the environment, running a client and stopping a job use the same command contract on both platforms. A host path supplied by a command cannot select another session’s controller.
-
-| Adapter | Execution boundary |
-|---|---|
-| Linux | The private userland runs in namespaces with a bounded resource scope inside the caller’s cgroup hierarchy. Where the hierarchy cannot provide that scope, an on-demand QEMU VM boots the same userland within the caller’s cgroup. It has no host disk, filesystem share or network interface. |
-| macOS | A separate virtualization-entitled helper runs the private Linux userland in an ephemeral VM. A dedicated virtio socket device connects the host to the guest supervisor. The VM has no host directory share or network interface. |
-
-The Linux launch broker starts the packaged controller outside the protected desktop. The controller can use a delegated cgroup below the caller or a transient user-manager scope inside that same resource domain. Each native environment has a 512 MiB memory ceiling, 256 tasks and one available CPU. The workload filter protects the inherited CPU affinity. The controller pivots to the packaged, read-only root in private mount, user, PID, network and IPC namespaces. Separate tmpfs mounts hold the workspace, temporary files and shared memory.
-
-Where the caller has no suitable child resource domain, the controller starts an ephemeral VM inside the caller's existing cgroup. The installed emulator receives verified, sealed kernel and initramfs descriptors, one virtual CPU, 1 GiB of RAM and a dedicated virtio control port. It uses KVM when available and software emulation otherwise. Its device configuration excludes host drives, networking, directory shares and management consoles. Closing the host channel waits for the environment's processes to exit.
-
-On both platforms the guest supervisor launches unprivileged workloads under the same Linux confinement policy. The guest checks a workload socket’s bound inode before permitting a client connection. The workload cannot inherit the management channel. The helper has no vault access. Existing human approval rules govern connections to host services and writes to host temporary directories.
-
 ### Platform coverage
 
 Both platforms enforce the same command policy. macOS reads tagged kernel refusals. Linux reports the socket and filesystem operations its supervisor observes. Where the host enforces, a capability the adapter cannot represent fails that launch rather than running unconfined. When confinement is required, an unavailable adapter or missing kernel capability refuses the affected launch before target execution. Explicitly approved host execution and explicit process-level sandbox switches retain their separate authority. Managed helpers with no host-execution approval path stay unavailable until their boundary can apply. User-installed scanner executables and app network clients have separately documented boundaries. “Runs on the device” does not imply “runs inside the agent subprocess sandbox.”

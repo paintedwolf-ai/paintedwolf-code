@@ -393,6 +393,11 @@ tasks:
     cmds:
       - bash {{.SCRIPTS_DIR}}/fuzz-short.sh smoke
 
+  test:fuzz:findings:
+    desc: Fail if the fuzz-findings branch has any open finding not committed byte-identically in this tree
+    cmds:
+      - bash {{.SCRIPTS_DIR}}/fuzz_plan/findings.sh {{.CLI_ARGS}}
+
   test:failed:
     desc: Replay the latest failed Go run with its source, flags, and test environment
     cmds:
@@ -404,11 +409,12 @@ tasks:
       - python3 {{.SCRIPTS_DIR}}/rewrite-fail-messages.py
 
   test:fail-messages:check:
-    desc: CI guard — fail on bare t.Fatal(err) patterns or fixed real-clock sleeps in test files
+    desc: CI guard — fail on bare t.Fatal(err) patterns, or tests whose verdict depends on elapsed time (Go, Python, TypeScript, Rust)
     cmds:
       - python3 {{.SCRIPTS_DIR}}/rewrite-fail-messages.py --check
       - go -C {{.SCRIPTS_DIR}}/testsleep test -timeout 0 ./...
       - go -C {{.SCRIPTS_DIR}}/testsleep run . --root ../../lycaon
+      - python3 {{.SCRIPTS_DIR}}/testclock/check.py
 
   check:digest:
     desc: 'Lighter summarized pass (build + lint:fast + Go + Den + harness canary); not the ship gate. FULL=1 for full Go tests'
@@ -421,7 +427,7 @@ tasks:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:digest -- {{.CLI_ARGS}}
 
   gocache:trim:
-    desc: 'Apply the Go cache size budget and trim compiled and diagnostic caches unused for more than a week'
+    desc: 'Apply the Go cache size budget, trim compiled and diagnostic caches unused for more than a week, and remove abandoned Go temp'
     cmds:
       - bash {{.SCRIPTS_DIR}}/gocache-trim.sh
 
@@ -1152,6 +1158,21 @@ tasks:
     cmds:
       - go run ./cmd/codegen-approval-explanations --check
 
+  codegen:vocabulary-catalog:
+    desc: Regenerate the committed workflow vocabulary catalog snapshot
+    dir: '{{.GO_DIR}}'
+    sources:
+      - internal/vocabulary/**
+      - cmd/codegen-vocabulary-catalog/**/*
+    cmds:
+      - go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
+
+  codegen:vocabulary-catalog:check:
+    desc: Fail if the workflow vocabulary catalog snapshot is stale
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json --check
+
   codegen:native-tool-contracts:
     desc: >-
       Generate host approval membership and exact invocation contracts from
@@ -1162,6 +1183,7 @@ tasks:
       - config/packs/painted-wolf/platform/tools/native-operations.yaml
       - cmd/codegen-native-tool-contracts/**/*
       - internal/nativemanifest/**/*
+      - ../schemas/agent-public-retirements.json
     generates:
       - internal/settings/approval_tiers.generated.go
       - internal/toolcontract/contracts.generated.go
@@ -1170,6 +1192,7 @@ tasks:
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --retirements ../schemas/agent-public-retirements.json
 
   codegen:native-tool-contracts:check:
     desc: Fail if native tool contract outputs are stale
@@ -1179,6 +1202,7 @@ tasks:
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --retirements ../schemas/agent-public-retirements.json
         --check
 
   codegen:worker-branch-tools:

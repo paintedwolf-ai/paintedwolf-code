@@ -127,7 +127,6 @@ func (b Boundary) DeniesDirectSockets() bool {
 
 // Confinement describes the box for one command.
 type Confinement struct {
-	privateUserland bool
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
