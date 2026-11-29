@@ -278,12 +278,19 @@ func runStat(inv *invocation) error {
 // entry observes one operand's metadata through its path binding. A link is
 // reported itself unless follow; ordinary failures are reported and skipped.
 func (inv *invocation) entry(operand string, follow bool) (fseffect.EntryStat, bool, error) {
-	bound, err := inv.paths.Bind(inv.ctx, operand, false)
-	if err == nil {
-		var st fseffect.EntryStat
-		if st, err = bound.Stat(follow); err == nil {
-			return st, true, nil
+	var st fseffect.EntryStat
+	var err error
+	if !follow && inv.name() == "stat" {
+		_, st, err = inv.paths.BindEntry(inv.ctx, operand)
+	} else {
+		var bound projectpaths.BoundPath
+		bound, err = inv.paths.Bind(inv.ctx, operand, false)
+		if err == nil {
+			st, err = bound.Stat(follow)
 		}
+	}
+	if err == nil {
+		return st, true, nil
 	}
 	err = projectpaths.PathOperationError(operand, err)
 	if reason, ok := ordinary(err); ok {

@@ -101,15 +101,23 @@ func (w *walker) operand(spelling string, follow bool) (entry, error) {
 	if err := w.visit(); err != nil {
 		return entry{}, err
 	}
-	bound, err := w.inv.paths.Bind(w.inv.ctx, spelling, false)
-	if err != nil {
-		return entry{}, err
+	var bound projectpaths.BoundPath
+	var st fseffect.EntryStat
+	var err error
+	if !follow && w.inv.spec.Name == "find" {
+		bound, st, err = w.inv.paths.BindEntry(w.inv.ctx, spelling)
+	} else {
+		bound, err = w.inv.paths.Bind(w.inv.ctx, spelling, false)
+		if err == nil && !bound.Null {
+			st, err = bound.Stat(false)
+		}
 	}
 	if bound.Null {
 		return entry{}, w.inv.usage(spelling, "a directory entry, not the null device")
 	}
-	w.work.metadata++
-	st, err := bound.Stat(false)
+	if bound.Resolved.Root.Path != "" {
+		w.work.metadata++
+	}
 	if err != nil {
 		return entry{}, err
 	}
