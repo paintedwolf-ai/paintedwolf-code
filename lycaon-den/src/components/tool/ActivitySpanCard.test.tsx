@@ -155,7 +155,7 @@ describe("ActivitySpanCard", () => {
     const span = container.querySelector('[data-testid="activity-span-card"]');
     expect(span?.getAttribute("data-count")).toBe("1");
     expect(disclosureToggle(span).getAttribute("aria-label")).toBe(
-      "Investigating, done, 1 action",
+      "Investigating, done",
     );
     expect(span?.querySelector(".den-activity-span-count")).toBeNull();
   });

@@ -43,6 +43,7 @@ export const TRANSCRIPT_SPACING = {
   visualAfter: { value: 0.75, unit: "rem", affects: "row" },
   visualRight: { value: 0.4286, unit: "rem", affects: "row" },
   visualWidth: { value: 760, unit: "px", affects: "row" },
+  visualInlineMax: { value: 520, unit: "px", affects: "row" },
   visualPlaceholder: { value: 7.5, unit: "rem", affects: "row" },
   presentGap: { value: 0.75, unit: "rem", affects: "row" },
   presentAfter: { value: 0.75, unit: "rem", affects: "row" },
