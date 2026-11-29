@@ -169,7 +169,9 @@ def _query_stored_findings(db_path: pathlib.Path, session_id: str) -> list[dict[
         return [dict(r) for r in rows]
 
 
-def _query_tool_results(db_path: pathlib.Path, session_id: str, tool_name: str) -> list[dict[str, Any]]:
+def _query_tool_results(
+    db_path: pathlib.Path, session_id: str, tool_name: str, *, typed_only: bool = False,
+) -> list[dict[str, Any]]:
     if not db_path.is_file():
         return []
     out: list[dict[str, Any]] = []
@@ -218,10 +220,20 @@ def _query_tool_results(db_path: pathlib.Path, session_id: str, tool_name: str) 
             cid = str(tr.get("tool_call_id") or "")
             if tname != tool_name and cid not in matching_call_ids:
                 continue
-            codes: set[str] = set(_extract_codes_from_blob(tr_raw))
-            for col in ("content", "content_parts_json", "workflow_feedback_json"):
-                if col in cols and r[col]:
-                    codes.update(_extract_codes_from_blob(str(r[col])))
+            if typed_only:
+                typed_codes = tr.get("codes")
+                codes = {code for code in typed_codes if isinstance(code, str)} if isinstance(typed_codes, list) else set()
+                feedback = tr.get("feedback")
+                if isinstance(feedback, list):
+                    codes.update(
+                        item["code"] for item in feedback
+                        if isinstance(item, Mapping) and isinstance(item.get("code"), str)
+                    )
+            else:
+                codes = set(_extract_codes_from_blob(tr_raw))
+                for col in ("content", "content_parts_json", "workflow_feedback_json"):
+                    if col in cols and r[col]:
+                        codes.update(_extract_codes_from_blob(str(r[col])))
             out.append(
                 {
                     "tool_call_id": cid,

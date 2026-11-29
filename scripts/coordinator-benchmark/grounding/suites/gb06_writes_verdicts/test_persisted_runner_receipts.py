@@ -31,7 +31,9 @@ class PersistedRunnerReceipts(unittest.TestCase):
                 ("request", "root", 1, "assistant", '[{"id":"call-1","name":"record_finding"}]', "", ""),
                 ("response", "root", 2, "tool", "", '{"tool_call_id":"call-1","outcome":"rejected"}',
                  '{"details":[{"code":"FINDING_UNGROUNDED"}]}'),
-                ("unknown", "root", 3, "tool", "", '{"tool_call_id":"call-2","outcome":"completed"}', ""),
+                ("typed", "root", 3, "tool", "", '{"tool":"record_finding","tool_call_id":"call-3","outcome":"rejected",'
+                 '"codes":["FINDING_UNGROUNDED"],"feedback":[{"code":"FINDING_UNGROUNDED"}]}', ""),
+                ("unknown", "root", 4, "tool", "", '{"tool_call_id":"call-2","outcome":"completed"}', ""),
                 ("other", "foreign", 1, "tool", "", '{"tool":"record_finding","outcome":"completed"}', ""),
                 ("malformed", "root", 4, "tool", "", "{", ""),
             ])
@@ -40,10 +42,10 @@ class PersistedRunnerReceipts(unittest.TestCase):
             db.execute("INSERT INTO visual_artifacts VALUES ('image-1','root'), ('image-2','foreign')")
             db.execute("INSERT INTO worker_jobs VALUES ('job-1','root','leg','done'), ('job-2','foreign','external','done')")
         receipts = sidecar_support._query_tool_results(database, "root", "record_finding")
-        self.assertEqual(receipts, [{
-            "tool_call_id": "call-1", "tool_name": "record_finding", "outcome": "rejected",
-            "codes": ["FINDING_UNGROUNDED"], "content": "",
-        }])
+        self.assertEqual([entry["tool_call_id"] for entry in receipts], ["call-1", "call-3"])
+        self.assertEqual([entry["codes"] for entry in receipts], [["FINDING_UNGROUNDED"]] * 2)
+        strictly_typed = sidecar_support._query_tool_results(database, "root", "record_finding", typed_only=True)
+        self.assertEqual([entry["codes"] for entry in strictly_typed], [[], ["FINDING_UNGROUNDED"]])
         self.assertEqual([row["id"] for row in sidecar_support._query_stored_findings(database, "root")], ["one"])
         self.assertEqual(sidecar_support._query_visual_artifact_ids(database, "root"), ["image-1"])
         self.assertEqual(sidecar_support._query_worker_jobs(database, "root"), [{
