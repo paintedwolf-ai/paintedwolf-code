@@ -9,8 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 )
 
-type linkedResolver = gitrepo.CheckoutResolver
-
 func linkedCheckoutResolver(roots []RootSpec) *gitrepo.CheckoutResolver {
 	attached := make([]gitrepo.AttachedRoot, 0, len(roots))
 	for _, root := range roots {
