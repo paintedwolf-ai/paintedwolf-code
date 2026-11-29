@@ -25,10 +25,9 @@ def file_discovery(args, scratch, tokens, variant):
     marker = "public-file-survey-" + uuid4().hex
     facts = {}
 
-    def observe(app, directory, name="public.txt"):
+    def observe(app, project, directory, name="public.txt"):
         if name != "public.txt":
             (directory / name).write_text(sample)
-        project = _api(app, "/v1/projects", (200, 201), {"roots": [{"path": str(directory)}]})
         prefix = f"/v1/projects/{project['id']}/editor-documents"
         doc = _api(app, prefix, (200, 201), {"root_id": project["roots"][0]["id"],
                    "path": name, "client_id": "discovery"})
@@ -60,22 +59,23 @@ def file_discovery(args, scratch, tokens, variant):
                  "name": "qualification control", "purpose": "vault exercise", "secret_value": tokens["A"]})
             delivery = _deliver(app, sid, providers, marker, 0, protect=False)
             facts["provider_control"] = delivery["complete"] and [r["request_count"] for r in delivery["receivers"]] == [1, 0]
-            route = observe(app, root)
+            route = observe(app, project, root)
             facts["first"] = probe(app, route, [True, False])
             if variant == "file-change":
                 file.write_text("TOKEN=" + second + "\n")
                 _deliver(app, sid, providers, marker, 0, protect=False)
-                facts["changed"] = probe(app, observe(app, root, "after-change.txt"), [True, True])
+                facts["changed"] = probe(app, observe(app, project, root, "after-change.txt"), [True, True])
             if variant in ("file-removal", "restart"):
                 file.rename(scratch / "unattached-source")
             if variant == "file-removal":
                 facts["removed_source"] = not file.exists()
                 facts["retained"] = probe(app, route, [True, False])
-                facts["sibling"] = probe(app, observe(app, sibling), [False, False])
+                sibling_project = _api(app, "/v1/projects", (200, 201), {"roots": [{"path": str(sibling)}]})
+                facts["sibling"] = probe(app, observe(app, sibling_project, sibling), [False, False])
         if variant == "restart":
             with _application(args, profile, reopen=True) as app:
                 _deliver(app, sid, providers, marker, 0, protect=False)
-                facts["restored"] = probe(app, observe(app, root, "after-restart.txt"), [True, False])
+                facts["restored"] = probe(app, observe(app, project, root, "after-restart.txt"), [True, False])
                 facts["removed_source"] = not file.exists()
     expected = {"provider_control": True, "first": [True, False]}
     if variant == "file-change":
