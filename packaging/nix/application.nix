@@ -34,7 +34,8 @@ stdenvNoCC.mkDerivation {
     for executable in pw pw-logs pw-vault-identity pw-launch-entry; do
       install -m755 ${engine}/bin/$executable "$root/bin/$executable"
     done
-    install -Dm755 ${engine}/bin/pw-launch "$out/libexec/painted-wolf-code/pw-launch"
+    # The privileged entry must stay outside the GTK bin and libexec wrapper scan.
+    install -Dm755 ${engine}/bin/pw-launch "$out/lib/painted-wolf-code-bootstrap/pw-launch"
     (cd ${source} && PATH=${lib.makeBinPath [ stdenv.cc ]}:$PATH python3 -m scripts.linux_release.mount_intake \
       --architecture ${if architecture == "x86_64" then "amd64" else "arm64"} \
       --output "$root/bin/pw-mount-intake-transition")
@@ -70,6 +71,8 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
   postFixup = ''
+    cmp ${engine}/bin/pw-launch "$out/lib/painted-wolf-code-bootstrap/pw-launch"
+    cmp ${engine}/bin/pw-launch-entry "$out/lib/painted-wolf-code/bin/pw-launch-entry"
     ${scannerTools}/bin/opengrep-artifact -mode audit \
       -artifact-directory ${resources.inputs.scannerOriginal}/artifact \
       -packaged-directory "$out/lib/painted-wolf-code/engine-root/bundled/opengrep-${resources.inputs.pins.scannerVersion}" \
