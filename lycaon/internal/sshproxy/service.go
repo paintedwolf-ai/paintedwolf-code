@@ -31,18 +31,19 @@ const (
 
 // Attempt records one verified connect attempt in arrival order.
 type Attempt struct {
-	Ordinal         int
-	ExecutionID     string
-	Destination     string
-	Host            string
-	Port            uint16
-	Stage           string
-	Outcome         confine.GitTransportCause
-	Reply           ReplyCode
-	PolicyReason    string
-	ErrorClass      string
-	SawServerBanner bool
-	ReachedUserAuth bool
+	Ordinal          int
+	ExecutionID      string
+	Destination      string
+	Host             string
+	Port             uint16
+	Stage            string
+	Outcome          confine.GitTransportCause
+	Reply            ReplyCode
+	PolicyReason     string
+	ErrorClass       string
+	SawServerBanner  bool
+	HostKeyAccepted  bool
+	PresentedHostKey []byte
 }
 
 // DialResult carries the upstream connection or typed refusal detail for a verified connect request.
@@ -162,7 +163,11 @@ func (s *Service) SetExecutionID(executionID string) {
 func (s *Service) Attempts() []Attempt {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.attempts)
+	attempts := slices.Clone(s.attempts)
+	for i := range attempts {
+		attempts[i].PresentedHostKey = slices.Clone(attempts[i].PresentedHostKey)
+	}
+	return attempts
 }
 
 func (s *Service) recordAttempt(attempt Attempt) int {
@@ -177,11 +182,14 @@ func (s *Service) recordAttempt(attempt Attempt) int {
 	return idx
 }
 
-func (s *Service) updateAttemptHandshake(idx int, sawServerBanner, reachedUserAuth bool) {
+func (s *Service) updateAttemptHandshake(idx int, observer *handshakeObserver) {
 	s.mu.Lock()
 	if idx >= 0 && idx < len(s.attempts) {
-		s.attempts[idx].SawServerBanner = sawServerBanner
-		s.attempts[idx].ReachedUserAuth = reachedUserAuth
+		attempt := &s.attempts[idx]
+		attempt.SawServerBanner, attempt.HostKeyAccepted = observer.summary()
+		if observer.hostKey != nil {
+			attempt.PresentedHostKey = observer.hostKey.Marshal()
+		}
 	}
 	s.mu.Unlock()
 }
@@ -389,8 +397,7 @@ func (s *Service) handle(ctx context.Context, conn *net.UnixConn) {
 	}
 	obs := &handshakeObserver{}
 	relayStreams(ctx, conn, rest, res.Conn, obs)
-	sawBanner, reachedAuth := obs.summary()
-	s.updateAttemptHandshake(attemptIdx, sawBanner, reachedAuth)
+	s.updateAttemptHandshake(attemptIdx, obs)
 }
 
 func defaultStage(stage string, code ReplyCode) string {

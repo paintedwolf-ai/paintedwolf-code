@@ -11,6 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func fixtureSupportedRoutes() confine.RouteSupport {
+	return confine.RouteSupport{ProcessSandbox: true, UnixSocketGrants: true, UnixDatagrams: true, DirectIP: true}
+}
+
 func TestCatalogRouteSupportTracksBoundary(t *testing.T) {
 	service := stockServiceWithDaemons(t)
 	service.builtinDefs = append(service.builtinDefs, Definition{

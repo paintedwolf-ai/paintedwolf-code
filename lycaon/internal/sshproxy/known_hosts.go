@@ -3,17 +3,14 @@ package sshproxy
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/hmac"
 	"crypto/sha1" //nolint:gosec // OpenSSH known_hosts |1| host hashing specifies HMAC-SHA1.
 	"encoding/base64"
-	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -21,10 +18,9 @@ import (
 )
 
 var (
-	defaultUserKnownHostsRel  = []string{".ssh/known_hosts", ".ssh/known_hosts2"}
-	defaultSystemKnownHosts   = []string{"/etc/ssh/ssh_known_hosts", "/etc/ssh/ssh_known_hosts2"}
-	defaultSSHProbeFileNames  = []string{"config", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_xmss", "id_ed25519_sk", "id_ecdsa_sk", "identity"}
-	errStopAfterServerHostKey = errors.New("ssh host key captured")
+	defaultUserKnownHostsRel = []string{".ssh/known_hosts", ".ssh/known_hosts2"}
+	defaultSystemKnownHosts  = []string{"/etc/ssh/ssh_known_hosts", "/etc/ssh/ssh_known_hosts2"}
+	defaultSSHProbeFileNames = []string{"config", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_xmss", "id_ed25519_sk", "id_ecdsa_sk", "identity"}
 )
 
 // KnownHostEntry is one trusted public key entry matched in an OpenSSH known_hosts file.
@@ -110,41 +106,6 @@ func MatchesKnownHostKey(entries []KnownHostEntry, keyType string, presentedBlob
 	}
 	_ = keyType
 	return false, true
-}
-
-// ProbeSSHServerHostKey performs an unauthenticated SSH key-exchange probe to capture the
-// server's presented public host key, aborting inside HostKeyCallback before SSH_MSG_NEWKEYS.
-func ProbeSSHServerHostKey(ctx context.Context, addr string) (keyType string, keyBlob []byte, ok bool) {
-	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	defer cancel()
-
-	var d net.Dialer
-	rawConn, err := d.DialContext(probeCtx, "tcp", addr)
-	if err != nil {
-		return "", nil, false
-	}
-	defer func() { _ = rawConn.Close() }()
-	if deadline, hasDeadline := probeCtx.Deadline(); hasDeadline {
-		_ = rawConn.SetDeadline(deadline)
-	}
-
-	cfg := &ssh.ClientConfig{
-		User: "probe",
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			keyType = key.Type()
-			keyBlob = append([]byte(nil), key.Marshal()...)
-			return errStopAfterServerHostKey
-		},
-		Timeout: 1500 * time.Millisecond,
-	}
-	c, _, _, err := ssh.NewClientConn(rawConn, addr, cfg)
-	if c != nil {
-		_ = c.Close()
-	}
-	if len(keyBlob) > 0 && errors.Is(err, errStopAfterServerHostKey) {
-		return keyType, keyBlob, true
-	}
-	return "", nil, false
 }
 
 // DirectSSHInvocation holds parsed OpenSSH client options and target endpoint from argv and env.

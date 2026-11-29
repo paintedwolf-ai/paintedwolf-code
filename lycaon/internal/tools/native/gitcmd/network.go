@@ -40,7 +40,7 @@ func runNetwork(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitr
 	}
 	failed, exitCode := true, 128
 	var diagnostics []byte
-	defer func() { launch.done(exitCode, failed, out.written > 0, diagnostics) }()
+	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
 		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
@@ -94,7 +94,7 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	}
 	failed, exitCode := true, 128
 	var diagnostics []byte
-	defer func() { launch.done(exitCode, failed, out.written > 0, diagnostics) }()
+	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
 		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
@@ -187,7 +187,7 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	}
 	failed, exitCode := true, 128
 	var diagnostics []byte
-	defer func() { launch.done(exitCode, failed, out.written > 0, diagnostics) }()
+	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
 		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
@@ -276,7 +276,7 @@ func authorizeRepoNetwork(ctx context.Context, p Prepared, tc tools.ToolContext,
 // networkLaunch is one network command's bound launch: done settles it with
 // Git's exit status and whether the command failed.
 type networkLaunch struct {
-	done        func(exitCode int, failed, wroteStdout bool, diagnostics []byte)
+	done        func(exitCode int, failed, wroteStdout bool)
 	setupErr    error
 	credentials *gitexec.AgentCredentials
 	ssh         *gitexec.AgentSSH
@@ -360,7 +360,7 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 		plan = plan.WithExtraEnv("SSH_AUTH_SOCK=" + reference)
 	}
 	credentials.Admit(admitted.urls...)
-	done := func(exitCode int, failed, wroteStdout bool, diagnostics []byte) {
+	done := func(exitCode int, failed, wroteStdout bool) {
 		if sshService != nil {
 			_ = sshService.Close()
 		}
@@ -384,17 +384,13 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 			sshObs, refusals, suppress := evaluateGitSSHRecovery(settleCtx, gitSSHLaunchInput{
 				commandLine: p.commandLine(),
 				dest:        primaryDest,
-				host:        primaryHost,
-				port:        primaryPort,
 				mediated:    mediatedSSH,
 				confinement: plan.Confinement,
 				lease:       plan.ActionLease,
 				hasAgent:    hasAgent,
-				agentPath:   agent.ApprovedPath,
 				exitCode:    exitCode,
 				failed:      failed,
 				wroteStdout: wroteStdout,
-				diagnostics: diagnostics,
 				transport:   transportObs,
 			})
 			outcome.SSHRecovery = sshObs

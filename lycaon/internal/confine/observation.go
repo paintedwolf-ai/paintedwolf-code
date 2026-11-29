@@ -146,17 +146,18 @@ const (
 
 // GitTransportAttempt records one verified SSH connect attempt mediated by the host.
 type GitTransportAttempt struct {
-	Ordinal         int               `json:"ordinal"`
-	Destination     string            `json:"destination,omitempty"`
-	Host            string            `json:"host,omitempty"`
-	Port            uint16            `json:"port,omitempty"`
-	Stage           string            `json:"stage"`
-	Outcome         GitTransportCause `json:"outcome"`
-	ReplyCode       uint8             `json:"reply_code"`
-	PolicyReason    string            `json:"policy_reason,omitempty"`
-	ErrorClass      string            `json:"error_class,omitempty"`
-	SawServerBanner bool              `json:"saw_server_banner,omitempty"`
-	ReachedUserAuth bool              `json:"reached_user_auth,omitempty"`
+	Ordinal          int               `json:"ordinal"`
+	Destination      string            `json:"destination,omitempty"`
+	Host             string            `json:"host,omitempty"`
+	Port             uint16            `json:"port,omitempty"`
+	Stage            string            `json:"stage"`
+	Outcome          GitTransportCause `json:"outcome"`
+	ReplyCode        uint8             `json:"reply_code"`
+	PolicyReason     string            `json:"policy_reason,omitempty"`
+	ErrorClass       string            `json:"error_class,omitempty"`
+	SawServerBanner  bool              `json:"saw_server_banner,omitempty"`
+	HostKeyAccepted  bool              `json:"host_key_accepted,omitempty"`
+	PresentedHostKey []byte            `json:"-"`
 }
 
 // GitTransportObservation records the ordered transport attempts and summary cause for one Git child execution.
@@ -178,6 +179,9 @@ type GitTransportObservation struct {
 func (o GitTransportObservation) Clone() GitTransportObservation {
 	out := o
 	out.Attempts = slices.Clone(o.Attempts)
+	for i := range out.Attempts {
+		out.Attempts[i].PresentedHostKey = slices.Clone(out.Attempts[i].PresentedHostKey)
+	}
 	return out
 }
 
@@ -253,14 +257,17 @@ const (
 
 // SSHRecoveryObservation records evidenced SSH trust and signing facts for one stage.
 type SSHRecoveryObservation struct {
-	Stage          string          `json:"stage,omitempty"`
-	Client         string          `json:"client,omitempty"`
-	Destination    string          `json:"destination,omitempty"`
-	Cause          SSHFailureCause `json:"cause,omitempty"`
-	TrustPath      string          `json:"trust_path,omitempty"`
-	AgentSocket    string          `json:"agent_socket,omitempty"`
-	AgentSocketRef string          `json:"agent_socket_ref,omitempty"`
-	ProbedPaths    []string        `json:"probed_paths,omitempty"`
+	Stage                       string          `json:"stage,omitempty"`
+	Client                      string          `json:"client,omitempty"`
+	Destination                 string          `json:"destination,omitempty"`
+	Cause                       SSHFailureCause `json:"cause,omitempty"`
+	TrustPath                   string          `json:"trust_path,omitempty"`
+	AgentSocket                 string          `json:"agent_socket,omitempty"`
+	AgentSocketRef              string          `json:"agent_socket_ref,omitempty"`
+	ProbedPaths                 []string        `json:"probed_paths,omitempty"`
+	PresentedHostKeyType        string          `json:"presented_host_key_type,omitempty"`
+	PresentedHostKeyFingerprint string          `json:"presented_host_key_fingerprint,omitempty"`
+	KnownHostKeyFingerprint     string          `json:"known_host_key_fingerprint,omitempty"`
 }
 
 // Clone returns a deep copy of the SSH recovery observation.

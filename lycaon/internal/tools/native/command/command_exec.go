@@ -376,7 +376,7 @@ func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound comma
 			keepSock = outcome.SSHRecovery.AgentSocket
 		}
 		var probed []string
-		refusals, probed = filterSSHStageRefusals(refusals, boundary, nil, "", "", keepSock, nil)
+		refusals, probed = filterSSHStageRefusals(refusals, nil, "", "", keepSock)
 		if outcome.SSHRecovery != nil && len(outcome.SSHRecovery.ProbedPaths) == 0 && len(probed) > 0 {
 			cp := outcome.SSHRecovery.Clone()
 			cp.ProbedPaths = probed

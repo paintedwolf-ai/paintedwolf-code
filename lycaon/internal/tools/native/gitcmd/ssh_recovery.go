@@ -1,9 +1,7 @@
 package gitcmd
 
 import (
-	"bytes"
 	"context"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,17 +14,13 @@ import (
 type gitSSHLaunchInput struct {
 	commandLine string
 	dest        string
-	host        string
-	port        uint16
 	mediated    bool
 	confinement *confine.Confinement
 	lease       *confine.ActionLease
 	hasAgent    bool
-	agentPath   string
 	exitCode    int
 	failed      bool
 	wroteStdout bool
-	diagnostics []byte
 	transport   confine.GitTransportObservation
 }
 
@@ -50,77 +44,34 @@ func evaluateMediatedGitSSH(ctx context.Context, in gitSSHLaunchInput) (*confine
 	last := in.transport.Attempts[len(in.transport.Attempts)-1]
 	dest := firstString(last.Destination, in.dest)
 
-	if last.SawServerBanner && !last.ReachedUserAuth {
+	if !last.HostKeyAccepted && len(last.PresentedHostKey) > 0 {
 		var files []string
 		if in.confinement != nil {
 			files = confine.MediatedKnownHostsFiles(*in.confinement)
 		}
-		entries := sshproxy.LookupKnownHostKeys(files, last.Host, last.Port)
-		if len(entries) > 0 {
-			return &confine.SSHRecoveryObservation{
-				Stage:       in.commandLine,
-				Client:      "git",
-				Destination: dest,
-				Cause:       confine.SSHFailureHostKeyChanged,
-				TrustPath:   entries[0].SourcePath,
-			}, nil, true
+		key := sshproxy.ObserveKnownHostKey(files, last.Host, last.Port, last.PresentedHostKey)
+		if key.PresentedType == "" {
+			return nil, nil, true
+		}
+		cause := confine.SSHFailureHostKeyUnverified
+		if key.KnownFingerprint != "" {
+			cause = confine.SSHFailureHostKeyChanged
 		}
 		return &confine.SSHRecoveryObservation{
-			Stage:       in.commandLine,
-			Client:      "git",
-			Destination: dest,
-			Cause:       confine.SSHFailureHostKeyUnverified,
+			Stage: in.commandLine, Client: "git", Destination: dest, Cause: cause,
+			TrustPath: key.KnownFile, PresentedHostKeyType: key.PresentedType,
+			PresentedHostKeyFingerprint: key.PresentedFingerprint, KnownHostKeyFingerprint: key.KnownFingerprint,
 		}, nil, true
 	}
 
-	if !last.ReachedUserAuth {
+	if !last.HostKeyAccepted {
 		return nil, nil, true
 	}
 
 	if refusedSock := leaseRefusedSSHSocket(ctx, in.lease); refusedSock != "" && !in.hasAgent {
-		ref, _ := confine.SocketEndpointReferences(refusedSock)
-		return &confine.SSHRecoveryObservation{
-			Stage:          in.commandLine,
-			Client:         "git",
-			Destination:    dest,
-			Cause:          confine.SSHFailureAgentRequired,
-			AgentSocket:    refusedSock,
-			AgentSocketRef: ref,
-		}, []confine.SandboxRefusal{sshSocketRefusal(refusedSock)}, true
+		return witnessedGitAgentRefusal(in.commandLine, dest, refusedSock), nil, true
 	}
-
-	if in.exitCode != 128 || in.wroteStdout || !hasOpenSSHUserAuthDenial(in.diagnostics) {
-		return nil, nil, true
-	}
-
-	if in.hasAgent {
-		return &confine.SSHRecoveryObservation{
-			Stage:       in.commandLine,
-			Client:      "git",
-			Destination: dest,
-			Cause:       confine.SSHFailurePublicKeyRejected,
-			AgentSocket: in.agentPath,
-		}, nil, true
-	}
-
-	hostAgent := gitexec.HostSSHAgentSocket(ctx)
-	if hostAgent != "" {
-		ref, _ := confine.SocketEndpointReferences(hostAgent)
-		return &confine.SSHRecoveryObservation{
-			Stage:          in.commandLine,
-			Client:         "git",
-			Destination:    dest,
-			Cause:          confine.SSHFailureAgentRequired,
-			AgentSocket:    hostAgent,
-			AgentSocketRef: ref,
-		}, []confine.SandboxRefusal{sshSocketRefusal(hostAgent)}, true
-	}
-	return &confine.SSHRecoveryObservation{
-		Stage:       in.commandLine,
-		Client:      "git",
-		Destination: dest,
-		Cause:       confine.SSHFailureAgentUnavailable,
-	}, nil, true
+	return nil, nil, true
 }
 
 func evaluateDirectGitSSH(ctx context.Context, in gitSSHLaunchInput) (*confine.SSHRecoveryObservation, []confine.SandboxRefusal, bool) {
@@ -140,90 +91,24 @@ func evaluateDirectGitSSH(ctx context.Context, in gitSSHLaunchInput) (*confine.S
 			break
 		}
 	}
-	home, _ := os.UserHomeDir()
-	if blockedTrust == "" && in.confinement != nil && home != "" {
-		b := confine.BoundaryOf(in.confinement)
-		for _, cand := range []string{filepath.Join(home, ".ssh", "known_hosts"), filepath.Join(home, ".ssh", "known_hosts2")} {
-			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-				v := b.Filesystem.Verdict(confine.AccessRead, cand)
-				if !v.Allowed && v.Layer.Recovery().Capability == "read_path" {
-					blockedTrust = v.Layer.Recovery().GrantPath(cand)
-					break
-				}
-			}
-		}
-	}
-
-	hostAgent := gitexec.HostSSHAgentSocket(ctx)
 	if blockedTrust != "" {
-		obs := &confine.SSHRecoveryObservation{
-			Stage:       in.commandLine,
-			Client:      "git",
-			Destination: in.dest,
-			Cause:       confine.SSHFailureHostKeyUnreadable,
-			TrustPath:   blockedTrust,
-		}
-		synth := []confine.SandboxRefusal{{
-			Operation: "file-read-data", Target: blockedTrust, Process: "ssh", Count: 1,
-			Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath, Grant: blockedTrust,
-		}}
-		if !in.hasAgent && hostAgent != "" {
-			ref, _ := confine.SocketEndpointReferences(hostAgent)
-			obs.AgentSocket = hostAgent
-			obs.AgentSocketRef = ref
-			synth = append(synth, sshSocketRefusal(hostAgent))
-		}
-		return obs, synth, true
-	}
-
-	var knownFiles []string
-	if home != "" {
-		knownFiles = append(knownFiles, filepath.Join(home, ".ssh", "known_hosts"), filepath.Join(home, ".ssh", "known_hosts2"))
-	}
-	knownFiles = append(knownFiles, "/etc/ssh/ssh_known_hosts", "/etc/ssh/ssh_known_hosts2")
-	entries := sshproxy.LookupKnownHostKeys(knownFiles, in.host, in.port)
-	if len(entries) > 0 && in.dest != "" {
-		if keyType, keyBlob, ok := sshproxy.ProbeSSHServerHostKey(ctx, in.dest); ok {
-			if _, conflicted := sshproxy.MatchesKnownHostKey(entries, keyType, keyBlob); conflicted {
-				return &confine.SSHRecoveryObservation{
-					Stage:       in.commandLine,
-					Client:      "git",
-					Destination: in.dest,
-					Cause:       confine.SSHFailureHostKeyChanged,
-					TrustPath:   entries[0].SourcePath,
-				}, nil, true
-			}
-		}
-	}
-	if !hasOpenSSHUserAuthDenial(in.diagnostics) {
-		return nil, nil, true
-	}
-	if in.hasAgent {
 		return &confine.SSHRecoveryObservation{
-			Stage:       in.commandLine,
-			Client:      "git",
-			Destination: in.dest,
-			Cause:       confine.SSHFailurePublicKeyRejected,
-			AgentSocket: in.agentPath,
+			Stage: in.commandLine, Client: "git", Destination: in.dest,
+			Cause: confine.SSHFailureHostKeyUnreadable, TrustPath: blockedTrust,
 		}, nil, true
 	}
-	if hostAgent != "" {
-		ref, _ := confine.SocketEndpointReferences(hostAgent)
-		return &confine.SSHRecoveryObservation{
-			Stage:          in.commandLine,
-			Client:         "git",
-			Destination:    in.dest,
-			Cause:          confine.SSHFailureAgentRequired,
-			AgentSocket:    hostAgent,
-			AgentSocketRef: ref,
-		}, []confine.SandboxRefusal{sshSocketRefusal(hostAgent)}, true
+	if refusedSocket := leaseRefusedSSHSocket(ctx, in.lease); refusedSocket != "" && !in.hasAgent {
+		return witnessedGitAgentRefusal(in.commandLine, in.dest, refusedSocket), nil, true
 	}
+	return nil, nil, true
+}
+
+func witnessedGitAgentRefusal(commandLine, destination, path string) *confine.SSHRecoveryObservation {
+	ref, _ := confine.SocketEndpointReferences(path)
 	return &confine.SSHRecoveryObservation{
-		Stage:       in.commandLine,
-		Client:      "git",
-		Destination: in.dest,
-		Cause:       confine.SSHFailureAgentUnavailable,
-	}, nil, true
+		Stage: commandLine, Client: "git", Destination: destination,
+		Cause: confine.SSHFailureAgentRequired, AgentSocket: path, AgentSocketRef: ref,
+	}
 }
 
 func leaseRefusedSSHSocket(ctx context.Context, lease *confine.ActionLease) string {
@@ -239,40 +124,7 @@ func leaseRefusedSSHSocket(ctx context.Context, lease *confine.ActionLease) stri
 			}
 		}
 	}
-	for _, r := range refusals {
-		g := strings.TrimSpace(r.Grant)
-		if r.Recovery == confine.RecoverSocketPath && g != "" && !isSystemResolverSocket(filepath.Clean(g)) {
-			return g
-		}
-	}
 	return ""
-}
-
-func isSystemResolverSocket(path string) bool {
-	return path == "/run/nscd/socket" ||
-		path == "/var/run/nscd/socket" ||
-		path == "/var/run/mDNSResponder" ||
-		strings.HasPrefix(path, "/run/systemd/") ||
-		strings.HasPrefix(path, "/var/run/syslog")
-}
-
-func sshSocketRefusal(socketPath string) confine.SandboxRefusal {
-	return confine.SandboxRefusal{
-		Operation: "network-outbound",
-		Target:    socketPath,
-		Process:   "ssh",
-		Count:     1,
-		Recovery:  confine.RecoverSocketPath,
-		Grant:     socketPath,
-	}
-}
-
-func hasOpenSSHUserAuthDenial(diagnostics []byte) bool {
-	if len(diagnostics) == 0 {
-		return false
-	}
-	lower := bytes.ToLower(diagnostics)
-	return bytes.Contains(lower, []byte("permission denied (")) && bytes.Contains(lower, []byte("publickey"))
 }
 
 func firstString(a, b string) string {

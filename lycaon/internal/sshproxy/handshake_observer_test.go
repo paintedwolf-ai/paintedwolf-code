@@ -1,8 +1,11 @@
 package sshproxy
 
 import (
+	"crypto/ed25519"
 	"encoding/binary"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func buildUnencryptedPacket(msgType byte, payloadLen int) []byte {
@@ -53,4 +56,72 @@ func TestHandshakeObserverRejectsNonSSHTraffic(t *testing.T) {
 	if sawBanner || reachedAuth {
 		t.Fatalf("non-SSH traffic produced sawBanner=%v reachedAuth=%v", sawBanner, reachedAuth)
 	}
+}
+
+func TestHandshakeObserverRetainsPresentedKeyForNegotiatedExchange(t *testing.T) {
+	publicKey, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKey, err := ssh.NewPublicKey(publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		method string
+		reply  byte
+	}{
+		{"curve25519-sha256", sshMsgKexReply},
+		{"diffie-hellman-group-exchange-sha256", sshMsgDHGroupReply},
+	} {
+		t.Run(test.method, func(t *testing.T) {
+			observer := &handshakeObserver{}
+			observer.observeServer([]byte("SSH-2.0-fixture-server\r\n"))
+			observer.observeClient([]byte("SSH-2.0-fixture-client\r\n"))
+			observer.observeServer(fixtureKexInit("ecdh-sha2-nistp256," + test.method))
+			observer.observeClient(fixtureKexInit(test.method + ",ecdh-sha2-nistp256"))
+
+			payload := ssh.Marshal(struct {
+				HostKey   []byte
+				Exchange  []byte
+				Signature []byte
+			}{hostKey.Marshal(), []byte{1}, []byte{2}})
+			if test.reply == sshMsgDHGroupReply {
+				observer.observeServer(fixtureSSHPacket(sshMsgKexReply, payload))
+				if observer.hostKey != nil {
+					t.Fatal("group parameters recorded as a host key")
+				}
+			}
+			for _, b := range fixtureSSHPacket(test.reply, payload) {
+				observer.observeServer([]byte{b})
+			}
+			if observer.hostKey == nil || ssh.FingerprintSHA256(observer.hostKey) != ssh.FingerprintSHA256(hostKey) {
+				t.Fatalf("presented host key = %v", observer.hostKey)
+			}
+			_, accepted := observer.summary()
+			if accepted {
+				t.Fatal("presenting a host key recorded as acceptance")
+			}
+			observer.observeClient(fixtureSSHPacket(sshMsgNewKeys, nil))
+			_, accepted = observer.summary()
+			if !accepted {
+				t.Fatal("client NEWKEYS did not record acceptance")
+			}
+		})
+	}
+}
+
+func fixtureKexInit(methods string) []byte {
+	payload := make([]byte, 16)
+	payload = binary.BigEndian.AppendUint32(payload, uint32(len(methods)))
+	payload = append(payload, methods...)
+	payload = append(payload, make([]byte, 9*4+5)...)
+	return fixtureSSHPacket(sshMsgKexInit, payload)
+}
+
+func fixtureSSHPacket(message byte, payload []byte) []byte {
+	packet := buildUnencryptedPacket(message, len(payload))
+	copy(packet[6:], payload)
+	return packet
 }

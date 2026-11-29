@@ -6,8 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
-	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -72,35 +70,6 @@ func TestLookupKnownHostKeysAndHashedEntries(t *testing.T) {
 	hashedEntries := LookupKnownHostKeys([]string{knownFile}, "hashed.example", 2222)
 	if len(hashedEntries) != 1 {
 		t.Fatalf("hashed [host]:port missed: %+v", hashedEntries)
-	}
-}
-
-func TestProbeSSHServerHostKey(t *testing.T) {
-	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
-	testutil.FailErr(t, "host key", err)
-	hostSigner, err := ssh.NewSignerFromKey(hostPriv)
-	testutil.FailErr(t, "host signer", err)
-
-	cfg := &ssh.ServerConfig{NoClientAuth: false, PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
-		return nil, fmt.Errorf("denied")
-	}}
-	cfg.AddHostKey(hostSigner)
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	testutil.FailErr(t, "listen", err)
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		conn, acceptErr := ln.Accept()
-		if acceptErr != nil {
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		_, _, _, _ = ssh.NewServerConn(conn, cfg)
-	}()
-
-	keyType, keyBlob, ok := ProbeSSHServerHostKey(t.Context(), ln.Addr().String())
-	if !ok || keyType != hostSigner.PublicKey().Type() || string(keyBlob) != string(hostSigner.PublicKey().Marshal()) {
-		t.Fatalf("ProbeSSHServerHostKey ok=%v type=%q", ok, keyType)
 	}
 }
 
