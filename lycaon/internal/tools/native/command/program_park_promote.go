@@ -4,69 +4,69 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"sync"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
 
-// parkedSettlement lets exactly one of the program's end or its promotion
-// settle a parked call's lease.
-type parkedSettlement struct {
-	parked tools.ParkedProgram
-	once   sync.Once
-}
-
-func (s *parkedSettlement) claim() bool {
-	won := false
-	s.once.Do(func() { won = true })
-	return won
-}
-
 func (r *ProgramRuntime) settleParked(ctx context.Context, run *programRun, ending *programEnding, parked tools.ParkedProgram) {
-	r.recordParkedRun(ctx, run)
-	r.recordDetachedEffects(ctx, run)
+	r.recordDetachedSettlement(ctx, run, ending)
 	content, err := ending.content()
-	if err == nil && r.PostTool != nil && run.tc.Effects.Out != nil {
-		if sess, sessErr := r.Sessions.Get(ctx, run.tc.Identity.SessionID); sessErr == nil && sess != nil {
-			var facts guidance.ToolResultFacts
-			run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-				facts = out.Facts
-			})
-			content, _ = r.PostTool(ctx, sess, run.tool, run.envelope, content, 0, facts)
-		}
+	if err == nil {
+		content = r.renderParkedResult(ctx, run, content, guidance.ToolResultFacts{})
 	}
 	parked.Settle(ctx, content, err)
 }
 
-// promoteParked continues a parked program whose stage the sandbox refused as
-// a background job, and settles the lease with the job's handle. The program
-// keeps running; the job reports the refusal and, later, the program's end.
-func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation, ending *programEnding, settlement *parkedSettlement) {
-	select {
-	case <-ending.done:
-		return
-	default:
+func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun, content string, extra guidance.ToolResultFacts) string {
+	if r.PostTool == nil || r.Sessions == nil || run.tc.Effects.Out == nil {
+		return content
 	}
-	if !settlement.claim() {
-		return
+	sess, err := r.Sessions.Get(ctx, run.tc.Identity.SessionID)
+	if err != nil || sess == nil {
+		return content
 	}
-	run := e.run
-	handle, err := r.startProgramJob(ctx, e, ending, e.call.started)
-	if err != nil {
-		slog.WarnContext(ctx, "refused parked program stays parked", "program_id", run.root.Identity.ProgramID, "error", err)
-		go func() {
-			<-ending.done
-			if errors.Is(err, errProgramOutputDetached) {
-				// The job that failed to take the output records the program.
-				content, contentErr := ending.content()
-				settlement.parked.Settle(ctx, content, contentErr)
-				return
-			}
-			r.settleParked(ctx, run, ending, settlement.parked)
-		}()
-		return
+	var facts guidance.ToolResultFacts
+	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		facts = out.Facts
+		if extra.Confine.Applied {
+			facts.Confine.Refusals = confine.SandboxRefusals{}
+		}
+		facts = facts.Merge(extra)
+	})
+	content, _ = r.PostTool(ctx, sess, run.tool, run.envelope, content, 0, facts)
+	return content
+}
+
+// promoteParked continues a refused stage as a job and resumes the current wait.
+func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation, ending *programEnding, parked tools.ParkedProgram) {
+	err := parked.Promote(ctx, func() (tools.PromotedProgram, error) {
+		select {
+		case <-ending.done:
+			return tools.PromotedProgram{}, tools.ErrWaitEnded
+		default:
+		}
+		delivery := make(chan bool, 1)
+		published := func(won bool) { delivery <- won }
+		handle, stamped, err := r.startProgramJob(ctx, e, ending, e.call.started, delivery)
+		if err != nil {
+			published(false)
+			return tools.PromotedProgram{}, err
+		}
+		body, err := surveyjson.Marshal(RunningProgramResult{
+			ProgramID: e.run.root.Identity.ProgramID, State: "running", Handle: handle,
+		})
+		if err != nil {
+			published(false)
+			return tools.PromotedProgram{}, err
+		}
+		facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, stamped)
+		content := r.renderParkedResult(ctx, e.run, string(body), facts)
+		return tools.PromotedProgram{Handle: handle, Result: content, Delivery: published}, nil
+	})
+	if err != nil && !errors.Is(err, tools.ErrWaitEnded) {
+		slog.WarnContext(ctx, "could not continue refused parked program", "program_id", e.run.root.Identity.ProgramID, "error", err)
 	}
-	content, err := r.runningProgramResult(ctx, e, handle)
-	settlement.parked.Settle(ctx, content, err)
 }

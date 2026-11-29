@@ -26,9 +26,7 @@ func (l *LoopEngine) ForgetSession(ctx context.Context, sessionID string) {
 	l.Deliveries.TakeEndedWaits(sessionID)
 }
 func (l *WaitSubscriptions) InterruptSession(ctx context.Context, sessionID string) {
-	if store := l.durableWaitStore(); store != nil {
-		_ = store.InterruptSession(ctx, sessionID, "canceled")
-	}
+	l.interruptUnownedLeases(ctx, sessionID, "canceled")
 }
 func (l *WaitDeliveries) ForgetSession(sessionID string) { l.waitWinners.Delete(sessionID) }
 func (l *HostTurns) ForgetSession(sessionID string)      { l.promptActive.Delete(sessionID) }

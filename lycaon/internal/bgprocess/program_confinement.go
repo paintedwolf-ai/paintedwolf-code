@@ -28,6 +28,7 @@ type ProgramHistory struct {
 	Settled       confine.SandboxRefusals
 	Network       []confine.EgressHost
 	GitTransports []confine.GitTransportObservation
+	RefusalsShown int
 }
 
 // Settle records one stage that settled before the job existed.
@@ -51,7 +52,7 @@ func (proc *Process) seed(history ProgramHistory) {
 	for _, transport := range history.GitTransports {
 		proc.program.transports = append(proc.program.transports, transport.Clone())
 	}
-	proc.refusalsShown = len(history.Settled.Refusals)
+	proc.refusalsShown = history.RefusalsShown
 }
 
 // programStages gathers a program job's stage confinement: live leases while

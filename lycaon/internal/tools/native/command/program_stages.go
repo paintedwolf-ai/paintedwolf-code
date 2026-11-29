@@ -78,7 +78,7 @@ func (t *stageTracker) onHeldRefusal(fn func()) {
 		return
 	}
 	t.refused = fn
-	refused := false
+	refused := len(t.history.Settled.Refusals) > 0
 	for _, held := range t.held {
 		refused = refused || (held.stage.Lease != nil && len(held.stage.Lease.Refusals().Refusals) > 0)
 	}
@@ -104,17 +104,21 @@ func (t *stageTracker) heldRefused() {
 func (t *stageTracker) settleHeld(held *heldStage) stageSettler {
 	return func(refusals confine.SandboxRefusals, network []confine.EgressHost, transports ...confine.GitTransportObservation) {
 		t.mu.Lock()
-		defer t.mu.Unlock()
 		if held.settle != nil {
-			held.settle(refusals, network, transports...)
+			settle := held.settle
+			t.mu.Unlock()
+			settle(refusals, network, transports...)
 			return
 		}
 		i := slices.Index(t.held, held)
-		if i < 0 {
-			return
+		if i >= 0 {
+			t.held = slices.Delete(t.held, i, i+1)
+			t.history.Settle(held.stage, refusals, network, transports...)
 		}
-		t.held = slices.Delete(t.held, i, i+1)
-		t.history.Settle(held.stage, refusals, network, transports...)
+		t.mu.Unlock()
+		if i >= 0 && len(refusals.Refusals) > 0 {
+			t.heldRefused()
+		}
 	}
 }
 
@@ -122,12 +126,24 @@ func (t *stageTracker) settleHeld(held *heldStage) stageSettler {
 // hands running stages to it. Stages launching meanwhile wait on the lock and
 // attach to the job.
 func (t *stageTracker) bind(
-	start func(bgprocess.ProgramHistory) (string, error),
+	start func(bgprocess.ProgramHistory, confine.SandboxRefusals) (string, error),
 	attach func(handle string) func(bgprocess.ProgramStage) stageSettler,
 ) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	handle, err := start(t.history)
+	history := t.history
+	observed := history.Settled
+	for _, held := range t.held {
+		stage := held.stage
+		if !history.Boundary.Applied && stage.Boundary.Applied {
+			history.Boundary, history.Report = stage.Boundary, stage.Report
+		}
+		if stage.Lease != nil {
+			observed = observed.Merge(stage.Lease.Refusals())
+		}
+	}
+	history.RefusalsShown = len(observed.Refusals)
+	handle, err := start(history, observed)
 	if err != nil {
 		return "", err
 	}

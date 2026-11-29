@@ -49,7 +49,7 @@ func continueAsJob(t *testing.T, registry *bgprocess.Registry, tracker *stageTra
 	t.Helper()
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	handle, err := tracker.bind(func(history bgprocess.ProgramHistory) (string, error) {
+	handle, err := tracker.bind(func(history bgprocess.ProgramHistory, _ confine.SandboxRefusals) (string, error) {
 		return registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 			SessionID: "session", CommandLine: "colima start", OriginTool: "command", ToolCallID: "call", History: history,
 			Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
@@ -86,7 +86,7 @@ func nextNotice(t *testing.T, notices chan bgprocess.RefusalNotice) bgprocess.Re
 }
 
 func TestContinuedProgramCarriesItsForegroundStages(t *testing.T) {
-	hooks, notices := refusalNotices()
+	hooks, _ := refusalNotices()
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), hooks)
 	tracker := &stageTracker{}
 	ctx := withStageTracker(t.Context(), tracker)
@@ -102,9 +102,8 @@ func TestContinuedProgramCarriesItsForegroundStages(t *testing.T) {
 
 	handle := continueAsJob(t, registry, tracker)
 
-	notice := nextNotice(t, notices)
-	if notice.Handle != handle || notice.Unshown != 1 {
-		t.Fatalf("running stage refusal notice = %+v, want one unshown refusal on %s", notice, handle)
+	if unshown := registry.Output.UnshownRefusals("session", handle); unshown != 0 {
+		t.Fatalf("running refusal delivered on promotion counted as unshown: %d", unshown)
 	}
 	snapshot, err := registry.Output.ReadRawOutput("session", handle, 0)
 	testutil.FailErr(t, "read job output", err)

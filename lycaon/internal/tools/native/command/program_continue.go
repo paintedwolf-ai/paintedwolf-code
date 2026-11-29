@@ -8,6 +8,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
@@ -25,7 +26,7 @@ type RunningProgramResult struct {
 
 func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
 	run := e.run
-	handle, err := r.startProgramJob(ctx, e, ending, startedAt)
+	handle, stamped, err := r.startProgramJob(ctx, e, ending, startedAt, nil)
 	if err != nil {
 		if !errors.Is(err, errProgramOutputDetached) {
 			r.interruptProgram(ctx, run, ending)
@@ -44,6 +45,12 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 		}
 	}
 	e.observeRunningConfinement()
+	if out := e.callTC.Effects.Out; out != nil {
+		if stamped.Observation.Applied {
+			out.Facts.Confine.Refusals = confine.SandboxRefusals{}
+		}
+		out.Facts = tools.ApplyRefusalFacts(out.Facts, stamped)
+	}
 	return r.runningProgramResult(ctx, e, handle)
 }
 
@@ -53,13 +60,21 @@ var errProgramOutputDetached = errors.New("program output could not follow its j
 
 // startProgramJob continues a running program as a background job that
 // carries its stages and output, and returns the job's handle.
-func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
+func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time, delivery <-chan bool) (string, confine.StampedRefusal, error) {
 	run := e.run
 	supervisor := r.Supervisor
 	programID := run.root.Identity.ProgramID
 	attached := make(chan error, 1)
 	registry, session := r.Supervisor.Background, run.tc.Identity.SessionID
-	handle, err := e.stages.bind(func(history bgprocess.ProgramHistory) (string, error) {
+	var stamped confine.StampedRefusal
+	handle, err := e.stages.bind(func(history bgprocess.ProgramHistory, observed confine.SandboxRefusals) (string, error) {
+		stamped = confine.StampRefusal(run.tool, session, history.Boundary, confine.RefusalContext{
+			MediatedNetwork:        history.Network,
+			RemotePackageExecution: history.Report.RemotePackageExecution,
+			Running:                true,
+			Refusals:               observed,
+			GitTransports:          history.GitTransports,
+		})
 		return registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 			SessionID: session, RootSessionID: run.tc.ChatSessionID(),
 			ProjectID: run.tc.Identity.ProjectID, Cwd: e.paths.Cwd().DisplayPath,
@@ -75,9 +90,12 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 					r.Supervisor.Interrupt(run.root.Identity.ProgramID)
 				}
 				<-ending.done
-				r.recordParkedRun(context.WithoutCancel(ctx), run)
-				r.recordDetachedEffects(context.WithoutCancel(ctx), run)
-				return ending.jobResult(run), errors.Join(ending.err, attachErr)
+				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
+				settled := ending.jobResult(run)
+				if delivery != nil {
+					settled.ExitAlreadyObserved = !<-delivery
+				}
+				return settled, errors.Join(ending.err, attachErr)
 			},
 		})
 	}, func(handle string) func(bgprocess.ProgramStage) stageSettler {
@@ -86,13 +104,13 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 		}
 	})
 	if err != nil {
-		return "", err
+		return "", confine.StampedRefusal{}, err
 	}
 	if err := <-attached; err != nil {
-		return "", errors.Join(errProgramOutputDetached, err)
+		return "", confine.StampedRefusal{}, errors.Join(errProgramOutputDetached, err)
 	}
 	e.waits.promoted(func() func() { return registry.BeginPersonWait(session, handle) })
-	return handle, nil
+	return handle, stamped, nil
 }
 
 func (r *ProgramRuntime) runningProgramResult(ctx context.Context, e *programEvaluation, handle string) (string, error) {

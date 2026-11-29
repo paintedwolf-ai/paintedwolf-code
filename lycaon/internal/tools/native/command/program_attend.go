@@ -82,6 +82,7 @@ type programEnding struct {
 	finishedAt time.Time
 	personWait time.Duration
 	encodeOnce sync.Once
+	recordOnce sync.Once
 	encoded    string
 	encodeErr  error
 }
@@ -206,14 +207,11 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	e.call.detach()
 	settleCtx := context.WithoutCancel(callCtx)
-	settlement := &parkedSettlement{parked: parked}
 	go func() {
 		<-ending.done
-		if settlement.claim() {
-			r.settleParked(settleCtx, run, ending, parked)
-		}
+		r.settleParked(settleCtx, run, ending, parked)
 	}()
-	e.stages.onHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, settlement) })
+	e.stages.onHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, parked) })
 	if out := e.callTC.Effects.Out; out != nil {
 		out.MergeChild(run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
 		if receipt, err := r.Recorder.ActivitySummary(callCtx, run.tc.Identity.SessionID, programID); err == nil {
@@ -258,6 +256,13 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 		return ""
 	}
 	return result
+}
+
+func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *programRun, ending *programEnding) {
+	ending.recordOnce.Do(func() {
+		r.recordParkedRun(ctx, run)
+		r.recordDetachedEffects(ctx, run)
+	})
 }
 
 // recordParkedRun records the run evidence an inline call would have stamped.

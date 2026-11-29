@@ -100,7 +100,7 @@ func TestContinuedProgramStartsFromItsForegroundHistory(t *testing.T) {
 		{Operation: "file-write-create", Target: "/Users/person/.lima/colima/lima.yaml", Count: 1, Recovery: confine.RecoverWriteRoot},
 	}}
 	handle, _ := runningProgram(t, r, ProgramHistory{
-		Boundary: confine.Boundary{Applied: true}, Settled: shown,
+		Boundary: confine.Boundary{Applied: true}, Settled: shown, RefusalsShown: len(shown.Refusals),
 		Network: []confine.EgressHost{{Host: "github.com", Port: 443}},
 	})
 
