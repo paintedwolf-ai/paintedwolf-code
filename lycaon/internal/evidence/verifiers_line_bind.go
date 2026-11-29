@@ -26,6 +26,11 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 		}
 		return idx
 	}
+	if rec.SourceTool == "source_history" {
+		if lines, projected := sourceHistoryLineIndex(rec, claimPath); projected {
+			return lines
+		}
+	}
 	for _, body := range rec.Body {
 		for _, line := range strings.Split(body, "\n") {
 			n, text, ok := hostmarker.ParseNumberedLine(line)

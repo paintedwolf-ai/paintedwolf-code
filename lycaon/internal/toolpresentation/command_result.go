@@ -1,0 +1,137 @@
+package toolpresentation
+
+import (
+	"encoding/json"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// CommandResultProjectsStreams reports whether the provider replaces the result envelope with stream text.
+func CommandResultProjectsStreams(tool string) bool {
+	return tool == "command"
+}
+
+// DecodeCommandResult decodes the outcome bound to a host program receipt.
+func DecodeCommandResult(content string, receipt *api.CommandProgramReceipt) (CommandResult, string, bool) {
+	if receipt == nil || receipt.ID == "" {
+		return CommandResult{}, "", false
+	}
+	prefix, body, suffix, ok := hostmarker.SplitToolJSONBody(content)
+	if !ok || prefix != "" {
+		return CommandResult{}, "", false
+	}
+	var state CommandResult
+	if json.Unmarshal([]byte(body), &state) != nil || state.ProgramID != receipt.ID || state.State != receipt.State || state.Status == nil {
+		return CommandResult{}, "", false
+	}
+	if receipt.StatusCode != nil && *receipt.StatusCode != *state.Status {
+		return CommandResult{}, "", false
+	}
+	switch state.State {
+	case "running", "completed", "rejected", "failed", "interrupted":
+		return state, suffix, true
+	default:
+		return CommandResult{}, "", false
+	}
+}
+
+// Streams returns the stdout and stderr displayed in the provider request.
+func (p CommandResult) Streams() (stdout, stderr string) {
+	return ansi.Strip(p.Stdout), ansi.Strip(p.Stderr)
+}
+
+// CommandResult holds the decoded command result and its presentation fields.
+type CommandResult struct {
+	commandResultMetadata
+	ProgramID string `json:"program_id"`
+	Stdout    string `json:"stdout"`
+	Stderr    string `json:"stderr"`
+	Refusal   *struct {
+		Code            string                         `json:"code"`
+		Feedback        string                         `json:"feedback"`
+		Details         json.RawMessage                `json:"details"`
+		DeliveryFailure *commandRefusalDeliveryFailure `json:"delivery_failure"`
+	} `json:"refusal"`
+}
+
+type commandResultMetadata struct {
+	State                    string                         `json:"state"`
+	Status                   *int                           `json:"status"`
+	Outputs                  []commandStreamMetadata        `json:"outputs,omitempty"`
+	OutputLimit              *api.CommandProgramOutputLimit `json:"output_limit,omitempty"`
+	NonzeroExecutions        []commandExitMetadata          `json:"nonzero_executions,omitempty"`
+	OmittedNonzeroExecutions int                            `json:"omitted_nonzero_executions,omitempty"`
+	CompletedEffects         int                            `json:"completed_effects,omitempty"`
+	UncertainEffects         int                            `json:"uncertain_effects,omitempty"`
+	CPUTimeUnmeasured        bool                           `json:"cpu_time_unmeasured,omitempty"`
+	Refusal                  *commandRefusalMetadata        `json:"refusal,omitempty"`
+}
+
+type commandStreamMetadata struct {
+	Stream       string                         `json:"stream"`
+	TotalBytes   int64                          `json:"total_bytes"`
+	TotalLines   int64                          `json:"total_lines"`
+	Complete     bool                           `json:"complete"`
+	Truncated    bool                           `json:"truncated"`
+	OmittedLines int64                          `json:"omitted_lines,omitempty"`
+	OutputPath   string                         `json:"output_path"`
+	Limit        *api.CommandProgramOutputLimit `json:"limit,omitempty"`
+}
+
+type commandExitMetadata struct {
+	StatusCode *int `json:"status_code"`
+	Span       struct {
+		Line int `json:"line"`
+	} `json:"span"`
+}
+
+type commandRefusalMetadata struct {
+	Code            string                         `json:"code"`
+	DeliveryFailure *commandRefusalDeliveryFailure `json:"delivery_failure,omitempty"`
+	DetailsRetained bool                           `json:"details_retained,omitempty"`
+	ResultMessageID string                         `json:"result_message_id,omitempty"`
+}
+
+type commandRefusalDeliveryFailure struct {
+	Kind     string `json:"kind"`
+	Capacity *struct {
+		LimitID      string `json:"limit_id"`
+		ResourceUnit string `json:"resource_unit"`
+		Maximum      int64  `json:"maximum"`
+		Observed     int64  `json:"observed"`
+	} `json:"capacity,omitempty"`
+}
+
+func (p *CommandResult) projectRefusal(messageID string, receipt *api.CommandProgramReceipt) (string, bool) {
+	refusal := p.Refusal
+	if refusal == nil {
+		return "", true
+	}
+	if refusal.Code == "" || (receipt.StopCode != "" && refusal.Code != receipt.StopCode) ||
+		(receipt.StopCode == "" && receipt.State != "running") {
+		return "", false
+	}
+	metadata := &commandRefusalMetadata{Code: refusal.Code, DeliveryFailure: refusal.DeliveryFailure}
+	if len(refusal.Details) > 0 && string(refusal.Details) != "null" {
+		if messageID == "" {
+			return "", false
+		}
+		metadata.DetailsRetained = true
+		metadata.ResultMessageID = messageID
+	}
+	p.commandResultMetadata.Refusal = metadata
+	return refusal.Feedback, true
+}
+
+// Presentation returns the model-facing metadata and refusal text.
+func (p CommandResult) Presentation(messageID string, receipt *api.CommandProgramReceipt) (metadata []byte, feedback string, ok bool) {
+	feedback, ok = p.projectRefusal(messageID, receipt)
+	if !ok {
+		return nil, "", false
+	}
+	metadata, err := surveyjson.Marshal(p.commandResultMetadata)
+	return metadata, feedback, err == nil
+}
