@@ -34,6 +34,14 @@ def _api_readback(api_url: str, token: str, path: str) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _write_wkwebview_receipt(out: pathlib.Path, receipt: dict[str, Any]) -> dict[str, Any]:
+    (out / "native-den-macos-wkwebview-receipt.json").write_text(
+        json.dumps(receipt, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return receipt
+
+
 def run_macos_wkwebview_native(
     url: str,
     out_dir: str | pathlib.Path,
@@ -54,6 +62,16 @@ def run_macos_wkwebview_native(
         engine_manifest=engine_manifest,
         lane="sidecar-native-den",
     )
+
+    if not prov["product_source"].get("verified"):
+        return _write_wkwebview_receipt(out, {
+            "schema": "wea-native-den-macos-wkwebview-v1",
+            "tier": "native-den-wkwebview",
+            "status": "blocked",
+            "blocked_reason": "unverified_product_engine_provenance",
+            "provenance": prov,
+            "passed": False,
+        })
 
     if webkit_harness_bin:
         cmd = [str(pathlib.Path(webkit_harness_bin).resolve()), "wea-native-probe", url, str(screenshot_path)]
@@ -83,11 +101,7 @@ def run_macos_wkwebview_native(
             "provenance": prov,
             "passed": False,
         }
-        (out / "native-den-macos-wkwebview-receipt.json").write_text(
-            json.dumps(receipt, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        return receipt
+        return _write_wkwebview_receipt(out, receipt)
 
     raw_json_line = ""
     for line in reversed(proc.stdout.splitlines()):
@@ -96,7 +110,11 @@ def run_macos_wkwebview_native(
             raw_json_line = stripped
             break
 
-    if not raw_json_line:
+    try:
+        probe_receipt = json.loads(raw_json_line)
+    except json.JSONDecodeError:
+        probe_receipt = None
+    if not isinstance(probe_receipt, dict):
         receipt = {
             "schema": "wea-native-den-macos-wkwebview-v1",
             "tier": "native-den-wkwebview",
@@ -106,13 +124,8 @@ def run_macos_wkwebview_native(
             "provenance": prov,
             "passed": False,
         }
-        (out / "native-den-macos-wkwebview-receipt.json").write_text(
-            json.dumps(receipt, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        return receipt
+        return _write_wkwebview_receipt(out, receipt)
 
-    probe_receipt = json.loads(raw_json_line)
     png_info = parse_png_info(screenshot_path)
 
     live_api: dict[str, Any] = {}
@@ -141,11 +154,7 @@ def run_macos_wkwebview_native(
         "provenance": prov,
         "passed": passed,
     }
-    (out / "native-den-macos-wkwebview-receipt.json").write_text(
-        json.dumps(receipt, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    return receipt
+    return _write_wkwebview_receipt(out, receipt)
 
 
 def run_desktop_driver(

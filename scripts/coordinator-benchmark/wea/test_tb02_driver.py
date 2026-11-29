@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+import io
 import json
 import pathlib
 import struct
@@ -15,6 +17,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from wea import desktop_driver, native_den_linux
+from wea.fixtures_net import RecordingHTTPFixture
 
 
 def _minimal_png_bytes(width: int = 1280, height: int = 800) -> bytes:
@@ -108,6 +111,55 @@ class TestTB02DesktopDrivers(unittest.TestCase):
                     webkit_harness_bin=root / "webkit-harness",
                 )
             self.assertFalse(rec_fail["passed"])
+
+    def test_cli_records_authenticated_readback_from_the_probed_session(self) -> None:
+        token = "fixture-wkwebview-token"
+        routes = {"/health": (200, {"status": "ok"}),
+                  "/v1/sessions/fixture-session": (200, {"id": "fixture-session"})}
+
+        def harness(command, **_):
+            dest = pathlib.Path(command[-1])
+            dest.write_bytes(_minimal_png_bytes(800, 600))
+            observed = {"session_id": "fixture-session", "focus_changed": True, "passed": True}
+            return mock.Mock(returncode=0, stdout=json.dumps(observed), stderr="")
+
+        with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output,
+              RecordingHTTPFixture(routes=routes, redact_tokens=(token,)) as api,
+              mock.patch.object(desktop_driver, "collect_provenance",
+                                return_value={"product_source": {"verified": True}}),
+              mock.patch.object(desktop_driver.subprocess, "run", side_effect=harness)):
+            out = pathlib.Path(tmp) / "receipt"
+            status = desktop_driver.main([
+                "--mode", "macos-wkwebview-native", "--url", f"{api.base_url}/fixture", "--api-url", api.base_url,
+                "--token", token, "--out", str(out), "--webkit-harness-bin", str(pathlib.Path(tmp) / "harness"),
+            ])
+            self.assertEqual(status, 0)
+            receipt_file = out / "native-den-macos-wkwebview-receipt.json"
+            text = receipt_file.read_text(encoding="utf-8")
+            self.assertNotIn(token, text)
+            receipt = json.loads(text)
+            self.assertEqual(receipt, json.loads(output.getvalue()))
+            self.assertEqual(receipt["live_api_readback"], {"health": {"status": "ok"},
+                                                          "session": {"id": "fixture-session"}})
+            self.assertEqual(receipt["screenshot_dimensions"], [800, 600])
+            self.assertEqual([record["path"] for record in api.records()], list(routes))
+            self.assertTrue(all(record["header_canary_matched"] for record in api.records()))
+
+    def test_wkwebview_receipt_blocks_unverified_and_malformed_probe_results(self) -> None:
+        cases = ((False, "unverified_product_engine_provenance"), (True, "webkit_harness_no_json_receipt (rc=0)"))
+        for verified, reason in cases:
+            with (self.subTest(verified=verified), tempfile.TemporaryDirectory() as tmp,
+                  mock.patch.object(desktop_driver, "collect_provenance",
+                                    return_value={"product_source": {"verified": verified}}),
+                  mock.patch.object(desktop_driver.subprocess, "run",
+                                    return_value=mock.Mock(returncode=0, stdout="{invalid}", stderr="")) as harness):
+                out = pathlib.Path(tmp)
+                receipt = desktop_driver.run_macos_wkwebview_native("http://127.0.0.1/fixture", out)
+                self.assertEqual(harness.call_count, int(verified))
+                self.assertFalse(receipt["passed"])
+                self.assertEqual(receipt["status"], "blocked")
+                self.assertEqual(receipt["blocked_reason"], reason)
+                self.assertEqual(json.loads((out / "native-den-macos-wkwebview-receipt.json").read_text("utf-8")), receipt)
 
     def test_linux_webkitgtk_native_dispatch_passes_through(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
