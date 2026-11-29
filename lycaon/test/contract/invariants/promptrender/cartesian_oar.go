@@ -175,12 +175,20 @@ func buildOARAuthorityCells(
 		}
 	}
 
-	// Include posture, Ask-mode, and dynamically discovered pack-overlay coordinator states.
+	// Include posture and pack-overlay states. Reserve a stock Ask floor
+	// witness even if the ordinary sample fills before reaching the Ask seeds.
+	sawAskCommand := false
 	for _, st := range coordStates {
 		if st.Excluded || st.RootCount != 1 {
 			continue
 		}
-		keep := (st.WebSearch && !st.CommandExternalHidden && st.TempState == hoststate.TempScratchOnly && st.ApprovalPosture == gate.PostureBalanced) ||
+		askCommand := st.SessionMode == api.SessionModeAsk && st.PackOverlayID == "stock" &&
+			st.Loading == hoststate.LoadingFloorOnly && st.Plan.Immediate("command")
+		if len(out) >= 44 && (!askCommand || sawAskCommand) {
+			continue
+		}
+		keep := askCommand ||
+			(st.WebSearch && !st.CommandExternalHidden && st.TempState == hoststate.TempScratchOnly && st.ApprovalPosture == gate.PostureBalanced) ||
 			st.PackOverlayID != "stock"
 		if !keep {
 			continue
@@ -200,7 +208,8 @@ func buildOARAuthorityCells(
 			Auth:      auth,
 			Reach:     auth.Reach,
 		})
-		if len(out) >= 44 {
+		sawAskCommand = sawAskCommand || askCommand
+		if len(out) >= 44 && sawAskCommand {
 			break
 		}
 	}
