@@ -299,6 +299,7 @@ def _spawn_sidecar(
     engine_root: str | pathlib.Path | None = None,
     manual: bool = True,
     reuse_existing: bool = False,
+    startup_protocol: bool = False,
 ):
     """Spawn a `smoke.Application` either fresh or reusing an existing `app_dir` (for restart),
     and optionally with `manual=False` so real `ModelSecretScreen` + `openaicompat` runs.
@@ -344,6 +345,8 @@ def _spawn_sidecar(
         "LYCAON_LLM_MOCK": "1" if manual else "",
         "LYCAON_LLM_MANUAL": "1" if manual else "",
     }
+    if startup_protocol:
+        overrides["LYCAON_STARTUP_PROTOCOL"] = "1"
     env = smoke.application_environment(overrides)
     if not manual:
         # Ensure real provider dispatch (never mock/manual fallback) on model_request sidecar.
