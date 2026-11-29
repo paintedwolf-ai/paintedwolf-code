@@ -205,7 +205,7 @@ type ApprovalAuthorityDelta struct {
 	ExecutionID        string                      `json:"execution_id,omitempty"`
 	ActionDigest       string                      `json:"action_digest,omitempty"`
 	Sockets            []ApprovalSocketTarget      `json:"sockets,omitempty"`
-	ControlPlaneAccess *ApprovalControlPlaneAccess `json:"control_plane_access,omitempty"`
+	ControlPlaneAccess *ApprovalControlPlaneAccess `json:"control_plane_access,omitempty,omitzero"`
 	DirectIPLease      *DirectIPLease              `json:"direct_ip_lease,omitempty"`
 	WriteRoots         []string                    `json:"write_roots,omitempty"`
 	CreateDirectories  []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
