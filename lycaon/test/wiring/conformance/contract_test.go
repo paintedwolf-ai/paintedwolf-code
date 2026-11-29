@@ -172,7 +172,6 @@ var baseContractCases = []contractCase{
 	},
 }
 
-//nolint:tparallel // The host harness sets a process-wide config directory.
 func TestCommandLanguageContracts(t *testing.T) {
 	runner := newConformanceRunner(t, gate.PostureLight, true)
 	secrets := runner.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets
