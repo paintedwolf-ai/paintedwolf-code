@@ -38,11 +38,11 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 			t.Fatalf("unexpected approved scope: %+v", card.Plan.Options)
 		}
 		option := card.Plan.Options[0]
-		if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityControlPlaneReadPermit {
+		if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityControlPlanePermit {
 			t.Fatalf("unexpected authority: %+v", option.Authority)
 		}
 		delta := option.Authority[0]
-		binding := delta.ControlPlaneRead.Binding
+		binding := delta.ControlPlaneAccess.Binding
 		if binding.Path != target || binding.Access != confine.AccessRead || binding.Subject != confine.ControlPlaneStateTree {
 			t.Fatalf("unexpected binding: %+v", binding)
 		}
@@ -52,7 +52,7 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 		identity := confine.ControlPlaneInvocation{
 			SessionID: delta.SessionID, ToolCallID: delta.ToolCallID,
 		}
-		created, err := runtime.InstallControlPlaneRead(identity, binding, delta.ActionDigest, "checkpoint")
+		created, err := runtime.InstallControlPlaneAccess(identity, binding, delta.ActionDigest, "checkpoint")
 		testutil.FailErr(t, "install reviewed read", err)
 		if !created {
 			t.Fatal("first checkpoint did not issue a permit")
@@ -61,18 +61,18 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 	}
 	first, err := broker.authorizeReadPath(t.Context(), in, review)
 	testutil.FailErr(t, "review first call", err)
-	if !first.Authorized || first.ControlPlaneRead == nil {
+	if !first.Authorized || first.ControlPlanePermit == nil {
 		t.Fatalf("review did not authorize the exact read: %+v", first)
 	}
 	again, err := broker.authorizeReadPath(t.Context(), in, review)
 	testutil.FailErr(t, "resume first call", err)
-	if again.ControlPlaneRead != first.ControlPlaneRead || reviews != 1 {
+	if again.ControlPlanePermit != first.ControlPlanePermit || reviews != 1 {
 		t.Fatal("resuming the same call minted another permit")
 	}
 	in.ToolCallID = "second-call"
 	second, err := broker.authorizeReadPath(t.Context(), in, review)
 	testutil.FailErr(t, "review second call", err)
-	if !second.Denied || second.Authorized || second.ControlPlaneRead != nil || reviews != 2 {
+	if !second.Denied || second.Authorized || second.ControlPlaneAccess != nil || reviews != 2 {
 		t.Fatalf("the previous review covered another call: %+v", second)
 	}
 	if roots := runtime.SessionWriteRoots(in.SessionID); len(roots) != 0 {

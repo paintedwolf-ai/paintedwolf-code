@@ -17,6 +17,7 @@ type SandboxWriteRootAsk struct {
 	ParentSessionID string
 	ProjectID       string
 	ToolCallID      string
+	ExecutionID     string
 	ProjectDir      string
 	// ToolName is the argv-running tool.
 	ToolName          string
@@ -27,6 +28,7 @@ type SandboxWriteRootAsk struct {
 	// fact its confinement and control-plane verdict carry.
 	SessionScratchRoot string
 	SessionOutputRoot  string
+	ControlPlaneScope  confine.ControlPlaneAccessScope
 }
 
 // SandboxWriteRootResult is the gate outcome after optional HITL.
@@ -46,7 +48,8 @@ type SandboxWriteRootResult struct {
 	// ProposedWriteRoot is the approved root.
 	ProposedWriteRoot string
 	// UserGuidance is explicit composer direction attached to a denial.
-	UserGuidance string
+	UserGuidance       string
+	ControlPlanePermit *confine.ControlPlanePermit
 }
 
 // SandboxReadPathAsk is the structured pre-spawn input for read authority.
@@ -79,7 +82,7 @@ type SandboxReadPathResult struct {
 	// ApprovalResolvedBy names who ended a rejected approval no person decided.
 	ApprovalResolvedBy string
 	DeniedRules        []hitl.ApprovalRuleMatch
-	ControlPlaneRead   *confine.ControlPlanePermit
+	ControlPlanePermit *confine.ControlPlanePermit
 	// ProposedReadPath is the approved path.
 	ProposedReadPath string
 	// UserGuidance is explicit composer direction attached to a denial.

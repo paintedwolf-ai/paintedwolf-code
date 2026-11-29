@@ -48,7 +48,7 @@ func (d ApprovalAuthorityDelta) ChatLifetime() (chat, id string, ok bool) {
 		if d.AskQuiet != nil {
 			chat, id = d.ChatSession(), d.AskQuiet.ID
 		}
-	case AuthorityCurrentAction, AuthoritySocketPermit, AuthorityDirectIPPermit, AuthorityControlPlaneReadPermit, AuthorityTrustDestination:
+	case AuthorityCurrentAction, AuthoritySocketPermit, AuthorityDirectIPPermit, AuthorityControlPlanePermit, AuthorityTrustDestination:
 	}
 	chat, id = strings.TrimSpace(chat), strings.TrimSpace(id)
 	return chat, id, chat != "" && id != ""

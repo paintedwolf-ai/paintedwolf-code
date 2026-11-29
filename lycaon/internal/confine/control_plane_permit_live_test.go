@@ -23,7 +23,7 @@ func TestControlPlaneReadPermitAppliesToOneConfinedLaunch(t *testing.T) {
 	binding, err := confine.CaptureControlPlaneAccess(target, confine.AccessRead, scope)
 	testutil.FailErr(t, "bind protected read", err)
 	identity := confine.ControlPlaneInvocation{ProjectID: "fixture", SessionID: "session", ToolCallID: "call"}
-	permit, err := confine.NewControlPlaneReadPermit(binding, identity)
+	permit, err := confine.NewControlPlanePermit(binding, identity)
 	testutil.FailErr(t, "issue one-use review", err)
 	c := confine.Confinement{
 		Roots: roots, ControlPlanePermits: []*confine.ControlPlanePermit{permit}, Network: confine.NetworkDeny,
@@ -75,7 +75,7 @@ func TestControlPlaneWritePermitDoesNotAuthorizeReading(t *testing.T) {
 	binding, err := confine.CaptureControlPlaneAccess(target, confine.AccessWrite, scope)
 	testutil.FailErr(t, "bind protected write", err)
 	identity := confine.ControlPlaneInvocation{ProjectID: "fixture", SessionID: "session", ToolCallID: "write"}
-	permit, err := confine.NewControlPlaneWritePermit(binding, identity)
+	permit, err := confine.NewControlPlanePermit(binding, identity)
 	testutil.FailErr(t, "issue one-use write", err)
 	c := confine.Confinement{
 		Roots: roots, ControlPlanePermits: []*confine.ControlPlanePermit{permit}, Network: confine.NetworkDeny,

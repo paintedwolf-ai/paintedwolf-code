@@ -76,14 +76,10 @@ func CaptureControlPlaneAccess(path string, access FilesystemAccess, scope Contr
 	}, nil
 }
 
-// ReadReviewComplete checks the durable shape of a reviewed read. The live
-// entry and its classification are rechecked when the action starts.
-func (b ControlPlaneAccessBinding) ReadReviewComplete() bool {
-	return b.Access == AccessRead && b.existingReviewComplete()
-}
-
-func (b ControlPlaneAccessBinding) existingReviewComplete() bool {
-	return b.Subject != "" && b.ParentIdentity != "" && b.EntryIdentity != "" &&
+// ExistingReviewComplete checks the durable shape of a reviewed entry. The
+// live entry and its classification are rechecked when the action starts.
+func (b ControlPlaneAccessBinding) ExistingReviewComplete() bool {
+	return (b.Access == AccessRead || b.Access == AccessWrite) && b.Subject != "" && b.ParentIdentity != "" && b.EntryIdentity != "" &&
 		protectedPathSyntaxReason(b.Path) == "" && filepath.Clean(b.Path) == b.Path &&
 		protectedPathSyntaxReason(b.ResolvedPath) == "" && filepath.Clean(b.ResolvedPath) == b.ResolvedPath
 }

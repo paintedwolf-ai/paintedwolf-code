@@ -124,8 +124,8 @@ func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
 			pathPreflightReject(tool, args, *tc, "read_path", path, isolation.CodeReadPathDenied, res))
 	}
-	if res.ControlPlaneRead != nil {
-		tc.Files.ControlPlanePermits = append(slices.Clone(tc.Files.ControlPlanePermits), res.ControlPlaneRead)
+	if res.ControlPlanePermit != nil {
+		tc.Files.ControlPlanePermits = append(slices.Clone(tc.Files.ControlPlanePermits), res.ControlPlanePermit)
 	}
 	return nil
 }
