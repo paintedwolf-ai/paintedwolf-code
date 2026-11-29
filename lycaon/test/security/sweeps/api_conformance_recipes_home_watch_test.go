@@ -133,7 +133,8 @@ func watchAgent(purpose string) func(context.Context, *conformanceSweep, *confor
 		params, err := sessionOnce(s, "agent-watch:"+purpose, func() (map[string]string, error) {
 			session := security.CreateSessionForProjectHTTP(s.fixture.t, s.host.Server, s.fixture.project.ID, wire.SessionPostureBuild)
 			condition := map[string]any{"kind": "timer", "delay_ms": 900_000}
-			args := map[string]any{"delivery": "collect", "repeat": true}
+			// A repeating timer is collect-only. Exercise a real delivery change on a one-shot timer.
+			args := map[string]any{"delivery": "collect", "repeat": purpose != "delivery"}
 			if purpose == "keep" {
 				condition = map[string]any{"kind": "timer", "calendar": map[string]any{
 					"days": []any{"weekdays"}, "times": []any{"09:00"},
