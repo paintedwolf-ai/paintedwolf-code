@@ -137,3 +137,31 @@ class SessionReceipts(unittest.TestCase):
         self.assertEqual(d5["baseline_signature"]["retry_count"], 0)
         self.assertEqual(d5["divergent_wordings"][full_runner.WORDING_VARIANTS[1]]["retry_count"], 1)
         self.assertEqual(json.loads((out / "gb05-sidecar-summary.json").read_text()), result)
+
+    def test_in_process_crash_receipts_require_each_slot_and_wording(self):
+        cases = [
+            f"TestGB05InProcessMidTurnCrash/{slot}/{wording}"
+            for slot in full_runner.INPROCESS_SLOTS for wording in full_runner.WORDING_VARIANTS
+        ]
+        for omit_last in (True, False):
+            out = self.root / str(omit_last)
+            completed = cases[:-1] if omit_last else cases
+            rows = [{"Action": "pass", "Test": "TestGB05InProcessMidTurnCrash"}]
+            rows += [{"Action": "pass", "Test": test} for test in completed]
+            receipts = "\n".join(map(json.dumps, rows))
+
+            def managed(plan, *, dry_run, out_dir, expected_count):
+                self.assertFalse(dry_run)
+                self.assertEqual(out_dir, out / "managed-inprocess")
+                self.assertEqual(expected_count, len(cases))
+                self.assertEqual(plan.packages, ("./internal/coordinator/promptloop",))
+                self.assertEqual(plan.expected_commit, "fixture-commit")
+                return {"returncode": 0, "stdout": receipts}
+
+            with patch.object(full_runner, "run_inprocess_plan", side_effect=managed):
+                summary = full_runner.run_gb05_inprocess(
+                    product_root=self.root / "product", out_dir=out, expected_commit="fixture-commit",
+                )
+            self.assertEqual(summary["passed"], not omit_last)
+            self.assertEqual(summary["subtests"], {row["Test"]: row["Action"] for row in rows})
+            self.assertEqual(json.loads((out / "gb05-inprocess-summary.json").read_text()), summary)
