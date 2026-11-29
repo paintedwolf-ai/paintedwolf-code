@@ -107,7 +107,7 @@ class Offline extends Error {}
 
 /** Network failures and gateway refusals that a repeat can fix. */
 function transient(error: unknown): boolean {
-  if (error instanceof LycaonApiError) return (error.status ?? 0) >= 500 || error.status === 429;
+  if (error instanceof LycaonApiError) return error.retryable === true;
   return !(error instanceof DOMException && error.name === "AbortError");
 }
 
@@ -212,7 +212,8 @@ async function runLaunch(
       const bound = record();
       if (!bound) return;
       if (firstPromptAdmitted(bound)) return handoff(bound, deps, bound.proposedText);
-      if (reserved.session_status === "error") { await block({ code: "chat_failed" }); continue; }
+      const chat = boundChat(bound);
+      if (!chat || reserved.session_status === "error") { await block({ code: "chat_failed" }); continue; }
       if (bound.proposedText !== undefined && bound.sendAttempted) {
         await replaceFirstPrompt(launchId, request);
         continue;
@@ -223,7 +224,7 @@ async function runLaunch(
       }
       if (!bound.firstPrompt) {
         setLaunchRuntime(launchId, { step: "attaching" });
-        const prepared = await prepareFirstPrompt(bound, connected());
+        const prepared = await prepareFirstPrompt(bound, chat, connected());
         if (prepared.blocked) continue;
         updateLaunch(launchId, (r) => ({ ...r, firstPrompt: prepared.request }));
         continue;
@@ -236,7 +237,6 @@ async function runLaunch(
         if (latest && firstPromptAdmitted(latest)) return handoff(latest, deps, latest.proposedText);
       }
       updateLaunch(launchId, (r) => ({ ...r, sendAttempted: true }));
-      const chat = boundChat(bound)!;
       const prompt = bound.firstPrompt;
       try {
         await request((c) => c.sendPrompt(chat.sessionId, {
@@ -289,7 +289,7 @@ async function bindHost(
   try {
     capabilities = await client.getHomeStartCapabilities();
   } catch (error) {
-    if (error instanceof LycaonApiError && error.status === 404) {
+    if (isApiErrorCode(error, ["not_found"])) {
       await block({ code: "host_outdated" });
       return false;
     }
@@ -356,8 +356,11 @@ type Prepared = { blocked: false; request: FirstPromptRequest } | { blocked: tru
  * whose bytes are gone or whose source changed blocks the send until the
  * person chooses again; unaffected chips and text are kept.
  */
-async function prepareFirstPrompt(record: LaunchRecord, client: LycaonClient): Promise<Prepared> {
-  const chat = boundChat(record)!;
+async function prepareFirstPrompt(
+  record: LaunchRecord,
+  chat: { projectId: string; sessionId: string },
+  client: LycaonClient,
+): Promise<Prepared> {
   const staged: ComposerPendingAttachment[] = [];
   const changed: Partial<Record<string, LaunchChip>> = {};
   for (const chip of record.chips) {
