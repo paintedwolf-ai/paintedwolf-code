@@ -161,33 +161,16 @@ pub(crate) fn read_blob_at(root: &Path, item_id: &str) -> Result<Option<Vec<u8>>
     }
 }
 
-fn reachable(manifest: &Option<Value>) -> HashSet<String> {
-    let mut ids = HashSet::new();
-    let Some(manifest) = manifest else { return ids };
-    let mut chip_lists: Vec<&Value> = Vec::new();
-    if let Some(chips) = manifest.pointer("/composition/chips") {
-        chip_lists.push(chips);
-    }
-    if let Some(launches) = manifest.get("launches").and_then(Value::as_array) {
-        chip_lists.extend(launches.iter().filter_map(|launch| launch.get("chips")));
-    }
-    for chips in chip_lists {
-        for chip in chips.as_array().into_iter().flatten() {
-            if chip.get("kind").and_then(Value::as_str) == Some("bytes") {
-                if let Some(id) = chip.get("itemId").and_then(Value::as_str) {
-                    ids.insert(id.to_owned());
-                }
-            }
-        }
-    }
-    ids
-}
-
-/// Removes staged bytes no saved record names, read under the writer lock so a
-/// concurrent commit cannot make a removed item reachable.
-pub(crate) fn sweep_at(root: &Path) -> Result<usize, String> {
+/// Removes unreachable bytes only while the caller's reachability snapshot is current.
+pub(crate) fn sweep_at(
+    root: &Path,
+    keep: &HashSet<String>,
+    expected_revision: u64,
+) -> Result<usize, String> {
     let _lock = lock(root)?;
-    let keep = reachable(&read_manifest(root)?);
+    if revision(&read_manifest(root)?) != expected_revision {
+        return Ok(0);
+    }
     let entries = match fs::read_dir(root.join(BLOBS)) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -261,8 +244,13 @@ pub async fn read_home_outbox_blob(item_id: String) -> Result<tauri::ipc::Respon
 }
 
 #[tauri::command]
-pub async fn sweep_home_outbox() -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(|| root().and_then(|root| sweep_at(&root)))
+pub async fn sweep_home_outbox(
+    reachable_ids: HashSet<String>,
+    expected_revision: u64,
+) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        root().and_then(|root| sweep_at(&root, &reachable_ids, expected_revision))
+    })
         .await
         .map_err(|e| e.to_string())?
 }
@@ -320,7 +308,23 @@ mod tests {
             0,
         )
         .expect("commit");
-        assert_eq!(sweep_at(&root).expect("sweep"), 1);
+        let first = HashSet::from([ITEM.to_owned()]);
+        let newer = commit_at(
+            &root,
+            json!({"launches": [{"chips": [{"kind": "bytes", "itemId": ITEM}, {"kind": "bytes", "itemId": orphan}]}]}),
+            1,
+        ).expect("second window commit");
+        assert!(newer.committed);
+        assert_eq!(sweep_at(&root, &first, 1).expect("stale sweep"), 0);
+        assert_eq!(read_blob_at(&root, orphan).expect("stale sweep kept bytes"), Some(b"orphan".to_vec()));
+        let both = HashSet::from([ITEM.to_owned(), orphan.to_owned()]);
+        assert_eq!(sweep_at(&root, &both, 2).expect("current sweep"), 0);
+        commit_at(
+            &root,
+            json!({"launches": [{"chips": [{"kind": "bytes", "itemId": ITEM}]}]}),
+            2,
+        ).expect("remove attachment");
+        assert_eq!(sweep_at(&root, &first, 3).expect("current sweep after removal"), 1);
         assert_eq!(read_blob_at(&root, ITEM).expect("read kept"), Some(b"kept".to_vec()));
         assert_eq!(read_blob_at(&root, orphan).expect("read orphan"), None);
     }

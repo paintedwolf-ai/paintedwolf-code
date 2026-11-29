@@ -57,7 +57,11 @@ const nativeOutbox: HomeOutbox = {
     }
   },
   async sweep() {
-    await invoke("sweep_home_outbox");
+    const manifest = await nativeOutbox.read();
+    await invoke("sweep_home_outbox", {
+      reachableIds: [...reachableItemIds(manifest)],
+      expectedRevision: manifest.revision,
+    });
   },
   async fingerprint(path) {
     return (await invoke<PathFingerprint | null>("fingerprint_home_path", { path })) ?? undefined;

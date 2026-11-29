@@ -120,7 +120,7 @@ webE2e("Stop before the engine answers sends nothing and keeps the idea", async 
   const launch = page.getByTestId("launch-conversation");
   await launch.getByTestId("launch-stop").click();
   reserve.release();
-  await expect(launch.getByTestId("launch-notice")).toContainText("Stopped");
+  await expect(launch.getByTestId("launch-notice")).toHaveAttribute("data-blocker", "stopped");
   await expect(launch.getByTestId("pending-send-bubble")).toContainText(IDEA);
   expect(prompts().size).toBe(0);
   await launch.getByTestId("launch-action-edit_on_home").click();
