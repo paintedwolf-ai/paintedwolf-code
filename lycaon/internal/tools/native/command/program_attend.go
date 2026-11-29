@@ -72,6 +72,7 @@ type programEvaluation struct {
 
 type programSettlement struct {
 	outcome         ProgramOutcome
+	comparison      bool
 	releaseFeedback func()
 }
 
@@ -435,7 +436,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	if run.tool == "verify" {
 		outcome.ResultVersion = 2
 	}
-	settlement := programSettlement{outcome: outcome}
+	settlement := programSettlement{outcome: outcome, comparison: result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication}
 	if refusal != nil {
 		settlement.releaseFeedback = sync.OnceFunc(releaseFeedback)
 	} else {

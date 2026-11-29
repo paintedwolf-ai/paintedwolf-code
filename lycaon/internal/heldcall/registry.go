@@ -497,6 +497,7 @@ func (r *Registry) List(sessionID string) []api.BackgroundProcess {
 				code = 1
 			}
 			item.ExitCode = &code
+			item.Activity = Activity(c.settled.Outcome)
 		}
 		out = append(out, item)
 	}
