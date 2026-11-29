@@ -2,9 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -23,38 +20,6 @@ const journalPrefix = "pw-recovery-v1:"
 const RecoveryReentryJSON = `"protected prompt requires re-entry"`
 
 var ErrRecoveryInputUnavailable = errors.New("protected recovery input is unavailable on this device; re-enter the affected prompt")
-
-func (s *sqlCore) journalCipher() (cipher.AEAD, error) {
-	if s.dataDir == "" {
-		return nil, errors.New("recovery journal has no device vault")
-	}
-	slot := credentialstore.Slot{Path: credentialstore.DefaultVaultPath(s.dataDir), Namespace: credentialstore.NamespacePromptRecovery, Context: "prompt recovery"}
-	key, err := credentialstore.LoadOrInit(slot, "key-v1", func(value string) error {
-		bytes, err := base64.StdEncoding.DecodeString(value)
-		if err != nil || len(bytes) != 32 {
-			return errors.New("invalid recovery journal key")
-		}
-		return nil
-	}, func() (string, error) {
-		var bytes [32]byte
-		if _, err := rand.Read(bytes[:]); err != nil {
-			return "", err
-		}
-		return base64.StdEncoding.EncodeToString(bytes[:]), nil
-	}, nil)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := base64.StdEncoding.DecodeString(key.Value())
-	if err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(raw)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCMWithRandomNonce(block)
-}
 
 // journalNeedsProtection screens decoded strings, including nested content parts.
 func journalNeedsProtection(ctx context.Context, raw string) (bool, error) {
@@ -82,7 +47,7 @@ func (s *sqlCore) protectJournal(ctx context.Context, kind, id, project, session
 	if err != nil || !needed {
 		return raw, err
 	}
-	aead, err := s.journalCipher()
+	aead, err := credentialstore.RecoveryCipher(s.dataDir, credentialstore.NamespacePromptRecovery)
 	if err != nil {
 		return "", fmt.Errorf("protect journal input: %w", err)
 	}
@@ -103,7 +68,7 @@ func (s *sqlCore) openJournal(kind, id, project, session, value string) (string,
 	if err != nil {
 		return RecoveryReentryJSON, nil
 	}
-	aead, err := s.journalCipher()
+	aead, err := credentialstore.RecoveryCipher(s.dataDir, credentialstore.NamespacePromptRecovery)
 	if err != nil {
 		return "", fmt.Errorf("open journal input: %w", err)
 	}

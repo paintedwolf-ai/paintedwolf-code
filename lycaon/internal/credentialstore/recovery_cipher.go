@@ -1,0 +1,43 @@
+package credentialstore
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+)
+
+// RecoveryCipher loads the device-vault key for one recovery namespace.
+// Callers bind each encrypted payload to its storage owner as associated data.
+func RecoveryCipher(dataDir, namespace string) (cipher.AEAD, error) {
+	if dataDir == "" {
+		return nil, errors.New("recovery storage has no device vault")
+	}
+	slot := Slot{Path: DefaultVaultPath(dataDir), Namespace: namespace, Context: namespace}
+	key, err := LoadOrInit(slot, "key-v1", func(value string) error {
+		bytes, err := base64.StdEncoding.DecodeString(value)
+		if err != nil || len(bytes) != 32 {
+			return errors.New("invalid recovery key")
+		}
+		return nil
+	}, func() (string, error) {
+		var bytes [32]byte
+		if _, err := rand.Read(bytes[:]); err != nil {
+			return "", err
+		}
+		return base64.StdEncoding.EncodeToString(bytes[:]), nil
+	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(key.Value())
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(raw)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
