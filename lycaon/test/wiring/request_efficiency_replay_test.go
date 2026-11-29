@@ -104,7 +104,7 @@ func (s *countingReplaySummarizer) Summarize(ctx context.Context, _, _ string, _
 				"Verify reopen reuse of valid enriched continuation view and recovery from damaged view state.",
 			},
 			"reacquire": {
-				"command#25: recall(query=\"handle:command#25\") for module 15 inspection output details.",
+				"command#25: recall(query=\"handle:command#25\") for module 26 inspection output details.",
 				"command#30: recall(query=\"handle:command#30\") for module 20 boundary verification notes.",
 				"command#35: recall(query=\"handle:command#35\") for module 25 interface check output.",
 				"command#40: recall(query=\"handle:command#40\") for module 30 dependency graph snapshot.",
@@ -405,7 +405,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			fmt.Sprintf("command#module-subsystem-boundary-verification-%d", 10+i),
 			fmt.Sprintf("read#module-subsystem-boundary-verification-%d", 10+i),
 		}
-		if i == 15 {
+		// The bounded continuation offers recent compacted sources for recall.
+		if i == 26 {
 			handles[0] = "command#25"
 		}
 		cmdText := fmt.Sprintf("cat pkg/subsystem_%02d/boundary_contract_%02d.go && stat pkg/subsystem_%02d/manifest_verification_%02d.go && wc -l pkg/subsystem_%02d/projection_dispatch_%02d.go", i, i, i, i, i, i)
@@ -631,7 +632,7 @@ waitPark:
 		"Run verification",
 	} {
 		if !strings.Contains(resumedText, want) {
-			t.Fatalf("resumed request missing %q", want)
+			t.Fatalf("resumed request missing %q from tool names or the continuation", want)
 		}
 	}
 
