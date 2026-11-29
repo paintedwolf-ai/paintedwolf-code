@@ -320,6 +320,38 @@ func TestSandboxRefusalsGrants(t *testing.T) {
 	}
 }
 
+func TestProtectedFileRefusalOffersOnlyTheExactDataAccess(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
+	path := filepath.Join(state, "fixture.txt")
+	testutil.FailErr(t, "write protected fixture", os.WriteFile(path, nil, 0o600))
+	rules, err := filesystemRules(Confinement{})
+	testutil.FailErr(t, "build rules", err)
+	for _, item := range []struct {
+		operation string
+		recovery  RefusalRecovery
+	}{
+		{"file-read-data", RecoverReadPath},
+		{"file-write-data", RecoverWriteRoot},
+		{"file-write-unlink", RecoverNone},
+	} {
+		got := routeRefusal(rules, item.operation, path, false)
+		if got.Recovery != item.recovery {
+			t.Fatalf("%s recovery = %+v, want %s", item.operation, got, item.recovery)
+		}
+		if item.recovery != RecoverNone && (got.Grant != path || got.ControlPlaneSubject != ControlPlaneStateTree) {
+			t.Fatalf("%s did not retain the exact protected target: %+v", item.operation, got)
+		}
+	}
+	if got := routeRefusal(rules, "file-read-data", state, false); got.Recovery != RecoverNone {
+		t.Fatalf("directory access offered a review: %+v", got)
+	}
+	if got := routeRefusal(rules, "file-read-data", path, true); got.Grant != "" || got.ControlPlaneSubject != "" {
+		t.Fatalf("truncated path offered a review: %+v", got)
+	}
+}
+
 func TestCredentialStoreRefusalsRouteToCredentialStoreCapability(t *testing.T) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve home", err)

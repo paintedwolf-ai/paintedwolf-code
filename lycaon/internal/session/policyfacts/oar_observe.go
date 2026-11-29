@@ -174,7 +174,7 @@ func observeGitTransport(gc *oar.GuardContext, transports []confine.GitTransport
 
 // observeSandboxRefusals publishes what the kernel refused, grouped by the
 // capability whose rule would admit it. Refused paths carry the grant each
-// layer's recovery would request; control-plane paths have none.
+// layer's recovery would request, including eligible exact protected files.
 func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusals) {
 	for _, refusal := range refusals.Refusals {
 		switch refusal.Recovery {
@@ -199,7 +199,7 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 		}
 	}
 	for _, path := range refusals.Paths(confine.AccessWrite) {
-		if path.Layer.Recovery().Terminal() {
+		if path.Grant == "" && path.Layer.Recovery().Terminal() {
 			gc.Refusals.RefusedTerminalWritePaths = append(gc.Refusals.RefusedTerminalWritePaths, path.Path)
 			continue
 		}
@@ -211,7 +211,7 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			gc.Refusals.RefusedCredentialStorePaths = appendUnique(gc.Refusals.RefusedCredentialStorePaths, path.Path)
 			continue
 		}
-		if path.Layer.Recovery().Terminal() {
+		if path.Grant == "" && path.Layer.Recovery().Terminal() {
 			gc.Refusals.RefusedTerminalReadPaths = append(gc.Refusals.RefusedTerminalReadPaths, path.Path)
 			continue
 		}
