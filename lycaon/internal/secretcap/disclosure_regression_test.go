@@ -314,4 +314,8 @@ func TestMissingValueOutranksALapsedDeadline(t *testing.T) {
 	if len(listed) != 1 || listed[0].State != StateUnavailable {
 		t.Fatalf("state = %+v, want unavailable", listed)
 	}
+	_, err = service.RevokeByAgent(t.Context(), testdbseed.DefaultProjectID, "root-1", meta.Reference)
+	if !errors.Is(err, ErrHumanAuthored) {
+		t.Fatalf("revoke with unavailable value: got %v, want custody refusal", err)
+	}
 }
