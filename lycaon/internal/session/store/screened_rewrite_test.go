@@ -30,6 +30,8 @@ func TestScreenedReplacementRetiresPreviousProjection(t *testing.T) {
 			"SELECT COUNT(*) FROM messages WHERE instr(content,?)>0",
 			"SELECT COUNT(*) FROM event_outbox WHERE instr(data_json,?)>0",
 			"SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?",
+			"SELECT COUNT(*) FROM evidence_index WHERE instr(snippet,?)>0",
+			"SELECT COUNT(*) FROM evidence_fts WHERE evidence_fts MATCH ?",
 		} {
 			var n int
 			testutil.FailErr(t, "query projected owner", database.QueryRowContext(ctx, query, marker).Scan(&n))
