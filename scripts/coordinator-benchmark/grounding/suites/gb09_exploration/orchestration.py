@@ -225,19 +225,6 @@ def _run_engine_case(
             raise RuntimeError("An isolated engine call escaped the selected provider and model.")
 
 
-def run_forwarded_smoke(
-    *, engine_bin: Path, product_root: Path, expected_sha256: str, expected_commit: str,
-    output: Path, provider_base: str, disposable_key: str, admission_id: str,
-) -> dict:
-    """Run the approved smoke with a remote client of the workstation admission transport."""
-    return run_forwarded_case(
-        scenario=SCENARIOS[0], engine_bin=engine_bin, product_root=product_root,
-        expected_sha256=expected_sha256, expected_commit=expected_commit, output=output,
-        provider_base=provider_base, disposable_key=disposable_key, admission_id=admission_id,
-        retain_delivery_witness=False,
-    )
-
-
 def run_forwarded_case(
     *, scenario: Scenario, engine_bin: Path, product_root: Path, expected_sha256: str,
     expected_commit: str, output: Path, provider_base: str, disposable_key: str,
