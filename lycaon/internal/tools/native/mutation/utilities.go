@@ -481,12 +481,13 @@ func runTee(inv *invocation) error {
 		isTextPayload := utf8.Valid(data) && !bytes.ContainsRune(data, 0)
 		if isTextPayload {
 			res, err := inv.owners.Operations.Write.Apply(inv.ctx, native.WriteInput{
-				Operation: inv.owners.ops[inv.name()],
-				Path:      boundFiles[0],
-				Content:   string(data),
-				Append:    appendMode,
-				Memory:    inv.owners.Revisions.Memory,
-				Admission: native.WriteConversational,
+				Operation:  inv.owners.ops[inv.name()],
+				Path:       boundFiles[0],
+				Content:    string(data),
+				Append:     appendMode,
+				Memory:     inv.owners.Revisions.Memory,
+				Admission:  native.WriteConversational,
+				RecordBase: inv.recordPin,
 			}, inv.tc)
 			if err != nil {
 				return err

@@ -30,6 +30,8 @@ type WriteInput struct {
 	Sources     []toolcontract.ExecutionRevision
 	// Memory is the invoking program's existing admission; conversational writes omit it.
 	Memory *toolcontract.ProgramMemory
+	// RecordBase records the actual conversational destination before publication.
+	RecordBase func(toolcontract.ExecutionRevision) error
 	// Exact publishes Bytes verbatim instead of encoding Content: a program's
 	// redirect output, text or not. It requires the execution-pinned admission.
 	Exact bool
@@ -112,6 +114,9 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 	if input.Exact {
 		return WriteResult{}, unsupportedWriteAdmission()
 	}
+	if err := rejectReadOnlyDestination(resolved); err != nil {
+		return WriteResult{}, err
+	}
 	return retryEditorOperation(ctx, resolved.DisplayPath, func() (WriteResult, error) {
 		// A missing file is a create; otherwise the base is the served source text.
 		op := input.operation()
@@ -125,6 +130,12 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 				return WriteResult{}, err
 			}
 			return WriteResult{}, fmt.Errorf("read failed: %w", err)
+		}
+		if input.RecordBase != nil {
+			revision := textDestinationRevision(resolved, st, before != nil)
+			if err := input.RecordBase(revision); err != nil {
+				return WriteResult{}, err
+			}
 		}
 		return t.writeText(ctx, tctx, resolved, st, before, input, func(final string) (landing, error) {
 			authored := input.Content
