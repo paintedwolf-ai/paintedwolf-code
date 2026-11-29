@@ -22,8 +22,23 @@ type ControlPlaneInvocation struct {
 
 // NewControlPlaneReadPermit binds a completed exact read review to one call.
 func NewControlPlaneReadPermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation) (*ControlPlanePermit, error) {
-	if !binding.ReadReviewComplete() || identity.SessionID == "" || identity.ToolCallID == "" {
-		return nil, errors.New("control-plane read requires a reviewed invocation")
+	if binding.Access != AccessRead {
+		return nil, errors.New("control-plane read requires a reviewed read")
+	}
+	return newControlPlanePermit(binding, identity)
+}
+
+// NewControlPlaneWritePermit binds an existing exact write target to one call.
+func NewControlPlaneWritePermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation) (*ControlPlanePermit, error) {
+	if binding.Access != AccessWrite {
+		return nil, errors.New("control-plane write requires a reviewed write")
+	}
+	return newControlPlanePermit(binding, identity)
+}
+
+func newControlPlanePermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation) (*ControlPlanePermit, error) {
+	if !binding.existingReviewComplete() || identity.SessionID == "" || identity.ToolCallID == "" {
+		return nil, errors.New("control-plane access requires a reviewed existing entry and invocation")
 	}
 	return &ControlPlanePermit{binding: binding, identity: identity}, nil
 }
@@ -57,14 +72,14 @@ func (c *Confinement) bindControlPlaneAccess(command EgressCommand) error {
 			return err
 		}
 	}
-	reads := make([]ControlPlaneAccessBinding, 0, len(c.ControlPlanePermits))
+	grants := make([]ControlPlaneAccessBinding, 0, len(c.ControlPlanePermits))
 	for _, permit := range c.ControlPlanePermits {
 		if !permit.consumed.CompareAndSwap(false, true) {
 			return errors.New("control-plane review was already used")
 		}
-		reads = append(reads, permit.binding)
+		grants = append(grants, permit.binding)
 	}
-	c.controlPlaneReads = reads
+	c.controlPlaneAccess = grants
 	return nil
 }
 
@@ -74,19 +89,36 @@ func (c Confinement) controlPlaneAccessScope() ControlPlaneAccessScope {
 	}
 }
 
-// addControlPlaneReads opens only the reviewed entries after all read floors.
-func addControlPlaneReads(rules *FilesystemRules, c Confinement) {
-	if len(c.controlPlaneReads) == 0 {
+// addControlPlaneAccess opens exact reviewed entries after the path floors.
+func addControlPlaneAccess(rules *FilesystemRules, c Confinement) {
+	if len(c.controlPlaneAccess) == 0 {
 		return
 	}
-	var paths []string
-	for _, grant := range c.controlPlaneReads {
-		paths = append(paths, grant.ResolvedPath)
+	reads := make(map[string]bool)
+	for _, grant := range c.controlPlaneAccess {
+		if grant.Access == AccessRead {
+			reads[grant.ResolvedPath] = true
+		}
 	}
-	rules.add(fsRule{op: opRead, allow: true, matches: literalMatches(paths, "")})
+	var readPaths []string
+	for _, grant := range c.controlPlaneAccess {
+		path := grant.ResolvedPath
+		if grant.Access == AccessRead {
+			readPaths = append(readPaths, path)
+			continue
+		}
+		rules.add(fsRule{
+			op: opWriteData, allow: true, matches: literalMatches([]string{path}, ""),
+			controlPlaneWrite: true, writeOnly: !reads[path],
+		})
+	}
+	rules.add(fsRule{op: opRead, allow: true, matches: literalMatches(readPaths, "")})
+	if len(readPaths) == 0 {
+		return
+	}
 	parents := traversalAncestors(
 		append(controlPlaneReadDenyRootsResolved(), resolveEach(c.View.DeniedPaths)...),
-		paths,
+		readPaths,
 	)
 	rules.add(fsRule{op: opReadMetadata, allow: true, matches: literalMatches(parents, "")})
 }

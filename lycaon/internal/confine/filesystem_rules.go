@@ -121,6 +121,7 @@ const (
 	opRead fsOperation = iota
 	opReadMetadata
 	opWrite
+	opWriteData
 	opUnlink
 )
 
@@ -130,6 +131,8 @@ func (op fsOperation) sbpl() string {
 		return "file-read*"
 	case opReadMetadata:
 		return "file-read-metadata"
+	case opWriteData:
+		return "file-write-data"
 	case opUnlink:
 		return "file-write-unlink"
 	default:
@@ -148,8 +151,10 @@ type fsMatch struct {
 
 // fsRule is one SBPL filesystem block; later blocks override earlier ones.
 type fsRule struct {
-	op    fsOperation
-	allow bool
+	controlPlaneWrite bool
+	writeOnly         bool
+	op                fsOperation
+	allow             bool
 	// everywhere matches every path, rendering an unfiltered block.
 	everywhere bool
 	matches    []fsMatch
@@ -243,10 +248,10 @@ func (m fsMatch) render(b *strings.Builder) {
 // Verdict answers whether the boundary permits access to path, reading the
 // rules in profile order so the last matching block decides.
 func (r FilesystemRules) Verdict(access FilesystemAccess, path string) FloorVerdict {
-	return r.verdict(access, path, false)
+	return r.verdict(access, path, "file-write-data")
 }
 
-func (r FilesystemRules) verdict(access FilesystemAccess, path string, unlink bool) FloorVerdict {
+func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string) FloorVerdict {
 	path = fspath.CanonicalPath(strings.TrimSpace(path))
 	if path == "" || !filepath.IsAbs(path) {
 		return FloorVerdict{Allowed: true}
@@ -258,7 +263,9 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path string, unlink bo
 		verdict = FloorVerdict{Layer: FloorOutsideWriteRoots}
 	}
 	for _, rule := range r.rules {
-		if rule.op != op && !(unlink && rule.op == opUnlink) {
+		matchUnlink := operation == "file-write-unlink" && rule.op == opUnlink
+		matchWriteData := access == AccessWrite && operation == "file-write-data" && rule.op == opWriteData
+		if rule.op != op && !matchUnlink && !matchWriteData {
 			continue
 		}
 		if rule.everywhere {

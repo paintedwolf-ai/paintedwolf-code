@@ -21,8 +21,9 @@ type creationFloors struct {
 	writeRoots []string
 	writeFiles []string
 	// protected are write- and read-floor locations, existing or not.
-	protected []string
-	pinned    []string
+	protected               []string
+	pinned                  []string
+	exactControlPlaneWrites []string
 	// names are basenames protected at any depth below a directory.
 	names []NamedFloor
 	// grants are approved writes beneath a protected location.
@@ -48,7 +49,7 @@ func newCreationFloors(fs Filesystem) creationFloors {
 			}
 		}
 	}
-	for _, path := range f.pinned {
+	for _, path := range append(append([]string(nil), f.pinned...), f.exactControlPlaneWrites...) {
 		f.sensitive[strings.ToLower(filepath.Base(path))] = true
 	}
 	for _, n := range f.names {
@@ -106,6 +107,13 @@ func (f creationFloors) pinnedAncestorForMove(path string, destination bool) str
 // refuses reports whether the floors hold path against the creation.
 func (f creationFloors) refuses(kind creation, path string) bool {
 	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
+	if kind == renameSource || kind == renameTarget {
+		for _, exact := range f.exactControlPlaneWrites {
+			if strings.EqualFold(path, exact) {
+				return true
+			}
+		}
+	}
 	for _, p := range f.protected {
 		if !atOrUnderFold(path, p) {
 			continue

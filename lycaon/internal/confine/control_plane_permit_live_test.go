@@ -60,3 +60,49 @@ func TestControlPlaneReadPermitAppliesToOneConfinedLaunch(t *testing.T) {
 		t.Fatal("the same review applied to a second launch")
 	}
 }
+
+func TestControlPlaneWritePermitDoesNotAuthorizeReading(t *testing.T) {
+	self := requireLiveBoundary(t)
+	state := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
+	target, sibling := filepath.Join(state, "target"), filepath.Join(state, "sibling")
+	testutil.FailErr(t, "seed reviewed file", os.WriteFile(target, []byte("original"), 0o600))
+	testutil.FailErr(t, "seed sibling file", os.WriteFile(sibling, []byte("protected"), 0o600))
+	root := fspath.CanonicalPath(t.TempDir())
+	roots := liveBoundaryRoots(root)
+	scope := confine.ControlPlaneAccessScope{Roots: roots}
+	binding, err := confine.CaptureControlPlaneAccess(target, confine.AccessWrite, scope)
+	testutil.FailErr(t, "bind protected write", err)
+	identity := confine.ControlPlaneInvocation{ProjectID: "fixture", SessionID: "session", ToolCallID: "write"}
+	permit, err := confine.NewControlPlaneWritePermit(binding, identity)
+	testutil.FailErr(t, "issue one-use write", err)
+	c := confine.Confinement{
+		Roots: roots, ControlPlanePermits: []*confine.ControlPlanePermit{permit}, Network: confine.NetworkDeny,
+	}
+	lease, err := confine.BindAction(&c, confine.EgressCommand{
+		ProjectID: identity.ProjectID, SessionID: identity.SessionID, ToolCallID: identity.ToolCallID,
+	})
+	testutil.FailErr(t, "bind reviewed command", err)
+	defer lease.Close(t.Context())
+	script := `set -eu
+		if cat "$1" 2>/dev/null; then exit 91; fi
+		if (printf wrong > "$2") 2>/dev/null; then exit 92; fi
+		if ln "$1" "$3" 2>/dev/null; then exit 93; fi
+		printf reviewed > "$1"
+	`
+	cmd, closeCommand, err := confine.Command(t.Context(), self, "/bin/sh",
+		[]string{"-c", script, "one-use-writer", target, sibling, filepath.Join(root, "export")}, c)
+	testutil.FailErr(t, "build write-only command", err)
+	out, err := cmd.CombinedOutput()
+	closeCommand()
+	if err != nil {
+		t.Fatalf("reviewed write output=%q error=%v", out, err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "reviewed" {
+		t.Fatalf("target content=%q error=%v", data, err)
+	}
+	if data, err := os.ReadFile(sibling); err != nil || string(data) != "protected" {
+		t.Fatalf("sibling content=%q error=%v", data, err)
+	}
+}
