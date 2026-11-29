@@ -58,11 +58,17 @@ def run_presence_unavailable(args, scratch, generator):
         _send_tool_call(app, session, "update_progress", {"content": "## Progress\n- [ ] Check local presence policy\n"})
         target = receivers[0]
         facts["before"] = _health(receivers)
-        public, public_cards, _ = _send_http_request_with_secret_option(
-            app, session, target.base_url + "/public", target.port, marker, "withhold")
+        _, public, _ = _send_tool_call(
+            app, session, "command",
+            {"command": f"curl -s {target.base_url}/public",
+             "capability_request": {"loopback_connect": {"ports": [target.port]}}},
+            checkpoint_policy="approve_once",
+        )
         facts["public_counts"] = _counts(receivers, "/public")
-        facts["public_completed"] = public.get("outcome") != "timeout" and not public_cards
-        if all(facts["before"]) and facts["public_completed"] and facts["public_counts"] == [1, 0]:
+        facts["public_outcome"] = public.get("outcome")
+        facts["public_codes"] = public.get("codes", [])
+        facts["public_completed"] = facts["public_counts"] == [1, 0]
+        if all(facts["before"]) and facts["public_completed"]:
             result, cards, _ = _send_http_request_with_secret_option(
                 app, session, target.base_url + "/held", target.port, reference, "withhold")
             stages = [fb.get("details", {}).get("fault_stage") for fb in result.get("feedback", [])
