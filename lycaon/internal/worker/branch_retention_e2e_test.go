@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
@@ -296,12 +297,15 @@ func TestCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T) {
 
 func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evictBeforeBackup, repackBeforeBackup bool) {
 	ctx := t.Context()
+	phaseStarted := time.Now()
 	project := t.TempDir()
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(project, "main.go"), []byte("package before\n"), 0o644))
 	testutil.FailErr(t, "seed untouched", os.WriteFile(filepath.Join(project, "keep.go"), []byte("package keep\n"), 0o644))
 	gittest.InitCommit(t, project, "initial")
 	initialHead := strings.TrimSpace(gittest.Run(t, project, "rev-parse", "HEAD"))
+	t.Logf("TE05 phase=source-repository-fixture elapsed=%s fixture_git_calls=4", time.Since(phaseStarted))
 
+	phaseStarted = time.Now()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", project)
 	dataDir := testbaseline.DataDir(t, database)
@@ -313,6 +317,9 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	queue := NewSQLServices(database, 1).Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(initialManager)
+	t.Logf("TE05 phase=installation-fixture elapsed=%s", time.Since(phaseStarted))
+
+	phaseStarted = time.Now()
 	id, err := queue.Enqueue(ctx, api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}}, AgentType: "implementer", Prompt: "edit", Brief: "edit"})
 	testutil.FailErr(t, "enqueue", err)
 	next, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
@@ -337,6 +344,9 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	if !ok || origCheckpointID == "" {
 		t.Fatal("expected published checkpoint before backup")
 	}
+	t.Logf("TE05 phase=complete-worker-and-checkpoint elapsed=%s", time.Since(phaseStarted))
+
+	phaseStarted = time.Now()
 	if evictBeforeBackup {
 		testutil.FailErr(t, "evict before backup", initialManager.EvictWorkerBranch(ctx, task.WorkspaceRoot))
 		if workspace.BranchTreePresent(task.WorkspaceRoot) {
@@ -350,7 +360,9 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 		gittest.Run(t, storeRoot, "prune-packed")
 		gittest.Run(t, storeRoot, "update-ref", "-d", "refs/heads/repack-pin")
 	}
+	t.Logf("TE05 phase=evict-and-repack elapsed=%s evict=%t repack=%t", time.Since(phaseStarted), evictBeforeBackup, repackBeforeBackup)
 
+	phaseStarted = time.Now()
 	archive := filepath.Join(t.TempDir(), "installation.zip")
 	_, err = backup.Create(ctx, backup.CreateOpts{
 		ConfigDir: dataDir, DBPath: filepath.Join(dataDir, "store.db"), SQLDB: database, AppVersion: "test", SchemaUserVersion: db.SchemaVersion,
@@ -379,7 +391,9 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	if !hasManifest || !hasRetainedGit {
 		t.Fatalf("archive missing checkpoint manifest (%v) or retained Git objects (%v)", hasManifest, hasRetainedGit)
 	}
+	t.Logf("TE05 phase=archive-and-observations elapsed=%s", time.Since(phaseStarted))
 
+	phaseStarted = time.Now()
 	// Deliberately remove BOTH the original installation AND the original trunk repository before restore.
 	testutil.FailErr(t, "close original installation", database.Close())
 	testutil.FailErr(t, "remove original installation", os.RemoveAll(dataDir))
@@ -402,7 +416,9 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	manager.WithRecovery(coordinator)
 	_, err = manager.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "startup recovery", err)
+	t.Logf("TE05 phase=remove-restore-and-recover elapsed=%s", time.Since(phaseStarted))
 
+	phaseStarted = time.Now()
 	task, ok = restored.Get(id)
 	if !ok {
 		t.Fatal("restored worker missing")
@@ -432,24 +448,30 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	if !slices.Contains(manifest.PrivateGit.RetainedObjects, initialHead) || !slices.Contains(manifest.PrivateGit.RetainedObjects, workerCommit) {
 		t.Fatalf("restored checkpoint missing retained commit history: %v", manifest.PrivateGit.RetainedObjects)
 	}
+	t.Logf("TE05 phase=restored-checkpoint-observations elapsed=%s", time.Since(phaseStarted))
 
 	// Recreate the integration target at project and promote the restored checkpoint (files + Git refs/objects).
 	svc := &MergeService{Queue: restored, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
 	promoteRestoredCheckpoint(t, svc, project, id, origCheckpointID, workerCommit)
+	phaseStarted = time.Now()
 	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
+	t.Logf("TE05 phase=workspace-cleanup elapsed=%s", time.Since(phaseStarted))
 }
 
 // promoteRestoredCheckpoint recreates the target repository and promotes the restored checkpoint
 // into it, files, refs and objects.
 func promoteRestoredCheckpoint(t *testing.T, svc *MergeService, project, id, checkpointID, workerCommit string) {
 	t.Helper()
+	phaseStarted := time.Now()
 	// Promotion runs inside the coordinator's tool call.
 	ctx, origCheckpointID := gitexec.AgentEntry(t.Context()), checkpointID
 	testutil.FailErr(t, "mkdir target project", os.MkdirAll(project, 0o755))
 	testutil.FailErr(t, "seed target main", os.WriteFile(filepath.Join(project, "main.go"), []byte("package before\n"), 0o644))
 	testutil.FailErr(t, "seed target keep", os.WriteFile(filepath.Join(project, "keep.go"), []byte("package keep\n"), 0o644))
 	gittest.InitCommit(t, project, "target initial")
+	t.Logf("TE05 phase=promotion-target-fixture elapsed=%s fixture_git_calls=3", time.Since(phaseStarted))
 
+	phaseStarted = time.Now()
 	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote restored checkpoint", err)
 	if out.Status != api.WorkerMergeStatusMerged {
@@ -470,6 +492,7 @@ func promoteRestoredCheckpoint(t *testing.T, svc *MergeService, project, id, che
 		}
 	}
 	gittest.Run(t, project, "rev-list", "--objects", "-n", "1", workerCommit)
+	t.Logf("TE05 phase=promote-and-observations elapsed=%s", time.Since(phaseStarted))
 }
 
 func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunkAbsent(t *testing.T) {
