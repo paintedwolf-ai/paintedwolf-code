@@ -93,6 +93,7 @@ type Request struct {
 	PolicyWriteGrants []ProtectedPathGrant
 	// ProtectedReadGrants are exact protected-path read exceptions.
 	ProtectedReadGrants []ProtectedPathGrant
+	ControlPlanePermits []*ControlPlanePermit `json:"-"`
 	Egress              EgressRequest
 	// DirectIPDeclared narrows direct IP to declared transports.
 	DirectIPDeclared []string
