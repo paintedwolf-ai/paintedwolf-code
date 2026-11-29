@@ -21,8 +21,15 @@ func underSecretReadAllowBack(path string) bool {
 
 // Store descendants stay protected within an admitted standing root.
 func attachedWriteRootForbidden(path string) bool {
-	return controlPlaneContains(path) || underSecretReadDeny(path) ||
+	return controlPlaneContains(path) || underConfiguredReadDeny(path) ||
 		underAny(path, KeyMaterialWritePaths()) || underAny(path, CredentialStorePaths())
+}
+
+func underConfiguredReadDeny(path string) bool {
+	if secretReadDenyDisabled() {
+		return false
+	}
+	return underAny(path, resolveEach(configuredReadDenyRoots())) && !underSecretReadAllowBack(path)
 }
 
 // PathObservationRestricted keeps protected paths out of automatic project discovery.
