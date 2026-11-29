@@ -176,6 +176,14 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 			}
 		}
 	}
+	var creation *hitl.ApprovedWriteRootCreation
+	if in.DeclaredDirectory && subject.Kind == confine.WriteSubjectOrdinary {
+		target, err := approvedWriteRootCreation(proposed)
+		if err != nil {
+			return out, err
+		}
+		creation = target
+	}
 	// The posture decides whether declared authority needs a prompt.
 	target := &gate.FileTarget{
 		Path: proposed, Mode: gate.ModeWrite,
@@ -203,7 +211,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	verdict, decision := gate.Evaluate(facts, b.posture(projectDir))
 
 	autoGrant := verdict != gate.Ask || (b.ApprovalsDisabled != nil && b.ApprovalsDisabled(projectDir))
-	if autoGrant && !shared {
+	if autoGrant && !shared && creation == nil {
 		b.Runtime.GrantSessionWriteRoot(rootSessionID, proposed)
 		return command.SandboxWriteRootResult{
 			Authorized:        true,
@@ -211,7 +219,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}, nil
 	}
 
-	return b.raiseWriteRootCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, proposed, subject, decision, approvalMatches)
+	return b.raiseWriteRootCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, proposed, subject, decision, approvalMatches, creation)
 }
 
 // raiseWriteRootCard builds and awaits a write-root checkpoint.
@@ -222,14 +230,19 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 	subject confine.WriteSubject,
 	decision *gate.Decision,
 	approvalMatches []hitl.ApprovalRuleMatch,
+	creation *hitl.ApprovedWriteRootCreation,
 ) (command.SandboxWriteRootResult, error) {
+	reviewKey := proposed
+	if creation != nil {
+		reviewKey = "create-directory:" + proposed
+	}
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.Runtime, Checkpoints: b.Checkpoints, Authz: b.Authz,
-		InvokingSessionID: invokingSessionID, Key: proposed, ToolCallID: in.ToolCallID,
+		InvokingSessionID: invokingSessionID, Key: reviewKey, ToolCallID: in.ToolCallID,
 		ProjectID: in.ProjectID, Tool: "write_root",
 		AskFamily: authzledger.AskFamilyWriteRoot, CheckpointLabel: "write-root",
 		BuildCard: func() (sandboxAskCard, error) {
-			return b.buildWriteRootCard(in, invokingSessionID, rootSessionID, projectDir, proposed, subject, decision, approvalMatches)
+			return b.buildWriteRootCard(in, invokingSessionID, rootSessionID, projectDir, proposed, subject, decision, approvalMatches, creation)
 		},
 	})
 	if err != nil || !resolved.Answered {
@@ -303,6 +316,7 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 	subject confine.WriteSubject,
 	decision *gate.Decision,
 	approvalMatches []hitl.ApprovalRuleMatch,
+	creation *hitl.ApprovedWriteRootCreation,
 ) (sandboxAskCard, error) {
 	summary := sandboxAskCommandSummary(in.Command)
 	toolName := strings.TrimSpace(in.ToolName)
@@ -331,13 +345,19 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 		},
 	}
 	var grantOffers []hitl.ApprovalGrantOffer
-	if b.Authority != nil && subject.Kind == confine.WriteSubjectOrdinary && !isSharedTempRoot(proposed) {
+	if b.Authority != nil && subject.Kind == confine.WriteSubjectOrdinary && !isSharedTempRoot(proposed) && creation == nil {
 		grantOffers = b.Authority.GrantOffers(grantAction, &hitl.ApprovalResult{Decision: decision})
 	}
 	protectedWithin := confine.ProtectedPathsWithin(proposed)
 	card := writeRootCardCopyFor(subject, proposed, protectedWithin)
 	details := map[string]any{
 		"blocked_path": proposed,
+	}
+	if creation != nil {
+		details["creates_folder"] = true
+		card.subjectTitle = "Create folder and allow writes"
+		card.impactLine = "Create " + proposed + " as a private folder and allow this chat to write within it."
+		card.allowLine = "creating " + proposed + " and writing within it for this chat"
 	}
 	if len(protectedWithin) > 0 {
 		details["protected_paths_within"] = protectedWithin
@@ -347,6 +367,10 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 	chatDelta := hitl.ApprovalAuthorityDelta{
 		Kind: hitl.AuthorityWriteRootChat, Grant: &chatGrant,
 		ChatSessionID: rootSessionID, WriteRoots: []string{proposed},
+	}
+	if creation != nil {
+		chatDelta.WriteRoots = []string{creation.Path}
+		chatDelta.CreateDirectories = []hitl.ApprovedWriteRootCreation{*creation}
 	}
 	if len(grantOffers) == 0 {
 		grantOffers = []hitl.ApprovalGrantOffer{{
@@ -368,13 +392,15 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 		continuing.TTLSeconds = offer.TTLSeconds
 		options = append(options, hitl.ContinuingLeaseOption(offer, continuing))
 	}
-	options = append(options, hitl.QuietOptions(grantAction, decision, nil, func(key string) bool {
-		if b.Authority == nil {
-			return false
-		}
-		_, live := b.Authority.AskQuietLive(grantAction.Scope.ChatSession(), key)
-		return live
-	})...)
+	if creation == nil {
+		options = append(options, hitl.QuietOptions(grantAction, decision, nil, func(key string) bool {
+			if b.Authority == nil {
+				return false
+			}
+			_, live := b.Authority.AskQuietLive(grantAction.Scope.ChatSession(), key)
+			return live
+		})...)
+	}
 	primaryGate, cited, reasons := hitl.PresentDecision(decision)
 	plan, err := hitl.NewApprovalPlan(grantAction, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
 		Kind: hitl.ApprovalSubjectWriteRootSet, Title: card.subjectTitle, Targets: []hitl.ApprovalTarget{target},

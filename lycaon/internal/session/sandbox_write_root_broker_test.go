@@ -53,6 +53,7 @@ func TestWriteRootPlanBindsProjectIDOnDurableGrants(t *testing.T) {
 		"sess", "sess", projectDir, proposed,
 		confine.WriteSubject{Kind: confine.WriteSubjectOrdinary},
 		decision, nil,
+		nil,
 	)
 	testutil.FailErr(t, "buildWriteRootCard", err)
 	action, plan := card.Action, card.Plan
