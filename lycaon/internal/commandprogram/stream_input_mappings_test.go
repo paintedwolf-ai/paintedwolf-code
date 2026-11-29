@@ -80,3 +80,16 @@ func TestInputProjectionDropsSpansPastItsMemory(t *testing.T) {
 		t.Fatalf("refused projection recorded %+v", got)
 	}
 }
+
+func TestInputProjectionCompletesWhenPipeFinishesWithoutProducerClose(t *testing.T) {
+	pipe := fixturePipe(t, t.Context(), 64)
+	projection := NewInputProjection(t.Context(), pipe.ConsumerEnd(), mappingMemory(t, 1<<20))
+	projection.Copied(0, 0, 1)
+	pipe.finish(StreamIncomplete, io.ErrUnexpectedEOF)
+	select {
+	case <-pipe.mapping.settled:
+	default:
+		t.Fatal("a finished pipe still has unsettled source mappings")
+	}
+	testutil.FailErr(t, "project closed pipe", projection.Record(&recordedMappings{}))
+}

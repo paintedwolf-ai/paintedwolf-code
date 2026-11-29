@@ -28,7 +28,9 @@ type Line struct {
 	Number     int
 	Start, End int
 	Text       []byte
-	Kind       LineKind
+	// SeparatorEnd is the byte offset after the source separator, or zero at an unterminated record.
+	SeparatorEnd int
+	Kind         LineKind
 	// Gap reports that a non-adjacent group starts here: an earlier line was
 	// yielded and context is in use (grep prints "--").
 	Gap bool
@@ -113,6 +115,9 @@ func ScanReader(ctx context.Context, r io.Reader, maxBytes int64, onExceed func(
 		}
 
 		line := Line{Number: number, Start: start, End: start + len(text), Text: text}
+		if len(raw) > 0 && raw[len(raw)-1] == separator {
+			line.SeparatorEnd = next
+		}
 		start = next
 		if trailing {
 			if err := s.context(line); err != nil {

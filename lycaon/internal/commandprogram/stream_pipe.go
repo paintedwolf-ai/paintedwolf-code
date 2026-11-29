@@ -270,6 +270,7 @@ func (p *BytePipe) finish(termination StreamTermination, err error) {
 		p.mu.Unlock()
 		// Wake blocked endpoints after recording the terminal stream facts.
 		p.stream.close(err)
+		p.mapping.once.Do(func() { close(p.mapping.settled) })
 		close(p.done)
 	})
 }

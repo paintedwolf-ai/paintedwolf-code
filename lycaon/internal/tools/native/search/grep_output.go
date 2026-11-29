@@ -264,9 +264,9 @@ func (r *grepRun) printLine(label string, names bool, line textsearch.Line, reco
 				return false, err
 			}
 			defer replaced.close()
-			return true, r.writeRecord(prefix(line.Start), replaced.bytes, nil, -1, 0)
+			return true, r.writeRecord(prefix(line.Start), replaced.bytes, nil, -1, 0, 0)
 		}
-		return true, r.writeRecord(prefix(line.Start), record, pin, line.Start, printed)
+		return true, r.writeRecord(prefix(line.Start), record, pin, line.Start, printed, line.SeparatorEnd)
 	}
 	if r.scan.Invert {
 		return false, nil
@@ -280,9 +280,9 @@ func (r *grepRun) printLine(label string, names bool, line textsearch.Line, reco
 			if err := replacement.replacement(*r.replace, record, groups); err != nil {
 				return err
 			}
-			return r.writeRecord(prefix(line.Start+groups[0]), replacement.bytes, nil, -1, 0)
+			return r.writeRecord(prefix(line.Start+groups[0]), replacement.bytes, nil, -1, 0, 0)
 		}
-		return r.writeRecord(prefix(line.Start+groups[0]), record[groups[0]:groups[1]], pin, line.Start+groups[0], printed)
+		return r.writeRecord(prefix(line.Start+groups[0]), record[groups[0]:groups[1]], pin, line.Start+groups[0], printed, 0)
 	})
 	return wrote, err
 }
@@ -290,7 +290,7 @@ func (r *grepRun) printLine(label string, names bool, line textsearch.Line, reco
 // writeRecord prints one output record. Text copied from the input at
 // offset maps back to it, with the line number printed beside it; a negative
 // offset marks generated text.
-func (r *grepRun) writeRecord(prefix string, text []byte, pin *toolcontract.SourcePin, offset int, printed int64) error {
+func (r *grepRun) writeRecord(prefix string, text []byte, pin *toolcontract.SourcePin, offset int, printed int64, separatorEnd int) error {
 	out := r.inv.out
 	if err := out.text(prefix); err != nil {
 		return err
@@ -305,10 +305,15 @@ func (r *grepRun) writeRecord(prefix string, text []byte, pin *toolcontract.Sour
 			return err
 		}
 	}
+	separator := byte('\n')
 	if r.scan.NullData {
-		return out.text("\x00")
+		separator = 0
 	}
-	return out.text("\n")
+	if separatorEnd > 0 {
+		return out.literal(pin, []byte{separator}, int64(separatorEnd-1))
+	}
+	out.printedLine = 0
+	return out.text(string(separator))
 }
 
 // nameEnd is what follows a file name: NUL under -Z, otherwise sep.

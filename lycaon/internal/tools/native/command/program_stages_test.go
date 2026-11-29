@@ -228,7 +228,7 @@ func TestHeldRefusalsAfterContinuationBelongToTheJob(t *testing.T) {
 	}
 }
 
-func TestFloorRefusalOnAHeldStageDoesNotSignal(t *testing.T) {
+func TestFloorRefusalOnAHeldStageSignals(t *testing.T) {
 	tracker := &stageTracker{}
 	ctx := withStageTracker(t.Context(), tracker)
 	signal := heldRefusalSignal(t, tracker)
@@ -241,10 +241,5 @@ func TestFloorRefusalOnAHeldStageDoesNotSignal(t *testing.T) {
 	for _, listen := range listeners {
 		listen()
 	}
-	tracker.mu.Lock()
-	armed := tracker.refused != nil
-	tracker.mu.Unlock()
-	if !armed || len(signal) != 0 {
-		t.Fatal("a floor refusal no capability opens signalled the park")
-	}
+	awaitSignal(t, signal)
 }

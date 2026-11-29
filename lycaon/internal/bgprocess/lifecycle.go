@@ -412,6 +412,12 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 	completion.GuidanceCodes = append([]string(nil), stamped.GuidanceCodes...)
 	completion.Observation = stamped.Observation
 	completion.UnshownRefusals = max(0, len(stamped.Observation.Refusals.Refusals)-shown)
+	r.jobs.mu.Lock()
+	proc.terminalUnshownRefusals = &completion.UnshownRefusals
+	if proc.stopResultReported && completion.UnshownRefusals == 0 {
+		completion.ExitObservation.Observe()
+	}
+	r.jobs.mu.Unlock()
 	if publish != nil {
 		publish(ctx, proc.ProjectID, proc.SessionID, api.BackgroundProcessEvent{
 			ProcessID:         proc.Handle,

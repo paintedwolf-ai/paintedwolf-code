@@ -40,8 +40,13 @@ func TestGrepMultiFileContinuesPastStoppedRecord(t *testing.T) {
 func TestGrepRecursiveStopReportsEveryInput(t *testing.T) {
 	h := stoppingHarness(t)
 	r := h.exec("", "grep", "-rc", "x[0-9]*y", ".")
-	if r.err != nil || r.result.Status != 2 || !strings.Contains(r.stderr, "b.txt: line 2 exceeds the search budget") {
-		t.Fatalf("recursive stop: %+v err %v stderr %q", r.result, r.err, r.stderr)
+	if r.err != nil || r.result.Status != 2 {
+		t.Fatalf("recursive stop: %+v err %v", r.result, r.err)
+	}
+	searches := h.tc.Effects.GrepStops.Searches()
+	if len(searches) != 1 || len(searches[0].Stopped) != 1 ||
+		searches[0].Stopped[0].Path != "b.txt" || searches[0].Stopped[0].Line != 2 {
+		t.Fatalf("recursive stop facts = %+v", searches)
 	}
 	for _, line := range []string{"./a.txt:1\n", "./c.txt:1\n"} {
 		if !strings.Contains(r.stdout, line) {
