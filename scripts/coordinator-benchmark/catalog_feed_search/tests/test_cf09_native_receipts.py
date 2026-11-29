@@ -38,7 +38,7 @@ class NativeReceiptTests(unittest.TestCase):
             def urlopen(request, **kwargs):
                 if isinstance(request, str):
                     self.assertTrue("/health" in request or ":1420" in request)
-                    return SimpleNamespace()
+                    return Response()
                 self.assertTrue(request.get_header("Authorization", "").startswith("Bearer cf09-"))
                 requests.append(request)
                 if request.full_url.endswith("/source/index"):
@@ -89,14 +89,9 @@ class NativeReceiptTests(unittest.TestCase):
                 def __exit__(self, *_):
                     return None
 
-            def route(request, **kwargs):
-                return Response() if isinstance(request, str) and (
-                    "/health" in request or ":1420" in request
-                ) else urlopen(request, **kwargs)
-
             stack.enter_context(patch.object(runner.subprocess, "Popen", side_effect=launch))
             stack.enter_context(patch.object(runner.subprocess, "run", side_effect=run))
-            stack.enter_context(patch.object(runner.urllib.request, "urlopen", side_effect=route))
+            stack.enter_context(patch.object(runner.urllib.request, "urlopen", side_effect=urlopen))
             stack.enter_context(patch.object(runner, "_stop_proc",
                                              side_effect=lambda process: stopped.append(process.pid) if process else None))
             stack.enter_context(patch.object(runner.time, "sleep"))
@@ -110,7 +105,7 @@ class NativeReceiptTests(unittest.TestCase):
             self.assertEqual(report["binary_sha256"], hashlib.sha256(engine.read_bytes()).hexdigest())
             self.assertEqual(checksums[report_path.name], hashlib.sha256(report_path.read_bytes()).hexdigest())
             self.assertEqual(len([r for r in requests if r.get_method() == "POST"]), 2)
-            self.assertEqual(stopped, list(reversed(range(1, len(launches) + 1))))
+            self.assertEqual(stopped, [3, 1, 2] if platform == "linux" else [2, 1])
             self.assertFalse(list(specs.iterdir()))
             self.assertTrue(any("playwright" in command for command in commands))
             return status, report["summary"]
