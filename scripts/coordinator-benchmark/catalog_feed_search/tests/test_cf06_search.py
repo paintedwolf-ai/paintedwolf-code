@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -67,11 +68,11 @@ class _FakeTransport:
             q = str((payload or {}).get("query") or "")
             origin = str((payload or {}).get("origin_project_id") or "")
             if "kind:bogus" in q or "kind:invalid" in q or "kind:code kind:symbol" in q or "NOT kind:code" in q:
-                raise urllib.error.HTTPError(path, 400, "bad query", hdrs={}, fp=None)  # type: ignore[arg-type]
+                raise urllib.error.HTTPError(path, 400, "bad query", hdrs={}, fp=io.BytesIO(b"{}"))  # type: ignore[arg-type]
             if (payload or {}).get("cursor") == "invalid-cursor-token":
-                raise urllib.error.HTTPError(path, 400, "bad cursor", hdrs={}, fp=None)  # type: ignore[arg-type]
+                raise urllib.error.HTTPError(path, 400, "bad cursor", hdrs={}, fp=io.BytesIO(b"{}"))  # type: ignore[arg-type]
             if origin == "00000000-0000-0000-0000-000000000000":
-                raise urllib.error.HTTPError(path, 404, "not found", hdrs={}, fp=None)  # type: ignore[arg-type]
+                raise urllib.error.HTTPError(path, 404, "not found", hdrs={}, fp=io.BytesIO(b"{}"))  # type: ignore[arg-type]
             if "kind:message" in q:
                 tok = q.split()[-1]
                 hits = [
@@ -164,13 +165,13 @@ class TestCF06TypesAndCLI(unittest.TestCase):
             def request(self, path: str, payload: dict[str, object] | None = None, *, method: str = "POST") -> dict[str, object]:
                 self.calls += 1
                 if self.calls < 2:
-                    raise urllib.error.HTTPError(path, 429, "rate limited", hdrs={}, fp=None)  # type: ignore[arg-type]
+                    raise urllib.error.HTTPError(path, 429, "rate limited", hdrs={}, fp=io.BytesIO(b"{}"))  # type: ignore[arg-type]
                 return {"ok": True}
 
             def request_raw(self, path: str, payload: dict[str, object] | None = None, *, method: str = "POST") -> tuple[bytes, dict[str, str]]:
                 self.calls += 1
                 if self.calls < 4:
-                    raise urllib.error.HTTPError(path, 429, "rate limited", hdrs={}, fp=None)  # type: ignore[arg-type]
+                    raise urllib.error.HTTPError(path, 429, "rate limited", hdrs={}, fp=io.BytesIO(b"{}"))  # type: ignore[arg-type]
                 return b"ok", {}
 
         wrapped = RateLimitedTransport(_Flaky429(), max_retries=3, base_sleep=0.001)
