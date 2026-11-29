@@ -375,12 +375,17 @@ func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound comma
 	settleCtx := context.WithoutCancel(ctx)
 	refusals := bound.lease.SettledRefusals(settleCtx)
 	if outcome.SuppressSSHSpeculation {
-		keepSock := ""
-		if outcome.SSHRecovery != nil && outcome.SSHRecovery.Cause == confine.SSHFailureAgentRequired {
-			keepSock = outcome.SSHRecovery.AgentSocket
+		keepTrust, keepSock := "", ""
+		if recovery := outcome.SSHRecovery; recovery != nil {
+			switch recovery.Cause {
+			case confine.SSHFailureHostKeyUnreadable:
+				keepTrust = recovery.TrustPath
+			case confine.SSHFailureAgentRequired:
+				keepSock = recovery.AgentSocket
+			}
 		}
 		var probed []string
-		refusals, probed = filterSSHStageRefusals(refusals, nil, "", "", keepSock)
+		refusals, probed = filterSSHStageRefusals(refusals, nil, "", keepTrust, keepSock)
 		if outcome.SSHRecovery != nil && len(outcome.SSHRecovery.ProbedPaths) == 0 && len(probed) > 0 {
 			cp := outcome.SSHRecovery.Clone()
 			cp.ProbedPaths = probed
