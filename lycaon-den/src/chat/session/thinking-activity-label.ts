@@ -187,7 +187,7 @@ export function formatThinkingLabel(label: string): string {
 }
 
 /** The host publishes the triggers the wait actually selected. */
-export function waitConditionsLabel(triggers: readonly string[]): string | null {
+function waitConditionsLabel(triggers: readonly string[]): string | null {
   for (const trigger of WAIT_CONDITION_PRIORITY) {
     if (triggers.includes(trigger)) {
       return WAIT_CONDITION_LABELS[trigger];
