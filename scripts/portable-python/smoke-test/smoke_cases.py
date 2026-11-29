@@ -1,13 +1,11 @@
 """Comprehensive guest smoke test for all 13 public launch distributions + stdlib."""
 
 import io
-import os
 import sys
+import tempfile
 import traceback
 from importlib import metadata, resources
 from pathlib import Path
-
-sys.path.insert(0, "/packages")
 
 FAILURES = []
 
@@ -69,7 +67,8 @@ def test_stdlib():
 def test_pyyaml():
     import yaml
 
-    assert yaml.__with_libyaml__ is False
+    if sys.platform == "wasi":
+        assert yaml.__with_libyaml__ is False
     docs = list(yaml.safe_load_all("a: 1\n---\nb: [2, 3]\n"))
     assert docs == [{"a": 1}, {"b": [2, 3]}]
     try:
@@ -81,7 +80,7 @@ def test_pyyaml():
     assert yaml.safe_load(dumped) == {"name": "wolf", "items": [1, 2]}
 
 
-def test_openpyxl():
+def test_openpyxl(scratch):
     import zipfile
     from openpyxl import Workbook, load_workbook
     from openpyxl.styles import Font
@@ -111,7 +110,7 @@ def test_openpyxl():
     assert wb_re["Roster"].freeze_panes == "A2"
 
     # Path round-trip + ZIP check
-    xlsx_path = Path("/tmp/smoke_roster.xlsx")
+    xlsx_path = scratch / "smoke_roster.xlsx"
     wb.save(xlsx_path)
     with zipfile.ZipFile(xlsx_path, "r") as zf:
         assert "xl/worksheets/sheet1.xml" in zf.namelist()
@@ -119,11 +118,10 @@ def test_openpyxl():
     assert wb_disk["Roster"]["B2"].value == "=2+3"
 
 
-def test_pytest():
+def test_pytest(scratch):
     import pytest
 
-    os.chdir("/tmp")
-    tfile = Path("/tmp/test_inproc_smoke.py")
+    tfile = scratch / "test_inproc_smoke.py"
     tfile.write_text(
         "def test_ok(tmp_path, monkeypatch, caplog):\n"
         "    monkeypatch.setenv('PP_TEST', '1')\n"
@@ -137,13 +135,13 @@ def test_pytest():
     )
     code_ok = pytest.main([
         "-q", "--capture=sys", "-p", "no:cacheprovider", "-p", "no:faulthandler",
-        "-o", "log_file=/tmp/inproc-ok.log", "--rootdir=/tmp",
+        "-o", f"log_file={scratch}/inproc-ok.log", f"--rootdir={scratch}",
         f"{tfile}::test_ok",
     ])
     assert int(code_ok) == 0, f"expected 0, got {code_ok}"
     code_fail = pytest.main([
         "-q", "--capture=sys", "-p", "no:cacheprovider", "-p", "no:faulthandler",
-        "-o", "log_file=/tmp/inproc-fail.log", "--rootdir=/tmp",
+        "-o", f"log_file={scratch}/inproc-fail.log", f"--rootdir={scratch}",
         f"{tfile}::test_fail",
     ])
     assert int(code_fail) == 1, f"expected 1, got {code_fail}"
@@ -313,7 +311,7 @@ def test_requests():
     assert best is not None and best.encoding in ("utf_8", "utf-8")
 
 
-def test_pypdf():
+def test_pypdf(scratch):
     from pypdf import PdfReader, PdfWriter
     from pypdf.generic import ContentStream, DictionaryObject, NameObject
 
@@ -336,7 +334,7 @@ def test_pypdf():
     w.add_blank_page(width=300, height=400)
     w.add_metadata({"/Title": "Smoke PDF"})
 
-    pdf_path = Path("/tmp/smoke.pdf")
+    pdf_path = scratch / "smoke.pdf"
     with pdf_path.open("wb") as f:
         w.write(f)
 
@@ -386,26 +384,34 @@ def test_metadata_and_resources():
     assert "2020-12" in draft_schema.read_text(encoding="utf-8")
 
 
-for name, fn in [
-    ("stdlib", test_stdlib),
-    ("PyYAML", test_pyyaml),
-    ("openpyxl", test_openpyxl),
-    ("pytest", test_pytest),
-    ("tomlkit", test_tomlkit),
-    ("ruamel.yaml", test_ruamel_yaml),
-    ("packaging", test_packaging),
-    ("jsonschema+rpds", test_jsonschema),
-    ("asttokens", test_asttokens),
-    ("Jinja2+MarkupSafe", test_jinja2),
-    ("beautifulsoup4+soupsieve", test_bs4),
-    ("markdown-it-py", test_markdown_it),
-    ("requests+certifi", test_requests),
-    ("pypdf", test_pypdf),
-    ("metadata+resources", test_metadata_and_resources),
-]:
-    check(name, fn)
+def main():
+    if sys.platform == "wasi":
+        sys.path.insert(0, "/packages")
+    with tempfile.TemporaryDirectory(prefix="portable-python-smoke-") as work:
+        scratch = Path(work)
+        for name, fn in [
+            ("stdlib", test_stdlib),
+            ("PyYAML", test_pyyaml),
+            ("openpyxl", lambda: test_openpyxl(scratch)),
+            ("pytest", lambda: test_pytest(scratch)),
+            ("tomlkit", test_tomlkit),
+            ("ruamel.yaml", test_ruamel_yaml),
+            ("packaging", test_packaging),
+            ("jsonschema+rpds", test_jsonschema),
+            ("asttokens", test_asttokens),
+            ("Jinja2+MarkupSafe", test_jinja2),
+            ("beautifulsoup4+soupsieve", test_bs4),
+            ("markdown-it-py", test_markdown_it),
+            ("requests+certifi", test_requests),
+            ("pypdf", lambda: test_pypdf(scratch)),
+            ("metadata+resources", test_metadata_and_resources),
+        ]:
+            check(name, fn)
+    if FAILURES:
+        print(f"\nFAILED {len(FAILURES)} checks: {FAILURES}")
+        sys.exit(1)
+    print("\nALL 15 GUEST CHECKS PASSED")
 
-if FAILURES:
-    print(f"\nFAILED {len(FAILURES)} checks: {FAILURES}")
-    sys.exit(1)
-print("\nALL 15 GUEST CHECKS PASSED")
+
+if __name__ == "__main__":
+    main()
