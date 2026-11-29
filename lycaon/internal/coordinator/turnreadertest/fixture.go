@@ -68,7 +68,7 @@ func (f Fixture) TurnReader(ctx context.Context, sess *api.Session, history []ap
 		LoadedTools:           f.Loaded,
 		ProjectRootCount:      func(context.Context, *api.Session) int { return host.RootCount },
 		HostFacts:             func(context.Context, *api.Session) (prompts.HostFacts, error) { return host, nil },
-		LiveResources: func(sessionID string) toolcontract.ResourcePresence {
+		LiveResources: func(_ context.Context, sessionID string) toolcontract.ResourcePresence {
 			var live toolcontract.ResourcePresence
 			if f.CommandJobs != nil {
 				live.CommandJobs = f.CommandJobs(sessionID)
