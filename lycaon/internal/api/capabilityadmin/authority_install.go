@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
 
 // InstallApprovalOption rolls back applied deltas if installation fails.
@@ -101,16 +102,17 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 				s.Sockets.RevokePermit(delta.PermitIdentity(), delta.ActionDigest, grant)
 			}
 		}, nil
-	case hitl.AuthorityControlPlaneReadPermit:
-		if s.ReadPaths == nil || delta.ControlPlaneRead == nil {
-			return nil, fmt.Errorf("control-plane read authority is not configured")
+	case hitl.AuthorityControlPlanePermit:
+		runtime := s.controlPlaneAuthority(delta)
+		if runtime == nil {
+			return nil, fmt.Errorf("control-plane authority is not configured")
 		}
-		identity := controlPlaneReadIdentity(delta)
-		created, err := s.ReadPaths.InstallControlPlaneRead(identity, delta.ControlPlaneRead.Binding, delta.ActionDigest, checkpointID)
+		identity := controlPlaneIdentity(delta)
+		created, err := runtime.InstallControlPlaneAccess(identity, delta.ControlPlaneAccess.Binding, delta.ActionDigest, checkpointID)
 		if err != nil || !created {
 			return nil, err
 		}
-		return func() { s.ReadPaths.RevokeControlPlaneRead(identity, delta.ActionDigest, checkpointID) }, nil
+		return func() { runtime.RevokeControlPlaneAccess(identity, delta.ActionDigest, checkpointID) }, nil
 	case hitl.AuthorityDirectIPPermit:
 		if s.DirectIP == nil || delta.DirectIPLease == nil {
 			return nil, fmt.Errorf("direct-IP approval authority is not configured")
@@ -204,9 +206,9 @@ func (s *Installation) RollbackApprovalOption(ctx context.Context, checkpointID 
 			if s.Sockets != nil && delta.Grant != nil {
 				_, _ = s.Sockets.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
 			}
-		case hitl.AuthorityControlPlaneReadPermit:
-			if s.ReadPaths != nil && delta.ControlPlaneRead != nil {
-				s.ReadPaths.RevokeControlPlaneRead(controlPlaneReadIdentity(delta), delta.ActionDigest, checkpointID)
+		case hitl.AuthorityControlPlanePermit:
+			if runtime := s.controlPlaneAuthority(delta); runtime != nil {
+				runtime.RevokeControlPlaneAccess(controlPlaneIdentity(delta), delta.ActionDigest, checkpointID)
 			}
 		case hitl.AuthorityDirectIPPermit:
 			if s.DirectIP != nil && delta.DirectIPLease != nil {
@@ -260,9 +262,23 @@ func firstSocketChat(delta hitl.ApprovalAuthorityDelta) string {
 	return delta.SessionID
 }
 
-func controlPlaneReadIdentity(delta hitl.ApprovalAuthorityDelta) confine.ControlPlaneInvocation {
+func controlPlaneIdentity(delta hitl.ApprovalAuthorityDelta) confine.ControlPlaneInvocation {
 	return confine.ControlPlaneInvocation{
-		ProjectID: delta.ControlPlaneRead.ProjectID,
+		ProjectID: delta.ControlPlaneAccess.ProjectID,
 		SessionID: delta.SessionID, ToolCallID: delta.ToolCallID, ExecutionID: delta.ExecutionID,
+	}
+}
+
+func (s *Installation) controlPlaneAuthority(delta hitl.ApprovalAuthorityDelta) *approvalstate.SandboxPathGrantRuntime {
+	if delta.ControlPlaneAccess == nil {
+		return nil
+	}
+	switch delta.ControlPlaneAccess.Binding.Access {
+	case confine.AccessRead:
+		return s.ReadPaths
+	case confine.AccessWrite:
+		return s.WriteRoots
+	default:
+		return nil
 	}
 }

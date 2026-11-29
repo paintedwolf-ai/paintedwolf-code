@@ -20,24 +20,9 @@ type ControlPlaneInvocation struct {
 	ExecutionID string
 }
 
-// NewControlPlaneReadPermit binds a completed exact read review to one call.
-func NewControlPlaneReadPermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation) (*ControlPlanePermit, error) {
-	if binding.Access != AccessRead {
-		return nil, errors.New("control-plane read requires a reviewed read")
-	}
-	return newControlPlanePermit(binding, identity)
-}
-
-// NewControlPlaneWritePermit binds an existing exact write target to one call.
-func NewControlPlaneWritePermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation) (*ControlPlanePermit, error) {
-	if binding.Access != AccessWrite {
-		return nil, errors.New("control-plane write requires a reviewed write")
-	}
-	return newControlPlanePermit(binding, identity)
-}
-
-func newControlPlanePermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation) (*ControlPlanePermit, error) {
-	if !binding.existingReviewComplete() || identity.SessionID == "" || identity.ToolCallID == "" {
+// NewControlPlanePermit binds a completed review of an existing entry to one call.
+func NewControlPlanePermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation) (*ControlPlanePermit, error) {
+	if !binding.ExistingReviewComplete() || identity.SessionID == "" || identity.ToolCallID == "" {
 		return nil, errors.New("control-plane access requires a reviewed existing entry and invocation")
 	}
 	return &ControlPlanePermit{binding: binding, identity: identity}, nil

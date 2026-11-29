@@ -16,9 +16,9 @@ const pathRunGrantCap = 32
 
 // SandboxPathGrantRuntime stores one independent read or write grant set.
 type SandboxPathGrantRuntime struct {
-	guard             sandboxAskGuard[PathChatGrant]
-	controlPlaneMu    sync.Mutex
-	controlPlaneReads scopedstore.LRU[controlPlaneReadSlot]
+	guard              sandboxAskGuard[PathChatGrant]
+	controlPlaneMu     sync.Mutex
+	controlPlaneAccess scopedstore.LRU[controlPlaneAccessSlot]
 }
 
 // PathChatGrant is one revocable chat path authority.

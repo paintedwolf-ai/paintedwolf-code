@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -210,11 +211,13 @@ func (p ApprovalPlan) OptionContinues(option ApprovalOption) bool {
 				return true
 			}
 		case ApprovalSubjectWriteRootSet:
-			if delta.Kind == AuthorityWriteRootChat || delta.Kind == AuthorityGrantedPath {
+			if delta.Kind == AuthorityWriteRootChat || delta.Kind == AuthorityGrantedPath ||
+				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessWrite) {
 				return true
 			}
 		case ApprovalSubjectReadPathSet:
-			if delta.Kind == AuthorityReadPathChat || delta.Kind == AuthorityControlPlaneReadPermit {
+			if delta.Kind == AuthorityReadPathChat ||
+				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessRead) {
 				return true
 			}
 		case ApprovalSubjectActionSet:
@@ -241,8 +244,8 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			required["write_path"] = true
 		case "read_path":
 			required["read_path"] = true
-		case "control_plane_read":
-			required["control_plane_read"] = true
+		case "control_plane_read", "control_plane_write":
+			required[target.Kind] = true
 		default:
 			required["action"] = true
 		}
@@ -274,8 +277,8 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			covered["write_path"] = true
 		case AuthorityReadPathChat:
 			covered["read_path"] = true
-		case AuthorityControlPlaneReadPermit:
-			covered["control_plane_read"] = true
+		case AuthorityControlPlanePermit:
+			covered["control_plane_"+string(delta.ControlPlaneAccess.Binding.Access)] = true
 		case AuthorityAskQuiet, AuthorityTrustDestination:
 		}
 	}
