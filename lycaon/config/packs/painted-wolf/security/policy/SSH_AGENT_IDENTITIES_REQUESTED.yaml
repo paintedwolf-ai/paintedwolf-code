@@ -1,0 +1,29 @@
+spec_version: "1.0"
+id: SSH_AGENT_IDENTITIES_REQUESTED
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [command, verify]
+requires_facts: [paintedwolf.confine_applied, paintedwolf.ssh_failure_cause, paintedwolf.ssh_agent_socket, paintedwolf.supports_socket_paths]
+when: >-
+  paintedwolf.confine_applied && paintedwolf.ssh_failure_cause == "agent_identities_requested" && paintedwolf.ssh_agent_socket != ""
+effect: warn
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:sandbox
+message: Git asked its SSH agent for signing identities before the operation failed
+what: Git accepted the server host key and asked its SSH agent for signing identities before the operation failed.
+cause: This invocation received an empty identity list because the host agent socket was withheld.
+fix: >-
+  {% if paintedwolf.supports_socket_paths %}If this operation should use the host signing agent, request the exact service
+  through `capability_request.socket_paths`: `{{ paintedwolf.ssh_agent_socket }}`. Painted Wolf Code binds the socket for native Git when approved.{% endif %}
+x-paintedwolf-scenarios:
+  - id: witnessed_empty_agent
+    vars:
+      tool: command
+      confine_applied: true
+      ssh_failure_cause: agent_identities_requested
+      ssh_agent_socket: /tmp/signing-agent.sock
+      supports_socket_paths: true
+    expect_contains:
+      - 'capability_request.socket_paths'
+      - '/tmp/signing-agent.sock'

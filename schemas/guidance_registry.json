@@ -3011,6 +3011,11 @@
       "emit": "rule:spec",
       "summary": "Establish spec posture via /plan or write a blueprint file first"
     },
+    "SSH_AGENT_IDENTITIES_REQUESTED": {
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "Git accepted the server host key and asked its SSH agent for signing identities before the operation failed."
+    },
     "SSH_AGENT_UNAVAILABLE": {
       "branch_instruction": "Distinguish an absent host SSH agent from a refused socket grant.",
       "category": "recoverable",

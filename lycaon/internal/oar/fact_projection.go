@@ -293,6 +293,7 @@ func executionActivation(gc *GuardContext) map[string]any {
 		"ssh_stage":                        gc.Execution.SSHStage,
 		"ssh_destination":                  gc.Execution.SSHDestination,
 		"ssh_trust_path":                   gc.Execution.SSHTrustPath,
+		"ssh_agent_socket":                 gc.Execution.SSHAgentSocket,
 		"ssh_probed_paths":                 strList(gc.Execution.SSHProbedPaths),
 		"ssh_client_is_native_git":         gc.Execution.SSHClientIsNativeGit,
 	}

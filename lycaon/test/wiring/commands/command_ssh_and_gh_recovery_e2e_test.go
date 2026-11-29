@@ -401,7 +401,7 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 			t.Fatalf("mediated git remote rejection unexpected result:\n%s", rejGitRaw)
 		}
 
-		// A host agent alone does not establish that the failed operation requested it.
+		// The managed SSH session requests identities after accepting the trusted host key.
 		t.Setenv("SSH_AUTH_SOCK", agentSock)
 		needAgentGit := p.withClientAt(t, gitDir, programModel(map[string]any{
 			"command": "git ls-remote origin",
@@ -411,8 +411,10 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, needAgentGit, "run the program")
 
 		needAgentRaw := rawToolResult(t, p.h, needAgentGit.session, "program-1")
-		if strings.Contains(needAgentRaw, "SANDBOX_TRY_SOCKET_PATH") {
-			t.Fatalf("managed Git offered an unwitnessed agent grant:\n%s", needAgentRaw)
+		for _, want := range []string{"SSH_AGENT_IDENTITIES_REQUESTED", agentSock, "`capability_request.socket_paths`"} {
+			if !strings.Contains(needAgentRaw, want) {
+				t.Fatalf("managed SSH identity request lacked %q:\n%s", want, needAgentRaw)
+			}
 		}
 
 		// An absent host agent does not establish a cause for the remote failure.
@@ -426,7 +428,7 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, noAgentGit, "run the program")
 
 		noAgentRaw := rawToolResult(t, p.h, noAgentGit.session, "program-1")
-		if strings.Contains(noAgentRaw, "SSH_AGENT_UNAVAILABLE") || strings.Contains(noAgentRaw, "SANDBOX_TRY_SOCKET_PATH") {
+		if strings.Contains(noAgentRaw, "SSH_AGENT_UNAVAILABLE") || strings.Contains(noAgentRaw, "SANDBOX_TRY_SOCKET_PATH") || strings.Contains(noAgentRaw, "SSH_AGENT_IDENTITIES_REQUESTED") {
 			t.Fatalf("mediated git absent agent unexpected result:\n%s", noAgentRaw)
 		}
 

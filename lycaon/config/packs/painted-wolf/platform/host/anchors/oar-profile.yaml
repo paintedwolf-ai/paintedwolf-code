@@ -538,6 +538,9 @@ host_facts:
  - name: paintedwolf.ssh_trust_path
    type: string
    observation: Single known_hosts file associated with the failing SSH stage.
+ - name: paintedwolf.ssh_agent_socket
+   type: string
+   observation: Exact host agent socket associated with the witnessed SSH identity request or refusal.
  - name: paintedwolf.ssh_probed_paths
    type: list<string>
    observation: Optional SSH config or default key paths probed by the client and withheld from capability grants.
