@@ -34,7 +34,14 @@ func (e *ModelEvidenceWaitError) Error() string {
 	if e == nil || e.Err == nil {
 		return ""
 	}
-	return e.Err.Error()
+	switch {
+	case errors.Is(e.Err, context.Canceled):
+		return context.Canceled.Error()
+	case errors.Is(e.Err, context.DeadlineExceeded):
+		return context.DeadlineExceeded.Error()
+	default:
+		return "credential evidence wait ended"
+	}
 }
 
 func (e *ModelEvidenceWaitError) Unwrap() error {
@@ -201,7 +208,7 @@ func (s *ModelSecretScreen) ScreenWithBasis(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return modelcall.CompletionRequest{}, screenBasis{}, &ModelEvidenceWaitError{
 					Stage: secretmatch.FaultStageManagedSecretStore,
-					Err:   ctxErr,
+					Err:   preserveCallerContextError(err, ctxErr),
 				}
 			}
 			return modelcall.CompletionRequest{}, screenBasis{}, &ModelRequestSecretScreenFaultError{
