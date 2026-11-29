@@ -37,7 +37,7 @@ func (b *WriteRootCheckpointBroker) authorizeControlPlaneRead(
 	sessionID, chatID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
 	result, err := b.reviewControlPlane(ctx, b.ReadRuntime, controlPlaneReviewInput{
 		identity: confine.ControlPlaneInvocation{
-			ProjectID: in.ProjectID, SessionID: sessionID, ToolCallID: in.ToolCallID, ExecutionID: in.ExecutionID,
+			ProjectID: in.ProjectID, SessionID: sessionID, ToolCallID: in.ToolCallID, ExecutionID: in.ExecutionID, NativeRead: in.NativeRead,
 		},
 		chatID: chatID, projectDir: in.ProjectDir, tool: in.ToolName, command: in.Command, scope: in.ControlPlaneScope,
 	}, binding, review)
@@ -76,7 +76,7 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 	review sandboxPathReview,
 ) (controlPlaneReviewResult, error) {
 	var out controlPlaneReviewResult
-	if !settings.IsCommandToolName(in.tool) {
+	if !settings.IsCommandToolName(in.tool) && !in.identity.NativeRead {
 		out.Denied, out.DenialCause = true, isolation.PathDenialControlPlanePolicy
 		return out, nil
 	}
@@ -85,7 +85,11 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 	if binding.Access == confine.AccessWrite {
 		capability, askFamily = "write_root", authzledger.AskFamilyWriteRoot
 	}
-	rules, denied, err := b.controlPlaneDenyRules(ctx, binding, action)
+	ruleCtx := ctx
+	if in.identity.NativeRead {
+		ruleCtx = settings.WithExactControlPlaneReads(ctx, []string{binding.Path})
+	}
+	rules, denied, err := b.controlPlaneDenyRules(ruleCtx, binding, action)
 	if err != nil {
 		return out, err
 	}
@@ -189,7 +193,7 @@ func buildControlPlaneCard(
 		Kind:      hitl.AuthorityControlPlanePermit,
 		SessionID: in.identity.SessionID, ToolCallID: in.identity.ToolCallID, ExecutionID: in.identity.ExecutionID,
 		ActionDigest:       digest,
-		ControlPlaneAccess: &hitl.ApprovalControlPlaneAccess{ProjectID: in.identity.ProjectID, Binding: binding},
+		ControlPlaneAccess: &hitl.ApprovalControlPlaneAccess{ProjectID: in.identity.ProjectID, NativeRead: in.identity.NativeRead, Binding: binding},
 	}}
 	subject := hitl.ApprovalSubject{Kind: kind, Title: title, Targets: []hitl.ApprovalTarget{{
 		Kind: "control_plane_" + string(binding.Access), Label: binding.Path, Details: map[string]any{

@@ -106,6 +106,9 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err := e.Boundary.preflightReadPath(ctx, tool, args, &tc); err != nil {
 		return nil, tc, false, err
 	}
+	if err := e.Boundary.preflightNativeControlPlaneReads(ctx, tool, args, &tc); err != nil {
+		return nil, tc, false, err
+	}
 	if e.Boundary.sessionReadOverlay != nil {
 		tc.Files.SessionReadPaths = append([]string(nil), e.Boundary.sessionReadOverlay(ctx, tc.Identity.SessionID, tc.Identity.ParentSessionID)...)
 	}
@@ -202,6 +205,7 @@ func (e *Executor) applyPreInvokePolicy(
 	if e.Metadata.policy == nil {
 		return args, nil
 	}
+	ctx = withReviewedNativeControlPlaneReads(ctx, *tc)
 	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
 	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&

@@ -75,6 +75,40 @@ func CreateApprovedFile(loc Location, expectedParent string) (string, error) {
 	return fspath.FileIdentity(file)
 }
 
+// OpenApprovedFileRead returns the reviewed regular inode before delivering
+// any bytes. Both its parent and its final entry must match the review.
+func OpenApprovedFileRead(loc Location, expectedParent, expectedEntry string) (*os.File, error) {
+	if expectedParent == "" || expectedEntry == "" {
+		return nil, ErrInvalidPath
+	}
+	parent, err := openReplacementParent(ReplaceRequest{Location: loc, ExpectedParentIdentity: expectedParent})
+	if err != nil {
+		return nil, err
+	}
+	defer parent.close()
+	if err := verifyReviewedParent(loc, parent); err != nil {
+		return nil, err
+	}
+	fd, err := unix.Openat(parent.fd, parent.name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), parent.name)
+	info, err := file.Stat()
+	if err == nil && info.Mode().IsRegular() {
+		var identity string
+		identity, err = fspath.FileIdentity(file)
+		if err == nil && identity == expectedEntry {
+			return file, nil
+		}
+	}
+	_ = file.Close()
+	if err == nil {
+		err = ErrPredicateChanged
+	}
+	return nil, err
+}
+
 func approvedDirectoryIdentity(parent *openedParent) (string, error) {
 	fd, err := unix.Openat(parent.fd, parent.name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {

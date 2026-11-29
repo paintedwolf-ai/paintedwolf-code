@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -196,6 +198,47 @@ func (e ExecutionRevisions) openWalkedStream(ctx context.Context, tctx tools.Too
 		_ = file.Close()
 		return e.captureStream(ctx, tctx, resolved, maxBytes)
 	}
+	return e.openRegularStream(ctx, resolved, catalog, file, info, maxBytes)
+}
+
+// OpenReviewedNativeStream opens an exact protected entry through its retained
+// stage permit. Its bytes keep the ordinary verifier and output admission.
+func (e ExecutionRevisions) OpenReviewedNativeStream(ctx context.Context, tc tools.ToolContext, path string, maxBytes int64) (ExecutionStream, bool, error) {
+	identity := tc.NativeControlPlaneReadIdentity()
+	if !identity.NativeRead || path == "" {
+		return ExecutionStream{}, false, nil
+	}
+	for _, permit := range tc.Files.ControlPlanePermits {
+		if permit.NativeReadPath(identity) != path {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return ExecutionStream{}, true, err
+		}
+		in := tools.ActionConfineInputsForContext(tc, nil)
+		scope := confine.ControlPlaneAccessScope{
+			Roots: in.Roots, View: in.View, SessionScratch: in.SessionScratchRoot, SessionOutput: in.SessionOutputRoot,
+		}
+		resolved := projectpaths.Resolved{Abs: path, DisplayPath: path, External: true}
+		if tc.Effects.CredentialFiles != nil && isProtectedStreamPath(tc, resolved, nil) {
+			return ExecutionStream{}, true, &toolrejection.ToolReject{Code: isolation.CodeControlPlaneDenied, Data: map[string]any{"path": path, "mode": "read"}}
+		}
+		file, err := permit.OpenNativeRead(identity, path, scope)
+		if err != nil {
+			return ExecutionStream{}, true, err
+		}
+		info, err := file.Stat()
+		if err != nil {
+			_ = file.Close()
+			return ExecutionStream{}, true, err
+		}
+		stream, err := e.openRegularStream(ctx, resolved, nil, file, info, maxBytes)
+		return stream, true, err
+	}
+	return ExecutionStream{}, false, nil
+}
+
+func (e ExecutionRevisions) openRegularStream(ctx context.Context, resolved projectpaths.Resolved, catalog *CatalogObservation, file *os.File, info os.FileInfo, maxBytes int64) (ExecutionStream, error) {
 	if maxBytes > 0 && info.Size() > maxBytes {
 		_ = file.Close()
 		return ExecutionStream{}, sourceview.AccessRead.SizeReject("read", resolved.DisplayPath, info.Size(), maxBytes)

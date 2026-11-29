@@ -2,6 +2,7 @@ package confine
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -22,11 +23,12 @@ type ControlPlaneInvocation struct {
 	SessionID   string
 	ToolCallID  string
 	ExecutionID string
+	NativeRead  bool
 }
 
 // NewControlPlanePermit binds a completed exact-entry review to one call.
 func NewControlPlanePermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation) (*ControlPlanePermit, error) {
-	if !binding.ReviewComplete() || identity.SessionID == "" || identity.ToolCallID == "" {
+	if !binding.ReviewComplete() || (identity.NativeRead && (binding.Access != AccessRead || binding.EntryIdentity == "" || identity.ExecutionID == "")) || identity.SessionID == "" || identity.ToolCallID == "" {
 		return nil, errors.New("control-plane access requires a reviewed entry and invocation")
 	}
 	return &ControlPlanePermit{binding: binding, identity: identity}, nil
@@ -34,6 +36,26 @@ func NewControlPlanePermit(binding ControlPlaneAccessBinding, identity ControlPl
 
 // Revoke prevents a pending permit from being applied at launch.
 func (p *ControlPlanePermit) Revoke() { p.consumed.Store(true) }
+
+// NativeReadPath returns the reviewed path only for the bound native stage.
+func (p *ControlPlanePermit) NativeReadPath(identity ControlPlaneInvocation) string {
+	if p == nil || !identity.NativeRead || !p.covers(identity) || p.consumed.Load() {
+		return ""
+	}
+	return p.binding.Path
+}
+
+// OpenNativeRead settles the one-use permission at the descriptor boundary.
+func (p *ControlPlanePermit) OpenNativeRead(identity ControlPlaneInvocation, path string, scope ControlPlaneAccessScope) (*os.File, error) {
+	if path == "" || p.NativeReadPath(identity) != path || !p.consumed.CompareAndSwap(false, true) {
+		return nil, errors.New("control-plane read does not cover this native action")
+	}
+	if err := p.binding.Validate(scope); err != nil {
+		return nil, err
+	}
+	resolved := p.binding.ResolvedPath
+	return fseffect.OpenApprovedFileRead(fseffect.Location{Root: filepath.Dir(resolved), Rel: filepath.Base(resolved)}, p.binding.ParentIdentity, p.binding.EntryIdentity)
+}
 
 func (p *ControlPlanePermit) covers(identity ControlPlaneInvocation) bool {
 	if p.identity.ExecutionID == "" {

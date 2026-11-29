@@ -95,7 +95,8 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 			inputs := tools.ActionConfineInputsForContext(tc, nil)
 			executionID, scope := controlPlaneReviewScope(tc, inputs)
 			result, err := writeRoot.AuthorizeRead(ctx, command.SandboxReadPathAsk{
-				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
+				NativeRead: tc.NativeControlPlaneReadIdentity().NativeRead,
+				SessionID:  tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedReadPath: path,
 				ExecutionID:        executionID,

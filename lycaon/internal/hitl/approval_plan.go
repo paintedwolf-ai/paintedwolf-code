@@ -188,8 +188,9 @@ type ApprovedWriteRootCreation struct {
 
 // ApprovalControlPlaneAccess binds one-use access to its project and reviewed entry.
 type ApprovalControlPlaneAccess struct {
-	ProjectID string                            `json:"project_id"`
-	Binding   confine.ControlPlaneAccessBinding `json:"binding"`
+	ProjectID  string                            `json:"project_id"`
+	NativeRead bool                              `json:"native_read,omitempty"`
+	Binding    confine.ControlPlaneAccessBinding `json:"binding"`
 }
 
 // ApprovalAuthorityDelta is authority installed before action release.
