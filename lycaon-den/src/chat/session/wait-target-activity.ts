@@ -93,7 +93,7 @@ export function hasImmediateWaitTransition(
   return activities?.some((activity) =>
     activity.status === "active" && (!sessionId || !activity.session_id || activity.session_id === sessionId) &&
     ((activity.kind === "indexing_credentials" && !!activity.indexing) ||
-      (activity.kind === "awaiting_wake" && isDeliveringWait(activity))),
+      (activity.kind === "awaiting_wake" && !!activity.tool_call_id && !!activity.wait_delivery)),
   ) ?? false;
 }
 
