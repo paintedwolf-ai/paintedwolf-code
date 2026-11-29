@@ -182,7 +182,7 @@ func (d ApprovalAuthorityDelta) validate() error {
 			return fmt.Errorf("direct-IP chat fields are invalid")
 		}
 	case AuthorityControlPlanePermit:
-		if d.ControlPlaneAccess == nil || !d.ControlPlaneAccess.Binding.ExistingReviewComplete() ||
+		if d.ControlPlaneAccess == nil || !d.ControlPlaneAccess.Binding.ReviewComplete() ||
 			!d.PermitIdentity().Valid() || strings.TrimSpace(d.ActionDigest) == "" {
 			return fmt.Errorf("control-plane permit is incomplete")
 		}

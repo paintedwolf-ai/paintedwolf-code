@@ -106,3 +106,33 @@ func TestControlPlaneWritePermitDoesNotAuthorizeReading(t *testing.T) {
 		t.Fatalf("sibling content=%q error=%v", data, err)
 	}
 }
+
+func TestControlPlaneCreationCannotReplaceEntryAfterBinding(t *testing.T) {
+	self := requireLiveBoundary(t)
+	state := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	target := filepath.Join(state, "new")
+	roots := liveBoundaryRoots(t.TempDir())
+	scope := confine.ControlPlaneAccessScope{Roots: roots}
+	binding, err := confine.CaptureControlPlaneAccess(target, confine.AccessWrite, scope)
+	testutil.FailErr(t, "bind absence", err)
+	identity := confine.ControlPlaneInvocation{SessionID: "session", ToolCallID: "create"}
+	permit, err := confine.NewControlPlanePermit(binding, identity)
+	testutil.FailErr(t, "issue a creation review", err)
+	c := confine.Confinement{
+		Roots: roots, ControlPlanePermits: []*confine.ControlPlanePermit{permit}, Network: confine.NetworkDeny,
+	}
+	lease, err := confine.BindAction(&c, confine.EgressCommand{SessionID: identity.SessionID, ToolCallID: identity.ToolCallID})
+	testutil.FailErr(t, "bind creation command", err)
+	defer lease.Close(t.Context())
+	testutil.FailErr(t, "publish somebody else's file", os.WriteFile(target, []byte("existing"), 0o600))
+	_, cleanup, err := confine.Command(t.Context(), self, "/bin/true", nil, c)
+	cleanup()
+	if err == nil {
+		t.Fatal("a changed entry was admitted to the confined launch")
+	}
+	data, err := os.ReadFile(target)
+	if err != nil || string(data) != "existing" {
+		t.Fatalf("changed entry contents=%q error=%v", data, err)
+	}
+}

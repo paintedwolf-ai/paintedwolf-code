@@ -21,6 +21,7 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, field, script, stdout, contents string
+		create                                bool
 		kind                                  wire.ApprovalSubjectKind
 	}{
 		{
@@ -32,15 +33,24 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 			script:   `external -- /bin/sh -c 'printf reviewed > "$1"' fixture '` + target + "'",
 			contents: "reviewed", kind: wire.ApprovalSubjectKindWriteRootSet,
 		},
+		{
+			name: "create", field: "write_root",
+			script:   `external -- /bin/sh -c 'printf created > "$1"' fixture '` + target + "'",
+			contents: "created", create: true, kind: wire.ApprovalSubjectKindWriteRootSet,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.create {
+				testutil.FailErr(t, "leave exact host fixture absent", os.Remove(target))
+			}
 			s := p.programWithArgs(t, map[string]any{
 				"command": tc.script, "capability_request": map[string]any{tc.field: target},
 			}, wire.CreateSessionRequest{}, "")
 			cards := runCommandWithApprovals(t, s, "recommended")
 			plan := cards[0].ToolApproval.Plan
 			if plan.Subject.Kind != tc.kind || len(plan.Subject.Targets) != 1 ||
-				plan.Subject.Targets[0].Label != target || len(plan.Options) != 1 ||
+				plan.Subject.Targets[0].Label != target || plan.Subject.Targets[0].Details["create"] != tc.create ||
+				len(plan.Options) != 1 ||
 				plan.Options[0].Rung != wire.ApprovalOptionRungOnce {
 				t.Fatalf("unexpected protected file review: %+v", plan)
 			}

@@ -52,6 +52,29 @@ func MkdirApproved(loc Location, expectedParent string) (string, func(), error) 
 	return identity, undo, nil
 }
 
+// CreateApprovedFile publishes a private empty file at one reviewed absent
+// name. It never replaces a file published after the review.
+func CreateApprovedFile(loc Location, expectedParent string) (string, error) {
+	if expectedParent == "" {
+		return "", ErrInvalidPath
+	}
+	parent, err := openReplacementParent(ReplaceRequest{Location: loc, ExpectedParentIdentity: expectedParent})
+	if err != nil {
+		return "", err
+	}
+	defer parent.close()
+	if err := verifyReviewedParent(loc, parent); err != nil {
+		return "", err
+	}
+	fd, err := unix.Openat(parent.fd, parent.name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return "", err
+	}
+	file := os.NewFile(uintptr(fd), parent.name)
+	defer file.Close()
+	return fspath.FileIdentity(file)
+}
+
 func approvedDirectoryIdentity(parent *openedParent) (string, error) {
 	fd, err := unix.Openat(parent.fd, parent.name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
