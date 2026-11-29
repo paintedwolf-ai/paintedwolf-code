@@ -13,13 +13,13 @@ import (
 	"github.com/lycaon/lycaon/test/commandconformance"
 )
 
-// caseModel swaps immutable fixture clients between completed case turns.
+// caseModel routes each session to its own fixture client.
 type caseModel struct {
-	mu     sync.RWMutex
-	client *llm.MockProvider
+	mu      sync.RWMutex
+	clients map[string]*llm.MockProvider
 }
 
-func (m *caseModel) use(t *testing.T, c commandconformance.Case) {
+func (m *caseModel) use(t *testing.T, sessionID string, c commandconformance.Case) func() {
 	t.Helper()
 	args := map[string]any{"command": c.Program}
 	if c.CapabilityRequest != "" {
@@ -33,23 +33,29 @@ func (m *caseModel) use(t *testing.T, c commandconformance.Case) {
 		FollowUpText: "Case finished.",
 	}}})
 	m.mu.Lock()
-	m.client = client
+	m.clients[sessionID] = client
 	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		delete(m.clients, sessionID)
+		m.mu.Unlock()
+	}
 }
 
-func (m *caseModel) current() *llm.MockProvider {
+func (m *caseModel) clientFor(sessionID string) *llm.MockProvider {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.client == nil {
+	client := m.clients[sessionID]
+	m.mu.RUnlock()
+	if client == nil {
 		return llm.NewMockProvider(nil)
 	}
-	return m.client
+	return client
 }
 
 func (m *caseModel) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	return m.current().Complete(ctx, req)
+	return m.clientFor(req.Debug.SessionID).Complete(ctx, req)
 }
 
 func (m *caseModel) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	return m.current().Stream(ctx, req)
+	return m.clientFor(req.Debug.SessionID).Stream(ctx, req)
 }
