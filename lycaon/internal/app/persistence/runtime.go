@@ -100,6 +100,9 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 		return fmt.Errorf("store revision: %w", err)
 	}
 
+	if err := store.MigratePromptRecovery(ctx, b.Database, b.Directory); err != nil {
+		return fmt.Errorf("protect prompt recovery storage: %w", err)
+	}
 	b.Sessions = store.NewSQL(b.Database)
 	b.Projects = project.NewSQLRegistry(b.Database)
 	releasePolicyRoots := wireAgentPolicyRoots(ctx, b.Projects)

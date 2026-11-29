@@ -28,9 +28,7 @@ func putPromptSubmissionSQL(ctx context.Context, s *sqlCore, in PromptSubmission
 	if err := in.validateAuthorship(); err != nil {
 		return nil, false, err
 	}
-	s.journalWriters.RLock()
-	defer s.journalWriters.RUnlock()
-	protected, err := s.protectJournal(ctx, "submission", in.ID, in.ProjectID, in.SessionID, in.InputJSON)
+	protected, err := s.protectJournal("submission", in.ID, in.ProjectID, in.SessionID, in.InputJSON)
 	if err != nil {
 		return nil, false, err
 	}
@@ -255,8 +253,6 @@ func (sub *sqlSubmissions) UpdateQueuedPromptSubmissionInputs(
 	updates []PromptSubmissionInputUpdate,
 ) (bool, error) {
 	s := sub.core
-	s.journalWriters.RLock()
-	defer s.journalWriters.RUnlock()
 	protected := make([]string, len(updates))
 	for i, update := range updates {
 		row, err := s.queries.GetPromptSubmission(ctx, update.ID)
@@ -266,7 +262,7 @@ func (sub *sqlSubmissions) UpdateQueuedPromptSubmissionInputs(
 		if err != nil {
 			return false, err
 		}
-		protected[i], err = s.protectJournal(ctx, "submission", update.ID, row.ProjectID, row.SessionID, update.InputJSON)
+		protected[i], err = s.protectJournal("submission", update.ID, row.ProjectID, row.SessionID, update.InputJSON)
 		if err != nil {
 			return false, err
 		}

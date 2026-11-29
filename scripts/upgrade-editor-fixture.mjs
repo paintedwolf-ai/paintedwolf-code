@@ -28,11 +28,22 @@ const [mode, base, configDir, manifestPath, projectRoot] = process.argv.slice(2)
 const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
 const token = (await fs.readFile(path.join(configDir, "api.token"), "utf8")).trim();
 const projectPath = `/v1/projects/${manifest.project_id}`;
-async function request(suffix, body) {
-  const response = await fetch(base + projectPath + suffix, { method: body === undefined ? "GET" : "POST",
+function requestResponse(suffix, body) {
+  return fetch(base + projectPath + suffix, { method: body === undefined ? "GET" : "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+}
+async function request(suffix, body) {
+  const response = await requestResponse(suffix, body);
   if (!response.ok) throw new Error(`Editor fixture ${suffix}: HTTP ${response.status}: ${await response.text()}`);
   return response.json();
+}
+
+async function assertForeignVaultRefusal(suffix, body) {
+  const response = await requestResponse(suffix, body);
+  const error = await response.json();
+  if (response.ok || error.code !== "source_read_only" || error.details?.reason !== "editor_recovery_unavailable") {
+    throw new Error("Expected the stored editor state to require its original device vault");
+  }
 }
 
 if (mode === "seed") {
@@ -135,7 +146,15 @@ if (mode === "seed") {
       if (!undo(target) || editor.doc.toString() !== evidence.accepted_text || !redo(target) || editor.doc.toString() !== evidence.local_text) {
         throw new Error("Retained window undo/redo semantics changed");
       }
-      const document = await request(`/editor-documents/${evidence.document_id}/snapshots`, { client_id: evidence.client_id });
+      const snapshot = `/editor-documents/${evidence.document_id}/snapshots`;
+      if (evidence.credential_free_restore) {
+        const update = records.find(record => record.kind === "update" && record.operationId === evidence.pending_operation_id);
+        if (!update?.update) throw new Error("Portable outbox lost its pending update");
+        await assertForeignVaultRefusal(snapshot, { client_id: evidence.client_id });
+        doc.destroy();
+        break;
+      }
+      const document = await request(snapshot, { client_id: evidence.client_id });
       const pending = records.find(r => r.kind === "update");
       if (relayed) {
         if (!checkpointFrame?.synchronized || checkpointFrame.pending?.length || (pending && (!pending.acknowledged || pending.operationId !== evidence.pending_operation_id))) throw new Error("Relayed editor update acknowledgement missing");
@@ -157,7 +176,7 @@ if (mode === "seed") {
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
   }
-  console.log("retained editor draft, pending update, and window undo/redo verified");
+  console.log(evidence.credential_free_restore ? "device-bound draft refusal and portable pending update and undo verified" : "retained editor draft, pending update, and window undo/redo verified");
 } else if (mode === "replay") {
   const evidence = manifest.editor_history;
   const endpoint = `/editor-documents/${evidence.document_id}`;
@@ -165,29 +184,36 @@ if (mode === "seed") {
   const records = await preservedRecords(raw, evidence);
   const pending = records.find(record => record.kind === "update");
   const command = records.find(record => record.kind === "command" && record.action === "save");
-  const replayOldSave = () => request(endpoint + "/save", { client_id: evidence.client_id,
-    operation_id: evidence.save_operation_id, expected_revision: evidence.save_revision,
-    session_id: manifest.session_id });
-  await replayOldSave();
-  const submit = () => request(endpoint + "/updates", { client_id: pending.clientId,
-    replica_id: pending.replicaId, epoch: pending.epoch, operation_id: pending.operationId,
-    update: pending.update, session_id: pending.sessionId });
-  const first = await submit(), duplicate = await submit();
-  if (first.accepted_operation_id !== pending.operationId || duplicate.accepted_revision !== first.accepted_revision) {
-    throw new Error("Restored update replay lost its acknowledgement identity");
+  if (evidence.credential_free_restore) {
+    await assertForeignVaultRefusal(endpoint + "/save", command.request);
+    const disk = await fs.readFile(path.join(projectRoot, command.path), "utf8");
+    if (disk !== evidence.saved_text) throw new Error("Foreign-vault save changed the working file");
+    console.log("foreign-vault save refused and independent working file preserved");
+  } else {
+    const replayOldSave = () => request(endpoint + "/save", { client_id: evidence.client_id,
+      operation_id: evidence.save_operation_id, expected_revision: evidence.save_revision,
+      session_id: manifest.session_id });
+    await replayOldSave();
+    const submit = () => request(endpoint + "/updates", { client_id: pending.clientId,
+      replica_id: pending.replicaId, epoch: pending.epoch, operation_id: pending.operationId,
+      update: pending.update, session_id: pending.sessionId });
+    const first = await submit(), duplicate = await submit();
+    if (first.accepted_operation_id !== pending.operationId || duplicate.accepted_revision !== first.accepted_revision) {
+      throw new Error("Restored update replay lost its acknowledgement identity");
+    }
+    const saved = await request(endpoint + "/save", command.request);
+    if (textOf(saved) !== evidence.local_text || saved.base_content !== evidence.accepted_text || !saved.dirty) {
+      throw new Error("Restored save did not publish its reserved revision independently of later typing");
+    }
+    await request(endpoint + "/save", command.request);
+    await replayOldSave();
+    const current = await request(endpoint + "/snapshots", { client_id: evidence.client_id });
+    const disk = await fs.readFile(path.join(projectRoot, current.path), "utf8");
+    if (textOf(current) !== evidence.local_text || current.base_content !== evidence.accepted_text || disk !== evidence.accepted_text) {
+      throw new Error("Delayed save replay republished a different draft");
+    }
+    console.log("restored pending update, exact save reservation, and duplicate delivery verified");
   }
-  const saved = await request(endpoint + "/save", command.request);
-  if (textOf(saved) !== evidence.local_text || saved.base_content !== evidence.accepted_text || !saved.dirty) {
-    throw new Error("Restored save did not publish its reserved revision independently of later typing");
-  }
-  await request(endpoint + "/save", command.request);
-  await replayOldSave();
-  const current = await request(endpoint + "/snapshots", { client_id: evidence.client_id });
-  const disk = await fs.readFile(path.join(projectRoot, current.path), "utf8");
-  if (textOf(current) !== evidence.local_text || current.base_content !== evidence.accepted_text || disk !== evidence.accepted_text) {
-    throw new Error("Delayed save replay republished a different draft");
-  }
-  console.log("restored pending update, exact save reservation, and duplicate delivery verified");
 } else {
   throw new Error("Expected seed, verify, or replay editor fixture mode");
 }

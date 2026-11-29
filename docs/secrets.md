@@ -368,6 +368,12 @@ The provider-request debug capture screens the whole record, including tool desc
 
 Approval plans, checkpoint rows, and AI-rationale requests receive a detached screened presentation copy. Exact action digests and immutable content-apply bytes remain internal authority facts, while Den and utility models receive redacted commands, arguments, paths, destinations, explanations, guidance, and the before/after text of a prepared file change; a file change's sizes and content hashes stay exact, and content-apply hunk ids still select the exact stored edit. The rationale a utility model returns is screened again before it is stored.
 
+### Prompt recovery and backups
+
+The host seals each nonempty prompt admission and turn-recovery input with a device-vault key before inserting it into SQLite. A queued edit receives a fresh envelope. Recovery on the same device retains the exact input. Restoring the database without the original vault preserves the receipt and requires re-entering the prompt for retry.
+
+On upgrade, the host seals older inputs, compacts the active database, rebuilds the search indexes and truncates the write-ahead log. When later recognition changes a transcript row, the host refreshes its search projection, supersedes undelivered message events for that row, and requests truncation again. Active readers can delay WAL cleanup. An upgrade can first preserve the original database as a rollback recovery point for its matching build. This private recovery directory can contain pre-upgrade plaintext. The host retains unfinished recovery points and the two most recent completed points. Previously exported archives, operating-system snapshots and independent copies retain the bytes they captured.
+
 ### Captured and live projections
 
 Capture screening follows the subsystem-owner rule in [Architecture](architecture.md#subsystem-owners): redaction is a projection helper, not a second owner. The process owner screens before publishing background output or terminal artifacts; the browser owner screens before returning semantic evidence, screenshots, filmstrips, preview frames, or recordings. Raw capture bytes are transient owner-internal material. Den consumes only the host-produced projection and never reconstructs a security outcome from pixels, marker text, or logs. Text and structured JSON use the same catalog and chat-scoped managed evidence as durable transcript screening; JSON keys and string values are screened before serialization.
