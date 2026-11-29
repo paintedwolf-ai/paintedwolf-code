@@ -39,3 +39,26 @@ func TestWatchWakesCarryTheirSuppliedRequestAndContinuation(t *testing.T) {
 		})
 	}
 }
+
+func TestPromotedProgramRefusalSharesTheLeaseContinuation(t *testing.T) {
+	loop := NewLoopEngine()
+	const session, lease, turn = "session", "park-lease", "resume"
+	records := loop.Outcomes.For(session)
+	ctx, action := actionoutcome.Capture(t.Context(), api.ContinuationActionFeedback)
+	handoff := &actionoutcome.Handoff{}
+	loop.Nudges.routeProgramRefusal(ctx, session, lease, handoff)
+	action.Commit(records, session, nil)
+
+	ctx, outcome := actionoutcome.BeginTurn(actionoutcome.WithLease(t.Context(), lease, handoff), records.Turns, session, turn)
+	actionoutcome.Dispatch(ctx)
+	outcome.Finish(nil, nil, "")
+
+	trail := loop.Outcomes.Trails()[session]
+	if len(trail.Wakes) != 1 || trail.Wakes[0].State != api.WakeStateRoutedToWait || trail.Wakes[0].LeaseID != lease ||
+		len(trail.Turns) != 1 || trail.Turns[0].LeaseID != lease {
+		t.Fatalf("parked refusal trail = %+v", trail)
+	}
+	if len(trail.Continuations) != 1 || trail.Continuations[0].State != api.ContinuationStateContinued || trail.Continuations[0].TurnID != turn {
+		t.Fatalf("parked refusal continuation = %+v", trail.Continuations)
+	}
+}
