@@ -1,5 +1,6 @@
 """The declared environment must describe the checkout, not the call."""
 
+import json
 import shutil
 from pathlib import Path
 import tempfile
@@ -57,7 +58,7 @@ class EnvironmentIdentityTests(unittest.TestCase):
             "a per-invocation value reached it",
         )
 
-    def test_each_private_lifecycle_owner_participates_in_batch_source_identity(self):
+    def test_private_scheduler_sources_participate_in_batch_source_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scripts = root / "scripts"
@@ -65,19 +66,30 @@ class EnvironmentIdentityTests(unittest.TestCase):
             source = Path(planning.__file__).parent
             shutil.copytree(source / "verification_lifecycle", scripts / "verification_lifecycle",
                             ignore=shutil.ignore_patterns("__pycache__"))
-            for name in ("verification-plan.json", "verification_plan.py", "test-execution.py"):
+            (scripts / "ci_policy").mkdir()
+            for name in ("verification-plan.json", "verification_plan.py", "test-execution.py",
+                         "ci_policy/resources.py", "ci_policy/resources.json"):
                 shutil.copy2(source / name, scripts / name)
             with patch.object(planning, "CATALOG", scripts / "verification-plan.json"), \
                     patch.object(planning, "__file__", str(scripts / "verification_plan.py")):
                 before = planning.compatibility(root, root / "task", CHECKOUT_ENV)
-                for name in ("custody.py", "completion.py", "terminal.py"):
+                for name in ("verification_lifecycle/custody.py", "verification_lifecycle/completion.py",
+                             "verification_lifecycle/terminal.py", "ci_policy/resources.py"):
                     with self.subTest(owner=name):
-                        owner = scripts / "verification_lifecycle" / name
+                        owner = scripts / name
                         original = owner.read_text()
                         owner.write_text(original + "\n# changed exact owner source\n")
                         self.assertNotEqual(planning.compatibility(root, root / "task", CHECKOUT_ENV), before)
                         owner.write_text(original)
                         self.assertEqual(planning.compatibility(root, root / "task", CHECKOUT_ENV), before)
+                policy_file = scripts / "ci_policy" / "resources.json"
+                policy = json.loads(policy_file.read_text())
+                policy["packages"]["example.com/m/fixture"] = {
+                    "rss_mib": policy["default"]["rss_mib"],
+                    "race_worker_cap": 3,
+                }
+                policy_file.write_text(json.dumps(policy))
+                self.assertNotEqual(planning.compatibility(root, root / "task", CHECKOUT_ENV), before)
 
     def test_declared_environment_keeps_the_checkout_inputs(self):
         declared = planning.execution_environment(dict(CHECKOUT_ENV))
