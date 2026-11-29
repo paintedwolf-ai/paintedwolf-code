@@ -966,13 +966,14 @@ func (q *Queries) InsertPromptSubmission(ctx context.Context, arg InsertPromptSu
 	return result.RowsAffected()
 }
 
-const insertSession = `-- name: InsertSession :exec
+const insertSession = `-- name: InsertSession :execrows
 
 INSERT INTO sessions (
     id, project_id, owner_person_id, workspace_root_id, posture, workflow_id, workflow_version,
     agent_type, provider_id, model, parent_session_id, compaction_generation,
-    title, status, created_at, activity_at, updated_at, root_session_id, mode
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+    title, status, created_at, activity_at, updated_at, root_session_id, mode, scratch_name
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(scratch_name) WHERE scratch_name != '' DO NOTHING
 `
 
 type InsertSessionParams struct {
@@ -994,11 +995,12 @@ type InsertSessionParams struct {
 	UpdatedAt       string         `json:"updated_at"`
 	RootSessionID   string         `json:"root_session_id"`
 	Mode            sql.NullString `json:"mode"`
+	ScratchName     string         `json:"scratch_name"`
 }
 
 // Sessions, their transcript messages, and the compaction view sidecar.
-func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
-	_, err := q.db.ExecContext(ctx, insertSession,
+func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertSession,
 		arg.ID,
 		arg.ProjectID,
 		arg.OwnerPersonID,
@@ -1017,8 +1019,12 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.UpdatedAt,
 		arg.RootSessionID,
 		arg.Mode,
+		arg.ScratchName,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const insertSessionEntry = `-- name: InsertSessionEntry :exec
@@ -3236,6 +3242,17 @@ func (q *Queries) RequeueRunningUserPromptSubmissions(ctx context.Context) error
 	return err
 }
 
+const sessionByScratchName = `-- name: SessionByScratchName :one
+SELECT id FROM sessions WHERE scratch_name = ? AND scratch_name != ''
+`
+
+func (q *Queries) SessionByScratchName(ctx context.Context, scratchName string) (string, error) {
+	row := q.db.QueryRowContext(ctx, sessionByScratchName, scratchName)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const sessionHasMessageAfterOrd = `-- name: SessionHasMessageAfterOrd :one
 SELECT EXISTS(
   SELECT 1 FROM messages WHERE session_id = ? AND ord > ?
@@ -3306,6 +3323,17 @@ func (q *Queries) SessionHasMessageBeforeOrd(ctx context.Context, arg SessionHas
 	var has_more int64
 	err := row.Scan(&has_more)
 	return has_more, err
+}
+
+const sessionScratchName = `-- name: SessionScratchName :one
+SELECT scratch_name FROM sessions WHERE id = ?
+`
+
+func (q *Queries) SessionScratchName(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, sessionScratchName, id)
+	var scratch_name string
+	err := row.Scan(&scratch_name)
+	return scratch_name, err
 }
 
 const sessionSeenCrossesLatestFinish = `-- name: SessionSeenCrossesLatestFinish :one

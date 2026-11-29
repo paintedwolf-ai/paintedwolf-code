@@ -1,11 +1,18 @@
 -- Sessions, their transcript messages, and the compaction view sidecar.
 
--- name: InsertSession :exec
+-- name: InsertSession :execrows
 INSERT INTO sessions (
     id, project_id, owner_person_id, workspace_root_id, posture, workflow_id, workflow_version,
     agent_type, provider_id, model, parent_session_id, compaction_generation,
-    title, status, created_at, activity_at, updated_at, root_session_id, mode
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?);
+    title, status, created_at, activity_at, updated_at, root_session_id, mode, scratch_name
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(scratch_name) WHERE scratch_name != '' DO NOTHING;
+
+-- name: SessionScratchName :one
+SELECT scratch_name FROM sessions WHERE id = ?;
+
+-- name: SessionByScratchName :one
+SELECT id FROM sessions WHERE scratch_name = ? AND scratch_name != '';
 
 -- name: GetSession :one
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
