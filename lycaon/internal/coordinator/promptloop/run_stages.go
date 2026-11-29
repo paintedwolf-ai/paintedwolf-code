@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/toolreach"
 
+	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -72,6 +73,8 @@ type turnStreamState struct {
 	// reader projects the last request; it is invalid when its host facts
 	// could not be established.
 	reader prompts.Reader
+
+	decisionCue *completioncue.DecisionBinding
 }
 
 type turnBatchState struct {
@@ -308,6 +311,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 		if err != nil {
 			return out, err
 		}
+		l.observeBatchCompletionCue(sess, sessionID, st, st.history, batchResult)
 		settleRetained(st.history, assistantMsg.ID)
 		batchTurnTools := batchResult.turnTools
 		taskEnqueuedThisTurn := batchResult.taskEnqueuedThisTurn

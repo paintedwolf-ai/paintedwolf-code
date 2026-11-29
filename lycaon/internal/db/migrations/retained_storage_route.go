@@ -21,7 +21,7 @@ func (p Plan) reviewedRetainedRoute() bool {
 	// write estimates. Briefing and publication indexes start empty.
 	// Dropping live_model_outputs and replacing the version reclaim trigger
 	// do not rewrite rows. Workflow manifest storage adds an empty table
-	// and a constant-default column. Watch and checkout usage storage start empty.
+	// and a constant-default column. Watch, checkout usage, and completion cue storage start empty.
 	return p.steps[0].ID == "source-manifests-and-command-records" &&
 		p.steps[0].Checksum == "a063f9ee8df97c3295281631c5fe5e0e082eafd39ca7867ca0994b251df1f5de"
 }

@@ -57,6 +57,7 @@ func (e *Executor) ApplyProgramProgress(
 		return result, err
 	}
 	defer arguments.close()
+	parentOut := tc.Effects.Out
 	tc = freshProgramOwnerContext("update_progress", definition.Contract, p.identity.ExecutionID, p.identity.Scope.ProjectID, p.identity.SessionID, tc)
 	ctx = invocationContext(ctx, tc)
 	ctx, observation, releaseObservation, err := prepareProgramPolicyObservation(ctx, p.frame, p.admission, tc, nil)

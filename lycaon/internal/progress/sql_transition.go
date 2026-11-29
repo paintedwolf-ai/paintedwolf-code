@@ -117,6 +117,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	result.Snapshot = after
 	result.Updated = !slices.Equal(before.Rows, after.Rows)
 	transitions := ClassifyTransitions(before, after)
+	result.CompletedItemIDs = transitions.CompletedItemIDs
 	result.StateChanged = transitions.Changed
 	if len(transitions.ClosedItemIDs) > 0 {
 		result.ClosedItemIDs = transitions.ClosedItemIDs
