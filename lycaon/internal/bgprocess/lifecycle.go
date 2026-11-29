@@ -352,20 +352,20 @@ func (r *ProcessLifecycle) OnExit(sessionID, handle string, fn func()) {
 	}()
 }
 
-func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
+func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Observation {
 	if r == nil || proc == nil {
-		return
+		return confine.Observation{}
 	}
 	r.jobs.mu.Lock()
 	if proc.discarded {
 		// The retained physical drain owns release and closes only after it
 		// finishes; terminal publication must not take that custody away.
 		r.jobs.mu.Unlock()
-		return
+		return confine.Observation{}
 	}
 	if proc.silent || !proc.hasExit || proc.terminalPublished {
 		r.jobs.mu.Unlock()
-		return
+		return confine.Observation{}
 	}
 	proc.terminalPublished = true
 	endEv, emitEnd := r.jobs.finishProjectProcessLocked(proc)
@@ -434,7 +434,8 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 	}
 	if complete != nil {
 		complete(ctx, completion)
-		return
+		return completion.Observation
 	}
 	owned.release()
+	return completion.Observation
 }

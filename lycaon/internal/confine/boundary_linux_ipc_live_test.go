@@ -231,6 +231,15 @@ func TestLinuxIPCIsolatesHostAndSiblingActions(t *testing.T) {
 }
 
 func TestLinuxSessionSocketAcrossCommands(t *testing.T) {
+	testLinuxSessionSocketAcrossCommands(t, false)
+}
+
+func TestLinuxReviewedFolderSocketAcrossCommands(t *testing.T) {
+	testLinuxSessionSocketAcrossCommands(t, true)
+}
+
+func testLinuxSessionSocketAcrossCommands(t *testing.T, reviewed bool) {
+	t.Helper()
 	self := requireLinuxSandbox(t)
 	state, err := os.MkdirTemp("/tmp", "pw-uds-") //nolint:usetesting // Unix socket addresses have a fixed size.
 	testutil.FailErr(t, "create session fixture", err)
@@ -253,8 +262,15 @@ func TestLinuxSessionSocketAcrossCommands(t *testing.T) {
 		return lease
 	}
 	owner, worker := session("owner"), session("worker")
-	listenerPath := filepath.Join(owner.Workspaces.SessionScratch, "service.sock")
-	hostPath := filepath.Join(owner.Workspaces.SessionScratch, "external.sock")
+	directory := owner.Workspaces.SessionScratch
+	unreviewed := owner
+	if reviewed {
+		directory = shortTempDir(t)
+		owner.GrantedWriteRoots = []string{directory}
+		worker.GrantedWriteRoots = []string{directory}
+	}
+	listenerPath := filepath.Join(directory, "service.sock")
+	hostPath := filepath.Join(directory, "external.sock")
 	greeter(t, "unix", hostPath)
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -300,14 +316,21 @@ with socket.socket(socket.AF_UNIX) as client:
 	}
 	probe(owner, "owner", hostPath, "errno 13")
 	probe(owner, "unrelated", listenerPath, "errno 13")
+	if reviewed {
+		probe(unreviewed, "owner", listenerPath, "errno 13")
+		probe(worker, "worker", listenerPath, "errno 13")
+	}
 	alias := filepath.Join(worker.Workspaces.SessionScratch, "other-session.sock")
 	testutil.FailErr(t, "link socket into other session", os.Link(listenerPath, alias))
 	probe(worker, "worker", alias, "errno 13")
-	moved := filepath.Join(owner.Workspaces.SessionScratch, "moved.sock")
+	moved := filepath.Join(directory, "moved.sock")
 	testutil.FailErr(t, "rename session socket", os.Rename(listenerPath, moved))
 	testutil.FailErr(t, "reuse original selector", os.Rename(hostPath, listenerPath))
 	probe(owner, "owner", listenerPath, "errno 13")
 	probe(owner, "owner", moved, "session")
+	if reviewed {
+		return
+	}
 
 	shared, err := os.MkdirTemp("/var/tmp", "pw-shared-") //nolint:usetesting // Exercise the machine-wide directory.
 	testutil.FailErr(t, "create shared directory fixture", err)

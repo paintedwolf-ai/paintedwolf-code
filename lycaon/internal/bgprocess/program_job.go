@@ -33,7 +33,9 @@ type ProgramJobSpec struct {
 	// OnStop runs synchronously before an explicit Stop acknowledgment returns,
 	// outside registry locks, and is not invoked on ordinary exit.
 	OnStop func(reason TerminationReason)
-	Run    func(ctx context.Context, stdout, stderr io.Writer) (ProgramJobResult, error)
+	// OnSettlement receives the published refusal facts after the job finishes.
+	OnSettlement func(context.Context, string, confine.Observation)
+	Run          func(ctx context.Context, stdout, stderr io.Writer) (ProgramJobResult, error)
 }
 
 // ProgramStop carries the evaluator's terminal decision and its rendered feedback.
@@ -152,9 +154,13 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		}
 		r.jobs.pruneCompletedLocked(proc.SessionID)
 		r.jobs.mu.Unlock()
-		r.Output.publishTerminal(context.WithoutCancel(ctx), proc)
+		settleCtx := context.WithoutCancel(ctx)
+		observation := r.Output.publishTerminal(settleCtx, proc)
 		r.sweeper.onJobEnded()
 		close(proc.done)
+		if spec.OnSettlement != nil && len(observation.Refusals.Refusals) > 0 {
+			spec.OnSettlement(settleCtx, handle, observation)
+		}
 	}()
 	return handle, nil
 }
