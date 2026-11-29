@@ -30,7 +30,8 @@ func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
 		t.Fatalf("the foreground did not return after starting its job: %+v", got)
 	}
 
-	jobs := s.h.Sessions.Processes.Background
+	processes := s.h.Sessions.Manager.Processes
+	jobs := processes.Background
 	active := jobs.ActiveJobs(s.session)
 	if len(active) != 1 {
 		t.Fatalf("the foreground must leave one job at the barrier: %+v", active)
@@ -53,7 +54,7 @@ func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
 
 	exit, stopped, err := jobs.Lifecycle.Wait(t.Context(), s.session, handle)
 	testutil.FailErr(t, "wait for background job settlement", err)
-	output, err := s.h.Sessions.Processes.GetBackgroundProcessOutput(t.Context(), s.session, handle)
+	output, err := processes.GetBackgroundProcessOutput(t.Context(), s.session, handle)
 	testutil.FailErr(t, "read settled background output", err)
 	if exit == 0 || stopped {
 		t.Fatalf("background command must fail on its refused write: exit=%d stopped=%t output=%+v", exit, stopped, output)
