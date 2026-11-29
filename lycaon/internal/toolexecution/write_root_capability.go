@@ -23,16 +23,25 @@ func (e *Boundary) preflightWriteRoot(ctx context.Context, tool string, args map
 	if reject != nil {
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, reject)
 	}
-	if request == nil || request.WriteRoot == "" {
+	if request == nil {
 		return nil
 	}
-	if _, policy := confine.AgentPolicyPath(request.WriteRoot, tools.ConfineRootsForAction(*tc)...); policy {
-		if tc.Invocation.Contract.Owner == "terminals" {
-			return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: "POLICY_WRITE_REQUIRES_COMMAND", Data: map[string]any{"path": request.WriteRoot}})
+	for _, root := range request.WriteRoots {
+		if err := e.preflightWriteRootPath(ctx, tool, args, tc, root); err != nil {
+			return err
 		}
-		return e.preparePolicyWrite(tc, request.WriteRoot)
 	}
-	return e.reviewWriteRoot(ctx, tool, args, *tc, request.WriteRoot)
+	return nil
+}
+
+func (e *Boundary) preflightWriteRootPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) error {
+	if _, policy := confine.AgentPolicyPath(root, tools.ConfineRootsForAction(*tc)...); policy {
+		if tc.Invocation.Contract.Owner == "terminals" {
+			return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: "POLICY_WRITE_REQUIRES_COMMAND", Data: map[string]any{"path": root}})
+		}
+		return e.preparePolicyWrite(tc, root)
+	}
+	return e.reviewWriteRoot(ctx, tool, args, *tc, root)
 }
 
 // ReviewRedirectRoot reviews the destination before its producer starts.

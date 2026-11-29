@@ -45,7 +45,7 @@ func (p *trackedOutputPublication) Open(ctx context.Context, destination command
 		return nil, reject
 	}
 	if requested != nil {
-		destination.RequestedWriteRoot = requested.WriteRoot
+		destination.RequestedWriteRoots = requested.WriteRoots
 	}
 	staged, err := p.inner.Open(ctx, destination)
 	if err != nil || staged == nil {
