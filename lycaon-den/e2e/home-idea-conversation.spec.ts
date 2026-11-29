@@ -192,10 +192,29 @@ webE2e("an attachment-only idea opens its chat and sends the file", async ({ pag
     element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
   await expect(page.getByTestId("home-idea-attachment-chip")).toHaveCount(1);
-  await page.getByRole("button", { name: "Start", exact: true }).click();
-  await expect(page.getByTestId("launch-conversation").getByTestId("pending-send-attachment-chips")).toContainText("notes.txt");
+  const reserve = await hold(page, "**/v1/home-starts/*", "PUT");
+  const launch = page.getByTestId("launch-conversation");
+  let launchId: string | null;
+  try {
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await expect(launch.getByTestId("pending-send-attachment-chips")).toContainText("notes.txt");
+    launchId = await launch.getAttribute("data-launch-id");
+  } finally {
+    reserve.release();
+  }
+  if (!launchId) throw new Error("Expected a Home launch ID for the attachment");
   const row = liveChatStage(page).getByTestId("transcript-article-user");
   await expect(row.getByTestId("transcript-attachment-chip")).toContainText("notes.txt", { timeout: 60_000 });
+  const sessionId = await settledChatSessionId(page);
+  const transcript = await apiJson<{ messages: Message[] }>(request, "GET", `/v1/sessions/${sessionId}/messages`);
+  const userRows = transcript.messages.filter((message) => message.role === "user");
+  expect(userRows).toHaveLength(1);
+  expect(userRows[0]).toMatchObject({
+    id: launchId,
+    content_parts: expect.arrayContaining([
+      expect.objectContaining({ origin: "attachment", authority: "none", trust_tier: "untrusted", source: "notes.txt" }),
+    ]),
+  });
 });
 
 webE2e("Stop before the engine answers sends nothing and keeps the idea", async ({ page, request }) => {
