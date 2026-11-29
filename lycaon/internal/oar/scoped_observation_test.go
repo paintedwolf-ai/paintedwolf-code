@@ -108,7 +108,8 @@ func TestScopedRuleObservationKeepsConcurrentWitnessesSeparate(t *testing.T) {
 			!reflect.DeepEqual(got.result.Trace, want.result.Trace) {
 			t.Fatalf("%s: scoped decision or trace differs from unscoped: %+v versus %+v", tool, got.result, want.result)
 		}
-		if len(got.steps) != 1 || len(want.steps) != 1 || !reflect.DeepEqual(got.steps, want.steps) {
+		if len(got.steps) != 1 || len(want.steps) != 1 || len(got.steps[0].Resolutions) != 1 ||
+			!reflect.DeepEqual(got.steps, want.steps) {
 			t.Fatalf("%s: scoped steps = %+v, want one matching resolution %+v", tool, got.steps, want.steps)
 		}
 		if !reflect.DeepEqual(got.recorder.Hits, want.recorder.Hits) || len(got.recorder.Conditions) != len(want.recorder.Conditions) ||
@@ -121,5 +122,7 @@ func TestScopedRuleObservationKeepsConcurrentWitnessesSeparate(t *testing.T) {
 				t.Fatalf("%s: scoped vectors at %s = %+v, want %+v", tool, site, actual, hit.Vectors)
 			}
 		}
+		t.Logf("%s decision=%s/%s next_step=%s branch_hits=%d condition_sites=%d", tool,
+			a.Effect, a.Code, got.steps[0].Resolutions[0].Outcome, len(got.recorder.Hits), len(got.recorder.Conditions))
 	}
 }
