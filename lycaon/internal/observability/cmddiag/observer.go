@@ -103,6 +103,7 @@ func (o *Observer) Submit(obs Observation) bool {
 	if o == nil || !o.enabled {
 		return false
 	}
+	snapshot := obs
 	return o.SubmitTask(Task{
 		SessionID:  obs.SessionID,
 		ProgramID:  obs.ProgramID,
