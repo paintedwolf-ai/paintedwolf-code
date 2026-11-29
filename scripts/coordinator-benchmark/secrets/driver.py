@@ -26,6 +26,7 @@ from wea.provenance import inspect_harness_source, inspect_product_source
 
 from lifecycle import confirmed_reset, unavailable_restore
 from vault_recovery import vault_recovery
+from protected_answer import protected_answer
 from generated_origin import generated_origin
 from composer_export import composer_export
 from backup_restore import backup_restore
@@ -111,7 +112,7 @@ def run(args, command):
     actual_platform = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
-    variants = {"A03": {"stale-editor-range"}, "D01": {"sarif-export", "training-capture", "backup-restore", "transcript-export", "transcript-insert", "index", "search-export"}, "L01": {"unavailable-restore"}, "V02": {"missing-key", "corrupt-vault", "confirmed-reset"}, "A01": {"generate-chat", "generate-project", "settings-enter", "file-mark", "already-protected", "composer-mark"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
+    variants = {"A03": {"stale-editor-range"}, "D01": {"sarif-export", "training-capture", "backup-restore", "transcript-export", "transcript-insert", "index", "search-export"}, "L01": {"unavailable-restore"}, "V02": {"missing-key", "corrupt-vault", "confirmed-reset"}, "A01": {"protected-answer", "generate-chat", "generate-project", "settings-enter", "file-mark", "already-protected", "composer-mark"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
     if family not in variants or variant not in variants[family]:
         raise ValueError("unknown driver selector")
     if family in {"J01", "J03", "A01", "A03", "V02", "L01", "D01"} and not (args.engine and args.engine_root):
@@ -140,6 +141,8 @@ def run(args, command):
             expected, actual, facts = confirmed_reset(args, scratch, tokens)
         elif family == "V02":
             expected, actual, facts = vault_recovery(args, scratch, variant, tokens)
+        elif (family, variant) == ("A01", "protected-answer"):
+            expected, actual, facts = protected_answer(args, scratch, tokens)
         elif family == "A01" and variant in ("generate-chat", "generate-project"):
             expected, actual, facts = generated_origin(args, scratch, variant.removeprefix("generate-"), tokens)
         elif family == "A01" and variant != "settings-enter":
