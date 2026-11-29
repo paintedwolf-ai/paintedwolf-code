@@ -258,11 +258,11 @@ func TestPromptLoopSoftStopMissingCopyEntersSafeProseCloseout(t *testing.T) {
 	}
 	deps.Nudges.IsSpendCeiling = func(err error) bool { return errors.Is(err, ceilingErr) }
 	// Empty nudge signals unavailable required wind-down copy (e.g. unregistered hint code).
-	deps.Nudges.SpendSoftStopNudge = func(context.Context, *api.Session) HostNudge {
+	deps.Nudges.SpendSoftStopNudge = func(context.Context, *api.Session, prompts.Reader) HostNudge {
 		return HostNudge{}
 	}
 	var closeoutCause TurnCloseoutCause
-	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ string, cause TurnCloseoutCause) HostNudge {
+	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause TurnCloseoutCause) HostNudge {
 		closeoutCause = cause
 		return HostNudge{Content: "Give the final prose closeout."}
 	}
