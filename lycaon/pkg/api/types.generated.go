@@ -1302,6 +1302,13 @@ type BriefingResult struct {
 	EvidenceRef BriefingEvidenceRef      `json:"evidence_ref"`
 }
 
+// BriefingSectionFailure
+type BriefingSectionFailure struct {
+	SectionID string               `json:"section_id"`
+	Stage     BriefingFailureStage `json:"stage"`
+	Kind      BriefingFailureKind  `json:"kind"`
+}
+
 // BriefingSnapshot
 type BriefingSnapshot struct {
 	ProfileID        string         `json:"profile_id"`
@@ -1321,13 +1328,15 @@ type BriefingSnapshot struct {
 	ReconcileAfterAt string          `json:"reconcile_after_at,omitempty"`
 	Result           *BriefingResult `json:"result,omitempty"`
 	// Sections an active attempt is still producing, in profile order.
-	PendingSections   []string              `json:"pending_sections"`
-	RegenerateOutcome string                `json:"regenerate_outcome,omitempty"`
-	LinkedIntent      *BriefingLinkedIntent `json:"linked_intent,omitempty"`
-	Outcome           BriefingOutcome       `json:"outcome"`
-	ErrorCode         string                `json:"error_code"`
-	ErrorMessage      string                `json:"error_message"`
-	UpdatedAt         string                `json:"updated_at,omitempty"`
+	PendingSections []string `json:"pending_sections"`
+	// Typed failures from the latest failed attempt, in profile order.
+	SectionFailures   []BriefingSectionFailure `json:"section_failures"`
+	RegenerateOutcome string                   `json:"regenerate_outcome,omitempty"`
+	LinkedIntent      *BriefingLinkedIntent    `json:"linked_intent,omitempty"`
+	Outcome           BriefingOutcome          `json:"outcome"`
+	ErrorCode         string                   `json:"error_code"`
+	ErrorMessage      string                   `json:"error_message"`
+	UpdatedAt         string                   `json:"updated_at,omitempty"`
 }
 
 // BriefingSummarySection

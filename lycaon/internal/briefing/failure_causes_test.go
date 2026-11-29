@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type scriptedGenerator struct {
@@ -40,52 +41,52 @@ func TestClassifySectionFailuresSeparatesGeneratorAndParserStages(t *testing.T) 
 		name      string
 		err       error
 		callerErr error
-		wantStage FailureStage
-		wantKind  FailureKind
+		wantStage api.BriefingFailureStage
+		wantKind  api.BriefingFailureKind
 		wantSub   string
 	}{
 		{
 			name:      "slot busy",
 			err:       llm.ErrLiteBusy,
-			wantStage: StageAdmission,
-			wantKind:  FailureSlotBusy,
+			wantStage: api.BriefingFailureStageAdmission,
+			wantKind:  api.BriefingFailureKindSlotBusy,
 			wantSub:   "admission failed (utility slot busy)",
 		},
 		{
 			name:      "unavailable model",
 			err:       llm.ErrUtilityProviderUnconfigured,
-			wantStage: StageAdmission,
-			wantKind:  FailureUnavailableGenerator,
+			wantStage: api.BriefingFailureStageAdmission,
+			wantKind:  api.BriefingFailureKindUnavailableGenerator,
 			wantSub:   "admission failed (utility model unavailable)",
 		},
 		{
 			name:      "screen withheld",
 			err:       llm.ErrModelRequestSecretWithheld,
-			wantStage: StageScreening,
-			wantKind:  FailureScreeningFailed,
+			wantStage: api.BriefingFailureStageScreening,
+			wantKind:  api.BriefingFailureKindScreeningFailed,
 			wantSub:   "protected content withheld",
 		},
 		{
 			name:      "evidence deadline",
 			err:       &llm.ModelEvidenceWaitError{Stage: secretmatch.FaultStageManagedSecretStore, Err: context.DeadlineExceeded},
 			callerErr: context.DeadlineExceeded,
-			wantStage: StageEvidenceReconciliation,
-			wantKind:  FailureDeadlineExceeded,
+			wantStage: api.BriefingFailureStageEvidenceReconciliation,
+			wantKind:  api.BriefingFailureKindDeadlineExceeded,
 			wantSub:   "credential evidence check timed out",
 		},
 		{
 			name:      "evidence canceled",
 			err:       &llm.ModelEvidenceWaitError{Stage: secretmatch.FaultStageManagedSecretStore, Err: context.Canceled},
 			callerErr: context.Canceled,
-			wantStage: StageEvidenceReconciliation,
-			wantKind:  FailureCanceled,
+			wantStage: api.BriefingFailureStageEvidenceReconciliation,
+			wantKind:  api.BriefingFailureKindCanceled,
 			wantSub:   "credential evidence check canceled",
 		},
 		{
 			name:      "provider failure hides raw body and path",
 			err:       errors.New("POST https://api.example/v1: sk-secret-9999 /Users/alice/.env"),
-			wantStage: StageGeneration,
-			wantKind:  FailureProviderFailed,
+			wantStage: api.BriefingFailureStageGeneration,
+			wantKind:  api.BriefingFailureKindProviderFailed,
 			wantSub:   "provider request failed",
 		},
 	}
@@ -107,11 +108,11 @@ func TestClassifySectionFailuresSeparatesGeneratorAndParserStages(t *testing.T) 
 	}
 
 	emptyErr := classifyParseError("change", ErrNoText)
-	if emptyErr.Kind != FailureEmptyOutput || !errors.Is(emptyErr, ErrNoText) {
+	if emptyErr.Kind != api.BriefingFailureKindEmptyOutput || !errors.Is(emptyErr, ErrNoText) {
 		t.Fatalf("blank parse classification = %+v", emptyErr)
 	}
 	malformedErr := classifyParseError("change", errors.New("contract unbounded"))
-	if malformedErr.Kind != FailureMalformedOutput || errors.Is(malformedErr, ErrNoText) {
+	if malformedErr.Kind != api.BriefingFailureKindMalformedOutput || errors.Is(malformedErr, ErrNoText) {
 		t.Fatalf("malformed contract classification = %+v", malformedErr)
 	}
 }

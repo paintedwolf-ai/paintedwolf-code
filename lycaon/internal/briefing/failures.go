@@ -8,40 +8,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-)
-
-// FailureStage names the host step where a briefing section or attempt failed.
-type FailureStage string
-
-const (
-	StageQueue                  FailureStage = "queue"
-	StageAdmission              FailureStage = "admission"
-	StageEvidenceReconciliation FailureStage = "evidence_reconciliation"
-	StageScreening              FailureStage = "screening"
-	StageGeneration             FailureStage = "generation"
-	StageParse                  FailureStage = "parse"
-)
-
-// FailureKind classifies why a briefing section did not produce text.
-type FailureKind string
-
-const (
-	FailureUnavailableGenerator FailureKind = "unavailable_generator"
-	FailureSlotBusy             FailureKind = "slot_busy"
-	FailureQueueExpired         FailureKind = "queue_expired"
-	FailureScreeningFailed      FailureKind = "screening_failed"
-	FailureDeadlineExceeded     FailureKind = "deadline_exceeded"
-	FailureCanceled             FailureKind = "canceled"
-	FailureProviderFailed       FailureKind = "provider_failed"
-	FailureEmptyOutput          FailureKind = "empty_output"
-	FailureMalformedOutput      FailureKind = "malformed_output"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SectionFailureError pairs one section's typed failure with a safe bounded summary.
 type SectionFailureError struct {
 	SectionID string
-	Stage     FailureStage
-	Kind      FailureKind
+	Stage     api.BriefingFailureStage
+	Kind      api.BriefingFailureKind
 	Summary   string
 	Cause     error
 }
@@ -87,16 +61,16 @@ func classifyParseError(sectionID string, parseErr error) *SectionFailureError {
 	if errors.Is(parseErr, ErrNoText) {
 		return &SectionFailureError{
 			SectionID: sectionID,
-			Stage:     StageParse,
-			Kind:      FailureEmptyOutput,
+			Stage:     api.BriefingFailureStageParse,
+			Kind:      api.BriefingFailureKindEmptyOutput,
 			Summary:   ErrNoText.Error(),
 			Cause:     parseErr,
 		}
 	}
 	return &SectionFailureError{
 		SectionID: sectionID,
-		Stage:     StageParse,
-		Kind:      FailureMalformedOutput,
+		Stage:     api.BriefingFailureStageParse,
+		Kind:      api.BriefingFailureKindMalformedOutput,
 		Summary:   "briefing output did not match section contract",
 		Cause:     parseErr,
 	}
@@ -117,16 +91,16 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 		if errors.Is(evidenceWait.Err, context.DeadlineExceeded) || errors.Is(callerErr, context.DeadlineExceeded) {
 			return &SectionFailureError{
 				SectionID: sectionID,
-				Stage:     StageEvidenceReconciliation,
-				Kind:      FailureDeadlineExceeded,
+				Stage:     api.BriefingFailureStageEvidenceReconciliation,
+				Kind:      api.BriefingFailureKindDeadlineExceeded,
 				Summary:   "credential evidence check timed out",
 				Cause:     genErr,
 			}
 		}
 		return &SectionFailureError{
 			SectionID: sectionID,
-			Stage:     StageEvidenceReconciliation,
-			Kind:      FailureCanceled,
+			Stage:     api.BriefingFailureStageEvidenceReconciliation,
+			Kind:      api.BriefingFailureKindCanceled,
 			Summary:   "credential evidence check canceled",
 			Cause:     genErr,
 		}
@@ -138,8 +112,8 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 			if errors.Is(screenFault.Err, context.DeadlineExceeded) || errors.Is(callerErr, context.DeadlineExceeded) {
 				return &SectionFailureError{
 					SectionID: sectionID,
-					Stage:     StageEvidenceReconciliation,
-					Kind:      FailureDeadlineExceeded,
+					Stage:     api.BriefingFailureStageEvidenceReconciliation,
+					Kind:      api.BriefingFailureKindDeadlineExceeded,
 					Summary:   "credential evidence check timed out",
 					Cause:     genErr,
 				}
@@ -147,8 +121,8 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 			if errors.Is(screenFault.Err, context.Canceled) || errors.Is(callerErr, context.Canceled) {
 				return &SectionFailureError{
 					SectionID: sectionID,
-					Stage:     StageEvidenceReconciliation,
-					Kind:      FailureCanceled,
+					Stage:     api.BriefingFailureStageEvidenceReconciliation,
+					Kind:      api.BriefingFailureKindCanceled,
 					Summary:   "credential evidence check canceled",
 					Cause:     genErr,
 				}
@@ -156,8 +130,8 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 		}
 		return &SectionFailureError{
 			SectionID: sectionID,
-			Stage:     StageScreening,
-			Kind:      FailureScreeningFailed,
+			Stage:     api.BriefingFailureStageScreening,
+			Kind:      api.BriefingFailureKindScreeningFailed,
 			Summary:   "protected content screen failed",
 			Cause:     genErr,
 		}
@@ -173,8 +147,8 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 		}
 		return &SectionFailureError{
 			SectionID: sectionID,
-			Stage:     StageScreening,
-			Kind:      FailureScreeningFailed,
+			Stage:     api.BriefingFailureStageScreening,
+			Kind:      api.BriefingFailureKindScreeningFailed,
 			Summary:   summary,
 			Cause:     genErr,
 		}
@@ -183,8 +157,8 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 	if errors.Is(cause, llm.ErrLiteBusy) {
 		return &SectionFailureError{
 			SectionID: sectionID,
-			Stage:     StageAdmission,
-			Kind:      FailureSlotBusy,
+			Stage:     api.BriefingFailureStageAdmission,
+			Kind:      api.BriefingFailureKindSlotBusy,
 			Summary:   "admission failed (utility slot busy)",
 			Cause:     genErr,
 		}
@@ -193,8 +167,8 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 	if llm.IsUnavailableUtilityError(cause) {
 		return &SectionFailureError{
 			SectionID: sectionID,
-			Stage:     StageAdmission,
-			Kind:      FailureUnavailableGenerator,
+			Stage:     api.BriefingFailureStageAdmission,
+			Kind:      api.BriefingFailureKindUnavailableGenerator,
 			Summary:   "admission failed (utility model unavailable)",
 			Cause:     genErr,
 		}
@@ -203,8 +177,8 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 	if errors.Is(cause, context.DeadlineExceeded) || llm.UtilityBudgetExceeded(cause) || errors.Is(callerErr, context.DeadlineExceeded) {
 		return &SectionFailureError{
 			SectionID: sectionID,
-			Stage:     StageGeneration,
-			Kind:      FailureDeadlineExceeded,
+			Stage:     api.BriefingFailureStageGeneration,
+			Kind:      api.BriefingFailureKindDeadlineExceeded,
 			Summary:   "generation deadline exceeded",
 			Cause:     genErr,
 		}
@@ -213,8 +187,8 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 	if errors.Is(cause, context.Canceled) || errors.Is(callerErr, context.Canceled) {
 		return &SectionFailureError{
 			SectionID: sectionID,
-			Stage:     StageGeneration,
-			Kind:      FailureCanceled,
+			Stage:     api.BriefingFailureStageGeneration,
+			Kind:      api.BriefingFailureKindCanceled,
 			Summary:   "generation canceled",
 			Cause:     genErr,
 		}
@@ -222,8 +196,8 @@ func classifyGenerationError(sectionID string, genErr, callerErr error) *Section
 
 	return &SectionFailureError{
 		SectionID: sectionID,
-		Stage:     StageGeneration,
-		Kind:      FailureProviderFailed,
+		Stage:     api.BriefingFailureStageGeneration,
+		Kind:      api.BriefingFailureKindProviderFailed,
 		Summary:   "provider request failed",
 		Cause:     genErr,
 	}
@@ -239,19 +213,17 @@ func formatSectionFailures(failures []*SectionFailureError) string {
 	return strings.Join(parts, "; ")
 }
 
-func formatAttemptStageFailure(r resolved, stage FailureStage, kind FailureKind, summary string, cause error) string {
+func attemptStageFailure(r resolved, code string, stage api.BriefingFailureStage, kind api.BriefingFailureKind, summary string) Failure {
+	item := SectionFailureError{Stage: stage, Kind: kind, Summary: summary}
 	if len(r.missing) == 0 {
-		return (&SectionFailureError{Stage: stage, Kind: kind, Summary: summary, Cause: cause}).PublicSummary()
+		return Failure{Code: code, Message: item.PublicSummary()}
 	}
-	items := make([]*SectionFailureError, 0, len(r.missing))
+	sections := make([]api.BriefingSectionFailure, 0, len(r.missing))
+	text := make([]string, 0, len(r.missing))
 	for _, idx := range r.missing {
-		items = append(items, &SectionFailureError{
-			SectionID: r.request.Sections[idx].ID,
-			Stage:     stage,
-			Kind:      kind,
-			Summary:   summary,
-			Cause:     cause,
-		})
+		item.SectionID = r.request.Sections[idx].ID
+		sections = append(sections, api.BriefingSectionFailure{SectionID: item.SectionID, Stage: stage, Kind: kind})
+		text = append(text, item.PublicSummary())
 	}
-	return formatSectionFailures(items)
+	return Failure{Code: code, Message: strings.Join(text, "; "), Sections: sections}
 }

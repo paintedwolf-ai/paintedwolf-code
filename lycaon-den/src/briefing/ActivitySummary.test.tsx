@@ -58,7 +58,7 @@ describe("ActivitySummary", () => {
         state={{
           kind: "missing",
           purpose: generated("Runs the tests."),
-          changeError: "Admission: admission failed (utility slot busy).",
+          changeError: { section_id: "change", stage: "admission", kind: "slot_busy" },
         }}
         running={false}
         onRetry={() => {}}
@@ -66,9 +66,7 @@ describe("ActivitySummary", () => {
     ));
     const box = region(view.container);
     expect(box.querySelector('[data-section="intent"]')?.textContent).toContain("Intent: Runs the tests.");
-    expect(box.querySelector('[data-section="outcome"]')?.textContent).toContain(
-      "Outcome: Admission: admission failed (utility slot busy).",
-    );
+    expect(box.querySelector('[data-section="outcome"]')?.getAttribute("data-failure-kind")).toBe("slot_busy");
   });
 
   it("says a running activity's result comes later, and a pending change is still being written", () => {

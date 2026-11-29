@@ -60,7 +60,7 @@ func (p fixtureProfile) Resolve(_ context.Context, target briefing.Target) (brie
 	if ref.Generate {
 		section.Mode, section.Prompt = briefing.Generated, briefing.Prompt{System: "s", User: ref.Text, MaxTokens: 40}
 	}
-	return briefing.Request{ProjectID: target.ProjectID, ProfileID: p.ID(), Version: p.Version(), TargetKey: ref.Key, TargetKind: "activity",
+	return briefing.Request{ProjectID: target.ProjectID, ProfileID: p.ID(), Version: p.Version(), TargetKey: ref.Key, TargetKind: briefing.TargetActivity,
 		TargetJSON: string(target.Ref), ScopeFingerprint: ref.Key, Manual: target.Manual, Policy: p.policy, Sections: []briefing.SectionPlan{section}}, nil
 }
 

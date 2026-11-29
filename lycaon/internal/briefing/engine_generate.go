@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *Engine) generate(ctx context.Context, r resolved, attempt string, stored map[string]Result) {
@@ -51,7 +52,11 @@ func (e *Engine) generate(ctx context.Context, r resolved, attempt string, store
 	// Any section left without text fails the attempt; generated sections stay
 	// stored, so a retry asks only for the rest.
 	if len(failures) > 0 {
-		e.fail(settleCtx, r, attempt, Failure{Code: CodeGenerationFailed, Message: formatSectionFailures(failures)})
+		sections := make([]api.BriefingSectionFailure, 0, len(failures))
+		for _, failure := range failures {
+			sections = append(sections, api.BriefingSectionFailure{SectionID: failure.SectionID, Stage: failure.Stage, Kind: failure.Kind})
+		}
+		e.fail(settleCtx, r, attempt, Failure{Code: CodeGenerationFailed, Message: formatSectionFailures(failures), Sections: sections})
 		return
 	}
 	if _, err := e.settle(settleCtx, r, attempt, stored); err != nil && !errors.Is(err, errSuperseded) {
@@ -88,8 +93,8 @@ func (e *Engine) generateSection(ctx context.Context, r resolved, section Sectio
 	} else if section.Fallback == "" {
 		return Result{}, &SectionFailureError{
 			SectionID: section.ID,
-			Stage:     StageAdmission,
-			Kind:      FailureUnavailableGenerator,
+			Stage:     api.BriefingFailureStageAdmission,
+			Kind:      api.BriefingFailureKindUnavailableGenerator,
 			Summary:   "admission failed (utility model unavailable)",
 		}
 	}
@@ -106,7 +111,7 @@ func (e *Engine) fail(ctx context.Context, r resolved, attempt string, failure F
 	}
 	if settled.Applied && e.publisher != nil {
 		snap := Snapshot{ProfileID: request.ProfileID, TargetKey: request.TargetKey, Status: StatusFailed, AttemptID: attempt,
-			Epoch: r.epoch, Revision: settled.Revision, ErrorCode: failure.Code, Error: failure.Message}
+			Epoch: r.epoch, Revision: settled.Revision, ErrorCode: failure.Code, Error: failure.Message, SectionFailures: failure.Sections}
 		e.publisher.PublishSnapshot(ctx, request.ProjectID, snap)
 	}
 }

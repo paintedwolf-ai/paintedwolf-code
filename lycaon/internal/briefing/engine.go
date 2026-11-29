@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Engine resolves targets against stored results and generates only missing
@@ -158,6 +160,7 @@ func (e *Engine) request(ctx context.Context, r resolved) (Snapshot, error) {
 	if started.Cooling != nil {
 		snap := r.snapshot(StatusFailed, attempt, "", started.Revision, stored)
 		snap.ErrorCode, snap.Error = started.Cooling.Code, started.Cooling.Message
+		snap.SectionFailures = started.Cooling.Sections
 		return snap, nil
 	}
 	snap := r.snapshot(StatusPending, attempt, "", started.Revision, stored)
@@ -188,13 +191,13 @@ func (e *Engine) request(ctx context.Context, r resolved) (Snapshot, error) {
 		Manual: request.Manual, Policy: request.Policy,
 		Run: func(ctx context.Context) { e.generate(ctx, run, attempt, stored) },
 		Expired: func(ctx context.Context) {
-			msg := formatAttemptStageFailure(run, StageQueue, FailureQueueExpired, ErrQueueExpired.Error(), ErrQueueExpired)
-			e.fail(ctx, run, attempt, Failure{Code: CodeQueueExpired, Message: msg})
+			failure := attemptStageFailure(run, CodeQueueExpired, api.BriefingFailureStageQueue, api.BriefingFailureKindQueueExpired, ErrQueueExpired.Error())
+			e.fail(ctx, run, attempt, failure)
 		},
 	}
 	if _, err := e.scheduler.Submit(ctx, job); err != nil {
-		msg := formatAttemptStageFailure(r, StageAdmission, FailureSlotBusy, "admission failed ("+err.Error()+")", err)
-		e.fail(context.WithoutCancel(ctx), r, attempt, Failure{Code: CodeAdmissionRefused, Message: msg})
+		failure := attemptStageFailure(r, CodeAdmissionRefused, api.BriefingFailureStageAdmission, api.BriefingFailureKindSlotBusy, "admission failed")
+		e.fail(context.WithoutCancel(ctx), r, attempt, failure)
 		return Snapshot{}, err
 	}
 	return snap, nil

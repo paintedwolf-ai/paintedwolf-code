@@ -1,16 +1,28 @@
-import type { BriefingSummarySection } from "../api/types.ts";
+import type { BriefingFailureKind, BriefingSectionFailure, BriefingSummarySection } from "../api/types.ts";
 import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { BriefingInline, BriefingMark } from "./BriefingSummary.tsx";
 import { briefingCopy } from "./briefing-copy.ts";
 import { SUMMARY_FADE_CLASS, createSummaryFade } from "./summary-fade.ts";
+
+const summaryFailureCopy: Record<BriefingFailureKind, string> = {
+  unavailable_generator: "The summary model is unavailable.",
+  slot_busy: "The summary model is busy.",
+  queue_expired: "The summary request expired while waiting.",
+  screening_failed: "The host could not send the summary request after screening.",
+  deadline_exceeded: "The summary request expired.",
+  canceled: "The summary request was canceled.",
+  provider_failed: "The model provider could not generate the summary.",
+  empty_output: "The summary model returned no text.",
+  malformed_output: "The model returned a summary in an unsupported format.",
+};
 
 export type ActivitySummaryText = Pick<BriefingSummarySection, "text" | "source">;
 
 /** What an opened activity's summary region shows. */
 export type ActivitySummaryState =
   | { kind: "pending"; purpose?: ActivitySummaryText }
-  | { kind: "ready"; purpose?: ActivitySummaryText; change?: ActivitySummaryText; purposeError?: string; changeError?: string; recordId: string }
-  | { kind: "missing"; purpose?: ActivitySummaryText; purposeError?: string; changeError?: string };
+  | { kind: "ready"; purpose?: ActivitySummaryText; change?: ActivitySummaryText; purposeError?: BriefingSectionFailure; changeError?: BriefingSectionFailure; recordId: string }
+  | { kind: "missing"; purpose?: ActivitySummaryText; purposeError?: BriefingSectionFailure; changeError?: BriefingSectionFailure };
 
 type Props = {
   state: ActivitySummaryState;
@@ -27,7 +39,7 @@ export function SummaryLine(props: {
   id: string;
   label?: string;
   summary?: ActivitySummaryText;
-  error?: string;
+  error?: BriefingSectionFailure;
   waiting?: string;
   missing?: boolean;
   onRetry?: () => void;
@@ -62,6 +74,8 @@ export function SummaryLine(props: {
       ref={(el) => (section = el)}
       class="den-activity-summary__section"
       data-section={props.id}
+      data-failure-kind={props.missing && !props.summary?.text ? props.error?.kind : undefined}
+      data-failure-stage={props.missing && !props.summary?.text ? props.error?.stage : undefined}
       data-held={held && !expanded() ? "" : undefined}
       data-clamped={clamped() && !expanded() ? "" : undefined}
     >
@@ -71,7 +85,7 @@ export function SummaryLine(props: {
           <Show when={props.label}>{(label) => <><strong class="den-briefing-summary__label">{label()}:</strong>{" "}</>}</Show>
           <Show when={props.summary?.text} keyed fallback={
             <span class="den-briefing-summary__waiting">
-              {props.missing ? (props.error || briefingCopy.notArrived) : props.waiting}
+              {props.missing ? (props.error ? summaryFailureCopy[props.error.kind] : briefingCopy.notArrived) : props.waiting}
             </span>
           }>
             {(text) => <BriefingInline text={text} />}

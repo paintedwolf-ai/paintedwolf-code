@@ -7148,6 +7148,15 @@ export interface components {
             receipt_id?: string;
             exit_code?: number;
         };
+        /** @enum {string} */
+        BriefingFailureStage: "queue" | "admission" | "evidence_reconciliation" | "screening" | "generation" | "parse";
+        /** @enum {string} */
+        BriefingFailureKind: "unavailable_generator" | "slot_busy" | "queue_expired" | "screening_failed" | "deadline_exceeded" | "canceled" | "provider_failed" | "empty_output" | "malformed_output";
+        BriefingSectionFailure: {
+            section_id: string;
+            stage: components["schemas"]["BriefingFailureStage"];
+            kind: components["schemas"]["BriefingFailureKind"];
+        };
         BriefingSnapshot: {
             /** @enum {string} */
             profile_id: "source_step" | "tool_activity" | "worker_result";
@@ -7176,6 +7185,8 @@ export interface components {
             result?: components["schemas"]["BriefingResult"];
             /** @description Sections an active attempt is still producing, in profile order. */
             pending_sections: string[];
+            /** @description Typed failures from the latest failed attempt, in profile order. */
+            section_failures: components["schemas"]["BriefingSectionFailure"][];
             /** @enum {string} */
             regenerate_outcome?: "inputs_unchanged" | "started";
             linked_intent?: components["schemas"]["BriefingLinkedIntent"];
@@ -32521,6 +32532,9 @@ export type BriefingSummarySection = components["schemas"]["BriefingSummarySecti
 export type BriefingResult = components["schemas"]["BriefingResult"];
 export type BriefingLinkedIntent = components["schemas"]["BriefingLinkedIntent"];
 export type BriefingOutcome = components["schemas"]["BriefingOutcome"];
+export type BriefingFailureStage = components["schemas"]["BriefingFailureStage"];
+export type BriefingFailureKind = components["schemas"]["BriefingFailureKind"];
+export type BriefingSectionFailure = components["schemas"]["BriefingSectionFailure"];
 export type BriefingSnapshot = components["schemas"]["BriefingSnapshot"];
 export type BriefingEvent = components["schemas"]["BriefingEvent"];
 export type BriefingRecordItem = components["schemas"]["BriefingRecordItem"];

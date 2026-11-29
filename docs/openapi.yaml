@@ -19035,6 +19035,42 @@ components:
         exit_code:
           x-go-pointer: true
           type: integer
+    BriefingFailureStage:
+      type: string
+      enum:
+        - queue
+        - admission
+        - evidence_reconciliation
+        - screening
+        - generation
+        - parse
+    BriefingFailureKind:
+      type: string
+      enum:
+        - unavailable_generator
+        - slot_busy
+        - queue_expired
+        - screening_failed
+        - deadline_exceeded
+        - canceled
+        - provider_failed
+        - empty_output
+        - malformed_output
+    BriefingSectionFailure:
+      x-go-generate: true
+      type: object
+      required:
+        - section_id
+        - stage
+        - kind
+      additionalProperties: false
+      properties:
+        section_id:
+          type: string
+        stage:
+          $ref: '#/components/schemas/BriefingFailureStage'
+        kind:
+          $ref: '#/components/schemas/BriefingFailureKind'
     BriefingSnapshot:
       x-go-generate: true
       type: object
@@ -19048,6 +19084,7 @@ components:
         - revision
         - status
         - pending_sections
+        - section_failures
         - outcome
         - error_code
         - error_message
@@ -19111,6 +19148,11 @@ components:
           description: Sections an active attempt is still producing, in profile order.
           items:
             type: string
+        section_failures:
+          type: array
+          description: Typed failures from the latest failed attempt, in profile order.
+          items:
+            $ref: '#/components/schemas/BriefingSectionFailure'
         regenerate_outcome:
           type: string
           enum:
