@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/observability/watchdiag"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -54,6 +55,11 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if !completion.TerminationReason.DeliversToSession() {
 		return
 	}
+	if waits, ok := m.waits.(interface {
+		WaitReportPending(context.Context, string, string)
+	}); ok {
+		waits.WaitReportPending(ctx, completion.SessionID, completion.Handle)
+	}
 	sess, err := m.store.Get(ctx, completion.SessionID)
 	if err == nil && sess != nil && len(completion.Stages) > 0 &&
 		(completion.OriginTool == verification.ProducerVerify || completion.OriginTool == verification.ProducerCommand) {
@@ -62,6 +68,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 			Command: hostcmd.CommandLine(completion.Stages), ExitCode: completion.ExitCode,
 			Verdict: verification.BackgroundOutcome(completion), Cwd: completion.Cwd,
 			SourceRevision: completion.SourceRevision, SourceRootDigest: completion.SourceRootDigest,
+			UserIntentID: completion.UserIntentID, WorkflowRunID: completion.WorkflowRunID,
 		}, completion.FinishedAt)
 	}
 	digest := CommandCompletionDigest(completion)
@@ -69,6 +76,14 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		digest = m.withPostToolGuidance(ctx, sess, completion.OriginTool, digest, guidance.ToolResultFacts{
 			Confine: completion.Observation, IndexWatch: completion.IndexWatch,
 		})
+	}
+	if m.Background != nil {
+		safe, err := m.Background.Output.ProjectCapturedText(ctx, completion.ProjectID, completion.RootSessionID, completion.SessionID, "command completion", digest)
+		if err != nil {
+			digest = fmt.Sprintf("handle=%s termination=%s exit_code=%d\nCommand details unavailable.", completion.Handle, completion.TerminationReason, completion.ExitCode)
+		} else {
+			digest = safe
+		}
 	}
 	publishedAt := time.Now().UTC()
 	handle := strings.TrimSpace(completion.Handle)
@@ -80,18 +95,22 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if completion.ExitCode != 0 || completion.Failure != nil || completion.BoundaryRefusal != "" {
 		outcome = "failed"
 	}
-	m.processReports.publish(completion.SessionID, completion.Handle, processReport{
-		occurrenceID: occID,
-		outcome:      outcome,
-		code:         completion.ProgramStop.Code,
-		digest:       digest,
-		exit:         completion.ExitObservation,
-		publishedAt:  publishedAt,
-	})
+	fact := watch.ProcessCompletionFact{
+		OccurrenceID: occID,
+		Handle:       handle,
+		Outcome:      outcome,
+		Code:         completion.ProgramStop.Code,
+		Report:       digest,
+	}
+	observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
+	if err != nil {
+		return
+	}
+	observeProcessReportDelivery(completion.SessionID, handle, occID, completion.ToolCallID, publishedAt)
 	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 		SessionID:   completion.SessionID,
 		ToolCallID:  completion.ToolCallID,
-		Handle:      strings.TrimSpace(completion.Handle),
+		Handle:      handle,
 		Tool:        completion.OriginTool,
 		Phase:       "process_report_published",
 		Outcome:     string(completion.TerminationReason),
@@ -104,14 +123,6 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	}
 	if completion.ExitObservation != nil {
 		env.CommandExitObservation = completion.ExitObservation
-	}
-
-	fact := watch.ProcessCompletionFact{
-		OccurrenceID: occID,
-		Handle:       handle,
-		Outcome:      outcome,
-		Code:         completion.ProgramStop.Code,
-		Report:       digest,
 	}
 
 	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnProcess(completion.SessionID, completion.Handle) {
@@ -128,12 +139,14 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		}
 		if pres.Claimed {
 			completion.ExitObservation.Observe()
+			m.Observe(completion.SessionID, handle)
 			return
 		}
 	}
 
-	if completion.TerminationReason == bgprocess.TerminationStoppedByAgent ||
-		completion.ExitObservation.Observed() {
+	// A stop reports the exit, not refusals the job met before it.
+	stoppedQuietly := completion.TerminationReason == bgprocess.TerminationStoppedByAgent && completion.UnshownRefusals == 0
+	if stoppedQuietly || observed || completion.ExitObservation.Observed() {
 		return
 	}
 	if sess == nil || !sess.IsWorkerChild() {
@@ -145,6 +158,40 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		}
 		m.Guidance.Emit(ctx, completion.SessionID, anchor.ProcessFinished, env)
 	}
+}
+
+func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, publishedAt time.Time) {
+	if !watchdiag.Enabled() {
+		return
+	}
+	watchdiag.Observe(watchdiag.Observation{
+		SessionID:   sessionID,
+		Handle:      handle,
+		ClockDomain: watchdiag.ClockDomainSystem,
+		OwningSource: watchdiag.OwningSource{
+			Component:   "processcontrol",
+			Phase:       watchdiag.PhaseProcessReportPublished,
+			ClockDomain: watchdiag.ClockDomainSystem,
+			EvidenceRef: evidenceRef,
+		},
+		PublicationPhases: []watchdiag.PublicationPhaseFact{
+			{
+				SessionID:    sessionID,
+				Handle:       handle,
+				OccurrenceID: occID,
+				Phase:        watchdiag.PhaseProcessReportPublished,
+				RecordedAt:   publishedAt,
+				ClockDomain:  watchdiag.ClockDomainSystem,
+				OwningSource: watchdiag.OwningSource{
+					Component:   "processcontrol",
+					Phase:       watchdiag.PhaseProcessReportPublished,
+					ClockDomain: watchdiag.ClockDomainSystem,
+					EvidenceRef: evidenceRef,
+				},
+				EvidenceRef: evidenceRef,
+			},
+		},
+	})
 }
 
 func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string, fact watch.ProcessCompletionFact) {

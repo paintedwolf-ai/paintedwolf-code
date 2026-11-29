@@ -82,17 +82,17 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 		Injects:    inj,
 		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		Deliveries: assembly.Deliveries{Watches: adapter},
-		AgentsMDPolicies: func(ctx context.Context, sess *api.Session, _ []api.Message) ([]api.Message, error) {
+		AgentsMD: assembly.AgentsMD{Policies: func(ctx context.Context, sess *api.Session, _ []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 			var hErr error
 			presenceDuringRender, hErr = adapter.HasActionableWatches(ctx, sess)
 			if hErr != nil {
-				return nil, hErr
+				return assembly.AgentsMDPolicyDelivery{}, hErr
 			}
 			if failRender {
-				return nil, errors.New("simulated render failure")
+				return assembly.AgentsMDPolicyDelivery{}, errors.New("simulated render failure")
 			}
-			return nil, nil
-		},
+			return assembly.AgentsMDPolicyDelivery{}, nil
+		}},
 	})
 
 	// Preview renders never reserve or consume matches.

@@ -84,6 +84,7 @@ const (
 	CodeRemotePackageRequiresFreshBoundary = "REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY"
 	CodeSSHHostKeyChanged                  = "SSH_HOST_KEY_CHANGED"
 	CodeSSHHostKeyUnverified               = "SSH_HOST_KEY_UNVERIFIED"
+	CodeSSHAgentIdentitiesRequested        = "SSH_AGENT_IDENTITIES_REQUESTED"
 	CodeSSHAgentUnavailable                = "SSH_AGENT_UNAVAILABLE"
 	CodeSSHRemoteAuthRejected              = "SSH_REMOTE_AUTH_REJECTED"
 )
@@ -133,6 +134,7 @@ var outcomes = [...]Outcome{
 	{CodeRemotePackageRequiresFreshBoundary, DispositionRetry},
 	{CodeSSHHostKeyChanged, DispositionRetry},
 	{CodeSSHHostKeyUnverified, DispositionRetry},
+	{CodeSSHAgentIdentitiesRequested, DispositionRetry},
 	{CodeSSHAgentUnavailable, DispositionRetry},
 	{CodeSSHRemoteAuthRejected, DispositionRetry},
 }

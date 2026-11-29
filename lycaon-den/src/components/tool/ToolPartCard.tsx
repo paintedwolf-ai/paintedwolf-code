@@ -13,7 +13,8 @@ import { subscribeBackgroundProcessStore } from "../../chat/tool/background-proc
 import {
   isPendingWaitPart,
   resolveBlockingHostPhaseLabel,
-  resolveWaitTargetLabel,
+  terminalWaitDeliveryLabel,
+  waitLeaseForCall,
 } from "../../chat/session/wait-target-activity.ts";
 import { ActionCard } from "../action/ActionCard.tsx";
 import { TaskCard } from "../TaskCard.tsx";
@@ -75,8 +76,8 @@ function DescribedToolPartCard(props: Props) {
     const current = part();
     if (!isPendingWaitPart(current, props.activities)) return undefined;
     const hostPhase = resolveBlockingHostPhaseLabel(props.activities, props.sessionId);
-    const target = resolveWaitTargetLabel(current.args, props.sessionId, props.messages ?? []);
-    return hostPhase ?? (target.state !== "condition_default" ? target.label : undefined);
+    const lease = waitLeaseForCall(props.activities, current.toolCallId);
+    return hostPhase ?? terminalWaitDeliveryLabel(lease);
   });
   const action = createMemo(() => {
     const current = part();

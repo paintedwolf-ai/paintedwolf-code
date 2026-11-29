@@ -3,6 +3,7 @@ package sensitivepath_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sensitivepath"
@@ -171,6 +172,68 @@ func TestOrdinaryDevelopmentPathsAreQuiet(t *testing.T) {
 				t.Errorf("%s (%s) matched %s — ordinary work must stay quiet", path, mode, m.ID)
 			}
 		}
+	}
+}
+
+func TestExternalVolumeCatalogLayouts(t *testing.T) {
+	for _, loc := range bundled(t).Locations() {
+		if loc.ID != "external-volumes" {
+			continue
+		}
+		if !loc.ExistingFallback || loc.Protected || loc.Mode != sensitivepath.ModeRead ||
+			!slices.Equal(loc.Paths, []string{"/Volumes", "/media", "/run/media", "/mnt"}) {
+			t.Fatalf("external volume configuration = %+v", loc)
+		}
+		return
+	}
+	t.Fatal("external volume entry missing")
+}
+
+func TestExternalVolumeFallbackPreservesProtectedReview(t *testing.T) {
+	root := t.TempDir()
+	volume := filepath.Join(root, "external-volume")
+	privateDir := filepath.Join(volume, "private")
+	testutil.FailErr(t, "mkdir volume", os.MkdirAll(privateDir, 0o700))
+	ordinary := filepath.Join(volume, "notes.txt")
+	key := filepath.Join(volume, "id_ed25519")
+	absent := filepath.Join(volume, "not-present.txt")
+	for _, name := range []string{ordinary, key} {
+		testutil.FailErr(t, "write fixture", os.WriteFile(name, []byte("fixture"), 0o600))
+	}
+
+	overlay := t.TempDir()
+	catalog := []byte(`
+version: 1
+locations:
+  - id: external-volumes
+    title: An external or network volume
+    mode: read
+    paths: ["` + volume + `"]
+    existing_fallback: true
+  - id: private-volume-dir
+    title: Private volume directory
+    mode: read
+    protected: true
+    paths: ["` + privateDir + `"]
+`)
+	testutil.FailErr(t, "write catalog", os.WriteFile(filepath.Join(overlay, "volumes.yaml"), catalog, 0o600))
+	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlay))
+	testutil.FailErr(t, "load catalog", err)
+
+	if got, ok := cat.ClassifyResolved(ordinary, sensitivepath.ModeRead); !ok || got.ID != "external-volumes" || got.Protected {
+		t.Fatalf("ordinary volume read = %+v/%t", got, ok)
+	}
+	if got, ok := cat.ClassifyResolved(key, sensitivepath.ModeRead); !ok || got.ID != "private-key-file" || !got.Protected {
+		t.Fatalf("key on volume = %+v/%t", got, ok)
+	}
+	if got, ok := cat.ClassifyResolved(volume, sensitivepath.ModeRead); !ok || got.ID != "private-volume-dir" || !got.Protected {
+		t.Fatalf("volume with a protected descendant = %+v/%t", got, ok)
+	}
+	if got, ok := cat.ClassifyResolved(absent, sensitivepath.ModeRead); ok {
+		t.Fatalf("absent file classified as %+v", got)
+	}
+	if got, ok := cat.ClassifyResolved(ordinary, sensitivepath.ModeWrite); ok {
+		t.Fatalf("volume write classified as %+v", got)
 	}
 }
 

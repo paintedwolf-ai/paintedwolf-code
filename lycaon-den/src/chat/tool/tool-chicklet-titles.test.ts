@@ -11,7 +11,6 @@ import {
 
 const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   read: { path: "src/main.go" },
-  inspect_source: { operation: "git_head" },
   write: { path: "README.md" },
   edit: { path: "pkg/foo.go" },
   replace_lines: { path: "pkg/foo.go" },
@@ -57,7 +56,12 @@ const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
     description: "Survey auth flow",
   },
   record_finding: { summary: "Auth middleware blocks token refresh" },
-  update_progress: { content: "- [ ] Wire login form\n- [x] Add tests" },
+  update_progress: {
+    replace: [
+      { label: "Wire login form" },
+      { label: "Add tests", state: "done" },
+    ],
+  },
   render_view: {
     markup: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\" fill=\"#333\"/></svg>",
     mime: "svg",
@@ -164,18 +168,6 @@ describe("tool-chicklet-titles", () => {
     }
   });
 
-  it.each([
-    [{ operation: "read", path: "README.md" }, "README.md"],
-    [{ operation: "list" }, "List files"],
-    [{ operation: "search", pattern: "TODO" }, "TODO"],
-    [{ operation: "query_json" }, "Query JSON"],
-    [{ operation: "query_yaml" }, "Query YAML"],
-    [{ operation: "git_head", path: "nested" }, "Git branch and commit · nested"],
-    [{ operation: "git_head" }, "Git branch and commit"],
-  ] as const)("describes source inspection for %j", (args, title) => {
-    expect(resolveChickletTitle("inspect_source", args)).toBe(title);
-  });
-
   it("allows no-arg tools to show only the tool name", () => {
     const part = toolPartFromCall(
       { id: "tc-git", name: "git_status", args: {} },
@@ -237,9 +229,12 @@ describe("tool-chicklet-titles", () => {
         }),
       ).toBe("Fix the thing");
       const progress = resolveChickletTitle("update_progress", {
-        content: "- [ ] Wire login form\n- [ ] Add tests",
+        replace: [
+          { label: "Wire login form\nWith second line" },
+          { label: "Add tests" },
+        ],
       });
-      expect(progress).toBe("- [ ] Wire login form");
+      expect(progress).toBe("Wire login form +1 more");
       expect(progress).not.toContain("\n");
     });
 

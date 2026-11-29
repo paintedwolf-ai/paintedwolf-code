@@ -9,7 +9,7 @@ fi
 if [[ ! -f "${ROOT}/lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md" ]]; then
   bash "${ROOT}/scripts/licenses-notices.sh"
 fi
-bash "${ROOT}/scripts/ensure-tauri-binaries.sh"
+bash "${ROOT}/scripts/ensure-tauri-binaries.sh" --prepared-decide=publish
 bash "${ROOT}/scripts/toolchain/decide-test.sh" --no-run
 bash "${ROOT}/scripts/build-decide.sh"
 bash "${ROOT}/scripts/generation/run.sh" prepare --backend native

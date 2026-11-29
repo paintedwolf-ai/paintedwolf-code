@@ -80,10 +80,17 @@ func (f *completionFixture) NudgeProcessRefused(context.Context, string, string,
 	f.wakes = append(f.wakes, anchor.ProcessRefused)
 }
 
+func newCompletionFixtureService(t *testing.T, f *completionFixture) *Service {
+	t.Helper()
+	database := testdbfixture.Open(t, "process-completions.db")
+	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
+	return New(database, f, f, f, f)
+}
+
 func TestCommandSettlementRetainsReportAndWakesOnlySubscribedWait(t *testing.T) {
 	f := &completionFixture{waiting: true}
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	service := New(f, f, f, f)
+	service := newCompletionFixtureService(t, f)
 	service.SetLoop(f, f)
 	now := time.Now()
 	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{SessionID: "session", Handle: "handle", OriginTool: "verify", RunID: "run", ToolCallID: "call", ExitCode: 1, FinishedAt: now, Tail: "failed check",
@@ -126,8 +133,12 @@ func TestCommandSettlementRetainsReportAndWakesOnlySubscribedWait(t *testing.T) 
 	seenCompletion.Handle, seenCompletion.ExitObservation = "fresh", newExit
 	service.HandleCommandCompletion(t.Context(), seenCompletion)
 	service.Observe("session", "fresh")
-	if !newExit.Observed() || len(f.emitted) != 3 {
-		t.Fatalf("retained report was not observed: delivered=%t signals=%v", newExit.Observed(), f.emitted)
+	var observed bool
+	testutil.FailErr(t, "read terminal observation", service.database.QueryRowContext(t.Context(),
+		"SELECT observed FROM command_completions WHERE session_id = ? AND handle = ?", "session", "fresh",
+	).Scan(&observed))
+	if !observed || len(f.emitted) != 3 {
+		t.Fatalf("retained report was not observed: delivered=%t signals=%v", observed, f.emitted)
 	}
 	if _, found := service.Report("foreign", "handle"); found {
 		t.Fatal("foreign session read completion report")
@@ -239,7 +250,7 @@ func TestHandleSubjectResolvesHeldAndUnknownHandles(t *testing.T) {
 
 func TestTwoUserStoppedCommandsBetweenTurnsQueueSeparatelyWithCommandLinesAndReason(t *testing.T) {
 	f := &completionFixture{}
-	service := New(f, f, f, f)
+	service := newCompletionFixtureService(t, f)
 	service.SetLoop(f, f)
 	now := time.Now()
 
@@ -275,7 +286,7 @@ func TestTwoUserStoppedCommandsBetweenTurnsQueueSeparatelyWithCommandLinesAndRea
 
 func TestWatchedProcessRefusalWakesTheWaitButItsExitDoesNot(t *testing.T) {
 	f := &completionFixture{waiting: true, watched: "watched"}
-	service := New(f, f, f, f)
+	service := newCompletionFixtureService(t, f)
 	service.SetLoop(f, f)
 	now := time.Now()
 	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "watched", OriginTool: "command", StartedAt: now, Unshown: 1})
@@ -292,7 +303,7 @@ func TestWatchedProcessRefusalWakesTheWaitButItsExitDoesNot(t *testing.T) {
 
 func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
 	f := &completionFixture{}
-	service := New(f, f, f, f)
+	service := newCompletionFixtureService(t, f)
 	service.SetLoop(f, f)
 	now := time.Now()
 
@@ -345,6 +356,35 @@ func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
 	}
 }
 
+func TestStoppedJobDeliversRefusalsNothingShowed(t *testing.T) {
+	f := &completionFixture{}
+	service := newCompletionFixtureService(t, f)
+	service.SetLoop(f, f)
+	refused := confine.Observation{Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+		{Operation: "network-bind", Target: "/Users/person/.lima/colima/ha.sock", Count: 1, Recovery: confine.RecoverHostExecution},
+	}}}
+	stopped := bgprocess.Completion{
+		SessionID: "session", Handle: "h-refused", OriginTool: "command", ExitCode: 130,
+		TerminationReason: bgprocess.TerminationStoppedByAgent, FinishedAt: time.Now(),
+		ProgramStop: bgprocess.ProgramStop{Code: "TOOL_OWNER_INTERRUPTED"}, Observation: refused, UnshownRefusals: 1,
+	}
+	service.HandleCommandCompletion(t.Context(), stopped)
+	if len(f.emitted) != 1 || f.emitted[0] != anchor.ProcessFinished {
+		t.Fatalf("stopped job with unshown refusals emitted %v", f.emitted)
+	}
+	digest := f.envelopes[0].CommandCompletionDigest
+	stop, refusal, remedy := strings.Index(digest, "program_stop_code=TOOL_OWNER_INTERRUPTED"), strings.Index(digest, "sandbox_refusals:"), strings.Index(digest, "policy guidance")
+	if stop < 0 || refusal < stop || remedy < refusal {
+		t.Fatalf("digest does not show the interruption, then the refusal, then the remedy:\n%s", digest)
+	}
+
+	stopped.Handle, stopped.UnshownRefusals = "h-shown", 0
+	service.HandleCommandCompletion(t.Context(), stopped)
+	if len(f.emitted) != 1 {
+		t.Fatalf("stopped job whose refusals were shown emitted again: %v", f.emitted)
+	}
+}
+
 // The digest's elapsed is run time; time awaiting approval is reported apart.
 func TestCommandCompletionDigestSeparatesApprovalWaitFromRunTime(t *testing.T) {
 	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -364,7 +404,7 @@ func TestCommandCompletionDigestIncludesGitTransportAndEffectCertainty(t *testin
 	released := false
 	f := &completionFixture{}
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
-	service := New(f, f, f, f)
+	service := newCompletionFixtureService(t, f)
 	service.Background = bg
 	service.Observe("session", "unreported-handle")
 
@@ -440,7 +480,7 @@ func TestCommandCompletionPresentationClaimsAcrossWaitWatchAndKick(t *testing.T)
 	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session"}
 
 	f := &completionFixture{}
-	service := New(f, f, f, f)
+	service := New(database, f, f, f, f)
 	service.SetLoop(f, f)
 	service.SetWatches(watches)
 

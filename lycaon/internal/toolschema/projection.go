@@ -42,7 +42,7 @@ func ProjectArgsSchema(schema map[string]any) map[string]any {
 func PruneCommandReadOnlySchema(schema map[string]any) map[string]any {
 	out := ProjectArgsSchema(schema)
 	props, _ := out["properties"].(map[string]any)
-	for _, key := range commandReadOnlyPrunedFields {
+	for _, key := range CommandReadOnlyPrunedFields() {
 		delete(props, key)
 	}
 	return out

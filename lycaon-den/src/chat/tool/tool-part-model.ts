@@ -25,11 +25,13 @@ import {
   toolCallArgsRedactionField,
   type ToolArgsRedaction,
 } from "../transcript/content/redaction-spans.ts";
+import { formatBackgroundTerminationReason } from "../../project/background-termination-reason.ts";
 import { resolveChickletTitle } from "./tool-chicklet-titles.ts";
 import { skillReadResource, skillResourceTitle } from "../skill/skill-read.ts";
 import { TOOL_CARD_KINDS } from "./tool-presentation.generated.ts";
 import {
   getBackgroundProcessSnapshot,
+  type BackgroundProcessSnapshot,
   hasHydratedBackgroundProcesses,
 } from "./background-process-store.ts";
 
@@ -195,6 +197,12 @@ function statusFromToolResult(
   return "completed";
 }
 
+function processDisplayStatus(snapshot: BackgroundProcessSnapshot): ToolPartStatus {
+  if (snapshot.running) return "running";
+  const state = snapshot.activity?.state;
+  return state === "failed" || state === "refused" || snapshot.terminationReason === "timed_out" ? "error" : "completed";
+}
+
 /** Resolves status against the live process mirror. */
 export function toolPartDisplayStatus(
   part: ToolPartView,
@@ -204,17 +212,14 @@ export function toolPartDisplayStatus(
   const job = part.commandActivity?.fact.job_handle;
   if (job && sessionId) {
     const snapshot = getBackgroundProcessSnapshot(sessionId, job);
-    if (snapshot) return snapshot.running ? "running" : (snapshot.exitCode ?? 0) !== 0 ? "error" : "completed";
+    return snapshot ? processDisplayStatus(snapshot) : part.status;
   }
   const live = liveToolProcess(part);
   if (!live) return part.status;
   const sid = sessionId?.trim();
   if (!sid) return live.running ? "running" : "completed";
   const snap = getBackgroundProcessSnapshot(sid, live.handle);
-  if (snap) {
-    if (part.commandActivity && !snap.running && snap.exitCode !== undefined && snap.exitCode !== 0) return "error";
-    return snap.running ? "running" : "completed";
-  }
+  if (snap) return processDisplayStatus(snap);
   if (hasHydratedBackgroundProcesses(sid)) return "completed";
   return live.running ? "running" : "completed";
 }
@@ -329,11 +334,13 @@ function commandActivityOutcome(part: ToolPartView, activity: CommandActivityVie
   const job = activity.fact.job_handle;
   const snapshot = job && sessionId ? getBackgroundProcessSnapshot(sessionId, job) : undefined;
   if (snapshot?.running) return "Running";
-  if (snapshot?.exitCode !== undefined) return `Exited ${snapshot.exitCode}`;
+  if (snapshot?.terminationReason && snapshot.terminationReason !== "exited") return formatBackgroundTerminationReason(snapshot.terminationReason);
+  if (snapshot?.activity) return snapshot.activity.outcome;
   if (part.process && part.status !== "error") {
     const process = sessionId ? getBackgroundProcessSnapshot(sessionId, part.process.handle) : undefined;
     if (toolPartDisplayStatus(part, sessionId) === "running") return "Running";
-    if (process?.exitCode !== undefined) return `Exited ${process.exitCode}`;
+    if (process?.terminationReason && process.terminationReason !== "exited") return formatBackgroundTerminationReason(process.terminationReason);
+    if (process?.activity) return process.activity.outcome;
     return "Completed";
   }
   const repetitions = activity.fact.repetitions ?? 0;

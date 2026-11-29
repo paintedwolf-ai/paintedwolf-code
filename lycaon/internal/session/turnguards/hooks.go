@@ -31,7 +31,7 @@ func (m *Service) BeforeTool(
 		}
 	}
 	if reject, blocked, err := m.ToolPolicy.Block(ctx, oar.AnchorSessionPreInvoke, sess, tool, args, func(gc *oar.GuardContext) error {
-		gc.Workers.AskWorkerWrites = m.askWorkerWrites(ctx, sess, tool, args, identity)
+		m.observeAskWorkerWrites(ctx, sess, tool, args, identity, gc)
 		return nil
 	}); blocked || err != nil {
 		if reject != nil {
@@ -41,8 +41,8 @@ func (m *Service) BeforeTool(
 	}
 	implState := m.state.ForSession(ctx, sess)
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
-	progressState := m.progressPrerequisites(ctx, sess)
-	root, currentProgress, reviewLoopActive := progressState.RootSessionID, progressState.Content, progressState.ReviewLoopActive
+	progressState, currentProgress := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	root, reviewLoopActive := progressState.RootSessionID, progressState.ReviewLoopActive
 	closureBaseline, closureArmed := m.ProgressClosure.Baseline(root)
 	closureArmed = closureArmed && !m.accountsLatchedResult(ctx, sess, tool, args, closureBaseline)
 	guardDeps := m.WorkerAdmission()
@@ -58,8 +58,8 @@ func (m *Service) BeforeTool(
 		}
 		guard.ObserveTaskWhilePendingUserInput(sess, implState, tool, gc)
 		guard.ObserveCoordinatorWorkerBranchPath(sess, tool, args, gc)
-		guard.ObserveProgressMissingBeforeDispatch(sess, currentProgress, tool, reviewLoopActive, gc)
-		guard.ObserveProgressReconciliationBeforeDispatch(sess, currentProgress, tool, closureBaseline, closureArmed, gc)
+		guard.ObserveProgressMissingBeforeDispatch(sess, progressState.Missing, tool, reviewLoopActive, gc)
+		guard.ObserveProgressReconciliationBeforeDispatch(sess, progressState.OpenSteps, tool, closureBaseline, closureArmed, gc)
 		guard.ObserveCoordinatorBatchPhaseTool(sess, tool, implState, m.Batch.TurnGuard(sess.ID), gc)
 		guard.ObserveCoordinatorSynthesisWrapupTool(surfaceID, tool, tools.ToolOffered(ctx, tool), gc)
 		guard.ObserveVerifyCommandUndeclared(tool, declaredVerify, args, gc)

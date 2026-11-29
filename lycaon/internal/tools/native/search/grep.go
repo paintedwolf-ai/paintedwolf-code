@@ -1,6 +1,7 @@
 package search
 
 import (
+	"github.com/lycaon/lycaon/internal/tools"
 	"strconv"
 	"strings"
 	"time"
@@ -49,9 +50,16 @@ type grepRun struct {
 	json     *rgJSON
 	index    grepContentIndex
 	selected bool
+	// hit reports a selected line in the file being searched.
+	hit      bool
 	stopped  bool
 	operands commandprogram.Fields
 	files    *grepFiles
+	// multiFile continues past an input whose record search stops on a budget.
+	multiFile bool
+	stops     []tools.GrepStoppedFile
+	searched  int
+	matched   int
 }
 
 func runGrep(inv *invocation) error {

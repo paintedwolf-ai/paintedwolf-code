@@ -2,12 +2,16 @@ import { For, Show, createSignal, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { ActionFact, ActionRan } from "../../api/types.ts";
-import { ACTION_FACT_LABELS, formatFact } from "../../chat/action/action-format.ts";
+import { ACTION_FACT_LABELS, formatActionRow, formatFact } from "../../chat/action/action-format.ts";
 import type { CardAction } from "../../chat/action/action-merge.ts";
 import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
-import { subscribeBackgroundProcessStore } from "../../chat/tool/background-process-store.ts";
-import { resolveLiveProcessCardPresentation } from "../../chat/session/wait-target-activity.ts";
+import {
+  getBackgroundProcessSnapshot,
+  getRecordedBackgroundTerminationReason,
+  subscribeBackgroundProcessStore,
+} from "../../chat/tool/background-process-store.ts";
+import { formatBackgroundTerminationReason } from "../../project/background-termination-reason.ts";
 import { writeClipboardText } from "../../utils/clipboard.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { RedactedText } from "../transcript/RedactionMark.tsx";
@@ -15,7 +19,7 @@ import { useNetworkActions } from "../../chat/network-action-context.ts";
 import type { ToolBriefingSlots } from "../tool/tool-briefing-slots.ts";
 import { ToolPartShell } from "../tool/ToolPartShell.tsx";
 import { ActionLinks } from "./ActionLinks.tsx";
-import { liveToolProcess } from "../../chat/tool/tool-part-model.ts";
+import { liveToolProcess, toolPartDisplayStatus } from "../../chat/tool/tool-part-model.ts";
 import { ActionProcess } from "./ActionProcess.tsx";
 import { ActionWatchControls } from "./ActionWatchControls.tsx";
 import { visualFromPart } from "../../chat/visual/visual-artifact-model.ts";
@@ -59,14 +63,31 @@ export function ActionCard(props: Props) {
     const handle = sessionId ? members().map(liveToolProcess).find((live) => live !== null) : undefined;
     return sessionId && handle ? { sessionId, handle } : undefined;
   };
-  const presentation = () => {
+  const snapshot = () => {
     processRevision();
-    return resolveLiveProcessCardPresentation(
-      props.sessionId,
-      jobHandle(),
-      action(),
-      process()?.handle.termination_reason,
-    );
+    const sessionId = props.sessionId;
+    const handle = jobHandle();
+    return sessionId && handle ? getBackgroundProcessSnapshot(sessionId, handle) : undefined;
+  };
+  const status = () => {
+    processRevision();
+    if (action().status === "error") return "error";
+    const handle = jobHandle();
+    const member = handle ? members().find((candidate) =>
+      candidate.commandActivity?.fact.job_handle === handle || liveToolProcess(candidate)?.handle === handle) : undefined;
+    return member
+      ? toolPartDisplayStatus(member, props.sessionId)
+      : action().status === "done" ? "completed" : "running";
+  };
+  const outcome = () => {
+    const live = snapshot();
+    if (action().status === "error" || live?.running) return formatActionRow(action());
+    const sessionId = props.sessionId;
+    const handle = jobHandle();
+    const reason = live?.terminationReason ?? process()?.handle.termination_reason ??
+      (sessionId && handle ? getRecordedBackgroundTerminationReason(sessionId, handle) : undefined);
+    if (reason && reason !== "exited") return formatBackgroundTerminationReason(reason);
+    return live?.activity?.outcome ?? formatActionRow(action());
   };
   // A live process states its own state, so the card drops the recorded one.
   const facts = () => (process() ? action().facts.filter((fact) => fact.kind !== "process") : action().facts);
@@ -87,8 +108,8 @@ export function ActionCard(props: Props) {
       projectId={props.projectId}
       client={props.client}
       name={props.action.label}
-      outcome={props.liveOutcome || presentation().outcome}
-      status={presentation().status}
+      outcome={props.liveOutcome || outcome()}
+      status={status()}
       testId="action-card"
     >
       <div class="den-action-card" data-testid="action-card-body">

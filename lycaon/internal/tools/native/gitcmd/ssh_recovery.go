@@ -12,16 +12,17 @@ import (
 )
 
 type gitSSHLaunchInput struct {
-	commandLine string
-	dest        string
-	mediated    bool
-	confinement *confine.Confinement
-	lease       *confine.ActionLease
-	hasAgent    bool
-	exitCode    int
-	failed      bool
-	wroteStdout bool
-	transport   confine.GitTransportObservation
+	commandLine    string
+	dest           string
+	mediated       bool
+	confinement    *confine.Confinement
+	lease          *confine.ActionLease
+	hasAgent       bool
+	requestedAgent string
+	exitCode       int
+	failed         bool
+	wroteStdout    bool
+	transport      confine.GitTransportObservation
 }
 
 func evaluateGitSSHRecovery(ctx context.Context, in gitSSHLaunchInput) (*confine.SSHRecoveryObservation, []confine.SandboxRefusal, bool) {
@@ -29,12 +30,12 @@ func evaluateGitSSHRecovery(ctx context.Context, in gitSSHLaunchInput) (*confine
 		return nil, nil, false
 	}
 	if in.mediated {
-		return evaluateMediatedGitSSH(ctx, in)
+		return evaluateMediatedGitSSH(in)
 	}
 	return evaluateDirectGitSSH(ctx, in)
 }
 
-func evaluateMediatedGitSSH(ctx context.Context, in gitSSHLaunchInput) (*confine.SSHRecoveryObservation, []confine.SandboxRefusal, bool) {
+func evaluateMediatedGitSSH(in gitSSHLaunchInput) (*confine.SSHRecoveryObservation, []confine.SandboxRefusal, bool) {
 	if in.transport.Cause.PreAuthFailure() {
 		return nil, nil, true
 	}
@@ -68,10 +69,16 @@ func evaluateMediatedGitSSH(ctx context.Context, in gitSSHLaunchInput) (*confine
 		return nil, nil, true
 	}
 
-	if refusedSock := leaseRefusedSSHSocket(ctx, in.lease); refusedSock != "" && !in.hasAgent {
-		return witnessedGitAgentRefusal(in.commandLine, dest, refusedSock), nil, true
+	if in.requestedAgent != "" && !in.hasAgent {
+		ref, _ := confine.SocketEndpointReferences(in.requestedAgent)
+		return &confine.SSHRecoveryObservation{
+			Stage: in.commandLine, Client: "git", Destination: dest,
+			Cause: confine.SSHFailureIdentitiesRequested, AgentSocket: in.requestedAgent, AgentSocketRef: ref,
+		}, nil, true
 	}
-	return nil, nil, true
+	return &confine.SSHRecoveryObservation{
+		Stage: in.commandLine, Client: "git", Destination: dest, Cause: confine.SSHFailureRemoteOperation,
+	}, nil, true
 }
 
 func evaluateDirectGitSSH(ctx context.Context, in gitSSHLaunchInput) (*confine.SSHRecoveryObservation, []confine.SandboxRefusal, bool) {

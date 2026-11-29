@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -316,7 +317,10 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 	services := []confine.HostService{service}
 	hasSSHRemote := slices.ContainsFunc(admitted.urls, isSSHRemote)
 	primaryDest, primaryHost, primaryPort := primarySSHDestination(admitted.urls)
+	agent, hasAgent := grantedSSHAgent(ctx, tc)
+	hostAgent := gitexec.HostSSHAgentSocket(ctx)
 	var sshService *gitexec.AgentSSH
+	var withheld *sshproxy.WithheldAgent
 	var sshSetupErr error
 	if hasSSHRemote {
 		startSSH := p.owners.StartSSH
@@ -326,6 +330,12 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 		sshService, sshSetupErr = startSSH(ctx, nil)
 		if sshSetupErr == nil && sshService != nil {
 			services = append(services, sshService.HostService())
+			if !hasAgent && hostAgent != "" {
+				withheld, _ = gitexec.StartWithheldAgent(ctx)
+				if withheld != nil {
+					services = append(services, withheld.HostService())
+				}
+			}
 		}
 	}
 	launchTC := tc
@@ -336,6 +346,9 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 		if sshService != nil {
 			_ = sshService.Close()
 		}
+		if withheld != nil {
+			withheld.Close()
+		}
 		releaseService()
 		_ = credentials.Close()
 		return ctx, networkLaunch{}, err
@@ -343,6 +356,10 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 	mediatedSSH := plan.Confinement != nil && plan.Confinement.Network == confine.NetworkProxyOnly && plan.ActionLease != nil
 	if !mediatedSSH {
 		sshSetupErr = nil
+		if withheld != nil {
+			withheld.Close()
+			withheld = nil
+		}
 	}
 	if sshService != nil {
 		if mediatedSSH {
@@ -352,17 +369,25 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 			sshService = nil
 		}
 	}
-	agent, hasAgent := grantedSSHAgent(ctx, tc)
 	if hasAgent {
 		// The launch dials the capability's endpoint, which differs from the
 		// agent's own path where confinement relays sockets.
 		reference, _ := confine.SocketEndpointReferences(agent.ApprovedPath)
 		plan = plan.WithExtraEnv("SSH_AUTH_SOCK=" + reference)
+	} else if withheld != nil {
+		plan = plan.WithExtraEnv("SSH_AUTH_SOCK=" + withheld.Socket())
 	}
 	credentials.Admit(admitted.urls...)
 	done := func(exitCode int, failed, wroteStdout bool) {
 		if sshService != nil {
 			_ = sshService.Close()
+		}
+		requestedAgent := ""
+		if withheld != nil {
+			withheld.Close()
+			if withheld.IdentitiesRequested() {
+				requestedAgent = hostAgent
+			}
 		}
 		outcome := tools.AgentLaunchOutcome{Failed: failed}
 		var transportObs confine.GitTransportObservation
@@ -382,16 +407,17 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 		if failed && hasSSHRemote {
 			settleCtx := context.WithoutCancel(ctx)
 			sshObs, refusals, suppress := evaluateGitSSHRecovery(settleCtx, gitSSHLaunchInput{
-				commandLine: p.commandLine(),
-				dest:        primaryDest,
-				mediated:    mediatedSSH,
-				confinement: plan.Confinement,
-				lease:       plan.ActionLease,
-				hasAgent:    hasAgent,
-				exitCode:    exitCode,
-				failed:      failed,
-				wroteStdout: wroteStdout,
-				transport:   transportObs,
+				commandLine:    p.commandLine(),
+				dest:           primaryDest,
+				mediated:       mediatedSSH,
+				confinement:    plan.Confinement,
+				lease:          plan.ActionLease,
+				hasAgent:       hasAgent,
+				requestedAgent: requestedAgent,
+				exitCode:       exitCode,
+				failed:         failed,
+				wroteStdout:    wroteStdout,
+				transport:      transportObs,
 			})
 			outcome.SSHRecovery = sshObs
 			outcome.Refusals = refusals
@@ -402,7 +428,7 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 		_ = credentials.Close()
 	}
 	return gitexec.WithAgentLaunch(ctx, gitexec.AgentLaunch{
-		Plan: plan, Workspace: tc.Host.ActionWorkspace, Credentials: credentials, SSH: sshService,
+		Plan: plan, Workspace: tc.Host.ActionWorkspace, Credentials: credentials, SSH: sshService, WithheldAgent: withheld,
 	}), networkLaunch{done: done, setupErr: sshSetupErr, credentials: credentials, ssh: sshService}, nil
 }
 

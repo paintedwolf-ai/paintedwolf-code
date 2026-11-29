@@ -128,7 +128,7 @@ export function createChatViewActivity(props: ChatViewProps) {
       const activities = Object.values(sessionActivityFor(props.appStore, props.sessionId).activities ?? {});
       return (
         activities.some((a) => a.status === "active" && a.kind === "running_tool" && a.progress !== undefined) ||
-        hasImmediateWaitTransition(props.sessionId, props.appStore.state.messages, activities)
+        hasImmediateWaitTransition(props.sessionId, activities)
       );
     },
   });

@@ -200,8 +200,8 @@ func TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement(t *testing.T)
 	if got := ungranted.outcome(t, "program-1"); strings.Contains(got.Stderr, wiring.SSHAgentAnswered) || requests() != 0 {
 		t.Fatalf("SSH agent reached Git without a capability: %d requests, stderr %q", requests(), got.Stderr)
 	}
-	if !ungranted.resultNames(t, isolation.CodeTrySocketPath) {
-		t.Fatalf("the result does not name the socket capability: %s", ungranted.result(t))
+	if ungranted.resultNames(t, isolation.CodeTrySocketPath) || ungranted.resultNames(t, isolation.CodeSSHAgentIdentitiesRequested) {
+		t.Fatalf("Git offered an agent socket without a witnessed SSH handshake: %s", ungranted.result(t))
 	}
 
 	granted := p.programWithArgs(t, map[string]any{

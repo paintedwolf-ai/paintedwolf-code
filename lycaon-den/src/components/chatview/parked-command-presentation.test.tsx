@@ -384,7 +384,10 @@ describe("terminal background command wait delivery presentation", () => {
       ...backgroundCommandMessages(),
       ...waitAssistantMessage("wait-35", [INCIDENT_HANDLE], true),
     ]);
-    const waitAct = waitRunningActivity("wait-35");
+    const waitAct: ActivityEvent = {
+      ...waitRunningActivity("wait-35"), kind: "awaiting_wake",
+      wait_delivery: "waiting", wait_triggers: ["process_done"], wait_handles: [INCIDENT_HANDLE],
+    };
     appStore.actions.setActivity(waitAct);
 
     const spans = () => [...container.querySelectorAll<HTMLElement>("[data-testid='activity-span-card']")];
@@ -414,6 +417,7 @@ describe("terminal background command wait delivery presentation", () => {
       termination_reason: "exited",
     });
 
+    appStore.actions.setActivity({ ...waitAct, wait_delivery: "report_pending" });
     expect(cmdSpan!.getAttribute("data-status")).toBe("done");
     expect(cmdRow.getAttribute("data-status")).toBe("done");
     expect(screen.getByTestId("thinking-indicator").textContent).toBe(`${TERMINAL_WAIT_DELIVERY_LABEL}...`);
@@ -496,7 +500,10 @@ describe("terminal background command wait delivery presentation", () => {
     for (const msg of waitAssistantMessage("wait-after-exit", [INCIDENT_HANDLE])) {
       appStore.actions.upsertMessage(msg);
     }
-    const waitAct = waitRunningActivity("wait-after-exit");
+    const waitAct: ActivityEvent = {
+      ...waitRunningActivity("wait-after-exit"), kind: "awaiting_wake",
+      wait_delivery: "report_pending", wait_triggers: ["process_done"], wait_handles: [INCIDENT_HANDLE],
+    };
     appStore.actions.setActivity(waitAct);
     const spans = [...container.querySelectorAll<HTMLElement>("[data-testid='activity-span-card']")];
     const activeWaitSpan = spans[spans.length - 1]!;

@@ -11,7 +11,8 @@ import { activitySpanToolParts } from "../../chat/tool/activity-span-model.ts";
 import {
   isPendingWaitPart,
   resolveBlockingHostPhaseLabel,
-  resolveWaitTargetLabel,
+  terminalWaitDeliveryLabel,
+  waitLeaseForCall,
 } from "../../chat/session/wait-target-activity.ts";
 import { ActivitySpanCard, type ActivitySpanCardProps } from "./ActivitySpanCard.tsx";
 
@@ -52,9 +53,7 @@ export function CommandActivitySpan(props: CommandActivitySpanProps) {
       if (entry?.kind !== "tool" || !isPendingWaitPart(entry.part, props.activities)) continue;
       const hostPhase = resolveBlockingHostPhaseLabel(props.activities, props.sessionId);
       if (hostPhase) return hostPhase;
-      const target = resolveWaitTargetLabel(entry.part.args, props.sessionId, props.messages ?? []);
-      if (target.state === "pending_delivery") return target.label;
-      break;
+      return terminalWaitDeliveryLabel(waitLeaseForCall(props.activities, entry.part.toolCallId));
     }
     return undefined;
   };

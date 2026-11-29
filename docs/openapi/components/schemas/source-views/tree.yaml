@@ -90,6 +90,14 @@ components:
         session_id:
           type: "string"
           format: "uuid"
+        worktree_ids:
+          type: "array"
+          maxItems: 64
+          uniqueItems: true
+          items:
+            type: "string"
+            format: "uuid"
+          description: "Person-selected checkout UUIDs overriding repository roots for this tree view."
         workspace_id:
           type: "string"
           pattern: '^ws_[0-9a-f]{32}$'
@@ -405,6 +413,12 @@ components:
           type: "string"
           minLength: 1
           maxLength: 128
+        outside_start:
+          type: "integer"
+          format: "int64"
+          minimum: 0
+          x-go-pointer: true
+          description: "Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames."
         extent:
           $ref: "views.yaml#/components/schemas/SourceViewExtent"
         span:

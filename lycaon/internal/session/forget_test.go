@@ -59,8 +59,11 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 
 	const sid = "sess-1"
 	progressStore := progresstest.New(t, sid)
-	progressStore.Set(sid, "- [ ] task")
+	progresstest.SeedRows(t, progressStore, sid, progress.RowSpec{Label: "task"})
 	m.SetProgressStore(progressStore)
+	m.Coordinator.ProgressClosure.SetNames(closureTestNames{
+		"job-closure": {Worker: "fixture", Handle: "fixture#1"},
+	})
 	m.Coordinator.ProgressClosure.Arm(t.Context(), sid, "job-closure")
 	m.Runner.Closeouts.RecordGroundingFriction(t.Context(), sid)
 	m.Runner.Closeouts.NoteCloseoutGroundingReject(t.Context(), sid, "citation", "offender", guidance.ParseCloseoutDraft("draft", citationmd.Options{}), nil)

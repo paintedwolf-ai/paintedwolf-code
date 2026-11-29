@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -26,7 +27,7 @@ func (m *Service) AdmitPrompt(ctx context.Context, sessionID, operationID string
 	if m == nil {
 		return nil, false, fmt.Errorf("prompt manager unavailable")
 	}
-	unlock := m.lockAdmission(sessionID)
+	unlock := m.LockAdmission(sessionID)
 	defer unlock()
 	return m.admitPrompt(ctx, sessionID, operationID, store.PromptSubmissionOriginUser, requestIdentity, in)
 }
@@ -96,8 +97,6 @@ func (m *Service) admitPrompt(
 			return nil, false, err
 		}
 		submittedBy = sender.ID
-	} else if in.HostSignal != nil && in.HostSignal.TranscriptVisible {
-		submittedBy = strings.TrimSpace(in.AuthorPersonID)
 	}
 	var row *store.PromptSubmission
 	var created bool
@@ -379,11 +378,15 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		m.publishClosedWithoutTurn(context.WithoutCancel(ctx), row)
 		var drainErr error
 		if !DispatchLoopActive(ctx) {
-			drainErr = m.DrainPromptSubmissions(context.WithoutCancel(ctx), row.SessionID)
+			drainErr = m.DrainPromptSubmissions(actionoutcome.IndependentWork(context.WithoutCancel(ctx)), row.SessionID)
 		}
 		return nil, errors.Join(err, drainErr)
 	}
-	in.AuthorPersonID = row.SubmittedBy
+	if row.SubmittedBy != "" {
+		in.AuthorPersonID = row.SubmittedBy
+	} else if in.HostSignal != nil && in.HostSignal.TranscriptVisible {
+		in.AuthorPersonID = strings.TrimSpace(in.HostSignal.AuthorPersonID)
+	}
 	runCtx := ctx
 	if row.Origin == store.PromptSubmissionOriginUser {
 		runCtx = context.WithValue(ctx, userPromptReceiptContextKey{}, true)
@@ -397,7 +400,7 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		m.publishClosedWithoutTurn(context.WithoutCancel(ctx), row)
 	}
 	if !DispatchLoopActive(ctx) && (row.Origin == store.PromptSubmissionOriginUser || !UserReceiptOpen(ctx)) {
-		if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), row.SessionID); drainErr != nil {
+		if drainErr := m.DrainPromptSubmissions(actionoutcome.IndependentWork(context.WithoutCancel(ctx)), row.SessionID); drainErr != nil {
 			return nil, errors.Join(runErr, drainErr)
 		}
 	}

@@ -28,6 +28,8 @@ type ProgramJobSpec struct {
 	OriginTool    string
 	ToolCallID    string
 	StartedAt     time.Time
+	// History is the confinement a continued program gathered in the foreground.
+	History ProgramHistory
 	// OnStop runs synchronously before an explicit Stop acknowledgment returns,
 	// outside registry locks, and is not invoked on ordinary exit.
 	OnStop func(reason TerminationReason)
@@ -43,11 +45,13 @@ type ProgramStop struct {
 // ProgramJobResult carries host notice facts separately from command bytes.
 // The producing program collects them before releasing its lifetime hold.
 type ProgramJobResult struct {
-	ExitCode       int
-	ProgramStop    ProgramStop
-	ProgramReceipt *ProgramReceipt
-	Observation    *confine.Observation
-	FinishedAt     time.Time
+	ExitCode            int
+	ActivityState       string
+	ProgramStop         ProgramStop
+	ProgramReceipt      *ProgramReceipt
+	Observation         *confine.Observation
+	FinishedAt          time.Time
+	ExitAlreadyObserved bool
 	// PersonWait includes any waits before the registry took over the job.
 	PersonWait     *time.Duration
 	ReleaseNotices func()
@@ -77,6 +81,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		processConfinementState: processConfinementState{cwd: spec.Cwd},
 		Stages:                  []hostcmd.StageResult{{Command: spec.CommandLine}},
 	}
+	proc.seed(spec.History)
 	if proc.RootSessionID == "" {
 		proc.RootSessionID = sessionID
 	}
@@ -117,6 +122,10 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		cancel(nil)
 		r.jobs.mu.Lock()
 		proc.running, proc.hasExit, proc.exitCode = false, true, exitCode
+		proc.activityState = settled.ActivityState
+		if settled.ExitAlreadyObserved {
+			proc.exitObservationLocked().Observe()
+		}
 		proc.onStop = nil
 		proc.programStopCode = settled.ProgramStop.Code
 		proc.resources.programStop = settled.ProgramStop

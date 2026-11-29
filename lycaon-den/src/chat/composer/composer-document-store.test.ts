@@ -15,6 +15,7 @@ import {
   consumeComposerDocument,
   ensureComposerDocument,
   flushComposerDocumentsToDisk,
+  protectComposerSelection,
   resetComposerDocumentStoreForTests,
   stageComposerMutation,
   updateComposerDocumentDraft,
@@ -23,7 +24,7 @@ import {
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import type { AttachmentUploadResponse } from "../../api/types.ts";
 import { loadAppState } from "../../platform/persistence/app-state.ts";
-import { sharedComposerDocument } from "./shared-composer-document.ts";
+import { publishSharedComposerDraft, sharedComposerDocument } from "./shared-composer-document.ts";
 import { attachmentReceiptToPending } from "./composer-attachments.ts";
 
 /** Accepts uploads while these tests exercise staging. */
@@ -81,6 +82,30 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("shared composer mutation boundary", () => {
+  it.each(["local", "shared"])("refuses a mark after a %s draft change", async (changed) => {
+    const target = { projectId: "project-1", sessionId: "session-a" };
+    await ensureComposerDocument(target);
+    await acquireComposerDocumentLease(target);
+    const original = { draft: "original public note", sharedDraft: sharedComposerDocument(target)?.draft };
+    updateComposerDocumentDraft(target, original.draft);
+    if (changed === "local") {
+      updateComposerDocumentDraft(target, "new public note");
+    } else {
+      await publishSharedComposerDraft(target, "new public note");
+    }
+    const attachment = {
+      kind: "secret", id: "public-fixture", name: "sample", projectId: target.projectId,
+      reference: "{{paintedwolf-secret:7b3e1234-abcd-4567-8901-23456789abcd}}",
+      scope: "chat", shape: "6 characters", runeLength: 6,
+    } as const;
+    await expect(protectComposerSelection(target, original, "original note", attachment))
+      .rejects.toThrow("The selected draft changed");
+    await flushComposerDocumentsToDisk();
+    expect(composerDraftForSession(target.sessionId)).toBe("new public note");
+    expect(sharedComposerDocument(target)?.draft).toBe("new public note");
+    expect(pendingAttachmentsForSession(target.sessionId)).toEqual([]);
+  });
+
   it.each([0, 119, 299])("preserves every pending draft when closing after %i ms", async (delay) => {
     vi.useFakeTimers();
     const destinations = [

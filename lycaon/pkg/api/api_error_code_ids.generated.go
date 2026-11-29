@@ -224,6 +224,15 @@ const (
 	// ApiErrorCodeWorktreeLandBlocked bind/land refused for a machine-checked
 	// base-checkout or merge reason
 	ApiErrorCodeWorktreeLandBlocked ApiErrorCode = "worktree_land_blocked"
+	// ApiErrorCodeWorktreeNotFound named worktree_id is not registered for this
+	// project repository
+	ApiErrorCodeWorktreeNotFound ApiErrorCode = "worktree_not_found"
+	// ApiErrorCodeWorktreeUnavailable named worktree checkout is retired, missing
+	// on disk, or failed registration verification
+	ApiErrorCodeWorktreeUnavailable ApiErrorCode = "worktree_unavailable"
+	// ApiErrorCodeGitStateChanged checkout HEAD or working-tree state changed
+	// since preview; refresh before retrying
+	ApiErrorCodeGitStateChanged ApiErrorCode = "git_state_changed"
 	// ApiErrorCodeInternalError unhandled server error fallthrough
 	ApiErrorCodeInternalError ApiErrorCode = "internal_error"
 	// ApiErrorCodeInvalidJson request body is not one well-formed JSON value of
@@ -237,6 +246,19 @@ const (
 	// ApiErrorCodeIdempotencyConflict operation id was reused with different input
 	// (every operation_id-bearing endpoint)
 	ApiErrorCodeIdempotencyConflict ApiErrorCode = "idempotency_conflict"
+	// ApiErrorCodeHomeStartNotFound The caller has no Home start under this launch
+	// id.
+	ApiErrorCodeHomeStartNotFound ApiErrorCode = "home_start_not_found"
+	// ApiErrorCodeHomeStartConflict The launch id was reused with different
+	// choices, another person holds it, or a replacement named a stale revision or
+	// operation.
+	ApiErrorCodeHomeStartConflict ApiErrorCode = "home_start_conflict"
+	// ApiErrorCodeHomeStartClosed The Home start was stopped or retired, or its
+	// operation was replaced; it admits no further work.
+	ApiErrorCodeHomeStartClosed ApiErrorCode = "home_start_closed"
+	// ApiErrorCodeHomeStartAdmitted The first prompt was already admitted; a
+	// changed prompt is a follow-up turn.
+	ApiErrorCodeHomeStartAdmitted ApiErrorCode = "home_start_admitted"
 	// ApiErrorCodeInvalidArguments contribution command arguments failed
 	// validation
 	ApiErrorCodeInvalidArguments ApiErrorCode = "invalid_arguments"
@@ -708,6 +730,9 @@ const (
 	// ApiErrorCodeSessionSpendCeilingReached opt-in per-session USD spend ceiling
 	// reached (SSE host_error)
 	ApiErrorCodeSessionSpendCeilingReached ApiErrorCode = "session_spend_ceiling_reached"
+	// ApiErrorCodeCoordinatorNotContinued the host could not continue an accepted
+	// workflow action (SSE host_error)
+	ApiErrorCodeCoordinatorNotContinued ApiErrorCode = "coordinator_not_continued"
 	// ApiErrorCodePromptFailed generic async prompt turn failure (SSE host_error)
 	ApiErrorCodePromptFailed ApiErrorCode = "prompt_failed"
 	// ApiErrorCodeTurnCloseoutToolCall the model answered its final, tool-less
@@ -1065,11 +1090,18 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWorktreeDirty,
 	ApiErrorCodeWorktreeStale,
 	ApiErrorCodeWorktreeLandBlocked,
+	ApiErrorCodeWorktreeNotFound,
+	ApiErrorCodeWorktreeUnavailable,
+	ApiErrorCodeGitStateChanged,
 	ApiErrorCodeInternalError,
 	ApiErrorCodeInvalidJson,
 	ApiErrorCodeInvalidPath,
 	ApiErrorCodeBlueprintContentConflict,
 	ApiErrorCodeIdempotencyConflict,
+	ApiErrorCodeHomeStartNotFound,
+	ApiErrorCodeHomeStartConflict,
+	ApiErrorCodeHomeStartClosed,
+	ApiErrorCodeHomeStartAdmitted,
 	ApiErrorCodeInvalidArguments,
 	ApiErrorCodeInvalidQuery,
 	ApiErrorCodeCommandDisabled,
@@ -1240,6 +1272,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeSecurityDisabled,
 	ApiErrorCodeGroundingEscalated,
 	ApiErrorCodeSessionSpendCeilingReached,
+	ApiErrorCodeCoordinatorNotContinued,
 	ApiErrorCodePromptFailed,
 	ApiErrorCodeTurnCloseoutToolCall,
 	ApiErrorCodeHostFault,
@@ -1441,6 +1474,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeFileBriefingNotFound,
 		ApiErrorCodeChoiceTransitionNotFound,
 		ApiErrorCodeGitRepoNotFound,
+		ApiErrorCodeWorktreeNotFound,
+		ApiErrorCodeHomeStartNotFound,
 		ApiErrorCodeChoiceSourceNotFound,
 		ApiErrorCodeSearchSourceNotFound,
 		ApiErrorCodeMessageNotFound,
@@ -1528,8 +1563,13 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWorktreeDirty,
 		ApiErrorCodeWorktreeStale,
 		ApiErrorCodeWorktreeLandBlocked,
+		ApiErrorCodeWorktreeUnavailable,
+		ApiErrorCodeGitStateChanged,
 		ApiErrorCodeBlueprintContentConflict,
 		ApiErrorCodeIdempotencyConflict,
+		ApiErrorCodeHomeStartConflict,
+		ApiErrorCodeHomeStartClosed,
+		ApiErrorCodeHomeStartAdmitted,
 		ApiErrorCodeCommandDisabled,
 		ApiErrorCodeContributionSourceUnavailable,
 		ApiErrorCodeSourceMutationDiverged,
@@ -1586,6 +1626,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeSecurityDisabled,
 		ApiErrorCodeGroundingEscalated,
 		ApiErrorCodeSessionSpendCeilingReached,
+		ApiErrorCodeCoordinatorNotContinued,
 		ApiErrorCodeSessionArchived,
 		ApiErrorCodeSessionModeLocked,
 		ApiErrorCodeSessionAskModeWorkflowRequiresAgent,
@@ -1734,5 +1775,23 @@ func (c ApiErrorCode) HTTPStatus() int {
 		return 507
 	default:
 		return 500
+	}
+}
+
+// Recovery returns the next action declared for the error code.
+func (c ApiErrorCode) Recovery() string {
+	switch c {
+	case ApiErrorCodeProviderCatalogUnavailable:
+		return "provider_setup"
+	case ApiErrorCodeProviderNotFound:
+		return "provider_setup"
+	case ApiErrorCodeProviderNotConfigured:
+		return "provider_setup"
+	case ApiErrorCodeModelCatalogUnreachable:
+		return "provider_setup"
+	case ApiErrorCodeModelCatalogRefreshFailed:
+		return "provider_setup"
+	default:
+		return ""
 	}
 }

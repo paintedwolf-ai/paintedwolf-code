@@ -1,4 +1,5 @@
 import { indexTranscriptToolCallRows, updateTranscriptToolCallRows } from "../chat/session/transcript-tool-call-rows.ts";
+import { applyActionContinuation, applyContinuationNotice } from "../notices/continuation-notices.ts";
 import { mergeSessionMode, replaceSessionWithMode, sessionReceivesMode } from "../chat/session/session-mode-projection.ts";
 import { settleSessionModeIntent } from "../chat/session/session-mode-state.ts";
 import { batch } from "solid-js";
@@ -63,6 +64,8 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   sessionViewEpoch: 0,
   findings: unloaded(),
   gitStatus: unloaded(),
+  gitWorktreeTargets: {},
+  gitWorktreeEpoch: 0,
   sidecarStatus: "connecting",
   isLoading: false,
   verifyDetectRevision: 0,
@@ -138,6 +141,8 @@ export function createAppStore(
     installSessionBootstrap(bootstrap, sessionOverride) {
       const session = sessionOverride ?? bootstrap.session;
       const sid = session.id.trim();
+      for (const continuation of bootstrap.continuations ?? []) applyActionContinuation(session.project_id, continuation);
+      if (bootstrap.continuation_notice) applyContinuationNotice(session.project_id, bootstrap.continuation_notice);
       settleSessionModeIntent(actions, session);
       const queue = rememberQueueDraft(sid, bootstrap.queue);
       setState(

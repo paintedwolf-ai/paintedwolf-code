@@ -246,13 +246,15 @@ func SummarizeGitTransport(executionID, command string, exitCode int, failed boo
 type SSHFailureCause string
 
 const (
-	SSHFailureNone              SSHFailureCause = ""
-	SSHFailureHostKeyUnreadable SSHFailureCause = "host_key_unreadable"
-	SSHFailureHostKeyChanged    SSHFailureCause = "host_key_changed"
-	SSHFailureHostKeyUnverified SSHFailureCause = "host_key_unverified"
-	SSHFailureAgentRequired     SSHFailureCause = "agent_required"
-	SSHFailureAgentUnavailable  SSHFailureCause = "agent_unavailable"
-	SSHFailurePublicKeyRejected SSHFailureCause = "publickey_rejected"
+	SSHFailureNone                SSHFailureCause = ""
+	SSHFailureHostKeyUnreadable   SSHFailureCause = "host_key_unreadable"
+	SSHFailureHostKeyChanged      SSHFailureCause = "host_key_changed"
+	SSHFailureHostKeyUnverified   SSHFailureCause = "host_key_unverified"
+	SSHFailureAgentRequired       SSHFailureCause = "agent_required"
+	SSHFailureIdentitiesRequested SSHFailureCause = "agent_identities_requested"
+	SSHFailureRemoteOperation     SSHFailureCause = "remote_operation_failed"
+	SSHFailureAgentUnavailable    SSHFailureCause = "agent_unavailable"
+	SSHFailurePublicKeyRejected   SSHFailureCause = "publickey_rejected"
 )
 
 // SSHRecoveryObservation records evidenced SSH trust and signing facts for one stage.

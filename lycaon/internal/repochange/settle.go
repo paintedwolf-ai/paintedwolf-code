@@ -63,12 +63,15 @@ func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 	if w == nil {
 		return SettleQuiet
 	}
+	w.mu.Lock()
+	errorsBefore := w.streamErrors
+	w.mu.Unlock()
 	if flusher, ok := w.watcher.(flushingPlatformWatcher); ok {
 		if status := flusher.Flush(ctx); status != SettleQuiet {
 			return status
 		}
 	}
-	ack := make(chan struct{})
+	ack := make(chan SettleStatus, 1)
 	select {
 	case w.syncCh <- ack:
 	case <-w.done:
@@ -77,7 +80,16 @@ func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 		return SettleUnsettled
 	}
 	select {
-	case <-ack:
+	case status := <-ack:
+		if status != SettleQuiet {
+			return status
+		}
+		w.mu.Lock()
+		interrupted := w.faulted || w.streamErrors != errorsBefore
+		w.mu.Unlock()
+		if interrupted {
+			return SettleUnproven
+		}
 		return SettleQuiet
 	case <-w.done:
 		return SettleUnsettled
@@ -88,22 +100,29 @@ func (w *worktreeWatcher) flushStatus(ctx context.Context) SettleStatus {
 
 // drainPending processes any events already buffered on the platform watcher
 // channels before acknowledging a flush barrier.
-func (w *worktreeWatcher) drainPending(ctx context.Context) bool {
+func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
+	status := SettleQuiet
 	for {
 		select {
 		case ev, ok := <-w.watcher.EventChannel():
 			if !ok {
-				return false
+				return SettleUnsettled
 			}
 			w.handleWatcherEvent(ctx, ev)
+		case err, ok := <-w.watcher.ErrorChannel():
+			if !ok {
+				return SettleUnsettled
+			}
+			w.handleWatcherError(ctx, err)
+			status = SettleUnproven
 		case _, ok := <-w.watcher.ResyncChannel():
 			if !ok {
-				return false
+				return SettleUnsettled
 			}
 			w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 			w.refs.reconcile(ctx, w.addMeasuredDir)
 		default:
-			return true
+			return status
 		}
 	}
 }

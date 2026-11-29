@@ -82,11 +82,18 @@ components:
         - worktree_dirty
         - worktree_stale
         - worktree_land_blocked
+        - worktree_not_found
+        - worktree_unavailable
+        - git_state_changed
         - internal_error
         - invalid_json
         - invalid_path
         - blueprint_content_conflict
         - idempotency_conflict
+        - home_start_not_found
+        - home_start_conflict
+        - home_start_closed
+        - home_start_admitted
         - invalid_arguments
         - invalid_query
         - command_disabled
@@ -257,6 +264,7 @@ components:
         - security_disabled
         - grounding_escalated
         - session_spend_ceiling_reached
+        - coordinator_not_continued
         - prompt_failed
         - turn_closeout_tool_call
         - host_fault
@@ -364,3 +372,9 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+      x-error-recovery:
+        provider_catalog_unavailable: provider_setup
+        provider_not_found: provider_setup
+        provider_not_configured: provider_setup
+        model_catalog_unreachable: provider_setup
+        model_catalog_refresh_failed: provider_setup

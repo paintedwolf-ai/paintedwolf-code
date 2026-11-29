@@ -60,6 +60,7 @@ func (r *grepRun) searchContent(label string, content []byte, pin *toolcontract.
 
 // searchNoMatch emits the zero-match file outcome when the index prunes a file.
 func (r *grepRun) searchNoMatch(label string, names bool) error {
+	r.searched++
 	switch r.mode {
 	case modeCount:
 		if r.rg {
@@ -116,7 +117,7 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 	listing := r.mode != modeLines
 	separator := false
 	emitted := false
-	selectedHere := 0
+	selectedHere, linesEmitted := 0, 0
 	scan := r.scan
 	if r.mode == modeFilesWith || r.mode == modeFilesWithout || r.mode == modeQuiet {
 		scan.MaxSelected, scan.Before, scan.After = 1, 0, 0
@@ -130,7 +131,7 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 	n, err := textsearch.ScanReader(inv.ctx, reader, maxBytes, onExceed, r.matcher, scan, func(line textsearch.Line) error {
 		if line.Kind == textsearch.SelectedLine {
 			selectedHere++
-			r.selected = true
+			r.selected, r.hit = true, true
 			if r.mode == modeQuiet {
 				return errQuietMatch
 			}
@@ -165,6 +166,9 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 		separator = false
 		written, err := r.printLine(label, names, line, record, pin)
 		emitted = emitted || written
+		if written {
+			linesEmitted++
+		}
 		return err
 	})
 	if errors.Is(err, errBinaryStop) {
@@ -172,10 +176,21 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 	}
 	if err != nil {
 		var budget *textsearch.BudgetError
-		if errors.As(err, &budget) {
-			inv.warn(false, "%s: search limit %s exceeded (maximum %d, observed %d)", label, budget.Resource, budget.Maximum, budget.Observed)
+		if !errors.As(err, &budget) {
+			return err
+		}
+		if r.multiFile && recordStop(budget.Resource) {
+			return r.stopInput(label, budget, selectedHere, linesEmitted)
+		}
+		inv.warn(false, "%s: search limit %s exceeded (maximum %d, observed %d)", label, budget.Resource, budget.Maximum, budget.Observed)
+		if recordStop(budget.Resource) {
+			return &grepRecordStop{budget: budget, path: label, literal: r.matcher.Literal()}
 		}
 		return err
+	}
+	r.searched++
+	if selectedHere > 0 {
+		r.matched++
 	}
 	switch r.mode {
 	case modeLines, modeQuiet, modeFileList:
@@ -249,9 +264,9 @@ func (r *grepRun) printLine(label string, names bool, line textsearch.Line, reco
 				return false, err
 			}
 			defer replaced.close()
-			return true, r.writeRecord(prefix(line.Start), replaced.bytes, nil, 0, 0)
+			return true, r.writeRecord(prefix(line.Start), replaced.bytes, nil, -1, 0, 0)
 		}
-		return true, r.writeRecord(prefix(line.Start), record, pin, line.Start, printed)
+		return true, r.writeRecord(prefix(line.Start), record, pin, line.Start, printed, line.SeparatorEnd)
 	}
 	if r.scan.Invert {
 		return false, nil
@@ -265,27 +280,40 @@ func (r *grepRun) printLine(label string, names bool, line textsearch.Line, reco
 			if err := replacement.replacement(*r.replace, record, groups); err != nil {
 				return err
 			}
-			return r.writeRecord(prefix(line.Start+groups[0]), replacement.bytes, nil, 0, 0)
+			return r.writeRecord(prefix(line.Start+groups[0]), replacement.bytes, nil, -1, 0, 0)
 		}
-		return r.writeRecord(prefix(line.Start+groups[0]), record[groups[0]:groups[1]], pin, line.Start+groups[0], printed)
+		return r.writeRecord(prefix(line.Start+groups[0]), record[groups[0]:groups[1]], pin, line.Start+groups[0], printed, 0)
 	})
 	return wrote, err
 }
 
-// writeRecord prints one output record; text copied from a pinned capture
-// at offset is mapped back to it, with the line number printed beside it.
-func (r *grepRun) writeRecord(prefix string, text []byte, pin *toolcontract.SourcePin, offset int, printed int64) error {
-	if err := r.inv.out.text(prefix); err != nil {
+// writeRecord prints one output record. Text copied from the input at
+// offset maps back to it, with the line number printed beside it; a negative
+// offset marks generated text.
+func (r *grepRun) writeRecord(prefix string, text []byte, pin *toolcontract.SourcePin, offset int, printed int64, separatorEnd int) error {
+	out := r.inv.out
+	if err := out.text(prefix); err != nil {
 		return err
 	}
-	r.inv.out.printedLine = printed
-	if err := r.inv.out.literal(pin, text, int64(offset)); err != nil {
-		return err
+	if offset < 0 {
+		if _, err := out.Write(text); err != nil {
+			return err
+		}
+	} else {
+		out.printedLine = printed
+		if err := out.literal(pin, text, int64(offset)); err != nil {
+			return err
+		}
 	}
+	separator := byte('\n')
 	if r.scan.NullData {
-		return r.inv.out.text("\x00")
+		separator = 0
 	}
-	return r.inv.out.text("\n")
+	if separatorEnd > 0 {
+		return out.literal(pin, []byte{separator}, int64(separatorEnd-1))
+	}
+	out.printedLine = 0
+	return out.text(string(separator))
 }
 
 // nameEnd is what follows a file name: NUL under -Z, otherwise sep.

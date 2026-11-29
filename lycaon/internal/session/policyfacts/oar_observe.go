@@ -37,6 +37,7 @@ var sandboxPostInvokeCodes = []string{
 	isolation.CodeSSHHostKeyChanged,
 	isolation.CodeSSHHostKeyUnverified,
 	isolation.CodeSSHAgentUnavailable,
+	isolation.CodeSSHAgentIdentitiesRequested,
 	isolation.CodeSSHRemoteAuthRejected,
 }
 
@@ -83,6 +84,7 @@ func observeSSHRecovery(gc *oar.GuardContext, recoveries []confine.SSHRecoveryOb
 		gc.Execution.SSHStage = sr.Stage
 		gc.Execution.SSHDestination = sr.Destination
 		gc.Execution.SSHTrustPath = sr.TrustPath
+		gc.Execution.SSHAgentSocket = sr.AgentSocket
 		gc.Execution.SSHProbedPaths = append([]string(nil), sr.ProbedPaths...)
 		gc.Execution.SSHClientIsNativeGit = sr.Client == "git"
 
@@ -96,6 +98,9 @@ func observeSSHRecovery(gc *oar.GuardContext, recoveries []confine.SSHRecoveryOb
 		}
 		if sr.TrustPath != "" {
 			data["ssh_trust_path"] = sr.TrustPath
+		}
+		if sr.AgentSocket != "" {
+			data["ssh_agent_socket"] = sr.AgentSocket
 		}
 		if len(sr.ProbedPaths) > 0 {
 			data["ssh_probed_paths"] = append([]string(nil), sr.ProbedPaths...)
@@ -368,6 +373,15 @@ func ObserveGitNoRepositoryOnWriteLeg(gc *oar.GuardContext, raised guidance.Tool
 	}
 	gc.Source.GitNoRepositoryOnWriteLeg = true
 	gc.PutRejectData(toolrejection.GitNoRepositoryOnWriteLegCode, raised.FeedbackFor(toolrejection.GitNoRepositoryOnWriteLegCode).Details)
+}
+
+// ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
+// post-tool policy.
+func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(toolrejection.GrepStoppedFilesCode) {
+		return
+	}
+	gc.PutRejectData(toolrejection.GrepStoppedFilesCode, raised.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details)
 }
 
 // ObserveHTTPRequestWebPage publishes a web page http_request delivered and

@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 var errQuietMatch = errors.New("quiet match")
@@ -26,6 +27,8 @@ func (r *grepRun) searchOperands() (finalErr error) {
 		operands, implicit = commandprogram.Fields{{Value: "."}}, true
 	}
 	multiple := len(operands) > 1
+	r.multiFile = multiple || r.recursive
+	defer r.reportStops()
 	if r.mode != modeFileList && (multiple || r.recursive) {
 		var err error
 		r.files, err = newGrepFiles(r, grepWorkerCount())
@@ -74,7 +77,9 @@ func (r *grepRun) searchStdin() error {
 	if r.tabs {
 		err = r.searchAlignedStdin()
 	} else {
-		err = r.searchStream(label, r.inv.input, r.inv.owners.streamBytes(), 0, -1, nil, r.forcedNames(false))
+		err = r.inv.out.mapStdin(r.inv.ctx, r.inv.input, r.inv.owners.Revisions.Memory, func() error {
+			return r.searchStream(label, r.inv.input, r.inv.owners.streamBytes(), 0, -1, nil, r.forcedNames(false))
+		})
 	}
 	if errors.Is(err, errQuietMatch) {
 		r.stopped = true
@@ -266,5 +271,11 @@ func (r *grepRun) searchUnpruned(e entry, names, walked bool) error {
 			return nil
 		}
 	}
-	return r.searchStream(e.display, streamed.Reader, 0, int(streamed.Revision.ContentBytes), streamed.FirstNullOffset, pin, names)
+	r.hit = false
+	err = r.searchStream(e.display, streamed.Reader, 0, int(streamed.Revision.ContentBytes), streamed.FirstNullOffset, pin, names)
+	// A named file was read; a walked one counts only once it matched.
+	if e.depth == 0 || r.hit {
+		sourceview.RecordOutsideRead(r.inv.ctx, r.inv.tc, e.bound.Resolved, streamed.Revision.DiskSHA256, streamed.Revision.ContentBytes)
+	}
+	return err
 }

@@ -132,10 +132,7 @@ func newCoordinatorWatchStore(
 	if sessRuntime != nil && sessRuntime.Manager != nil && sessRuntime.Manager.Processes != nil {
 		processes := sessRuntime.Manager.Processes
 		processes.SetWatches(watchStore)
-		watchStore.SetProcessLookup(func(_ context.Context, sessionID, handle string) (watch.ProcessCompletionFact, bool, error) {
-			fact, ok := processes.CompletedReport(sessionID, handle)
-			return fact, ok, nil
-		})
+		watchStore.SetProcessLookup(processes.ProcessCompletion)
 	}
 	watchStore.SetLeaseWakeHandler(func(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
 		if lease.WorkerJobID != "" {
@@ -179,8 +176,10 @@ func wireCoordinatorWatchDelivery(
 			SessionEligible: mgr.Submissions.AmbientWakeEligible,
 			WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
 			DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, onAdmitted func() error) error {
-				_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, onAdmitted)
-				return err
+				return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
+					_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, onAdmitted)
+					return err
+				})
 			},
 		})
 	}

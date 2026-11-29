@@ -49,10 +49,10 @@ def _api(app, path, expected, body=None, *, method=None):
 
 
 @contextmanager
-def _application(args, profile, *, reopen=False):
+def _application(args, profile, *, reopen=False, debug_files=None):
     app = _spawn_sidecar(
         profile, engine_bin=args.engine, engine_manifest=args.engine_manifest,
-        engine_root=args.engine_root, manual=False, reuse_existing=reopen,
+        engine_root=args.engine_root, manual=False, reuse_existing=reopen, debug_files=debug_files,
     )
     try:
         app.ready()

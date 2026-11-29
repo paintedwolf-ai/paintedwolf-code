@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/sshproxy"
 )
 
 // ErrLaunchAuthorityRequired refuses a Git launch inside an agent's tool call
@@ -29,7 +30,8 @@ type AgentLaunch struct {
 	// Credentials serves a network command's Git; nil leaves it without any.
 	Credentials *AgentCredentials
 	// SSH serves mediated SSH connections for a network command's Git; nil leaves SSH on its default path.
-	SSH *AgentSSH
+	SSH           *AgentSSH
+	WithheldAgent *sshproxy.WithheldAgent
 }
 
 // AgentEntry marks ctx as an agent's tool call. Git launched under it runs

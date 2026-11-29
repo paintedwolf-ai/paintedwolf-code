@@ -2,10 +2,13 @@ package processcontrol
 
 import (
 	"context"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -38,26 +41,32 @@ type Nudges interface {
 	NudgeProcessFinished(context.Context, string, string, anchor.Envelope)
 }
 type Service struct {
-	Background     *bgprocess.Registry
-	Held           *heldcall.Registry
-	Verification   Verification
-	ToolPolicy     ToolPolicy
-	Guidance       Guidance
-	store          Sessions
-	waits          Waits
-	nudges         Nudges
-	watches        *watch.Store
-	processReports processReports
+	Background   *bgprocess.Registry
+	Held         *heldcall.Registry
+	Verification Verification
+	ToolPolicy   ToolPolicy
+	Guidance     Guidance
+	store        Sessions
+	waits        Waits
+	nudges       Nudges
+	watches      *watch.Store
+	database     db.Handle
 }
 
-func New(sessions Sessions, verification Verification, policy ToolPolicy, guidance Guidance) *Service {
-	return &Service{store: sessions, Verification: verification, ToolPolicy: policy, Guidance: guidance}
+func New(database db.Handle, sessions Sessions, verification Verification, policy ToolPolicy, guidance Guidance) *Service {
+	return &Service{database: database, store: sessions, Verification: verification, ToolPolicy: policy, Guidance: guidance}
 }
 func (s *Service) Observe(sessionID, handle string) {
-	if report, ok := s.processReports.lookup(sessionID, handle); ok {
-		report.exit.Observe()
-	} else {
-		s.Background.Observe(sessionID, handle)
+	s.Background.Observe(sessionID, handle)
+	if s.database == nil {
+		return
+	}
+	ctx := context.Background()
+	if _, err := s.database.ExecContext(ctx, `
+		UPDATE command_completions SET observed = 1
+		WHERE session_id = ? AND handle = ? AND observed = 0
+	`, sessionID, strings.TrimSpace(handle)); err != nil {
+		slog.ErrorContext(ctx, "observe command completion", "session_id", sessionID, "handle", handle, "err", err)
 	}
 }
 

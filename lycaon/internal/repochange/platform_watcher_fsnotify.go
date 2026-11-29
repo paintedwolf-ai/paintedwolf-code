@@ -60,7 +60,7 @@ type fsnotifyMux struct {
 	sentinelDir    string
 	sentinelStream string
 	sentinelSeq    uint64
-	sentinels      map[string]chan struct{}
+	sentinels      map[string]chan SettleStatus
 	// routeReg records the active backend registration ID for each stream path
 	// so delayed losses from an older registration cannot harm a fresh rebind.
 	routeReg map[string]uint64
@@ -208,10 +208,7 @@ func (w *fsnotifyPlatformWatcher) Close() error {
 	var sentinelDir string
 	if last {
 		sentinelDir = m.sentinelDir
-		for token, ch := range m.sentinels {
-			delete(m.sentinels, token)
-			close(ch)
-		}
+		m.interruptSentinelsLocked(SettleUnsettled)
 		m.fw, m.roots, m.routes, m.routeReg = nil, nil, nil, nil
 		m.sentinelDir, m.sentinelStream, m.sentinels = "", "", nil
 	}
@@ -300,6 +297,10 @@ func (m *fsnotifyMux) dispatch(fw backendStream) {
 func (m *fsnotifyMux) handleLost(loss watchLoss) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if loss.path == m.sentinelStream {
+		m.interruptSentinelsLocked(SettleUnproven)
+		return
+	}
 	if currentReg, ok := m.routeReg[loss.path]; !ok || currentReg != loss.regID {
 		return
 	}
@@ -343,10 +344,7 @@ func (m *fsnotifyMux) route(ev fsnotify.Event) {
 func (m *fsnotifyMux) broadcast(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for token, ch := range m.sentinels {
-		delete(m.sentinels, token)
-		close(ch)
-	}
+	m.interruptSentinelsLocked(SettleUnproven)
 	for w := range m.roots {
 		w.sendError(err)
 	}

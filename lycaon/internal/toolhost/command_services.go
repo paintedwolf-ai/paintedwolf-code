@@ -171,6 +171,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	if programs.Executor != nil {
 		programs.Executor.Metadata.SetCommandExternalHidden(services.ExternalHidden)
 		r.owners.reviewRoot = programs.Executor.Boundary.ReviewRedirectRoot
+		r.owners.reviewRead = programs.Executor.Boundary.ReviewRedirectRead
 	}
 	owners, err := r.owners.compose(services.Recorder)
 	if err != nil {
@@ -233,7 +234,6 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 		programs.Executor = executor
 		executor.SetProgramEntry("command", command.CaptureInvocation)
 		executor.SetProgramEntry("verify", nil)
-		executor.SetProgramEntry("inspect_source", native.InspectsGitHead)
 		for _, tool := range formTools {
 			executor.SetProgramEntry(tool.name, nil)
 		}

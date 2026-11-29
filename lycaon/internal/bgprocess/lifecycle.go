@@ -374,8 +374,9 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 		ExitObservation: proc.exitObservationLocked(),
 		IsCheck:         proc.isCheck,
 		SourceRevision:  proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, Cwd: proc.cwd,
-		Handle: proc.Handle, SessionID: proc.SessionID, ProjectID: proc.ProjectID,
+		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, RunID: proc.runID,
+		UserIntentID: proc.userIntentID, WorkflowRunID: proc.workflowRunID,
 		Mode: proc.mode, StartedAt: proc.startedAt, FinishedAt: proc.finishedAt, PersonWait: proc.personWaitedLocked(proc.finishedAt),
 		TerminationReason: proc.reason, ExitCode: proc.exitCode, Failure: proc.failure,
 		Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
@@ -386,7 +387,9 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 	completion.ReleaseNotices = owned.releaseNotices
 	completion.IndexWatch = owned.indexWatch
 	exitCode := proc.exitCode
+	activity := proc.settledActivityLocked()
 	confinement := proc.confinementLocked()
+	shown := proc.refusalsShown
 	originTool := proc.originTool
 	sessionID := proc.SessionID
 	publish := r.publish
@@ -410,6 +413,13 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 	completion.BoundaryRefusal = string(stamped.Attribution)
 	completion.GuidanceCodes = append([]string(nil), stamped.GuidanceCodes...)
 	completion.Observation = stamped.Observation
+	completion.UnshownRefusals = max(0, len(stamped.Observation.Refusals.Refusals)-shown)
+	r.jobs.mu.Lock()
+	proc.terminalUnshownRefusals = &completion.UnshownRefusals
+	if proc.stopResultReported && completion.UnshownRefusals == 0 {
+		completion.ExitObservation.Observe()
+	}
+	r.jobs.mu.Unlock()
 	if publish != nil {
 		publish(ctx, proc.ProjectID, proc.SessionID, api.BackgroundProcessEvent{
 			ProcessID:         proc.Handle,
@@ -418,6 +428,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 			EndOffset:         proc.buffer.NextCursor(),
 			Running:           false,
 			ExitCode:          &exitCode,
+			Activity:          activity,
 			TerminationReason: api.BackgroundProcessTerminationReason(completion.TerminationReason),
 		})
 	}

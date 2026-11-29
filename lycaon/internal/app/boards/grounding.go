@@ -42,7 +42,7 @@ import (
 // WireGroundingAndFindings wires grounding coordinators, progress, visual, and decision tools.
 func (r *Runtime) WireGroundingAndFindings(ctx context.Context) error {
 	r.deps.Sessions.Manager.Coordinator.Guards.SetRules(r.deps.Workflows.Rules)
-	r.WorkerRecords = workerrecords.New(r.deps.Storage.Database)
+	r.WorkerRecords = r.deps.Sessions.Manager.WorkerRecords
 	if err := r.wireGroundingCoordinators(); err != nil {
 		return err
 	}
@@ -89,8 +89,6 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 		r.deps.Workers.Cancel.Names = r.WorkerRecords
 	}
 	r.deps.Sessions.Manager.SetWorkerMessages(&workermessaging.Delivery{Records: r.WorkerRecords})
-	r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetAccounts(r.WorkerRecords)
-	r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetNames(r.WorkerRecords)
 	r.deps.Sessions.Manager.SetWorkerNames(r.WorkerRecords.NameByJob)
 	if workers := r.deps.Sessions.Manager.Coordinator.Workers; workers != nil {
 		workers.RoundProvenance = func(ctx context.Context, jobID string) (string, int64, string, int64, bool, error) {
