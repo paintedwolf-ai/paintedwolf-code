@@ -519,7 +519,7 @@ A person can approve a broad writable folder such as home. The grant keeps prote
 
 File-read cards offer host-approved ancestor directory scopes, beginning at the target's containing directory. Each scope has its own opaque option for every duration. Sensitive targets and all writes retain exact-path grants. Choosing a broader directory updates the host-authored coverage and never accepts a caller-written path.
 
-When a confined command writes outside its write roots, the refusal names the nearest enclosing repository work tree, or the containing directory when no work tree exists. A real `.git` directory or file marks a work tree; a symlinked marker does not count. The search includes the home directory and filesystem root, and the proposed folder passes the same root validation and approval card as any other request.
+When a confined command writes outside its write roots, an ordinary file refusal proposes the containing directory for a later command. Native output redirection proposes its exact output file. Source history can still group recorded outside files by their nearest real repository.
 
 Environment variables may relocate some credential stores. An uncatalogued custom location cannot be presented as recognized protection; ordinary path and secret controls still apply.
 
