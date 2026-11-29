@@ -2,7 +2,11 @@ package confine
 
 import (
 	"errors"
+	"path/filepath"
+	"slices"
 	"sync/atomic"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // ControlPlanePermit carries one reviewed access to the launch that requested it.
@@ -20,10 +24,10 @@ type ControlPlaneInvocation struct {
 	ExecutionID string
 }
 
-// NewControlPlanePermit binds a completed review of an existing entry to one call.
+// NewControlPlanePermit binds a completed exact-entry review to one call.
 func NewControlPlanePermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation) (*ControlPlanePermit, error) {
-	if !binding.ExistingReviewComplete() || identity.SessionID == "" || identity.ToolCallID == "" {
-		return nil, errors.New("control-plane access requires a reviewed existing entry and invocation")
+	if !binding.ReviewComplete() || identity.SessionID == "" || identity.ToolCallID == "" {
+		return nil, errors.New("control-plane access requires a reviewed entry and invocation")
 	}
 	return &ControlPlanePermit{binding: binding, identity: identity}, nil
 }
@@ -72,6 +76,38 @@ func (c Confinement) controlPlaneAccessScope() ControlPlaneAccessScope {
 	return ControlPlaneAccessScope{
 		Roots: c.Roots, View: c.View, SessionScratch: c.Workspaces.SessionScratch, SessionOutput: c.sessionOutputRoot,
 	}
+}
+
+// prepareControlPlaneEntries rechecks the bound review for this exact launch.
+// Only an explicitly reviewed absent write can publish a new private file.
+func (c *Confinement) prepareControlPlaneEntries() error {
+	if len(c.controlPlaneAccess) == 0 {
+		return nil
+	}
+	scope := c.controlPlaneAccessScope()
+	for _, binding := range c.controlPlaneAccess {
+		if err := binding.Validate(scope); err != nil {
+			return err
+		}
+	}
+	c.controlPlaneAccess = slices.Clone(c.controlPlaneAccess)
+	for i, binding := range c.controlPlaneAccess {
+		if binding.EntryIdentity != "" {
+			continue
+		}
+		path := binding.ResolvedPath
+		loc := fseffect.Location{Root: filepath.Dir(path), Rel: filepath.Base(path)}
+		identity, err := fseffect.CreateApprovedFile(loc, binding.ParentIdentity)
+		if err != nil {
+			return err
+		}
+		binding.EntryIdentity = identity
+		if err := binding.Validate(scope); err != nil {
+			return err
+		}
+		c.controlPlaneAccess[i] = binding
+	}
+	return nil
 }
 
 // addControlPlaneAccess opens exact reviewed entries after the path floors.

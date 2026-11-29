@@ -29,7 +29,7 @@ func ValidateCapabilityPathAuthority(args map[string]any, scratch, output string
 		if confine.ControlPlaneWriteRootDenied(root, scratch) {
 			scope := confine.ControlPlaneAccessScope{SessionScratch: scratch, SessionOutput: output}
 			if !slices.Contains(request.DirectoryWriteRoots, root) {
-				if binding, err := confine.CaptureControlPlaneAccess(root, confine.AccessWrite, scope); err == nil && binding.ExistingReviewComplete() {
+				if binding, err := confine.CaptureControlPlaneAccess(root, confine.AccessWrite, scope); err == nil && binding.ReviewComplete() {
 					continue
 				}
 			}

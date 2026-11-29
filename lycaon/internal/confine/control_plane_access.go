@@ -76,10 +76,22 @@ func CaptureControlPlaneAccess(path string, access FilesystemAccess, scope Contr
 	}, nil
 }
 
-// ExistingReviewComplete checks the durable shape of a reviewed entry. The
-// live entry and its classification are rechecked when the action starts.
-func (b ControlPlaneAccessBinding) ExistingReviewComplete() bool {
-	return (b.Access == AccessRead || b.Access == AccessWrite) && b.Subject != "" && b.ParentIdentity != "" && b.EntryIdentity != "" &&
+// ReviewComplete checks the durable shape of a review. A missing regular file
+// requires an explicit creation review and an already existing parent.
+func (b ControlPlaneAccessBinding) ReviewComplete() bool {
+	if b.Access != AccessRead && b.Access != AccessWrite {
+		return false
+	}
+	switch b.Subject {
+	case ControlPlaneStateTree, ControlPlanePlacement, ControlPlaneViewStorage, ControlPlaneProjectRecovery:
+	case ControlPlaneLauncher, ControlPlaneSocketReference, ControlPlaneRawDisk:
+		if b.EntryIdentity == "" {
+			return false
+		}
+	default:
+		return false
+	}
+	return (b.EntryIdentity != "" || b.Access == AccessWrite) && b.ParentIdentity != "" &&
 		protectedPathSyntaxReason(b.Path) == "" && filepath.Clean(b.Path) == b.Path &&
 		protectedPathSyntaxReason(b.ResolvedPath) == "" && filepath.Clean(b.ResolvedPath) == b.ResolvedPath
 }

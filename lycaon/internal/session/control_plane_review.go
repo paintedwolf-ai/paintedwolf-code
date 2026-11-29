@@ -173,6 +173,10 @@ func buildControlPlaneCard(
 		mode, kind = gate.ModeWrite, hitl.ApprovalSubjectWriteRootSet
 		title, impact = "Write to a protected host file", "Write to this exact host file once."
 		consequence, allow = controlPlaneWriteConsequence(binding.Subject), "writing to "+binding.Path
+		if binding.EntryIdentity == "" {
+			title, impact = "Create a protected host file", "Create this exact host file and allow one command to write to it."
+			allow = "creating and writing to " + binding.Path
+		}
 	}
 	_, decision := gate.Evaluate(gate.Facts{
 		Stage: gate.StagePreSpawn,
@@ -189,7 +193,7 @@ func buildControlPlaneCard(
 	}}
 	subject := hitl.ApprovalSubject{Kind: kind, Title: title, Targets: []hitl.ApprovalTarget{{
 		Kind: "control_plane_" + string(binding.Access), Label: binding.Path, Details: map[string]any{
-			"subject": binding.Subject, "access": binding.Access,
+			"subject": binding.Subject, "access": binding.Access, "create": binding.EntryIdentity == "",
 		},
 	}}}
 	primary, cited, reasons := hitl.PresentDecision(decision)
