@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -120,13 +121,13 @@ func TestBB05_M07_HoldAdmissionVsStopBothWinners(t *testing.T) {
 		var stopCalls atomic.Int32
 
 		_, err := sup.RunProgram(t.Context(), root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
-			var setStop func(func())
+			var setStop func(func(bgprocess.TerminationReason))
 			var holdErr error
 			jobCtx, setStop, release, holdErr = sup.Hold(ctx)
 			if holdErr != nil {
 				return toolcontract.ProducerResult{}, holdErr
 			}
-			setStop(func() { stopCalls.Add(1) })
+			setStop(func(bgprocess.TerminationReason) { stopCalls.Add(1) })
 			close(held)
 			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted}, nil
 		})
@@ -213,13 +214,13 @@ func TestBB05_M07_HoldCallbackInstallBeforeAndAfterStop(t *testing.T) {
 		var cbCount atomic.Int32
 
 		_, err := sup.RunProgram(t.Context(), root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
-			var setStop func(func())
+			var setStop func(func(bgprocess.TerminationReason))
 			var holdErr error
 			jobCtx, setStop, release, holdErr = sup.Hold(ctx)
 			if holdErr != nil {
 				return toolcontract.ProducerResult{}, holdErr
 			}
-			setStop(func() { cbCount.Add(1) })
+			setStop(func(bgprocess.TerminationReason) { cbCount.Add(1) })
 			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, nil
 		})
 		testutil.FailErr(t, "run program", err)
@@ -243,7 +244,7 @@ func TestBB05_M07_HoldCallbackInstallBeforeAndAfterStop(t *testing.T) {
 		sup := &command.ProgramSupervisor{}
 		root := bb05RootInvocation("sess-cb-2", "prog-cb-2")
 		var jobCtx context.Context
-		var setStop func(func())
+		var setStop func(func(bgprocess.TerminationReason))
 		var release func()
 		var cbCount atomic.Int32
 
@@ -256,7 +257,7 @@ func TestBB05_M07_HoldCallbackInstallBeforeAndAfterStop(t *testing.T) {
 
 		// Stop runs between Hold registration and setStop installation.
 		sup.Stop(root.SessionID)
-		setStop(func() { cbCount.Add(1) })
+		setStop(func(bgprocess.TerminationReason) { cbCount.Add(1) })
 
 		// Baseline guarantees jobCtx cancellation and single terminal settlement.
 		// F04 (ST02 territory): supervisedJob lacks an ended latch so cbCount is 0

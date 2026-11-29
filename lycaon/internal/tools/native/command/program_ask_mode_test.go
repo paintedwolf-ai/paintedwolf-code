@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -210,7 +211,7 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	// 2. Removing the relevant form or target access makes the recommendation disappear while the precise cause remains.
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Turn.TurnOfferedToolNames = []string{"command"}
-		tc.Turn.TurnPrograms = func(name string) bool { return name != "find" }
+		tc.Turn.TurnPrograms = toolreach.TableFromPrograms(func(name string) bool { return name != "find" })
 	}
 	rawNoFindForm, err := f.Call(t, t.Context(), "find src -name '*.tmp' -delete")
 	testutil.FailErr(t, "find -delete with find program unreachable", err)
@@ -241,7 +242,7 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Turn.TurnOfferedToolNames = []string{"request_tools"}
 		tc.Turn.TurnToolPlan = toolsurface.Compile([]string{"request_tools"}, []string{"command"})
-		tc.Turn.TurnPrograms = func(name string) bool { return name == "find" }
+		tc.Turn.TurnPrograms = toolreach.TableFromPrograms(func(name string) bool { return name == "find" })
 	}
 	rawLoadable, err := f.Call(t, t.Context(), "find src -name '*.tmp' -delete")
 	testutil.FailErr(t, "find -delete with loadable command", err)
