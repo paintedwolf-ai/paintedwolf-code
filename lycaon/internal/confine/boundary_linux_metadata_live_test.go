@@ -265,7 +265,7 @@ func TestLinuxMetadataPreservesReadOnlySourceMount(t *testing.T) {
 	}
 }
 
-func TestLinuxSharedTempMetadataReportsTheObservedInode(t *testing.T) {
+func TestLinuxTemporaryMetadataRefusalReportsTheObservedInode(t *testing.T) {
 	self := requireLinuxSandbox(t)
 	confinefixture.RequireRefusalReports(t)
 	project, custom := t.TempDir(), outsideTemporaryWriteRoots(t)

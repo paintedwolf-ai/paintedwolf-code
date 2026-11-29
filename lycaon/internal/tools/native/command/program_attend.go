@@ -170,9 +170,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
 	}
-	if out := e.callTC.Effects.Out; out != nil {
-		r.reviewPathRefusals(callCtx, e.callTC, e.run.tool, e.run.source, out.Facts.Confine)
-	}
+	r.reviewProgramPathRefusals(callCtx, run)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
 	stateGrepStops(e)
@@ -288,6 +286,7 @@ func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *prog
 	ending.recordOnce.Do(func() {
 		r.recordParkedRun(ctx, run)
 		r.recordDetachedEffects(ctx, run)
+		r.reviewProgramPathRefusals(ctx, run)
 	})
 }
 
