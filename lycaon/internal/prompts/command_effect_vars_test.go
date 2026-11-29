@@ -85,6 +85,35 @@ func TestReaderProjectsEachCommandEffect(t *testing.T) {
 	}
 }
 
+func TestPythonOnlyMutationGuidanceMatchesTheProfileAndRequest(t *testing.T) {
+	for _, writes := range []bool{false, true} {
+		classes := []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly}
+		if writes {
+			classes = append(classes, toolcontract.CommandMutation)
+		}
+		profile := sandbox.ToolProfile{
+			ID:             "worker",
+			Tools:          map[string]bool{"python": true},
+			CommandEffects: effectSet(t, classes...),
+		}
+		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}}, prompts.TurnProjection{
+			ProfileID: profile.ID,
+			Plan:      toolsurface.Compile([]string{"python"}, nil),
+			Offered:   []string{"python"},
+		})
+		testutil.FailErr(t, "freeze Python-only reader", err)
+		facts := reader.Facts()
+		if got := prompts.ToolProfileMutationCapable(profile); got != writes {
+			t.Errorf("profile mutation capability = %t, want %t", got, writes)
+		}
+		for _, name := range []string{"profile_mutation_capable", "profile_has_write_tools"} {
+			if got := facts[name]; got != writes {
+				t.Errorf("%s = %v, want %t", name, got, writes)
+			}
+		}
+	}
+}
+
 func TestCommandEffectRestrictionsIntersect(t *testing.T) {
 	offered := []string{"command"}
 	reaches := effectSet(t, toolcontract.CommandReadOnly, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress)

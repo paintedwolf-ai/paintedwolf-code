@@ -207,6 +207,10 @@ func buildReaderFacts(
 	sessionMode := host.SessionMode
 
 	writeTools := orderedEnabledTools(nativeWriteTools, offeredSet)
+	runnerMutates := commandEffectFlags(true, effects).mutation
+	if offeredSet["python"] && runnerMutates {
+		writeTools = append([]string{"python"}, writeTools...)
+	}
 	if command.mutation {
 		writeTools = append([]string{"command"}, writeTools...)
 	}
@@ -218,11 +222,7 @@ func buildReaderFacts(
 	loadableHeld := readerProfileHeldSet(profile, loadableToolSet, effects, host.CommandExternalHidden)
 
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
-	if !(command.mutation || loadableCommand.mutation) {
-		delete(allReachable, "command")
-		delete(allReachable, "python")
-	}
-	mutationCapable := toolSetMutationCapable(allReachable)
+	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
 
 	catalog, _ := extpacks.CatalogForConsumers()
 	schemas := host.Schemas
