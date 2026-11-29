@@ -323,7 +323,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C184:else", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
-	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C667:elif", hoststate.ExpectedZeroTrue,
+	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C651:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history"))
 	tracker.ExpectZeroTemplateBranch("guidance/source-changes@L7:C454:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history")+" (inject-source-changes.yaml selects surface: coordinator)")
