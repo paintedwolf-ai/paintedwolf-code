@@ -246,7 +246,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	defer func() {
 		if retErr != nil && !hadWatchReservation && turn.PendingWatches.DeliveryID != "" && deps.Deliveries.Watches != nil {
 			_ = deps.Deliveries.Watches.ReleaseWatches(context.WithoutCancel(ctx), sess.ID, turn.PendingWatches)
-			turn.PendingWatches = WatchDelivery{}
+			turn.PendingWatches = inject.WatchDelivery{}
 		}
 	}()
 
@@ -388,7 +388,7 @@ func (e *AssemblyEngine) EndPromptTurn(sessionID string) {
 	turn := e.cache.LoadTurn(sessionID)
 	if turn.PendingWatches.DeliveryID != "" && deps.Deliveries.Watches != nil {
 		_ = deps.Deliveries.Watches.ReleaseWatches(context.Background(), sessionID, turn.PendingWatches)
-		turn.PendingWatches = WatchDelivery{}
+		turn.PendingWatches = inject.WatchDelivery{}
 	}
 	if family := strings.TrimSpace(turn.CurrentExecutionModeFamily); family != "" {
 		deps.ExecutionModes.Save(sessionID, family)
@@ -407,7 +407,7 @@ func (e *AssemblyEngine) ReleasePendingWatches(ctx context.Context, sessionID st
 		return nil
 	}
 	err := deps.Deliveries.Watches.ReleaseWatches(context.WithoutCancel(ctx), sessionID, turn.PendingWatches)
-	turn.PendingWatches = WatchDelivery{}
+	turn.PendingWatches = inject.WatchDelivery{}
 	return err
 }
 
@@ -461,7 +461,7 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 		if err := recorder.CommitWatches(ctx, sessionID, turn.PendingWatches); err != nil {
 			return err
 		}
-		turn.PendingWatches = WatchDelivery{}
+		turn.PendingWatches = inject.WatchDelivery{}
 		turn.WatchRequestSeq++
 	}
 	return nil

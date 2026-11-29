@@ -13,14 +13,11 @@ import (
 // computes resource presence, commits them after a successful response, and
 // releases them if rendering or turn execution aborts before commit.
 type WatchDeliveryRecorder interface {
-	PrepareWatches(ctx context.Context, sess *api.Session, requestKey string) (WatchDelivery, error)
-	CommitWatches(ctx context.Context, sessionID string, delivery WatchDelivery) error
-	ReleaseWatches(ctx context.Context, sessionID string, delivery WatchDelivery) error
+	PrepareWatches(ctx context.Context, sess *api.Session, requestKey string) (inject.WatchDelivery, error)
+	CommitWatches(ctx context.Context, sessionID string, delivery inject.WatchDelivery) error
+	ReleaseWatches(ctx context.Context, sessionID string, delivery inject.WatchDelivery) error
 	HasActionableWatches(ctx context.Context, sess *api.Session) (bool, error)
 }
-
-// WatchDelivery holds one request’s reserved watch match batch.
-type WatchDelivery = inject.WatchDelivery
 
 func (e *turnContextAssembler) prepareWatchDelivery(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) error {
 	recorder := e.deps.Deliveries.Watches
