@@ -72,7 +72,7 @@ N action steps produce N+1 settled frames (navigate idle + after each action). D
 
 1. `project_dir` capture with critical asset failures in `log` → restart with `url` and the project's server; do not declare victory on a degraded static shot.
 2. Live capture fails (`BROWSER_UNAVAILABLE`, `CAPTURE_URL_UNREACHABLE`, …) → `render_view` mockup as a clearly labelled intent fallback. Report that runtime behavior remains unverified.
-3. Do not start a generic static file server (`python -m http.server`, similar) to work around capture failure.
+3. Do not start a generic static file server to work around capture failure.
 4. Do not descope a `Snapshot the running UI` checklist row solely because one capture attempt failed — switch binding or tool, then show something.
 
 ## Evidence kinds

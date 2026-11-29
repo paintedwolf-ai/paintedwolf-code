@@ -49,7 +49,7 @@ func runPythonRoutingMatrix(ctx context.Context, s *Stock, h *oarproducers.Harne
 			// offered. The guard itself reads the already-frozen Python offer.
 			want := key.python == toolreach.Callable && (argv[0] == "python" || argv[0] == "python3")
 			if got := pythoncatalog.CheckBareInterpreterRouting(argv, key.python == toolreach.Callable); got.Blocked != want {
-				sum.Violations = append(sum.Violations, fmt.Sprintf("%s: Python routing for %q blocked=%t, want %t", cell.Label, argv, got.Blocked, want))
+				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("%s: Python routing for %q blocked=%t, want %t", cell.Label, argv, got.Blocked, want))
 			}
 		}
 		if key.command != toolreach.Callable || key.python != toolreach.Callable {
@@ -103,12 +103,12 @@ func runPythonRoutingMatrix(ctx context.Context, s *Stock, h *oarproducers.Harne
 	}
 	for _, role := range []string{"coordinator", "worker"} {
 		if !roles[role] || !routed[role] {
-			sum.Violations = append(sum.Violations, "Python routing has no production command-and-Python witness for "+role)
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, "Python routing has no production command-and-Python witness for "+role)
 		}
 	}
 	for _, mode := range []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk} {
 		if !modes[mode] {
-			sum.Violations = append(sum.Violations, "Python routing has no stock recipient for "+string(mode))
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, "Python routing has no stock recipient for "+string(mode))
 		}
 	}
 }
@@ -123,20 +123,20 @@ func checkPythonRecovery(ctx context.Context, h *oarproducers.Harness, cell oarp
 	for _, call := range obs.NextCalls {
 		tools = append(tools, call.Tool)
 		if call.Tool == "request_tools" && call.Args["need"] != "python" {
-			sum.Violations = append(sum.Violations, cell.Label+": Python recovery requested the wrong tool")
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, cell.Label+": Python recovery requested the wrong tool")
 		}
 		if !strings.Contains(obs.HostActions, call.Text()) {
-			sum.Violations = append(sum.Violations, cell.Label+": Python recovery text omitted "+call.Text())
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, cell.Label+": Python recovery text omitted "+call.Text())
 		}
 	}
 	if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || !slices.Equal(tools, wantTools) {
-		sum.Violations = append(sum.Violations, fmt.Sprintf("%s: Python recovery kind=%s calls=%v, want policy rule calls %v", cell.Label, obs.Kind, tools, wantTools))
+		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("%s: Python recovery kind=%s calls=%v, want policy rule calls %v", cell.Label, obs.Kind, tools, wantTools))
 	}
 	if !strings.Contains(obs.Historical, "Bare python3 launch at 1:1 stopped before startup.") ||
 		!strings.Contains(obs.HostActions, "Earlier completed operations remain authoritative.") {
-		sum.Violations = append(sum.Violations, cell.Label+": Python recovery lost the stopped step or earlier effects")
+		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, cell.Label+": Python recovery lost the stopped step or earlier effects")
 	}
 	if len(wantTools) == 0 && !strings.Contains(obs.HostActions, "cannot be resumed with the tools available here") {
-		sum.Violations = append(sum.Violations, cell.Label+": Python recovery omitted the unavailable-route guidance")
+		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, cell.Label+": Python recovery omitted the unavailable-route guidance")
 	}
 }

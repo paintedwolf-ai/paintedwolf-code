@@ -23,17 +23,18 @@ import (
 // CartesianSummary aggregates reach/claim violations, render cache statistics,
 // skill audit metrics, and branch/cell coverage across every recipient host state.
 type CartesianSummary struct {
-	Violations             []string
-	Coverage               hoststate.CoverageReport
-	Conditions             []hoststate.ObservedCondition
-	SkillAudit             SkillSurfaceAudit
-	CoordinatorPromptCount int
-	CoordinatorProcCount   int
-	WorkerArtifactCount    int
-	KickAndNudgeCount      int
-	InjectAndGuidanceCount int
-	ToolDescriptionCount   int
-	OARRuleEvalCount       int
+	Violations              []string
+	PythonRoutingViolations []string
+	Coverage                hoststate.CoverageReport
+	Conditions              []hoststate.ObservedCondition
+	SkillAudit              SkillSurfaceAudit
+	CoordinatorPromptCount  int
+	CoordinatorProcCount    int
+	WorkerArtifactCount     int
+	KickAndNudgeCount       int
+	InjectAndGuidanceCount  int
+	ToolDescriptionCount    int
+	OARRuleEvalCount        int
 	// Kicks holds each kick family's renders and violations.
 	Kicks map[string]*KickFamily
 	// PlainPersonas holds the worker persona renders without host resources.
@@ -71,6 +72,17 @@ var cartesianInvariants = []invariants.Invariant{
 			invariants.Func("internal/coordinator/inject", "RenderToolProceduresBlock"),
 		},
 		Check: checkHostStateMatrix,
+	},
+	{
+		Name: "python-routing-follows-projected-authority",
+		Anchors: []invariants.Anchor{
+			invariants.Func("internal/pythoncatalog", "CheckBareInterpreterRouting"),
+		},
+		Check: func(r *invariants.Run) {
+			for _, v := range cartesianSummary(r).PythonRoutingViolations {
+				r.Report("%s", v)
+			}
+		},
 	},
 	{
 		Name: "stock-templates-and-oar-have-no-dead-or-vacuous-branches",
