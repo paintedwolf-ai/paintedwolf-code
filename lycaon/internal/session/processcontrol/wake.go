@@ -108,14 +108,13 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	}
 	observeProcessReportDelivery(completion.SessionID, handle, occID, completion.ToolCallID, publishedAt)
 	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
-		SessionID:   completion.SessionID,
-		ToolCallID:  completion.ToolCallID,
-		Handle:      handle,
-		Tool:        completion.OriginTool,
-		Phase:       "process_report_published",
-		Outcome:     string(completion.TerminationReason),
-		RecordedAt:  publishedAt,
-		ReferenceAt: completion.FinishedAt.UTC(),
+		SessionID:  completion.SessionID,
+		ToolCallID: completion.ToolCallID,
+		Handle:     handle,
+		Tool:       completion.OriginTool,
+		Phase:      "process_report_published",
+		Outcome:    string(completion.TerminationReason),
+		RecordedAt: publishedAt,
 	})
 	env := anchor.Envelope{
 		Subject:                 handle,

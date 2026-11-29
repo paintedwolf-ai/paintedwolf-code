@@ -17,6 +17,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -78,7 +79,7 @@ func TestWW03C03DeadlinesDefaults(t *testing.T) {
 
 	var phaseMu sync.Mutex
 	var phases []awaitstore.PhaseRecord
-	phaseCtx := awaitstore.WithPhaseObserver(t.Context(), func(rec awaitstore.PhaseRecord) {
+	phaseCtx := awaittest.CapturePhases(t, func(rec awaitstore.PhaseRecord) {
 		if rec.SessionID == "s1" && rec.Phase == "wait_handler_return" {
 			phaseMu.Lock()
 			phases = append(phases, rec)
@@ -838,7 +839,7 @@ func TestWW03C06RefusalWhileLiveAndGitSSHTransport(t *testing.T) {
 			terminalReport = "handle=command-1 termination=exited exit_code=17\nc06-terminal-ok"
 		)
 
-		admitCtx := awaitstore.WithPhaseObserver(t.Context(), func(rec awaitstore.PhaseRecord) {
+		admitCtx := awaittest.CapturePhases(t, func(rec awaitstore.PhaseRecord) {
 			if rec.SessionID == "s1" {
 				mu.Lock()
 				observedPhases = append(observedPhases, rec)

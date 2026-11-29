@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -28,7 +29,7 @@ func TestWaitAdmissionObservesOnlyDeliveredExits(t *testing.T) {
 	svc.SetProcessObserver(registry.Observe)
 	winner := awaitstore.Condition{Kind: "process_done", Outcome: "satisfied", Handles: []string{handle}, Report: "exit_code=0"}
 	var admitted int
-	phaseCtx := awaitstore.WithPhaseObserver(t.Context(), func(rec awaitstore.PhaseRecord) {
+	phaseCtx := awaittest.CapturePhases(t, func(rec awaitstore.PhaseRecord) {
 		if rec.Phase == "transcript_result_admitted" && rec.LeaseID == "lease-1" && rec.Handle == handle {
 			admitted++
 		}
