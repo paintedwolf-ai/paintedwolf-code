@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -194,26 +195,70 @@ func lastAnswerGrounding(t *testing.T, h *Harness, session string) *wire.Citatio
 	return last.Grounding
 }
 
-// A coordinate on what only a pipeline printed is refused, and an excerpt on the
-// command then grounds the repaired answer.
+// Pipeline output has a command handle, while file coordinates require source delivery.
 func TestPipelineCoordinateRepairsThroughACommandExcerpt(t *testing.T) {
-	script := &CitableScriptLLM{Steps: []CitableStep{
-		{Command: "cat -n lines.txt | sed -n '2,3p'"},
-		{Text: func(modelcall.CompletionRequest) string { return "It holds bravo [lines.txt:2]." }},
-		{Text: func(modelcall.CompletionRequest) string { return "It holds bravo [command#1 \"bravo\"]." }},
-	}}
-	h, session := deliveryTagSession(t, script)
-	_, err := h.Sessions.Manager.Submissions.Prompt(t.Context(), session, "read the file")
-	testutil.FailErr(t, "prompt", err)
-	if script.next != len(script.Steps) {
-		t.Fatalf("the bare coordinate was accepted after %d of %d steps", script.next, len(script.Steps))
-	}
-	g := lastAnswerGrounding(t, h, session)
-	if g == nil || !g.Traced || g.HostAssembled || len(g.CitedEvidence) != 1 {
-		t.Fatalf("the excerpt on the command did not ground: %+v", g)
-	}
-	if cited := g.CitedEvidence[0]; cited.Handle != "command#1" || cited.Excerpt != "bravo" || cited.Verdict == wire.CitationVerdictUnverifiable {
-		t.Fatalf("cited evidence = %+v, want the command#1 excerpt grounded", cited)
+	for _, tc := range []struct {
+		name        string
+		excerpt     string
+		delivery    string
+		wantMatched bool
+	}{
+		{name: "verified excerpt", excerpt: "second row of the body", delivery: "second row of the body", wantMatched: true},
+		{name: "cross-line excerpt", excerpt: "bravo charlie", delivery: "bravo\n     3\tcharlie", wantMatched: true},
+		{name: "sub-floor excerpt", excerpt: "bravo", delivery: "bravo"},
+		{name: "envelope reference", excerpt: "output:program-source:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var delivered string
+			script := &CitableScriptLLM{Steps: []CitableStep{
+				{Command: "cat -n lines.txt body.txt | sed -n '2,6p'"},
+				{Text: func(req modelcall.CompletionRequest) string {
+					delivered = newestToolContent(req)
+					return "The pipeline printed [lines.txt:2]."
+				}},
+				{Text: func(modelcall.CompletionRequest) string {
+					return fmt.Sprintf("The pipeline printed [command#1 %q].", tc.excerpt)
+				}},
+			}}
+			h, session := deliveryTagSession(t, script)
+			_, err := h.Sessions.Manager.Submissions.Prompt(t.Context(), session, "read the files")
+			testutil.FailErr(t, "prompt", err)
+			if script.next != len(script.Steps) {
+				t.Fatalf("the bare coordinate was accepted after %d of %d steps", script.next, len(script.Steps))
+			}
+			if !strings.Contains(delivered, "[command#1]") {
+				t.Fatalf("pipeline did not deliver command#1: %s", delivered)
+			}
+			visible := tc.delivery
+			if visible == "" {
+				if strings.Contains(delivered, tc.excerpt) {
+					t.Fatalf("pipeline delivered envelope reference %q: %s", tc.excerpt, delivered)
+				}
+			} else if !strings.Contains(delivered, visible) {
+				t.Fatalf("pipeline did not deliver %q: %s", visible, delivered)
+			}
+			g := lastAnswerGrounding(t, h, session)
+			if g == nil {
+				t.Fatal("missing grounding result")
+			}
+			if tc.wantMatched {
+				if !g.Traced || g.HostAssembled || len(g.CitedEvidence) != 1 {
+					t.Fatalf("grounding = %+v", g)
+				}
+				if cited := g.CitedEvidence[0]; cited.Handle != "command#1" || cited.Excerpt != tc.excerpt || cited.Verdict != wire.CitationVerdictMatched {
+					t.Fatalf("cited evidence = %+v, want command#1 with matched excerpt %q", cited, tc.excerpt)
+				}
+				return
+			}
+			if g.Traced || !g.HostAssembled || g.HintCode != guidance.InvestHandleNotObservedCode {
+				t.Fatalf("grounding = %+v, want refusal of unsupported command excerpt", g)
+			}
+			for _, cited := range g.CitedEvidence {
+				if cited.Excerpt == tc.excerpt && cited.Verdict != wire.CitationVerdictUnverifiable {
+					t.Fatalf("cited evidence = %+v, want unsupported excerpt refused", cited)
+				}
+			}
+		})
 	}
 }
 
