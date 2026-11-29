@@ -48,7 +48,7 @@ type Store struct {
 	treeStopping          func(sessionID string) bool
 	onProcessKickTransfer func(sessionID, handle string)
 	onProcessObserve      func(sessionID, handle string)
-	diagnostics           func() diagnosticObserver
+	diagnostics           diagnosticObserver
 }
 
 func NewStore(database db.Handle, clock Clock) *Store {
@@ -61,7 +61,7 @@ func NewStore(database db.Handle, clock Clock) *Store {
 		heap:        NewDeadlineHeap(),
 		sampler:     newSampler(),
 		manifests:   newManifestStore(),
-		diagnostics: defaultDiagnostics,
+		diagnostics: defaultDiagnostics{},
 	}
 	s.standing = newStandingEngine(s)
 	return s

@@ -400,9 +400,13 @@ func newWatchDiagFixture(t *testing.T, store *Store, capacity int) *watchDiagFix
 		QueueCapacity: capacity,
 		Sink:          func(f watchdiag.Finding) { fixture.findings = append(fixture.findings, f) },
 	})
-	store.diagnostics = func() diagnosticObserver { return fixture }
+	store.diagnostics = fixture
 	t.Cleanup(fixture.Close)
 	return fixture
+}
+
+func (f *watchDiagFixture) Enabled() bool {
+	return true
 }
 
 func (f *watchDiagFixture) SubmitTask(task watchdiag.Task) bool {

@@ -78,15 +78,23 @@ type deliveryBoundarySnapshot struct {
 // cross-delivery/claim reads run on the observer's bounded background worker
 // using the observer-owned context.
 type diagnosticObserver interface {
+	Enabled() bool
 	Submit(watchdiag.Observation) bool
 	SubmitTask(watchdiag.Task) bool
 }
 
-func defaultDiagnostics() diagnosticObserver {
-	if observer := watchdiag.DefaultObserver(); observer != nil {
-		return observer
-	}
-	return nil
+type defaultDiagnostics struct{}
+
+func (defaultDiagnostics) Enabled() bool {
+	return watchdiag.Enabled()
+}
+
+func (defaultDiagnostics) Submit(observation watchdiag.Observation) bool {
+	return watchdiag.Observe(observation)
+}
+
+func (defaultDiagnostics) SubmitTask(task watchdiag.Task) bool {
+	return watchdiag.DefaultObserver().SubmitTask(task)
 }
 
 func observeCommittedDeliveryBoundary(

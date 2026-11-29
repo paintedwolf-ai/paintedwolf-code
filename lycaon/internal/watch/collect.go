@@ -210,17 +210,17 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 		nowStr, deliveryID); err != nil {
 		return err
 	}
-	observer := s.diagnostics()
+	diagEnabled := s.diagnostics.Enabled()
 	var watchIDs []string
 	_ = json.Unmarshal([]byte(watchIDsJSON), &watchIDs)
 	var regOwners map[string]regOwnerFact
-	if observer != nil {
+	if diagEnabled {
 		regOwners = make(map[string]regOwnerFact, len(watchIDs))
 	}
 	for _, wID := range watchIDs {
 		reg, err := loadRegistrationByIDTx(ctx, tx, wID)
 		if err == nil {
-			if observer != nil {
+			if diagEnabled {
 				regOwners[reg.WatchID] = regOwnerFact{
 					watchID:     reg.WatchID,
 					handle:      reg.Handle,
@@ -245,8 +245,8 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 		for _, m := range batch.Matches {
 			_ = MarkPresentationAdmitted(ctx, s, owner, m.OccurrenceID, deliveryID)
 		}
-		if observer != nil {
-			observeCommittedDeliveryBoundary(s, observer, sessionID, workerJobID, deliveryID, "collected_frame", false, regOwners, nil, batch, s.clock.Now().UTC())
+		if diagEnabled {
+			observeCommittedDeliveryBoundary(s, s.diagnostics, sessionID, workerJobID, deliveryID, "collected_frame", false, regOwners, nil, batch, s.clock.Now().UTC())
 		}
 	}
 	return nil
