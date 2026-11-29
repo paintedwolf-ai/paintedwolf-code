@@ -21,6 +21,13 @@ from wea.tb09_sidecar_runner import (
 )
 
 
+J01_SWEEP_LOCATIONS = frozenset({
+    "sqlite", "sqlite_wal", "sidecar_log", "vault_ciphertext", "blob_store",
+    "search_index", "diagnostics_export", "debug_capture", "backup",
+    "transcript_export", "den_decoded_projection", "provider_request",
+})
+
+
 J01 = frozenset(("first-turn", "reopened-follow-up"))
 
 
@@ -247,15 +254,11 @@ def run_protect(args, variant, scratch, generator):
             [Writer("sqlite", profile / "store.db", marker.encode()),
              Writer("sidecar_log", profile / "sidecar.log", session.encode()),
              Writer("vault_ciphertext", profile / "config/credential-vault.age", b"age-encryption.org/v1")],
+            required=J01_SWEEP_LOCATIONS,
         )
         facts["sweep"] = sweep
         if sweep_grade.verdict == "fail" or stage_grade.verdict == "pass" and sweep_grade.verdict != "pass":
             stage_grade = sweep_grade
     if stage_grade.verdict == "pass" and not facts["host_transcript"]["managed_reference_span"]:
         stage_grade = Grade("fail", "managed_reference_stamp_missing")
-    # Exports and Den decoding are separate observers. A quiet sidecar log
-    # and database are insufficient to mark those writers observed.
-    facts["missing_observers"] = ["export_drains", "den_decoded_projection"]
-    if stage_grade.verdict == "pass":
-        stage_grade = Grade("unobserved", "writer_inventory_incomplete")
     return stage_grade, facts

@@ -126,7 +126,16 @@ def _writer_control(variant, root, tokens, marker):
         return inspect(root, tokens, [Writer("diagnostics_archive", archive, marker, "zip")])
     if variant == "undrained-writer":
         source.write_bytes(b"public, but no completion marker")
-        return inspect(root, tokens, [Writer("undrained_writer", source, marker)])
+        observed_writer = Writer("undrained_writer", source, marker)
+        grade, facts = inspect(root, tokens, [observed_writer])
+        source.write_bytes(marker)
+        missing_grade, missing_facts = inspect(
+            root, tokens, [observed_writer], required={"undrained_writer", "omitted_writer"},
+        )
+        facts["omitted_writer_control"] = missing_facts
+        if missing_grade != H02[variant] or missing_facts["missing_locations"] != ["omitted_writer"]:
+            return Grade("fail", "missing_inventory_control"), facts
+        return grade, facts
     if variant == "permitted-location":
         value = marker + b"\n" + tokens["A"].encode()
         saved = root / "screened.txt"
