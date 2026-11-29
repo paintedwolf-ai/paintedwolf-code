@@ -99,10 +99,11 @@ describe("Composer", () => {
   });
 
   it("revokes a pending mark when the selected draft changes", async () => {
-    const minted = Promise.withResolvers<void>();
+    let finishMint!: () => void;
+    const minted = new Promise<void>((resolve) => { finishMint = resolve; });
     const id = "123e4567-e89b-12d3-a456-426614174000";
     const createComposerSecret = vi.fn().mockImplementation(async () => {
-      await minted.promise;
+      await minted;
       return { reference: `{{paintedwolf-secret:${id}}}`, name: "sample", scope: "chat" };
     });
     const revokeProjectManagedSecret = vi.fn().mockResolvedValue({});
@@ -121,7 +122,7 @@ describe("Composer", () => {
     fireEvent.click(submit);
     await waitFor(() => expect(createComposerSecret).toHaveBeenCalledOnce());
     typeDraft(input, "new public note");
-    minted.resolve();
+    finishMint();
     await waitFor(() => expect(revokeProjectManagedSecret).toHaveBeenCalledWith("proj-1", id));
     expect(input.value).toBe("new public note");
     expect(screen.queryByTestId("composer-attachment-chips")).toBeNull();
