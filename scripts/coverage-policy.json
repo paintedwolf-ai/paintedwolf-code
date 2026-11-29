@@ -40,6 +40,11 @@
         "pattern": "test_[rc]*.py",
         "requirements": "scripts/generation/requirements-conversion-test.txt"
       },
+      "portable Python image": {
+        "start": "scripts/portable-python",
+        "pattern": "test_*.py",
+        "requirements": "scripts/portable-python/requirements-test.txt"
+      },
       "harness": {
         "start": "scripts/harness",
         "pattern": "test_*.py"
