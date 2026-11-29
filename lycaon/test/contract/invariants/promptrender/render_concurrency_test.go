@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -47,6 +46,10 @@ func TestRenderMachineryIsRaceFree(t *testing.T) {
 	}
 	for range 2 {
 		runConcurrentRenderBatch(t, tracker, fixture)
+	}
+	hits, misses, _ := fixture.cache.Stats()
+	if hits == 0 || misses == 0 {
+		t.Fatalf("render cache hits=%d misses=%d, want both", hits, misses)
 	}
 
 	hold := hoststate.HoldAuthorityMemos()

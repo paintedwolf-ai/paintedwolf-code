@@ -934,7 +934,6 @@ nightly lanes. Their test files use `//go:build !race`. The focused concurrent
 render test runs in both builds and exercises shared rendering, evidence recording,
 and catalog and authority caches under the race detector.
 
-
 The [desktop self-upgrade gate](dev-tasks.md#desktop-self-upgrade-release-gate)
 runs after signed packaging and before immutable publication. Harness tests prove
 fixture verification, isolation, and failure evidence; an actual released-app
