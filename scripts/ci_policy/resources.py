@@ -21,6 +21,21 @@ def budget(package, race=False):
     return int(value['rss_mib'] * 1024 * 1024 * scale)
 
 
+def race_worker_cap(packages):
+    """Return the smallest declared race worker cap among the selected packages."""
+    entries = json.loads(POLICY.read_text())['packages']
+    caps = []
+    for package in packages:
+        entry = entries.get(package, {})
+        if 'race_worker_cap' not in entry:
+            continue
+        cap = entry['race_worker_cap']
+        if type(cap) is not int or cap < 1:
+            raise ValueError(f'{package}: race_worker_cap must be a positive integer')
+        caps.append(cap)
+    return min(caps, default=None)
+
+
 def runtime_environment(environment, limit):
     """Give the Go runtime a soft limit below the ceiling, so collector slack is not mistaken for growth."""
     if 'GOMEMLIMIT' in environment:
