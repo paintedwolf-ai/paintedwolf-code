@@ -737,20 +737,19 @@ type HomeStartOperations struct {
 }
 
 type HomeStarts struct {
-	LaunchID          string `json:"launch_id"`
-	PersonID          string `json:"person_id"`
-	ChoicesJson       string `json:"choices_json"`
-	ChoicesDigest     string `json:"choices_digest"`
-	ProjectID         string `json:"project_id"`
-	SessionID         string `json:"session_id"`
-	Progress          string `json:"progress"`
-	Disposition       string `json:"disposition"`
-	PromptOperationID string `json:"prompt_operation_id"`
-	Revision          int64  `json:"revision"`
-	FailureCode       string `json:"failure_code"`
-	FailureResumable  int64  `json:"failure_resumable"`
-	CreatedAt         string `json:"created_at"`
-	UpdatedAt         string `json:"updated_at"`
+	LaunchID         string `json:"launch_id"`
+	PersonID         string `json:"person_id"`
+	ChoicesJson      string `json:"choices_json"`
+	ChoicesDigest    string `json:"choices_digest"`
+	ProjectID        string `json:"project_id"`
+	SessionID        string `json:"session_id"`
+	Progress         string `json:"progress"`
+	Disposition      string `json:"disposition"`
+	Revision         int64  `json:"revision"`
+	FailureCode      string `json:"failure_code"`
+	FailureResumable int64  `json:"failure_resumable"`
+	CreatedAt        string `json:"created_at"`
+	UpdatedAt        string `json:"updated_at"`
 }
 
 type InvocationProgramDefinitions struct {

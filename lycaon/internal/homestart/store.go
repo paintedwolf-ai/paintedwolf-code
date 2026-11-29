@@ -119,19 +119,13 @@ func (s *Store) Reserve(ctx context.Context, launchID, personID string, choices 
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
-	inserted, err := q.InsertHomeStart(ctx, db.InsertHomeStartParams{
+	if err := insertHomeStart(ctx, q, db.InsertHomeStartParams{
 		LaunchID: launchID, PersonID: personID, ChoicesJson: raw, ChoicesDigest: digest,
 		ProjectID: uuid.NewString(), SessionID: uuid.NewString(),
 		Progress: string(ProgressReserved), Disposition: string(DispositionActive),
-		PromptOperationID: launchID, CreatedAt: now, UpdatedAt: now,
-	})
-	if err != nil {
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
 		return Record{}, fmt.Errorf("reserve home start: %w", err)
-	}
-	if inserted == 1 {
-		if err := q.InsertHomeStartOperation(ctx, db.InsertHomeStartOperationParams{OperationID: launchID, LaunchID: launchID}); err != nil {
-			return Record{}, fmt.Errorf("reserve home start operation: %w", err)
-		}
 	}
 	row, err := q.GetHomeStart(ctx, launchID)
 	if err != nil {
@@ -148,6 +142,23 @@ func (s *Store) Reserve(ctx context.Context, launchID, personID string, choices 
 		return Record{}, err
 	}
 	return recordFromRow(row)
+}
+
+func insertHomeStart(ctx context.Context, queries *db.Queries, params db.InsertHomeStartParams) error {
+	inserted, err := queries.InsertHomeStart(ctx, params)
+	if err != nil || inserted == 0 {
+		return err
+	}
+	if err := queries.InsertHomeStartOperation(ctx, db.InsertHomeStartOperationParams{
+		OperationID: params.LaunchID,
+		LaunchID:    params.LaunchID,
+	}); err != nil {
+		if db.IsUniqueConstraint(err) {
+			return ErrConflict
+		}
+		return fmt.Errorf("record initial first prompt operation: %w", err)
+	}
+	return nil
 }
 
 // Get reads the person's start under the launch id.
@@ -200,10 +211,10 @@ func (s *Store) Stop(ctx context.Context, launchID, personID string) (Record, er
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
-	if _, err := q.InsertHomeStart(ctx, db.InsertHomeStartParams{
+	if err := insertHomeStart(ctx, q, db.InsertHomeStartParams{
 		LaunchID: launchID, PersonID: personID, ChoicesJson: "{}", ChoicesDigest: "",
 		Progress: string(ProgressReserved), Disposition: string(DispositionStopped),
-		PromptOperationID: launchID, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		return Record{}, fmt.Errorf("stop home start: %w", err)
 	}
@@ -291,10 +302,13 @@ func (s *Store) ReissueFirstPrompt(ctx context.Context, launchID, personID strin
 		return Record{}, err
 	}
 	if err := q.InsertHomeStartOperation(ctx, db.InsertHomeStartOperationParams{OperationID: replacement, LaunchID: rec.LaunchID}); err != nil {
-		return Record{}, ErrConflict
+		if db.IsUniqueConstraint(err) {
+			return Record{}, ErrConflict
+		}
+		return Record{}, fmt.Errorf("insert replacement first prompt operation: %w", err)
 	}
 	changed, err := q.ReplaceHomeStartPromptOperation(ctx, db.ReplaceHomeStartPromptOperationParams{
-		Replacement: replacement, UpdatedAt: now, LaunchID: rec.LaunchID, Current: current, ExpectedRevision: expectedRevision,
+		UpdatedAt: now, LaunchID: rec.LaunchID, ExpectedRevision: expectedRevision,
 	})
 	if err != nil {
 		return Record{}, err
@@ -427,7 +441,7 @@ func canonicalUUID(raw string) (string, error) {
 	return parsed.String(), nil
 }
 
-func recordFromRow(row db.HomeStarts) (Record, error) {
+func recordFromRow(row db.GetHomeStartRow) (Record, error) {
 	rec := Record{
 		LaunchID: row.LaunchID, PersonID: row.PersonID, ProjectID: row.ProjectID, SessionID: row.SessionID,
 		Progress: Progress(row.Progress), Disposition: Disposition(row.Disposition),
