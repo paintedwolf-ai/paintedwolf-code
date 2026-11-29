@@ -45,8 +45,8 @@ func TestBackupRecoveryInputsRespectDestinationVault(t *testing.T) {
 	raw, _, err := createArchive(t, ctx, backup.CreateOpts{ConfigDir: origin, DBPath: dbPath, SQLDB: handle, SchemaUserVersion: db.SchemaVersion, AppVersion: "test"})
 	testutil.FailErr(t, "create archive", err)
 	for _, body := range zipNames(t, raw) {
-		if bytes.Contains(body, []byte(fixture)) {
-			t.Fatal("protected input in archive")
+		if bytes.Contains(body, []byte(fixture)) || bytes.Contains(body, []byte(ordinary)) {
+			t.Fatal("plaintext recovery input in archive")
 		}
 	}
 	testutil.FailErr(t, "close source", handle.Close())
@@ -66,9 +66,9 @@ func TestBackupRecoveryInputsRespectDestinationVault(t *testing.T) {
 			testutil.FailErr(t, "get restored receipt", err)
 			var in promptinput.Input
 			err = in.ReadJournal(row.InputJSON)
-			if id == "private" && destination != origin {
+			if destination != origin {
 				if !errors.Is(err, store.ErrRecoveryInputUnavailable) {
-					t.Fatal("expected re-entry on the new device")
+					t.Fatalf("%s input on a new device should require re-entry, got %v", id, err)
 				}
 				continue
 			}
