@@ -97,6 +97,13 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		exposure: func(context.Context, string, string) error { return nil },
 	}
 	files.index = newCredentialIndex(files, nil)
+	var scanMu sync.Mutex
+	var scannedPaths []string
+	files.index.onScan = func(rootPath, path string) {
+		scanMu.Lock()
+		scannedPaths = append(scannedPaths, gitrepo.CanonicalDir(rootPath)+":"+path)
+		scanMu.Unlock()
+	}
 	files.startCredentialIndex()
 	t.Cleanup(func() {
 		testutil.FailErr(t, "close credential index", files.closeCredentialIndex(context.Background()))
@@ -182,13 +189,9 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	testutil.FailErr(t, "settle initial primary credentials", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 
-	var scanMu sync.Mutex
-	var scannedPaths []string
-	files.index.onScan = func(rootPath, path string) {
-		scanMu.Lock()
-		scannedPaths = append(scannedPaths, gitrepo.CanonicalDir(rootPath)+":"+path)
-		scanMu.Unlock()
-	}
+	scanMu.Lock()
+	scannedPaths = nil
+	scanMu.Unlock()
 
 	var eventsMu sync.Mutex
 	var primaryEvents []repochange.Event
@@ -284,6 +287,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	}, writeTool.Run)
 	testutil.FailErr(t, "write in-root credential", err)
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
+	testutil.FailErr(t, "await in-root credential refresh", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 
 	scanMu.Lock()
 	wantScan := primary + ":.env.local"
