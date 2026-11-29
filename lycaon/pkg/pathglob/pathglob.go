@@ -29,19 +29,6 @@ type Candidate struct {
 	segments []string
 }
 
-// Len reports how many non-empty patterns the rule set compiled.
-func (s RuleSet) Len() int { return len(s.rules) }
-
-// Segments returns a copy of the candidate's split path segments.
-func (c Candidate) Segments() []string {
-	if len(c.segments) == 0 {
-		return nil
-	}
-	out := make([]string, len(c.segments))
-	copy(out, c.segments)
-	return out
-}
-
 // Compile prepares an immutable rule set sharing the scalar segment matcher.
 func Compile(patterns []string) RuleSet {
 	if len(patterns) == 0 {
@@ -90,11 +77,6 @@ func (s RuleSet) MatchCandidate(cand Candidate) bool {
 		}
 	}
 	return false
-}
-
-// Match reports whether relPath matches any rule in s.
-func (s RuleSet) Match(relPath string) bool {
-	return s.MatchCandidate(PrepareCandidate(relPath))
 }
 
 // Match reports whether relPath matches pattern. Patterns use slash-separated

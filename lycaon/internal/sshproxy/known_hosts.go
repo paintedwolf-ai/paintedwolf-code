@@ -1,18 +1,10 @@
 package sshproxy
 
 import (
-	"bufio"
-	"bytes"
-	"crypto/hmac"
-	"crypto/sha1" //nolint:gosec // OpenSSH known_hosts |1| host hashing specifies HMAC-SHA1.
-	"encoding/base64"
 	"net"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"golang.org/x/crypto/ssh"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 )
@@ -22,91 +14,6 @@ var (
 	defaultSystemKnownHosts  = []string{"/etc/ssh/ssh_known_hosts", "/etc/ssh/ssh_known_hosts2"}
 	defaultSSHProbeFileNames = []string{"config", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "id_xmss", "id_ed25519_sk", "id_ecdsa_sk", "identity"}
 )
-
-// KnownHostEntry is one trusted public key entry matched in an OpenSSH known_hosts file.
-type KnownHostEntry struct {
-	SourcePath string
-	KeyType    string
-	KeyBlob    []byte
-}
-
-// LookupKnownHostKeys returns every non-revoked host key entry matching (host, port) across paths.
-func LookupKnownHostKeys(paths []string, host string, port uint16) []KnownHostEntry {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return nil
-	}
-	candidates := knownHostLookupTokens(host, port)
-	var entries []KnownHostEntry
-	for _, p := range paths {
-		if strings.TrimSpace(p) == "" {
-			continue
-		}
-		f, err := os.Open(p) // #nosec G304 -- host inspects known_hosts paths declared or configured for SSH verification
-		if err != nil {
-			continue
-		}
-		scanner := bufio.NewScanner(f)
-		scanner.Buffer(make([]byte, 0, 4096), 256*1024)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			marker := ""
-			if strings.HasPrefix(line, "@") {
-				var rest string
-				marker, rest, _ = cutWhitespace(line)
-				line = strings.TrimSpace(rest)
-			}
-			if marker == "@revoked" || marker == "@cert-authority" {
-				continue
-			}
-			hostsField, rest, ok := cutWhitespace(line)
-			if !ok {
-				continue
-			}
-			keyType, keyRest, ok := cutWhitespace(strings.TrimSpace(rest))
-			if !ok {
-				continue
-			}
-			keyB64, _, _ := cutWhitespace(strings.TrimSpace(keyRest))
-			if keyB64 == "" || !knownHostsFieldMatches(hostsField, candidates) {
-				continue
-			}
-			rawKey, err := base64.StdEncoding.DecodeString(keyB64)
-			if err != nil {
-				continue
-			}
-			pub, err := ssh.ParsePublicKey(rawKey)
-			if err != nil {
-				continue
-			}
-			entries = append(entries, KnownHostEntry{
-				SourcePath: p,
-				KeyType:    keyType,
-				KeyBlob:    pub.Marshal(),
-			})
-		}
-		_ = f.Close()
-	}
-	return entries
-}
-
-// MatchesKnownHostKey reports whether presentedBlob matches at least one entry in entries
-// and whether it conflicts with existing entries for the host.
-func MatchesKnownHostKey(entries []KnownHostEntry, keyType string, presentedBlob []byte) (matched, conflicted bool) {
-	if len(entries) == 0 || len(presentedBlob) == 0 {
-		return false, false
-	}
-	for _, e := range entries {
-		if bytes.Equal(e.KeyBlob, presentedBlob) {
-			return true, false
-		}
-	}
-	_ = keyType
-	return false, true
-}
 
 // DirectSSHInvocation holds parsed OpenSSH client options and target endpoint from argv and env.
 type DirectSSHInvocation struct {
@@ -299,70 +206,6 @@ func IsSSHClientReadProbe(path string) bool {
 	}
 	slashed := filepath.ToSlash(cand)
 	return strings.Contains(slashed, "/.ssh/") || strings.HasSuffix(slashed, "/.ssh") || strings.HasPrefix(slashed, "/etc/ssh/")
-}
-
-func knownHostLookupTokens(host string, port uint16) []string {
-	bracketed := "[" + host + "]:" + strconv.Itoa(int(port))
-	if port == 0 || port == 22 {
-		return []string{host, "[" + host + "]:22"}
-	}
-	return []string{bracketed}
-}
-
-func knownHostsFieldMatches(field string, candidates []string) bool {
-	matched := false
-	for pattern := range strings.SplitSeq(field, ",") {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" {
-			continue
-		}
-		negated := strings.HasPrefix(pattern, "!")
-		if negated {
-			pattern = pattern[1:]
-		}
-		hit := false
-		if strings.HasPrefix(pattern, "|1|") {
-			for _, cand := range candidates {
-				if matchHashedKnownHost(pattern, cand) {
-					hit = true
-					break
-				}
-			}
-		} else {
-			lowerPattern := strings.ToLower(pattern)
-			for _, cand := range candidates {
-				if ok, _ := filepath.Match(lowerPattern, strings.ToLower(cand)); ok || lowerPattern == strings.ToLower(cand) {
-					hit = true
-					break
-				}
-			}
-		}
-		if hit {
-			if negated {
-				return false
-			}
-			matched = true
-		}
-	}
-	return matched
-}
-
-func matchHashedKnownHost(pattern, candidate string) bool {
-	parts := strings.Split(pattern, "|")
-	if len(parts) != 4 || parts[1] != "1" {
-		return false
-	}
-	salt, err := base64.StdEncoding.DecodeString(parts[2])
-	if err != nil {
-		return false
-	}
-	wantMAC, err := base64.StdEncoding.DecodeString(parts[3])
-	if err != nil {
-		return false
-	}
-	mac := hmac.New(sha1.New, salt)
-	_, _ = mac.Write([]byte(candidate))
-	return hmac.Equal(mac.Sum(nil), wantMAC)
 }
 
 func cutWhitespace(s string) (head, rest string, ok bool) {
