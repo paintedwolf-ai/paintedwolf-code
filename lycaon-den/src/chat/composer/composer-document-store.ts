@@ -216,18 +216,21 @@ async function applyComposerMutation(
 
 export async function protectComposerSelection(
   destination: ChatDestination,
-  originalDraft: string,
+  original: { draft: string; sharedDraft?: string },
   draft: string,
   attachment: ComposerPendingAttachment,
 ): Promise<void> {
   const checkDraft = () => {
-    if (composerDraftForSession(destination.sessionId) !== originalDraft) {
+    if (composerDraftForSession(destination.sessionId) !== original.draft) {
       throw new Error("The selected draft changed. Select it again.");
     }
   };
   checkDraft();
-  await acquireComposerDocumentLease(destination);
+  const leased = await acquireComposerDocumentLease(destination);
   checkDraft();
+  if (leased.draft !== original.draft && leased.draft !== original.sharedDraft) {
+    throw new Error("The selected draft changed. Select it again.");
+  }
   cancelPendingDraft(destination);
   const document = await protectSharedComposerSelection(destination, draft, attachment);
   mirror(document);
