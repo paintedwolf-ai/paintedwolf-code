@@ -51,6 +51,7 @@ type sqlCore struct {
 	sessionRevisions SessionRevisionSource
 	promptPending    PromptPendingSource
 	dataDir          string
+	journalWriters   sync.RWMutex
 	mutationLocks    [64]sync.Mutex
 	modeLocks        promptstate.MutexRegistry
 	peopleStore      *peoplestore.Store

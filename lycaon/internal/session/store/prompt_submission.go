@@ -166,15 +166,15 @@ func normalizedBlobIDs(ids []string) []string {
 	return out
 }
 
-func promptSubmissionFromRow(row db.GetPromptSubmissionRow) (*PromptSubmission, error) {
-	return promptSubmissionFromValues(
+func (s *sqlCore) promptSubmissionFromRow(row db.GetPromptSubmissionRow) (*PromptSubmission, error) {
+	return s.promptSubmissionFromValues(
 		row.ID, row.SessionID, row.AdmissionSeq, row.ProjectID, row.InputDigest, row.InputJson, row.Status,
 		row.ClaimToken, row.ResultJson, PromptSubmissionFailure{Message: row.Error, Code: row.ErrorCode},
 		row.CreatedAt, row.StartedAt, row.CompletedAt, row.Origin, row.SubmittedBy,
 	)
 }
 
-func promptSubmissionFromValues(
+func (s *sqlCore) promptSubmissionFromValues(
 	id, sessionID string,
 	admissionSeq int64,
 	projectID, inputDigest, inputJSON, status, claimToken, resultJSON string,
@@ -183,14 +183,17 @@ func promptSubmissionFromValues(
 	startedAt, completedAt sql.NullString,
 	origin, submittedBy string,
 ) (*PromptSubmission, error) {
+	opened, err := s.openJournal("submission", id, projectID, sessionID, inputJSON)
+	if err != nil {
+		return nil, err
+	}
 	out := PromptSubmission{
 		ID: id, SessionID: sessionID, AdmissionSeq: admissionSeq, ProjectID: projectID,
-		InputDigest: inputDigest, InputJSON: inputJSON, SubmittedBy: submittedBy,
+		InputDigest: inputDigest, InputJSON: opened, SubmittedBy: submittedBy,
 		Origin: PromptSubmissionOrigin(origin), Status: PromptSubmissionStatus(status),
 		ClaimToken: claimToken, ResultJSON: resultJSON,
 		Error: failure.Message, ErrorCode: failure.Code,
 	}
-	var err error
 	out.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt)
 	if err != nil {
 		return nil, fmt.Errorf("parse prompt submission created_at: %w", err)

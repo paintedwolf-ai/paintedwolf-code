@@ -24,6 +24,7 @@ type TranscriptRepository interface {
 	LastTurnMessageContent(ctx context.Context, sessionID string) (string, error)
 	ListDraftVersions(ctx context.Context, sessionID, slotID string) ([]api.DraftVersion, error)
 	MaxMessageScreenGenerationInTree(ctx context.Context, rootSessionID string) (uint64, error)
+	ScreenRecoveryInputs(ctx context.Context, sessionID string) error
 	MessageIDsBelowScreenGeneration(ctx context.Context, sessionID string, generation uint64) ([]string, error)
 	MessageEventsOutboxed() bool
 	PatchLiveProjection(ctx context.Context, sessionID, messageID, content string, toolCalls []api.ToolCall) error
