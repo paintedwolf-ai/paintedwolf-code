@@ -34,7 +34,7 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 	if tc.Host.SessionScratchDir != "" {
 		profile = append(profile, tc.Host.SessionScratchDir)
 	}
-	temps := confine.SharedTempLocations()
+	temps := confine.HostTemporaryLocations()
 	var candidates []string
 	for _, root := range profile {
 		if _, _, ok := tc.outsideLocation(root); !ok {

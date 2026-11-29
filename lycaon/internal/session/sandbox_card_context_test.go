@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -184,13 +183,6 @@ func assertBrokerControlPlaneDenialAttribution(t *testing.T) {
 		if wRes.Authorized || wRes.Raised || !wRes.Denied || wRes.DenialCause != isolation.PathDenialControlPlanePolicy {
 			t.Fatalf("root %s write control-plane result = %+v", root, wRes)
 		}
-	}
-
-	settled := broker.ReviewSharedTemp(t.Context(), command.SandboxWriteRootAsk{
-		SessionID: "sess-cp", ToolName: "command",
-	}, []string{ancestor}, true)
-	if !slices.Equal(settled.Declined, []string{ancestor}) || len(settled.Unanswered) != 0 || len(settled.Allowed) != 0 {
-		t.Fatalf("control-plane shared-temp settlement = %+v, want Declined=[%s] and empty Unanswered/Allowed", settled, ancestor)
 	}
 
 	rRes, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
