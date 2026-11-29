@@ -1,6 +1,7 @@
 """Comprehensive guest smoke test for all 13 public launch distributions + stdlib."""
 
 import io
+import os
 import sys
 import tempfile
 import traceback
@@ -387,6 +388,7 @@ def test_metadata_and_resources():
 def main():
     if sys.platform == "wasi":
         sys.path.insert(0, "/packages")
+        os.chdir("/tmp")
     with tempfile.TemporaryDirectory(prefix="portable-python-smoke-") as work:
         scratch = Path(work)
         for name, fn in [
