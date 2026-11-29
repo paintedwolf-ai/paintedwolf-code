@@ -280,3 +280,17 @@ func TestDelayedWatchLossDoesNotHarmFreshRebind(t *testing.T) {
 	testutil.FailErr(t, "write after delayed loss", os.WriteFile(filepath.Join(dir, "live.txt"), []byte("ok"), 0o644))
 	awaitEventNamed(t, w, filepath.Join(dir, "live.txt"))
 }
+
+func TestStreamFailureDoesNotAcknowledgeAPendingSentinel(t *testing.T) {
+	pending := make(chan SettleStatus, 1)
+	mux := &fsnotifyMux{sentinels: map[string]chan SettleStatus{"pending": pending}}
+	mux.broadcast(fsnotify.ErrEventOverflow)
+	select {
+	case status := <-pending:
+		if status != SettleUnproven {
+			t.Fatalf("interrupted sentinel reported %v", status)
+		}
+	default:
+		t.Fatal("stream failure did not cancel pending sentinel")
+	}
+}
