@@ -47,10 +47,10 @@ func controlPlaneReject(tctx tools.ToolContext, modelPath string, op sandbox.Pat
 	if abs == "" || !filepath.IsAbs(abs) {
 		return nil
 	}
-	abs = filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(abs)))
 	if !confine.ControlPlanePathDenied(abs, op != sandbox.PathOpRead, tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir) {
 		return nil
 	}
+	abs = filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(abs)))
 	mode := "read"
 	if op != sandbox.PathOpRead {
 		mode = "write"

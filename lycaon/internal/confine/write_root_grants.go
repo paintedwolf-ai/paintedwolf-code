@@ -48,7 +48,12 @@ func ControlPlaneTree(path string) bool {
 	if p == "" || p == "." {
 		return false
 	}
-	return CurrentControlPlane().Contains(fspath.CanonicalPath(p))
+	return controlPlaneContains(fspath.CanonicalPath(p))
+}
+
+func controlPlaneContains(canonicalPath string) bool {
+	return underAny(canonicalPath, controlPlaneReadDenyRootsResolved()) &&
+		!underAny(canonicalPath, resolveEach(agentWorkspaceRootsUnderControlPlane()))
 }
 
 // ControlPlane is a snapshot of the control-plane layout for callers that ask
@@ -91,16 +96,22 @@ func (c ControlPlane) Meets(p string) bool {
 // sessionScratch is the invocation's own scratch root; like the confinement floor,
 // the verdict leaves it to the invocation and still denies every other session's.
 func ControlPlanePathDenied(path string, write bool, sessionScratch, sessionOutput string) bool {
-	if write && writeRootContainsStateTree(fspath.CanonicalPath(path)) {
+	p := filepath.Clean(strings.TrimSpace(path))
+	if p == "." {
+		return false
+	}
+	canonical := fspath.CanonicalPath(p)
+	if write && writeRootContainsStateTree(canonical) {
 		return true
 	}
-	if WithinSessionDirectory(path, sessionScratch) || (!write && WithinSessionDirectory(path, sessionOutput)) {
+	if filepath.IsAbs(p) && (withinCanonicalSessionDirectory(canonical, sessionScratch) ||
+		(!write && withinCanonicalSessionDirectory(canonical, sessionOutput))) {
 		return false
 	}
 	if write {
-		return ControlPlaneTree(path)
+		return controlPlaneContains(canonical)
 	}
-	return ControlPlaneReadDenied(path)
+	return underSecretReadDeny(canonical)
 }
 
 // ControlPlaneWriteRootDenied checks a declaration to grant a folder. A
@@ -124,12 +135,13 @@ func SessionScratchOwner(path string) (scratch, folderName string, ok bool) {
 
 // WithinSessionDirectory reports whether path lies in a session folder.
 func WithinSessionDirectory(path, directory string) bool {
-	root := filepath.Clean(strings.TrimSpace(directory))
 	p := filepath.Clean(strings.TrimSpace(path))
-	if root == "." || !filepath.IsAbs(root) || p == "." || !filepath.IsAbs(p) {
-		return false
-	}
-	return PathAtOrUnder(fspath.CanonicalPath(p), fspath.CanonicalPath(root))
+	return filepath.IsAbs(p) && withinCanonicalSessionDirectory(fspath.CanonicalPath(p), directory)
+}
+
+func withinCanonicalSessionDirectory(canonicalPath, directory string) bool {
+	root := filepath.Clean(strings.TrimSpace(directory))
+	return filepath.IsAbs(root) && PathAtOrUnder(canonicalPath, fspath.CanonicalPath(root))
 }
 
 // ControlPlaneReadDenied refuses active host reads outside managed workspaces.
