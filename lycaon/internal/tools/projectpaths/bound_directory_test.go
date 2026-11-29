@@ -10,9 +10,71 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
+
+func TestAttachedAncestorKeepsNativeReadsAndWalksOutsideHostState(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", "")
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
+	facts := rootfacts.Install(t)
+	registry := projecttest.NewRegistry(t)
+	p, err := projecttest.CreateWithRoot(t.Context(), registry, facts.Work)
+	testutil.FailErr(t, "create project", err)
+	change, err := registry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: facts.ContainsState, Label: "config"})
+	testutil.FailErr(t, "attach ordinary state ancestor", err)
+	tc := tools.ToolContext{Source: tools.InvocationSource{
+		Roots: project.RootRefsFrom(change.After), ActiveRootID: change.Added.ID,
+	}}
+	protected := filepath.Join(facts.InsideState, "host-fixture")
+	ordinary := filepath.Join(facts.ContainsState, "ordinary.txt")
+	testutil.FailErr(t, "seed synthetic host fixture", os.WriteFile(protected, []byte("private fixture"), 0o600))
+	testutil.FailErr(t, "seed ordinary sibling", os.WriteFile(ordinary, []byte("public fixture"), 0o600))
+	resolved, err := projectpaths.ResolveRead(t.Context(), nil, tc, "ordinary.txt")
+	testutil.FailErr(t, "resolve ordinary sibling", err)
+	if resolved.Abs != ordinary {
+		t.Fatalf("ordinary file resolved to %q", resolved.Abs)
+	}
+	rel, err := filepath.Rel(facts.ContainsState, protected)
+	testutil.FailErr(t, "resolve fixture coordinates", err)
+	wantControlPlane := func(err error) {
+		t.Helper()
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != isolation.CodeControlPlaneDenied {
+			t.Fatalf("state path refusal = %v", err)
+		}
+	}
+	for _, path := range []string{protected, rel, "@config/" + filepath.ToSlash(rel)} {
+		_, err := projectpaths.ResolveRead(t.Context(), nil, tc, path)
+		wantControlPlane(err)
+		_, err = projectpaths.ResolveWrite(t.Context(), nil, tc, path)
+		wantControlPlane(err)
+	}
+	paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
+	testutil.FailErr(t, "bind invocation", err)
+	bound, err := paths.Bind(t.Context(), ".", false)
+	testutil.FailErr(t, "bind attached directory", err)
+	directory, err := bound.OpenDir()
+	testutil.FailErr(t, "open attached directory", err)
+	defer directory.Close()
+	names, err := directory.Names(projectpaths.DirectoryNames{IncludeHidden: true})
+	testutil.FailErr(t, "observe ordinary directory", err)
+	if !slices.Contains(names, "ordinary.txt") {
+		t.Fatalf("ordinary file is missing from the walk: %v", names)
+	}
+	child, err := directory.OpenChildDirectory(filepath.Base(facts.State))
+	if child != nil {
+		_ = child.Close()
+		t.Fatal("recursive walk entered state")
+	}
+	wantControlPlane(err)
+}
 
 func TestHeldDirectoryReadsMembershipOnlyOnDemand(t *testing.T) {
 	tc, root := readSessionContext(t)
