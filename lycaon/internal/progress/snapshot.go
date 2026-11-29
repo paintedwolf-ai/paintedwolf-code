@@ -115,8 +115,9 @@ func snapshotFromDB(runID string, rows []Row, updatedAt string, docVersion, next
 
 // Transitions distinguish deliverable state changes from non-state edits.
 type Transitions struct {
-	Changed       bool
-	ClosedItemIDs []string
+	Changed          bool
+	ClosedItemIDs    []string
+	CompletedItemIDs []string
 }
 
 // ClassifyTransitions compares rows sharing the same ID across snapshots.
@@ -139,6 +140,9 @@ func ClassifyTransitions(before, after Snapshot) Transitions {
 		out.Changed = true
 		if prev.State == ProgressStatePending && (next.State == ProgressStateDone || next.State == ProgressStateNA) {
 			out.ClosedItemIDs = append(out.ClosedItemIDs, next.ID)
+			if next.State == ProgressStateDone {
+				out.CompletedItemIDs = append(out.CompletedItemIDs, next.ID)
+			}
 		}
 	}
 	return out

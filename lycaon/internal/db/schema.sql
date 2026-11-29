@@ -5279,3 +5279,10 @@ CREATE TABLE watch_presentation_claims (
 
 CREATE INDEX idx_watch_presentation_claims_session_fk ON watch_presentation_claims(session_id);
 CREATE INDEX idx_watch_presentation_claims_worker_job_fk ON watch_presentation_claims(worker_job_id);
+
+CREATE TABLE IF NOT EXISTS coordinator_completion_cues (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    intent_id TEXT NOT NULL DEFAULT '',
+    outcome_delivered INTEGER NOT NULL DEFAULT 0 CHECK (outcome_delivered IN (0, 1)),
+    final_item_delivered INTEGER NOT NULL DEFAULT 0 CHECK (final_item_delivered IN (0, 1))
+) STRICT, WITHOUT ROWID;

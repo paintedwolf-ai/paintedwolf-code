@@ -63,6 +63,7 @@ type MutationResult struct {
 	StateChanged         bool     `json:"state_changed"`
 	AddedItemIDs         []string `json:"added_item_ids"`
 	ClosedItemIDs        []string `json:"closed_item_ids"`
+	CompletedItemIDs     []string `json:"-"`
 	RemovedItemIDs       []string `json:"removed_item_ids"`
 	Snapshot             Snapshot `json:"snapshot"`
 }
