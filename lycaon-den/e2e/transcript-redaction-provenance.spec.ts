@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import {
-  apiSeedSessionTranscript, bootstrapChatSession, settledChatSessionId,
+  activateProject, apiCreateProjectWithRoot, apiJson, apiSeedSessionTranscript, E2E_FIXTURE_PROJECT,
+  e2eUniqueLabel, gotoShell, settledChatSessionId,
   transcriptMessages, modelIndependentWebE2e,
 } from "./helpers.ts";
 
@@ -23,8 +24,15 @@ async function checkProjection(page: Page) {
 }
 
 modelIndependentWebE2e("live and reloaded transcript preserve host-stamped spans beside literal model markup", async ({ page, request }) => {
-  await bootstrapChatSession(page, request);
-  const session = await settledChatSessionId(page);
+  const project = await apiCreateProjectWithRoot(request, E2E_FIXTURE_PROJECT, e2eUniqueLabel("Provenance"));
+  const { id: session } = await apiJson<{ id: string }>(request, "POST", "/v1/sessions", {
+    project_id: project.id, posture: "build",
+  });
+  await gotoShell(page);
+  await activateProject(page, project.id);
+  const row = page.locator(`[data-testid="focused-session-list"] [data-session-id="${session}"]`);
+  await row.click();
+  await expect.poll(() => settledChatSessionId(page)).toBe(session);
   await apiSeedSessionTranscript(request, session, transcriptMessages([
     {
       id: crypto.randomUUID(), role: "user", seq: 1, ord: 1, content: stamped,
