@@ -65,11 +65,12 @@ func prepareProgramProgress(
 	if !ok || owner == nil || owner.ProgramProgressStore() == nil {
 		return nil, nil, nil, fmt.Errorf("progress owner unavailable")
 	}
-	prepared, err := r.Executor.PrepareProgramEnvelope(ctx, run.frame, parsed, update, run.memory, run.tc)
+	store := owner.ProgramProgressStore()
+	prepared, err := r.Executor.PrepareProgramEnvelope(ctx, run.frame, parsed, update, store, r.Progress, run.memory, run.tc)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return prepared, owner.ProgramProgressStore(), owner.ProgramProgressReconciler(), nil
+	return prepared, store, owner.ProgramProgressReconciler(), nil
 }
 
 func applyProgramProgress(
