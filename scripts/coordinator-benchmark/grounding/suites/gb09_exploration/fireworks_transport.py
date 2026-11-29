@@ -1,6 +1,7 @@
 """A loopback-only admitting transport for Fireworks Standard inference."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +18,7 @@ from .spend import MODEL, SpendLedger, SpendRefused, Usage
 
 ORIGIN = "https://api.fireworks.ai"
 CHAT_PATH = "/inference/v1/chat/completions"
+PROJECTION_PATH = "/inference/v1/gb09-projection"
 DISCOVERY_PATHS = frozenset({"/inference/v1/models", "/v1/accounts/fireworks/models"})
 CONTEXT_TOKENS = 1_048_576
 MAX_BODY_BYTES = 1_048_576
@@ -102,6 +104,7 @@ def _usage(raw: bytes) -> Usage | None:
 def admitting_transport(
     ledger: SpendLedger, *, key: str, chat: str, output_limit: int,
     capture_dir: Path | None = None, upstream=_upstream, protected_values: tuple[str, ...] = (),
+    projection: Callable[[], dict[str, list[str]]] | None = None,
 ):
     """Yield the base URL used by every pool of one isolated engine."""
     if not key or type(output_limit) is not int or not 1 <= output_limit < CONTEXT_TOKENS:
@@ -134,6 +137,14 @@ def admitting_transport(
             if not self._authenticated():
                 self._reject(401, "GB09_PROVIDER_AUTH")
                 return
+            if self.path == PROJECTION_PATH and projection is not None:
+                body = _encode(projection())
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             path = urllib.parse.urlsplit(self.path)
             if path.scheme or path.netloc or path.path not in DISCOVERY_PATHS:
                 self._reject(404, "GB09_PROVIDER_ROUTE")
@@ -162,7 +173,10 @@ def admitting_transport(
                 request_id = uuid4().hex
                 ledger.reserve(chat, request_id, max_input=max_input, max_output=max_output)
                 if capture_dir is not None:
-                    (capture_dir / f"{request_id}-request.json").write_bytes(body)
+                    path = capture_dir / f"{request_id}-request.json"
+                    pending = path.with_name("." + path.name)
+                    pending.write_bytes(body)
+                    pending.replace(path)
             except SpendRefused:
                 self._reject(403, "GB09_PROVIDER_NOT_ADMITTED")
                 return

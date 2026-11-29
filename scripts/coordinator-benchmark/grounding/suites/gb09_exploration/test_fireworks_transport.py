@@ -7,6 +7,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+from grounding.suites.gb09_exploration.compaction import capture_projection
 from grounding.suites.gb09_exploration.fireworks_transport import admitting_transport
 from grounding.suites.gb09_exploration.spend import MODEL, SpendLedger
 
@@ -76,6 +77,27 @@ class FireworksTransportTests(unittest.TestCase):
             self.assertTrue(body["stream_options"]["include_usage"])
         self.assertEqual(self.ledger.summary()["charged_nano_usd"], 36_000)
         self.assertEqual(self.ledger.summary()["reserved_nano_usd"], 0)
+
+    def test_projection_shares_only_captured_tool_result_ids_with_the_admitted_client(self):
+        self.ledger.admit_chat("linux", "answer-after-compaction", "chat")
+        capture = self.ledger.path.parent / "wire"
+        with admitting_transport(
+            self.ledger, key="offline-fixture", chat="chat", output_limit=400,
+            upstream=self.upstream, capture_dir=capture, projection=lambda: capture_projection(capture),
+        ) as base:
+            path = base + "/gb09-projection"
+            with self.assertRaises(urllib.error.HTTPError) as failure:
+                urllib.request.urlopen(path, timeout=5)
+            self.assertEqual(failure.exception.code, 401)
+            with self.send(base, "Keep the projection private.", messages=[
+                {"role": "tool", "tool_call_id": "observed-call", "content": "Fixture source bytes."},
+            ]) as response:
+                request_id = response.headers["X-GB09-Reservation"]
+                response.read()
+            auth = urllib.request.Request(path, headers={"Authorization": "Bearer offline-fixture"})
+            with urllib.request.urlopen(auth, timeout=5) as response:
+                self.assertEqual(json.load(response), {request_id: ["observed-call"]})
+        self.assertEqual(len(self.sent), 1)
 
     def test_missing_usage_keeps_the_conservative_reservation(self):
         self.ledger.admit_chat("darwin", "research-web", "chat")
