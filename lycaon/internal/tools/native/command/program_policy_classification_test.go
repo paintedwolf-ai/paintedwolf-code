@@ -231,6 +231,26 @@ func TestCommandLanguagePythonDispatchesToPortablePythonNeverHostFallback(t *tes
 	}
 }
 
+func TestPortablePythonReadOnlyUsesFrozenCommandEffects(t *testing.T) {
+	runner := &recordingPythonRunner{}
+	fx := newPythonCommandFixture(t, runner, false)
+	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "compile read-only profile effects", err)
+	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: classes}}
+	})
+	testutil.FailErr(t, "create command working directory", os.Mkdir(filepath.Join(fx.Dir, "nested"), 0o755))
+	out, err := fx.Call(t, t.Context(), "cd nested && python3 -c 'print(42)'")
+	testutil.FailErr(t, "invoke Python through read-only command", err)
+	if runner.count() != 1 {
+		t.Fatalf("portable runner calls = %d, want 1 (out=%s)", runner.count(), out)
+	}
+	got := runner.last()
+	if !got.ReadOnly || got.CWD != "nested" {
+		t.Fatalf("portable runner authority = read-only %v, cwd %q, want read-only nested", got.ReadOnly, got.CWD)
+	}
+}
+
 func TestManagedPytestAndMarkdownItDispatchAndProjectPytestPreserved(t *testing.T) {
 	runner := &recordingPythonRunner{
 		fn: func(_ context.Context, req command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
