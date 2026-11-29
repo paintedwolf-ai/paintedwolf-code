@@ -282,7 +282,6 @@ func closeoutTurnReader(st hoststate.CoordinatorState, worker bool) (prompts.Rea
 		WebSearch:             st.WebSearch,
 		CommandExternalHidden: st.CommandExternalHidden,
 		SessionScratchDir:     st.SessionScratchDir,
-		SharedTempLocations:   st.SharedTempLocations,
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Offered:   visible,

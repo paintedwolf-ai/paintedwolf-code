@@ -105,11 +105,9 @@ func filesystemRoots(projectID string, projectRoots, granted []string, sessionSc
 			add(root)
 		}
 	}
-	for _, r := range granted {
-		add(r)
-	}
 	// Durable grants are resolved for each execution.
-	for _, r := range grantedWriteRoots(projectID) {
+	reviewed := append(slices.Clone(granted), grantedWriteRoots(projectID)...)
+	for _, r := range reviewed {
 		add(r)
 	}
 	seen := map[string]bool{}
@@ -123,7 +121,7 @@ func filesystemRoots(projectID string, projectRoots, granted []string, sessionSc
 		out = append(out, r)
 	}
 	sort.Strings(out)
-	if err := validateEffectiveWriteRoots(out); err != nil {
+	if err := validateEffectiveWriteRoots(out, resolveEach(reviewed)); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -160,11 +158,6 @@ func NativeFilesystemRootForPath(projectID string, roots, granted []string, sess
 	if err != nil {
 		return "", err
 	}
-	if !write {
-		if temp := SharedTempLocation(path); temp != "" && !defaultRootContainsStateFolder(temp) {
-			allowed = append(allowed, temp)
-		}
-	}
 	abs := fspath.CanonicalPath(path)
 	var best string
 	for _, root := range allowed {
@@ -178,7 +171,6 @@ func NativeFilesystemRootForPath(projectID string, roots, granted []string, sess
 
 // UnrecordedRoots are the host folders whose changes source history never
 // records outside a project: caches, tool data and the host's own state.
-// Shared temp is recorded, since writing there takes an approval.
 func UnrecordedRoots() []string {
 	roots := controlPlaneReadDenyRootsResolved()
 	for _, root := range osDefaultWriteRoots() {

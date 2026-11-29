@@ -102,7 +102,7 @@ var (
 			RootTopologies:   []RootTopology{RootsDualGitFirst, RootsDualNeitherGit, RootsDualNonGitFirst, RootsNone, RootsSingleGit, RootsSingleNonGit},
 			LoadingModes:     []LoadingMode{LoadingAllLoaded, LoadingFloorOnly, LoadingPartlyLoaded},
 			ApprovalPostures: gate.AllPostures(),
-			TempStates:       []TempState{TempNone, TempScratchAndShared, TempScratchOnly},
+			TempStates:       []TempState{TempNone, TempScratchOnly},
 			MCPStates:        []MCPState{MCPMutating, MCPNone, MCPReadOnlyHint},
 			WorkerBranches:   []WorkerBranchView{BranchIsolatedWorker, BranchLinkedWorktreeGit, BranchMainGit, BranchMainNonGit},
 			WorkerLoadings:   []WorkerLoadingMode{WorkerLoadingAllLoaded, WorkerLoadingPartlyLoaded, WorkerLoadingStickyOnly},

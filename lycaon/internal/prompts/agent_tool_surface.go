@@ -66,7 +66,6 @@ type AgentPromptSurface struct {
 	HostUnconfined        bool
 	Fingerprint           string
 	SessionScratchDir     string
-	SharedTempLocations   []string
 	Posture               gate.Posture
 	CommandExternalHidden bool
 }

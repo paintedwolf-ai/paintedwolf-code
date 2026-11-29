@@ -109,7 +109,7 @@ func TestPerformerBindsOnlyRegisteredSessionSockets(t *testing.T) {
 	blocked := filepath.Join(root, "protected")
 	client := startTestPerformer(t, Filesystem{ReadOnly: []string{blocked}})
 	var registry sessionipc.Registry
-	channel, err := registry.Channel(root)
+	channel, err := registry.Channel(sessionipc.ChatScope{ProjectID: "project", ChatID: "chat"}, root)
 	testutil.FailErr(t, "open session channel", err)
 	defer func() { _ = channel.Close() }()
 	socket, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)

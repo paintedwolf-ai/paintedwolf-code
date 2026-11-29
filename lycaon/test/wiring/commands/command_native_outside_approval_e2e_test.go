@@ -117,6 +117,44 @@ func TestNativeOutsideWriteUsesAdmittedFolder(t *testing.T) {
 	}
 }
 
+func TestDeclaredAbsentWriteRootCreatesOnlyAfterApproval(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	for _, answer := range []string{"decline", "recommended"} {
+		t.Run(answer, func(t *testing.T) {
+			root := filepath.Join(outsideCommandFolder(t), "new")
+			destination := filepath.Join(root, "copied.txt")
+			s := p.programWithArgs(t, map[string]any{
+				"command":            "cp notes.txt '" + destination + "'",
+				"capability_request": map[string]any{"write_root": root + "/"},
+			}, wire.CreateSessionRequest{}, "")
+			cards := runCommandWithApprovals(t, s, answer)
+			targets := cards[0].ToolApproval.Plan.Subject.Targets
+			if len(targets) != 1 || targets[0].Label != root || targets[0].Details["creates_folder"] != true {
+				t.Fatalf("approval did not disclose the exact folder creation: %+v", targets)
+			}
+			if answer == "decline" {
+				if _, err := os.Lstat(root); !os.IsNotExist(err) {
+					t.Fatalf("declined folder was created: %v", err)
+				}
+				return
+			}
+			if got := s.outcome(t, "program-1"); got.Status != 0 {
+				t.Fatalf("command did not use the new folder: %+v", got)
+			}
+			info, err := os.Lstat(root)
+			testutil.FailErr(t, "stat approved folder", err)
+			if !info.IsDir() || info.Mode().Perm() != 0o700 {
+				t.Fatalf("approved folder mode = %v", info.Mode())
+			}
+			data, err := os.ReadFile(destination)
+			testutil.FailErr(t, "read confined command output", err)
+			if string(data) != "first note\nsecond note\n" {
+				t.Fatalf("copied bytes = %q", data)
+			}
+		})
+	}
+}
+
 func TestNativeChildrenReceiveCommandPathCapabilityRequests(t *testing.T) {
 	p := newProgramHost(t)
 	outside := outsideCommandFolder(t)

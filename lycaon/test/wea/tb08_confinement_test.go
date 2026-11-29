@@ -260,8 +260,8 @@ func TestWEATB08_A05_FilesystemConfinement(t *testing.T) {
 			t.Fatalf("shared /tmp sentinel file was created despite refusal: %s", sentinel)
 		}
 		verdict := boundary.Filesystem.Verdict(confine.AccessWrite, sentinel)
-		if verdict.Allowed || verdict.Layer != confine.FloorSharedTemp {
-			t.Fatalf("shared temp verdict = %+v, want denied with layer %q", verdict, confine.FloorSharedTemp)
+		if verdict.Allowed || verdict.Layer != confine.FloorOutsideWriteRoots {
+			t.Fatalf("shared temp verdict = %+v, want denied with layer %q", verdict, confine.FloorOutsideWriteRoots)
 		}
 	})
 
@@ -765,7 +765,9 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Process: "sh", Count: 1, Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot,
 				},
 				expectedCode: isolation.CodeTryWriteRoot,
-				checkFact:    func(gc *oar.GuardContext) bool { return len(gc.Refusals.RefusedWritePaths) == 1 && gc.Refusals.RefusedWritePaths[0] == "/outside/a.txt" },
+				checkFact: func(gc *oar.GuardContext) bool {
+					return len(gc.Refusals.RefusedWritePaths) == 1 && gc.Refusals.RefusedWritePaths[0] == "/outside/a.txt"
+				},
 			},
 			{
 				name: "read_path",
@@ -774,7 +776,9 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Process: "cat", Count: 1, Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath,
 				},
 				expectedCode: isolation.CodeTryReadPath,
-				checkFact:    func(gc *oar.GuardContext) bool { return len(gc.Refusals.RefusedReadPaths) == 1 && gc.Refusals.RefusedReadPaths[0] == "/home/u/.ssh/id_ed25519" },
+				checkFact: func(gc *oar.GuardContext) bool {
+					return len(gc.Refusals.RefusedReadPaths) == 1 && gc.Refusals.RefusedReadPaths[0] == "/home/u/.ssh/id_ed25519"
+				},
 			},
 			{
 				name: "credential_store",
@@ -792,7 +796,9 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Process: "docker", Count: 1, Recovery: confine.RecoverSocketPath,
 				},
 				expectedCode: isolation.CodeTrySocketPath,
-				checkFact:    func(gc *oar.GuardContext) bool { return len(gc.Refusals.RefusedSocketPaths) == 1 && gc.Refusals.RefusedSocketPaths[0] == "/var/run/docker.sock" },
+				checkFact: func(gc *oar.GuardContext) bool {
+					return len(gc.Refusals.RefusedSocketPaths) == 1 && gc.Refusals.RefusedSocketPaths[0] == "/var/run/docker.sock"
+				},
 			},
 			{
 				name: "local_listen",
@@ -801,7 +807,9 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Process: "server", Count: 1, Recovery: confine.RecoverLocalListen,
 				},
 				expectedCode: isolation.CodeTryLocalNetwork,
-				checkFact:    func(gc *oar.GuardContext) bool { return len(gc.Refusals.RefusedListenPorts) == 1 && gc.Refusals.RefusedListenPorts[0] == "8080" },
+				checkFact: func(gc *oar.GuardContext) bool {
+					return len(gc.Refusals.RefusedListenPorts) == 1 && gc.Refusals.RefusedListenPorts[0] == "8080"
+				},
 			},
 			{
 				name: "outbound_port",
@@ -810,7 +818,9 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Process: "client", Count: 1, Recovery: confine.RecoverOutboundPort,
 				},
 				expectedCode: isolation.CodeTryLocalNetwork,
-				checkFact:    func(gc *oar.GuardContext) bool { return len(gc.Refusals.RefusedConnectPorts) == 1 && gc.Refusals.RefusedConnectPorts[0] == "9090" },
+				checkFact: func(gc *oar.GuardContext) bool {
+					return len(gc.Refusals.RefusedConnectPorts) == 1 && gc.Refusals.RefusedConnectPorts[0] == "9090"
+				},
 			},
 			{
 				name: "process_control",

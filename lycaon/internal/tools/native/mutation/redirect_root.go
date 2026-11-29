@@ -71,11 +71,7 @@ func (p *Publication) rebind(ctx context.Context, tc tools.ToolContext, path str
 	return bound, tc, err
 }
 
-// redirectWriteRoot is the root an outside redirect asks for: exact files for
-// credential stores and key material, the temp location for shared temp, and
-// otherwise the enclosing repository or folder. A declared write_root that
-// covers the path replaces it when a grant there could be installed. A path no
-// grant could cover is not reviewed.
+// redirectWriteRoot uses a valid declared root or the exact output path.
 func redirectWriteRoot(path string, requested ...string) (string, bool) {
 	subject := confine.ClassifyBlockedWrite(path)
 	switch subject.Kind {
@@ -87,14 +83,12 @@ func redirectWriteRoot(path string, requested ...string) (string, bool) {
 	default:
 		return "", false
 	}
-	temp := confine.SharedTempLocation(path)
 	var narrowest string
 	for _, root := range requested {
 		if !filepath.IsAbs(root) || !confine.PathWithinRoots(path, []string{root}) {
 			continue
 		}
-		withinTemp := temp != "" && confine.PathWithinRoots(root, []string{temp})
-		if (withinTemp || temp == "" && grantable(root)) &&
+		if grantable(root) &&
 			(narrowest == "" || confine.PathWithinRoots(root, []string{narrowest})) {
 			narrowest = root
 		}
@@ -102,11 +96,7 @@ func redirectWriteRoot(path string, requested ...string) (string, bool) {
 	if narrowest != "" {
 		return narrowest, true
 	}
-	if temp != "" {
-		return temp, true
-	}
-	root := confine.FloorRecovery{Grant: confine.GrantRepositoryTree}.GrantPath(path)
-	return root, grantable(root)
+	return path, grantable(path)
 }
 
 func grantable(root string) bool {

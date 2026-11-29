@@ -134,6 +134,23 @@ describe("home launch driver", () => {
     ]);
   });
 
+  it("sends after the bound chat becomes ready at the same Home revision", async () => {
+    const id = launch("Wait until the chat is ready");
+    host.reserved = true;
+    host.phase = "session_bound";
+    host.operation = id;
+    host.revision = 3;
+    host.sessionStatus = "preparing";
+    applyHostState(id, host.view(id));
+
+    host.sessionStatus = "idle";
+    applyHostState(id, host.view(id));
+    expect(homeLaunches.record(id)?.hostState).toMatchObject({ revision: 3, session_status: "idle" });
+    driveLaunch(id);
+    await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
+    expect(host.prompts).toHaveLength(1);
+  });
+
   it("recovers a lost prompt reply through the receipt instead of a second turn", async () => {
     host.loseNextPromptReply = true;
     const id = launch("Lost reply");
@@ -268,11 +285,13 @@ describe("home launch persistence", () => {
     await flushHomeLaunchWrites();
     expect(outbox.manifest().launches.map((r) => r.launchId)).toEqual([id]);
     expect(outbox.manifest().composition).toBeUndefined();
+    expect(outbox.manifest().foregroundLaunchId).toBe(id);
   });
 
   it("opens the other window's launch when it consumed the same revision first", async () => {
     const outbox = memoryHomeOutbox({
       format: 1, revision: 1,
+      composition: { id: "c", revision: 3, text: "Newer draft", chips: [], updatedAt: 2 },
       launches: [{
         launchId: "winner", localRevision: 1, createdAt: 1, compositionId: "c", compositionRevision: 2,
         text: "Same", mode: "agent", chips: [], intent: "send", promptOperationId: "winner",
@@ -281,9 +300,16 @@ describe("home launch persistence", () => {
     resetHomeLaunchesForTest(outbox);
     const committed = vi.fn();
     const id = submitHomeLaunch({ text: "Same", mode: "agent", chips: [], compositionId: "c", compositionRevision: 2 }, committed);
-    await vi.waitFor(() => expect(committed).toHaveBeenCalledWith("winner"));
+    updateLaunch(id, (record) => ({ ...record, text: "Optimistic edit" }));
+    driveLaunch(id);
+    await vi.waitFor(() => expect(committed).toHaveBeenCalledExactlyOnceWith("winner"));
+    await flushHomeLaunchWrites();
+    expect(host.puts).toBe(0);
     expect(homeLaunches.record(id)).toBeUndefined();
-    expect(outbox.manifest().launches).toHaveLength(1);
+    expect(homeLaunches.state.foregroundLaunchId).toBe("winner");
+    expect(outbox.manifest().launches.map((record) => record.launchId)).toEqual(["winner"]);
+    expect(outbox.manifest().foregroundLaunchId).toBe("winner");
+    expect(outbox.manifest().composition).toMatchObject({ revision: 3, text: "Newer draft" });
   });
 
   it("proceeds from memory and reports when local storage fails", async () => {

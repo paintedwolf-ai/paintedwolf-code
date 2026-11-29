@@ -137,23 +137,15 @@ func verifyContentAndPostToolHooks(t *testing.T, ctx context.Context, h *hookPro
 				Recovery: confine.RecoverWriteRoot, Grant: "/opt", Layer: confine.FloorOutsideWriteRoots,
 			}}},
 		},
-		SharedTemp: &guidance.SharedTempSettlement{Refused: []string{"/tmp"}, Tolerated: false},
 	})
-	if !postFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") || !postFacts.HasCode("SANDBOX_SHARED_TEMP_REFUSED") || postOut == "ok" {
-		t.Fatalf("tool.post_invoke/shared_temp positive witness facts=%+v out=%q", postFacts, postOut)
-	}
-	_, tolFacts := h.policy.AfterTool(ctx, cell.sess, "command", map[string]any{"command": "build"}, "ok", 1, guidance.ToolResultFacts{
-		SharedTemp: &guidance.SharedTempSettlement{Refused: []string{"/tmp"}, Tolerated: true},
-	})
-	if !tolFacts.HasCode("SANDBOX_SHARED_TEMP_TOLERATED") || tolFacts.HasCode("SANDBOX_SHARED_TEMP_REFUSED") {
-		t.Fatalf("sandbox.shared_temp tolerated witness = %+v", tolFacts)
+	if !postFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") || postOut == "ok" {
+		t.Fatalf("tool.post_invoke positive witness facts=%+v out=%q", postFacts, postOut)
 	}
 	cleanOut, cleanFacts := h.policy.AfterTool(ctx, cell.sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
-		Confine:    confine.Observation{Applied: true, FailedStages: []string{}, Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{}}},
-		SharedTemp: &guidance.SharedTempSettlement{Refused: []string{}},
+		Confine: confine.Observation{Applied: true, FailedStages: []string{}, Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{}}},
 	})
 	if cleanOut != "ok" || len(cleanFacts.Feedback) != 0 {
-		t.Fatalf("tool.post_invoke/shared_temp empty-collection witness fired: %+v", cleanFacts)
+		t.Fatalf("tool.post_invoke empty-collection witness fired: %+v", cleanFacts)
 	}
 }
 
@@ -201,7 +193,7 @@ func verifyCoordinatorOnlyHooks(t *testing.T, h *hookProducerHarness, cell roleC
 		if g.Workers.ProfileMutationCapable {
 			g.Workers.ScopeMode = "write"
 		}
-		guard.ObserveProgressMissingBeforeDispatch(cell.sess, "", "task", false, g)
+		guard.ObserveProgressMissingBeforeDispatch(cell.sess, true, "task", false, g)
 		return nil
 	})
 	contractcheck.FailErr(t, "coordinator.pre_invoke", preErr)
@@ -213,7 +205,7 @@ func verifyCoordinatorOnlyHooks(t *testing.T, h *hookProducerHarness, cell roleC
 		if g.Workers.ProfileMutationCapable {
 			g.Workers.ScopeMode = "write"
 		}
-		guard.ObserveProgressMissingBeforeDispatch(cell.sess, "- [ ] step 1", "task", false, g)
+		guard.ObserveProgressMissingBeforeDispatch(cell.sess, false, "task", false, g)
 		return nil
 	}); err != nil || hasProgBlk {
 		t.Fatalf("coordinator.pre_invoke negative witness fired: blk=%v err=%v", hasProgBlk, err)

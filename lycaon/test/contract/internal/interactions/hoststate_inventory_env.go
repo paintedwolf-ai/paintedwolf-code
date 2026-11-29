@@ -109,18 +109,18 @@ func (inv *HostStateInventory) envToggleRows(ctx context.Context) []DomainClassR
 		}
 	}
 	for _, tmp := range d.TempStates {
-		c := row("temp_roots", "internal/session/profiles:WritableSharedTemp", string(tmp), RecipientCoordinator)
+		c := row("temp_roots", "internal/session/profiles:Machine", string(tmp), RecipientCoordinator)
 		c.FuzzSelectable = coordinatorResolvesTo(d, func(s *hoststate.CoordinatorSeed) { s.TempState = tmp }, func(st hoststate.CoordinatorState) bool { return st.TempState == tmp })
 		if st, _, ok := inv.coordWitness(func(st hoststate.CoordinatorState, _ stateObservation) bool { return st.TempState == tmp }); ok {
-			c = c.witness(st.ID, string(tmp), fmt.Sprintf("scratch=%t shared=%d", st.SessionScratchDir != "", len(st.SharedTempLocations)))
+			c = c.witness(st.ID, string(tmp), fmt.Sprintf("scratch=%t", st.SessionScratchDir != ""))
 		}
 		rows = append(rows, c)
 	}
 	for _, tmp := range d.TempStates {
-		w := row("temp_roots", "internal/session/profiles:WritableSharedTemp", string(tmp), RecipientWorker)
+		w := row("temp_roots", "internal/session/profiles:Machine", string(tmp), RecipientWorker)
 		w.FuzzSelectable = workerResolvesTo(ctx, d, func(s *hoststate.WorkerSeed) { s.TempState = tmp }, func(ws hoststate.WorkerState) bool { return ws.TempState == tmp })
 		if ws, _, ok := inv.workerWitness(func(ws hoststate.WorkerState, _ stateObservation) bool { return ws.TempState == tmp }); ok {
-			w = w.witness(ws.ID, string(tmp), fmt.Sprintf("scratch=%t shared=%d", ws.SessionScratchDir != "", len(ws.SharedTempLocations)))
+			w = w.witness(ws.ID, string(tmp), fmt.Sprintf("scratch=%t", ws.SessionScratchDir != ""))
 		}
 		rows = append(rows, w)
 	}

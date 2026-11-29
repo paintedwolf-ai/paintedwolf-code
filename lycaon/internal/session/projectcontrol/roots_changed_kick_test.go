@@ -253,7 +253,6 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 			RootCount:             len(roots),
 			ReviewsConfinedWrites: surface.Posture.ReviewsConfinedWrites(),
 			CommandExternalHidden: surface.CommandExternalHidden,
-			SharedTempLocations:   surface.SharedTempLocations,
 		}, prompts.TurnProjection{
 			ProfileID: "implement",
 			Declared:  true,

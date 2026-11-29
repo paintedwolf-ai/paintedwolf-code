@@ -193,8 +193,11 @@ mod tests {
 
     #[test]
     fn the_brokered_program_is_executed_from_the_passed_descriptor() {
-        // Like the observer, cat runs until its input closes and answers on its output.
-        let image = File::open("/bin/cat").unwrap();
+        // Like the observer, the fixture answers and runs until its input closes.
+        let fixture = crate::test_support::TempDir::new("brokered-descriptor-program");
+        let executable = fixture.join("program");
+        crate::test_support::build_descriptor_program(&executable);
+        let image = File::open(executable).unwrap();
         let identity = image.metadata().unwrap();
         let (client, stand_in) = executing_broker();
         let Started { mut input, mut output, mut process } = start_brokered(client, &image, &[]).unwrap();

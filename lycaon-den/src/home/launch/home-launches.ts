@@ -61,6 +61,7 @@ const [state, setState] = createStore<State>({ loaded: false, records: {}, runti
 
 /** Launches removed in this window; persistence drops them from the shared manifest. */
 const removedHere = new Set<string>();
+const pendingSubmissions = new Map<string, Promise<void>>();
 let compositionToSave: CompositionRecord | null | undefined;
 let writeChain: Promise<void> = Promise.resolve();
 let outboxOverride: HomeOutbox | undefined;
@@ -130,6 +131,12 @@ export function submitHomeLaunch(submission: HomeSubmission, onCommitted: (launc
     ...(state.knownHost ? { expectedHost: state.knownHost } : {}),
     promptOperationId: launchId,
   };
+  let finishSubmission!: () => void;
+  pendingSubmissions.set(launchId, new Promise<void>((resolve) => { finishSubmission = resolve; }));
+  const settleSubmission = () => {
+    pendingSubmissions.delete(launchId);
+    finishSubmission();
+  };
   batch(() => {
     setState("records", launchId, record);
     setState("runtime", launchId, defaultRuntime());
@@ -138,7 +145,7 @@ export function submitHomeLaunch(submission: HomeSubmission, onCommitted: (launc
   afterPaint(() => {
     markLaunch(launchId, "first_render");
     // Without durable storage the launch still proceeds from memory.
-    void persistSubmission(launchId).then(
+    void persistSubmission(launchId, settleSubmission).then(
       (winner) => onCommitted(winner ?? launchId),
       () => onCommitted(launchId),
     );
@@ -151,30 +158,42 @@ export function submitHomeLaunch(submission: HomeSubmission, onCommitted: (launc
  * write. Another window that already consumed the revision wins; its launch
  * id is returned so this window can show it instead.
  */
-async function persistSubmission(launchId: string): Promise<string | undefined> {
-  const record = state.records[launchId];
-  if (!record) return undefined;
-  let winner: string | undefined = launchId;
+async function persistSubmission(launchId: string, settle: () => void): Promise<string | undefined> {
+  if (!state.records[launchId]) { settle(); return undefined; }
+  let winner = launchId;
   await writeManifest((manifest) => {
+    const record = state.records[launchId];
+    if (!record || manifest.forgotten?.includes(launchId)) return;
     const consumed = manifest.launches.find((other) =>
       other.launchId !== launchId &&
       other.compositionId === record.compositionId &&
       other.compositionRevision === record.compositionRevision);
-    if (consumed) {
-      winner = consumed.launchId;
-      return;
+    winner = consumed?.launchId ?? launchId;
+    if (!consumed) {
+      manifest.launches = [...manifest.launches.filter((other) => other.launchId !== launchId), unwrap(record)];
+      if (manifest.composition?.id === record.compositionId &&
+        manifest.composition.revision === record.compositionRevision) {
+        manifest.composition = undefined;
+      }
     }
-    if (manifest.composition?.id === record.compositionId) manifest.composition = undefined;
-  }, launchId);
-  if (winner !== launchId) {
-    batch(() => {
-      setState("records", produce((records) => { delete records[launchId]; }));
-      setState("runtime", produce((runtime) => { delete runtime[launchId]; }));
-    });
-    return winner;
-  }
-  markLaunch(launchId, "local_commit");
-  return launchId;
+    if (state.foregroundLaunchId === launchId) manifest.foregroundLaunchId = winner;
+  }, launchId, (committed) => {
+    if (committed && winner !== launchId) {
+      batch(() => {
+        setState("records", produce((records) => { delete records[launchId]; }));
+        setState("runtime", produce((runtime) => { delete runtime[launchId]; }));
+        if (state.foregroundLaunchId === launchId) setState("foregroundLaunchId", winner);
+      });
+    }
+    settle();
+  });
+  if (winner === launchId) markLaunch(launchId, "local_commit");
+  return winner;
+}
+
+/** The driver waits for the optimistic submission's outbox decision. */
+export function waitForHomeSubmission(launchId: string): Promise<void> | undefined {
+  return pendingSubmissions.get(launchId);
 }
 
 /** Applies a local change to one launch and schedules its durable write. */
@@ -223,6 +242,7 @@ export function rememberHost(host: HostBinding): void {
 export function setForegroundLaunch(launchId: string | undefined): void {
   if (state.foregroundLaunchId === launchId) return;
   setState("foregroundLaunchId", launchId);
+  if (launchId && pendingSubmissions.has(launchId)) return;
   void writeManifest((manifest) => { manifest.foregroundLaunchId = launchId; });
 }
 
@@ -275,21 +295,30 @@ export function fingerprintPath(path: string) {
  * against the revision it read. Records keep whichever copy has the higher
  * local revision, so a late write never replaces a newer one.
  */
-function writeManifest(extra: (manifest: HomeOutboxManifest) => void, savingLaunchId?: string): Promise<void> {
+function writeManifest(
+  extra: (manifest: HomeOutboxManifest) => void,
+  savingLaunchId?: string,
+  settle?: (committed: boolean) => void,
+): Promise<void> {
   const run = async () => {
     for (let attempt = 0; attempt < 8; attempt++) {
       const stored = await outbox().read();
+      const composition = compositionToSave;
       const next = mergeManifest(stored);
       extra(next);
       const outcome = await outbox().commit(next, stored.revision);
       if (outcome.committed) {
+        if (compositionToSave === composition) compositionToSave = undefined;
         adoptManifest(outcome.manifest);
         return;
       }
     }
     throw new Error("Saved Home ideas kept changing in another window.");
   };
-  const write = writeChain.then(run);
+  const write = writeChain.then(run).then(
+    () => settle?.(true),
+    (error: unknown) => { settle?.(false); throw error; },
+  );
   writeChain = write.catch(() => undefined);
   return write.then(
     () => { if (savingLaunchId) setLaunchRuntime(savingLaunchId, { save: "saved", saveError: undefined }); },
@@ -311,7 +340,7 @@ function mergeManifest(stored: HomeOutboxManifest): HomeOutboxManifest {
   const byId = new Map(stored.launches.map((record) => [record.launchId, record]));
   for (const id of gone) byId.delete(id);
   for (const record of Object.values(state.records)) {
-    if (gone.has(record.launchId)) continue;
+    if (gone.has(record.launchId) || pendingSubmissions.has(record.launchId)) continue;
     const other = byId.get(record.launchId);
     if (!other || other.localRevision < record.localRevision ||
       (other.localRevision === record.localRevision && (other.hostState?.revision ?? 0) < (record.hostState?.revision ?? 0))) {
@@ -328,7 +357,6 @@ function mergeManifest(stored: HomeOutboxManifest): HomeOutboxManifest {
 }
 
 function adoptManifest(manifest: HomeOutboxManifest): void {
-  compositionToSave = undefined;
   const gone = new Set(manifest.forgotten ?? []);
   batch(() => {
     for (const id of Object.keys(state.records)) {
@@ -359,6 +387,7 @@ export function launchAttachmentBlockers(record: LaunchRecord): string[] {
 export function resetHomeLaunchesForTest(outbox?: HomeOutbox): void {
   outboxOverride = outbox;
   removedHere.clear();
+  pendingSubmissions.clear();
   heldBytes.clear();
   compositionToSave = undefined;
   writeChain = Promise.resolve();

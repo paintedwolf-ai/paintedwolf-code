@@ -253,7 +253,6 @@ func buildReaderFacts(
 	canRequestGitRead, canRequestGitCommit, canRequestGitBisect := deriveLoadableGitFacts(
 		host, rawCanRequest["command"], canGitRead, canGitCommit, canGitBisect, loadableHeld,
 	)
-	sharedTemp := slices.Clone(host.SharedTempLocations)
 
 	f := ReaderFacts{
 		CanAnyGitRead:                 canAnyGitRead,
@@ -317,8 +316,6 @@ func buildReaderFacts(
 		RunnerWriteRootTools:          runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityWriteRoot, "capability_request.write_root", command.mutation && command.externalExec),
 		SessionMode:                   sessionMode,
 		SessionScratchDir:             strings.TrimSpace(host.SessionScratchDir),
-		SharedTempLocations:           sharedTemp,
-		SharedTempWritable:            len(sharedTemp) > 0,
 		SurfaceID:                     surfaceID,
 		ToolCheckScanDrilldownTools:   scanDrilldownToolsForCheck(offeredSet),
 		ToolCheckSurveyTools:          surveyTools,
