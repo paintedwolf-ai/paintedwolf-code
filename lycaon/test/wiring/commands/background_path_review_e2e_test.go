@@ -20,14 +20,15 @@ func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
 	host := newProgramHost(t, gate.PostureBalanced)
 	outside := fspath.CanonicalPath(outsideCommandFolder(t))
 	target := filepath.Join(outside, "writer-output")
-	line := `external -- /bin/sh -c 'read line < gate.fifo; printf attempted > "$1"' background-probe '` + target + "' &"
+	line := `external -- /bin/sh -c 'read line < gate.fifo; printf attempted > "$1"' background-probe '` + target + `' & printf 'background-started\n'`
 	s := host.program(t, line, "")
 	fifo := filepath.Join(s.dir, "gate.fifo")
 	testutil.FailErr(t, "create job barrier", unix.Mkfifo(fifo, 0o600))
 
 	runCommandWithApprovals(t, s)
-	if got := s.outcome(t, "program-1"); got.Status != 0 {
-		t.Fatalf("the foreground did not return after starting its job: %+v", got)
+	started := decodeProgramOutcomeFromToolResult(t, rawToolResult(t, s.h, s.session, "program-1"))
+	if started.ProgramID == "" || started.State != "running" || started.Status != 0 || started.Stdout != "background-started\n" {
+		t.Fatalf("the foreground did not return after starting its job: %+v", started)
 	}
 
 	processes := s.h.Sessions.Manager.Processes
@@ -67,7 +68,7 @@ func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
 	cards, err := s.h.Sessions.Checkpoints.ListPending(t.Context(), s.session, &kind)
 	testutil.FailErr(t, "list path reviews after settlement", err)
 	if len(cards) != 1 || cards[0].ToolApproval == nil {
-		t.Fatalf("path reviews = %+v, want one card", cards)
+		t.Fatalf("path reviews = %+v, want one card: ledger=%+v output=%+v", cards, witness, output)
 	}
 	targets := cards[0].ToolApproval.Plan.Subject.Targets
 	if len(targets) != 1 || targets[0].Kind != "write_root" || targets[0].Label != outside {
