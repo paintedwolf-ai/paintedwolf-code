@@ -62,8 +62,8 @@ func TestSpendSoftStopResolvesOARHintAndRejectsUnregisteredBareCode(t *testing.T
 	}
 }
 
-func TestSpendSoftStopTemplateOverrideRequiresFullCopy(t *testing.T) {
-	setupanchor.Install()
+func useSpendSoftStopTemplate(t *testing.T) {
+	t.Helper()
 	tplReg := &anchor.Registry{}
 	tplReg.IndexBinding(&anchor.Binding{
 		On:       anchor.TurnSpendSoftStop,
@@ -74,7 +74,10 @@ func TestSpendSoftStopTemplateOverrideRequiresFullCopy(t *testing.T) {
 	})
 	release := anchor.SetAnchorsFor(func(context.Context, string) *anchor.Registry { return tplReg })
 	t.Cleanup(release)
+}
 
+func TestSpendSoftStopTemplateOverrideRequiresFullCopy(t *testing.T) {
+	useSpendSoftStopTemplate(t)
 	sess := &api.Session{ID: "spend-tpl-sess"}
 	reader := surfaceReader(t, "implement_investigate", api.SessionModeAgent)
 	s := New(turnload.NewLedger(), nil)
