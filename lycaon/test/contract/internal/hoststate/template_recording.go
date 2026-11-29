@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 )
 
@@ -13,6 +14,40 @@ type templateRecorderKey struct{}
 func scopedTemplateRecorder(ctx context.Context) *pongoplain.BranchRecorder {
 	recorder, _ := ctx.Value(templateRecorderKey{}).(*pongoplain.BranchRecorder)
 	return recorder
+}
+
+type ruleRecorderKey struct{}
+type nextStepObserverKey struct{}
+
+func scopedRuleRecorder(ctx context.Context) *oar.RuleBranchRecorder {
+	recorder, _ := ctx.Value(ruleRecorderKey{}).(*oar.RuleBranchRecorder)
+	return recorder
+}
+
+func scopedNextStepObserver(ctx context.Context) oar.NextStepObserver {
+	observer, _ := ctx.Value(nextStepObserverKey{}).(oar.NextStepObserver)
+	return observer
+}
+
+// RuleRecordingContext records only the OAR evaluations reached from ctx.
+func (t *CoverageTracker) RuleRecordingContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ruleRecorderKey{}, t.ruleRec)
+}
+
+// ScopeRuleRecording isolates the occurrence when its caller has installed a dispatcher.
+func (t *CoverageTracker) ScopeRuleRecording(ctx context.Context) (context.Context, func()) {
+	if scopedRuleRecorder(ctx) != nil {
+		return t.RuleRecordingContext(ctx), func() {}
+	}
+	return ctx, t.Install()
+}
+
+// WithScopedNextStepObserver attaches an observer to an existing rule recording.
+func WithScopedNextStepObserver(ctx context.Context, observer oar.NextStepObserver) (context.Context, bool) {
+	if scopedRuleRecorder(ctx) == nil {
+		return ctx, false
+	}
+	return context.WithValue(ctx, nextStepObserverKey{}, observer), true
 }
 
 // ForkTemplateRecording captures one render sequence with the current case
@@ -64,6 +99,53 @@ func (t *CoverageTracker) MergeTemplateRecording(fork *CoverageTracker) {
 			} else {
 				out.Vectors[i].Count += vector.Count
 			}
+		}
+	}
+}
+
+// MergeRuleRecording joins a completed fork in occurrence order.
+func (t *CoverageTracker) MergeRuleRecording(fork *CoverageTracker) {
+	dst, src := t.ruleRec, fork.ruleRec
+	dst.Mu.Lock()
+	defer dst.Mu.Unlock()
+	for key, hit := range src.Hits {
+		if out := dst.Hits[key]; out != nil {
+			out.TakenTrue += hit.TakenTrue
+			out.TakenFalse += hit.TakenFalse
+			out.ScenarioTrue += hit.ScenarioTrue
+			out.ScenarioFalse += hit.ScenarioFalse
+		} else {
+			dst.Hits[key] = hit
+		}
+	}
+	if dst.Conditions == nil {
+		dst.Conditions = maps.Clone(src.Conditions)
+		return
+	}
+	for key, hit := range src.Conditions {
+		out := dst.Conditions[key]
+		if out == nil {
+			dst.Conditions[key] = hit
+			continue
+		}
+		for _, vector := range hit.Vectors {
+			i := slices.IndexFunc(out.Vectors, func(previous *oar.RuleConditionVector) bool {
+				return previous.Decision == vector.Decision && previous.Partition == vector.Partition &&
+					slices.Equal(previous.Atoms, vector.Atoms)
+			})
+			if i < 0 {
+				out.Vectors = append(out.Vectors, vector)
+			} else {
+				out.Vectors[i].Count += vector.Count
+			}
+		}
+		for _, message := range hit.Errors {
+			if !slices.Contains(out.Errors, message) {
+				out.Errors = append(out.Errors, message)
+			}
+		}
+		if len(hit.Errors) > 0 {
+			out.Handled = hit.Handled
 		}
 	}
 }

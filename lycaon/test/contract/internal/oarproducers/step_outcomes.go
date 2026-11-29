@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/turnexecution"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
 // FiredStepOutcome pairs one observed oar.StepResolution from ResolveNextSteps
@@ -336,18 +337,21 @@ func buildFiredStepOutcomes(rule *oar.Rule, resolved oar.ResolvedSteps) []FiredS
 	return out
 }
 
-// installNextStepObserver records resolutions only for this harness's own rule
-// pointers, so concurrently running harnesses cannot see each other's steps.
-func (h *Harness) installNextStepObserver() func() {
-	oar.ActiveNextStepObservers.Store(h, oar.NextStepObserver(func(r *oar.Rule, resolved oar.ResolvedSteps) {
+// observeNextSteps records resolutions only for this harness's own rules.
+func (h *Harness) observeNextSteps(ctx context.Context) (context.Context, func()) {
+	observe := oar.NextStepObserver(func(r *oar.Rule, resolved oar.ResolvedSteps) {
 		if !h.rulePtrs[r] {
 			return
 		}
 		h.edgeMu.Lock()
 		h.observedNextSteps[r] = resolved
 		h.edgeMu.Unlock()
-	}))
-	return func() { oar.ActiveNextStepObservers.Delete(h) }
+	})
+	if scoped, ok := hoststate.WithScopedNextStepObserver(ctx, observe); ok {
+		return scoped, func() {}
+	}
+	oar.ActiveNextStepObservers.Store(h, observe)
+	return ctx, func() { oar.ActiveNextStepObservers.Delete(h) }
 }
 
 func (h *Harness) takeObservedNextSteps(rule *oar.Rule) (oar.ResolvedSteps, bool) {

@@ -30,7 +30,7 @@ func runTemplateSweeps(ctx context.Context, tracker *hoststate.CoverageTracker, 
 				taskCtx, fork := tracker.ForkTemplateRecording(ctx)
 				result.fork = fork
 				result.summary.setCase = fork.SetCase
-				result.err = sweep(taskCtx, &result.summary)
+				result.err = sweep(fork.RuleRecordingContext(taskCtx), &result.summary)
 			})
 		}
 		group.Wait()
@@ -40,6 +40,7 @@ func runTemplateSweeps(ctx context.Context, tracker *hoststate.CoverageTracker, 
 				return nil, result.err
 			}
 			tracker.MergeTemplateRecording(result.fork)
+			tracker.MergeRuleRecording(result.fork)
 			result.summary.setCase = nil
 			summaries = append(summaries, result.summary)
 		}
