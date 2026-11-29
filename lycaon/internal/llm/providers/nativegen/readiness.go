@@ -92,7 +92,7 @@ func (p *Runtime) settleReadiness(err error) {
 }
 
 func (p *Runtime) ReportSelectionError(err error) {
-	if errors.Is(err, inference.ErrCapacity) {
+	if errors.Is(err, inference.ErrCapacity) || errors.Is(err, modelstore.ErrInterruptedMLXRuntime) {
 		p.settleReadiness(err)
 		return
 	}

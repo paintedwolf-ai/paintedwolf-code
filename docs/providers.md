@@ -770,6 +770,10 @@ Normal application downloads contain the generation adapter. Setup offers a loca
 
 The host reports the exact published download size and checks physical memory and available generation capacity. On discrete Vulkan GPUs, the physical minimum includes the generation working set and the GPU memory reserved for the decision model. The Large tier’s measured 44,800-token plan requires 16,646,471,680 bytes of generation capacity. With the reference decision model, its physical minimum is 19,885,870,182 bytes (18.52 GiB). Runtime admission selects a context that fits the installed model and the host’s current budget.
 
+Before loading a model with MLX, Painted Wolf Code checks the Mac’s current
+unified-memory headroom. A load deferred for memory pressure keeps the installed
+model available to retry.
+
 If the Mac restarts while an MLX model is active, Painted Wolf Code keeps the
 installed model and pauses automatic loading of that revision. Use **Repair model**
 in Settings → AI providers to retry after the Mac has settled.
