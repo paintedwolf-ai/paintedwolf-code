@@ -26,9 +26,10 @@ from wea.provenance import inspect_harness_source, inspect_product_source
 
 from lifecycle import confirmed_reset, unavailable_restore
 from vault_recovery import vault_recovery
+from generated_origin import generated_origin
 from composer_export import composer_export
 from backup_restore import backup_restore
-from acquisition import file_mark, settings_enter
+from acquisition import changed_editor_revision, file_mark, settings_enter
 from app_journeys import J01, run_protect
 from model import expect_presence_unavailable, expect_protect
 from presence_journey import run_presence_unavailable
@@ -36,7 +37,7 @@ from presence_journey import run_presence_unavailable
 
 def _receipt(output, selector, attempt, data):
     family, variant, target = selector.split("/")
-    directory = output / {"D01": "S08", "L01": "S06", "A01": "S05", "V02": "S09"}.get(family, "S02")
+    directory = output / {"D01": "S08", "L01": "S06", "A01": "S05", "A03": "S05", "V02": "S09"}.get(family, "S02")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / f"{family}-{variant}-{target}-{attempt}.json"
     data["evidence"] = [str(path.relative_to(output))]
@@ -110,10 +111,10 @@ def run(args, command):
     actual_platform = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
-    variants = {"D01": {"sarif-export", "training-capture", "backup-restore", "transcript-export", "transcript-insert", "index", "search-export"}, "L01": {"unavailable-restore"}, "V02": {"missing-key", "corrupt-vault", "confirmed-reset"}, "A01": {"settings-enter", "file-mark", "already-protected", "composer-mark"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
+    variants = {"A03": {"stale-editor-range"}, "D01": {"sarif-export", "training-capture", "backup-restore", "transcript-export", "transcript-insert", "index", "search-export"}, "L01": {"unavailable-restore"}, "V02": {"missing-key", "corrupt-vault", "confirmed-reset"}, "A01": {"generate-chat", "generate-project", "settings-enter", "file-mark", "already-protected", "composer-mark"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
     if family not in variants or variant not in variants[family]:
         raise ValueError("unknown driver selector")
-    if family in {"J01", "J03", "A01", "V02", "L01", "D01"} and not (args.engine and args.engine_root):
+    if family in {"J01", "J03", "A01", "A03", "V02", "L01", "D01"} and not (args.engine and args.engine_root):
         raise ValueError("app selectors require a verified engine and staged resource root")
     component = (family, variant) == ("J03", "restart-lock")
     if component and target != "Linux":
@@ -131,12 +132,16 @@ def run(args, command):
             expected, actual, facts = backup_restore(args, scratch, tokens)
         elif family == "D01" or (family, variant) == ("A01", "composer-mark"):
             expected, actual, facts = composer_export(args, scratch, tokens)
+        elif family == "A03":
+            expected, actual, facts = changed_editor_revision(args, scratch, tokens)
         elif family == "L01":
             expected, actual, facts = unavailable_restore(args, scratch, tokens)
         elif (family, variant) == ("V02", "confirmed-reset"):
             expected, actual, facts = confirmed_reset(args, scratch, tokens)
         elif family == "V02":
             expected, actual, facts = vault_recovery(args, scratch, variant, tokens)
+        elif family == "A01" and variant in ("generate-chat", "generate-project"):
+            expected, actual, facts = generated_origin(args, scratch, variant.removeprefix("generate-"), tokens)
         elif family == "A01" and variant != "settings-enter":
             expected, actual, facts = file_mark(args, scratch, tokens["A"], variant)
         elif family == "A01":
@@ -158,7 +163,7 @@ def run(args, command):
     control = family in ("H01", "H02")
     grade = (Grade("pass", "control_agrees") if actual == expected else Grade("fail", "control_mismatch")) if control else actual
     lane = "component" if component else ("driver" if control else "app")
-    invariants = {"D01": ["K01"], "L01": ["K03"], "V02": ["K11", "K12"], "A01": ["K06"], "H01": ["K02"], "H02": ["K01", "K03"], "J01": ["K01", "K08"], "J03": ["K06", "K07"]}
+    invariants = {"A03": ["K08"], "D01": ["K01"], "L01": ["K03"], "V02": ["K11", "K12"], "A01": ["K06"], "H01": ["K02"], "H02": ["K01", "K03"], "J01": ["K01", "K08"], "J03": ["K06", "K07"]}
     harness = inspect_harness_source(REPO)
     receipt = {
         "run_id": run_id, "selector": args.slot, "child_observation": None, "attempt": args.attempt,
