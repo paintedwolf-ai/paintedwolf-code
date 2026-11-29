@@ -17,8 +17,12 @@ import (
 )
 
 func TestGuardianSetupNoticeDropsAuthorityAndBoundsBlockedOutput(t *testing.T) {
+	start := time.Now()
 	fixture := installLaunchFixture(t)
+	fixtureElapsed := time.Since(start)
+	start = time.Now()
 	testutil.FailErr(t, "exercise fixed caller-only setup diagnostic", sudoFixture(t, "setup-notice", fixture.dir, fixtureUIDEnv+"="+strconv.Itoa(os.Getuid()), fixtureGIDEnv+"="+strconv.Itoa(os.Getgid())))
+	t.Logf("TE05 fixture=%s diagnostic=%s", fixtureElapsed, time.Since(start))
 }
 
 func checkBootstrapNotice(directory, uidText, gidText string) error {

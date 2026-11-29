@@ -23,6 +23,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -422,6 +423,7 @@ func installLaunchFixture(t *testing.T, modes ...launchFixtureBuild) launchFixtu
 	// sticky nor group/world-writable.
 	dir := filepath.Join("/var/lib", "pw-protected-launch-"+hex.EncodeToString(nonce[:]))
 	measured := len(modes) == 1 && modes[0] == measuredLaunchFixture && testing.CoverMode() != ""
+	buildStart := time.Now()
 	var binaries []string
 	for _, name := range []string{"pw-launch", "pw-launch-entry", "painted-wolf-code", "pw-mount-intake-transition", "bwrap"} {
 		binaries = append(binaries, fixtureBinary(t, name))
@@ -441,6 +443,8 @@ func installLaunchFixture(t *testing.T, modes ...launchFixtureBuild) launchFixtu
 		}
 		testutil.FailErr(t, "make build directory traversable", os.Chmod(build, 0o755))
 	}
+	buildElapsed := time.Since(buildStart)
+	installStart := time.Now()
 	testutil.FailErr(t, "install fixture", sudoFixture(t, "install", dir, fixtureBinsEnv+"="+strings.Join(binaries, ":")))
 	if measured {
 		testutil.FailErr(t, "prepare owned native runtime collector", sudoFixture(t, "coverage-prepare", dir,
@@ -453,6 +457,7 @@ func installLaunchFixture(t *testing.T, modes ...launchFixtureBuild) launchFixtu
 	})
 	digest, err := os.ReadFile(filepath.Join(dir, "digest"))
 	testutil.FailErr(t, "fixture digest", err)
+	t.Logf("TE05 fixture binaries=%s root install and digest=%s", buildElapsed, time.Since(installStart))
 	return launchFixture{dir: dir, bootstrap: filepath.Join(dir, "pw-launch"), digest: string(digest), install: filepath.Join(dir, "install"), binaries: binaries, measured: measured}
 }
 
