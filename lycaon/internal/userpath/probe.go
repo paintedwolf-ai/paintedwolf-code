@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
@@ -56,7 +57,11 @@ func (p *Provider) probeShell(ctx context.Context) (string, error) {
 
 	closeOnExecInherited()
 	// ErrWaitDelay preserves the successful shell's captured output.
-	if err := p.run(ctx, cmd); err != nil && !errors.Is(err, osexec.ErrWaitDelay) {
+	err = p.run(ctx, cmd)
+	if cmd.Process != nil {
+		fmt.Fprintln(os.Stderr, "TE02_OPERATION login_shell")
+	}
+	if err != nil && !errors.Is(err, osexec.ErrWaitDelay) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("login shell did not answer within %s", probe.Timeout)
 		}
