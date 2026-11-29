@@ -2,6 +2,9 @@ package toolexecution
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/settings"
+	"path/filepath"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -128,4 +131,35 @@ func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[
 		tc.Files.ControlPlanePermits = append(slices.Clone(tc.Files.ControlPlanePermits), res.ControlPlanePermit)
 	}
 	return nil
+}
+
+func (e *Boundary) preflightNativeControlPlaneReads(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
+	if !tc.NativeControlPlaneReadIdentity().NativeRead || len(tc.Invocation.NativeStages) != 1 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, target := range nativePathTargetsFromArgs(args) {
+		path := target.Path
+		if target.Write || seen[path] || !filepath.IsAbs(path) || filepath.Clean(path) != path ||
+			!slices.Contains(tc.Invocation.NativeStages[0].Argv[1:], path) ||
+			!confine.ControlPlanePathDenied(path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
+			continue
+		}
+		seen[path] = true
+		if err := e.authorizeReadPath(ctx, tool, args, tc, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func withReviewedNativeControlPlaneReads(ctx context.Context, tc tools.ToolContext) context.Context {
+	identity := tc.NativeControlPlaneReadIdentity()
+	var paths []string
+	for _, permit := range tc.Files.ControlPlanePermits {
+		if path := permit.NativeReadPath(identity); path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return settings.WithExactControlPlaneReads(ctx, paths)
 }

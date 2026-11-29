@@ -264,7 +264,7 @@ func firstSocketChat(delta hitl.ApprovalAuthorityDelta) string {
 
 func controlPlaneIdentity(delta hitl.ApprovalAuthorityDelta) confine.ControlPlaneInvocation {
 	return confine.ControlPlaneInvocation{
-		ProjectID: delta.ControlPlaneAccess.ProjectID,
+		ProjectID: delta.ControlPlaneAccess.ProjectID, NativeRead: delta.ControlPlaneAccess.NativeRead,
 		SessionID: delta.SessionID, ToolCallID: delta.ToolCallID, ExecutionID: delta.ExecutionID,
 	}
 }

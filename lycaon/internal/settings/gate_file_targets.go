@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -169,4 +171,45 @@ func pathWithinFileAuthority(action hitl.ProposedAction, roots []string, path st
 	}
 	root, err := confine.NativeFilesystemRootForPath(action.Scope.ProjectID, roots, action.Scope.GrantedWriteRoots, action.Scope.SessionScratchRoot, path, write)
 	return err == nil && root != ""
+}
+
+type exactControlPlaneReadsKey struct{}
+
+// WithExactControlPlaneReads carries the host's exact reads into rule evaluation.
+// Explicit deny rules still see the full set of paths.
+func WithExactControlPlaneReads(ctx context.Context, paths []string) context.Context {
+	if len(paths) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, exactControlPlaneReadsKey{}, slices.Clone(paths))
+}
+
+func exactControlPlaneRead(ctx context.Context, path string) bool {
+	paths, _ := ctx.Value(exactControlPlaneReadsKey{}).([]string)
+	return slices.Contains(paths, path)
+}
+
+func withoutReviewedControlPlaneReads(ctx context.Context, action hitl.ProposedAction) hitl.ProposedAction {
+	if len(action.Invocation.NativePathTargets) == 0 {
+		return action
+	}
+	inv := action.Invocation
+	targets := make([]hitl.NativePathTarget, 0, len(inv.NativePathTargets))
+	files := make([]string, 0, len(inv.NativePathTargets))
+	resolved := make([]string, 0, len(inv.ResolvedFiles))
+	for i, target := range inv.NativePathTargets {
+		if !target.Write && exactControlPlaneRead(ctx, target.Path) {
+			continue
+		}
+		targets = append(targets, target)
+		files = append(files, target.Path)
+		if len(inv.ResolvedFiles) == len(inv.NativePathTargets) {
+			resolved = append(resolved, inv.ResolvedFiles[i])
+		}
+	}
+	if len(targets) != len(inv.NativePathTargets) {
+		inv.NativePathTargets, inv.Files, inv.ResolvedFiles = targets, files, resolved
+		action.Invocation = inv
+	}
+	return action
 }

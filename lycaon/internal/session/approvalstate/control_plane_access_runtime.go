@@ -2,6 +2,7 @@ package approvalstate
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -14,7 +15,7 @@ type controlPlaneAccessSlot struct {
 }
 
 func controlPlaneAccessKey(identity confine.ControlPlaneInvocation, digest string) string {
-	return strings.Join([]string{identity.ProjectID, identity.SessionID, identity.ToolCallID, identity.ExecutionID, digest}, "\x00")
+	return strings.Join([]string{identity.ProjectID, identity.SessionID, identity.ToolCallID, identity.ExecutionID, strconv.FormatBool(identity.NativeRead), digest}, "\x00")
 }
 
 // InstallControlPlaneAccess records the chosen current-action review once.

@@ -1,6 +1,9 @@
 package tools
 
-import "github.com/lycaon/lycaon/internal/hitl"
+import (
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
+)
 
 func (tc ToolContext) PermitIdentity() hitl.EffectPermitIdentity {
 	identity := hitl.EffectPermitIdentity{SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID}
@@ -17,4 +20,28 @@ func (tc ToolContext) EffectActionID() string {
 		return tc.Invocation.NativeOperation.Invocation().Identity.ExecutionID
 	}
 	return tc.Identity.ToolCallID
+}
+
+// NativeControlPlaneReadIdentity is the exact stage allowed to open a file
+// through the native literal reader after protected-file review.
+func (tc ToolContext) NativeControlPlaneReadIdentity() confine.ControlPlaneInvocation {
+	identity := confine.ControlPlaneInvocation{
+		ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
+	}
+	if tc.Invocation.NativeOperation != nil && SupportsNativeControlPlaneRead(tc.Invocation.NativeOperation.Command()) {
+		identity.ExecutionID = tc.EffectActionID()
+		identity.NativeRead = true
+	}
+	return identity
+}
+
+// SupportsNativeControlPlaneRead identifies native literal owners with a held
+// exact-file descriptor path at the effect boundary.
+func SupportsNativeControlPlaneRead(command string) bool {
+	switch command {
+	case "cat", "head", "tail", "nl":
+		return true
+	default:
+		return false
+	}
 }

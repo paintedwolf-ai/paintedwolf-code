@@ -3,6 +3,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -29,6 +30,10 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindReadPathSet,
 		},
 		{
+			name: "native read", script: "cat '" + target + "'",
+			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindReadPathSet,
+		},
+		{
 			name: "write", field: "write_root",
 			script:   `external -- /bin/sh -c 'printf reviewed > "$1"' fixture '` + target + "'",
 			contents: "reviewed", kind: wire.ApprovalSubjectKindWriteRootSet,
@@ -43,13 +48,19 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 			if tc.create {
 				testutil.FailErr(t, "leave exact host fixture absent", os.Remove(target))
 			}
-			s := p.programWithArgs(t, map[string]any{
-				"command": tc.script, "capability_request": map[string]any{tc.field: target},
-			}, wire.CreateSessionRequest{}, "")
+			args := map[string]any{"command": tc.script}
+			if tc.field != "" {
+				args["capability_request"] = map[string]any{tc.field: target}
+			}
+			s := p.programWithArgs(t, args, wire.CreateSessionRequest{}, "")
 			cards := runCommandWithApprovals(t, s, "recommended")
+			if len(cards) != 1 {
+				t.Fatalf("expected one exact protected file review, got %d", len(cards))
+			}
 			plan := cards[0].ToolApproval.Plan
 			if plan.Subject.Kind != tc.kind || len(plan.Subject.Targets) != 1 ||
-				plan.Subject.Targets[0].Label != target || plan.Subject.Targets[0].Details["create"] != tc.create ||
+				plan.Subject.Targets[0].Label != target || !strings.HasPrefix(plan.Subject.Targets[0].Kind, "control_plane_") ||
+				plan.Subject.Targets[0].Details["create"] != tc.create ||
 				len(plan.Options) != 1 ||
 				plan.Options[0].Rung != wire.ApprovalOptionRungOnce {
 				t.Fatalf("unexpected protected file review: %+v", plan)

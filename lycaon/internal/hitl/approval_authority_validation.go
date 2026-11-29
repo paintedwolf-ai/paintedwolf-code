@@ -183,7 +183,8 @@ func (d ApprovalAuthorityDelta) validate() error {
 		}
 	case AuthorityControlPlanePermit:
 		if d.ControlPlaneAccess == nil || !d.ControlPlaneAccess.Binding.ReviewComplete() ||
-			!d.PermitIdentity().Valid() || strings.TrimSpace(d.ActionDigest) == "" {
+			!d.PermitIdentity().Valid() || strings.TrimSpace(d.ActionDigest) == "" ||
+			(d.ControlPlaneAccess.NativeRead && (d.ControlPlaneAccess.Binding.Access != confine.AccessRead || d.ExecutionID == "")) {
 			return fmt.Errorf("control-plane permit is incomplete")
 		}
 		if d.hasGrant() || d.ChatSessionID != "" || d.DirectIPLease != nil || len(d.Sockets) != 0 ||

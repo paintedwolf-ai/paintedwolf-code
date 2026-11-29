@@ -54,6 +54,7 @@ type SandboxWriteRootResult struct {
 
 // SandboxReadPathAsk is the structured pre-spawn input for read authority.
 type SandboxReadPathAsk struct {
+	NativeRead bool
 	// AfterRefusal requires an explicit review for a future attempt.
 	AfterRefusal    bool
 	SessionID       string
