@@ -56,14 +56,47 @@ func waitForCrashStaging(t *testing.T, h *Harness, crashed map[string]string, de
 	testutil.WaitFor(t, "source snapshot sweep commits staging cleanup", settled)
 }
 
-// checkCrashedSourceStaging verifies disposal of unpublished rows from the exited child.
-func checkCrashedSourceStaging(t *testing.T, crashed map[string]string, run crashRun) {
+// unpublishedCrashRows identifies partial capture data from the exited turn.
+// Snapshot roots retain manifests, and their layouts retain chunks. A chunk
+// shared with a published manifest must survive even if another capture died.
+func unpublishedCrashRows(t *testing.T, crashed storeDump) map[string]map[string]bool {
 	t.Helper()
-	for key := range crashed {
-		_, first := run.boot1["source_manifest_staging"][key]
-		_, second := run.boot2["source_manifest_staging"][key]
-		if first || second {
-			t.Errorf("orphan source staging row %s remains after boot (first: %t, second: %t)", key, first, second)
+	orphan := map[string]map[string]bool{}
+	if len(crashed["source_manifest_staging"]) == 0 {
+		return orphan
+	}
+	manifests := map[string]bool{}
+	for _, root := range rowsOf(t, crashed, "source_snapshot_roots") {
+		manifests[root["manifest_id"].(string)] = true
+	}
+	chunks := map[string]bool{}
+	for _, layout := range rowsOf(t, crashed, "source_manifest_layout") {
+		if manifests[layout["manifest_id"].(string)] {
+			chunks[layout["chunk_id"].(string)] = true
 		}
 	}
+	for table, column := range map[string]string{
+		"source_manifest_staging": "",
+		"source_manifests":        "id",
+		"source_manifest_layout":  "manifest_id",
+		"source_manifest_chunks":  "id",
+		"source_manifest_entries": "chunk_id",
+	} {
+		retained := manifests
+		if table == "source_manifest_entries" || table == "source_manifest_chunks" {
+			retained = chunks
+		}
+		orphan[table] = map[string]bool{}
+		for key, raw := range crashed[table] {
+			if column != "" {
+				var row map[string]any
+				testutil.FailErr(t, "decode crashed "+table, json.Unmarshal([]byte(raw), &row))
+				if retained[row[column].(string)] {
+					continue
+				}
+			}
+			orphan[table][key] = true
+		}
+	}
+	return orphan
 }
