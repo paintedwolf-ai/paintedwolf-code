@@ -144,21 +144,23 @@ target.mkdir(parents=True, exist_ok=True)
                            "-c", "commit.gpgsign=false", *args]
                 return subprocess.check_output(command, env=env, cwd=root, stderr=subprocess.DEVNULL).decode().strip()
 
+            tauri = root / "lycaon-den/src-tauri"
+            tauri.mkdir(parents=True)
             git("init")
             git("add", ".")
             git("commit", "-m", "create native fixture")
             env["PW_SOURCE_SNAPSHOT_COMMIT"] = git("rev-parse", "HEAD")
             producer = {"commit": env["PW_SOURCE_SNAPSHOT_COMMIT"], "tree": git("rev-parse", "HEAD^{tree}")}
 
-            def stage(output, mode, **overrides):
+            def stage(output, mode, cwd=tauri, **overrides):
                 result = subprocess.run(
                     ["bash", str(scripts / "build-decide.sh"), str(root / output), f"--prepared-decide={mode}"],
-                    cwd=root, env={**env, **overrides}, capture_output=True, text=True,
+                    cwd=cwd, env={**env, **overrides}, capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return result.stderr
 
-            stage("producer", "publish")
+            stage("producer", "publish", cwd=root)
             manifest_path, = prepared.glob("*/manifest.json")
             self.assertEqual(json.loads(manifest_path.read_text())["producer"], producer)
 
@@ -184,8 +186,19 @@ target.mkdir(parents=True, exist_ok=True)
             env["PW_SOURCE_SNAPSHOT_COMMIT"] = git("rev-parse", "HEAD")
             self.assertIn("cargo build", stage("changed-source", "consume"))
             self.assertEqual((root / "changed-source").read_text(), native.read_text())
+            # The same captured tree can have different effective Cargo config from Tauri.
+            nested = tauri / ".cargo/config.toml"
+            nested.parent.mkdir()
+            nested.write_text('[profile.release]\nopt-level = 1\n')
+            git("add", str(nested.relative_to(root)))
+            git("commit", "-m", "add Tauri Cargo configuration")
+            env["PW_SOURCE_SNAPSHOT_COMMIT"] = git("rev-parse", "HEAD")
+            self.assertIn("cargo build", stage("nested-producer", "publish", cwd=root))
+            self.assertEqual(list(prepared.glob("*/manifest.json")), [manifest_path])
+            self.assertIn("cargo build", stage("nested-consumer", "consume"))
+            self.assertEqual((root / "nested-consumer").read_text(), native.read_text())
             self.assertEqual(calls.read_text().splitlines(), ["compiled from the first source"] * 3
-                             + ["compiled from the changed source"])
+                             + ["compiled from the changed source"] * 3)
 
     def test_prepared_mlx_sidecar_checks_the_matching_metal_library(self):
         with tempfile.TemporaryDirectory() as directory:

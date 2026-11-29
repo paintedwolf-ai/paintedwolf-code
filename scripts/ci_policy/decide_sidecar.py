@@ -46,6 +46,7 @@ def output(command, cwd=None):
 
 
 def identity(root, features):
+    root = root.resolve()
     env = os.environ
     # The shared runner forwards the checkout-level PW_ identity carrier.
     image_os, _, image_version = env.get("PW_PREPARED_DECIDE_IMAGE", "").partition("/")
@@ -53,6 +54,15 @@ def identity(root, features):
     if (env.get("GITHUB_ACTIONS") != "true" or platform not in PLATFORMS or not image_version
             or any(OVERRIDE.match(name) and name not in BUILD_ENV and name not in CONTROL_ENV for name in env)):
         raise ValueError("unsupported build environment")
+    den = root / "lycaon-den"
+    tauri = den / "src-tauri"
+    if Path.cwd() not in (root, tauri):
+        raise ValueError("unsupported Cargo working directory")
+    # The warmer starts at the repository root and Den verification starts in Tauri.
+    # Only the root Cargo configuration is common to both discovery paths.
+    if any((directory / ".cargo" / name).exists()
+           for directory in (den, tauri) for name in ("config", "config.toml")):
+        raise ValueError("nested Cargo configuration")
     cargo_home = Path(env.get("CARGO_HOME", Path.home() / ".cargo"))
     external_cargo = [cargo_home, *(directory / ".cargo" for directory in root.parents)]
     if any((directory / name).exists() for directory in external_cargo for name in ("config", "config.toml")):
