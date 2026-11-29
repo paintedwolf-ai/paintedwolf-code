@@ -90,7 +90,8 @@ func Resolve(
 		if excerpt == "" {
 			out.Verdict = VerdictTraced
 		}
-		if hint := strings.TrimSpace(handleHint); hint != "" && hint != matchedHandle {
+		// A path-only observation cannot prove that a stale hint binds to a claim.
+		if hint := strings.TrimSpace(handleHint); (line > 0 || excerpt != "") && hint != "" && hint != matchedHandle {
 			out.Verdict = VerdictBound
 		}
 		return out
@@ -109,7 +110,29 @@ func Resolve(
 		return out
 	}
 
-	out.Handle = bestHandleForPath(ev, path, line, handleHint)
+	handle := bestHandleForPath(ev, path, line, handleHint)
+	rec, ok := ResolveHandle(ev, handle)
+	if !ok {
+		out.Verdict = VerdictUnverifiable
+		return out
+	}
+	out.Handle = handle
+	if line > 0 && CoordinateSupport(rec, path, line, line) == CoordinateUnsupported {
+		out.Verdict = VerdictUnverifiable
+		out.Reason = VerifyReasonSourceRange
+		return out
+	}
+	if excerpt != "" {
+		if verified, reason := VerifyRecord(rec, Claim{Handle: handle, Path: path, Line: line, Excerpt: excerpt}); !verified {
+			out.Verdict = VerdictUnverifiable
+			if reason != "" {
+				out.Reason = reason
+			} else {
+				out.Reason = VerifyReasonSourceExcerpt
+			}
+			return out
+		}
+	}
 	out.Verdict = VerdictTraced
 	return out
 }
