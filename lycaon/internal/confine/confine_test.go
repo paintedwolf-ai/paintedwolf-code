@@ -405,7 +405,7 @@ func TestGitSSHEnvRoutesThroughConnector(t *testing.T) {
 	env := confine.GitSSHEnv(c, "/bin/lycaon", "/tmp/known_hosts")
 	joined := strings.Join(env, "\n")
 	for _, want := range []string{
-		"GIT_SSH_COMMAND=",
+		"GIT_SSH_COMMAND=ssh -F /dev/null ",
 		"ssh-proxy-command",
 		"LYCAON_SOCKS_PROXY=127.0.0.1:1080",
 		"LYCAON_SSH_KNOWN_HOSTS=/tmp/known_hosts",
