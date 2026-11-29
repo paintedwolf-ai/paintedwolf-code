@@ -21,12 +21,18 @@ type RefusalContext struct {
 	// FailedStages are the finished invocation's failed stage command lines;
 	// empty while it runs.
 	FailedStages []string
+	// SucceededStages are the command lines of stages that completed with exit 0.
+	SucceededStages []string
 	// Running reports an invocation observed before it ended.
 	Running bool
 	// TerminationReason is the executor-observed terminal state, if known.
 	TerminationReason string
 	// Refusals is what the kernel reported refusing the invocation.
 	Refusals SandboxRefusals
+	// GitTransports carries host-evidenced transport outcomes for network Git executions.
+	GitTransports []GitTransportObservation
+	// SSHRecoveries carries evidenced SSH trust and signing observations per SSH stage.
+	SSHRecoveries []SSHRecoveryObservation
 }
 
 // StampedRefusal combines denial guidance and observations.
@@ -44,9 +50,22 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 	}
 	out.Observation.Network = b.Network.Name()
 	out.Observation.FailedStages = append([]string(nil), context.FailedStages...)
+	out.Observation.SucceededStages = append([]string(nil), context.SucceededStages...)
 	out.Observation.Running = context.Running
 	out.Observation.TerminationReason = context.TerminationReason
 	out.Observation.Refusals = context.Refusals
+	if len(context.GitTransports) > 0 {
+		out.Observation.GitTransports = make([]GitTransportObservation, len(context.GitTransports))
+		for i, tr := range context.GitTransports {
+			out.Observation.GitTransports[i] = tr.Clone()
+		}
+	}
+	if len(context.SSHRecoveries) > 0 {
+		out.Observation.SSHRecoveries = make([]SSHRecoveryObservation, len(context.SSHRecoveries))
+		for i, sr := range context.SSHRecoveries {
+			out.Observation.SSHRecoveries[i] = sr.Clone()
+		}
+	}
 	if len(context.Refusals.Refusals) > 0 {
 		logSandboxRefusals(tool, sessionID, context.Refusals)
 	}
@@ -58,7 +77,7 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 		return out
 	}
 	for _, host := range context.MediatedNetwork {
-		if host.Allowed || strings.TrimSpace(host.Host) == "" {
+		if host.Allowed || host.Inherited || strings.TrimSpace(host.Host) == "" {
 			continue
 		}
 		out.Attribution = AttributionSubject
@@ -97,7 +116,7 @@ func deniedUndeclaredDestination(network []EgressHost, allowedHosts []string) st
 		allowed[host] = struct{}{}
 	}
 	for _, host := range network {
-		if host.Allowed || strings.TrimSpace(host.Host) == "" {
+		if host.Allowed || host.Inherited || strings.TrimSpace(host.Host) == "" {
 			continue
 		}
 		hostname := strings.ToLower(strings.TrimSpace(host.Host))

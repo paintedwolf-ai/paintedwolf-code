@@ -24,6 +24,8 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -72,6 +74,7 @@ type ProgramRuntime struct {
 	Clock commandprogram.Clock
 	// Effects records the file edits a program makes after its call returns.
 	Effects        tools.ProgramEffectSink
+	PostTool       func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
 	SharedTemp     SharedTempReviewer
 	SourceRuns     SourceRunRecorder
 	FailureTracker *CommandFailureTracker
@@ -374,6 +377,18 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 		output := invocation.RetainedOutput{ExecutionID: executionID, Stream: stream, Reference: "output:" + executionID + ":" + stream, Complete: complete && spill.Complete, Redacted: redacted}
 		_, err = outputs.Attach(ctx, root.Identity.ProgramID, output, spill)
 		return errors.Join(err, spill.Close())
+	}
+	run.tc.Effects.RetainGitTransport = func(ctx context.Context, obs confine.GitTransportObservation) error {
+		if err := run.custodyError(); err != nil {
+			return err
+		}
+		retainSerial.Lock()
+		defer retainSerial.Unlock()
+		err := outputs.AttachExecutionTransport(ctx, root.Identity.ProgramID, obs.ExecutionID, toWireExecutionTransport(obs))
+		if err != nil {
+			run.recordCustodyError(err)
+		}
+		return err
 	}
 	maximumNodes := 0
 	for _, limit := range run.catalog.Language.Limits {

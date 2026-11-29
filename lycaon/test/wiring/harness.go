@@ -98,6 +98,8 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		TestFileOperationHold:   o.fileOperationHold,
 		TestProgramClock:        o.programClock,
 		TestStoreCommitObserver: o.storeCommitObserver,
+		TestProgramClock:        o.programClock,
+		TestGitStartSSH:         o.gitStartSSH,
 	}
 	cfg.ConfigRoot = configlayout.FindModuleRoot()
 	if o.configRoot != nil {

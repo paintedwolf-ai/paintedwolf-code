@@ -127,28 +127,26 @@ func TestCredentialDeniedNamesTheKeptRecipient(t *testing.T) {
 	}
 }
 
-// TestWithheldAgentRefusesTheUngrantedAgent checks the socket refusal a
-// failed SSH network command settles with when the user's agent was never
-// granted, and that HTTP remotes and granted agents never refuse.
-func TestWithheldAgentRefusesTheUngrantedAgent(t *testing.T) {
+func TestEvaluateGitSSHRecoveryRequiresSigningWitness(t *testing.T) {
 	socket := shortSocket(t)
 	t.Setenv("SSH_AUTH_SOCK", socket)
-	sshURL := "ssh://git@example.test/org/repo.git"
-
-	if refusal := withheldAgent(t.Context(), []string{"https://example.test/org/repo.git"}, false); refusal != nil {
-		t.Fatalf("an HTTP remote needs no agent: %+v", refusal)
-	}
-	if refusal := withheldAgent(t.Context(), []string{sshURL}, true); refusal != nil {
-		t.Fatalf("a granted agent never refuses: %+v", refusal)
-	}
-	refusal := withheldAgent(t.Context(), []string{sshURL}, false)
-	if refusal == nil || len(refusal) != 1 {
-		t.Fatalf("want one ungranted agent refusal, got %+v", refusal)
-	}
-	if refusal[0].Operation != "network-outbound" || refusal[0].Process != "ssh" ||
-		refusal[0].Target != socket || refusal[0].Grant != socket ||
-		refusal[0].Count != 1 || refusal[0].Recovery != confine.RecoverSocketPath {
-		t.Fatalf("unexpected refusal: %+v", refusal[0])
+	for _, cause := range []confine.GitTransportCause{
+		confine.GitTransportCauseEndpointDenied,
+		confine.GitTransportCauseUnknown,
+		confine.GitTransportCauseEstablished,
+	} {
+		launch := gitSSHLaunchInput{
+			commandLine: "git ls-remote origin", dest: "fixture.example:22",
+			mediated: true, exitCode: 128, failed: true,
+			transport: confine.GitTransportObservation{
+				Cause: cause, Attempts: []confine.GitTransportAttempt{{
+					Ordinal: 1, Outcome: cause, SawServerBanner: true, HostKeyAccepted: true,
+				}},
+			},
+		}
+		if obs, refusals, suppress := evaluateGitSSHRecovery(t.Context(), launch); obs != nil || refusals != nil || !suppress {
+			t.Fatalf("%s: recovery=%+v refusals=%+v suppress=%v without a signing witness", cause, obs, refusals, suppress)
+		}
 	}
 }
 

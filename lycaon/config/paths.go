@@ -36,6 +36,11 @@ const (
 	SharedIntake        = PlatformShared + "/intake"
 	SharedWorkflowDiag  = PlatformShared + "/workflow-diagnostics"
 
+	// CapabilityRequestFields holds the capability_request field schemas tools share.
+	CapabilityRequestFields = PlatformTools + "/capability-request-fields.yaml"
+	// SkillHostResources renders the host-resource header of a gated skill.
+	SkillHostResources = PlatformHost + "/skill-host-resources.md"
+
 	// Platform host shells — operator YAML each subsystem reads by a fixed path.
 	Providers           = PlatformHost + "/providers.yaml"
 	CredentialStoreRead = PlatformHost + "/credential-store-read.yaml"
@@ -168,6 +173,8 @@ const (
 )
 
 var consumedPackYAMLFiles = map[Rel]struct{}{
+	CapabilityRequestFields: {},
+
 	CredentialStoreRead: {},
 	EvidenceKinds:       {},
 	PlatformFlows + "/" + WorkflowRegistryFile: {},

@@ -493,6 +493,57 @@ host_facts:
  - name: paintedwolf.git_no_repository_on_write_leg
    type: bool
    observation: True when a native Git read in this command's program, on a worker branch, found no repository.
+ - name: paintedwolf.git_transport_cause
+   type: string
+   observation: Verified host transport mediation outcome for a failed network Git execution, or empty when none failed.
+ - name: paintedwolf.git_transport_stage
+   type: string
+   observation: Transport mediation stage recorded on the failing network Git execution.
+ - name: paintedwolf.git_transport_destination
+   type: string
+   observation: Normalized host and port recorded on the failing network Git execution.
+ - name: paintedwolf.git_transport_port
+   type: string
+   observation: Decimal port recorded on the failing network Git execution when known.
+ - name: paintedwolf.git_transport_loopback_retryable
+   type: bool
+   observation: True when the failing network Git destination was refused solely for a missing loopback port grant.
+ - name: paintedwolf.git_transport_policy_reason
+   type: string
+   observation: Policy or setup decision reason recorded on the failing network Git execution.
+ - name: paintedwolf.git_transport_error_class
+   type: string
+   observation: Upstream dial error classification recorded on the failing network Git execution.
+ - name: paintedwolf.git_transport_command
+   type: string
+   observation: Exact Git command line of the failing network Git execution.
+ - name: paintedwolf.git_transport_exit_code
+   type: int
+   observation: Exit code of the failing network Git execution.
+ - name: paintedwolf.completed_stages
+   type: list<string>
+   observation: Command lines of stages in this invocation that completed with exit code zero.
+ - name: paintedwolf.gh_credential_store_refused
+   type: bool
+   observation: True when a failed gh stage in this invocation encountered a host OS credential-store refusal.
+ - name: paintedwolf.ssh_failure_cause
+   type: string
+   observation: Host-evidenced SSH trust or signing failure cause for the failing SSH stage, or empty when none applies.
+ - name: paintedwolf.ssh_stage
+   type: string
+   observation: Command line of the failing SSH stage.
+ - name: paintedwolf.ssh_destination
+   type: string
+   observation: Normalized host and port of the failing SSH stage.
+ - name: paintedwolf.ssh_trust_path
+   type: string
+   observation: Single known_hosts file associated with the failing SSH stage.
+ - name: paintedwolf.ssh_probed_paths
+   type: list<string>
+   observation: Optional SSH config or default key paths probed by the client and withheld from capability grants.
+ - name: paintedwolf.ssh_client_is_native_git
+   type: bool
+   observation: True when the failing SSH stage ran through native Git rather than external ssh.
  - name: paintedwolf.syntax_check_overridden
    type: bool
  - name: paintedwolf.source_analysis_unavailable
