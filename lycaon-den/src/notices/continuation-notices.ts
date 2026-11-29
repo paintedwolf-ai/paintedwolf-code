@@ -1,4 +1,5 @@
 import type { ActionContinuation, ContinuationNotice } from "../api/types.ts";
+import { CLIENT_NOTICES } from "./client-notices.generated.ts";
 import { publishSessionHostError, withdrawNotice } from "./notice-store.ts";
 
 let hostBoot: { host: string; boot: string } | undefined;
@@ -55,10 +56,11 @@ export function noteContinuationHostBoot(host: string, boot?: string): void {
         ...action, state: "not_continued", reason: "host_restarted", resolved_at: now,
       };
       restarted.set(action.session_id, { project, action: result });
+      const { title, message } = CLIENT_NOTICES.continuation_host_restarted;
       publishSessionHostError({
         code: "coordinator_not_continued",
-        title: "Coordinator did not continue",
-        message: "The host restarted before the coordinator could continue.",
+        title,
+        message,
         actions: ["prompt_keep_going"],
       }, project, action.session_id);
     }
