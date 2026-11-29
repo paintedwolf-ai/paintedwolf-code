@@ -54,11 +54,11 @@ func TestEvidenceProducerProjectionExcerpts(t *testing.T) {
 			t.Errorf("projection contract row %q no longer has an evidence producer", tool)
 		}
 	}
-	t.Run("inspect_source_git_head", func(t *testing.T) {
+	t.Run("command_git_symbolic_ref", func(t *testing.T) {
 		const reference = "refs/heads/projection-fixture"
-		checkEvidenceProjection(t, "inspect_source", evidenceProjectionRow{
-			payload: `{"repository":true,"reference":"refs/heads/projection-fixture","commit":"1234567890abcdef1234567890abcdef12345678"}`,
-			args:    map[string]any{"operation": "git_head"},
+		checkEvidenceProjection(t, "command", evidenceProjectionRow{
+			program: true,
+			payload: reference + "\n",
 			quotes:  map[string]string{reference: reference},
 		})
 	})
@@ -137,7 +137,6 @@ func projectionRows() map[string]evidenceProjectionRow {
 	rows["command_output"] = auxiliaryProjectionRow(`{"handle":"job-1","cursor":"0","next_cursor":"1","chunks":[{"cursor":1,"stream":"stdout","text":"the background pipeline printed this line"}],"running":false,"exit_code":0}`, "the background pipeline printed this line")
 	rows["command_stop"] = auxiliaryProjectionRow(`{"handle":"job-1","stop_requested":true,"running":false,"exit_code":0,"termination_reason":"stopped_by_agent"}`, "stopped_by_agent")
 	rows["verify"] = auxiliaryProjectionRow(`{"program_id":"program-1","state":"completed","status":0,"stdout":"the selected tests passed","stderr":""}`, "the selected tests passed")
-	rows["inspect_source"] = auxiliaryProjectionRow(`{"program_id":"program-1","state":"completed","status":0,"stdout":"the source fixture was inspected","stderr":""}`, "the source fixture was inspected")
 	for _, tool := range strings.Fields(`task instruct_worker stat wc write edit replace_lines restore_version code_rewrite jq_edit delete
 preview_overlay promote_overlay reject_overlay shelve_overlay diff
 git_commit git_restore git_checkout git_merge git_stash git_branches git_ref git_compare git_stash_list git_status
