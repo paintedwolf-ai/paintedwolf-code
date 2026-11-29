@@ -499,8 +499,10 @@ def request(arguments, environment):
 def compatibility(root, binary, environment):
     """`environment` is the declared execution environment, exactly what shared stages receive."""
     directory = Path(__file__).parent
+    policy = directory / "ci_policy"
     files = [CATALOG, *directory.glob("verification_*.py"),
-             *directory.joinpath("verification_lifecycle").glob("*.py"), directory / "test-execution.py"]
+             *directory.joinpath("verification_lifecycle").glob("*.py"), directory / "test-execution.py",
+             policy / "resources.py", policy / "resources.json"]
     return identity({"source": str(Path(root).resolve()), "binary": str(Path(binary).resolve()),
                      "python": [sys.executable, sys.version], "environment": environment,
                      "planner": {p.relative_to(directory).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()

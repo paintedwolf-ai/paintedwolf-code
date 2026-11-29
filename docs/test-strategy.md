@@ -780,8 +780,12 @@ typechecking, which leaves room for independent work even during a suite's
 final serial test. A declaration may request an explicit worker count; an
 undeclared operation reserves exclusive access. Go favors package fanout within
 that reservation and assigns unused package slots to `GOMAXPROCS` for small
-scopes; race runs default to two runtime workers per package. Parallel tests per
-package obey the same per-process share; Vitest uses at most four workers.
+scopes. A managed race stage defaults to the admitted workers divided by its
+selected package count, rounded down with a minimum default of two. The
+reservation limits each Go process, including explicit settings. The smallest
+`race_worker_cap` declared for any selected package in
+[`resources.json`](../scripts/ci_policy/resources.json) also limits the stage's
+Go runtime and test parallelism settings. Vitest uses at most four workers.
 Fuzzing and Rust builds share the same budget. Runners use the worker limits
 assigned at admission. Hosted CI sets
 `PW_TEST_HOST=dedicated`: one lane owns the runner, so the budget is every CPU
@@ -927,6 +931,12 @@ allocation before claiming an end-to-end speedup.
 | `./task test:scanners` | Bundled scanners against the committed corpus, with a staged engine |
 | `./task perf:sidecar` | Sidecar service-level objectives and integrity invariants |
 | `./task perf:soak` | Steady-state resource growth, restart/replay recovery, and bounded work at realistic size |
+
+Exhaustive deterministic prompt-render and recipient-state sweeps run in ordinary
+builds, including `test:digest`, `test:full`, behavior lanes, and the ordinary
+nightly lanes. Their test files use `//go:build !race`. The focused concurrent
+render test runs in both builds and exercises shared rendering, evidence recording,
+and catalog and authority caches under the race detector.
 
 The [desktop self-upgrade gate](dev-tasks.md#desktop-self-upgrade-release-gate)
 runs after signed packaging and before immutable publication. Harness tests prove

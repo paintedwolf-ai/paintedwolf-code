@@ -20,6 +20,7 @@ execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
 import verification_history as history  # importable once test-execution.py extends the path
 import verification_resources as resources
+from ci_policy import resources as package_resources
 if os.name != "nt":
     from verification_lifecycle import run_lease
 
@@ -181,6 +182,45 @@ class TaskAdmissionTests(unittest.TestCase):
         self.assertEqual((scoped["GO_TEST_P"], scoped["GOMAXPROCS"]), ("1", "3"))
         explicit = execution.bounded_environment({"GOMAXPROCS": "2"}, 6)
         self.assertEqual((explicit["GO_TEST_P"], explicit["GOMAXPROCS"]), ("3", "2"))
+
+    def test_go_stage_uses_admitted_workers_for_race_default(self):
+        cases = (
+            (4, 1, True, {}, ("1", "4")),
+            (4, 2, True, {}, ("2", "2")),
+            (4, 8, True, {}, ("2", "2")),
+            (1, 1, True, {}, ("1", "1")),
+            (4, 1, True, {"GOMAXPROCS": "2"}, ("1", "2")),
+            (4, 1, True, {"GOMAXPROCS": "8"}, ("1", "4")),
+            (4, 3, True, {"GO_TEST_P": "1"}, ("1", "2")),
+            (4, 2, False, {}, ("2", "2")),
+        )
+        for workers, count, race, overrides, want in cases:
+            with self.subTest(workers=workers, count=count, race=race, overrides=overrides):
+                packages = [f"example.com/m/pkg{index}" for index in range(count)]
+                stage_env = resources.go_stage_environment(overrides, workers, packages, race)
+                env = resources.bounded_environment(stage_env, workers)
+                self.assertEqual((env["GO_TEST_P"], env["GOMAXPROCS"]), want)
+
+    def test_race_stage_clamps_to_the_smallest_selected_package_cap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            policy = Path(directory) / "resources.json"
+            policy.write_text(json.dumps({"packages": {
+                "example.com/m/large": {"rss_mib": 3584, "race_worker_cap": 4},
+                "example.com/m/larger": {"rss_mib": 3584, "race_worker_cap": 3},
+            }}))
+            cases = (
+                (12, ["example.com/m/large"], True, {}, ("4", "4")),
+                (12, ["example.com/m/large", "example.com/m/larger"], True, {}, ("3", "3")),
+                (12, ["example.com/m/large"], True, {"GOMAXPROCS": "2", "GO_TEST_PARALLEL": "10"}, ("2", "4")),
+                (2, ["example.com/m/large"], True, {}, ("2", "2")),
+                (12, ["example.com/m/large"], False, {"GOMAXPROCS": "8"}, ("8", "12")),
+            )
+            with patch.object(package_resources, "POLICY", policy):
+                for workers, packages, race, overrides, want in cases:
+                    with self.subTest(workers=workers, packages=packages, race=race, overrides=overrides):
+                        stage_env = resources.go_stage_environment(overrides, workers, packages, race)
+                        env = resources.bounded_environment(stage_env, workers)
+                        self.assertEqual((env["GOMAXPROCS"], env["GO_TEST_PARALLEL"]), want)
 
     def test_default_budget_reserves_host_capacity(self):
         for cpus, workers in ((None, 1), (1, 1), (2, 1), (4, 3), (8, 6), (16, 12), (32, 24)):

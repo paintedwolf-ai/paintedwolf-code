@@ -1,3 +1,5 @@
+//go:build !race
+
 package promptrender_test
 
 import (

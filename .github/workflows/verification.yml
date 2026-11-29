@@ -124,6 +124,7 @@ jobs:
         if: matrix.setup != 'analysis'
         with:
           setup: ${{ matrix.setup }}
+          ci-input-profile: ${{ matrix.ci_input_profile }}
           runtime-engines: ${{ matrix.runtime_engines }}
           notices: ${{ matrix.notices }}
           analysis: ${{ matrix.analysis }}
