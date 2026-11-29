@@ -240,15 +240,20 @@ func rowsOf(t *testing.T, dump storeDump, table string) []map[string]any {
 // checkCrashRun holds a crashed store to P1 against the uninterrupted reference.
 func checkCrashRun(t *testing.T, run, reference crashRun) {
 	t.Helper()
+	orphan := unpublishedCrashRows(t, run.crashed)
 	for table, rows := range run.crashed {
-		if table == "source_manifest_staging" {
-			checkCrashedSourceStaging(t, rows, run)
-			continue
-		}
 		if _, ok := reclaimedTables[table]; ok {
 			continue
 		}
 		for key := range rows {
+			if orphan[table][key] {
+				_, first := run.boot1[table][key]
+				_, second := run.boot2[table][key]
+				if first || second {
+					t.Errorf("unpublished %s row %s remains after boot (first: %t, second: %t)", table, key, first, second)
+				}
+				continue
+			}
 			if _, ok := run.boot1[table][key]; !ok {
 				t.Errorf("acknowledged %s row %s is gone after boot", table, key)
 			}
