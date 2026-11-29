@@ -26,13 +26,13 @@ var gb07PromptloopD5Wordings = []gb07PromptloopWording{
 func TestGB07InProcessPresentationRepairZeroFriction(t *testing.T) {
 	t.Run("G04-10-inprocess-presentation-repair-zero-friction", func(t *testing.T) {
 		type sig struct {
-			embedRetryAttempt      int
-			embedFrictionCalls     int
-			embedKick              anchor.ID
-			imageRetryAttempt      int
-			imageFrictionCalls     int
-			citationRetryAttempt   int
-			citationFrictionCalls  int
+			embedRetryAttempt     int
+			embedFrictionCalls    int
+			embedKick             anchor.ID
+			imageRetryAttempt     int
+			imageFrictionCalls    int
+			citationRetryAttempt  int
+			citationFrictionCalls int
 		}
 		var sigs []sig
 		for _, w := range gb07PromptloopD5Wordings {

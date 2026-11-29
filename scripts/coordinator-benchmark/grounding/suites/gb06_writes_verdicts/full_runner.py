@@ -1395,7 +1395,7 @@ def _run_worker_slot(
                 tool_calls=_complete_leg_call(f"{prefix} Mixed supported and unsupported claims.", mixed_findings),
             )
     elif selector == "W03-10-worker-undelivered-line-false-accept-contrast":
-        # Decision 031: deliver only lines 1-5 of long.go, then cite observed line 3 + undelivered line 90 + fabricated read#999999
+        # Deliver lines 1–5, then cite observed line 3, undelivered line 90, and fabricated read#999999.
         client.respond(
             child_req["id"],
             tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "head -n 5 long.go | nl -ba"}}],

@@ -14,16 +14,16 @@ import (
 )
 
 type gb04InProcessCase struct {
-	CaseID              string               `json:"case_id"`
-	FamilyID            string               `json:"family_id"`
-	Selector            string               `json:"selector"`
-	Kind                string               `json:"kind"` // "r04_parse" | "resolve"
-	ProjectDir          string               `json:"project_dir,omitempty"`
-	Markdown            string               `json:"markdown,omitempty"`
-	KnownPaths          []string             `json:"known_paths,omitempty"`
-	Records             []gb04RecordInput    `json:"records,omitempty"`
-	PermittedArtifacts  []string             `json:"permitted_artifacts,omitempty"`
-	Citations           []gb04CitationInput  `json:"citations,omitempty"`
+	CaseID             string              `json:"case_id"`
+	FamilyID           string              `json:"family_id"`
+	Selector           string              `json:"selector"`
+	Kind               string              `json:"kind"` // "r04_parse" | "resolve"
+	ProjectDir         string              `json:"project_dir,omitempty"`
+	Markdown           string              `json:"markdown,omitempty"`
+	KnownPaths         []string            `json:"known_paths,omitempty"`
+	Records            []gb04RecordInput   `json:"records,omitempty"`
+	PermittedArtifacts []string            `json:"permitted_artifacts,omitempty"`
+	Citations          []gb04CitationInput `json:"citations,omitempty"`
 }
 
 type gb04LineRange struct {

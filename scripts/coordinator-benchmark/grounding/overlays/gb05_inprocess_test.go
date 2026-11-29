@@ -46,15 +46,15 @@ func (s *gb05LedgerStub) WorkerLegs(context.Context, string, time.Time) ([]guida
 }
 
 type gb05MidTurnHarness struct {
-	loop       *PromptLoop
-	ledger     *gb05LedgerStub
-	sess       *api.Session
-	budget     *closeouts.Service
-	appendFn   func(api.Message) error
-	appended   []api.Message
-	order      []string
-	notices    []string
-	friction   int
+	loop     *PromptLoop
+	ledger   *gb05LedgerStub
+	sess     *api.Session
+	budget   *closeouts.Service
+	appendFn func(api.Message) error
+	appended []api.Message
+	order    []string
+	notices  []string
+	friction int
 }
 
 func newGB05MidTurnHarness(t *testing.T, sessionID string) *gb05MidTurnHarness {
