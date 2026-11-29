@@ -411,16 +411,11 @@ func eventEpoch(event repochange.Event) repochange.Epoch {
 
 // changed queues a watcher event for every admitted root it names.
 func (i *credentialIndex) changed(ctx context.Context, event repochange.Event) {
-	eventDir := filepath.Clean(event.ProjectDir)
-	physicalEventDir := gitrepo.CanonicalDir(eventDir)
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	for _, root := range i.roots {
 		// A root that is neither ready nor building gets a full pass at its next admission.
-		if !root.ready && !root.running {
-			continue
-		}
-		if filepath.Clean(root.path) != eventDir && (physicalEventDir == "" || gitrepo.CanonicalDir(root.path) != physicalEventDir) {
+		if !root.ready && !root.running || !sameCredentialRootDir(root.path, event.ProjectDir) {
 			continue
 		}
 		at, _ := slices.BinarySearchFunc(root.queue, event.WorktreeEpoch, func(queued repochange.Event, value uint64) int {
@@ -429,6 +424,14 @@ func (i *credentialIndex) changed(ctx context.Context, event repochange.Event) {
 		root.queue = slices.Insert(root.queue, at, event)
 		i.schedule(ctx, root)
 	}
+}
+
+func sameCredentialRootDir(left, right string) bool {
+	if filepath.Clean(left) == filepath.Clean(right) {
+		return true
+	}
+	leftCanonical := gitrepo.CanonicalDir(left)
+	return leftCanonical != "" && leftCanonical == gitrepo.CanonicalDir(right)
 }
 
 func compareUint(a, b uint64) int {
