@@ -12,10 +12,7 @@ import (
 // underSecretReadDeny reports whether path sits in the control-plane read floor.
 // Comparison folds case where the filesystem does — see path_case.go.
 func underSecretReadDeny(path string) bool {
-	if underSecretReadAllowBack(path) {
-		return false
-	}
-	return underAny(path, SecretReadDenyRoots())
+	return underAny(path, SecretReadDenyRoots()) && !underSecretReadAllowBack(path)
 }
 
 func underSecretReadAllowBack(path string) bool {
@@ -24,7 +21,7 @@ func underSecretReadAllowBack(path string) bool {
 
 // Store descendants stay protected within an admitted standing root.
 func attachedWriteRootForbidden(path string) bool {
-	return CurrentControlPlane().Contains(path) || underSecretReadDeny(path) ||
+	return controlPlaneContains(path) || underSecretReadDeny(path) ||
 		underAny(path, KeyMaterialWritePaths()) || underAny(path, CredentialStorePaths())
 }
 
