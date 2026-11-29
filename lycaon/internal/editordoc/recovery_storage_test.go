@@ -186,3 +186,49 @@ func TestEditorRecoveryForeignVaultSettlesRenameMetadata(t *testing.T) {
 		t.Fatal("completed rename still pending")
 	}
 }
+
+func TestRecoveryFormatRescansMixedEditorRows(t *testing.T) {
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{"one.txt": "initial one", "two.txt": "initial two"})
+	one, two := f.open(t, "one.txt"), f.open(t, "two.txt")
+	database := f.store.db.(*db.Store)
+	_, err := database.ExecContext(ctx, "INSERT INTO store_meta(key,value) VALUES('recovery-storage/editor-v1','complete')")
+	testutil.FailErr(t, "seed pre-fence progress", err)
+	const pending = "ordinary text from a prior editor"
+	_, err = database.ExecContext(ctx, "UPDATE editor_documents SET draft=? WHERE id=?", pending, two.ID)
+	testutil.FailErr(t, "seed mixed writer row", err)
+	testutil.FailErr(t, "adopt RC recovery rows", db.MigrateRecoveryStorage(ctx, database, "editor-v1", f.store.SealLegacyRecovery))
+	first, err := f.store.Get(ctx, one.ID)
+	testutil.FailErr(t, "read preserved envelope", err)
+	second, err := f.store.Get(ctx, two.ID)
+	testutil.FailErr(t, "read sealed legacy draft", err)
+	if first.Draft != one.Draft || second.BaseContent != two.BaseContent || second.Draft != pending {
+		t.Fatal("mixed writer content changed")
+	}
+	var raw string
+	testutil.FailErr(t, "inspect persisted mixed draft", database.QueryRowContext(ctx, "SELECT draft FROM editor_documents WHERE id=?", two.ID).Scan(&raw))
+	if raw == pending {
+		t.Fatal("legacy writer bypassed sealing")
+	}
+}
+
+func TestRecoveryFormatProtectsUnconfirmedPriorEnvelope(t *testing.T) {
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{"example.txt": "fixture editor text"})
+	doc := f.open(t, "example.txt")
+	database := f.store.db.(*db.Store)
+	_, err := database.ExecContext(ctx, "INSERT INTO store_meta(key,value) VALUES('recovery-storage/editor-v1','complete')")
+	testutil.FailErr(t, "seed prior progress", err)
+	var prior string
+	testutil.FailErr(t, "read prior envelope", database.QueryRowContext(ctx, "SELECT draft FROM editor_documents WHERE id=?", doc.ID).Scan(&prior))
+	foreign := NewStoreAt(database, t.TempDir())
+	testutil.FailErr(t, "adopt mixed source without the original vault", db.MigrateRecoveryStorage(ctx, database, "editor-v1", foreign.SealLegacyRecovery))
+	if _, err := foreign.Get(ctx, doc.ID); !errors.Is(err, ErrRecoveryUnavailable) {
+		t.Fatalf("expected unavailable editor data, got %v", err)
+	}
+	var after string
+	testutil.FailErr(t, "read protected outcome", database.QueryRowContext(ctx, "SELECT draft FROM editor_documents WHERE id=?", doc.ID).Scan(&after))
+	if after == prior {
+		t.Fatal("unverified prior bytes persisted without protection")
+	}
+}

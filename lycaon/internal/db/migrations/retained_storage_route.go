@@ -9,7 +9,16 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
-	if sqlite3.SQLITE_SOURCE_ID != sourceID || p.Target != (Baseline{Revision: 5, Shape: "16a84cf618f8a79c463a703418068a284f9455e8d14d9b90d1f634bc5da5f6d5"}) {
+	// The format transition adds one empty metadata table. Its bounded write
+	// estimate is added by Plan.WriteBytes.
+	if len(p.steps) == 2 && p.Target == (Baseline{Revision: 5, Shape: recoveryFormatTargetShape}) {
+		format := p.steps[1]
+		if format.ID != "sealed-recovery-storage" || format.From != RecoveryFormatSource() || format.To != p.Target || format.Checksum != recoveryFormatChecksum {
+			return false
+		}
+		p.Target, p.steps = format.From, p.steps[:1]
+	}
+	if sqlite3.SQLITE_SOURCE_ID != sourceID || p.Target != RecoveryFormatSource() {
 		return false
 	}
 	if p.Source != manifestLayoutSource || p.CopyPlan() == nil || len(p.steps) != 1 {

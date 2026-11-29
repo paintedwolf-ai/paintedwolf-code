@@ -43,6 +43,8 @@ func TestRecoveryJournalsPreserveDeviceReplay(t *testing.T) {
 	_, err = st.DB().ExecContext(ctx, "UPDATE turns SET input_json=? WHERE id=?", private, oldTurn.Turn.ID)
 	testutil.FailErr(t, "seed legacy turn", err)
 	database := st.DB().(*db.Store)
+	_, err = database.ExecContext(ctx, "INSERT INTO store_meta(key,value) VALUES('recovery-storage/prompt-inputs-v2','complete')")
+	testutil.FailErr(t, "seed earlier writer's completion marker", err)
 	dbPath := filepath.Join(db.DataDir(database), "turns.db")
 	_, err = db.CheckpointWAL(ctx, database)
 	testutil.FailErr(t, "checkpoint fixture", err)
