@@ -37,6 +37,7 @@ type workerRep struct {
 func runKicksAndInjectsMatrix(
 	ctx context.Context,
 	s *Stock,
+	tracker *hoststate.CoverageTracker,
 	sum *CartesianSummary,
 ) error {
 	cReps, err := cachedCoordinatorReps()
@@ -52,7 +53,7 @@ func runKicksAndInjectsMatrix(
 		return err
 	}
 
-	if err := runAllKicksAndNudges(ctx, s, cReps, wReps, sum); err != nil {
+	if err := runAllKicksAndNudges(ctx, s, cReps, wReps, tracker, sum); err != nil {
 		return err
 	}
 	if err := runCoordinatorInjectRenders(ctx, s, cReps, resolver, sum); err != nil {
@@ -72,6 +73,7 @@ func runAllKicksAndNudges(
 	s *Stock,
 	cReps []coordRep,
 	wReps []workerRep,
+	tracker *hoststate.CoverageTracker,
 	sum *CartesianSummary,
 ) error {
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
@@ -100,7 +102,7 @@ func runAllKicksAndNudges(
 		return err
 	}
 	if err := family(kickFamilyCoordinator, func() error {
-		return sweep.coordinatorKicks(ctx, anchorReg, informKickIDs(anchorReg, "coordinator-", "session-agent-enabled"), cReps)
+		return sweep.parallelCoordinatorKicks(ctx, tracker, anchorReg, informKickIDs(anchorReg, "coordinator-", "session-agent-enabled"), cReps)
 	}); err != nil {
 		return err
 	}
