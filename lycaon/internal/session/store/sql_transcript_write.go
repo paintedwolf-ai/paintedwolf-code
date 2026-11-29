@@ -184,10 +184,15 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 
 // UpdateMessage replaces one message.
 func (s *sqlTranscript) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false)
 }
 
-func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message) (api.Message, error) {
+// ReplaceScreenedMessage supersedes undelivered projections of this row before publishing the patch.
+func (s *sqlTranscript) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true)
+}
+
+func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool) (api.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Message{}, err
 	}
@@ -284,6 +289,11 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}); err != nil {
 		return api.Message{}, err
 	}
+	if rescreen {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM event_outbox WHERE topic=? AND session_id=? AND json_extract(data_json,'$.message.id')=?", api.EventTopicMessage, sessionID, messageID); err != nil {
+			return api.Message{}, err
+		}
+	}
 	observerMessage := observedRow(msg)
 	if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicMessage, events.PublishKey{Project: projectID, Session: sessionID}, api.MessageEvent{
 		SessionID: sessionID, Op: api.MessageChangePatch, Seq: observerMessage.Seq, Message: observerMessage,
@@ -292,6 +302,11 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}
 	if err := tx.Commit(); err != nil {
 		return api.Message{}, err
+	}
+	if rescreen {
+		if database, ok := s.db.(*db.Store); ok {
+			database.RequestWALTruncation()
+		}
 	}
 	reclaimUnreferencedSpills(ctx, s, oldSpillRefs)
 	s.outbox.Notify()
