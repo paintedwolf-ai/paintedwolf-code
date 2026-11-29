@@ -29,7 +29,7 @@ func TestOptionalSourceCaptureAdmitsAndReleasesMemory(t *testing.T) {
 		testutil.FailErr(t, "memory owner", err)
 		run := &programRun{memory: memory, tc: tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}}}
 		pin := toolcontract.SourcePin{SourceID: "disk:r1/file", Representation: toolcontract.OriginalEncodedBytes, EndByte: 7}
-		path, captured, release, ok := (&ProgramRuntime{}).loadCapturedSourceForPin(t.Context(), run, pin, 7)
+		path, captured, release, ok := loadCapturedSourceForPin(t.Context(), run, pin, 7)
 		if limit == 1024 {
 			if ok || captured != nil || release != nil || memory.InUse().Working != 0 {
 				t.Fatalf("unadmitted capture=%q %q %v memory=%+v", path, captured, ok, memory.InUse())
@@ -45,7 +45,7 @@ func TestOptionalSourceCaptureAdmitsAndReleasesMemory(t *testing.T) {
 		}
 		pin.Representation = toolcontract.LogicalUTF8LF
 		testutil.FailErr(t, "seed unsupported text", os.WriteFile(filepath.Join(root, "file"), []byte{0xff}, 0600))
-		if _, _, _, ok := (&ProgramRuntime{}).loadCapturedSourceForPin(t.Context(), run, pin, 1); ok || memory.InUse().Working != 0 {
+		if _, _, _, ok := loadCapturedSourceForPin(t.Context(), run, pin, 1); ok || memory.InUse().Working != 0 {
 			t.Fatal("failed decoding retained capture memory or granted credit")
 		}
 	}
@@ -61,7 +61,7 @@ func TestOptionalSourceCaptureReadsWorkerBytes(t *testing.T) {
 		Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, WorkerBranchRoot: branch,
 	}}}
 	pin := toolcontract.SourcePin{SourceID: "disk:worker-branch/file", Representation: toolcontract.OriginalEncodedBytes, EndByte: 7}
-	path, captured, release, ok := (&ProgramRuntime{}).loadCapturedSourceForPin(t.Context(), run, pin, 7)
+	path, captured, release, ok := loadCapturedSourceForPin(t.Context(), run, pin, 7)
 	if !ok {
 		t.Fatal("worker source capture unavailable")
 	}

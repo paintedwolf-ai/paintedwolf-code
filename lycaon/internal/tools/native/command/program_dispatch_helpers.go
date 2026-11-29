@@ -114,7 +114,7 @@ func (d *ProgramDispatcher) BeginExecution(ctx context.Context, invocation toolc
 		err        error
 	)
 	if native {
-		definition, err = d.catalogDefinition(spec)
+		definition, err = catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
 	} else {
 		definition, err = d.structuralDefinition(command)
 	}
@@ -384,7 +384,7 @@ func (d *ProgramDispatcher) childEffectSet(ctx context.Context, spec toolcontrac
 // counts as every effect.
 func (d *ProgramDispatcher) boundChildEffects(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest) toolcontract.CommandEffects {
 	readonly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	childArgv, dispatches := d.childArgv(spec, request.Argv)
+	childArgv, dispatches := childArgv(d.binder, spec, request.Argv)
 	if !dispatches {
 		return readonly
 	}
@@ -396,15 +396,15 @@ func (d *ProgramDispatcher) boundChildEffects(ctx context.Context, spec toolcont
 
 // childArgv is the command line a dispatching utility runs; dispatches is false
 // for a utility that runs none.
-func (d *ProgramDispatcher) childArgv(spec toolcontract.CommandSpecification, argv commandprogram.Fields) ([]string, bool) {
+func childArgv(binder commandprogram.ArgvBinder, spec toolcontract.CommandSpecification, argv commandprogram.Fields) ([]string, bool) {
 	switch spec.Name {
 	case "xargs":
-		if bound, err := d.binder.Bind(spec, argv); err == nil {
+		if bound, err := binder.Bind(spec, argv); err == nil {
 			return bound.Operands().Values(), true
 		}
 		return nil, true
 	case "env":
-		if bound, err := d.binder.Bind(spec, argv); err == nil {
+		if bound, err := binder.Bind(spec, argv); err == nil {
 			for i, op := range bound.Operands() {
 				if idx := strings.IndexByte(op.Value, '='); idx <= 0 {
 					return bound.Operands()[i:].Values(), true
@@ -415,7 +415,7 @@ func (d *ProgramDispatcher) childArgv(spec toolcontract.CommandSpecification, ar
 	case "git":
 		// Global options end at the subcommand, which resolves as a two-word
 		// command the way dispatch resolves it.
-		if bound, err := d.binder.Bind(spec, argv); err == nil && len(bound.Operands()) > 0 {
+		if bound, err := binder.Bind(spec, argv); err == nil && len(bound.Operands()) > 0 {
 			return append([]string{"git"}, bound.Operands().Values()...), true
 		}
 		return nil, false
@@ -462,7 +462,7 @@ func (d *ProgramDispatcher) commandEffects(ctx context.Context, argv []string, d
 	for _, effect := range effects {
 		var child *toolcontract.CommandEffects
 		if slices.Contains(effect.Requires, "bound-child-effect-set") {
-			nested, dispatches := d.childArgv(spec, valueFields(argv))
+			nested, dispatches := childArgv(d.binder, spec, valueFields(argv))
 			switch {
 			case !dispatches:
 				return every

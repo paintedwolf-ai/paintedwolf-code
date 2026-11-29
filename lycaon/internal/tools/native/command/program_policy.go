@@ -22,7 +22,7 @@ func (d *ProgramDispatcher) checkPreparedPolicy(ctx context.Context, tc tools.To
 			return err
 		}
 		mutation := slices.Contains(effects.Classes(), toolcontract.CommandMutation) || slices.Contains(effects.Classes(), toolcontract.CommandExternalExec)
-		rootID := d.reachedRootID(cwd)
+		rootID := reachedRootID(d.run.tc, cwd)
 		if cwd.External {
 			rootID = ""
 		}
@@ -39,7 +39,7 @@ func (d *ProgramDispatcher) bindReachedDirectory(request commandprogram.Operatio
 	cwd := d.paths.Cwd()
 	request.Invocation.Scope.Directory = cwd.Abs
 	if request.Invocation.Scope.Kind == toolcontract.ProjectOperationScope && !cwd.External && cwd.Root.ID != "" {
-		rootID := d.reachedRootID(cwd)
+		rootID := reachedRootID(d.run.tc, cwd)
 		branch, err := d.run.tc.SourceBranch(rootID)
 		if err != nil {
 			return request, err
@@ -52,10 +52,6 @@ func (d *ProgramDispatcher) bindReachedDirectory(request commandprogram.Operatio
 
 // reachedRootID names the project root a directory belongs to. A worker branch
 // resolves under a synthetic root, so it maps back to the root it mirrors.
-func (d *ProgramDispatcher) reachedRootID(cwd projectpaths.Resolved) string {
-	return reachedRootID(d.run.tc, cwd)
-}
-
 func reachedRootID(tc tools.ToolContext, cwd projectpaths.Resolved) string {
 	if tc.Source.WorkerBranchRoot != "" {
 		if root, _, ok := tc.SourceLocation(cwd.Abs); ok && root.ID != "" {
