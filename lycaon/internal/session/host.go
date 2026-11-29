@@ -73,6 +73,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -92,6 +93,7 @@ type Host struct {
 	Verification       *sessionverification.Service
 	Profiles           *profiles.Service
 	Workers            *workerexecution.Service
+	WorkerRecords      *workerrecords.Store
 	Chats              *chats.Service
 	Limits             *sessionlimits.Service
 	SourceBriefs       *sourcebrief.Service
@@ -155,7 +157,9 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	if svc != nil && svc.Utility != nil {
 		namers = svc
 	}
-	m.Coordinator.ProgressClosure = progressclosure.New()
+	m.WorkerRecords = workerrecords.New(store.DB())
+	m.Coordinator.ProgressClosure = progressclosure.New(m.WorkerRecords)
+	m.Coordinator.ProgressClosure.SetNames(m.WorkerRecords)
 	turnCloseouts := closeouts.New(store.Sessions)
 	turnExecution := execution.NewLifetime(gate)
 	turnStatus := execution.NewStatus(store.Sessions, store.Transcript)
