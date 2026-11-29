@@ -173,7 +173,11 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 	conds, _ := props["conditions"].(map[string]any)
 	items, _ := conds["items"].(map[string]any)
 	itemProps, _ := items["properties"].(map[string]any)
-	kindEnum, _ := itemProps["kind"].(map[string]any)["enum"].([]any)
+	kind, _ := itemProps["kind"].(map[string]any)
+	kindEnum, _ := kind["enum"].([]any)
+	if !slices.Contains(kindEnum, "process_done") {
+		t.Fatalf("rootless Watch schema lost process_done: %v", kindEnum)
+	}
 	for _, v := range kindEnum {
 		if v == "file_change" || v == "git_ref" {
 			t.Fatalf("rootless watch schema must omit %v, got %v", v, kindEnum)
