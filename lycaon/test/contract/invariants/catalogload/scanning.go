@@ -8,8 +8,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -84,19 +84,22 @@ var scanning = []invariants.Invariant{{
 	// Bundled workflows complete on implemented conditions, never a
 	// deferred scan stub.
 	Name:    "bundled-workflows-avoid-deferred-scan-stubs",
-	Anchors: []invariants.Anchor{invariants.Decl("internal/testutil/conditionstest", "DeferredScanIDs")},
+	Anchors: []invariants.Anchor{invariants.Func("internal/vocabulary", "IsCatalogOnly")},
 	Check: func(r *invariants.Run) {
-		stubs := conditionstest.DeferredScanIDs
-		r.Expect(len(stubs), "deferred scan stubs")
 		reg, err := workflowdef.RegistryFromDirs("")
 		r.Must(err)
 		phases := 0
 		for key, m := range reg.All() {
 			for _, def := range m.PhaseDefs {
 				phases++
-				for _, stub := range stubs {
-					if strings.Contains(def.CompleteWhen, stub) {
-						r.Report("%s phase %s completes on the deferred scan stub %s", key, def.ID, stub)
+				leaves, err := workflowdef.CompletionLeaves(def.CompleteWhen)
+				if err != nil {
+					r.Report("%s phase %s completion expression: %v", key, def.ID, err)
+					continue
+				}
+				for _, leaf := range leaves {
+					if vocabulary.IsCatalogOnly(leaf) {
+						r.Report("%s phase %s completes on the deferred scan predicate %s", key, def.ID, leaf)
 					}
 				}
 			}
