@@ -449,22 +449,25 @@ func runCoordinatorStandingBoundaryVariants(
 		{ExecutionModePrevious: "wrapup", ExecutionModeEntered: "investigate", ExecutionModeLeft: "wrapup"},
 	}
 	var sample hoststate.CoordinatorState
-	found := false
+	var auth hoststate.TurnAuthority
 	for _, st := range states {
 		if !st.Excluded && st.PackOverlayID == "stock" && st.SessionMode == api.SessionModeAgent &&
 			st.Posture == api.SessionPostureBuild && st.TurnProfile.SurfaceID == "implement_investigate" &&
 			st.RootCount == 1 {
+			candidate, err := hoststate.FreezeTurnAuthority(ctx, st)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(candidate.Offered, "task") || !slices.Contains(candidate.Offered, "instruct_worker") {
+				continue
+			}
 			sample = st
-			found = true
+			auth = candidate
 			break
 		}
 	}
-	if !found {
-		return fmt.Errorf("standing boundary variants need a stock investigate coordinator with one attached root")
-	}
-	auth, err := hoststate.FreezeTurnAuthority(ctx, sample)
-	if err != nil {
-		return err
+	if !auth.Reader.Valid() {
+		return fmt.Errorf("standing boundary variants need a stock investigate coordinator with task and worker messaging")
 	}
 	engine := s.Engine()
 	unitCat, err := prompts.UnitCatalogForEngine(engine)
