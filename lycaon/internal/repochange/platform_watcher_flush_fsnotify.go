@@ -68,7 +68,7 @@ func (m *fsnotifyMux) ensureSentinel(w *fsnotifyPlatformWatcher) (string, Settle
 		return "", SettleUnproven
 	}
 	stream := streamPath(dir)
-	if err := m.fw.Add(stream); err != nil {
+	if _, err := m.fw.Add(stream); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", SettleUnproven
 	}
