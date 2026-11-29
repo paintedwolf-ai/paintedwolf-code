@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
-	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -176,7 +176,7 @@ func createSession(ctx context.Context, s *sqlCore, c sessionCreation, req api.C
 		CreatedAt:       timelayout.Format(sess.CreatedAt),
 		ActivityAt:      timelayout.Format(sess.ActivityAt),
 		UpdatedAt:       timelayout.Format(sess.UpdatedAt),
-	}, scratch.NewName); err != nil {
+	}, enginepaths.NewScratchName); err != nil {
 		return nil, fmt.Errorf("insert session: %w", err)
 	}
 	if err := enqueueSessionEvent(ctx, s, tx, sess, api.SessionEventActionCreated); err != nil {
@@ -201,7 +201,7 @@ func createSession(ctx context.Context, s *sqlCore, c sessionCreation, req api.C
 }
 
 func insertSessionWithScratchName(ctx context.Context, q *db.Queries, params db.InsertSessionParams, next func() string) error {
-	for range scratch.NameAttempts {
+	for range enginepaths.ScratchNameAttempts {
 		params.ScratchName = next()
 		count, err := q.InsertSession(ctx, params)
 		if count == 1 || err != nil {

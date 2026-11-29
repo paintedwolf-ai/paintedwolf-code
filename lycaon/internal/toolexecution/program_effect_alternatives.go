@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -40,13 +41,13 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 		rejected.Data = map[string]any{}
 	}
 	if tc.Source.AskMode {
-		if _, ok := rejected.Data["session_mode"]; !ok {
-			rejected.Data["session_mode"] = string(api.SessionModeAsk)
+		if _, ok := rejected.Data[commandsurface.RejectSessionMode]; !ok {
+			rejected.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAsk)
 		}
 		chatMode, chatOK := hostctx.RoundMode(ctx, tc.ChatSessionID())
 		sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)
 		if (chatOK && chatMode == api.SessionModeAgent) || (sessOK && sessMode == api.SessionModeAgent) {
-			rejected.Data["session_mode"] = string(api.SessionModeAgent)
+			rejected.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
 			rejected.Data["mode_denied"] = true
 		}
 	}

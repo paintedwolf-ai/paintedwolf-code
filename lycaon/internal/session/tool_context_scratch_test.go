@@ -56,7 +56,7 @@ func newScratchFixture(t *testing.T) scratchFixture {
 		dir: func(id string) string {
 			name, found, err := sessions.Sessions.NameFor(ctx, id)
 			testutil.FailErr(t, "read scratch folder name", err)
-			if !found || len(name) != scratch.NameLength {
+			if !found || len(name) != enginepaths.ScratchNameLength {
 				t.Fatalf("invalid durable scratch name for %q: %q", id, name)
 			}
 			return filepath.Join(canonicalRoot, "scratch", name)

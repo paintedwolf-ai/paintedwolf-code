@@ -279,18 +279,22 @@ func (h *Handler) writeRecord(w http.ResponseWriter, r *http.Request, status int
 }
 
 func (h *Handler) project(ctx context.Context, rec homestart.Record) (wire.HomeStart, error) {
+	var projectID, sessionID string
+	if rec.Progress != homestart.ProgressReserved {
+		projectID = rec.ProjectID
+	}
+	if rec.Progress == homestart.ProgressSessionBound {
+		sessionID = rec.SessionID
+	}
 	out := wire.HomeStart{
 		LaunchID: rec.LaunchID, Phase: phaseOf(rec), Revision: rec.Revision, Choices: rec.Choices,
+		ProjectID: projectID, SessionID: sessionID,
 		FirstPrompt: wire.HomeStartFirstPrompt{OperationID: rec.PromptOperationID},
 	}
 	if rec.FailureCode != "" && rec.Disposition == homestart.DispositionActive {
 		out.Failure = &wire.HomeStartFailure{Code: rec.FailureCode, Resumable: rec.FailureResumable}
 	}
-	if rec.Progress != homestart.ProgressReserved {
-		out.ProjectID = rec.ProjectID
-	}
 	if rec.Progress == homestart.ProgressSessionBound {
-		out.SessionID = rec.SessionID
 		if sess, err := h.deps.SessionStore.Get(ctx, rec.SessionID); err == nil {
 			out.SessionStatus = sess.Status
 		} else if !errors.Is(err, sessionstore.ErrSessionNotFound) {

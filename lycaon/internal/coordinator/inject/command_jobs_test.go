@@ -228,7 +228,7 @@ func TestRenderCommandJobsBlockBranchesOnWatchedJobs(t *testing.T) {
 	testutil.FailErr(t, "watched reader", err)
 	waitSchema := projectedWaitSchemaForTest(t, []string{"watch_match", "process_done"})
 	block := inject.RenderCommandJobsBlock(context.Background(), renderer, reader, waitSchema, "sess-watched", jobs, nil, now, "coordinator")
-	for _, want := range []string{"handle=cmd-bg-1", "watch=watch-2", "watch_match", "watch_control", "output_cursor"} {
+	for _, want := range []string{"handle=cmd-bg-1", "watch=watch-2", "watch_match", "watch_control", "next_cursor"} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("watched ledger missing %q: %q", want, block)
 		}

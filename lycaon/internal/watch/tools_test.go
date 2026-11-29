@@ -206,6 +206,12 @@ func TestWatchAndWatchControlRejectCodesAndOARFeedback(t *testing.T) {
 			if rule.ID == wantCode {
 				matched = true
 				for _, reqFact := range rule.RequiresFacts {
+					if reqFact == "paintedwolf.next_steps" {
+						if rule.NextSteps == nil {
+							t.Fatalf("rule %s requires next steps without a recovery plan", wantCode)
+						}
+						continue
+					}
 					if _, present := facts[reqFact]; !present {
 						t.Fatalf("rule %s missing required fact %s in %+v", wantCode, reqFact, facts)
 					}
