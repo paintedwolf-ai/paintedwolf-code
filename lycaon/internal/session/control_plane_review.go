@@ -115,11 +115,12 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 	if err != nil || !out.Authorized {
 		return out, err
 	}
-	out.permit = runtime.ControlPlaneAccess(in.identity, binding, digest)
-	if out.permit == nil {
+	permit := runtime.ControlPlaneAccess(in.identity, binding, digest)
+	if permit == nil {
 		out.Authorized = false
 		return out, &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable}
 	}
+	out.permit = permit
 	return out, nil
 }
 
