@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
@@ -349,6 +350,23 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 			},
 		}
 		loop, sess, executed := newSpendSoftStopLoopFixture(t, forcedEngine, client)
+
+		bundled := anchor.RegistryFor(t.Context(), sess.ID)
+		templated := &anchor.Registry{}
+		templated.SetRules(bundled.Rules())
+		for _, binding := range bundled.AllInform() {
+			copy := *binding
+			if copy.On == anchor.TurnSpendSoftStop {
+				copy.HintCode = ""
+			}
+			templated.IndexBinding(&copy)
+		}
+		t.Cleanup(anchor.SetAnchorsFor(func(_ context.Context, sessionID string) *anchor.Registry {
+			if sessionID == sess.ID {
+				return templated
+			}
+			return nil
+		}))
 
 		res, err := loop.Run(t.Context(), promptloop.PromptRunInput{
 			TurnID:    "turn-soft-stop-err",
