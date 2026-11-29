@@ -89,6 +89,7 @@ paths:
       - home-starts
       operationId: stopHomeStart
       x-person-action: record
+      x-upsert-target: launch_id
       summary: Stop a Home submission
       description: >
         Before first-prompt admission, fences the start so it admits no prompt;
