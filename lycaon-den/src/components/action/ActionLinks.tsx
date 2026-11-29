@@ -1,5 +1,5 @@
-import { Index, Match, Show, Switch, createMemo, type JSX } from "solid-js";
-import type { ActionLink, ActionOpener } from "../../api/types.ts";
+import { Index, Match, Show, Switch, createMemo } from "solid-js";
+import type { ActionLink, ActionOpener, BriefingEvidenceRef } from "../../api/types.ts";
 import type { CardAction } from "../../chat/action/action-merge.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import type { ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
@@ -7,7 +7,10 @@ import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { openInSearch } from "../../search/search-nav.ts";
 import { turnLoadRowSummary } from "../../chat/turnload/turn-load-rows.ts";
 import { useToolContent } from "../../chat/tool/tool-content.tsx";
-import { ToolContentLink } from "../tool/ToolContentLink.tsx";
+import { ToolContentLink, toolContentDocument } from "../tool/ToolContentLink.tsx";
+import { findMemberByCallId } from "../../chat/tool/activity-span-presentation.ts";
+import { BriefingEvidenceLink } from "../../briefing/BriefingSummary.tsx";
+import type { BriefingRecordLink } from "../../briefing/briefing-evidence.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { SourcePathLink } from "../source/SourcePathLink.tsx";
 import { TOOL_PATH_ENTRY_KINDS } from "../../chat/tool/tool-presentation.generated.ts";
@@ -26,21 +29,20 @@ type Props = {
   projectId?: string;
   sessionId?: string;
   rootRefs?: readonly ResolveProjectRoot[];
-  evidence?: JSX.Element;
+  evidence?: BriefingEvidenceRef;
 };
 
-function findMemberByCallId(part: ToolPartView, toolCallId: string | undefined): ToolPartView | undefined {
-  if (!toolCallId) return undefined;
-  if (part.toolCallId === toolCallId) return part;
-  for (const call of part.commandActivity?.calls ?? []) {
-    const found = findMemberByCallId(call, toolCallId);
-    if (found) return found;
-  }
-  for (const member of part.foldMembers ?? []) {
-    const found = findMemberByCallId(member, toolCallId);
-    if (found) return found;
-  }
-  return undefined;
+type RecordLink = { kind: ActionLink["kind"]; pane: string; content: ChatContentDocument["content"]; language?: string; messageId?: string; toolCallId?: string };
+
+/** What one record link opens; the evidence page offers the same documents. */
+function recordLink(link: ActionLink, part: ToolPartView, useActionLink: boolean): RecordLink | undefined {
+  const content = linkContent(link, part, useActionLink);
+  if (!content) return undefined;
+  return {
+    kind: link.kind, pane: `action:${part.id}:${link.kind}`, content, toolCallId: part.toolCallId,
+    language: link.kind === "receipt" ? "jsonl" : undefined,
+    messageId: link.kind === "input" ? part.argsMessageId ?? part.assistantMessageId : part.messageId,
+  };
 }
 
 /** Dragging the records attaches the call's output to chat. */
@@ -48,6 +50,7 @@ export function ActionLinks(props: Props) {
   const content = useToolContent();
   const revealedPart = () => findMemberByCallId(props.part, content?.revealedCallId?.());
   const targetPart = () => revealedPart() ?? props.part;
+  const targetRecord = (link: ActionLink) => recordLink(link, targetPart(), targetPart() === props.part);
   // A Find match inside this call's input or output opens its document at the match.
   const revealOffset = (kind: ActionLink["kind"]) => {
     if (!revealedPart()) return undefined;
@@ -58,6 +61,17 @@ export function ActionLinks(props: Props) {
     return props.part.commandActivity?.receiptScopes.length && !links.some(link => link.kind === "receipt")
       ? [...links, { kind: "receipt" }]
       : links;
+  };
+  // The evidence page offers this call's documents as the card does, in the same tabs.
+  const evidenceRecords = (): BriefingRecordLink[] => {
+    const identity = content?.identity();
+    if (!identity) return [];
+    return links().flatMap((link) => {
+      const record = targetRecord(link);
+      if (!record) return [];
+      const label = LINK_LABELS[record.kind];
+      return [{ label, document: toolContentDocument(identity, { ...record, label }) }];
+    });
   };
   const opener = createMemo(() => props.action.opener, undefined, { equals: sameShape });
   // The call's output as a chat attachment, citing its session and call.
@@ -71,23 +85,14 @@ export function ActionLinks(props: Props) {
       <Index each={links()}>
         {(link) => {
           // Descriptors arrive as new objects on every update; a link stays mounted while it opens the same record.
-          const document = createMemo(
-            () => linkContent(link(), targetPart(), targetPart() === props.part),
-            undefined,
-            { equals: sameShape },
-          );
+          const record = createMemo(() => targetRecord(link()), undefined, { equals: sameShape });
           return (
-            <Show when={document()} keyed>
-              {(shown) => {
-                const kind = link().kind;
-                const language = kind === "receipt" ? "jsonl" : undefined;
-                return (
-                  <ToolContentLink short label={LINK_LABELS[kind]} testId={`action-link-${kind}`} projectId={props.projectId}
-                    pane={`action:${targetPart().id}:${kind}`} content={shown} language={language}
-                    messageId={kind === "input" ? targetPart().argsMessageId ?? targetPart().assistantMessageId : targetPart().messageId}
-                    toolCallId={targetPart().toolCallId} revealOffset={revealOffset(kind)} />
-                );
-              }}
+            <Show when={record()} keyed>
+              {(shown) => (
+                <ToolContentLink short label={LINK_LABELS[shown.kind]} testId={`action-link-${shown.kind}`} projectId={props.projectId}
+                  pane={shown.pane} content={shown.content} language={shown.language}
+                  messageId={shown.messageId} toolCallId={shown.toolCallId} revealOffset={revealOffset(shown.kind)} />
+              )}
             </Show>
           );
         }}
@@ -99,7 +104,7 @@ export function ActionLinks(props: Props) {
             content={{ kind: "inline", text }} />
         )}
       </Show>
-      {props.evidence}
+      <Show when={props.evidence} keyed>{(reference) => <BriefingEvidenceLink reference={reference} records={evidenceRecords} />}</Show>
       <Show when={opener()} keyed>
         {(opener) => <Opener opener={opener} part={props.part} projectId={props.projectId} rootRefs={props.rootRefs} />}
       </Show>
@@ -130,7 +135,7 @@ function linkContent(link: ActionLink, part: ToolPartView, useActionLink = true)
     case "receipt": {
       const scopes = part.commandActivity?.receiptScopes.length
         ? part.commandActivity.receiptScopes
-        : link.receipts?.map(scope => ({ programId: scope.program_id, ...(scope.activity_id ? { activityId: scope.activity_id } : {}) }));
+        : (useActionLink ? link.receipts : undefined)?.map(scope => ({ programId: scope.program_id, ...(scope.activity_id ? { activityId: scope.activity_id } : {}) }));
       return scopes?.length ? { kind: "command_receipts", scopes } : undefined;
     }
   }

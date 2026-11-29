@@ -2,10 +2,16 @@ import { normalizeRepoRelativePath } from "../../api/project-path.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
 
-function partOwnsToolCallId(part: ToolPartView, id: string): boolean {
-  return part.toolCallId === id ||
-    (part.commandActivity?.calls.some(call => partOwnsToolCallId(call, id)) ?? false) ||
-    (part.foldMembers?.some(member => partOwnsToolCallId(member, id)) ?? false);
+export function findMemberByCallId(part: ToolPartView, id: string | undefined): ToolPartView | undefined {
+  if (!id) return undefined;
+  if (part.toolCallId === id) return part;
+  for (const group of [part.commandActivity?.calls, part.foldMembers]) {
+    for (const member of group ?? []) {
+      const found = findMemberByCallId(member, id);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }
 
 export function findMatchingActivityToolEntry(
@@ -16,7 +22,7 @@ export function findMatchingActivityToolEntry(
   const path = normalizeRepoRelativePath(preferredPath ?? "");
   return entries.find(
     (entry): entry is Extract<ActivitySpanEntry, { kind: "tool" }> =>
-      entry.kind === "tool" && partOwnsToolCallId(entry.part, toolCallId) &&
+      entry.kind === "tool" && findMemberByCallId(entry.part, toolCallId) !== undefined &&
       (!path || normalizeRepoRelativePath(entry.part.commandActivity?.fact.subject ?? "") === path),
   );
 }
