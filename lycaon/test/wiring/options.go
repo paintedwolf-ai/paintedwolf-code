@@ -41,7 +41,6 @@ type options struct {
 	globalApprovalPosture   gate.Posture
 	configRoot              *string
 	modelFeedFixture        bool
-	programClock            commandprogram.Clock
 	gitStartSSH             func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 }
 
@@ -184,11 +183,6 @@ func withConfigRoot(dir string) Option {
 // WithWebResearchExchange supplies the harness's bounded research exchange.
 func WithWebResearchExchange(exchange webresearch.Exchange) Option {
 	return func(o *options) { o.webResearchExchange = exchange }
-}
-
-// WithProgramClock supplies a deterministic clock for command program foreground waits.
-func WithProgramClock(clock commandprogram.Clock) Option {
-	return func(o *options) { o.programClock = clock }
 }
 
 // WithGitStartSSH overrides the managed Git SSH transport service factory.

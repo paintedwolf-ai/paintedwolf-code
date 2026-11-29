@@ -73,8 +73,6 @@ type Config struct {
 	// TestOrchestrator, when set, builds the workflow orchestrator from the
 	// production dependencies so tests can substitute leg dispatch.
 	TestOrchestrator func(orchestration.OrchestratorDeps) orchestration.Orchestrator
-	// TestProgramClock overrides the clock used for program foreground waits.
-	TestProgramClock commandprogram.Clock
 	// TestGitStartSSH overrides the managed Git SSH transport service factory.
 	TestGitStartSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 }
