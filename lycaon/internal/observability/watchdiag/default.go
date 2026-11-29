@@ -15,12 +15,6 @@ var (
 	overrideObs     *Observer
 )
 
-// Default returns the active opt-in dev watch diagnostics observer, or nil
-// when diagnostics are disabled.
-func Default() *Observer {
-	return activeObserver()
-}
-
 // Enabled reports whether opt-in dev watch diagnostics are active.
 func Enabled() bool {
 	defaultMu.Lock()
@@ -46,15 +40,6 @@ func ObserveTask(task Task) bool {
 		return target.SubmitTask(task)
 	}
 	return false
-}
-
-// Report returns the bounded deduplicated local report from the active observer,
-// or an empty report when diagnostics are disabled.
-func Report() LocalReport {
-	if target := activeObserver(); target != nil {
-		return target.Report()
-	}
-	return LocalReport{SchemaVersion: SchemaVersion}
 }
 
 func activeObserver() *Observer {

@@ -822,8 +822,10 @@ func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) 
 	if fetchCalls.Load() != 0 {
 		t.Fatalf("disabled Observer.SubmitTask invoked Fetch %d times", fetchCalls.Load())
 	}
-	if got := EvaluateWEAIfEnabled(false, sample, time.Now().UTC()); got != nil {
-		t.Fatalf("EvaluateWEAIfEnabled(false) = %+v, want nil", got)
+	restore := SetObserver(disabledObs)
+	t.Cleanup(restore)
+	if ObserveWEA(sample) {
+		t.Fatal("disabled diagnostics admitted an observation")
 	}
 
 	submitAllocs := testing.AllocsPerRun(100, func() {
@@ -833,10 +835,10 @@ func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) 
 		t.Fatalf("disabled Observer.Submit allocated %v allocs/op, want 0", submitAllocs)
 	}
 	evalAllocs := testing.AllocsPerRun(100, func() {
-		_ = EvaluateWEAIfEnabled(false, sample, time.Time{})
+		_ = ObserveWEA(sample)
 	})
 	if evalAllocs != 0 {
-		t.Fatalf("disabled EvaluateWEAIfEnabled allocated %v allocs/op, want 0", evalAllocs)
+		t.Fatalf("disabled ObserveWEA allocated %v allocs/op, want 0", evalAllocs)
 	}
 	disabledObs.Close()
 

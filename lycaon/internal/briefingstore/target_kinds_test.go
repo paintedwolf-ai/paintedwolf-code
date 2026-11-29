@@ -25,7 +25,10 @@ func TestBriefingTargetKindsMatchMigratedSchema(t *testing.T) {
 		allowed[i] = strings.Trim(strings.TrimSpace(allowed[i]), "'")
 	}
 
-	kinds := briefing.TargetKinds()
+	kinds := []briefing.TargetKind{
+		briefing.TargetEffect, briefing.TargetCommand, briefing.TargetGit,
+		briefing.TargetOutside, briefing.TargetActivity, briefing.TargetWorker,
+	}
 	declared := make([]string, 0, len(kinds))
 	for _, kind := range kinds {
 		declared = append(declared, string(kind))

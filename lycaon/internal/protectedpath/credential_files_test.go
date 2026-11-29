@@ -89,8 +89,9 @@ func TestCompiledCredentialClassifierMatchesScalarReferenceAndSegmentsOnce(t *te
 		if delta := after - before; delta != wantSegs {
 			t.Fatalf("IsCredentialFile(%q) segmented %d times, want %d", p, delta, wantSegs)
 		}
-		if gotTmpl, wantTmpl := IsCredentialTemplate(p), MatchPathGlobs(credentialTemplateGlobs, p); gotTmpl != wantTmpl {
-			t.Fatalf("IsCredentialTemplate(%q) = %v, scalar = %v", p, gotTmpl, wantTmpl)
+		candidate, ok := prepareCredentialCandidate(p)
+		if gotTmpl, wantTmpl := ok && compiledCredentialTemplates.MatchCandidate(candidate), MatchPathGlobs(credentialTemplateGlobs, p); gotTmpl != wantTmpl {
+			t.Fatalf("compiled template match for %q = %v, scalar = %v", p, gotTmpl, wantTmpl)
 		}
 	}
 
