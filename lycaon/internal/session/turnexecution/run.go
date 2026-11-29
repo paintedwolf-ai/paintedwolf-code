@@ -53,7 +53,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 
 	if err := m.Spend.Check(ctx, id, sess); err != nil {
 		if errors.Is(err, spendguard.ErrCeiling) {
-			return nil, errors.Join(err, m.Transcript.PreserveBlockedPrompt(context.WithoutCancel(ctx), id, in))
+			return nil, errors.Join(err, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
 		}
 		slog.WarnContext(ctx, "check spend ceiling", "session_id", id, "error", err)
 	}
@@ -71,6 +71,9 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 			return nil, mapPromptRunError(err)
 		}
 		if handled {
+			if len(in.ContentParts) > 0 || len(in.ArtifactIDs) > 0 {
+				return workflowResp, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in)
+			}
 			return workflowResp, nil
 		}
 		// Workflow attachment can change the session posture.
