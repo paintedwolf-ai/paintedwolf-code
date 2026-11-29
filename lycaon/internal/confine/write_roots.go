@@ -105,11 +105,9 @@ func filesystemRoots(projectID string, projectRoots, granted []string, sessionSc
 			add(root)
 		}
 	}
-	for _, r := range granted {
-		add(r)
-	}
 	// Durable grants are resolved for each execution.
-	for _, r := range grantedWriteRoots(projectID) {
+	reviewed := append(slices.Clone(granted), grantedWriteRoots(projectID)...)
+	for _, r := range reviewed {
 		add(r)
 	}
 	seen := map[string]bool{}
@@ -123,7 +121,13 @@ func filesystemRoots(projectID string, projectRoots, granted []string, sessionSc
 		out = append(out, r)
 	}
 	sort.Strings(out)
-	if err := validateEffectiveWriteRoots(out); err != nil {
+	explicit := resolveEach(reviewed)
+	for _, root := range resolveEach(projectRoots) {
+		if refused, _ := AttachedWriteRootRefused(root); !refused {
+			explicit = append(explicit, root)
+		}
+	}
+	if err := validateEffectiveWriteRoots(out, explicit); err != nil {
 		return nil, err
 	}
 	return out, nil

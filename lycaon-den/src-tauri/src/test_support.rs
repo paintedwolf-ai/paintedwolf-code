@@ -70,6 +70,30 @@ impl Drop for TempDir {
     }
 }
 
+/// Builds a descriptor-executable fixture independent of the host's utilities.
+#[cfg(target_os = "linux")]
+pub(crate) fn build_descriptor_program(destination: &Path) {
+    let source = TempDir::new("descriptor-program");
+    let source_path = source.join("descriptor_program.rs");
+    fs::write(
+        &source_path,
+        include_bytes!("test_support/descriptor_program.rs"),
+    )
+    .expect("write descriptor fixture source");
+    let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let output = process::Command::new(compiler)
+        .arg(source_path)
+        .args(["-C", "strip=symbols", "-o"])
+        .arg(destination)
+        .output()
+        .expect("run the Rust compiler for the descriptor fixture");
+    assert!(
+        output.status.success(),
+        "compile descriptor fixture: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::TempDir;

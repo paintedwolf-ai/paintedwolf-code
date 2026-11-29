@@ -20,7 +20,7 @@ func ValidateCapabilityPathAuthority(args map[string]any, scratch, output string
 		}
 	}
 	for _, root := range request.WriteRoots {
-		if confine.ControlPlanePathDenied(root, true, scratch, output) {
+		if confine.ControlPlaneWriteRootDenied(root, scratch) {
 			return &toolrejection.ToolReject{Code: isolation.CodeControlPlaneDenied, Data: map[string]any{"path": root, "capability": "write_root"}}
 		}
 	}

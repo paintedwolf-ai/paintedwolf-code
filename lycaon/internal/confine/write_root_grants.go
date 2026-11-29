@@ -103,6 +103,15 @@ func ControlPlanePathDenied(path string, write bool, sessionScratch, sessionOutp
 	return ControlPlaneReadDenied(path)
 }
 
+// ControlPlaneWriteRootDenied checks a declaration to grant a folder. A
+// reviewed ancestor grant keeps the control-plane floors and ancestor pins.
+func ControlPlaneWriteRootDenied(root, sessionScratch string) bool {
+	if WithinSessionDirectory(root, sessionScratch) {
+		return WriteRootContainsControlPlane(root)
+	}
+	return ControlPlaneWriteDenied(root)
+}
+
 // SessionScratchOwner names the session scratch folder holding path, if any,
 // under the host's current state root.
 func SessionScratchOwner(path string) (scratch, sessionID string, ok bool) {
@@ -158,9 +167,6 @@ func AttachedWriteRootRefused(root string) (refused bool, code string) {
 	if attachedWriteRootForbidden(resolved) {
 		return true, WriteRootCodeSecretStore
 	}
-	if writeRootContainsStateTree(resolved) {
-		return true, WriteRootCodeContainsState
-	}
 	return false, ""
 }
 
@@ -176,9 +182,6 @@ func GrantedWriteRootRefused(root string) (refused bool, code string) {
 	}
 	if ClassifyBlockedWrite(resolved).Kind != WriteSubjectOrdinary {
 		return true, WriteRootCodeSecretStore
-	}
-	if writeRootContainsStateTree(resolved) {
-		return true, WriteRootCodeContainsState
 	}
 	return false, ""
 }

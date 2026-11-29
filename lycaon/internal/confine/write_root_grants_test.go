@@ -64,8 +64,8 @@ func TestAttachedWriteRootRefused(t *testing.T) {
 		root string
 		code string // empty => allowed
 	}{
-		{"home", home, WriteRootCodeContainsState},
-		{"fs-root", string(filepath.Separator), WriteRootCodeContainsState},
+		{"home", home, ""},
+		{"fs-root", string(filepath.Separator), ""},
 		{"relative", "relative/path", WriteRootCodeNotAbsolute},
 		{"empty", "  ", WriteRootCodeNotAbsolute},
 		{"ssh-secret", filepath.Join(home, ".ssh"), WriteRootCodeSecretStore},
@@ -111,7 +111,7 @@ func TestGrantedWriteRootRefused(t *testing.T) {
 		root string
 		code string // empty => allowed
 	}{
-		{"fs-root", string(filepath.Separator), WriteRootCodeContainsState},
+		{"fs-root", string(filepath.Separator), ""},
 		{"relative", "relative/path", WriteRootCodeNotAbsolute},
 		{"empty", "  ", WriteRootCodeNotAbsolute},
 		{"ssh-key-material", filepath.Join(home, ".ssh"), WriteRootCodeSecretStore},
@@ -123,9 +123,9 @@ func TestGrantedWriteRootRefused(t *testing.T) {
 		{"inside-store", filepath.Join(home, ".config", "gcloud", "logs"), WriteRootCodeSecretStore},
 		// The ask adjudicated these; the floor protects what sits inside.
 		{"docker-parent-ok", filepath.Join(home, ".docker"), ""},
-		{"config-parent", filepath.Join(home, ".config"), WriteRootCodeContainsState},
+		{"config-parent", filepath.Join(home, ".config"), ""},
 		{"library-parent-ok", filepath.Join(home, "Library"), ""},
-		{"home", home, WriteRootCodeContainsState},
+		{"home", home, ""},
 		{"docker-buildx-state-ok", filepath.Join(home, ".docker", "buildx", "activity"), ""},
 		{"under-home-ok", filepath.Join(home, "go", "pkg", "mod"), ""},
 		{"opt-ok", "/opt/shared-cache", ""},

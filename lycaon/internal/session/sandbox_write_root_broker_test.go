@@ -52,6 +52,7 @@ func TestWriteRootPlanBindsProjectIDOnDurableGrants(t *testing.T) {
 		"sess", "sess", projectDir, proposed,
 		confine.WriteSubject{Kind: confine.WriteSubjectOrdinary},
 		decision, nil,
+		nil,
 	)
 	testutil.FailErr(t, "buildWriteRootCard", err)
 	action, plan := card.Action, card.Plan
@@ -532,31 +533,36 @@ func TestWriteRootBrokerRefusesInvalidScratchContainingState(t *testing.T) {
 
 func TestWriteRootBrokerRejectsInvalidAttachedAuthority(t *testing.T) {
 	ancestor := t.TempDir()
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(ancestor, "state"))
+	state := filepath.Join(ancestor, "state")
+	t.Setenv("LYCAON_CONFIG_DIR", state)
 	broker := &WriteRootCheckpointBroker{Checkpoints: unusedWriteRootCheckpoints{t: t}, Runtime: approvalstate.NewSandboxPathGrantRuntime()}
-	result, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{SessionID: "session", ProjectDir: ancestor, ProposedWriteRoot: t.TempDir()})
+	result, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{SessionID: "session", ProjectDir: state, ProposedWriteRoot: t.TempDir()})
 	var refusal *confine.WriteRootRefusalError
 	if !errors.As(err, &refusal) || refusal.Code != confine.WriteRootCodeContainsState || result.Authorized || result.Raised {
 		t.Fatalf("invalid attached authority reached approval: result=%+v error=%v", result, err)
 	}
 }
 
-// The broker grants only what the boundary's granted lane admits: a proposed
-// root that holds host state is refused without a card and leaves no grant.
-func TestWriteRootBrokerRefusesGrantedLaneRootWithoutAsking(t *testing.T) {
+func TestWriteRootBrokerReviewsAncestorOfControlPlane(t *testing.T) {
 	ancestor := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(ancestor, "state"))
-	if refused, code := confine.GrantedWriteRootRefused(ancestor); !refused || code != confine.WriteRootCodeContainsState {
-		t.Fatalf("fixture root granted-lane verdict = %v %q, want %q", refused, code, confine.WriteRootCodeContainsState)
+	if refused, code := confine.GrantedWriteRootRefused(ancestor); refused {
+		t.Fatalf("the reviewed root was refused: %q", code)
 	}
 	runtime := approvalstate.NewSandboxPathGrantRuntime()
-	broker := &WriteRootCheckpointBroker{Checkpoints: unusedWriteRootCheckpoints{t: t}, Runtime: runtime}
-	result, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{SessionID: "session", ProposedWriteRoot: ancestor})
-	testutil.FailErr(t, "refuse granted-lane root", err)
-	if result.Authorized || result.Raised {
-		t.Fatalf("state-holding root acquired authority: %+v", result)
+	checkpoints := &cannedWriteRootCheckpoints{approve: false}
+	broker := &WriteRootCheckpointBroker{
+		Checkpoints: checkpoints, Runtime: runtime,
+		ApprovalsDisabled: func(string) bool { return true },
+	}
+	result, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+		SessionID: "session", ProposedWriteRoot: ancestor, ToolName: "command",
+	})
+	testutil.FailErr(t, "review state ancestor", err)
+	if checkpoints.requested == nil || result.Authorized || !result.Raised || !result.Denied {
+		t.Fatalf("expected a declined review of the broad folder, got %+v", result)
 	}
 	if roots := runtime.SessionWriteRoots("session"); len(roots) != 0 {
-		t.Fatalf("refusal left session write roots %v", roots)
+		t.Fatalf("decline left session write roots %v", roots)
 	}
 }

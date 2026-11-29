@@ -132,7 +132,15 @@ export function reachableItemIds(manifest: HomeOutboxManifest): Set<string> {
 export function withHostState(record: LaunchRecord, next: HomeStart): LaunchRecord {
   const current = record.hostState;
   if (current && current.revision > next.revision) return record;
-  if (current && current.revision === next.revision) return record;
+  if (current && current.revision === next.revision) {
+    // The bound chat can finish preparing independently of the Home receipt.
+    if (current.session_status === next.session_status) return record;
+    return {
+      ...record,
+      localRevision: record.localRevision + 1,
+      hostState: { ...current, session_status: next.session_status },
+    };
+  }
   return { ...record, localRevision: record.localRevision + 1, hostState: next };
 }
 

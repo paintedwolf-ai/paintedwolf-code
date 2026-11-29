@@ -1,6 +1,7 @@
 package capabilityadmin
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
 
-func (s *Installation) installChatApprovalDelta(checkpointID string, delta hitl.ApprovalAuthorityDelta) (func(), error) {
+func (s *Installation) installChatApprovalDelta(ctx context.Context, checkpointID string, delta hitl.ApprovalAuthorityDelta) (func(), error) {
 	chatSessionID := delta.ChatSession()
 	switch delta.Kind {
 	case hitl.AuthoritySocketChat:
@@ -72,14 +73,7 @@ func (s *Installation) installChatApprovalDelta(checkpointID string, delta hitl.
 				return nil, nil
 			}
 		}
-		created := false
-		for _, root := range delta.WriteRoots {
-			created = s.WriteRoots.GrantChat(chatSessionID, root, delta.Grant.ID, checkpointID, chatExpiry(delta.TTLSeconds)) || created
-		}
-		if !created {
-			return nil, nil
-		}
-		return func() { _, _ = s.WriteRoots.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID) }, nil
+		return s.installWriteRootChat(ctx, checkpointID, delta)
 	case hitl.AuthorityReadPathChat:
 		if s.ReadPaths == nil || delta.Grant == nil {
 			return nil, fmt.Errorf("read-path approval authority is not configured")
