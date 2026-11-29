@@ -151,7 +151,7 @@ func (r *RegistrySummarizer) completeUtility() { r.beginLaneCall(); defer r.endL
 
 func TestRawSignalsRule(t *testing.T) {
 	t.Parallel()
-	check := bare(invariantstest.Rule(t, forbiddencalls.Family, "raw-process-signals-stay-in-platform-adapters"))
+	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "raw-process-signals-stay-in-platform-adapters"))
 	check.Exempt = []invariants.Exemption{
 		{Key: "internal/osprocess", Reason: "owns platform signaling"},
 	}
@@ -192,5 +192,5 @@ func main() {
 	})), check), invariantstest.Violates, 1)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/osprocess/signal_linux.go": "package osprocess; func Signal() {}",
-	})), check), staleExemption, 0)
+	})), check), invariantstest.StaleExemption, 0)
 }
