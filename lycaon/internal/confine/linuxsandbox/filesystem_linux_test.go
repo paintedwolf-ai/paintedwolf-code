@@ -61,7 +61,7 @@ func TestFilesystemMountOrderingPreservesExactAllowBacks(t *testing.T) {
 		testutil.FailErr(t, "create read-only directory", os.Mkdir(root, 0o700))
 		testutil.FailErr(t, "seed read-only file", os.WriteFile(filepath.Join(root, "existing"), []byte("original"), 0o600))
 	}
-	fs := Filesystem{SharedTemp: []string{shared}}
+	fs := Filesystem{}
 	var paths []string
 	for _, mask := range []string{"read-only", "hidden"} {
 		for _, kind := range []string{"file", "directory"} {

@@ -56,8 +56,6 @@ const (
 	CodeLocalNetworkDenied                 = "SANDBOX_LOCAL_NETWORK_DENIED"
 	CodeLoopbackConnectDenied              = "SANDBOX_LOOPBACK_CONNECT_DENIED"
 	CodeLoopbackConnectRequestInvalid      = "SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID"
-	CodeSharedTempRefused                  = "SANDBOX_SHARED_TEMP_REFUSED"
-	CodeSharedTempTolerated                = "SANDBOX_SHARED_TEMP_TOLERATED"
 	CodeReadPathDenied                     = "SANDBOX_READ_PATH_DENIED"
 	CodeSocketPathDenied                   = "SANDBOX_SOCKET_PATH_DENIED"
 	CodeSocketPermitRequired               = "SANDBOX_SOCKET_PERMIT_REQUIRED"
@@ -106,8 +104,6 @@ var outcomes = [...]Outcome{
 	{CodeLocalNetworkDenied, DispositionHumanDecision},
 	{CodeLoopbackConnectDenied, DispositionHumanDecision},
 	{CodeLoopbackConnectRequestInvalid, DispositionRetry},
-	{CodeSharedTempRefused, DispositionObservation},
-	{CodeSharedTempTolerated, DispositionObservation},
 	{CodeReadPathDenied, DispositionHumanDecision},
 	{CodeSocketPathDenied, DispositionHumanDecision},
 	{CodeSocketPathChanged, DispositionRetry},

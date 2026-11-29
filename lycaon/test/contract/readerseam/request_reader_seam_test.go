@@ -114,7 +114,6 @@ func TestCoordinatorRequestReaderMatchesOracle(t *testing.T) {
 		CommandExternalHidden: obs.CommandExternalHidden,
 		ApprovalPosture:       obs.ApprovalPosture,
 		SessionScratchDir:     obs.SessionScratchDir,
-		SharedTempLocations:   obs.SharedTempLocations,
 		SpawnAllowlist:        roster.Effective,
 		MCPState:              hoststate.MCPNone,
 		TurnProfile:           surface.TurnProfile{SurfaceID: req.Debug.Surface},
@@ -227,7 +226,6 @@ func TestWorkerRequestReaderMatchesOracle(t *testing.T) {
 		HasAnyGitRoot:         host.HasAnyGitRoot,
 		OnWorkerBranch:        host.OnWorkerBranch,
 		SessionScratchDir:     host.SessionScratchDir,
-		SharedTempLocations:   host.SharedTempLocations,
 		Loaded:                h.Sessions.Manager.Coordinator.Loading.LoadedTools(child.ID),
 	}
 	auth, err := hoststate.FreezeWorkerAuthority(ctx, state)

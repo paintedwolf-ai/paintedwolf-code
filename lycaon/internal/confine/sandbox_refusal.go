@@ -266,7 +266,7 @@ func routeOperation(rules FilesystemRules, operation, target string) SandboxRefu
 
 func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access FilesystemAccess) SandboxRefusal {
 	r.Recovery = RecoverNone
-	verdict := rules.Verdict(access, r.Target)
+	verdict := rules.verdict(access, r.Target, r.Operation == "file-write-unlink")
 	if verdict.Allowed {
 		// The rendered rules admit the path, so no grant would change the answer.
 		return r
@@ -321,16 +321,4 @@ func operationAccess(operation string) FilesystemAccess {
 	default:
 		return ""
 	}
-}
-
-// SharedTempRoots lists the shared directories identified by observed write refusals.
-func (s SandboxRefusals) SharedTempRoots() []string {
-	var roots []string
-	for _, path := range s.Paths(AccessWrite) {
-		if path.Layer == FloorSharedTemp && path.Grant != "" && !slices.Contains(roots, path.Grant) {
-			roots = append(roots, path.Grant)
-		}
-	}
-	slices.Sort(roots)
-	return roots
 }

@@ -278,7 +278,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			if len(parts) > 0 {
 				renderedBody[sk.Name] = parts[0].Text
 			}
-			pairKey := sk.Name + "\x00" + auth.Digest + "\x00" + fmt.Sprintf("%v", vars["can_git_read"]) + fmt.Sprintf("%v", vars["can_git_commit"]) + fmt.Sprintf("%v", vars["can_ask_user_secret"]) + fmt.Sprintf("%v", vars["session_scratch_dir"]) + fmt.Sprintf("%v", vars["shared_temp_writable"]) + fmt.Sprintf("%v", vars["on_worker_branch"])
+			pairKey := sk.Name + "\x00" + auth.Digest + "\x00" + fmt.Sprintf("%v", vars["can_git_read"]) + fmt.Sprintf("%v", vars["can_git_commit"]) + fmt.Sprintf("%v", vars["can_ask_user_secret"]) + fmt.Sprintf("%v", vars["session_scratch_dir"]) + fmt.Sprintf("%v", vars["on_worker_branch"])
 			if !seenRenderAuth[pairKey] {
 				seenRenderAuth[pairKey] = true
 				audit.Renders = append(audit.Renders, SkillRender{

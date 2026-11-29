@@ -23,6 +23,7 @@ import {
   rememberHost,
   setLaunchRuntime,
   updateLaunch,
+  waitForHomeSubmission,
   type LaunchBlocker,
 } from "./home-launches.ts";
 import { noteLaunchFailure } from "./home-launch-diagnostics.ts";
@@ -116,6 +117,8 @@ async function runLaunch(
   signal: AbortSignal,
   waitForWake: () => Promise<void>,
 ): Promise<void> {
+  const submission = waitForHomeSubmission(launchId);
+  if (submission) await submission;
   const sleep = (ms: number) => (deps.sleep ?? defaultSleep)(ms, signal);
   const record = () => homeLaunches.record(launchId);
   const block = async (blocker: LaunchBlocker) => {
@@ -208,10 +211,10 @@ async function runLaunch(
       }
       const bound = record();
       if (!bound) return;
-      if (firstPromptAdmitted(bound)) return handoff(bound, deps);
+      if (firstPromptAdmitted(bound)) return handoff(bound, deps, bound.proposedText);
       if (reserved.session_status === "error") { await block({ code: "chat_failed" }); continue; }
       if (bound.proposedText !== undefined && bound.sendAttempted) {
-        await replaceFirstPrompt(launchId, request, deps);
+        await replaceFirstPrompt(launchId, request);
         continue;
       }
       if (launchAttachmentBlockers(bound).length > 0) {
@@ -230,7 +233,7 @@ async function runLaunch(
         const known = await request((c) => c.getHomeStart(launchId));
         applyHostState(launchId, known);
         const latest = record();
-        if (latest && firstPromptAdmitted(latest)) return handoff(latest, deps);
+        if (latest && firstPromptAdmitted(latest)) return handoff(latest, deps, latest.proposedText);
       }
       updateLaunch(launchId, (r) => ({ ...r, sendAttempted: true }));
       const chat = boundChat(bound)!;
@@ -312,7 +315,6 @@ async function bindHost(
 async function replaceFirstPrompt(
   launchId: string,
   request: <T>(call: (client: LycaonClient) => Promise<T>) => Promise<T>,
-  deps: LaunchDriverDeps,
 ): Promise<void> {
   const record = homeLaunches.record(launchId);
   if (!record?.hostState || record.proposedText === undefined) return;
@@ -333,14 +335,7 @@ async function replaceFirstPrompt(
       sendAttempted: false,
     }));
   } catch (error) {
-    if (isApiErrorCode(error, ["home_start_admitted"])) {
-      // The original turn ran; the edit becomes the chat's next message.
-      applyHostState(launchId, await request((c) => c.getHomeStart(launchId)));
-      const latest = homeLaunches.record(launchId);
-      if (latest && firstPromptAdmitted(latest)) handoff(latest, deps, latest.proposedText);
-      return;
-    }
-    if (isApiErrorCode(error, ["home_start_conflict"])) {
+    if (isApiErrorCode(error, ["home_start_admitted", "home_start_conflict"])) {
       applyHostState(launchId, await request((c) => c.getHomeStart(launchId)));
       return;
     }

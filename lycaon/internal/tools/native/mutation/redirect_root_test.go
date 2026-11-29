@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -23,7 +22,7 @@ func TestRedirectBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 		t.Run(outcome, func(t *testing.T) {
 			p := h.publication()
 			p.ReviewRoot = func(_ context.Context, tc tools.ToolContext, operator, target, root string) (tools.ToolContext, error) {
-				if operator != ">" || target != path || root != shared {
+				if operator != ">" || target != path || root != path {
 					t.Fatalf("reviewed operator %q, target %q, root %q", operator, target, root)
 				}
 				if outcome == "declined" {
@@ -46,7 +45,7 @@ func TestRedirectBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 				}
 			case "approved":
 				testutil.FailErr(t, "bind reviewed redirect", err)
-				if bound.Resolved.Abs != path || len(tc.Files.GrantedWriteRoots) != 1 || tc.Files.GrantedWriteRoots[0] != shared {
+				if bound.Resolved.Abs != path || len(tc.Files.GrantedWriteRoots) != 1 || tc.Files.GrantedWriteRoots[0] != path {
 					t.Fatalf("bound path %q with grants %v", bound.Resolved.Abs, tc.Files.GrantedWriteRoots)
 				}
 			}
@@ -71,11 +70,11 @@ func TestRedirectWriteRootAsksForTheSmallestUsefulGrant(t *testing.T) {
 	testutil.FailErr(t, "resolve outside folder", err)
 	file := filepath.Join(outside, "out.txt")
 	for _, tc := range []struct{ name, path, requested, want string }{
-		{"ordinary folder", file, "", outside},
+		{"ordinary file", file, "", file},
 		{"declared file", file, file, file},
-		{"declared root refused", file, string(filepath.Separator), outside},
-		{"declaration elsewhere", file, filepath.Join(shared, "x"), outside},
-		{"shared temp", filepath.Join(shared, "out.txt"), "", confine.SharedTempLocation(filepath.Join(shared, "out.txt"))},
+		{"declared root refused", file, string(filepath.Separator), file},
+		{"declaration elsewhere", file, filepath.Join(shared, "x"), file},
+		{"shared temp", filepath.Join(shared, "out.txt"), "", filepath.Join(shared, "out.txt")},
 		{"declared temp file", filepath.Join(shared, "out.txt"), filepath.Join(shared, "out.txt"), filepath.Join(shared, "out.txt")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,9 +86,10 @@ func TestRedirectWriteRootAsksForTheSmallestUsefulGrant(t *testing.T) {
 	}
 }
 
-func TestRedirectAtTheFilesystemRootIsNotReviewed(t *testing.T) {
-	root := string(filepath.Separator)
-	if got, ok := redirectWriteRoot(filepath.Join(root, "escape.txt"), ""); ok {
-		t.Fatalf("redirectWriteRoot proposed %q for a file in %s", got, root)
+func TestRedirectReviewDoesNotOpenHostState(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", root)
+	if got, ok := redirectWriteRoot(filepath.Join(root, "approvals.yaml")); ok {
+		t.Fatalf("redirectWriteRoot proposed %q for protected state", got)
 	}
 }

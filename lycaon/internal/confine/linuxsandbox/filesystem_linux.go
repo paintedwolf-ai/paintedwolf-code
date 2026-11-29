@@ -50,7 +50,7 @@ func applyFilesystem(fs Filesystem) error {
 	// Keep original mount flags: a grant never makes a host read-only volume
 	// writable. /dev is retained only until mountDev rebuilds its curated view.
 	seen := map[string]bool{}
-	for _, paths := range [][]string{fs.WriteRoots, fs.WriteFiles, {"/dev"}, fs.Restored} {
+	for _, paths := range [][]string{fs.WriteRoots, fs.WriteFiles, {"/dev"}, fs.Restored, fs.PinnedAncestors} {
 		for _, p := range paths {
 			if seen[p] || !exists(p) {
 				continue

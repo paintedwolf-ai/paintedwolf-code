@@ -129,7 +129,7 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string)
 	}
 	for _, target := range plan.Subject.Targets {
 		switch target.Kind {
-		case "write_root", "credential_file", "key_material", "shared_temp":
+		case "write_root", "credential_file", "key_material":
 			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
 		case "read_path":
 			return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
