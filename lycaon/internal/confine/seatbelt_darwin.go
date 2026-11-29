@@ -32,6 +32,11 @@ import (
 // Available reports whether per-command confinement is enforced.
 func Available() bool { return true }
 
+// SupportedRoutes captures the routes admitted by the current platform boundary.
+func SupportedRoutes() RouteSupport {
+	return RouteSupport{ProcessSandbox: true, UnixSocketGrants: true, UnixDatagrams: true, DirectIP: true}
+}
+
 // The profile applies to the current process.
 func applySeatbelt(profile string) error {
 	cProfile := C.CString(profile)

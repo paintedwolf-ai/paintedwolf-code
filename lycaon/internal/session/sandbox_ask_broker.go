@@ -43,10 +43,11 @@ type sandboxAskRequest struct {
 
 	InvokingSessionID string
 	// Key is the capability's axis key — a normalized path, a port set, an axis name.
-	Key        string
-	ReviewKeys []string
-	ToolCallID string
-	ProjectID  string
+	Key           string
+	ReviewKeys    []string
+	ToolCallID    string
+	ReservationID string
+	ProjectID     string
 	// Tool and AskFamily attribute a suppressed ask in the authz ledger.
 	Tool      string
 	AskFamily string
@@ -108,7 +109,11 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 			}, nil
 		}
 	}
-	begin, existing := req.Gate.Begin(req.InvokingSessionID, req.Key, req.ToolCallID)
+	reservationID := req.ReservationID
+	if reservationID == "" {
+		reservationID = req.ToolCallID
+	}
+	begin, existing := req.Gate.Begin(req.InvokingSessionID, req.Key, reservationID)
 	switch begin {
 	case approvalstate.SandboxAskSkipToolCall:
 		recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCauseDuplicateToolCall)
@@ -121,12 +126,12 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	}
 
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
-		req.Gate.AbortMint(req.InvokingSessionID, req.ToolCallID)
+		req.Gate.AbortMint(req.InvokingSessionID, reservationID)
 		return out, err
 	}
 	resp, err := req.Checkpoints.RequestCheckpoint(ctx, checkpoint)
 	if err != nil {
-		req.Gate.AbortMint(req.InvokingSessionID, req.ToolCallID)
+		req.Gate.AbortMint(req.InvokingSessionID, reservationID)
 		return out, fmt.Errorf("%s checkpoint: %w", req.CheckpointLabel, err)
 	}
 	req.Gate.RegisterPending(req.InvokingSessionID, req.Key, resp.CheckpointID)

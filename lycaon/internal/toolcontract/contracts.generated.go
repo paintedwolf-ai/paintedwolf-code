@@ -9,9 +9,9 @@ var compiledContracts = map[string]Contract{
 	"chmod":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"chown":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"code_rewrite":                   {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true},
-	"command":                        {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, SecretReferenceSurface: SecretSurfaceCommand},
-	"command_output":                 {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
-	"command_stop":                   {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
+	"command":                        {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
+	"command_output":                 {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
+	"command_stop":                   {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
 	"complete_leg":                   {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"copy":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"delete":                         {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
@@ -42,7 +42,6 @@ var compiledContracts = map[string]Contract{
 	"held_result":                    {Owner: "held_calls", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
 	"held_stop":                      {Owner: "held_calls", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
 	"http_request":                   {Owner: "outbound_http", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityDirectIP | CapabilityLoopbackConnect, SocketArg: "unix_socket", SecretReferenceSurface: SecretSurfaceHTTPRequest},
-	"inspect_source":                 {Owner: "source_ledger", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"instruct_worker":                {Owner: "workers", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDurableJob, Capabilities: 0, AskAllowed: true},
 	"jq":                             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
 	"jq_edit":                        {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"vars"}},
@@ -99,6 +98,8 @@ var compiledContracts = map[string]Contract{
 	"view_image":                     {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
 	"view_video":                     {Owner: "visual", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
 	"wait":                           {Owner: "loop_wake", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: CapabilityLoopbackConnect, AskAllowed: true},
+	"watch":                          {Owner: "watches", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: CapabilityLoopbackConnect, AskAllowed: true},
+	"watch_control":                  {Owner: "watches", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"wc":                             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
 	"web_search":                     {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchSameTool, BatchOptInArg: "parallel", BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
 	"worker_cancel":                  {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
@@ -135,6 +136,9 @@ var compiledFamilies = map[string][]string{
 		"terminal_read",
 		"terminal_snapshot",
 		"terminal_close",
+	},
+	"watch": {
+		"watch_control",
 	},
 	"web_research": {
 		"web_search",
@@ -208,6 +212,10 @@ var compiledResourceImplied = map[string][]string{
 		"terminal_snapshot",
 		"terminal_close",
 	},
+	"watches": {
+		"watch_control",
+		"wait",
+	},
 }
 
 // Content mutations include host-produced tools without contract rows.
@@ -261,7 +269,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"held_result":                    MultiRootNone,
 	"held_stop":                      MultiRootNone,
 	"http_request":                   MultiRootNone,
-	"inspect_source":                 MultiRootPathConsume,
 	"instruct_worker":                MultiRootNone,
 	"jq":                             MultiRootPathConsume,
 	"jq_edit":                        MultiRootPathConsume,
@@ -318,6 +325,8 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"view_image":                     MultiRootPathConsume,
 	"view_video":                     MultiRootPathConsume,
 	"wait":                           MultiRootNone,
+	"watch":                          MultiRootNone,
+	"watch_control":                  MultiRootNone,
 	"wc":                             MultiRootPathConsume,
 	"web_search":                     MultiRootNone,
 	"worker_cancel":                  MultiRootNone,

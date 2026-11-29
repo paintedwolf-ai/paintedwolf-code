@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -46,7 +47,7 @@ func TestHelperAppliesProcessAttributesToTheTarget(t *testing.T) {
 			}
 			boundary := *c
 			boundary.Process = tc.attributes
-			command, cleanup, err := confine.Command(t.Context(), self, "/bin/sh", probe, boundary)
+			command, cleanup, err := confinetest.Command(t.Context(), self, "/bin/sh", probe, boundary)
 			testutil.FailErr(t, "build command", err)
 			defer cleanup()
 			if !strings.Contains(strings.Join(command.Args, " "), "--resource-limit nofile="+strconv.FormatUint(tc.attributes.Limits[0].Soft, 10)) {

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -94,6 +95,7 @@ type Status struct {
 	Running      bool
 	Stopped      bool
 	Settled      *Settled
+	SettledAt    time.Time
 	Elapsed      time.Duration
 	ExitCode     int
 }
@@ -124,7 +126,6 @@ type call struct {
 }
 
 type sessionState struct {
-	next  int
 	calls map[string]*call
 }
 
@@ -198,11 +199,10 @@ func (r *Registry) start(ctx context.Context, spec Spec, fn Func) (*call, error)
 		sort.Strings(running)
 		return nil, &CapacityError{Limit: MaxRunningPerSession, Handles: running}
 	}
-	state.next++
 	opCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	c := &call{
 		displayTitle: spec.DisplayTitle,
-		handle:       fmt.Sprintf("held-%d", state.next), tool: spec.Tool, toolCallID: spec.ToolCallID,
+		handle:       "held-" + uuid.NewString(), tool: spec.Tool, toolCallID: spec.ToolCallID,
 		projectID: spec.ProjectID, digest: spec.ArgsDigest, started: r.now(),
 		cancel: cancel, done: make(chan struct{}),
 	}
@@ -247,6 +247,18 @@ func (r *Registry) execute(ctx context.Context, sessionID string, c *call, fn Fu
 	}
 }
 
+// Activity projects the original tool outcome for a settled held call.
+func Activity(outcome api.ToolResultOutcome) *api.BackgroundProcessActivity {
+	switch outcome {
+	case api.ToolResultOutcomeCompleted:
+		return &api.BackgroundProcessActivity{State: "completed", Outcome: "Completed"}
+	case api.ToolResultOutcomeRejected:
+		return &api.BackgroundProcessActivity{State: "refused", Outcome: "Refused"}
+	default:
+		return &api.BackgroundProcessActivity{State: "failed", Outcome: "Failed"}
+	}
+}
+
 func (r *Registry) publishExit(ctx context.Context, sessionID string, c *call, outcome api.ToolResultOutcome) {
 	if r.publish == nil {
 		return
@@ -256,7 +268,7 @@ func (r *Registry) publishExit(ctx context.Context, sessionID string, c *call, o
 		code = 1
 	}
 	r.publish(context.WithoutCancel(ctx), c.projectID, sessionID, api.BackgroundProcessEvent{
-		ProcessID: c.handle, SessionID: sessionID, Stream: "exit", Running: false, ExitCode: &code,
+		ProcessID: c.handle, SessionID: sessionID, Stream: "exit", Running: false, ExitCode: &code, Activity: Activity(outcome),
 	})
 }
 
@@ -350,7 +362,7 @@ func (r *Registry) Status(sessionID, handle string) (Status, error) {
 	if c == nil {
 		return Status{}, ErrNotFound
 	}
-	status := Status{DisplayTitle: c.displayTitle, Handle: c.handle, Tool: c.tool, Known: true, Running: c.settled == nil, Stopped: c.stopped}
+	status := Status{DisplayTitle: c.displayTitle, Handle: c.handle, Tool: c.tool, Known: true, Running: c.settled == nil, Stopped: c.stopped, SettledAt: c.settledAt}
 	if c.settled != nil {
 		copied := *c.settled
 		status.Settled = &copied
@@ -485,6 +497,7 @@ func (r *Registry) List(sessionID string) []api.BackgroundProcess {
 				code = 1
 			}
 			item.ExitCode = &code
+			item.Activity = Activity(c.settled.Outcome)
 		}
 		out = append(out, item)
 	}

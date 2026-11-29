@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/extensionadmin"
 	"github.com/lycaon/lycaon/internal/api/gitadmin"
 	"github.com/lycaon/lycaon/internal/api/historyadmin"
+	"github.com/lycaon/lycaon/internal/api/homestartadmin"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/mcpadmin"
 	"github.com/lycaon/lycaon/internal/api/modeladmin"
@@ -37,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/watch"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -51,6 +53,7 @@ type administrativeHandlers struct {
 	SessionAdmin  sessionadmin.Handler
 	SessionView   sessionview.Projector
 	Git           gitadmin.Handler
+	HomeStart     *homestartadmin.Handler
 	mcpAdmin      *mcpadmin.Handler
 	researchAdmin *researchadmin.Handler
 	Models        *modeladmin.Handler
@@ -67,6 +70,7 @@ type routeHandlers struct {
 	HarnessProviders   *HarnessProviders
 	LocalData          *LocalData
 	Storage            *Storage
+	Watches            *Watches
 	Workers            *Workers
 }
 
@@ -87,6 +91,7 @@ type Server struct {
 	peopleStore    *peoplestore.Store
 	personActions  *personactions.Store
 	sessions       *session.Host
+	watches        *watch.Store
 	fileBriefings  *filebriefing.Service
 	repoProvider   repoinfo.Provider
 	events         events.ReplayHub

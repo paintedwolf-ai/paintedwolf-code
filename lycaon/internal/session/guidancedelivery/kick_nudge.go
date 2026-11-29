@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -51,6 +50,18 @@ func (m *Service) EmitMatch(ctx context.Context, sessionID string, id anchor.ID,
 // Drop removes queued or staged guidance.
 func (m *Service) Drop(sessionID string, id anchor.ID) {
 	m.anchors.Drop(sessionID, id)
+}
+
+// DropSubject removes queued or staged guidance for one subject.
+func (m *Service) DropSubject(sessionID string, id anchor.ID, subject string) bool {
+	if m == nil || m.kicks == nil {
+		return false
+	}
+	templateID := anchor.InformRender(id)
+	if templateID == "" {
+		templateID = id.String()
+	}
+	return m.kicks.DropKickSubject(sessionID, templateID, subject)
 }
 
 // PendingIDs drops guidance whose live obligation has cleared and
@@ -121,10 +132,14 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		if !ok {
 			continue
 		}
-		if _, err := m.appendHostKickMessage(ctx, sessionID, kickID, nudge); err != nil {
+		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, nudge)
+		if err != nil {
 			return err
 		}
-		kicks.AckPendingNudge(sessionID, lease)
+		subject := kicks.AckPendingNudge(sessionID, lease)
+		if m.onKickAdmitted != nil && msg.ID != "" {
+			m.onKickAdmitted(ctx, sessionID, kickID, subject, msg.ID)
+		}
 	}
 	return nil
 }
@@ -268,8 +283,11 @@ func (m *Service) closureState(ctx context.Context, sessionID string) (open int,
 	if _, armed = m.closure.Baseline(root); !armed {
 		return 0, false
 	}
-	_, pending, _ := progress.CloseCounts(m.progress.Get(ctx, root))
-	return pending, true
+	snapshot, err := m.progress.Snapshot(ctx, root)
+	if err != nil {
+		return 0, true
+	}
+	return snapshot.OpenStepCount(), true
 }
 
 // Only the active phase contributes open workflow obligations.

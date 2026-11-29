@@ -25,7 +25,7 @@ func TestPackageBoundaryRejectsAuthorityThatWouldEscapeFirstRun(t *testing.T) {
 		LocalListen:     &capabilityrequest.LocalListenRequest{},
 		LoopbackConnect: &capabilityrequest.LoopbackConnectRequest{},
 		ReadPaths:       []string{"/Users/example/.ssh/id_ed25519"},
-		WriteRoot:       "/Users/example/Library/Caches/tool",
+		WriteRoots:      []string{"/Users/example/Library/Caches/tool"},
 	}
 	got := packageBoundaryWidening(request, true)
 	for _, capability := range []string{

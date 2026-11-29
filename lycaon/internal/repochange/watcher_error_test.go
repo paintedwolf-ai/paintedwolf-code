@@ -11,15 +11,17 @@ import (
 )
 
 type errorTestWatcher struct {
-	events chan fsnotify.Event
-	errors chan error
-	resync chan struct{}
+	events   chan fsnotify.Event
+	errors   chan error
+	resync   chan struct{}
+	watchOff atomic.Bool
 }
 
 func (*errorTestWatcher) Add(string) error                      { return nil }
 func (*errorTestWatcher) Remove(string) error                   { return nil }
 func (*errorTestWatcher) Close() error                          { return nil }
 func (*errorTestWatcher) WatchList() []string                   { return nil }
+func (w *errorTestWatcher) HasWatch(string) bool                { return !w.watchOff.Load() }
 func (w *errorTestWatcher) EventChannel() <-chan fsnotify.Event { return w.events }
 func (w *errorTestWatcher) ErrorChannel() <-chan error          { return w.errors }
 func (w *errorTestWatcher) ResyncChannel() <-chan struct{}      { return w.resync }
@@ -48,5 +50,19 @@ func TestWatcherErrorInvalidatesRootAndCoverage(t *testing.T) {
 	w.mu.Unlock()
 	if coverage.Complete {
 		t.Fatal("watcher error retained complete coverage")
+	}
+}
+
+func TestPendingWatcherFailureCannotAcknowledgeAQuietBarrier(t *testing.T) {
+	platform := &errorTestWatcher{
+		events: make(chan fsnotify.Event), errors: make(chan error, 1), resync: make(chan struct{}),
+	}
+	w := &worktreeWatcher{root: t.TempDir(), watcher: platform}
+	platform.errors <- errors.New("watch stream failed")
+	if got := w.drainPending(t.Context()); got != SettleUnproven {
+		t.Fatalf("drain reported %v for a pending watcher failure", got)
+	}
+	if !w.faulted || w.streamErrors != 1 {
+		t.Fatalf("watcher did not record pending interruption: faulted=%v errors=%d", w.faulted, w.streamErrors)
 	}
 }

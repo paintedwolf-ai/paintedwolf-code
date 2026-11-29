@@ -246,7 +246,7 @@ func assertI18FilteredTraversalCharge(t *testing.T) {
 func assertI18CancellationReleasesCharge(t *testing.T) {
 	t.Helper()
 	f := programtest.New(t, programtest.Options{})
-	limits := toolcontract.ProgramMemoryLimits{Working: 8192, State: 8192}
+	limits := toolcontract.ProgramMemoryLimits{Working: 8192, State: 16384}
 	var activeMemory *toolcontract.ProgramMemory
 	started := make(chan struct{})
 	blocking := true
@@ -268,18 +268,30 @@ func assertI18CancellationReleasesCharge(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan string, 1)
-	errCh := make(chan error, 1)
+	defer cancel()
+	type callResult struct {
+		raw string
+		err error
+	}
+	done := make(chan callResult, 1)
 	go func() {
 		raw, callErr := f.Call(t, ctx, "x=$(echo payload); echo hold; echo after_over")
-		done <- raw
-		errCh <- callErr
+		done <- callResult{raw: raw, err: callErr}
 	}()
-	testutil.AwaitClosed(t, "blocking stage started", started)
-	cancel()
+	select {
+	case <-started:
+		if inUse := activeMemory.InUse(); inUse.Working == 0 && inUse.State == 0 {
+			t.Fatal("the held stage has no live memory charge to release")
+		}
+		cancel()
+	case finished := <-done:
+		t.Fatalf("command ended before the held stage: result=%s err=%v", finished.raw, finished.err)
+	case <-t.Context().Done():
+		t.Fatal("test ended before the held stage")
+	}
 
-	raw := <-done
-	callErr := <-errCh
+	finished := testutil.Receive(t, "cancelled command settles", done)
+	raw, callErr := finished.raw, finished.err
 	if callErr != nil {
 		if !errors.Is(callErr, context.Canceled) {
 			t.Fatalf("canceled command error = %v, want context.Canceled", callErr)

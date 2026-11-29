@@ -35,9 +35,12 @@ func (s *Workspace) readLayeredWorkerProjectSource(
 	if !ok || eng == nil {
 		return nil, false, nil
 	}
-	rootID, _, err := project.ResolveWorkspaceRoot(p, req.RootID)
+	rootID, observationPath, err := project.ResolveWorkspaceRoot(p, req.RootID)
 	if err != nil {
 		return nil, true, err
+	}
+	if observationPath == "" {
+		return nil, true, projectsource.ErrSourcePathDenied
 	}
 	relPath := strings.Trim(strings.TrimSpace(req.Path), "/")
 	if relPath == "" {

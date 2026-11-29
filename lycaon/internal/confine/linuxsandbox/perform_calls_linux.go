@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,17 +26,17 @@ func (f creationFloors) perform(call pathCall, dirs []int) (pathResult, int) {
 		return unix.AT_FDCWD
 	}
 	unix.Umask(int(call.Umask & 0o777))
-	if len(f.sharedTemp) == 0 || !strings.ContainsRune(call.Path, '/') {
+	if !strings.ContainsRune(call.Path, '/') {
 		if result, opened, done := f.createPlainName(dir(0), call); done {
-			if result.Errno == int(unix.EROFS) && len(f.sharedTemp) > 0 {
+			if result.Errno == int(unix.EROFS) {
 				// A single component was resolved on the caller's pinned directory.
 				where, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(dir(0)))
-				if err == nil {
+				if err == nil && !strings.HasSuffix(where, " (deleted)") {
 					op := refusalCreate
 					if call.Op == callUnlink {
 						op = refusalUnlink
 					}
-					result = f.tempWriteResult(unix.EROFS, op, parent{fd: dir(0), base: call.Path, path: joinName(where, call.Path)})
+					result = f.writeResult(unix.EROFS, op, parent{fd: dir(0), base: call.Path, path: joinName(where, call.Path)})
 				}
 			}
 			return result, opened
@@ -268,7 +269,7 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	// fails rather than redirecting the open.
 	final := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve & unix.RESOLVE_NO_XDEV}
 	fd, err := unix.Openat2(p.fd, p.base, &final)
-	return f.tempWriteResult(err, refusalCreate, p), fd
+	return f.writeResult(err, refusalCreate, p), fd
 }
 
 func (f creationFloors) create(dirfd int, call pathCall) pathResult {
@@ -289,11 +290,11 @@ func (f creationFloors) create(dirfd int, call pathCall) pathResult {
 	}
 	switch call.Op {
 	case callMkdir:
-		return f.tempWriteResult(unix.Mkdirat(p.fd, p.base, call.Mode), refusalCreate, p)
+		return f.writeResult(unix.Mkdirat(p.fd, p.base, call.Mode), refusalCreate, p)
 	case callMknod:
-		return f.tempWriteResult(unix.Mknodat(p.fd, p.base, call.Mode, int(call.Dev)), refusalCreate, p)
+		return f.writeResult(unix.Mknodat(p.fd, p.base, call.Mode, int(call.Dev)), refusalCreate, p)
 	default:
-		return f.tempWriteResult(unix.Symlinkat(call.Content, p.fd, p.base), refusalCreate, p)
+		return f.writeResult(unix.Symlinkat(call.Content, p.fd, p.base), refusalCreate, p)
 	}
 }
 
@@ -364,7 +365,7 @@ func (f creationFloors) link(olddir, newdir int, call pathCall) pathResult {
 	if f.refuses(createEntry, p.path) {
 		return refusal(refusalCreate, p)
 	}
-	return f.tempWriteResult(unix.Linkat(linkDir, linkName, p.fd, p.base, linkFlags), refusalCreate, p)
+	return f.writeResult(unix.Linkat(linkDir, linkName, p.fd, p.base, linkFlags), refusalCreate, p)
 }
 
 func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
@@ -385,6 +386,14 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 	}
 	defer target.close()
 	exchange := call.Flags&unix.RENAME_EXCHANGE != 0
+	if pin := f.pinnedAncestorForMove(old.path, exchange); pin != "" {
+		old.path = pin
+		return refusal(refusalUnlink, old)
+	}
+	if pin := f.pinnedAncestorForMove(target.path, true); pin != "" {
+		target.path = pin
+		return refusal(refusalUnlink, target)
+	}
 	crosses := f.crossesNamedFloor(old.path, target.path)
 	switch {
 	case f.refuses(renameSource, old.path), exchange && f.refuses(renameSource, target.path):
@@ -400,7 +409,7 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 		return refusal(refusalCreate, target)
 	}
 	err = unix.Renameat2(old.fd, old.base, target.fd, target.base, uint(call.Flags))
-	return f.tempWriteResult(err, refusalCreate, target, old)
+	return f.writeResult(err, refusalCreate, target, old)
 }
 
 // dirHoldsNamedFloor reports whether p names an existing directory containing
@@ -476,10 +485,14 @@ func (f creationFloors) unlink(dirfd int, call pathCall) pathResult {
 		return errnoResult(err)
 	}
 	defer p.close()
+	if pin := f.pinnedAncestorForMove(p.path, false); pin != "" {
+		p.path = pin
+		return refusal(refusalUnlink, p)
+	}
 	if f.refuses(renameSource, p.path) {
 		return refusal(refusalUnlink, p)
 	}
-	return f.tempWriteResult(unix.Unlinkat(p.fd, p.base, int(call.Flags)), refusalUnlink, p)
+	return f.writeResult(unix.Unlinkat(p.fd, p.base, int(call.Flags)), refusalUnlink, p)
 }
 
 func (f creationFloors) truncate(dirfd int, call pathCall) pathResult {
@@ -499,26 +512,31 @@ func (f creationFloors) truncate(dirfd int, call pathCall) pathResult {
 	}
 	fd, err := unix.Openat(p.fd, p.base, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return f.tempWriteResult(err, refusalCreate, p)
+		return f.writeResult(err, refusalCreate, p)
 	}
 	defer func() { _ = unix.Close(fd) }()
-	return f.tempWriteResult(unix.Ftruncate(fd, int64(call.Dev)), refusalCreate, p)
+	return f.writeResult(unix.Ftruncate(fd, int64(call.Dev)), refusalCreate, p)
 }
 
-// Report only a kernel-denied write whose pinned parent lies on a read-only
-// shared temp mount. A permission error from the file itself needs no grant.
-func (f creationFloors) tempWriteResult(err error, operation string, parents ...parent) pathResult {
+// Report a kernel-denied write whose pinned parent lies on a read-only mount
+// beyond the granted write geometry.
+func (f creationFloors) writeResult(err error, operation string, parents ...parent) pathResult {
 	result := errnoResult(err)
 	if !errors.Is(err, unix.EROFS) {
 		return result
 	}
 	for _, p := range parents {
-		if underAny(p.path, f.sharedTemp) && readOnlyMount(p.fd, "") {
+		if f.outsideWriteGrants(p.path) && readOnlyMount(p.fd, "") {
 			result.Refusal = &Refusal{Operation: operation, Target: p.path}
 			break
 		}
 	}
 	return result
+}
+
+func (f creationFloors) outsideWriteGrants(path string) bool {
+	return filepath.IsAbs(path) && !strings.HasSuffix(path, " (deleted)") &&
+		!underAny(path, f.writeRoots) && !slices.Contains(f.writeFiles, path)
 }
 
 func (f creationFloors) metadata(dir int, call pathCall) pathResult {
@@ -535,7 +553,7 @@ func (f creationFloors) metadata(dir int, call pathCall) pathResult {
 		return pathResult{}
 	}
 	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
-	if err != nil || strings.HasSuffix(path, " (deleted)") || !underAny(path, f.sharedTemp) {
+	if err != nil || !f.outsideWriteGrants(path) {
 		return pathResult{}
 	}
 	return pathResult{Errno: int(unix.EROFS), Refusal: &Refusal{Operation: call.Content, Target: path}}

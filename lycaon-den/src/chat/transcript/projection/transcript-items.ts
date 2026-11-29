@@ -5,6 +5,8 @@ import { hasLiveCommandActivities } from "../../tool/command-activity-live.ts";
 import { noteToolCallShownInFlight, PROGRAM_ACTIVITY_TOOLS, shouldOmitToolPartFromTranscript, wasToolCallShownInFlight } from "../../tool/tool-transcript-visibility.ts";
 import { foldFileEdits } from "../../file-edit/file-edit-fold.ts";
 import { omitIndexWarmingFromTranscript, projectActivitySpans } from "../../tool/activity-span-model.ts";
+import { projectActivityGroups } from "./activity-group-projection.ts";
+import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.ts";
 import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
 import type { TranscriptLayout } from "../layout/transcript-layout.ts";
 import { toolPartFromCall, toolPartStableId } from "../../tool/tool-part-model.ts";
@@ -13,6 +15,7 @@ import { isDenTranscriptMessage, isInternalTranscriptUserMessage, isWorkflowBoun
 import { workflowBoundaryLabel } from "../../workflow/workflow-boundary-label.ts";
 import { coordinatorSlotItem } from "./coordinator-slot.ts";
 import { turnLoadRows } from "../../turnload/turn-load-rows.ts";
+import { projectUserMessageParts } from "../content/user-message-parts.ts";
 import { type TranscriptItem, type RawTranscriptItem, type DisplayTranscriptItem, type TranscriptBuildOptions } from "./transcript-item-model.ts";
 
 function fallbackTranscriptItem(msg: Message): Extract<TranscriptItem, { kind: "fallback" }> {
@@ -145,6 +148,7 @@ function appendToolResultRow(
       key: `checkpoint:${decision.checkpoint_id}`,
       parentMessageId: assistantMessageId,
       call: { tool: toolName, index: Math.max(callIndex, 0), resultMessageId: msg.id },
+      toolCallId,
       meta: enrichCheckpointDecision(decision, call, msg.tool_result),
     });
   }
@@ -164,14 +168,19 @@ function applyVerboseTranscriptVisibility(
   return visible;
 }
 
-/** Apply visibility, then project raw activity into spans. */
-
+/** Apply visibility, then project raw activity into chat groups or worker spans. */
 export function finalizeTranscriptItems(
   items: readonly RawTranscriptItem[],
   opts?: TranscriptBuildOptions,
 ): DisplayTranscriptItem[] {
-  const visible = applyVerboseTranscriptVisibility(items, opts ?? {});
-  return projectActivitySpans(visible, { layout: opts?.layout, verboseMode: opts?.verboseMode });
+  const layout = opts?.layout ?? "chat";
+  let visible = applyVerboseTranscriptVisibility(items, opts ?? {});
+  if (layout === "worker") {
+    return projectActivitySpans(visible, { layout, verboseMode: opts?.verboseMode });
+  }
+  const order = opts?.order ?? buildTranscriptOrder(opts?.messages ?? [], { layout, verboseMode: opts?.verboseMode });
+  if (!opts?.order && opts?.messages) visible = sortItemsInOrder(visible, order);
+  return projectActivityGroups(visible, { verboseMode: opts?.verboseMode, order });
 }
 
 /** Pair tool results with assistant calls by durable parent and call identity. */
@@ -331,7 +340,8 @@ export function messagesToTranscriptItems(
 
     if (
       msg.role === "user" &&
-      (msg.content.trim() || (msg.artifact_ids?.length ?? 0) > 0)
+      (msg.content.trim() || (msg.artifact_ids?.length ?? 0) > 0 ||
+        projectUserMessageParts(msg.content, msg.content_parts).copyText.trim())
     ) {
       if (isInternalTranscriptUserMessage(msg)) continue;
       const artifactIds = (msg.artifact_ids ?? []).map((id) => id.trim()).filter(Boolean);

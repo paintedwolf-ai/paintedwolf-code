@@ -3,6 +3,7 @@ package heldcall
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -86,7 +87,7 @@ func TestCallInsideTheBudgetReturnsInlineAndLeavesNoHandle(t *testing.T) {
 	if outcome.Settled == nil || outcome.Settled.Content != "ok" || outcome.Handle != "" {
 		t.Fatalf("outcome = %+v, want an inline result", outcome)
 	}
-	if known, _ := registry.State("s", "held-1"); known {
+	if handles := registry.List("s"); len(handles) != 0 {
 		t.Fatal("an inline call left a handle behind")
 	}
 	if events, _ := rec.snapshot(); len(events) != 0 {
@@ -104,7 +105,7 @@ func TestCallPastTheBudgetIsHeldAndSettlesOnItsOwn(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "run", err)
 	}
-	if outcome.Settled != nil || outcome.Handle != "held-1" {
+	if outcome.Settled != nil || !strings.HasPrefix(outcome.Handle, "held-") {
 		t.Fatalf("outcome = %+v, want a held handle", outcome)
 	}
 	if known, running := registry.State("s", outcome.Handle); !known || !running {

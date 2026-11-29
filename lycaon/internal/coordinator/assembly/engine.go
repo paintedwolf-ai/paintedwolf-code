@@ -72,7 +72,17 @@ type SessionView func(ctx context.Context, sess *api.Session) *catalogview.View
 type AgentsMDIndexInjector func(ctx context.Context, sess *api.Session) (block api.Message, ok bool)
 
 // AgentsMDPoliciesInjector renders current guidance for resolved working scopes.
-type AgentsMDPoliciesInjector func(ctx context.Context, sess *api.Session, history []api.Message) ([]api.Message, error)
+type AgentsMDPoliciesInjector func(ctx context.Context, sess *api.Session, history []api.Message) (AgentsMDPolicyDelivery, error)
+
+// AgentsMDRootPoliciesInjector projects active-root guidance without turn side effects.
+type AgentsMDRootPoliciesInjector func(ctx context.Context, sess *api.Session) AgentsMDPolicyDelivery
+
+// AgentsMD groups project guidance index and policy delivery hooks.
+type AgentsMD struct {
+	Index        AgentsMDIndexInjector
+	Policies     AgentsMDPoliciesInjector
+	RootPolicies AgentsMDRootPoliciesInjector
+}
 
 // SelectionSource exposes the session ledger's current prompt selection.
 type SelectionSource interface {
@@ -86,6 +96,7 @@ type SelectionSource interface {
 type Deliveries struct {
 	SiblingNotes SiblingNoteDeliveryRecorder
 	Messages     MessageDeliveryRecorder
+	Watches      WatchDeliveryRecorder
 }
 
 // WorkerRosterSource returns a coordinator session's bounded worker roster.
@@ -110,8 +121,7 @@ type AssemblyDeps struct {
 	WorkspaceRoots          WorkspaceRootsLoader
 	ProjectOverlayRootPaths ProjectOverlayRootPaths
 	SessionView             SessionView
-	AgentsMDIndex           AgentsMDIndexInjector
-	AgentsMDPolicies        AgentsMDPoliciesInjector
+	AgentsMD                AgentsMD
 	Limits                  func(context.Context, *api.Session) settings.SessionLimits
 	Agents                  AgentProfileResolver
 	Workflows               WorkflowManifestSource
@@ -214,7 +224,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	sess *api.Session,
 	history []api.Message,
 	turnFrame *inject.CoordinatorTurnFrame,
-) ([]api.Message, error) {
+) (retMsgs []api.Message, retErr error) {
 	if e == nil {
 		return history, nil
 	}
@@ -229,6 +239,16 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	turn := e.cache.LoadTurn(sess.ID)
+	hadWatchReservation := turn.PendingWatches.DeliveryID != ""
+	if err := contextAssembler.prepareWatchDelivery(ctx, sess, turn); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if retErr != nil && !hadWatchReservation && turn.PendingWatches.DeliveryID != "" && deps.Deliveries.Watches != nil {
+			_ = deps.Deliveries.Watches.ReleaseWatches(context.WithoutCancel(ctx), sess.ID, turn.PendingWatches)
+			turn.PendingWatches = inject.WatchDelivery{}
+		}
+	}()
 
 	coordinator := surface.IsCoordinatorSession(sess)
 	var err error
@@ -270,8 +290,18 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	out, prefixIdx := contextAssembler.appendPreHistorySystemInjects(ctx, sess, turn, out, 0)
 	lastStableIdx := prefixIdx
 
+	policyDelivery, err := contextAssembler.agentsMDChainInject(ctx, sess, history, turn)
+	if err != nil {
+		return nil, err
+	}
+	preHistoryPolicies, tailPolicies := splitPreHistoryAgentsMDPolicies(policyDelivery)
+	if len(preHistoryPolicies) > 0 {
+		out = append(out, preHistoryPolicies...)
+		lastStableIdx = len(out) - 1
+	}
+
 	tailInjects, err := contextAssembler.buildTailSystemInjects(
-		ctx, sess, coordinatorSurface, frame, pendingKickIDs, history, turn,
+		ctx, sess, coordinatorSurface, frame, pendingKickIDs, history, turn, tailPolicies,
 	)
 	if err != nil {
 		return nil, err
@@ -354,11 +384,31 @@ func (e *AssemblyEngine) EndPromptTurn(sessionID string) {
 	if e == nil {
 		return
 	}
+	deps := e.deps()
 	turn := e.cache.LoadTurn(sessionID)
+	if turn.PendingWatches.DeliveryID != "" && deps.Deliveries.Watches != nil {
+		_ = deps.Deliveries.Watches.ReleaseWatches(context.Background(), sessionID, turn.PendingWatches)
+		turn.PendingWatches = inject.WatchDelivery{}
+	}
 	if family := strings.TrimSpace(turn.CurrentExecutionModeFamily); family != "" {
-		e.deps().ExecutionModes.Save(sessionID, family)
+		deps.ExecutionModes.Save(sessionID, family)
 	}
 	e.cache.EndTurn(sessionID)
+}
+
+// ReleasePendingWatches releases any uncommitted watch batch reserved for sessionID.
+func (e *AssemblyEngine) ReleasePendingWatches(ctx context.Context, sessionID string) error {
+	if e == nil {
+		return nil
+	}
+	deps := e.deps()
+	turn := e.cache.LoadTurn(sessionID)
+	if turn.PendingWatches.DeliveryID == "" || deps.Deliveries.Watches == nil {
+		return nil
+	}
+	err := deps.Deliveries.Watches.ReleaseWatches(context.WithoutCancel(ctx), sessionID, turn.PendingWatches)
+	turn.PendingWatches = inject.WatchDelivery{}
+	return err
 }
 
 // PushModeTransitionCause records an explicit execution-mode entry for the active turn.
@@ -406,6 +456,13 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 			return err
 		}
 		turn.PendingMessages = MessageDelivery{}
+	}
+	if recorder := deps.Deliveries.Watches; recorder != nil && turn.PendingWatches.DeliveryID != "" {
+		if err := recorder.CommitWatches(ctx, sessionID, turn.PendingWatches); err != nil {
+			return err
+		}
+		turn.PendingWatches = inject.WatchDelivery{}
+		turn.WatchRequestSeq++
 	}
 	return nil
 }

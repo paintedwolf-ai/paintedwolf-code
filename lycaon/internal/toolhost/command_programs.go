@@ -6,12 +6,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sshproxy"
 	reposurvey "github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -38,6 +40,7 @@ type programOwnerTools struct {
 	repo       *reposurvey.RepoTool
 	operations mutation.Operations
 	reviewRoot mutation.RedirectRootReview
+	reviewRead mutation.RedirectReadReview
 	catalog    *sourcecatalog.Catalog
 	// git is the Git owner; nil leaves git to its unsupported refusal.
 	git *git.Manager
@@ -45,7 +48,8 @@ type programOwnerTools struct {
 	privateGit *privategit.Manager
 	registry   *tools.DefaultRegistry
 	// spills wraps each program's textutil spill storage when set.
-	spills func(textutil.SpillStorage) textutil.SpillStorage
+	spills   func(textutil.SpillStorage) textutil.SpillStorage
+	startSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 }
 
 func directProgramOutputAdmission(current *tools.ToolContext) tools.CommandOutputAdmission {
@@ -127,13 +131,13 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
 			Natives:         map[string]command.NativeOperation{},
 			Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
-				return &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, Admission: admit, ReviewRoot: t.reviewRoot}
+				return &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
 			},
-			Input:   &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc},
-			Sources: &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc},
+			Input:   &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, ReviewRead: t.reviewRead},
+			Sources: &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, ReviewRead: t.reviewRead},
 			Builtins: func(ports command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
 				builtinTC := ports.ToolContext
-				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC)}
+				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC), ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
 				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Nested: ports.Nested, Publication: builtinPub, Spills: spills}
 				release := func() { _ = baseSpills.Close() }
 				builtins := textOwners.Builtins(text)
@@ -149,7 +153,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return builtins, release, nil
 			},
 			Redirections: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
-				publication := &mutation.Publication{Owners: mutationOwners, Program: mutation.Program{Paths: frame}, Tools: frame.ToolContext(), Admission: admit, ReviewRoot: t.reviewRoot}
+				publication := &mutation.Publication{Owners: mutationOwners, Program: mutation.Program{Paths: frame}, Tools: frame.ToolContext(), Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
 				return publication, publication
 			},
 		}
@@ -257,6 +261,7 @@ func (t programOwnerTools) gitOperation() (func(*mutation.Owners) command.Native
 	owners.Boundary = t.boundary
 	owners.PrivateGit = t.privateGit
 	owners.Launch = command.BindAgentLaunch
+	owners.StartSSH = t.startSSH
 	owners.SecretAsk, owners.SecretMatcher = t.http.SecretAsk, t.http.SecretMatcher
 	registered := func(tool string) bool {
 		if tool == "" || t.registry == nil {

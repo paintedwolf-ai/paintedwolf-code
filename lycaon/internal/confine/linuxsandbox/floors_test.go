@@ -66,3 +66,33 @@ func TestAtOrUnderFoldComparesWholeComponents(t *testing.T) {
 		}
 	}
 }
+
+func TestCreationFloorsHoldPinnedDirectoryEntriesWithoutHoldingTheirChildren(t *testing.T) {
+	t.Parallel()
+	f := newCreationFloors(Filesystem{
+		WriteRoots:      []string{"/home/person"},
+		PinnedAncestors: []string{"/home/person", "/home/person/.config"},
+	})
+	if !f.mayRefuseCreate(".config") {
+		t.Fatal("single-component unlink must take the path decision")
+	}
+	for _, tc := range []struct {
+		path        string
+		destination bool
+		want        string
+	}{
+		{"/home/person/.config", false, "/home/person/.config"},
+		{"/home/person/.config", true, "/home/person/.config"},
+		{"/home/person", false, "/home/person"},
+		{"/home", true, "/home/person"},
+		{"/home/person/.config/other-app", true, ""},
+		{"/home/person/.config-other", false, ""},
+	} {
+		if got := f.pinnedAncestorForMove(tc.path, tc.destination); got != tc.want {
+			t.Errorf("pin for %q (destination=%t) = %q, want %q", tc.path, tc.destination, got, tc.want)
+		}
+	}
+	if f.refuses(createDirectory, "/home/person/.config/other-app") {
+		t.Fatal("ordinary descendants must stay writable")
+	}
+}

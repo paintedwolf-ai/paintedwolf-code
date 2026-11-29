@@ -59,7 +59,7 @@ def prepare_cross_session_job_handle(application, db_path, *, project_dir, creat
     other_handle, other_usable = '', False
     try:
         application.request(f'/v1/sessions/{sid2}/prompts', {'operation_id': str(uuid.uuid4()), 'text': 'Cross-session Q16 handle witness.'})
-        send_calls(application, sid2, [{'name': 'update_progress', 'args': {'content': '- [ ] Cross-session witness'}}])
+        send_calls(application, sid2, [{'name': 'update_progress', 'args': {'replace': [{'label': 'Cross-session witness'}]}}])
         send_calls(application, sid2, [{'name': 'command', 'args': {'command': 'export FIXTURE=other; fixture-job & job=$!; wait "$job"'}}])
         h2 = _read_handles(db_path, sid2)
         if h2:

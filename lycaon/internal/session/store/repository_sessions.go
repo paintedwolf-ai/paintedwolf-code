@@ -6,18 +6,24 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/attention"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SessionRepository persists session identity, lifecycle and workspace binding.
 type SessionRepository interface {
+	scratch.Names
+	DB() db.Handle
 	SessionEventsOutboxed() bool
 	AdmitModeInTx(ctx context.Context, tx *sql.Tx, id string, mode *api.SessionMode, validate func(api.SessionMode) error) error
 	Create(ctx context.Context, req api.CreateSessionRequest, projectID string) (*api.Session, error)
 	CreateChild(ctx context.Context, parent *api.Session, req api.SpawnChildRequest) (*api.Session, error)
 	CreateWithStatus(ctx context.Context, req api.CreateSessionRequest, projectID string, status api.SessionStatus) (*api.Session, error)
+	CreateReserved(ctx context.Context, id string, req api.CreateSessionRequest, projectID string, status api.SessionStatus, commit func(context.Context, *sql.Tx) error) (*api.Session, error)
 	Delete(ctx context.Context, id string) error
 	DeleteWorktreeBinding(ctx context.Context, sessionID string) error
+	RetireWorktreeBinding(ctx context.Context, sessionID string) error
 	ExistingSessionIDs(ctx context.Context, ids []string) (map[string]bool, error)
 	Get(ctx context.Context, id string) (*api.Session, error)
 	GetWorktreeBinding(ctx context.Context, sessionID string) (*WorktreeBinding, bool, error)
@@ -26,6 +32,7 @@ type SessionRepository interface {
 	List(ctx context.Context) ([]*api.Session, error)
 	ListAttentionCandidates(ctx context.Context) ([]attention.Candidate, error)
 	ListBusySessionIDs(ctx context.Context, limit int) ([]string, error)
+	ListPreparingSessionIDs(ctx context.Context) ([]string, error)
 	ListProjectSummaries(ctx context.Context, q SummaryQuery) (SummaryPage, error)
 	MarkSessionSeen(ctx context.Context, id string, seenAt time.Time) error
 	MovePinnedSession(ctx context.Context, id string, position int) error

@@ -2,10 +2,11 @@ package hitl
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/confine"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/confine"
 )
 
 func (o ApprovalOption) validateGrantIdentities() error {
@@ -32,7 +33,7 @@ func (o ApprovalOption) validateKind() error {
 			AuthorityReadPathChat, AuthorityLocalListenChat, AuthorityLoopbackConnectChat, AuthorityGrantedPath,
 			AuthorityTrustDestination:
 			reusable = true
-		case AuthorityCurrentAction, AuthoritySocketPermit, AuthorityDirectIPPermit, AuthorityAskQuiet:
+		case AuthorityCurrentAction, AuthoritySocketPermit, AuthorityDirectIPPermit, AuthorityControlPlanePermit, AuthorityAskQuiet:
 		}
 	}
 	switch o.Kind {
@@ -105,7 +106,10 @@ func (o ApprovalOption) validateKind() error {
 }
 
 func (d ApprovalAuthorityDelta) validate() error {
-	if d.ExecutionID != "" && ((d.Kind != AuthoritySocketPermit && d.Kind != AuthorityDirectIPPermit) || !d.PermitIdentity().Valid()) {
+	if d.ControlPlaneAccess != nil && d.Kind != AuthorityControlPlanePermit {
+		return fmt.Errorf("control-plane binding requires current-action authority")
+	}
+	if d.ExecutionID != "" && ((d.Kind != AuthoritySocketPermit && d.Kind != AuthorityDirectIPPermit && d.Kind != AuthorityControlPlanePermit) || !d.PermitIdentity().Valid()) {
 		return fmt.Errorf("execution identity is valid only on exact one-action authority")
 	}
 
@@ -122,6 +126,19 @@ func (d ApprovalAuthorityDelta) validate() error {
 	if d.AskQuiet != nil {
 		if err := ValidateElevatedEffects(d.AskQuiet.ElevatedEffects); err != nil {
 			return err
+		}
+	}
+	if len(d.CreateDirectories) != 0 {
+		if d.Kind != AuthorityWriteRootChat {
+			return fmt.Errorf("authority %q cannot create a write-root directory", d.Kind)
+		}
+		seen := make(map[string]bool, len(d.CreateDirectories))
+		for _, dir := range d.CreateDirectories {
+			if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path ||
+				strings.TrimSpace(dir.ParentIdentity) == "" || !slices.Contains(d.WriteRoots, dir.Path) || seen[dir.Path] {
+				return fmt.Errorf("directory creation must name an exact approved write root and its parent identity")
+			}
+			seen[dir.Path] = true
 		}
 	}
 	if d.Kind != AuthorityLocalListenChat && len(d.ListenPorts) != 0 {
@@ -163,6 +180,17 @@ func (d ApprovalAuthorityDelta) validate() error {
 			}
 		} else if !d.hasGrant() || strings.TrimSpace(d.ChatSession()) == "" || d.SessionID != "" || d.ToolCallID != "" || d.ActionDigest != "" || len(d.Sockets) != 0 || len(d.WriteRoots) != 0 {
 			return fmt.Errorf("direct-IP chat fields are invalid")
+		}
+	case AuthorityControlPlanePermit:
+		if d.ControlPlaneAccess == nil || !d.ControlPlaneAccess.Binding.ReviewComplete() ||
+			!d.PermitIdentity().Valid() || strings.TrimSpace(d.ActionDigest) == "" ||
+			(d.ControlPlaneAccess.NativeRead && (d.ControlPlaneAccess.Binding.Access != confine.AccessRead || d.ExecutionID == "")) {
+			return fmt.Errorf("control-plane permit is incomplete")
+		}
+		if d.hasGrant() || d.ChatSessionID != "" || d.DirectIPLease != nil || len(d.Sockets) != 0 ||
+			len(d.WriteRoots) != 0 || len(d.ReadPaths) != 0 || len(d.ListenPorts) != 0 ||
+			len(d.ConnectPorts) != 0 || d.AskQuiet != nil || d.GrantedPath != nil || d.TrustDestination != nil || d.TTLSeconds != 0 {
+			return fmt.Errorf("control-plane permit contains unrelated authority")
 		}
 	case AuthorityWriteRootChat:
 		if !d.hasGrant() ||

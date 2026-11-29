@@ -51,6 +51,7 @@ type programEvaluation struct {
 	run            *programRun
 	call           *programCall
 	park           *programPark
+	untilComplete  bool
 	plan           commandsurface.ProgramSnapshot
 	ports          commandprogram.EvaluationPorts
 	dispatcher     *ProgramDispatcher
@@ -61,7 +62,9 @@ type programEvaluation struct {
 	paths          *projectpaths.ProgramPaths
 	verification   *programVerificationSource
 	failureAttempt *commandFailureAttempt
-	release        func()
+	// stages carries the program's external stages into its job if it continues.
+	stages  *stageTracker
+	release func()
 	// callTC is the call's own tool context; evaluation writes its effects to
 	// run.tc's private outcome, which is merged into the call when it returns.
 	callTC tools.ToolContext
@@ -69,6 +72,7 @@ type programEvaluation struct {
 
 type programSettlement struct {
 	outcome         ProgramOutcome
+	comparison      bool
 	releaseFeedback func()
 }
 
@@ -80,6 +84,7 @@ type programEnding struct {
 	finishedAt time.Time
 	personWait time.Duration
 	encodeOnce sync.Once
+	recordOnce sync.Once
 	encoded    string
 	encodeErr  error
 }
@@ -118,7 +123,8 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	defer budget.Close()
 	expired := budget.Expired()
 	e.waits = &programWaits{budget: budget}
-	e.ctx = hitl.WithHumanWaitObserver(e.ctx, e.waits)
+	e.stages = &stageTracker{}
+	e.ctx = withStageTracker(hitl.WithHumanWaitObserver(e.ctx, e.waits), e.stages)
 	//nolint:contextcheck // Detached evaluation outlives a parked call.
 	go func() {
 		ending.settlement, ending.err = r.finish(e)
@@ -135,13 +141,24 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 			case <-ending.done:
 				waiting = false
 			default:
-				if callCtx.Err() == nil {
-					return r.continueProgram(callCtx, e, ending, startedAt)
+				if callCtx.Err() != nil {
+					expired = nil
+					continue
 				}
-				expired = nil
+				if e.untilComplete {
+					parked, ok, waitEnded := r.parkProgram(callCtx, e, ending, nil)
+					if ok {
+						return parked, nil
+					}
+					if waitEnded {
+						expired = nil
+						continue
+					}
+				}
+				return r.continueProgram(callCtx, e, ending, startedAt)
 			}
 		case blocked := <-e.park.parks:
-			if parked, ok := r.parkProgram(callCtx, e, ending, blocked); ok {
+			if parked, ok, _ := r.parkProgram(callCtx, e, ending, blocked); ok {
 				return parked, nil
 			}
 		}
@@ -153,9 +170,13 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
 	}
-	r.reviewSharedTemp(callCtx, e.callTC, e.run.tool, e.run.source, false)
+	r.reviewProgramPathRefusals(callCtx, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
+	stateGrepStops(e)
+	if ending.err == nil {
+		handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
+	}
 	return ending.content()
 }
 
@@ -171,41 +192,50 @@ func stateGitNoRepository(e *programEvaluation) {
 
 // parkProgram ends the call's turn on the session's wait lease. The program
 // keeps running under supervision; its end settles the lease. A wait that
-// ended before the park claimed it, or a session that cannot park, keeps the
-// program in the foreground.
-func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluation, ending *programEnding, blocked *blockedWait) (string, bool) {
+// ended before the park claimed it returns waitEnded=true so the caller can
+// collect the inline result; a session that cannot park keeps existing behavior.
+func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluation, ending *programEnding, blocked *blockedWait) (string, bool, bool) {
 	if r.Parking == nil || callCtx.Err() != nil {
-		return "", false
+		return "", false, false
 	}
 	select {
 	case <-ending.done:
-		// The wait ended before the park; the result belongs to the call.
-		return "", false
+		// The program ended before the park; the result belongs to the call.
+		return "", false, true
 	default:
 	}
-	run, state := e.run, blocked.state
+	run := e.run
 	programID := run.root.Identity.ProgramID
+	reason := run.source
+	var wakeUntil time.Time
+	claim := e.park.claimProgram
+	if blocked != nil {
+		reason = blocked.state.Statement
+		wakeUntil = blocked.state.Until
+		claim = func() bool { return e.park.claim(blocked) }
+	}
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
-		ProgramID: programID, Reason: state.Statement,
-		Claim:     func() bool { return e.park.claim(blocked) },
+		ProgramID: programID, Reason: reason,
+		Claim:     claim,
 		Interrupt: func(ctx context.Context) string { return r.interruptProgram(ctx, run, ending) },
 	})
 	if err != nil {
 		e.park.release()
-		if !errors.Is(err, tools.ErrParkUnavailable) && !errors.Is(err, tools.ErrWaitEnded) {
+		if errors.Is(err, tools.ErrWaitEnded) {
+			return "", false, true
+		}
+		if !errors.Is(err, tools.ErrParkUnavailable) {
 			slog.WarnContext(callCtx, "command program stays in the foreground", "program_id", programID, "error", err)
 		}
-		return "", false
+		return "", false, false
 	}
 	e.call.detach()
 	settleCtx := context.WithoutCancel(callCtx)
 	go func() {
 		<-ending.done
-		r.recordParkedRun(settleCtx, run)
-		r.recordDetachedEffects(settleCtx, run)
-		content, err := ending.content()
-		parked.Settle(settleCtx, content, err)
+		r.settleParked(settleCtx, run, ending, parked)
 	}()
+	e.stages.onHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, parked) })
 	if out := e.callTC.Effects.Out; out != nil {
 		out.MergeChild(run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
 		if receipt, err := r.Recorder.ActivitySummary(callCtx, run.tc.Identity.SessionID, programID); err == nil {
@@ -214,18 +244,19 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	e.observeRunningConfinement()
 	stateGitNoRepository(e)
-	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: state.Statement, LeaseID: parked.LeaseID()}
+	stateGrepStops(e)
+	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
 	if run.tool == "verify" {
 		result.ResultVersion = 2
 	}
-	if !state.Until.IsZero() {
-		result.WakeAt = state.Until.UTC().Format(time.RFC3339)
+	if !wakeUntil.IsZero() {
+		result.WakeAt = wakeUntil.UTC().Format(time.RFC3339)
 	}
 	content, err := surveyjson.Marshal(result)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
-	return string(content), true
+	return string(content), true, false
 }
 
 // interruptProgram stops a parked program at its waiting statement and
@@ -249,6 +280,14 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 		return ""
 	}
 	return result
+}
+
+func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *programRun, ending *programEnding) {
+	ending.recordOnce.Do(func() {
+		r.recordParkedRun(ctx, run)
+		r.recordDetachedEffects(ctx, run)
+		r.reviewProgramPathRefusals(ctx, run)
+	})
 }
 
 // recordParkedRun records the run evidence an inline call would have stamped.
@@ -278,12 +317,12 @@ func (r *ProgramRuntime) recordDetachedEffects(ctx context.Context, run *program
 
 // ReceiptResult is a program's result as its durable receipts record it, for
 // a program whose live result the host no longer holds, such as one a restart
-// interrupted. Its children's outcomes stay in the receipt page.
+// interrupted.
 func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID string) (string, error) {
 	if r == nil || r.Recorder == nil {
 		return "", fmt.Errorf("command program runtime is not configured")
 	}
-	projection, err := r.Recorder.ProjectProgram(ctx, sessionID, programID, 1)
+	projection, err := r.Recorder.ProjectProgram(ctx, sessionID, programID, 4)
 	if err != nil {
 		return "", err
 	}
@@ -297,9 +336,17 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 		}
 	}
 	outcome := ProgramOutcome{
-		ProgramID: programID, State: projection.Program.State, Status: 130, StopCode: projection.Program.StopCode,
+		ProgramID: programID, DetailRef: projection.DetailReference, State: projection.Program.State, Status: 130, StopCode: projection.Program.StopCode,
 		ExecutedChildren: projection.ExecutedChildren, CompletedEffects: projection.CompletedEffects,
 		UncertainEffects: projection.UncertainEffects, NativeGaps: projection.NativeGaps,
+		OmittedNonzeroExecutions: projection.OmittedNonzero,
+	}
+	for _, child := range projection.Nonzero {
+		observed, err := projectNonzeroExecution(programID, child)
+		if err != nil {
+			return "", err
+		}
+		outcome.NonzeroExecutions = append(outcome.NonzeroExecutions, observed)
 	}
 	outcome.Outputs = projection.Program.Outputs
 	for _, window := range outcome.Outputs {
@@ -390,7 +437,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	if run.tool == "verify" {
 		outcome.ResultVersion = 2
 	}
-	settlement := programSettlement{outcome: outcome}
+	settlement := programSettlement{outcome: outcome, comparison: result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication}
 	if refusal != nil {
 		settlement.releaseFeedback = sync.OnceFunc(releaseFeedback)
 	} else {
@@ -442,7 +489,11 @@ func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resol
 	case outcome.Status != 0:
 		verdict = api.SourceVerdictFailed
 	}
-	run := &tools.SourceRunCapture{CheckID: tc.Identity.ToolCallID, ProgramID: outcome.ProgramID, IsCheck: tc.Execution.VerificationCheck, Command: source, ExitCode: outcome.Status, Verdict: verdict, Cwd: cwd.DisplayPath}
+	run := &tools.SourceRunCapture{
+		CheckID: tc.Identity.ToolCallID, ProgramID: outcome.ProgramID, IsCheck: tc.Execution.VerificationCheck,
+		Command: source, ExitCode: outcome.Status, Verdict: verdict, Cwd: cwd.DisplayPath,
+		UserIntentID: tc.Turn.UserIntentID, WorkflowRunID: tc.Turn.WorkflowRunID,
+	}
 	run.SourceRevision, run.SourceRootDigest = identity.Revision, identity.Root
 	tc.Effects.Out.SourceRun = run
 	if tc.Execution.VerificationCheck && verdict == api.SourceVerdictUnverifiable {

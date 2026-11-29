@@ -35,6 +35,7 @@ type worktreeWatcher struct {
 	scope           *sourcescope.Scope
 	reported        bool
 	faulted         bool
+	closed          bool
 	starting        bool
 	// overflowed holds between a dropped event window and the resync that
 	// closes it; overflows counts the windows for diagnostics.
@@ -44,9 +45,19 @@ type worktreeWatcher struct {
 	// lack of per-user watch capacity, until a later registration succeeds.
 	watchLimit    bool
 	limitReported bool
-	refs          refObserver
-	debounce      *debouncer
-	syncCh        chan chan struct{}
+	streamErrors  uint64
+	// rootInfo is the directory identity captured when the root bound; a stat
+	// failure or identity change (e.g. unmounted volume) marks the watcher faulted.
+	rootInfo os.FileInfo
+	// A native removal can erase the root registration before a health check.
+	rootWatchRemoved bool
+	// faultedInfo records the directory identity observed when an outage
+	// faulted an existing mountpoint path, so rebind waits for a new mount.
+	faultedInfo os.FileInfo
+	refs        refObserver
+	debounce    *debouncer
+	loopContext context.Context
+	syncCh      chan chan SettleStatus
 }
 
 func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *watchfd.Budget) (*worktreeWatcher, error) {
@@ -62,6 +73,7 @@ func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *w
 	if err != nil {
 		physicalRoot = root
 	}
+	rootInfo, _ := os.Stat(root)
 	w := &worktreeWatcher{
 		scope:     sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
 		root:      root,
@@ -71,8 +83,9 @@ func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *w
 		recursive: watchfd.Recursive,
 		done:      make(chan struct{}),
 		watched:   map[string]int{},
+		rootInfo:  rootInfo,
 		refs:      refObserver{root: root, physicalRoot: physicalRoot},
-		syncCh:    make(chan chan struct{}),
+		syncCh:    make(chan chan SettleStatus),
 	}
 	if w.addMeasuredDir(root) != addRegistered {
 		w.setTruncated(1)
@@ -197,6 +210,9 @@ func (w *worktreeWatcher) forgetRemovedTree(path string) {
 		w.refs.forget(watched)
 		w.spent -= cost
 		w.budget.Give(cost)
+		if watched == w.root {
+			w.rootWatchRemoved = true
+		}
 	}
 }
 
@@ -221,9 +237,108 @@ func (w *worktreeWatcher) noteUnwatchedDir() {
 }
 
 func (w *worktreeWatcher) coverage() WatchCoverage {
+	healthy := w.verifyRootHealth()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.coverageLocked()
+	coverage := w.coverageLocked()
+	coverage.Complete = healthy && coverage.Complete
+	return coverage
+}
+
+// verifyRootHealth detects root outages (missing root directory, mountpoint
+// identity change, or dropped root registration) and transitions the watcher
+// into its faulted state with a bare resync. Closed watchers suppress late
+// health transitions and notifications.
+func (w *worktreeWatcher) verifyRootHealth() bool {
+	if w == nil || w.root == "" {
+		return true
+	}
+	w.mu.Lock()
+	if w.closed || (w.faulted && (w.faultedInfo != nil || w.rootInfo == nil)) {
+		w.mu.Unlock()
+		return false
+	}
+	alreadyFaulted := w.faulted
+	_, watched := w.watched[w.root]
+	rootWatchRemoved := w.rootWatchRemoved
+	rootInfo := w.rootInfo
+	w.mu.Unlock()
+	if !watched && !rootWatchRemoved && rootInfo == nil {
+		return true
+	}
+	watchLost := rootWatchRemoved || (watched && w.watcher != nil && !w.watcher.HasWatch(w.root))
+	currentInfo, statErr := os.Stat(w.root)
+	rootMissing := statErr != nil || !currentInfo.IsDir()
+	identityChanged := !rootMissing && rootInfo != nil && !os.SameFile(rootInfo, currentInfo)
+	if !alreadyFaulted && !watchLost && !rootMissing && !identityChanged {
+		return true
+	}
+	transitioned := false
+	w.mu.Lock()
+	if !w.closed {
+		// The underlying mountpoint can become visible after the native
+		// event has already faulted the missing root. Keep that identity
+		// fenced until a remount changes it again.
+		if identityChanged && w.faultedInfo == nil {
+			w.faultedInfo = currentInfo
+		}
+		if !w.faulted {
+			w.faulted = true
+			transitioned = true
+		}
+	}
+	w.mu.Unlock()
+	if transitioned {
+		slog.Warn("worktree watcher root unavailable or unmounted",
+			"root", w.root, "watch_lost", watchLost, "root_missing", rootMissing, "identity_changed", identityChanged)
+		w.notifyResync()
+	}
+	return false
+}
+
+// needsRebind reports whether an existing root watcher has lost coverage and
+// the root directory is now available to bind a fresh stream.
+func (w *worktreeWatcher) needsRebind() bool {
+	if w == nil || w.root == "" {
+		return false
+	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		return false
+	}
+	alreadyFaulted := w.faulted
+	faultedInfo := w.faultedInfo
+	rootInfo := w.rootInfo
+	rootWatchRemoved := w.rootWatchRemoved
+	_, watched := w.watched[w.root]
+	w.mu.Unlock()
+
+	currentInfo, statErr := os.Stat(w.root)
+	if statErr != nil || !currentInfo.IsDir() {
+		w.verifyRootHealth()
+		return false
+	}
+	if alreadyFaulted {
+		if faultedInfo != nil && os.SameFile(faultedInfo, currentInfo) {
+			return false
+		}
+		return true
+	}
+	watchLost := rootWatchRemoved || (watched && w.watcher != nil && !w.watcher.HasWatch(w.root))
+	identityChanged := rootInfo != nil && !os.SameFile(rootInfo, currentInfo)
+	return watchLost || identityChanged
+}
+
+func (w *worktreeWatcher) notifyResync() {
+	if w.debounce != nil {
+		w.debounce.NotifyWorktreeChanges(w.loopContext, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+		return
+	}
+	Notify(w.loopContext, Event{
+		ProjectDir: w.root, Kind: WorktreeChanged,
+		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher,
+	})
 }
 
 // watchesDir reports whether writes in one absolute directory reach the epoch.
@@ -300,16 +415,7 @@ func (w *worktreeWatcher) loop(ctx context.Context) {
 			if !ok {
 				return
 			}
-			if errors.Is(err, fsnotify.ErrEventOverflow) {
-				w.recoverOverflow(ctx)
-				continue
-			}
-			w.mu.Lock()
-			w.faulted = true
-			w.mu.Unlock()
-			slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root", w.root, "error", err)
-			w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
-			w.refs.reconcile(ctx, w.addMeasuredDir)
+			w.handleWatcherError(ctx, err)
 		case _, ok := <-w.watcher.ResyncChannel():
 			if !ok {
 				return
@@ -317,13 +423,30 @@ func (w *worktreeWatcher) loop(ctx context.Context) {
 			w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 			w.refs.reconcile(ctx, w.addMeasuredDir)
 		case ack := <-w.syncCh:
-			ok := w.drainPending(ctx)
-			close(ack)
-			if !ok {
+			status := w.drainPending(ctx)
+			ack <- status
+			if status == SettleUnsettled {
 				return
 			}
 		}
 	}
+}
+
+func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
+	overflow := errors.Is(err, fsnotify.ErrEventOverflow)
+	w.mu.Lock()
+	w.streamErrors++
+	if !overflow {
+		w.faulted = true
+	}
+	w.mu.Unlock()
+	if overflow {
+		w.recoverOverflow(ctx)
+		return
+	}
+	slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root", w.root, "error", err)
+	w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+	w.refs.reconcile(ctx, w.addMeasuredDir)
 }
 
 func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Event) {
@@ -335,7 +458,15 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 		return
 	}
 	if ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+		// A recursive stream can replay a rename from before this binding.
+		// Keep the registration if the root still has its captured identity.
+		if ev.Name == w.root && w.recursive && w.verifyRootHealth() {
+			return
+		}
 		w.forgetRemovedTree(ev.Name)
+		if ev.Name == w.root && !w.verifyRootHealth() {
+			return
+		}
 	}
 	parent := filepath.Dir(ev.Name)
 	if watchfd.EntryDescriptors && ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 && w.watchesDir(parent) {
@@ -372,10 +503,10 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 		// its ref surfaces.
 		w.refs.arm(w.addMeasuredDir)
 	}
-	if ev.Op&fsnotify.Create != 0 && isDir && !w.recursive && w.scope.BoundaryDir(relSlash) == "" {
-		if w.addMeasuredDir(ev.Name) != addRegistered {
-			w.noteUnwatchedDir()
-		}
+	if ev.Op&fsnotify.Create != 0 && isDir && !w.recursive && w.scope.BoundaryDir(relSlash) == "" && !w.isWatched(ev.Name) {
+		changes := w.adoptCreatedTree(ev.Name, relSlash)
+		w.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
+		return
 	}
 	w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
 }
@@ -416,6 +547,9 @@ func classifyWatcherChange(op fsnotify.Op, isDir bool, statErr error) WorktreeCh
 
 func (w *worktreeWatcher) close() {
 	w.once.Do(func() {
+		w.mu.Lock()
+		w.closed = true
+		w.mu.Unlock()
 		w.refs.close()
 		if w.watcher != nil {
 			_ = w.watcher.Close()

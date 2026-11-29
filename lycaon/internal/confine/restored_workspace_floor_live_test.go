@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -204,7 +205,7 @@ func kernelScript(t *testing.T, helper string, c confine.Confinement, attempt st
 	t.Helper()
 	const allowedMark, refusedMark = "kernel-allowed ", "kernel-refused "
 	script := `for p in "$@"; do if ` + attempt + `; then echo "` + allowedMark + `$p"; else echo "` + refusedMark + `$p"; fi; done`
-	cmd, cleanup, err := confine.Command(context.Background(), helper, "/bin/sh", append([]string{"-c", script, "sh"}, paths...), c)
+	cmd, cleanup, err := confinetest.Command(context.Background(), helper, "/bin/sh", append([]string{"-c", script, "sh"}, paths...), c)
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	out, err := cmd.CombinedOutput()

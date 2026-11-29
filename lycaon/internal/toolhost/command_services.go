@@ -3,19 +3,26 @@ package toolhost
 import (
 	"context"
 	"fmt"
-
-	"github.com/lycaon/lycaon/internal/commandprogram"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // CommandServices owns native command configuration and background lifecycle.
@@ -57,15 +64,21 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 		return
 	}
 	if programs := r.programs(); programs != nil {
-		programs.SharedTemp = writeRoot
+		programs.PathRefusals = writeRoot
 	}
 	if r.paths != nil {
 		r.paths.SetSessionWriteRootOverlay(writeRoot.SessionWriteRoots)
 		r.paths.SetWriteRootPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, root string) (toolexecution.PathPreflightResult, error) {
+			declared, _ := capabilityrequest.ParseCapabilityRequest(args)
+			inputs := tools.ActionConfineInputsForContext(tc, nil)
+			executionID, scope := controlPlaneReviewScope(tc, inputs)
 			result, err := writeRoot.Authorize(ctx, command.SandboxWriteRootAsk{
 				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedWriteRoot: root,
+				DeclaredDirectory: declared != nil && slices.Contains(declared.DirectoryWriteRoots, root),
+				ReviewExecutionID: toolexecution.RedirectReviewExecution(ctx),
+				ExecutionID:       executionID, ControlPlaneScope: scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
 			})
@@ -75,15 +88,21 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				ApprovalResolvedBy: result.ApprovalResolvedBy,
 				DeniedRules:        result.DeniedRules,
 				UserGuidance:       result.UserGuidance,
+				ControlPlanePermit: result.ControlPlanePermit,
 			}, err
 		})
 		r.paths.SetSessionReadPathOverlay(writeRoot.SessionReadPaths)
 		r.paths.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, path string) (toolexecution.PathPreflightResult, error) {
+			inputs := tools.ActionConfineInputsForContext(tc, nil)
+			executionID, scope := controlPlaneReviewScope(tc, inputs)
 			result, err := writeRoot.AuthorizeRead(ctx, command.SandboxReadPathAsk{
-				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
+				NativeRead: tc.NativeControlPlaneReadIdentity().NativeRead,
+				SessionID:  tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedReadPath: path,
-				ReadDenyPaths:      tools.ActionConfineInputsForContext(tc, nil).ReadDenyPaths,
+				ExecutionID:        executionID,
+				ReadDenyPaths:      inputs.ReadDenyPaths,
+				ControlPlaneScope:  scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
 			})
@@ -93,8 +112,19 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				ApprovalResolvedBy: result.ApprovalResolvedBy,
 				DeniedRules:        result.DeniedRules,
 				UserGuidance:       result.UserGuidance,
+				ControlPlanePermit: result.ControlPlanePermit,
 			}, err
 		})
+	}
+}
+
+func controlPlaneReviewScope(tc tools.ToolContext, inputs hitl.ActionConfineInputs) (string, confine.ControlPlaneAccessScope) {
+	executionID := tc.EffectActionID()
+	if executionID == tc.Identity.ToolCallID {
+		executionID = ""
+	}
+	return executionID, confine.ControlPlaneAccessScope{
+		Roots: inputs.Roots, View: inputs.View, SessionScratch: inputs.SessionScratchRoot, SessionOutput: inputs.SessionOutputRoot,
 	}
 }
 
@@ -136,6 +166,8 @@ type ProgramServices struct {
 	ExternalHidden bool
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
+	// GitStartSSH starts the managed Git SSH service; nil uses gitexec.StartAgentSSH.
+	GitStartSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 }
 
 func (r *CommandServices) programs() *command.ProgramRuntime {
@@ -162,9 +194,11 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	programs.Supervisor.Interrupter = services.Recorder
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
+	r.owners.startSSH = services.GitStartSSH
 	if programs.Executor != nil {
 		programs.Executor.Metadata.SetCommandExternalHidden(services.ExternalHidden)
 		r.owners.reviewRoot = programs.Executor.Boundary.ReviewRedirectRoot
+		r.owners.reviewRead = programs.Executor.Boundary.ReviewRedirectRead
 	}
 	owners, err := r.owners.compose(services.Recorder)
 	if err != nil {
@@ -186,6 +220,20 @@ func (r *CommandServices) SetProgramParking(parking tools.ProgramParking) {
 func (r *CommandServices) SetProgramEffects(effects tools.ProgramEffectSink) {
 	if programs := r.programs(); programs != nil {
 		programs.Effects = effects
+	}
+}
+
+// SetDerivedWatches connects command job handoffs and shell joins to the watch store.
+func (r *CommandServices) SetDerivedWatches(registrar command.DerivedWatchRegistrar) {
+	if programs := r.programs(); programs != nil {
+		programs.SetDerivedWatches(registrar)
+	}
+}
+
+// SetProgramPostTool enriches settled parked programs with post-tool policy guidance.
+func (r *CommandServices) SetProgramPostTool(fn func(context.Context, *api.Session, string, map[string]any, string, int, guidance.ToolResultFacts) (string, guidance.ToolResultFacts)) {
+	if programs := r.programs(); programs != nil {
+		programs.PostTool = fn
 	}
 }
 
@@ -213,7 +261,6 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 		programs.Executor = executor
 		executor.SetProgramEntry("command", command.CaptureInvocation)
 		executor.SetProgramEntry("verify", nil)
-		executor.SetProgramEntry("inspect_source", native.InspectsGitHead)
 		for _, tool := range formTools {
 			executor.SetProgramEntry(tool.name, nil)
 		}

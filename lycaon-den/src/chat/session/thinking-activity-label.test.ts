@@ -16,7 +16,7 @@ import {
   findLatestRunningToolInTurn,
   formatThinkingLabel,
   resolveThinkingActivityLabel,
-  waitToolRunningLabel,
+  selectThinkingActivityCandidate,
 } from "./thinking-activity-label.ts";
 
 function assistantWithTool(
@@ -97,29 +97,26 @@ describe("thinking-activity-label", () => {
     ).toBe("Running tests · ./task check-fast...");
   });
 
-  it("maps wait conditions to specific labels", () => {
-    expect(
-      waitToolRunningLabel({ conditions: [{ kind: "process_done" }] }),
-    ).toBe("Waiting for a command to finish");
-    expect(
-      resolveThinkingActivityLabel({
-        messages: [
-          { id: "u1", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "go", created_at: "t" },
-          assistantWithTool("a1", "wait", {
-            conditions: [{ kind: "all_workers_idle" }],
-          }),
-        ],
-      }),
-    ).toBe("Waiting for workers...");
-  });
-
-  it("uses wait reason when conditions have no mapped trigger", () => {
-    expect(
-      waitToolRunningLabel({
-        reason: "parallel scouts finishing survey",
-        until: ["timer"],
-      }),
-    ).toBe("parallel scouts finishing survey");
+  it("labels the host's selected triggers and ignores unadmitted wait arguments", () => {
+    const messages = [assistantWithTool("a1", "wait", {
+      reason: "parallel scouts finishing survey",
+      conditions: [{ kind: "process_done" }],
+    })];
+    expect(resolveThinkingActivityLabel({ messages })).toBe("Waiting...");
+    expect(resolveThinkingActivityLabel({
+      messages,
+      activities: [{
+        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
+        tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["all_workers_idle"],
+      }],
+    })).toBe("Waiting for workers...");
+    expect(resolveThinkingActivityLabel({
+      messages,
+      activities: [{
+        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
+        tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["process_done"],
+      }],
+    })).toBe("Waiting for a command to finish...");
   });
 
   describe("cut marker vs thinking dots", () => {
@@ -201,6 +198,28 @@ describe("thinking-activity-label", () => {
         progressRunning: true,
       }),
     ).toBe("Preparing context...");
+  });
+
+  it.each([
+    { status: "active", source: "host_activity", weight: ACTIVITY_LABEL_WEIGHTS.preparingContext },
+    { status: "done", source: "progress_step", weight: ACTIVITY_LABEL_WEIGHTS.progressStepFirstOpen },
+  ] as const)("follows the $status credential-file wait lease", ({ status, source, weight }) => {
+    const candidate = selectThinkingActivityCandidate({
+      activities: [
+        {
+          activity_id: "activity-1",
+          session_id: "s1",
+          kind: "indexing_credentials",
+          status,
+          started_at: "2026-01-01T00:00:00Z",
+          indexing: { root_id: "r1", root_label: "web-app", directories_visited: 214, credential_files_read: 3 },
+        },
+      ],
+      progressSteps: [{ label: "Run check-fast", state: "pending" }],
+      progressRunning: true,
+    });
+
+    expect(candidate).toMatchObject({ source, weight });
   });
 
   it("shows the local decision over the turn's preparing lease", () => {
@@ -912,19 +931,19 @@ describe("thinking-activity-label", () => {
         .toBe(false);
     });
 
-    it("wait keeps its structured reason and gains no object", () => {
+    it("an unadmitted wait uses the generic label without a structured object", () => {
       expect(
         resolveThinkingActivityLabel({
           messages: turn("wait", { conditions: [{ kind: "process_done" }] }),
         }),
-      ).toBe("Waiting for a command to finish...");
+      ).toBe("Waiting...");
     });
   });
 
   it("findLatestRunningToolInTurn skips orientation tools", () => {
     const messages: Message[] = [
       { id: "u1", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "go", created_at: "t" },
-      assistantWithTool("a1", "update_progress", { content: "- [ ] x" }),
+      assistantWithTool("a1", "update_progress", { replace: [{ label: "x" }] }),
       assistantWithTool("a2", "read", { path: "README.md" }),
     ];
     expect(findLatestRunningToolInTurn(messages)?.tool).toBe("read");
@@ -984,5 +1003,98 @@ describe("thinking-activity-label", () => {
         ],
       }),
     ).toBe("Sending HTTP request · https://api.github.com/repos...");
+  });
+
+  it("indexes tool results in one pass independent of call count and preserves first-match trimmed-ID semantics", () => {
+    const userMsg: Message = {
+      id: "u-turn",
+      role: "user",
+      origin: "user",
+      authority: "user",
+      trust_tier: "trusted",
+      content: "run",
+      created_at: "t",
+    };
+    const calls = Array.from({ length: 100 }, (_, i) => ({
+      id: `call-${i}`,
+      name: "read",
+      args: { path: `file-${i}.ts` },
+    }));
+    const assistantMsg: Message = {
+      id: " a-1 ",
+      role: "assistant",
+      origin: "model",
+      authority: "none",
+      trust_tier: "trusted",
+      content: "",
+      created_at: "t",
+      tool_calls: calls,
+    };
+    const results: Message[] = calls.slice(0, 99).map((c, i) => ({
+      id: `res-${i}`,
+      role: "tool",
+      origin: "tool",
+      authority: "none",
+      trust_tier: "trusted",
+      content: "ok",
+      created_at: "t",
+      tool_result: {
+        tool: "read",
+        assistant_message_id: "a-1",
+        tool_call_id: ` ${c.id} `,
+        content: "ok",
+        outcome: "completed",
+      },
+    }));
+    const raw = [userMsg, assistantMsg, ...results];
+    let arrayReads = 0;
+    const proxied = new Proxy(raw, {
+      get(target, prop) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) arrayReads += 1;
+        return Reflect.get(target, prop);
+      },
+    });
+
+    const found = findLatestRunningToolInTurn(proxied);
+    expect(found?.toolCallId).toBe("call-99");
+    // One indexing pass plus one turn pass: strictly linear, not quadratic in call count.
+    expect(arrayReads).toBeLessThanOrEqual(raw.length * 3);
+  });
+
+  it("refreshes the result index when a tool result is added or replaced in the same array", () => {
+    const messages: Message[] = [
+      {
+        id: "u1",
+        role: "user",
+        origin: "user",
+        authority: "user",
+        trust_tier: "trusted",
+        content: "go",
+        created_at: "t",
+      },
+      assistantWithTool("a1", "read", { path: "main.go" }),
+    ];
+    expect(resolveThinkingActivityLabel({ messages })).toBe("Reading · main.go...");
+
+    // Mutating the same array reference with a completed result clears the running state.
+    const callId = messages[1]!.tool_calls![0]!.id;
+    messages.push({
+      id: "res-1",
+      role: "tool",
+      origin: "tool",
+      authority: "none",
+      trust_tier: "trusted",
+      content: "done",
+      created_at: "t",
+      tool_result: {
+        tool: "read",
+        assistant_message_id: "a1",
+        tool_call_id: callId,
+        content: "done",
+        outcome: "completed",
+      },
+    });
+    expect(findLatestRunningToolInTurn(messages)).toBeUndefined();
+    expect(resolveThinkingActivityLabel({ messages })).toBe("Thinking...");
   });
 });

@@ -34,6 +34,10 @@ func beginTurnSQL(ctx context.Context, s *sqlCore, in TurnStart) (TurnExecution,
 	if in.SessionID == "" || in.ProjectID == "" || !validTurnOrigin(in.Origin) {
 		return TurnExecution{}, fmt.Errorf("turn session, project, and origin are required")
 	}
+	protected, err := s.protectJournal("turn", in.ID, in.ProjectID, in.SessionID, in.InputJSON)
+	if err != nil {
+		return TurnExecution{}, err
+	}
 	unlock, err := lockModeAdmission(ctx, s, in.SessionID)
 	if err != nil {
 		return TurnExecution{}, err
@@ -76,7 +80,7 @@ func beginTurnSQL(ctx context.Context, s *sqlCore, in TurnStart) (TurnExecution,
 	}
 	if err := q.InsertTurn(ctx, db.InsertTurnParams{
 		ID: in.ID, SessionID: in.SessionID, ProjectID: in.ProjectID,
-		Origin: string(in.Origin), InputJson: in.InputJSON,
+		Origin: string(in.Origin), InputJson: protected,
 		ActiveAttemptID: db.NullString(attemptID), CreatedAt: timelayout.Format(now), UpdatedAt: timelayout.Format(now),
 		ProgressedAt: timelayout.Format(now),
 	}); err != nil {
@@ -143,7 +147,7 @@ func resumeTurnTx(
 	if err != nil {
 		return TurnExecution{}, err
 	}
-	turn, err := turnFromDB(turnRow)
+	turn, err := s.turnFromDB(turnRow)
 	if err != nil {
 		return TurnExecution{}, err
 	}

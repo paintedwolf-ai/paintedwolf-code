@@ -68,7 +68,8 @@ func New(sessionStore Sessions, submissionStore Submissions, people People, q *q
 
 func (m *Service) SetProcessObserver(observe func(string, string)) { m.observeProcess = observe }
 
-func (m *Service) lockAdmission(sessionID string) func() {
+// LockAdmission serializes admission and operations that check the latest prompt.
+func (m *Service) LockAdmission(sessionID string) func() {
 	lock := m.admission.Acquire(sessionID)
 	lock.Lock()
 	return lock.Unlock

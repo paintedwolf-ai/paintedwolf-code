@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/stream"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -28,6 +29,7 @@ type Transcript interface {
 	MessageEventsOutboxed() bool
 	PatchLiveProjection(ctx context.Context, sessionID, messageID, content string, toolCalls []api.ToolCall) error
 	PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error)
+	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
 	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
@@ -72,6 +74,7 @@ type Redactor func(context.Context, api.Message) (api.Message, bool)
 
 // Service owns durable transcript writes and their screened projections.
 type Service struct {
+	sweepEvidence           func(context.Context, string, string) ([]secretmatch.Remembered, error)
 	sessionStore            Sessions
 	transcriptStore         Transcript
 	turnStore               Turns
@@ -95,7 +98,13 @@ func (m *Service) SetProjects(projects Projects)            { m.projects = proje
 func (m *Service) SetWorkers(workers Workers)               { m.workerQueue = workers }
 func (m *Service) SetWorkflow(workflow *WorkflowDomains)    { m.workflows = workflow }
 func (m *Service) SetPublisher(publisher *events.Publisher) { m.events = publisher }
-func (m *Service) SetRedactor(redactor Redactor)            { m.redactMessageForStorage = redactor }
+
+// SetSweepEvidence supplies current capability references scoped to the session tree.
+func (m *Service) SetSweepEvidence(evidence func(context.Context, string, string) ([]secretmatch.Remembered, error)) {
+	m.sweepEvidence = evidence
+}
+
+func (m *Service) SetRedactor(redactor Redactor) { m.redactMessageForStorage = redactor }
 func (m *Service) Redact(ctx context.Context, message api.Message) (api.Message, bool) {
 	if m == nil || m.redactMessageForStorage == nil {
 		return message, false

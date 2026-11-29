@@ -6,7 +6,11 @@ import (
 	"strings"
 	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,7 +29,28 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		"held_call_handle": status.Handle, "held_call_tool": status.Tool,
 		"held_call_outcome": string(status.Settled.Outcome),
 	}}
-	m.processReports.publish(sessionID, handle, processReport{digest: digest})
+	publishedAt := time.Now().UTC()
+	fact := watch.ProcessCompletionFact{
+		OccurrenceID: "held_done:" + strings.TrimSpace(status.Handle),
+		Handle:       strings.TrimSpace(status.Handle),
+		Outcome:      string(status.Settled.Outcome),
+		Report:       digest,
+	}
+	if _, err := m.recordReport(context.Background(), sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
+		return
+	}
+	observeProcessReportDelivery(sessionID, fact.Handle, fact.OccurrenceID, "held:"+fact.Handle, publishedAt)
+	if m.watches != nil {
+		_, _ = m.watches.RecordProcessDone(context.Background(), sessionID, fact)
+	}
+	awaitstore.EmitPhaseRecord(context.Background(), awaitstore.PhaseRecord{
+		SessionID:  sessionID,
+		Handle:     strings.TrimSpace(handle),
+		Tool:       status.Tool,
+		Phase:      "process_report_published",
+		Outcome:    string(status.Settled.Outcome),
+		RecordedAt: publishedAt,
+	})
 	m.nudgeProcessWait(context.Background(), sessionID, handle, anchor.ProcessFinished, env)
 }
 
@@ -37,7 +62,11 @@ func (m *Service) HandleState(sessionID, handle string) (known, running bool) {
 	if known, running = m.Background.State(sessionID, handle); known {
 		return known, running
 	}
-	return m.Held.State(sessionID, handle)
+	if known, running = m.Held.State(sessionID, handle); known {
+		return known, running
+	}
+	_, complete := m.Report(sessionID, handle)
+	return complete, false
 }
 
 // HandleSubject returns the readable command or tool target for a handle.
@@ -61,12 +90,20 @@ func (m *Service) HandleSubject(sessionID, handle string) string {
 	return ""
 }
 
-// HandlesRunning reports whether a listed handle of either kind still runs.
+// HandlesRunning reports whether a listed handle still runs or awaits report publication.
 func (m *Service) HandlesRunning(sessionID string, handles []string) bool {
 	if m == nil {
 		return false
 	}
-	return m.Background.HasRunningHandles(sessionID, handles) || m.Held.HasRunningHandles(sessionID, handles)
+	if m.Background.HasRunningHandles(sessionID, handles) || m.Held.HasRunningHandles(sessionID, handles) {
+		return true
+	}
+	for _, h := range bgprocess.DeliverableFinishedHandles(m.Background, sessionID, handles) {
+		if _, published := m.Report(sessionID, h); !published {
+			return true
+		}
+	}
+	return false
 }
 
 // heldCallOutput describes a held call for a client that asks for its output.
@@ -82,6 +119,7 @@ func (m *Service) heldCallOutput(sessionID, handle string) (*api.BackgroundProce
 			code = 1
 		}
 		output.ExitCode = &code
+		output.Activity = heldcall.Activity(status.Settled.Outcome)
 	}
 	return output, true
 }

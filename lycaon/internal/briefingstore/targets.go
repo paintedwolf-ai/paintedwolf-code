@@ -8,14 +8,16 @@ import (
 
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/db"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // targetSection is a target's view of one section: resolved is false while
 // the section has no stored result.
 type targetSection struct {
-	SectionID    string `json:"section_id"`
-	ManifestHash string `json:"manifest_hash"`
-	Resolved     bool   `json:"resolved"`
+	SectionID    string                       `json:"section_id"`
+	ManifestHash string                       `json:"manifest_hash"`
+	Resolved     bool                         `json:"resolved"`
+	Failure      *wire.BriefingSectionFailure `json:"failure,omitempty"`
 }
 
 func targetSections(ctx context.Context, q *db.Queries, projectID string, hashes []briefing.SectionHash) (string, error) {
@@ -75,7 +77,7 @@ func (s *Targets) StartAttempt(ctx context.Context, request briefing.Request, ep
 			attempt = briefing.Attempt{ID: id, Epoch: epoch, Revision: 1}
 			return q.InsertBriefingTarget(ctx, db.InsertBriefingTargetParams{
 				ProjectID: request.ProjectID, ProfileID: request.ProfileID, TargetKey: request.TargetKey,
-				TargetKind: request.TargetKind, TargetJson: targetJSON(request), ScopeFingerprint: request.ScopeFingerprint,
+				TargetKind: string(request.TargetKind), TargetJson: targetJSON(request), ScopeFingerprint: request.ScopeFingerprint,
 				SectionsJson: sections, CacheEpoch: epoch, AttemptID: id, AttemptTrigger: request.Trigger(),
 				InvocationClass: invocationClass(request), AttemptStatus: "pending", AttemptStartedAt: db.NullString(now),
 				RegenerateOutcome: regenerateOutcome(request, briefing.Started), CreatedAt: now, UpdatedAt: now,
@@ -86,12 +88,16 @@ func (s *Targets) StartAttempt(ctx context.Context, request briefing.Request, ep
 			attempt = briefing.Attempt{ID: current.AttemptID, Joined: true, Epoch: epoch, Revision: current.Revision}
 			return nil
 		case !request.Manual && s.cooling(current, hashes):
+			view, err := targetFromRow(current)
+			if err != nil {
+				return err
+			}
 			attempt = briefing.Attempt{ID: current.AttemptID, Epoch: epoch, Revision: current.Revision,
-				Cooling: &briefing.Failure{Code: current.ErrorCode, Message: current.ErrorMessage}}
+				Cooling: &briefing.Failure{Code: current.ErrorCode, Message: current.ErrorMessage, Sections: view.Attempt.SectionFailures}}
 			return nil
 		}
 		revision, err := q.StartBriefingTargetAttempt(ctx, db.StartBriefingTargetAttemptParams{
-			TargetKind: request.TargetKind, TargetJson: targetJSON(request), ScopeFingerprint: request.ScopeFingerprint,
+			TargetKind: string(request.TargetKind), TargetJson: targetJSON(request), ScopeFingerprint: request.ScopeFingerprint,
 			SectionsJson: sections, AttemptID: id, AttemptTrigger: request.Trigger(), InvocationClass: invocationClass(request),
 			AttemptStartedAt: db.NullString(now), RegenerateOutcome: regenerateOutcome(request, briefing.Started), UpdatedAt: now,
 			ProjectID: request.ProjectID, ProfileID: request.ProfileID, TargetKey: request.TargetKey, CacheEpoch: epoch,
@@ -174,8 +180,25 @@ func (s *Targets) FailAttempt(ctx context.Context, request briefing.Request, att
 		if failure.Code == briefing.CodeCancelled {
 			status = "cancelled"
 		}
+		current, err := q.GetBriefingTarget(ctx, db.GetBriefingTargetParams{ProjectID: request.ProjectID, ProfileID: request.ProfileID, TargetKey: request.TargetKey})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if current.AttemptID != attemptID || current.AttemptStatus != "pending" {
+			return nil
+		}
+		sections := current.SectionsJson
+		if status == "failed" && len(failure.Sections) > 0 {
+			sections, err = attachSectionFailures(sections, failure.Sections)
+			if err != nil {
+				return err
+			}
+		}
 		revision, err := q.FailBriefingTargetAttempt(ctx, db.FailBriefingTargetAttemptParams{
-			AttemptStatus: status, ErrorCode: failure.Code, ErrorMessage: failure.Message, UpdatedAt: s.stamp(),
+			AttemptStatus: status, ErrorCode: failure.Code, ErrorMessage: failure.Message, UpdatedAt: s.stamp(), SectionsJson: sections,
 			ProjectID: request.ProjectID, ProfileID: request.ProfileID, TargetKey: request.TargetKey, AttemptID: attemptID,
 		})
 		if errors.Is(err, sql.ErrNoRows) {
@@ -185,6 +208,24 @@ func (s *Targets) FailAttempt(ctx context.Context, request briefing.Request, att
 		return err
 	})
 	return settled, err
+}
+
+func attachSectionFailures(sections string, failures []wire.BriefingSectionFailure) (string, error) {
+	var entries []targetSection
+	if err := json.Unmarshal([]byte(sections), &entries); err != nil {
+		return "", err
+	}
+	byID := make(map[string]wire.BriefingSectionFailure, len(failures))
+	for _, failure := range failures {
+		byID[failure.SectionID] = failure
+	}
+	for i := range entries {
+		if failure, ok := byID[entries[i].SectionID]; ok && !entries[i].Resolved {
+			entries[i].Failure = &failure
+		}
+	}
+	data, err := json.Marshal(entries)
+	return string(data), err
 }
 
 // Resolve points a target at a record built entirely from stored results.
@@ -206,7 +247,7 @@ func (s *Targets) Resolve(ctx context.Context, request briefing.Request, epoch i
 			settled = briefing.Settled{Applied: true, Revision: 1}
 			return q.InsertBriefingTarget(ctx, db.InsertBriefingTargetParams{
 				ProjectID: request.ProjectID, ProfileID: request.ProfileID, TargetKey: request.TargetKey,
-				TargetKind: request.TargetKind, TargetJson: targetJSON(request), ScopeFingerprint: request.ScopeFingerprint,
+				TargetKind: string(request.TargetKind), TargetJson: targetJSON(request), ScopeFingerprint: request.ScopeFingerprint,
 				SectionsJson: sections, RecordID: db.NullString(recordID), CacheEpoch: epoch, AttemptStatus: "idle",
 				RegenerateOutcome: outcome, CreatedAt: now, UpdatedAt: now,
 			})

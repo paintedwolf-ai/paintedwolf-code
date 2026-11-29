@@ -19,6 +19,8 @@ type TurnAssemblyScratch struct {
 	Reader                     prompts.Reader
 	PendingKickIDs             []string
 	PendingMessages            MessageDelivery
+	PendingWatches             inject.WatchDelivery
+	WatchRequestSeq            int
 	StablePrompt               string
 	StablePromptKey            string
 	BoardBlock                 string
@@ -133,7 +135,11 @@ func (c *SessionPromptCache) SetTurnSurfaceID(sessionID, surfaceID string) {
 		return
 	}
 	turn := c.LoadTurn(sessionID)
-	turn.SurfaceID = strings.TrimSpace(surfaceID)
+	next := strings.TrimSpace(surfaceID)
+	if turn.SurfaceID != next {
+		turn.Reader = prompts.Reader{}
+	}
+	turn.SurfaceID = next
 }
 
 // TurnSurfaceID returns the coordinator surface for the active prompt turn.

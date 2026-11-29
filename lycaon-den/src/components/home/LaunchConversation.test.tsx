@@ -1,0 +1,153 @@
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLaunchRuntime, submitHomeLaunch, updateLaunch } from "../../home/launch/home-launches.ts";
+import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
+import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
+import type { LaunchChip } from "../../home/launch/home-launch-model.ts";
+import type { HomeLaunchController } from "../shell/home-launch-controller.ts";
+import { LaunchConversation } from "./LaunchConversation.tsx";
+import { PendingLaunches } from "./PendingLaunches.tsx";
+
+function controller(): HomeLaunchController {
+  return {
+    load: vi.fn(), restoredComposition: () => undefined, submit: vi.fn(), open: vi.fn(), stop: vi.fn(),
+    discard: vi.fn(), retry: vi.fn(), retrySaving: vi.fn(), edit: vi.fn(), editOnHome: vi.fn(),
+    startAgain: vi.fn(), replaceChip: vi.fn(), acceptChangedFile: vi.fn(), removeChip: vi.fn(),
+    sendHere: vi.fn(), openChat: vi.fn(),
+  } as unknown as HomeLaunchController;
+}
+
+function launch(chips: LaunchChip[] = []): string {
+  return submitHomeLaunch(
+    { text: "Build a tic tac game with AI I can beat", mode: "agent", chips, compositionId: "c", compositionRevision: 1 },
+    () => undefined,
+  );
+}
+
+beforeEach(() => resetHomeLaunchesForTest(memoryHomeOutbox()));
+afterEach(cleanup);
+
+describe("LaunchConversation", () => {
+  it("shows the idea as a pending row, takes focus and names the conversation", () => {
+    const id = launch();
+    render(() => <LaunchConversation launchId={id} controller={controller()} onOpenProviders={vi.fn()} />);
+    const region = screen.getByRole("region", { name: "New chat" });
+    expect(document.activeElement).toBe(region);
+    const bubble = screen.getByTestId("pending-send-bubble");
+    expect(bubble.textContent).toContain("Build a tic tac game with AI I can beat");
+    expect(bubble.getAttribute("data-operation-id")).toBe(id);
+  });
+
+  it("routes each blocker's actions to the controller", () => {
+    const id = launch();
+    const actions = controller();
+    const onOpenProviders = vi.fn();
+    render(() => <LaunchConversation launchId={id} controller={actions} onOpenProviders={onOpenProviders} />);
+
+    setLaunchRuntime(id, { blocker: { code: "engine_offline" } });
+    fireEvent.click(screen.getByTestId("launch-action-retry"));
+    expect(actions.retry).toHaveBeenCalledWith(id);
+
+    setLaunchRuntime(id, { blocker: { code: "provider", message: "No model is configured." } });
+    fireEvent.click(screen.getByTestId("launch-action-open_settings"));
+    expect(onOpenProviders).toHaveBeenCalledOnce();
+
+    setLaunchRuntime(id, { blocker: { code: "destination_changed" } });
+    fireEvent.click(screen.getByTestId("launch-action-send_here"));
+    expect(actions.sendHere).toHaveBeenCalledWith(id);
+
+    setLaunchRuntime(id, { blocker: { code: "stopped" } });
+    expect(screen.queryByTestId("launch-stop")).toBeNull();
+    fireEvent.click(screen.getByTestId("launch-action-edit_on_home"));
+    expect(actions.editOnHome).toHaveBeenCalledWith(id);
+  });
+
+  it("explains a failed save beside the idea with a retry", () => {
+    const id = launch();
+    const actions = controller();
+    render(() => <LaunchConversation launchId={id} controller={actions} onOpenProviders={vi.fn()} />);
+    setLaunchRuntime(id, { save: "failed", saveError: "The disk is full." });
+    expect(screen.getByTestId("launch-save-notice").textContent).toContain("The disk is full.");
+    fireEvent.click(screen.getByTestId("launch-action-retry_saving"));
+    expect(actions.retrySaving).toHaveBeenCalledWith(id);
+  });
+
+  it("marks only the chips that need a person and offers their remedies", () => {
+    const missing: LaunchChip = { kind: "bytes", itemId: "missing", name: "notes.txt", mime: "text/plain", byteLength: 4, snapshot: "missing" };
+    const fine: LaunchChip = { kind: "bytes", itemId: "fine", name: "shot.png", mime: "image/png", byteLength: 9, snapshot: "ready" };
+    const id = launch([missing, fine]);
+    const actions = controller();
+    render(() => <LaunchConversation launchId={id} controller={actions} onOpenProviders={vi.fn()} />);
+    const problems = screen.getAllByTestId("launch-chip-problem");
+    expect(problems.map((row) => row.getAttribute("data-item-id"))).toEqual(["missing"]);
+    expect(screen.getByTestId("pending-send-attachment-chips").textContent).toContain("shot.png");
+    fireEvent.click(screen.getByTestId("launch-chip-remove"));
+    expect(actions.removeChip).toHaveBeenCalledWith(id, "missing");
+  });
+
+  it("edits the unsent idea and stops it", () => {
+    const id = launch();
+    const actions = controller();
+    render(() => <LaunchConversation launchId={id} controller={actions} onOpenProviders={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("launch-edit"));
+    fireEvent.input(screen.getByTestId("launch-edit-input"), { target: { value: "Build a chess game instead" } });
+    fireEvent.click(screen.getByTestId("launch-edit-save"));
+    expect(actions.edit).toHaveBeenCalledWith(id, "Build a chess game instead");
+    fireEvent.click(screen.getByTestId("launch-stop"));
+    expect(actions.stop).toHaveBeenCalledWith(id);
+  });
+
+  it("shows a proposed edit in place of the original while its send is uncertain", () => {
+    const id = launch();
+    updateLaunch(id, (r) => ({ ...r, sendAttempted: true, proposedText: "Proposed wording" }));
+    render(() => <LaunchConversation launchId={id} controller={controller()} onOpenProviders={vi.fn()} />);
+    expect(screen.getByTestId("pending-send-bubble").textContent).toContain("Proposed wording");
+  });
+});
+
+it("reopens pending ideas by their saved identity and shows each recovery state", () => {
+  const onOpen = vi.fn();
+  render(() => <PendingLaunches onOpen={onOpen} />);
+  expect(screen.queryByTestId("pending-launches")).toBeNull();
+
+  const first = launch();
+  expect(screen.getByText("1 idea is starting")).toBeTruthy();
+  const second = submitHomeLaunch({
+    text: "", mode: "ask", compositionId: "attachment-composition", compositionRevision: 1,
+    chips: [{ kind: "bytes", itemId: "notes", name: "notes.txt", mime: "text/plain", byteLength: 8, snapshot: "ready" }],
+  }, () => undefined);
+  const third = submitHomeLaunch({
+    text: "\n  Compare plans  \nNext line", mode: "ask", compositionId: "review-composition", compositionRevision: 1,
+    chips: [],
+  }, () => undefined);
+  expect(screen.getByText("3 ideas are starting")).toBeTruthy();
+
+  setLaunchRuntime(first, { blocker: { code: "engine_offline" } });
+  setLaunchRuntime(second, { blocker: { code: "stopped" } });
+  setLaunchRuntime(third, { blocker: { code: "provider", message: "Choose a model" } });
+
+  fireEvent.click(screen.getByRole("button", { name: "notes.txt — Stopped" }));
+  expect(onOpen).toHaveBeenCalledWith(second);
+  expect(screen.getByRole("button", { name: /tic tac game.*Waiting for the engine/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Compare plans — Needs attention" })).toBeTruthy();
+});
+
+it("keeps the right recovery action for a blocked or deleted chat", () => {
+  const id = launch();
+  const actions = controller();
+  render(() => <LaunchConversation launchId={id} controller={actions} onOpenProviders={vi.fn()} />);
+  setLaunchRuntime(id, { blocker: { code: "host_outdated" } });
+  expect(screen.getByTestId("launch-action-copy").textContent).toBe("Copy idea");
+  setLaunchRuntime(id, { blocker: { code: "host_failed", failure: "draft_workspace_occupied", resumable: false } });
+  fireEvent.click(screen.getByTestId("launch-action-start_again"));
+  expect(actions.startAgain).toHaveBeenCalledWith(id);
+  setLaunchRuntime(id, { blocker: { code: "host_failed", failure: "unknown", resumable: true } });
+  fireEvent.click(screen.getByTestId("launch-action-retry"));
+  expect(actions.retry).toHaveBeenCalledWith(id);
+  setLaunchRuntime(id, { blocker: { code: "chat_failed" } });
+  fireEvent.click(screen.getByTestId("launch-action-open_chat"));
+  expect(actions.openChat).toHaveBeenCalledWith(id);
+  setLaunchRuntime(id, { blocker: { code: "retired" } });
+  fireEvent.click(screen.getByTestId("launch-action-remove"));
+  expect(actions.discard).toHaveBeenCalledWith(id);
+});

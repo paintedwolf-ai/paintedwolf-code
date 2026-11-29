@@ -518,3 +518,10 @@ func reportRatingRow(r *ReportRatingView) map[string]any {
 	}
 	return map[string]any{"question": r.Question, "levels": r.Levels, "dimensions": append([]string(nil), r.Dimensions...), "questions": r.Questions}
 }
+
+// WatchDelivery holds one request's reserved watch match batch.
+type WatchDelivery struct {
+	DeliveryID string
+	RequestKey string
+	Block      string
+}

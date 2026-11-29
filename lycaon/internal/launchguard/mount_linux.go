@@ -28,7 +28,7 @@ func bindGeneration(policy GenerationPolicy, generation, desktop *os.File) (*os.
 	if err := trustedObject(info); err != nil {
 		return nil, err
 	}
-	target, err := openRootControlled(policy.LogicalInstallRoot, true)
+	target, err := policy.openSelected(policy.LogicalInstallRoot, true)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +36,7 @@ func bindGeneration(policy GenerationPolicy, generation, desktop *os.File) (*os.
 	// A bind source must belong to this mount namespace, and the retained
 	// descriptor belongs to the bootstrap's. Reopen the generation here and
 	// bind it only if it is the very directory the bootstrap selected.
-	local, err := openRootControlled(policy.GenerationRoot, true)
+	local, err := policy.openSelected(policy.GenerationRoot, true)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func bindGeneration(policy GenerationPolicy, generation, desktop *os.File) (*os.
 	if err := unix.MountSetattr(unix.AT_FDCWD, policy.LogicalInstallRoot, unix.AT_RECURSIVE, &attributes); err != nil {
 		return nil, fmt.Errorf("seal generation mount: %w", err)
 	}
-	boundRoot, err := openRootControlled(policy.LogicalInstallRoot, true)
+	boundRoot, err := policy.openSelected(policy.LogicalInstallRoot, true)
 	if err != nil {
 		return nil, err
 	}

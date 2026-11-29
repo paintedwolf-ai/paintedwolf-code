@@ -69,7 +69,7 @@ func confinedRun(t *testing.T, self string, c confine.Confinement, name string, 
 	}
 	defer release()
 	c.Roots = liveBoundaryRoots(c.Roots...)
-	cmd, cleanup, err := confine.Command(context.Background(), self, name, args, c)
+	cmd, cleanup, err := confinetest.Command(context.Background(), self, name, args, c)
 	testutil.FailErr(t, "confine.Command failed", err)
 	defer cleanup()
 	if scratch := c.Workspaces.SessionScratch; scratch != "" {
@@ -89,7 +89,7 @@ func confinedStdout(t *testing.T, self string, c confine.Confinement, name strin
 	}
 	defer release()
 	c.Roots = liveBoundaryRoots(c.Roots...)
-	cmd, cleanup, err := confine.Command(context.Background(), self, name, args, c)
+	cmd, cleanup, err := confinetest.Command(context.Background(), self, name, args, c)
 	testutil.FailErr(t, "confine.Command failed", err)
 	defer cleanup()
 	var errBuf strings.Builder
@@ -405,7 +405,7 @@ func TestGitSSHEnvRoutesThroughConnector(t *testing.T) {
 	env := confine.GitSSHEnv(c, "/bin/lycaon", "/tmp/known_hosts")
 	joined := strings.Join(env, "\n")
 	for _, want := range []string{
-		"GIT_SSH_COMMAND=",
+		"GIT_SSH_COMMAND=ssh -F /dev/null ",
 		"ssh-proxy-command",
 		"LYCAON_SOCKS_PROXY=127.0.0.1:1080",
 		"LYCAON_SSH_KNOWN_HOSTS=/tmp/known_hosts",
@@ -453,6 +453,14 @@ func TestGitSSHEnvQuotesAppBundleExecutablePath(t *testing.T) {
 	}
 	if !slices.Contains(args, "ProxyCommand='/Applications/Painted Wolf Code.app/Contents/MacOS/painted-wolf' ssh-proxy-command %h %p") {
 		t.Fatalf("outer shell split ProxyCommand executable: %q", args)
+	}
+
+	managed := confine.ManagedGitSSHEnv(c, "/Applications/Painted Wolf Code.app/Contents/MacOS/painted-wolf", "/tmp/known hosts", "/tmp/service/ssh")
+	if len(managed) != 3 || managed[0] != env[0] || managed[2] != env[2] || managed[1] != "LYCAON_GIT_SSH_SOCKET=/tmp/service/ssh" {
+		t.Fatalf("ManagedGitSSHEnv = %q, want identical GIT_SSH_COMMAND and LYCAON_SSH_KNOWN_HOSTS with LYCAON_GIT_SSH_SOCKET", managed)
+	}
+	if confine.ManagedGitSSHEnv(confine.Confinement{Network: confine.NetworkDirectIP}, "/bin/lycaon", "/tmp/k", "/tmp/s") != nil {
+		t.Fatal("ManagedGitSSHEnv only under proxy-only")
 	}
 }
 
@@ -571,7 +579,7 @@ func TestBoundarySignalSameSandboxOnly(t *testing.T) {
 		_, _ = victim.Process.Wait()
 	}()
 
-	cmd, cleanup, err := confine.Command(context.Background(), self, "/bin/kill",
+	cmd, cleanup, err := confinetest.Command(context.Background(), self, "/bin/kill",
 		[]string{"-9", strconv.Itoa(victim.Process.Pid)}, c)
 	testutil.FailErr(t, "confine.Command failed", err)
 	defer cleanup()
@@ -586,7 +594,7 @@ func TestBoundarySignalSameSandboxOnly(t *testing.T) {
 	}
 
 	// Descendants inherit the profile and remain signalable.
-	same, cleanup2, err := confine.Command(context.Background(), self, "/usr/bin/python3", []string{"-c",
+	same, cleanup2, err := confinetest.Command(context.Background(), self, "/usr/bin/python3", []string{"-c",
 		"import os, signal, sys\n" +
 			"pid = os.fork()\n" +
 			"if pid == 0:\n" +
@@ -818,7 +826,7 @@ func TestBoundaryEgress(t *testing.T) {
 	testutil.FailErr(t, "start HTTP broker", err)
 	defer func() { _ = p.Close() }()
 	via := confine.Confinement{Roots: []string{proj}, Network: confine.NetworkProxyOnly, ProxyAddr: addrs.HTTP}
-	cmd, cleanup, err := confine.Command(context.Background(), self, "/usr/bin/curl",
+	cmd, cleanup, err := confinetest.Command(context.Background(), self, "/usr/bin/curl",
 		[]string{"-sf", "--max-time", "5", upstream.URL}, via)
 	testutil.FailErr(t, "confine.Command failed", err)
 	defer cleanup()
@@ -851,7 +859,7 @@ func TestProxyOnlyRoutesThroughInAppProxy(t *testing.T) {
 		testutil.FailErr(t, "start HTTP broker", err)
 		defer func() { _ = p.Close() }()
 		c := confine.Confinement{Roots: []string{dir}, Network: confine.NetworkProxyOnly, ProxyAddr: addrs.HTTP}
-		cmd, cleanup, err := confine.Command(context.Background(), self, "/usr/bin/curl",
+		cmd, cleanup, err := confinetest.Command(context.Background(), self, "/usr/bin/curl",
 			[]string{"-sf", "--max-time", "5", upstream.URL}, c)
 		testutil.FailErr(t, "confine.Command failed", err)
 		defer cleanup()

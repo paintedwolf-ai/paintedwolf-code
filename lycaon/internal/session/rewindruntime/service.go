@@ -62,7 +62,7 @@ func (s *Service) ResetCoordinator(ctx context.Context, id string) {
 	s.Batch.Apply(ctx, id, batch.EventVisibleUserMessage, 0)
 	s.Batch.BeginTurn(id)
 	s.Coordinator.Kicks().ClearPending(id)
-	s.Coordinator.CoordinatorLoop().Nudges.ClearPending(id)
+	s.Coordinator.CoordinatorLoop().Nudges.ClearPending(id, api.WakeReasonRewound)
 	s.Coordinator.CoordinatorLoop().Waits.InterruptSleep(ctx, id)
 }
 
@@ -74,10 +74,10 @@ func (s *Service) ResetTurnLedgers(sessionID, rootID string) {
 	}
 }
 
-// Progress checklists have no version to restore.
+// ResetProgress clears visible rows and notifies progress observers.
 func (s *Service) ResetProgress(rootID string) {
 	if s.Progress != nil {
-		_ = s.Progress.Set(rootID, "")
+		_ = s.Progress.Clear(context.Background(), rootID)
 	}
 }
 

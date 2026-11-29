@@ -12,6 +12,8 @@ components:
         - board
         - cost
         - llm
+        - continuation_notice
+        - continuation
         - activity
         - oar
         - scan
@@ -41,3 +43,5 @@ components:
         - turn_load
         - chat_vault
         - source_view
+        - watch.updated
+        - watch_run.updated

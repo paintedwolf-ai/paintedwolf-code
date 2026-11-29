@@ -10,6 +10,20 @@ type AbortSessionRequest struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// ActionContinuation
+type ActionContinuation struct {
+	BootID         string             `json:"boot_id,omitempty"`
+	ContinuationID string             `json:"continuation_id"`
+	SessionID      string             `json:"session_id"`
+	Action         ContinuationAction `json:"action"`
+	State          ContinuationState  `json:"state"`
+	Reason         ContinuationReason `json:"reason,omitempty"`
+	TurnID         string             `json:"turn_id,omitempty"`
+	FailureCode    string             `json:"failure_code,omitempty"`
+	OpenedAt       time.Time          `json:"opened_at"`
+	ResolvedAt     *time.Time         `json:"resolved_at,omitempty"`
+}
+
 // ActionDescriptor The host's account of one visible action, composed from typed facts on the call, its result or its command activity. Den draws every action card from this and owns only copy and formatting.
 type ActionDescriptor struct {
 	// Verb-first action name from the tool presentation catalog.
@@ -189,8 +203,14 @@ type ActivityEvent struct {
 	Progress   *ToolProgress `json:"progress,omitempty"`
 	// Subscriptions that will end an awaiting_wake lease, in the host's own vocabulary (timer, next_worker_done, process_done, …). Present only on awaiting_wake, and what the client names rather than inferring a subject from the sleep reason. A parked command's lease subscribes to program_done, which only the host arms.
 	WaitTriggers []string `json:"wait_triggers,omitempty"`
+	// Host delivery phase for an awaiting_wake lease.
+	WaitDelivery WaitDeliveryState `json:"wait_delivery,omitempty"`
+	// Exact handles selected by the host for this wait lease.
+	WaitHandles []string `json:"wait_handles,omitempty"`
 	// What asked the local decision engine. Present only on deciding, which the host opens only while an available engine is answering; the answer arrives as a turn_load event.
 	DecisionTrigger TurnLoadTrigger `json:"decision_trigger,omitempty"`
+	// Present only on indexing_credentials.
+	Indexing *CredentialIndexingProgress `json:"indexing,omitempty"`
 }
 
 // AddSecretIgnoreRequest
@@ -335,6 +355,13 @@ type AgentSessionPresence struct {
 	WorkerDrafts []AgentWorkerDraft `json:"worker_drafts"`
 }
 
+// AgentStandingDraft
+type AgentStandingDraft struct {
+	Name     string `json:"name"`
+	Prompt   string `json:"prompt"`
+	Replaces string `json:"replaces,omitempty"`
+}
+
 // AgentTextRange One span of a document. Lines are 1-based and inclusive and describe the document at the revision the item was recorded against. Characters are UTF-16 offsets within their line and appear only for search matches and for empty ranges where lines go in. Anchor and head are CRDT relative positions in the item's editor document epoch; clients resolve them in their replica so a span follows later edits, and fall back to lines only when the item has no document.
 type AgentTextRange struct {
 	StartLine      int    `json:"start_line"`
@@ -343,6 +370,50 @@ type AgentTextRange struct {
 	EndCharacter   *int   `json:"end_character,omitempty"`
 	Anchor         []byte `json:"anchor,omitempty"`
 	Head           []byte `json:"head,omitempty"`
+}
+
+// AgentWatch
+type AgentWatch struct {
+	WatchID             string                     `json:"watch_id"`
+	Handle              string                     `json:"handle"`
+	OwnerKind           string                     `json:"owner_kind"`
+	ProjectID           string                     `json:"project_id"`
+	SessionID           string                     `json:"session_id"`
+	WorkerID            string                     `json:"worker_id,omitempty"`
+	SourceProcessID     string                     `json:"source_process_id,omitempty"`
+	Label               string                     `json:"label,omitempty"`
+	Conditions          []WatchCondition           `json:"conditions"`
+	ConditionSummary    string                     `json:"condition_summary"`
+	Delivery            string                     `json:"delivery"`
+	Repeat              bool                       `json:"repeat"`
+	Derived             bool                       `json:"derived"`
+	Keepable            bool                       `json:"keepable"`
+	State               string                     `json:"state"`
+	TerminalOutcome     string                     `json:"terminal_outcome,omitempty"`
+	StandingDraft       *AgentStandingDraft        `json:"standing_draft,omitempty"`
+	OverlappingStanding []OverlappingStandingWatch `json:"overlapping_standing,omitempty"`
+	FinalReceipt        *AgentWatchReceipt         `json:"final_receipt,omitempty"`
+	Revision            int                        `json:"revision"`
+	ExpiresAt           time.Time                  `json:"expires_at"`
+	CreatedAt           time.Time                  `json:"created_at"`
+	UpdatedAt           time.Time                  `json:"updated_at"`
+}
+
+// AgentWatchListResponse
+type AgentWatchListResponse struct {
+	Watches []AgentWatch `json:"watches"`
+}
+
+// AgentWatchReceipt
+type AgentWatchReceipt struct {
+	Handle          string         `json:"handle"`
+	State           string         `json:"state"`
+	TerminalOutcome string         `json:"terminal_outcome,omitempty"`
+	StandingWatchID string         `json:"standing_watch_id,omitempty"`
+	MatchedKind     string         `json:"matched_kind,omitempty"`
+	Occurrence      int64          `json:"occurrence,omitempty"`
+	Detail          map[string]any `json:"detail,omitempty"`
+	RecordedAt      time.Time      `json:"recorded_at,omitempty"`
 }
 
 // AgentWorkerDraft A worker job's pending change to one primary-tree file. Ranges are the changed lines of the current document and appear once the draft is ready.
@@ -826,7 +897,14 @@ type BackgroundProcess struct {
 	Running           bool                               `json:"running"`
 	Stages            []BackgroundProcessStage           `json:"stages,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
+	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
+}
+
+// BackgroundProcessActivity The settled command activity, including handled nonzero exits.
+type BackgroundProcessActivity struct {
+	State   string `json:"state"`
+	Outcome string `json:"outcome"`
 }
 
 // BackgroundProcessChunk
@@ -847,6 +925,7 @@ type BackgroundProcessEvent struct {
 	EndOffset         int64                              `json:"end_offset"`
 	Running           bool                               `json:"running"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
+	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
 	Truncated         bool                               `json:"truncated,omitempty"`
 	// Replace previously projected text instead of appending it.
@@ -866,6 +945,7 @@ type BackgroundProcessOutput struct {
 	// Earlier output was evicted from the host buffer or cut from this snapshot.
 	Truncated         bool                               `json:"truncated,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
+	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
 }
 
@@ -930,9 +1010,11 @@ type BlobComparisonSource struct {
 
 // Blueprint
 type Blueprint struct {
-	ID        string `json:"id"`
-	ProjectID string `json:"project_id"`
-	Title     string `json:"title"`
+	// Outcome of the continuing action that produced this response.
+	ContinuationID string `json:"continuation_id,omitempty"`
+	ID             string `json:"id"`
+	ProjectID      string `json:"project_id"`
+	Title          string `json:"title"`
 	// Project-relative path under the overlay blueprints/ directory
 	Path                string          `json:"path"`
 	SourceWorkflowID    string          `json:"source_workflow_id,omitempty"`
@@ -1249,6 +1331,13 @@ type BriefingResult struct {
 	EvidenceRef BriefingEvidenceRef      `json:"evidence_ref"`
 }
 
+// BriefingSectionFailure
+type BriefingSectionFailure struct {
+	SectionID string               `json:"section_id"`
+	Stage     BriefingFailureStage `json:"stage"`
+	Kind      BriefingFailureKind  `json:"kind"`
+}
+
 // BriefingSnapshot
 type BriefingSnapshot struct {
 	ProfileID        string         `json:"profile_id"`
@@ -1268,13 +1357,15 @@ type BriefingSnapshot struct {
 	ReconcileAfterAt string          `json:"reconcile_after_at,omitempty"`
 	Result           *BriefingResult `json:"result,omitempty"`
 	// Sections an active attempt is still producing, in profile order.
-	PendingSections   []string              `json:"pending_sections"`
-	RegenerateOutcome string                `json:"regenerate_outcome,omitempty"`
-	LinkedIntent      *BriefingLinkedIntent `json:"linked_intent,omitempty"`
-	Outcome           BriefingOutcome       `json:"outcome"`
-	ErrorCode         string                `json:"error_code"`
-	ErrorMessage      string                `json:"error_message"`
-	UpdatedAt         string                `json:"updated_at,omitempty"`
+	PendingSections []string `json:"pending_sections"`
+	// Typed failures from the latest failed attempt, in profile order.
+	SectionFailures   []BriefingSectionFailure `json:"section_failures"`
+	RegenerateOutcome string                   `json:"regenerate_outcome,omitempty"`
+	LinkedIntent      *BriefingLinkedIntent    `json:"linked_intent,omitempty"`
+	Outcome           BriefingOutcome          `json:"outcome"`
+	ErrorCode         string                   `json:"error_code"`
+	ErrorMessage      string                   `json:"error_message"`
+	UpdatedAt         string                   `json:"updated_at,omitempty"`
 }
 
 // BriefingSummarySection
@@ -1304,6 +1395,12 @@ type CLIOpenEvent struct {
 type CacheSavings struct {
 	EstimatedNanoUsd int64 `json:"estimated_nano_usd"`
 	UnpricedTokens   int   `json:"unpriced_tokens"`
+}
+
+// CancelWatchResponse
+type CancelWatchResponse struct {
+	Watch   AgentWatch        `json:"watch"`
+	Receipt AgentWatchReceipt `json:"receipt"`
 }
 
 // CatastrophicDetail Support-report facts for a catastrophic result, shown on the stop screen and copyable by the user.
@@ -1706,8 +1803,34 @@ type CommandExecutionReceipt struct {
 	// Host background job this child started, for the existing background process views.
 	JobHandle string `json:"job_handle,omitempty"`
 	// Latest retained stdout and stderr of this child, each with a bounded screened preview. Absent streams retained nothing.
-	Outputs          []CommandExecutionOutput `json:"outputs,omitempty"`
-	RevisionConflict *CommandRevisionConflict `json:"revision_conflict,omitempty"`
+	Outputs          []CommandExecutionOutput   `json:"outputs,omitempty"`
+	RevisionConflict *CommandRevisionConflict   `json:"revision_conflict,omitempty"`
+	Transport        *CommandExecutionTransport `json:"transport,omitempty"`
+}
+
+// CommandExecutionTransport Host-evidenced transport mediation summary and verified per-attempt outcomes for a network Git execution.
+type CommandExecutionTransport struct {
+	Cause        string                             `json:"cause"`
+	Stage        string                             `json:"stage,omitempty"`
+	Destination  string                             `json:"destination,omitempty"`
+	Host         string                             `json:"host,omitempty"`
+	Port         int                                `json:"port,omitempty"`
+	PolicyReason string                             `json:"policy_reason,omitempty"`
+	ErrorClass   string                             `json:"error_class,omitempty"`
+	Attempts     []CommandExecutionTransportAttempt `json:"attempts,omitempty"`
+}
+
+// CommandExecutionTransportAttempt
+type CommandExecutionTransportAttempt struct {
+	Ordinal      int    `json:"ordinal"`
+	Destination  string `json:"destination,omitempty"`
+	Host         string `json:"host,omitempty"`
+	Port         int    `json:"port,omitempty"`
+	Stage        string `json:"stage"`
+	Outcome      string `json:"outcome"`
+	ReplyCode    int    `json:"reply_code"`
+	PolicyReason string `json:"policy_reason,omitempty"`
+	ErrorClass   string `json:"error_class,omitempty"`
 }
 
 // CommandFolderCoverage
@@ -1920,10 +2043,15 @@ type CommandUIEffect struct {
 
 // CommitComparisonSource
 type CommitComparisonSource struct {
-	Kind         string  `json:"kind"`
-	RootID       string  `json:"root_id"`
-	Path         string  `json:"path"`
-	ExpectedHead *string `json:"expected_head,omitempty"`
+	Kind                string  `json:"kind"`
+	RootID              string  `json:"root_id"`
+	Path                string  `json:"path"`
+	BeforePath          string  `json:"before_path,omitempty"`
+	BeforeBlobOID       string  `json:"before_blob_oid,omitempty"`
+	ExpectedHead        *string `json:"expected_head,omitempty"`
+	ExpectedAfterSHA256 *string `json:"expected_after_sha256,omitempty"`
+	WorktreeID          string  `json:"worktree_id,omitempty"`
+	Stage               string  `json:"stage,omitempty"`
 }
 
 // CompactedChunkMeta
@@ -2140,6 +2268,15 @@ type ContentReviewRule struct {
 	Reason string `json:"reason,omitempty"`
 	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
 	DisabledUntilAt *time.Time `json:"disabled_until_at,omitempty"`
+}
+
+// ContinuationNotice
+type ContinuationNotice struct {
+	BootID         string            `json:"boot_id,omitempty"`
+	SessionID      string            `json:"session_id"`
+	Revision       int64             `json:"revision"`
+	ContinuationID string            `json:"continuation_id,omitempty"`
+	HostError      *SessionHostError `json:"host_error,omitempty"`
 }
 
 // ContributionAgentColors Theme-authored color family for agent chats. Den gives each chat a lightness step around one muted hue and enforces display contrast.
@@ -2730,14 +2867,39 @@ type CreateSessionRequest struct {
 	Model string `json:"model,omitempty"`
 }
 
+// CreateStandingWatchRequest
+type CreateStandingWatchRequest struct {
+	Name                 string               `json:"name"`
+	Prompt               string               `json:"prompt"`
+	Conditions           []WatchCondition     `json:"conditions"`
+	Gate                 *WatchGate           `json:"gate,omitempty"`
+	MinGapMinutes        int                  `json:"min_gap_minutes,omitempty"`
+	Target               *StandingWatchTarget `json:"target,omitempty"`
+	WorkflowID           string               `json:"workflow_id,omitempty"`
+	ModelID              string               `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        bool                 `json:"allow_unpriced,omitempty"`
+	DailyRunCap          int                  `json:"daily_run_cap,omitempty"`
+	TimeZone             string               `json:"time_zone,omitempty"`
+}
+
+// CredentialIndexingProgress One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate.
+type CredentialIndexingProgress struct {
+	RootID              string `json:"root_id"`
+	RootLabel           string `json:"root_label"`
+	DirectoriesVisited  int    `json:"directories_visited"`
+	CredentialFilesRead int    `json:"credential_files_read"`
+}
+
 // CurrentComparisonSource A read-only, immutable snapshot of the current on-disk file. Frames and search remain bounded for files above the editing limit.
 type CurrentComparisonSource struct {
 	Kind string `json:"kind"`
 	// The recorded outside file ID. Use without root_id or path.
-	FileID   string `json:"file_id,omitempty"`
-	RootID   string `json:"root_id,omitempty"`
-	Path     string `json:"path,omitempty"`
-	DecodeAs string `json:"decode_as,omitempty"`
+	FileID     string `json:"file_id,omitempty"`
+	RootID     string `json:"root_id,omitempty"`
+	WorktreeID string `json:"worktree_id,omitempty"`
+	Path       string `json:"path,omitempty"`
+	DecodeAs   string `json:"decode_as,omitempty"`
 }
 
 // DenPerfEvent
@@ -2879,6 +3041,8 @@ type EditorDocument struct {
 	ID                  string                `json:"id"`
 	ProjectID           string                `json:"project_id"`
 	WorkspaceID         string                `json:"workspace_id"`
+	BranchID            string                `json:"branch_id,omitempty"`
+	CheckoutUnavailable bool                  `json:"checkout_unavailable,omitempty"`
 	FileID              string                `json:"file_id"`
 	RootID              string                `json:"root_id"`
 	Path                string                `json:"path"`
@@ -2940,25 +3104,27 @@ type EditorDocumentCommandRequest struct {
 
 // EditorDocumentEvent Document invalidation and presentation metadata. Reconcile through state-vector synchronization; events never transport document text.
 type EditorDocumentEvent struct {
-	Epoch             int64               `json:"epoch,omitempty"`
-	PublishedRevision int64               `json:"published_revision,omitempty"`
-	Participants      []EditorParticipant `json:"participants,omitempty"`
-	ID                string              `json:"id"`
-	ProjectID         string              `json:"project_id"`
-	WorkspaceID       string              `json:"workspace_id"`
-	FileID            string              `json:"file_id"`
-	RootID            string              `json:"root_id"`
-	Path              string              `json:"path"`
-	BaseSHA256        string              `json:"base_sha256"`
-	Encoding          SourceEncoding      `json:"encoding"`
-	SizeBytes         int64               `json:"size_bytes"`
-	EOL               string              `json:"eol"`
-	BaseEOL           string              `json:"base_eol"`
-	MixedEOL          bool                `json:"mixed_eol"`
-	BaseMixedEOL      bool                `json:"base_mixed_eol"`
-	Revision          int64               `json:"revision"`
-	Dirty             bool                `json:"dirty"`
-	Diverged          bool                `json:"diverged"`
+	Epoch               int64               `json:"epoch,omitempty"`
+	PublishedRevision   int64               `json:"published_revision,omitempty"`
+	Participants        []EditorParticipant `json:"participants,omitempty"`
+	ID                  string              `json:"id"`
+	ProjectID           string              `json:"project_id"`
+	WorkspaceID         string              `json:"workspace_id"`
+	BranchID            string              `json:"branch_id,omitempty"`
+	CheckoutUnavailable bool                `json:"checkout_unavailable,omitempty"`
+	FileID              string              `json:"file_id"`
+	RootID              string              `json:"root_id"`
+	Path                string              `json:"path"`
+	BaseSHA256          string              `json:"base_sha256"`
+	Encoding            SourceEncoding      `json:"encoding"`
+	SizeBytes           int64               `json:"size_bytes"`
+	EOL                 string              `json:"eol"`
+	BaseEOL             string              `json:"base_eol"`
+	MixedEOL            bool                `json:"mixed_eol"`
+	BaseMixedEOL        bool                `json:"base_mixed_eol"`
+	Revision            int64               `json:"revision"`
+	Dirty               bool                `json:"dirty"`
+	Diverged            bool                `json:"diverged"`
 	// The path has no file on disk. The document keeps its draft and saved base; a save recreates the file, and a file that reappears merges in as an outside change.
 	Absent bool `json:"absent"`
 	// The retained state holding an agent edit this draft carries and disk does not. Omitted once a save settles the hold.
@@ -2971,16 +3137,17 @@ type EditorDocumentEvent struct {
 
 // EditorDocumentStatus Accepted document metadata without text, replica admission, or filesystem reconciliation.
 type EditorDocumentStatus struct {
-	ID                string `json:"id"`
-	FileID            string `json:"file_id"`
-	RootID            string `json:"root_id"`
-	Path              string `json:"path"`
-	BranchID          string `json:"branch_id"`
-	Revision          int64  `json:"revision"`
-	Epoch             int64  `json:"epoch"`
-	PublishedRevision int64  `json:"published_revision"`
-	Dirty             bool   `json:"dirty"`
-	Diverged          bool   `json:"diverged"`
+	ID                  string `json:"id"`
+	FileID              string `json:"file_id"`
+	RootID              string `json:"root_id"`
+	Path                string `json:"path"`
+	BranchID            string `json:"branch_id"`
+	CheckoutUnavailable bool   `json:"checkout_unavailable,omitempty"`
+	Revision            int64  `json:"revision"`
+	Epoch               int64  `json:"epoch"`
+	PublishedRevision   int64  `json:"published_revision"`
+	Dirty               bool   `json:"dirty"`
+	Diverged            bool   `json:"diverged"`
 	// The path has no file on disk. The document keeps its draft and saved base; a save recreates the file, and a file that reappears merges in as an outside change.
 	Absent             bool           `json:"absent"`
 	BaseSHA256         string         `json:"base_sha256"`
@@ -3034,6 +3201,8 @@ type EditorReplicaFrame struct {
 	ID                  string              `json:"id"`
 	ProjectID           string              `json:"project_id"`
 	WorkspaceID         string              `json:"workspace_id"`
+	BranchID            string              `json:"branch_id,omitempty"`
+	CheckoutUnavailable bool                `json:"checkout_unavailable,omitempty"`
 	FileID              string              `json:"file_id"`
 	RootID              string              `json:"root_id"`
 	Path                string              `json:"path"`
@@ -3800,7 +3969,8 @@ type GitBranchEntry struct {
 
 // GitBranchesView
 type GitBranchesView struct {
-	Branches []GitBranchEntry `json:"branches"`
+	WorktreeID string           `json:"worktree_id,omitempty"`
+	Branches   []GitBranchEntry `json:"branches"`
 }
 
 // GitChangeComparisonSource
@@ -3814,8 +3984,9 @@ type GitChangeComparisonSource struct {
 
 // GitChangesPage
 type GitChangesPage struct {
-	RepoID   string `json:"repo_id"`
-	Revision uint64 `json:"revision"`
+	RepoID     string `json:"repo_id"`
+	WorktreeID string `json:"worktree_id,omitempty"`
+	Revision   uint64 `json:"revision"`
 	// True while a newer generation is loading behind this page. The page still answers for its own revision.
 	Refreshing bool           `json:"refreshing"`
 	Files      []GitFileEntry `json:"files"`
@@ -3826,19 +3997,52 @@ type GitChangesPage struct {
 type GitCheckoutRequest struct {
 	Branch string `json:"branch"`
 	// Create the branch (checkout -b) before switching.
-	Create bool `json:"create,omitempty"`
+	Create       bool   `json:"create,omitempty"`
+	ExpectedHead string `json:"expected_head,omitempty"`
 }
 
 // GitCommitMessageResponse
 type GitCommitMessageResponse struct {
-	Message string `json:"message"`
+	WorktreeID string `json:"worktree_id,omitempty"`
+	HeadSHA    string `json:"head_sha,omitempty"`
+	Message    string `json:"message"`
 }
 
 // GitCommitRequest
 type GitCommitRequest struct {
 	Message string `json:"message"`
-	// Paths to stage; all changes are staged when omitted.
+	// Paths to stage; all changes are staged when omitted unless staged_only is true.
 	Paths []string `json:"paths,omitempty"`
+	// Commit only changes already staged in the checkout index.
+	StagedOnly       bool   `json:"staged_only,omitempty"`
+	ExpectedHead     string `json:"expected_head,omitempty"`
+	ExpectedRevision uint64 `json:"expected_revision,omitempty"`
+}
+
+// GitDiffStatItem
+type GitDiffStatItem struct {
+	Path                string  `json:"path"`
+	Insertions          int     `json:"insertions"`
+	Deletions           int     `json:"deletions"`
+	Untracked           bool    `json:"untracked,omitempty"`
+	RootID              string  `json:"root_id"`
+	RootRelativePath    string  `json:"root_relative_path"`
+	OldPath             string  `json:"old_path,omitempty"`
+	OldRootID           string  `json:"old_root_id,omitempty"`
+	OldRootRelativePath string  `json:"old_root_relative_path,omitempty"`
+	BeforeBlobOID       string  `json:"before_blob_oid,omitempty"`
+	AfterBlobOID        string  `json:"after_blob_oid,omitempty"`
+	AfterSHA256         *string `json:"after_sha256,omitempty"`
+}
+
+// GitDiffView
+type GitDiffView struct {
+	RepoID     string            `json:"repo_id"`
+	WorktreeID string            `json:"worktree_id,omitempty"`
+	Mode       string            `json:"mode"`
+	HeadSHA    string            `json:"head_sha,omitempty"`
+	Patch      string            `json:"patch"`
+	Files      []GitDiffStatItem `json:"files"`
 }
 
 // GitFileEntry
@@ -3851,6 +4055,12 @@ type GitFileEntry struct {
 	RootID string `json:"root_id"`
 	// Path relative to that project root; empty when root_id is empty.
 	RootRelativePath string `json:"root_relative_path"`
+	// Previous repo-toplevel-relative path when renamed or copied.
+	OldPath string `json:"old_path,omitempty"`
+	// Project root containing old_path when renamed or copied.
+	OldRootID string `json:"old_root_id,omitempty"`
+	// Previous path relative to old_root_id when renamed or copied.
+	OldRootRelativePath string `json:"old_root_relative_path,omitempty"`
 }
 
 // GitInitRequest
@@ -3862,6 +4072,8 @@ type GitInitRequest struct {
 // GitMutationResult
 type GitMutationResult struct {
 	RepoID     string `json:"repo_id"`
+	WorktreeID string `json:"worktree_id,omitempty"`
+	HeadSHA    string `json:"head_sha,omitempty"`
 	Revision   uint64 `json:"revision"`
 	Refreshing bool   `json:"refreshing"`
 }
@@ -3907,22 +4119,43 @@ type GitReposView struct {
 	ActiveRepoID string `json:"active_repo_id,omitempty"`
 }
 
+// GitStashEntry
+type GitStashEntry struct {
+	Ref     string `json:"ref"`
+	OID     string `json:"oid"`
+	Subject string `json:"subject"`
+}
+
 // GitStashRequest
 type GitStashRequest struct {
-	Message string `json:"message,omitempty"`
+	Action         string `json:"action,omitempty"`
+	Ref            string `json:"ref,omitempty"`
+	ReinstateIndex bool   `json:"reinstate_index,omitempty"`
+	ExpectedHead   string `json:"expected_head,omitempty"`
+	Message        string `json:"message,omitempty"`
+}
+
+// GitStashesView
+type GitStashesView struct {
+	RepoID     string          `json:"repo_id"`
+	WorktreeID string          `json:"worktree_id,omitempty"`
+	Stashes    []GitStashEntry `json:"stashes"`
 }
 
 // GitStatusSummary
 type GitStatusSummary struct {
-	Available bool     `json:"available"`
-	RepoID    string   `json:"repo_id"`
-	RootIDs   []string `json:"root_ids"`
+	Available  bool     `json:"available"`
+	RepoID     string   `json:"repo_id"`
+	WorktreeID string   `json:"worktree_id,omitempty"`
+	RootIDs    []string `json:"root_ids"`
 	// The published status generation these values come from; zero while the first snapshot loads.
 	Revision uint64 `json:"revision"`
 	// True while a newer generation is loading behind these values. The values remain usable.
 	Refreshing    bool   `json:"refreshing"`
 	Branch        string `json:"branch,omitempty"`
+	HeadSHA       string `json:"head_sha,omitempty"`
 	HeadShort     string `json:"head_short,omitempty"`
+	Detached      bool   `json:"detached,omitempty"`
 	Upstream      string `json:"upstream,omitempty"`
 	Ahead         int    `json:"ahead"`
 	Behind        int    `json:"behind"`
@@ -3940,6 +4173,37 @@ type GitWorktreeBindRequest struct {
 	Branch string `json:"branch"`
 }
 
+// GitWorktreeEntry
+type GitWorktreeEntry struct {
+	WorktreeID        string   `json:"worktree_id"`
+	Kind              string   `json:"kind"`
+	Path              string   `json:"path"`
+	Branch            string   `json:"branch,omitempty"`
+	BaseBranch        string   `json:"base_branch,omitempty"`
+	HeadSHA           string   `json:"head_sha,omitempty"`
+	HeadShort         string   `json:"head_short,omitempty"`
+	Detached          bool     `json:"detached"`
+	Locked            bool     `json:"locked"`
+	LockReason        string   `json:"lock_reason,omitempty"`
+	Prunable          bool     `json:"prunable"`
+	PruneReason       string   `json:"prune_reason,omitempty"`
+	Available         bool     `json:"available"`
+	Managed           bool     `json:"managed"`
+	IsProjectCheckout bool     `json:"is_project_checkout"`
+	BoundToSession    bool     `json:"bound_to_session"`
+	CreatedByChat     bool     `json:"created_by_chat"`
+	UsedByChat        bool     `json:"used_by_chat"`
+	WorkerIDs         []string `json:"worker_ids"`
+	LastActivityAt    string   `json:"last_activity_at,omitempty"`
+	StatusCached      bool     `json:"status_cached"`
+	Dirty             bool     `json:"dirty,omitempty"`
+	StagedCount       int      `json:"staged_count,omitempty"`
+	UnstagedCount     int      `json:"unstaged_count,omitempty"`
+	ChangedCount      int      `json:"changed_count,omitempty"`
+	Ahead             int      `json:"ahead,omitempty"`
+	Behind            int      `json:"behind,omitempty"`
+}
+
 // GitWorktreeLandResult Outcome of landing a session branch into the recorded base branch in the project folder. landed false with reason nothing_to_land is success with nothing to do; other reasons are refusals.
 type GitWorktreeLandResult struct {
 	Landed     bool   `json:"landed"`
@@ -3955,8 +4219,9 @@ type GitWorktreeLandResult struct {
 // GitWorktreeView One chat's worktree binding. When bound is false, every other field is absent or zero except session_id. State is absent when unbound.
 type GitWorktreeView struct {
 	// False means the chat has no worktree.
-	Bound     bool   `json:"bound"`
-	SessionID string `json:"session_id"`
+	Bound      bool   `json:"bound"`
+	SessionID  string `json:"session_id"`
+	WorktreeID string `json:"worktree_id,omitempty"`
 	// The bound repository's derived id.
 	RepoID string `json:"repo_id,omitempty"`
 	// The repository's label, for copy.
@@ -3978,6 +4243,14 @@ type GitWorktreeView struct {
 	// Preflight reason Land can surface even when ahead counts are unavailable.
 	LandBlockedReason string `json:"land_blocked_reason,omitempty"`
 	CreatedAt         string `json:"created_at,omitempty"`
+}
+
+// GitWorktreesView
+type GitWorktreesView struct {
+	RepoID            string             `json:"repo_id"`
+	ProjectCheckoutID string             `json:"project_checkout_id,omitempty"`
+	BoundWorktreeID   string             `json:"bound_worktree_id,omitempty"`
+	Worktrees         []GitWorktreeEntry `json:"worktrees"`
 }
 
 // GroundingEvent
@@ -4106,10 +4379,63 @@ type HistoryStorageStatus struct {
 	Protections []HistoryProtection    `json:"protections"`
 }
 
+// HomeStart The caller's view of one Home submission. IDs appear once their rows are committed; revision increases with every change.
+type HomeStart struct {
+	LaunchID string `json:"launch_id"`
+	// reserved, project_created and session_bound record creation progress. stopped and retired admit no further work; failed carries failure.
+	Phase    string `json:"phase"`
+	Revision int64  `json:"revision"`
+	// Absent for a launch stopped before its PUT.
+	Choices       *HomeStartChoices    `json:"choices,omitempty"`
+	ProjectID     string               `json:"project_id,omitempty"`
+	SessionID     string               `json:"session_id,omitempty"`
+	SessionStatus SessionStatus        `json:"session_status,omitempty"`
+	FirstPrompt   HomeStartFirstPrompt `json:"first_prompt"`
+	Failure       *HomeStartFailure    `json:"failure,omitempty"`
+}
+
+// HomeStartCapabilities What a client binds a Home submission to before replaying it. A changed store or person means saved launches belong to another host.
+type HomeStartCapabilities struct {
+	ProtocolVersion int `json:"protocol_version"`
+	// Durable identity of this host store; survives restarts.
+	StoreID string `json:"store_id"`
+	// The acting person.
+	PersonID string `json:"person_id"`
+}
+
+// HomeStartChoices Immutable creation choices of one Home submission. The prompt itself is sent separately through the session prompt endpoint.
+type HomeStartChoices struct {
+	// Initial chat mode. Defaults to Agent.
+	Mode *SessionMode `json:"mode,omitempty"`
+	// Explicit coordinator provider for the chat.
+	ProviderID string `json:"provider_id,omitempty"`
+	// Explicit coordinator model for the chat.
+	Model string `json:"model,omitempty"`
+}
+
+// HomeStartFailure
+type HomeStartFailure struct {
+	Code string `json:"code"`
+	// The same PUT resumes the failed step.
+	Resumable bool `json:"resumable"`
+}
+
+// HomeStartFirstPrompt
+type HomeStartFirstPrompt struct {
+	// The only operation that may admit this chat's first prompt.
+	OperationID string `json:"operation_id"`
+	// A durable prompt receipt exists for operation_id in the bound chat.
+	Admitted bool `json:"admitted"`
+	// The receipt status once admitted.
+	Status string `json:"status,omitempty"`
+}
+
 // HostInfo The host a client is connected to, the contract it serves, and who the client is on it. A client reads this before relying on any other route.
 type HostInfo struct {
 	// Stable identity of this install, derived from its public key. It survives restarts and store resets, and changes only when the host key is replaced.
 	HostID string `json:"host_id"`
+	// Identifies one running engine instance within this host installation.
+	BootID string `json:"boot_id,omitempty"`
 	// Ed25519 public key of this host, standard base64 of the 32 key bytes.
 	HostPublicKey string `json:"host_public_key"`
 	// Host product semver.
@@ -4234,6 +4560,29 @@ type InvocationReceipt struct {
 type InvocationReceiptList struct {
 	Invocations []InvocationReceipt `json:"invocations"`
 	NextCursor  string              `json:"next_cursor,omitempty"`
+}
+
+// KeepWatchRequest
+type KeepWatchRequest struct {
+	Name                 string               `json:"name,omitempty"`
+	Prompt               string               `json:"prompt,omitempty"`
+	Conditions           []WatchCondition     `json:"conditions,omitempty"`
+	Gate                 *WatchGate           `json:"gate,omitempty"`
+	MinGapMinutes        int                  `json:"min_gap_minutes,omitempty"`
+	Target               *StandingWatchTarget `json:"target,omitempty"`
+	WorkflowID           string               `json:"workflow_id,omitempty"`
+	ModelID              string               `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        bool                 `json:"allow_unpriced,omitempty"`
+	DailyRunCap          int                  `json:"daily_run_cap,omitempty"`
+	TimeZone             string               `json:"time_zone,omitempty"`
+	Revision             int                  `json:"revision,omitempty"`
+}
+
+// KeepWatchResponse
+type KeepWatchResponse struct {
+	StandingWatch StandingWatch     `json:"standing_watch"`
+	Receipt       AgentWatchReceipt `json:"receipt"`
 }
 
 // LLMCallEvent
@@ -4853,6 +5202,9 @@ type NavigationReference struct {
 	Explicit bool `json:"explicit"`
 	// The current address is absent and has retained deletion history. Availability is rechecked when opening.
 	Deleted    bool               `json:"deleted,omitempty"`
+	RepoID     string             `json:"repo_id,omitempty"`
+	WorktreeID string             `json:"worktree_id,omitempty"`
+	Revision   string             `json:"revision,omitempty"`
 	WorkerID   string             `json:"worker_id,omitempty"`
 	Line       int                `json:"line,omitempty"`
 	EndLine    int                `json:"end_line,omitempty"`
@@ -4868,6 +5220,12 @@ type NavigationTarget struct {
 	FileID    string              `json:"file_id,omitempty"`
 	EntryKind NavigationEntryKind `json:"entry_kind"`
 	WorkerID  string              `json:"worker_id,omitempty"`
+	// Verified repository identifier when the target belongs to an attached Git repository.
+	RepoID string `json:"repo_id,omitempty"`
+	// Verified registered checkout identifier when the target belongs to a Git checkout.
+	WorktreeID string `json:"worktree_id,omitempty"`
+	// Captured revision or immutable Git object identifier for historical navigation.
+	Revision string `json:"revision,omitempty"`
 }
 
 // NoticeCopy Rendered user-notice copy for the accompanying catalog code.
@@ -4900,6 +5258,8 @@ type OpenChatLocationFileRequest struct {
 
 // OpenEditorDocumentRequest Use file_id for an outside file, or root_id and path for an attached file.
 type OpenEditorDocumentRequest struct {
+	// Existing editor document UUID for reopening a retained checkout-bound draft across restarts.
+	DocumentID string `json:"document_id,omitempty"`
 	// Recorded project file identity for an outside tab.
 	FileID string `json:"file_id,omitempty"`
 	// Root-relative, slash-separated file path.
@@ -4929,6 +5289,14 @@ type OpenedOutsideFile struct {
 	Path     string             `json:"path"`
 	FileID   string             `json:"file_id"`
 	Location SourceChatLocation `json:"location"`
+}
+
+// OverlappingStandingWatch
+type OverlappingStandingWatch struct {
+	WatchID          string `json:"watch_id"`
+	Name             string `json:"name"`
+	State            string `json:"state"`
+	ConditionSummary string `json:"condition_summary"`
 }
 
 // OverlayMergePlan
@@ -5438,10 +5806,6 @@ type ProjectRoot struct {
 	AddedAt       time.Time `json:"added_at"`
 	// Engine-created draft workspace or user-attached folder.
 	Kind string `json:"kind"`
-	// Whether agents work in this folder. The host derives it from the standing write-root check on current facts. A folder that is not admitted stays attached for the editor only; agents, tools, subprocesses and project policy never see it.
-	Admitted bool `json:"admitted"`
-	// Why agents do not work in this folder; null when admitted. write_root_under_secret_store: the folder is inside the engine's state, key material or a credential store. write_root_contains_control_plane: the folder contains the engine's state.
-	AdmissionCode *string `json:"admission_code"`
 }
 
 // ProjectSettingsRejectedRow
@@ -5560,6 +5924,26 @@ type ProjectTrustSurface struct {
 	Seen bool `json:"seen"`
 }
 
+// ProjectWatch
+type ProjectWatch struct {
+	WatchID       string         `json:"watch_id"`
+	OwnerKind     string         `json:"owner_kind"`
+	ProjectID     string         `json:"project_id"`
+	SessionID     string         `json:"session_id,omitempty"`
+	Handle        string         `json:"handle,omitempty"`
+	Revision      int            `json:"revision"`
+	AgentWatch    *AgentWatch    `json:"agent_watch,omitempty"`
+	StandingWatch *StandingWatch `json:"standing_watch,omitempty"`
+}
+
+// ProjectWatchListResponse
+type ProjectWatchListResponse struct {
+	Watches                  []ProjectWatch `json:"watches"`
+	DailySpendCapNanoUsd     int64          `json:"daily_spend_cap_nano_usd"`
+	HasUnpricedStandingWatch bool           `json:"has_unpriced_standing_watch"`
+	EnabledStandingTotal     int            `json:"enabled_standing_total"`
+}
+
 // PromoteProjectRequest
 type PromoteProjectRequest struct {
 	// An empty folder that receives the draft through a restart-safe save.
@@ -5596,6 +5980,7 @@ type PromptRecovery struct {
 
 // PromptRequest
 type PromptRequest struct {
+	RecoveryContinuationID string `json:"recovery_continuation_id,omitempty"`
 	// Bind or upgrade the session mode at admission.
 	Mode *SessionMode `json:"mode,omitempty"`
 	// Stable client mutation identity. An exact retry replays the original submission; reusing this id with different input is rejected with 409 idempotency_conflict.
@@ -5864,6 +6249,15 @@ type RedactedSpan struct {
 	RuleTitle string `json:"rule_title,omitempty"`
 }
 
+// ReissueHomeStartFirstPromptRequest
+type ReissueHomeStartFirstPromptRequest struct {
+	ExpectedRevision int64 `json:"expected_revision"`
+	// The first-prompt operation being replaced.
+	OperationID string `json:"operation_id"`
+	// Fresh operation the changed first prompt will use.
+	ReplacementOperationID string `json:"replacement_operation_id"`
+}
+
 // RenameProjectSourceRequest Same-root rename or move of one file or folder. Missing parent folders
 // on to are created. Cross-root moves are refused.
 type RenameProjectSourceRequest struct {
@@ -5942,6 +6336,11 @@ type RepoLayout struct {
 	TopLevel []string `json:"top_level,omitempty"`
 }
 
+// ReserveHomeStartRequest
+type ReserveHomeStartRequest struct {
+	Choices HomeStartChoices `json:"choices"`
+}
+
 // ResolveEditorDocumentRequest
 type ResolveEditorDocumentRequest struct {
 	// Invoking replica's state vector. Requests an exact command transition for its document undo history.
@@ -6007,9 +6406,10 @@ type RetainedComparisonSource struct {
 	ViewID     string `json:"view_id"`
 	Comparison string `json:"comparison"`
 	// The recorded outside file ID. Use without root_id or path.
-	FileID string `json:"file_id,omitempty"`
-	RootID string `json:"root_id,omitempty"`
-	Path   string `json:"path,omitempty"`
+	FileID     string `json:"file_id,omitempty"`
+	RootID     string `json:"root_id,omitempty"`
+	WorktreeID string `json:"worktree_id,omitempty"`
+	Path       string `json:"path,omitempty"`
 }
 
 // RetainedReplica State the client already holds, from a live replica or from the synchronized checkpoint it preserved. When it names the current document and epoch, crdt_update carries only the state missing from state_vector and base_content is omitted for a matching base_sha256 (a client without the saved text sends an empty hash, which never matches); otherwise the response is a full snapshot.
@@ -6885,8 +7285,10 @@ type SessionBackgroundExecutionJob struct {
 // SessionBootstrap
 type SessionBootstrap struct {
 	// Replay boundary captured before the snapshot was read
-	EventCursor string  `json:"event_cursor"`
-	Session     Session `json:"session"`
+	EventCursor        string               `json:"event_cursor"`
+	Session            Session              `json:"session"`
+	ContinuationNotice *ContinuationNotice  `json:"continuation_notice,omitempty"`
+	Continuations      []ActionContinuation `json:"continuations,omitempty"`
 	// Current host work leases for this session. Omitted when no leases remain.
 	Activities        []ActivityEvent           `json:"activities,omitempty"`
 	Transcript        SessionTranscriptPage     `json:"transcript"`
@@ -6996,6 +7398,14 @@ type SessionProtectionState struct {
 	BackgroundExecution []SessionBackgroundExecutionJob `json:"background_execution,omitempty"`
 }
 
+// SessionStandingWatchOrigin
+type SessionStandingWatchOrigin struct {
+	WatchID   string `json:"watch_id"`
+	WatchName string `json:"watch_name"`
+	RunID     string `json:"run_id"`
+	Deleted   bool   `json:"deleted"`
+}
+
 // SessionSummary Metadata-only chat list row; worker child sessions are never listed
 type SessionSummary struct {
 	// Effective mode of the root chat.
@@ -7040,8 +7450,9 @@ type SessionTranscriptPage struct {
 
 // SessionUiState
 type SessionUiState struct {
-	PendingWorkflowStart *PendingWorkflowStart   `json:"pending_workflow_start,omitempty"`
-	Protection           *SessionProtectionState `json:"protection,omitempty"`
+	PendingWorkflowStart *PendingWorkflowStart       `json:"pending_workflow_start,omitempty"`
+	Protection           *SessionProtectionState     `json:"protection,omitempty"`
+	StandingWatch        *SessionStandingWatchOrigin `json:"standing_watch,omitempty"`
 }
 
 // SetProviderCredentialRequest
@@ -7516,10 +7927,11 @@ type SourceComparisonViewCreate struct {
 	Kind        string `json:"kind"`
 	OperationID string `json:"operation_id"`
 	// Stable window identity shared with editor requests; grants no authority.
-	ClientID  string                   `json:"client_id"`
-	SessionID string                   `json:"session_id,omitempty"`
-	Source    SourceComparisonSelector `json:"source"`
-	Intent    SourceComparisonIntent   `json:"intent"`
+	ClientID    string                   `json:"client_id"`
+	SessionID   string                   `json:"session_id,omitempty"`
+	WorktreeIds []string                 `json:"worktree_ids,omitempty"`
+	Source      SourceComparisonSelector `json:"source"`
+	Intent      SourceComparisonIntent   `json:"intent"`
 }
 
 // SourceComparisonViewUpdate
@@ -8248,12 +8660,14 @@ type SourceTreeFilter struct {
 
 // SourceTreeFrame
 type SourceTreeFrame struct {
-	Kind               string           `json:"kind"`
-	ViewID             string           `json:"view_id"`
-	IntentRevision     string           `json:"intent_revision"`
-	ProjectionRevision string           `json:"projection_revision"`
-	Extent             SourceViewExtent `json:"extent"`
-	Span               SourceViewSpan   `json:"span"`
+	Kind               string `json:"kind"`
+	ViewID             string `json:"view_id"`
+	IntentRevision     string `json:"intent_revision"`
+	ProjectionRevision string `json:"projection_revision"`
+	// Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
+	OutsideStart *int64           `json:"outside_start,omitempty"`
+	Extent       SourceViewExtent `json:"extent"`
+	Span         SourceViewSpan   `json:"span"`
 	// Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
 	Target *int64 `json:"target,omitempty"`
 	// Reusable prefix proof for this frame. May be absent for filtered or review projections.
@@ -8383,8 +8797,10 @@ type SourceTreeViewCreate struct {
 	Kind        string `json:"kind"`
 	OperationID string `json:"operation_id"`
 	// Stable window identity shared with editor requests; grants no authority.
-	ClientID    string           `json:"client_id"`
-	SessionID   string           `json:"session_id,omitempty"`
+	ClientID  string `json:"client_id"`
+	SessionID string `json:"session_id,omitempty"`
+	// Person-selected checkout UUIDs overriding repository roots for this tree view.
+	WorktreeIds []string         `json:"worktree_ids,omitempty"`
 	WorkspaceID string           `json:"workspace_id"`
 	Intent      SourceTreeIntent `json:"intent"`
 }
@@ -8634,11 +9050,63 @@ type SourceWorkspace struct {
 type SourceWorkspaceRoot struct {
 	// Durable source branch for this root; omitted for the primary tree. Roots unaffected by a worktree binding retain their primary branch.
 	BranchID string `json:"branch_id,omitempty"`
+	// Repository identifier when this root belongs to a Git repository.
+	RepoID string `json:"repo_id,omitempty"`
+	// Verified checkout UUID supplying this root when resolved from a Git repository.
+	WorktreeID string `json:"worktree_id,omitempty"`
 	// Stable attached-root identity.
 	ID string `json:"id"`
 	// Absolute physical path for this root in the resolved workspace.
 	Path  string              `json:"path"`
 	Watch SourceWatchCoverage `json:"watch"`
+}
+
+// StandingWatch
+type StandingWatch struct {
+	WatchID          string              `json:"watch_id"`
+	ProjectID        string              `json:"project_id"`
+	OwnerPersonID    string              `json:"owner_person_id"`
+	Name             string              `json:"name"`
+	Prompt           string              `json:"prompt"`
+	Conditions       []WatchCondition    `json:"conditions"`
+	ConditionSummary string              `json:"condition_summary"`
+	Gate             *WatchGate          `json:"gate,omitempty"`
+	MinGapMinutes    int                 `json:"min_gap_minutes"`
+	Target           StandingWatchTarget `json:"target"`
+	WorkflowID       string              `json:"workflow_id"`
+	// Model override. An empty value uses the project model when the watch runs.
+	ModelID              string               `json:"model_id"`
+	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd"`
+	AllowUnpriced        bool                 `json:"allow_unpriced"`
+	DailyRunCap          int                  `json:"daily_run_cap"`
+	TimeZone             string               `json:"time_zone"`
+	State                string               `json:"state"`
+	StateReason          *string              `json:"state_reason,omitempty"`
+	KeptFrom             *StandingWatchOrigin `json:"kept_from,omitempty"`
+	NextRunAt            *time.Time           `json:"next_run_at,omitempty"`
+	LastOutcome          string               `json:"last_outcome,omitempty"`
+	ActiveRun            *WatchRun            `json:"active_run,omitempty"`
+	RecentRuns           []WatchRun           `json:"recent_runs,omitempty"`
+	Revision             int                  `json:"revision"`
+	CreatedAt            time.Time            `json:"created_at"`
+	UpdatedAt            time.Time            `json:"updated_at"`
+}
+
+// StandingWatchOrigin
+type StandingWatchOrigin struct {
+	SessionID string `json:"session_id"`
+	Handle    string `json:"handle"`
+}
+
+// StandingWatchRevisionRequest
+type StandingWatchRevisionRequest struct {
+	Revision int `json:"revision"`
+}
+
+// StandingWatchTarget
+type StandingWatchTarget struct {
+	Kind      string `json:"kind"`
+	SessionID string `json:"session_id,omitempty"`
 }
 
 // StartWorkflowRunRequest
@@ -9286,6 +9754,25 @@ type UpdateSourceChatLocationRequest struct {
 	Hidden *bool `json:"hidden,omitempty"`
 }
 
+// UpdateStandingWatchRequest
+type UpdateStandingWatchRequest struct {
+	Revision             int                  `json:"revision"`
+	Name                 *string              `json:"name,omitempty"`
+	Prompt               *string              `json:"prompt,omitempty"`
+	Conditions           []WatchCondition     `json:"conditions,omitempty"`
+	Gate                 *WatchGate           `json:"gate,omitempty"`
+	ClearGate            bool                 `json:"clear_gate,omitempty"`
+	MinGapMinutes        *int                 `json:"min_gap_minutes,omitempty"`
+	Target               *StandingWatchTarget `json:"target,omitempty"`
+	WorkflowID           *string              `json:"workflow_id,omitempty"`
+	ModelID              *string              `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64               `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        *bool                `json:"allow_unpriced,omitempty"`
+	DailyRunCap          *int                 `json:"daily_run_cap,omitempty"`
+	TimeZone             *string              `json:"time_zone,omitempty"`
+	State                *string              `json:"state,omitempty"`
+}
+
 // UpdateTrustSettingsRequest
 type UpdateTrustSettingsRequest struct {
 	// Partial surface id to enabled; unnamed surfaces keep their value.
@@ -9295,6 +9782,11 @@ type UpdateTrustSettingsRequest struct {
 // UpdateVerifySettingsRequest
 type UpdateVerifySettingsRequest struct {
 	Test string `json:"test,omitempty"`
+}
+
+// UpdateWatchDeliveryRequest
+type UpdateWatchDeliveryRequest struct {
+	Delivery string `json:"delivery"`
 }
 
 // UpdateWebResearchProviderRequest
@@ -9465,6 +9957,92 @@ type VisualArtifact struct {
 	OriginMessageID string `json:"origin_message_id,omitempty"`
 }
 
+// WatchCalendarSchedule
+type WatchCalendarSchedule struct {
+	Days  []string `json:"days"`
+	Times []string `json:"times"`
+}
+
+// WatchCondition
+type WatchCondition struct {
+	Kind         string                 `json:"kind"`
+	ProcessID    string                 `json:"process_id,omitempty"`
+	Cursor       int64                  `json:"cursor,omitempty"`
+	URL          string                 `json:"url,omitempty"`
+	Host         string                 `json:"host,omitempty"`
+	Port         int                    `json:"port,omitempty"`
+	DelayMs      int64                  `json:"delay_ms,omitempty"`
+	At           string                 `json:"at,omitempty"`
+	EveryMinutes int64                  `json:"every_minutes,omitempty"`
+	Calendar     *WatchCalendarSchedule `json:"calendar,omitempty"`
+	RootID       string                 `json:"root_id,omitempty"`
+	Path         string                 `json:"path,omitempty"`
+	Glob         string                 `json:"glob,omitempty"`
+	IncludeOwn   bool                   `json:"include_own,omitempty"`
+	Ref          string                 `json:"ref,omitempty"`
+}
+
+// WatchEvent
+type WatchEvent struct {
+	Action    string        `json:"action"`
+	WatchID   string        `json:"watch_id"`
+	OwnerKind string        `json:"owner_kind"`
+	ProjectID string        `json:"project_id"`
+	SessionID string        `json:"session_id,omitempty"`
+	Handle    string        `json:"handle,omitempty"`
+	Revision  int           `json:"revision"`
+	Watch     *ProjectWatch `json:"watch,omitempty"`
+}
+
+// WatchGate
+type WatchGate struct {
+	Kind   string `json:"kind"`
+	RootID string `json:"root_id,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Glob   string `json:"glob,omitempty"`
+	Ref    string `json:"ref,omitempty"`
+}
+
+// WatchRun
+type WatchRun struct {
+	RunID             string         `json:"run_id"`
+	WatchID           string         `json:"watch_id"`
+	WatchName         string         `json:"watch_name"`
+	ProjectID         string         `json:"project_id"`
+	Status            string         `json:"status"`
+	ScheduledAt       time.Time      `json:"scheduled_at"`
+	SessionID         string         `json:"session_id,omitempty"`
+	MissedCount       int            `json:"missed_count"`
+	ConditionDetail   map[string]any `json:"condition_detail,omitempty"`
+	SpendLimitNanoUsd int64          `json:"spend_limit_nano_usd"`
+	AllowUnpriced     bool           `json:"allow_unpriced"`
+	CreatedAt         time.Time      `json:"created_at"`
+	StartedAt         *time.Time     `json:"started_at,omitempty"`
+	EndedAt           *time.Time     `json:"ended_at,omitempty"`
+}
+
+// WatchRunEvent
+type WatchRunEvent struct {
+	RunID     string   `json:"run_id"`
+	WatchID   string   `json:"watch_id"`
+	ProjectID string   `json:"project_id"`
+	Revision  int      `json:"revision"`
+	Run       WatchRun `json:"run"`
+}
+
+// WatchRunListResponse
+type WatchRunListResponse struct {
+	Runs       []WatchRun `json:"runs"`
+	NextCursor string     `json:"next_cursor,omitempty"`
+}
+
+// WebResearchCredentialRejection The provider rejected the credential currently in this slot. Clears when the credential changes or the provider is tested.
+type WebResearchCredentialRejection struct {
+	// Machine error code from the provider response, or http_<status>.
+	Code       string    `json:"code"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
 // WebResearchDirectCardContent
 type WebResearchDirectCardContent struct {
 	ProviderID string `json:"provider_id"`
@@ -9507,15 +10085,16 @@ type WebResearchIndexStatus struct {
 
 // WebResearchProviderMeta
 type WebResearchProviderMeta struct {
-	ID                WebSearchProvider         `json:"id"`
-	Kind              WebResearchProviderKind   `json:"kind"`
-	Label             string                    `json:"label"`
-	Roles             []WebResearchProviderRole `json:"roles"`
-	DefaultEnabled    bool                      `json:"default_enabled,omitempty"`
-	Configured        bool                      `json:"configured"`
-	CredentialPresent bool                      `json:"credential_present"`
-	CredentialSource  string                    `json:"credential_source,omitempty"`
-	CredentialSlot    string                    `json:"credential_slot,omitempty"`
+	ID                 WebSearchProvider               `json:"id"`
+	Kind               WebResearchProviderKind         `json:"kind"`
+	Label              string                          `json:"label"`
+	Roles              []WebResearchProviderRole       `json:"roles"`
+	DefaultEnabled     bool                            `json:"default_enabled,omitempty"`
+	Configured         bool                            `json:"configured"`
+	CredentialPresent  bool                            `json:"credential_present"`
+	CredentialSource   string                          `json:"credential_source,omitempty"`
+	CredentialSlot     string                          `json:"credential_slot,omitempty"`
+	CredentialRejected *WebResearchCredentialRejection `json:"credential_rejected,omitempty"`
 	// Catalog flag — when true, endpoint may use http and private/LAN addresses (still blocking loopback and link-local metadata).
 	AllowPrivateEndpoint bool              `json:"allow_private_endpoint,omitempty"`
 	Config               map[string]string `json:"config,omitempty"`
@@ -10004,6 +10583,8 @@ type WorkflowRun struct {
 	PausedAt       *time.Time       `json:"paused_at,omitempty"`
 	CompletedAt    *time.Time       `json:"completed_at,omitempty"`
 	UI             *WorkflowRunUi   `json:"ui,omitempty"`
+	// Outcome of the continuing action that produced this response.
+	ContinuationID string `json:"continuation_id,omitempty"`
 }
 
 // WorkflowRunObligation

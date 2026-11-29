@@ -102,14 +102,15 @@ func (c *SnapshotService) Revert(ctx context.Context, projectID, id string, in R
 			return nil, err
 		}
 		d.CommandHistory = receipt.CommandHistory
-		return s.withParticipants(d), nil
+		return s.withParticipants(ctx, d), nil
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
 	var change DocumentChange
-	err = s.store.db.QueryRowContext(ctx, `SELECT epoch,undo_bytes,COALESCE(reverted_by,'') FROM editor_document_changes WHERE document_id=? AND operation_id=?`, id, in.ChangeOperationID).
-		Scan(&change.Epoch, &change.undo, &change.RevertedBy)
+	var revision int64
+	err = s.store.db.QueryRowContext(ctx, `SELECT revision,epoch,undo_bytes,COALESCE(reverted_by,'') FROM editor_document_changes WHERE document_id=? AND operation_id=?`, id, in.ChangeOperationID).
+		Scan(&revision, &change.Epoch, s.store.bytes(&id, &revision, "undo_bytes", &change.undo), &change.RevertedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -127,7 +128,7 @@ func (c *SnapshotService) Revert(ctx context.Context, projectID, id string, in R
 		return nil, err
 	}
 	s.changed(ctx, d, true)
-	return s.withParticipants(d), nil
+	return s.withParticipants(ctx, d), nil
 }
 
 func (w semanticRewinder) prepareRevert(ctx context.Context, d *Document, in RevertChange, change *DocumentChange, inputDigest string) error {

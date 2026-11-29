@@ -140,10 +140,11 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			ServiceEnv: append([]string(nil), tctx.Host.HostResourceEnv...),
 		}
 		facts := confine.SpawnFacts{Report: report, Network: egressLease.ObservedHosts, Action: egressLease}
-		if err := tctx.Effects.Secrets.HandOff(ctx, nil); err != nil {
+		if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 			egressLease.Close(ctx)
 			return "", toolrejection.HeldHandOffReject("terminal_open", err)
 		}
+		req.Launch.PrepareStage = tctx.ProcessStageDelivery(args, stages, "terminal_open")
 		var drafts toolcontract.LaunchDrafts
 		req.BeforeStart = func(ctx context.Context) (hostcmd.SourceIdentity, error) {
 			var err error

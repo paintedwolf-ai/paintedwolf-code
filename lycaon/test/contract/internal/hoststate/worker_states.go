@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -54,17 +53,14 @@ type WorkerState struct {
 	// MutationCapable is whether the agent's tool profile in Overlay can mutate.
 	MutationCapable bool
 
-	HasGit         bool
-	HasAnyGitRoot  bool
-	OnWorkerBranch bool
-	// SessionScratchDir and SharedTempLocations are the child session's
-	// temporary storage TempState selects.
-	SessionScratchDir   string
-	SharedTempLocations []string
-	Loaded              map[string]bool
-	Overlay             PackOverlay
-	Excluded            bool
-	ExcludedReason      string
+	HasGit            bool
+	HasAnyGitRoot     bool
+	OnWorkerBranch    bool
+	SessionScratchDir string
+	Loaded            map[string]bool
+	Overlay           PackOverlay
+	Excluded          bool
+	ExcludedReason    string
 }
 
 // WorkerStates generates the deterministic worker matrix across catalog worker agents,
@@ -241,8 +237,8 @@ func buildNarrowWorkerSeeds(ctx context.Context, domains *SeedDomains) []WorkerS
 	extHidden.CommandExternalHidden = true
 	seeds = append(seeds, extHidden)
 
-	// A spawned child has a scratch folder and may hold shared temp.
-	for _, ts := range []TempState{TempScratchOnly, TempScratchAndShared} {
+	// A spawned child has a scratch folder.
+	for _, ts := range []TempState{TempScratchOnly} {
 		withTemp := baseMutating
 		withTemp.TempState = ts
 		seeds = append(seeds, withTemp)
@@ -367,7 +363,7 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 			}
 		}
 	}
-	scratch, shared := buildTempPaths(seed.TempState)
+	scratch := buildTempPath(seed.TempState)
 
 	id := fmt.Sprintf(
 		"worker/%s/posture=%s/branch=%s/roots=%d/secGit=%t/load=%s/parent=%s/upgraded=%t/ov=%s/web=%t/vis=%t/extH=%t/app=%s/temp=%s",
@@ -381,8 +377,8 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 		WebSearch: seed.WebSearch, Vision: seed.Vision, CommandExternalHidden: seed.CommandExternalHidden,
 		ApprovalPosture: seed.ApprovalPosture, TempState: seed.TempState, MutationCapable: mutCapable,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, OnWorkerBranch: onBranch,
-		SessionScratchDir: scratch, SharedTempLocations: shared,
-		Loaded: loaded, Overlay: overlay,
+		SessionScratchDir: scratch,
+		Loaded:            loaded, Overlay: overlay,
 		Excluded: excluded != "", ExcludedReason: excluded,
 	}, nil
 }
@@ -406,16 +402,11 @@ func buildRootsForTopology(rt RootTopology) (roots []RootSpec, primaryGit, anyGi
 	}
 }
 
-func buildTempPaths(ts TempState) (scratch string, shared []string) {
-	switch ts {
-	case TempScratchOnly:
-		return "/tmp/pw-session-scratch", nil
-	case TempScratchAndShared:
-		// A grant over every shared temp location the host knows.
-		return "/tmp/pw-session-scratch", confine.WritableSharedTempLocations("", confine.SharedTempLocations())
-	default:
-		return "", nil
+func buildTempPath(ts TempState) string {
+	if ts == TempScratchOnly {
+		return "/tmp/pw-session-scratch"
 	}
+	return ""
 }
 
 func selectLoadedTools(plan toolsurface.Plan, mode LoadingMode) (map[string]bool, string) {

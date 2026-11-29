@@ -6,13 +6,30 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"github.com/google/uuid"
 )
 
 const (
 	storeRevisionMetaKey          = "store_revision"
+	homeStartStoreIDMetaKey       = "home_start_store_id"
 	appVersionMetaKey             = "app_version"
 	bootPreviousAppVersionMetaKey = "boot_previous_app_version"
 )
+
+// HomeStartStoreID reads the durable store identity initialized at writable open.
+func HomeStartStoreID(ctx context.Context, sqlDB DBTX) (string, error) {
+	return New(sqlDB).GetStoreMetaValue(ctx, homeStartStoreIDMetaKey)
+}
+
+func initializeHomeStartStoreID(ctx context.Context, sqlDB DBTX) error {
+	if _, err := HomeStartStoreID(ctx, sqlDB); !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return New(sqlDB).InsertStoreMetaIfAbsent(ctx, InsertStoreMetaIfAbsentParams{
+		Key: homeStartStoreIDMetaKey, Value: uuid.NewString(),
+	})
+}
 
 // BumpStoreRevision advances the restart identity exposed by GET /health.
 func BumpStoreRevision(ctx context.Context, sqlDB Handle) (uint64, error) {

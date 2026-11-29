@@ -41,9 +41,13 @@ func schemaRegistry(ctx context.Context) (*migrations.Registry, error) {
 	resultPaths := migrations.ToolResultPaths()
 	steps := []migrations.Step{
 		migrations.SourceNamespace(), migrations.PresenceAuthenticators(resultPaths.From), resultPaths,
-		migrations.Revision5(current),
+		migrations.Revision5(migrations.ComposedRecoveryFormatSource()),
 	}
-	return migrations.New(current, released, steps)
+	registry, err := migrations.New(migrations.ComposedRecoveryFormatSource(), released, steps)
+	if err != nil {
+		return nil, err
+	}
+	return registry.WithRecoveryFormat(current)
 }
 
 // CurrentBaseline identifies the fresh-install schema.

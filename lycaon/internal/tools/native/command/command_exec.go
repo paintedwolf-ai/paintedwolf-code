@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -204,10 +205,11 @@ func runCommandForeground(
 	if bound.lease != nil {
 		spawnFacts.Network = bound.lease.ObservedHosts
 	}
-	if err := tctx.Effects.Secrets.HandOff(ctx, nil); err != nil {
+	if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 		bound.close(ctx)
 		return RunOutcome{}, toolrejection.HeldHandOffReject(toolName, err)
 	}
+	req.Launch.PrepareStage = tctx.ProcessStageDelivery(args, stages, toolName)
 	var drafts toolcontract.LaunchDrafts
 	var source commandSourceIdentity
 	req.BeforeStart = func(ctx context.Context) (hostcmd.SourceIdentity, error) {
@@ -220,6 +222,7 @@ func runCommandForeground(
 		return hostcmd.SourceIdentity{Revision: source.Revision, RootDigest: source.Root}, nil
 	}
 	index := watchIndex(tctx, confinement)
+	releaseHistory := tctx.Effects.Secrets.HoldLaunchSettlement(ctx)
 	handle, err := registry.StartPipeline(ctx, bgprocess.PipelineSpec{
 		IsCheck: tctx.Execution.VerificationCheck, Cwd: cwdDisplay,
 		SessionID: tctx.Identity.SessionID, RootSessionID: tctx.ChatSessionID(),
@@ -227,14 +230,17 @@ func runCommandForeground(
 		Runner: runner,
 		Mode:   bgprocess.JobModeAwaited, OriginTool: toolName,
 		ToolCallID: tctx.Identity.ToolCallID, RunID: commandRunID(tctx),
+		UserIntentID: tctx.Turn.UserIntentID, WorkflowRunID: tctx.Turn.WorkflowRunID,
 		AllowConcurrent: allowConcurrent(args),
 		Facts:           spawnFacts,
 	})
 	if err != nil {
+		releaseHistory()
 		index.Release()
 		bound.close(ctx)
 		return RunOutcome{}, nameCatalogAlternates(commandStartError(err), tctx.Host.ExecutableAlternates)
 	}
+	registry.Lifecycle.OnExit(tctx.Identity.SessionID, handle, releaseHistory)
 	if directIPApplied {
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
 	}
@@ -345,8 +351,27 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 	if err != nil {
 		return exec.LaunchPlan{}, nil, err
 	}
+	boundary := confine.BoundaryOf(bound.confinement)
+	report := CommandConfinementReport(boundary, "", tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution)
+	stage := bgprocess.ProgramStage{Boundary: boundary, Report: report}
+	if bound.lease != nil {
+		stage.Lease = bound.lease
+		if subject == "git" {
+			stage.Lease = gitStageLease{bound.lease}
+		}
+	}
+	settleJob := attachProgramStage(ctx, stage)
+	if bound.directIPApplied {
+		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
+	}
+	var releaseOnce sync.Once
 	release := func(ctx context.Context, outcome tools.AgentLaunchOutcome) {
-		observeAgentLaunch(ctx, tctx, bound, commandLine, outcome)
+		releaseOnce.Do(func() {
+			if bound.directIPApplied {
+				defer tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleCompleted)
+			}
+			observeAgentLaunch(ctx, tctx, bound, boundary, settleJob, commandLine, outcome)
+		})
 	}
 	return agentCommandLaunch(tctx, subject, bound.confinement, bound.lease, commandLine), release, nil
 }
@@ -354,25 +379,67 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 // observeAgentLaunch settles a native owner's confined launch into the
 // command's confinement facts, as an external stage's are: what the kernel
 // refused, what the host's own services declined, and whether it failed.
-func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, commandLine string, outcome tools.AgentLaunchOutcome) {
+func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, settleJob stageSettler, commandLine string, outcome tools.AgentLaunchOutcome) {
 	settleCtx := context.WithoutCancel(ctx)
 	refusals := bound.lease.SettledRefusals(settleCtx)
+	if outcome.SuppressSSHSpeculation {
+		keepTrust, keepSock := "", ""
+		if recovery := outcome.SSHRecovery; recovery != nil {
+			switch recovery.Cause {
+			case confine.SSHFailureHostKeyUnreadable:
+				keepTrust = recovery.TrustPath
+			case confine.SSHFailureAgentRequired:
+				keepSock = recovery.AgentSocket
+			}
+		}
+		var probed []string
+		refusals, probed = filterSSHStageRefusals(refusals, nil, "", keepTrust, keepSock)
+		if outcome.SSHRecovery != nil && len(outcome.SSHRecovery.ProbedPaths) == 0 && len(probed) > 0 {
+			cp := outcome.SSHRecovery.Clone()
+			cp.ProbedPaths = probed
+			outcome.SSHRecovery = &cp
+		}
+	}
 	if len(outcome.Refusals) > 0 {
 		refusals = refusals.Merge(confine.SandboxRefusals{Refusals: outcome.Refusals})
 	}
 	network := bound.close(settleCtx)
-	boundary := confine.BoundaryOf(bound.confinement)
+	var transports []confine.GitTransportObservation
+	if outcome.GitTransport != nil && outcome.GitTransport.Cause != "" {
+		tr := outcome.GitTransport.Clone()
+		if retain := tctx.Effects.RetainGitTransport; retain != nil && tr.ExecutionID != "" {
+			if err := retain(settleCtx, tr); err != nil {
+				settleJob(refusals, network)
+				return
+			}
+		}
+		transports = []confine.GitTransportObservation{tr}
+	}
+	settleJob(refusals, network, transports...)
 	if !boundary.Applied || tctx.Effects.Out == nil {
 		return
 	}
-	var failed []string
+	var failed, succeeded []string
 	if outcome.Failed {
 		failed = []string{commandLine}
+	} else if ctx.Err() == nil && commandLine != "" {
+		succeeded = []string{commandLine}
+	}
+	var sshRecoveries []confine.SSHRecoveryObservation
+	if outcome.SSHRecovery != nil && outcome.SSHRecovery.Cause != "" {
+		sshRecoveries = []confine.SSHRecoveryObservation{outcome.SSHRecovery.Clone()}
 	}
 	stamped := confine.StampRefusal("command", tctx.Identity.SessionID, boundary, confine.RefusalContext{
-		MediatedNetwork: network, FailedStages: failed, Refusals: refusals,
+		MediatedNetwork: network,
+		FailedStages:    failed,
+		SucceededStages: succeeded,
+		Refusals:        refusals,
+		GitTransports:   transports,
+		SSHRecoveries:   sshRecoveries,
 	})
-	tctx.Effects.Out.Facts = tools.ApplyRefusalFacts(tctx.Effects.Out.Facts, stamped)
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = tools.ApplyRefusalFacts(out.Facts, stamped)
+	})
 }
 
 func bindCommandForegroundConfine(

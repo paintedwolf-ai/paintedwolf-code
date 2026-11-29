@@ -196,10 +196,11 @@ async function apiErrorFromResponse(res: Response): Promise<LycaonApiError> {
   } catch {
     // Non-JSON responses retain the HTTP status text.
   }
-  return new LycaonApiError(body.message ?? res.statusText, res.status, body.code ?? "internal_error", {
+  const fallbackCode = res.status === 404 ? "not_found" : "internal_error";
+  return new LycaonApiError(body.message ?? res.statusText, res.status, body.code ?? fallbackCode, {
     retryAfterMs: parseRetryAfter(res.headers.get("Retry-After")),
     title: body.title,
-    retryable: body.retryable,
+    retryable: body.retryable ?? (res.status >= 500 || res.status === 429),
     suggestedAction: body.suggested_action,
     actions: body.actions,
     tier: body.tier,

@@ -473,7 +473,7 @@ func FreezeTurnAuthorityWithResources(
 		if state.TurnProfile.SurfaceID != "" {
 			// ProjectTurnTools depends only on resolved SurfaceID, active-run presence
 			// (and PhaseCoordinatorSurface under Ask), root count, posture/mode/overlay,
-			// spawn allowlist, loaded tools, and live resource presence.
+			// spawn allowlist, loaded tools, project identity, and live resource presence.
 			hasRun := state.RunContext.RunID != "" || state.TurnProfile.WorkflowActive
 			askPhaseSurf := ""
 			if state.SessionMode == api.SessionModeAsk && hasRun {
@@ -486,16 +486,15 @@ func FreezeTurnAuthorityWithResources(
 				}
 			}
 			cacheKey = fmt.Sprintf(
-				"cs|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s|jobs=%t|held=%t",
+				"cs|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s",
 				overlay.Catalog.Revision, state.SessionMode, state.Posture,
 				state.WebSearch, state.CommandExternalHidden, state.MCPState, state.RootCount,
 				state.TurnProfile.SurfaceID, hasRun, askPhaseSurf,
 				strings.Join(state.SpawnAllowlist, ","), sortedBoolKeys(state.Loaded),
-				resources.CommandJobs, resources.HeldCalls,
 			)
 		} else {
 			cacheKey = fmt.Sprintf(
-				"c|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s|%s|%s|%t|%t|%s|%+v|%s|jobs=%t|held=%t",
+				"c|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s|%s|%s|%t|%t|%s|%+v|%s",
 				overlay.Catalog.Revision, state.SessionMode, state.Posture,
 				state.WebSearch, state.CommandExternalHidden, state.MCPState, state.RootCount,
 				state.TurnProfile.SurfaceID, state.TurnProfile.WorkflowActive,
@@ -503,13 +502,13 @@ func FreezeTurnAuthorityWithResources(
 				state.RunContext.RunID, state.RunContext.WorkflowID, state.RunContext.PhaseCoordinatorSurface,
 				state.RunContext.PhaseHostHeld, state.RunContext.HasComposeDraft,
 				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
-				resources.CommandJobs, resources.HeldCalls,
 			)
 		}
+		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v", state.ProjectChat, resources)
 		fullKey = fmt.Sprintf(
-			"%s|git=%t/%t|appr=%s|scratch=%s|temp=%+v|vision=%t|allowed=%s|roots=%+v",
+			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
-			state.SessionScratchDir, state.SharedTempLocations, state.Vision,
+			state.SessionScratchDir, state.Vision,
 			strings.Join(state.RunContext.AllowedAgents, ","), state.Roots,
 		)
 		store.frozenMu.RLock()
@@ -628,6 +627,7 @@ func buildCoordinatorTurnInputs(
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       bundle.exec.Metadata,
 		ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
+		ProjectChat:      func(context.Context, *api.Session) bool { return state.ProjectChat },
 	})
 	deps := promptloop.ContextDeps{
 		Tools:  bundle.reg,
@@ -636,7 +636,7 @@ func buildCoordinatorTurnInputs(
 			return state.ImplementState
 		},
 		LoadedTools:      func(string) map[string]bool { return maps.Clone(state.Loaded) },
-		LiveResources:    func(string) toolcontract.ResourcePresence { return resources },
+		LiveResources:    func(context.Context, string) toolcontract.ResourcePresence { return resources },
 		ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
 			WebSearchEnabled: func() bool { return state.WebSearch },
@@ -726,7 +726,6 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
 		SessionScratchDir:     state.SessionScratchDir,
-		SharedTempLocations:   state.SharedTempLocations,
 		AllowedAgents:         state.RunContext.AllowedAgents,
 		IsRepo:                rootRepoProbe(roots),
 	})

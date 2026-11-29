@@ -10,8 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func outsideWriteGrant(path string) string {
-	return confine.FloorOutsideWriteRoots.Recovery().GrantPath(path)
+func repositoryAnchor(path string) string {
+	return (confine.FloorRecovery{Grant: confine.GrantRepositoryTree}).GrantPath(path)
 }
 
 func mkdirFixture(t *testing.T, path string) {
@@ -19,9 +19,8 @@ func mkdirFixture(t *testing.T, path string) {
 	testutil.FailErr(t, "create fixture dir", os.MkdirAll(path, 0o700))
 }
 
-// A refused write inside a checkout names the checkout, so one approval covers
-// every folder a build writes there.
-func TestOutsideWriteRefusalNamesTheEnclosingWorkTree(t *testing.T) {
+// Recorded locations group files by their nearest work tree.
+func TestOutsideFileLocationNamesTheEnclosingWorkTree(t *testing.T) {
 	home := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("HOME", home)
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "paintedwolf"))
@@ -54,16 +53,18 @@ func TestOutsideWriteRefusalNamesTheEnclosingWorkTree(t *testing.T) {
 		{"symlinked component resolves to the real checkout", filepath.Join(link, "site", "index.html"), repo},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := outsideWriteGrant(tc.path); got != tc.want {
-				t.Fatalf("grant for %s = %s, want %s", tc.path, got, tc.want)
+			if got := repositoryAnchor(tc.path); got != tc.want {
+				t.Fatalf("repository anchor for %s = %s, want %s", tc.path, got, tc.want)
+			}
+			if got := confine.FloorOutsideWriteRoots.Recovery().GrantPath(tc.path); got != filepath.Dir(tc.path) {
+				t.Fatalf("outside write for %s proposed %q, want its containing directory", tc.path, got)
 			}
 		})
 	}
 }
 
-// A home repository offers its canonical repository root when state lives outside it,
-// and falls back to the containing directory when home contains the state tree.
-func TestOutsideWriteGrantOffersHomeRepository(t *testing.T) {
+// A home repository remains an outside location when it contains protected state.
+func TestOutsideLocationAnchorsToHomeRepository(t *testing.T) {
 	home := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("HOME", home)
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(fspath.CanonicalPath(t.TempDir()), "paintedwolf"))
@@ -71,22 +72,21 @@ func TestOutsideWriteGrantOffersHomeRepository(t *testing.T) {
 	dir := filepath.Join(home, "scratch")
 	mkdirFixture(t, dir)
 
-	if got := outsideWriteGrant(filepath.Join(dir, "a.txt")); got != home {
+	if got := repositoryAnchor(filepath.Join(dir, "a.txt")); got != home {
 		t.Fatalf("grant = %s, want %s", got, home)
 	}
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "paintedwolf"))
-	if got := outsideWriteGrant(filepath.Join(dir, "a.txt")); got != dir {
-		t.Fatalf("state ancestor home grant = %s, want containing dir %s", got, dir)
+	if got := repositoryAnchor(filepath.Join(dir, "a.txt")); got != home {
+		t.Fatalf("home repository anchor = %s, want %s", got, home)
 	}
 }
 
-// A broad reviewed root such as ~/.config is grantable when state is outside it;
-// the control plane and credential stores stay refused by their floors.
+// An ancestor grant keeps the control-plane and credential floors in force.
 func TestBroadWriteGrantKeepsInnerFloors(t *testing.T) {
 	home := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("HOME", home)
 	config := filepath.Join(home, ".config")
-	control := filepath.Join(fspath.CanonicalPath(t.TempDir()), "paintedwolf")
+	control := filepath.Join(config, "paintedwolf")
 	t.Setenv("LYCAON_CONFIG_DIR", control)
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	mkdirFixture(t, control)

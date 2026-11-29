@@ -65,7 +65,11 @@ func (o *i15SourceObserver) CommitDeliveredSource(_ context.Context, _ string, o
 type i15ProgressFacts struct{ store progress.Store }
 
 func (p i15ProgressFacts) ProgramProgressState(ctx context.Context, id string) (progress.PrerequisiteState, error) {
-	return progress.PrerequisiteState{SessionID: id, RootSessionID: id, Content: p.store.Get(ctx, id)}, nil
+	snapshot, err := p.store.Snapshot(ctx, id)
+	if err != nil {
+		return progress.PrerequisiteState{}, err
+	}
+	return progress.PrerequisiteState{SessionID: id, RootSessionID: id, Missing: snapshot.Missing(), OpenSteps: snapshot.OpenStepCount()}, nil
 }
 
 type i15LoopbackGate struct{ ports []uint16 }
@@ -148,7 +152,10 @@ func (e *i15Env) boot(t *testing.T, reopen bool) *i15Host {
 	recorder := invocation.NewSQLRecorder(database)
 	progStore := progress.NewSQLStore(database)
 	if !reopen {
-		testutil.FailErr(t, "seed progress", progStore.Set(e.sessionID, "- [ ] Run BB10 I15 invariant test"))
+		_, err := progStore.SeedIfMissing(ctx, e.sessionID, "run-"+e.sessionID, []progress.RowSpec{
+			{Label: "Run BB10 I15 invariant test", State: progress.ProgressStatePending},
+		})
+		testutil.FailErr(t, "seed progress", err)
 	}
 
 	rt, err := NewRuntime(RuntimeConfig{ConfigRoot: configlayout.FindModuleRoot(), Catalog: extpackstest.StockCatalog(t)})

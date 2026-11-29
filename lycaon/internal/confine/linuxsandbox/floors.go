@@ -18,9 +18,12 @@ type NamedFloor struct {
 // not exist yet is held here by name. Names and paths fold case, as the
 // loaders do, so a case-insensitive directory cannot alias one.
 type creationFloors struct {
-	sharedTemp []string
+	writeRoots []string
+	writeFiles []string
 	// protected are write- and read-floor locations, existing or not.
-	protected []string
+	protected               []string
+	pinned                  []string
+	exactControlPlaneWrites []string
 	// names are basenames protected at any depth below a directory.
 	names []NamedFloor
 	// grants are approved writes beneath a protected location.
@@ -31,7 +34,12 @@ type creationFloors struct {
 }
 
 func newCreationFloors(fs Filesystem) creationFloors {
-	f := creationFloors{sharedTemp: fs.SharedTemp, names: fs.ReadOnlyNames, sensitive: map[string]bool{}}
+	f := creationFloors{
+		writeRoots: append(append([]string(nil), fs.WriteRoots...), fs.Restored...),
+		writeFiles: fs.WriteFiles,
+		names:      fs.ReadOnlyNames, sensitive: map[string]bool{},
+		pinned: fs.PinnedAncestors,
+	}
 	f.protected = append(append(f.protected, fs.ReadOnly...), fs.Hidden...)
 	f.grants = append(append(append(f.grants, fs.Restored...), fs.WriteFiles...), fs.WriteRoots...)
 	for _, p := range f.protected {
@@ -40,6 +48,9 @@ func newCreationFloors(fs Filesystem) creationFloors {
 				f.sensitive[strings.ToLower(component)] = true
 			}
 		}
+	}
+	for _, path := range append(append([]string(nil), f.pinned...), f.exactControlPlaneWrites...) {
+		f.sensitive[strings.ToLower(filepath.Base(path))] = true
 	}
 	for _, n := range f.names {
 		f.sensitive[strings.ToLower(n.Name)] = true
@@ -74,9 +85,35 @@ const (
 	renameTarget
 )
 
+// pinnedAncestorForMove identifies an ancestor entry a move or unlink would
+// replace, or the pin carried by a destination directory that would be replaced.
+func (f creationFloors) pinnedAncestorForMove(path string, destination bool) string {
+	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
+	for _, pin := range f.pinned {
+		if strings.EqualFold(path, pin) {
+			return pin
+		}
+	}
+	if destination {
+		for _, pin := range f.pinned {
+			if atOrUnderFold(pin, path) {
+				return pin
+			}
+		}
+	}
+	return ""
+}
+
 // refuses reports whether the floors hold path against the creation.
 func (f creationFloors) refuses(kind creation, path string) bool {
 	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
+	if kind == renameSource || kind == renameTarget {
+		for _, exact := range f.exactControlPlaneWrites {
+			if strings.EqualFold(path, exact) {
+				return true
+			}
+		}
+	}
 	for _, p := range f.protected {
 		if !atOrUnderFold(path, p) {
 			continue

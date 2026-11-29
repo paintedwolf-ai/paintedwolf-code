@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // NativeOperation binds one catalog command to its existing typed owner under
@@ -155,7 +156,11 @@ func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.O
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}, err
 	}
-	return d.invokeExternal(ctx, request, streams)
+	result, err = d.invokeExternal(ctx, request, streams)
+	if err == nil && result.Status == 0 {
+		d.run.tc.RecordCheckoutUsed(context.WithoutCancel(ctx), d.paths.Cwd().Abs, request.Invocation.Identity.ExecutionID)
+	}
+	return result, err
 }
 
 // nativeRejection is the first typed owner refusal, kept for program feedback.
@@ -222,18 +227,24 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	}
 	switch {
 	case !native || spec.Name == "external":
-		return d.invokeExternal(ctx, request, streams)
+		result, err = d.invokeExternal(ctx, request, streams)
 	case d.natives[spec.Name].Prepare != nil:
-		return d.invokeNative(ctx, spec, d.natives[spec.Name], request, streams)
+		result, err = d.invokeNative(ctx, spec, d.natives[spec.Name], request, streams)
 	case pathCommands[spec.Name]:
 		if spec.Name == "cd" || spec.Name == "realpath" || spec.Name == "readlink" || spec.Name == "native_path" {
-			return d.invokeNative(ctx, spec, d.pathOperation(spec), request, streams)
+			result, err = d.invokeNative(ctx, spec, d.pathOperation(spec), request, streams)
+		} else {
+			result, err = d.invokeBuiltin(ctx, spec, d.paths, request, streams)
 		}
-		return d.invokeBuiltin(ctx, spec, d.paths, request, streams)
 	case d.builtins[spec.Name] != nil:
-		return d.invokeBuiltin(ctx, spec, d.builtins[spec.Name], request, streams)
+		result, err = d.invokeBuiltin(ctx, spec, d.builtins[spec.Name], request, streams)
+	default:
+		return d.refuseUnimplemented(ctx, spec, request, streams)
 	}
-	return d.refuseUnimplemented(ctx, spec, request, streams)
+	if err == nil && result.Status == 0 {
+		d.run.tc.RecordCheckoutUsed(context.WithoutCancel(ctx), d.paths.Cwd().Abs, request.Invocation.Identity.ExecutionID)
+	}
+	return result, err
 }
 
 func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification) NativeOperation {
@@ -285,7 +296,26 @@ func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract
 // the literal argv and directory it will run with, then launches it once.
 func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	if d.run.tc.Source.AskMode {
+		command := "external"
+		if len(request.Argv) > 0 && request.Argv[0].Value != "" {
+			command = request.Argv[0].Value
+		}
 		reject := tools.AskModeReject("command")
+		reject.Data["command"] = command
+		reject.Data["reason"] = "external_exec"
+		if d.run.sessions != nil {
+			sessionID := d.run.tc.ChatSessionID()
+			if sessionID == "" {
+				sessionID = d.run.tc.Identity.SessionID
+			}
+			if sess, err := d.run.sessions.Get(ctx, sessionID); err == nil && sess != nil && sess.Mode != "" {
+				reject.Data[commandsurface.RejectSessionMode] = string(sess.Mode)
+				if sess.Mode == api.SessionModeAgent {
+					reject.Data["mode_denied"] = true
+				}
+			}
+		}
+		d.writeStatementRefusal(streams, command, reject)
 		return refusedResult(reject.Code), reject
 	}
 	spec := d.run.commands["external"]
@@ -424,7 +454,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
-	prepared.Review.PathTargets = absolutePathTargets(d.paths.Cwd().Abs, d.run.tc.Host.SessionScratchDir, prepared.Review.PathTargets)
+	prepared.Review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, prepared.Review.PathTargets)
 	if err := d.checkPreparedPolicy(ctx, d.run.tc, spec, mode, request, d.paths.Cwd(), prepared.Review); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
@@ -440,7 +470,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		operationDef = offeredProgramDefinition(tool, definition.Operation, operation.SecretSlots)
 	} else if tool == spec.Name {
 		var err error
-		operationDef, err = d.catalogDefinition(spec)
+		operationDef, err = catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
 		if err != nil {
 			return refusedResult("COMMAND_PLATFORM_UNAVAILABLE"), err
 		}
@@ -453,7 +483,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
-	review.PathTargets = absolutePathTargets(d.paths.Cwd().Abs, d.run.tc.Host.SessionScratchDir, review.PathTargets)
+	review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, review.PathTargets)
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker
@@ -470,6 +500,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
 		CheckOutputs: request.CheckOutputAdmission,
 		Stage:        toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: operationDef.Facts().Identity, Argv: request.Argv.Values()},
+		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
+			return d.validateCandidateAlternative(ctx, request, argv)
+		},
 		PrepareReviewed: func(ctx context.Context, _ map[string]any, admitted tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 			// The program's directory frame predates this child's approval. Bind
 			// the owner again with the admitted context so exact file access is
@@ -487,7 +520,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				actual.Review.OperationID = operationDef.Facts().Identity
-				actual.Review.PathTargets = absolutePathTargets(frame.Cwd().Abs, admitted.Host.SessionScratchDir, actual.Review.PathTargets)
+				actual.Review.PathTargets = nativeReviewPathTargets(ctx, admitted, spec.Name, frame.Cwd().Abs, actual.Review.PathTargets)
 			}
 			actualMode := actual.Mode
 			if actualMode == "" {
@@ -582,29 +615,6 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	return native.Producer, joinSettle(runErr, d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: native.Producer, OwnerInvoked: native.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: native.HostStopCode, Conflict: revisionConflict(runErr)}))
 }
 
-func absolutePathTargets(cwd, scratch string, targets []commandprogram.PathTarget) []commandprogram.PathTarget {
-	if targets == nil {
-		return nil
-	}
-	resolved := make([]commandprogram.PathTarget, len(targets))
-	for i, target := range targets {
-		resolved[i] = target
-		if target.Path == "@scratch" || strings.HasPrefix(target.Path, "@scratch/") {
-			rel := strings.TrimPrefix(target.Path, "@scratch")
-			rel = strings.TrimPrefix(rel, "/")
-			clean := filepath.Clean(rel)
-			if scratch != "" && clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-				resolved[i].Path = filepath.Join(scratch, clean)
-			}
-			continue
-		}
-		if target.Path != "" && !filepath.IsAbs(target.Path) {
-			resolved[i].Path = filepath.Clean(filepath.Join(cwd, target.Path))
-		}
-	}
-	return resolved
-}
-
 func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, cause error, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	cause = tools.CommandResourceRejection(cause)
 	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
@@ -674,7 +684,7 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 
 // prepare records a child of a catalog command that has no registered tool.
 func (d *ProgramDispatcher) prepare(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, inputs map[string]any) (programChild, error) {
-	definition, err := d.catalogDefinition(spec)
+	definition, err := catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
 	if err != nil {
 		return programChild{}, err
 	}
@@ -749,12 +759,6 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 	settlement.OutputPublishable = settlement.Result.PublicationEligible && settlement.HostStopCode == ""
 	settlement.DetailReference = child.reference
 	return d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement)
-}
-
-// catalogDefinition compiles one definition per catalog command without a
-// registered tool, attributed to the command's declared owner.
-func (d *ProgramDispatcher) catalogDefinition(spec toolcontract.CommandSpecification) (toolcontract.OperationDefinition, error) {
-	return catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
 }
 
 // compiledCatalogDefinitions holds each command's definition for the process:

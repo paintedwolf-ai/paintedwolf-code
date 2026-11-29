@@ -1,0 +1,55 @@
+package command
+
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+func TestEvaluateDirectSSHStageUsesWitnessedRefusalsOnly(t *testing.T) {
+	home := canonicalPathOrClean(t.TempDir())
+	trust := filepath.Join(home, ".ssh", "known_hosts")
+	key := filepath.Join(home, ".ssh", "id_ed25519")
+	socket := filepath.Join(home, "agent.sock")
+	stamp := func(path string, recovery confine.RefusalRecovery) confine.SandboxRefusal {
+		return confine.SandboxRefusal{Target: path, Grant: path, Recovery: recovery}
+	}
+	trustRefusal := stamp(trust, confine.RecoverReadPath)
+	keyProbe := stamp(key, confine.RecoverReadPath)
+	socketRefusal := stamp(socket, confine.RecoverSocketPath)
+	argv := []string{"ssh", "-o", "StrictHostKeyChecking=yes", "git@fixture.example"}
+	env := []string{"HOME=" + home, "SSH_AUTH_SOCK=" + socket}
+	t.Run("precise known hosts and socket witnesses", func(t *testing.T) {
+		refusals := confine.SandboxRefusals{
+			Witness:  confine.WitnessKernel,
+			Refusals: []confine.SandboxRefusal{keyProbe, trustRefusal, socketRefusal},
+		}
+		filtered, observations := evaluateDirectSSHStage(t.Context(), tools.ToolContext{}, confine.Boundary{}, "ssh", argv, env, 255, nil, refusals)
+		if len(observations) != 1 || observations[0].Cause != confine.SSHFailureHostKeyUnreadable ||
+			observations[0].TrustPath != trust || observations[0].AgentSocket != socket ||
+			!slices.Contains(observations[0].ProbedPaths, key) {
+			t.Fatalf("observations = %+v", observations)
+		}
+		if !slices.Equal(filtered.Refusals, []confine.SandboxRefusal{trustRefusal, socketRefusal}) {
+			t.Fatalf("actionable refusals = %+v", filtered.Refusals)
+		}
+	})
+	t.Run("missing witnesses never authorize recovery", func(t *testing.T) {
+		refusals := confine.SandboxRefusals{Witness: confine.WitnessIncomplete}
+		filtered, observations := evaluateDirectSSHStage(t.Context(), tools.ToolContext{}, confine.Boundary{}, "ssh", argv, env, 255, nil, refusals)
+		if len(observations) > 0 || len(filtered.Refusals) > 0 {
+			t.Fatalf("unsupported recovery from failure status: %+v %+v", filtered, observations)
+		}
+	})
+	t.Run("port refusal precedes trust", func(t *testing.T) {
+		port := stamp("22", confine.RecoverOutboundPort)
+		refusals := confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{port, trustRefusal}}
+		filtered, observations := evaluateDirectSSHStage(t.Context(), tools.ToolContext{}, confine.Boundary{}, "ssh", argv, env, 255, nil, refusals)
+		if len(observations) > 0 || !slices.Contains(filtered.Refusals, port) {
+			t.Fatalf("transport refusal displaced: %+v %+v", filtered, observations)
+		}
+	})
+}

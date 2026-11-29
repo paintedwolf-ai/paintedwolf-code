@@ -26,11 +26,12 @@ type recordingParking struct {
 	unavailable bool
 	// gate, when set, holds each park until the test opens it, then the park
 	// claims the wait as the host's park does.
-	gate    chan struct{}
-	parks   []tools.ProgramPark
-	claims  []bool
-	parked  chan *recordedPark
-	refused chan struct{}
+	gate     chan struct{}
+	entering chan string
+	parks    []tools.ProgramPark
+	claims   []bool
+	parked   chan *recordedPark
+	refused  chan struct{}
 }
 
 type recordedPark struct {
@@ -44,10 +45,18 @@ type settledProgram struct {
 }
 
 func newRecordingParking() *recordingParking {
-	return &recordingParking{parked: make(chan *recordedPark, 1), refused: make(chan struct{}, 2)}
+	return &recordingParking{
+		entering: make(chan string, 1),
+		parked:   make(chan *recordedPark, 1),
+		refused:  make(chan struct{}, 2),
+	}
 }
 
 func (p *recordingParking) ParkProgram(_ context.Context, _ tools.ToolContext, park tools.ProgramPark) (tools.ParkedProgram, error) {
+	select {
+	case p.entering <- park.ProgramID:
+	default:
+	}
 	if p.gate != nil {
 		<-p.gate
 	}
@@ -73,6 +82,17 @@ func (p *recordingParking) count() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.parks)
+}
+
+func (p *recordedPark) Promote(ctx context.Context, start func() (tools.PromotedProgram, error)) error {
+	promoted, err := start()
+	if err == nil {
+		p.Settle(ctx, promoted.Result, nil)
+		if promoted.Delivery != nil {
+			promoted.Delivery(true)
+		}
+	}
+	return err
 }
 
 func (p *recordedPark) LeaseID() string { return "lease-" + p.park.ProgramID }

@@ -1,11 +1,14 @@
 package approvalstate
 
 import (
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
 // pathRunGrantCap bounds the unnamed path grants one chat derives while commands run.
@@ -13,8 +16,9 @@ const pathRunGrantCap = 32
 
 // SandboxPathGrantRuntime stores one independent read or write grant set.
 type SandboxPathGrantRuntime struct {
-	guard     sandboxAskGuard[PathChatGrant]
-	tempChats sync.Map // chat ID to *SharedTempHistory
+	guard              sandboxAskGuard[PathChatGrant]
+	controlPlaneMu     sync.Mutex
+	controlPlaneAccess scopedstore.LRU[controlPlaneAccessSlot]
 }
 
 // PathChatGrant is one revocable chat path authority.
@@ -25,6 +29,7 @@ type PathChatGrant struct {
 	// ExpiresAt bounds the grant; nil means the chat's lifetime.
 	ExpiresAt          *time.Time
 	SourceCheckpointID string
+	directoryIdentity  string
 }
 
 func (g PathChatGrant) grantID() string           { return g.ID }
@@ -36,7 +41,18 @@ func (g PathChatGrant) expired(now time.Time) bool {
 }
 
 // Live reports whether the grant still carries authority.
-func (g PathChatGrant) Live(now time.Time) bool { return !g.expired(now) }
+func (g PathChatGrant) Live(now time.Time) bool {
+	return !g.expired(now) && (g.directoryIdentity == "" || stillCreatedDirectory(g.Root, g.directoryIdentity))
+}
+
+func stillCreatedDirectory(path, id string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	current, err := fspath.EntryIdentity(path)
+	return err == nil && id == current
+}
 
 // NewSandboxPathGrantRuntime constructs empty guard state.
 func NewSandboxPathGrantRuntime() *SandboxPathGrantRuntime {
@@ -80,17 +96,25 @@ func (r *SandboxPathGrantRuntime) Finish(rootSessionID, proposedRoot string) {
 
 // GrantSessionWriteRoot records implicit chat authority.
 func (r *SandboxPathGrantRuntime) GrantSessionWriteRoot(rootSessionID, root string) {
-	_ = r.grantChat(rootSessionID, root, "", "", nil)
+	_ = r.grantChat(rootSessionID, root, "", "", "", nil)
 }
 
 // GrantChat records a human-approved, revocable chat path lease. A nil
 // expiresAt lasts for the chat; a deadline is the rung the person chose.
 func (r *SandboxPathGrantRuntime) GrantChat(rootSessionID, root, grantID, checkpointID string, expiresAt *time.Time) bool {
-	return r.grantChat(rootSessionID, root, strings.TrimSpace(grantID), strings.TrimSpace(checkpointID), expiresAt)
+	return r.grantChat(rootSessionID, root, "", strings.TrimSpace(grantID), strings.TrimSpace(checkpointID), expiresAt)
 }
 
-// Reinstalling the same live path grant is a no-op; an expired one is replaced.
-func (r *SandboxPathGrantRuntime) grantChat(rootSessionID, root, grantID, checkpointID string, expiresAt *time.Time) bool {
+// GrantCreatedDirectory binds the lease to the directory created by the approval.
+func (r *SandboxPathGrantRuntime) GrantCreatedDirectory(rootSessionID, root, id, grantID, checkpointID string, expiresAt *time.Time) bool {
+	if id == "" || !stillCreatedDirectory(root, id) {
+		return false
+	}
+	return r.grantChat(rootSessionID, root, id, strings.TrimSpace(grantID), strings.TrimSpace(checkpointID), expiresAt)
+}
+
+// Reinstalling the same live path grant is a no-op; a retired one is replaced.
+func (r *SandboxPathGrantRuntime) grantChat(rootSessionID, root, directoryIdentity, grantID, checkpointID string, expiresAt *time.Time) bool {
 	if r == nil {
 		return false
 	}
@@ -103,7 +127,7 @@ func (r *SandboxPathGrantRuntime) grantChat(rootSessionID, root, grantID, checkp
 		next := make([]PathChatGrant, 0, len(existing)+1)
 		for _, grant := range existing {
 			if grant.ID == grantID && grant.Root == key {
-				if !grant.expired(now) {
+				if grant.Live(now) {
 					return nil, false
 				}
 				continue
@@ -112,6 +136,7 @@ func (r *SandboxPathGrantRuntime) grantChat(rootSessionID, root, grantID, checkp
 		}
 		return append(next, PathChatGrant{
 			ID: grantID, Root: key, CreatedAt: now, ExpiresAt: expiresAt, SourceCheckpointID: checkpointID,
+			directoryIdentity: directoryIdentity,
 		}), true
 	})
 }
@@ -172,7 +197,7 @@ func (r *SandboxPathGrantRuntime) SessionWriteRoots(rootSessionID string) []stri
 		seen := map[string]struct{}{}
 		roots = make([]string, 0, len(grants))
 		for _, grant := range grants {
-			if grant.expired(now) {
+			if !grant.Live(now) {
 				continue
 			}
 			if _, exists := seen[grant.Root]; exists {
@@ -198,5 +223,4 @@ func (r *SandboxPathGrantRuntime) ForgetSession(rootSessionID string) {
 		return
 	}
 	r.guard.forgetSession(rootSessionID)
-	r.tempChats.Delete(rootSessionID)
 }

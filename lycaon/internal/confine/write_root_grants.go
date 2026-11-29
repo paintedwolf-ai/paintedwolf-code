@@ -6,6 +6,9 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
@@ -100,6 +103,25 @@ func ControlPlanePathDenied(path string, write bool, sessionScratch, sessionOutp
 	return ControlPlaneReadDenied(path)
 }
 
+// ControlPlaneWriteRootDenied checks a declaration to grant a folder. A
+// reviewed ancestor grant keeps the control-plane floors and ancestor pins.
+func ControlPlaneWriteRootDenied(root, sessionScratch string) bool {
+	if WithinSessionDirectory(root, sessionScratch) {
+		return WriteRootContainsControlPlane(root)
+	}
+	return ControlPlaneWriteDenied(root)
+}
+
+// SessionScratchOwner names the session scratch folder holding path, if any,
+// under the host's current state root.
+func SessionScratchOwner(path string) (scratch, folderName string, ok bool) {
+	state, err := configdir.Root()
+	if err != nil || strings.TrimSpace(state) == "" {
+		return "", "", false
+	}
+	return enginepaths.SessionScratchOwner(fspath.CanonicalPath(state), fspath.CanonicalPath(path))
+}
+
 // WithinSessionDirectory reports whether path lies in a session folder.
 func WithinSessionDirectory(path, directory string) bool {
 	root := filepath.Clean(strings.TrimSpace(directory))
@@ -145,9 +167,6 @@ func AttachedWriteRootRefused(root string) (refused bool, code string) {
 	if attachedWriteRootForbidden(resolved) {
 		return true, WriteRootCodeSecretStore
 	}
-	if writeRootContainsStateTree(resolved) {
-		return true, WriteRootCodeContainsState
-	}
 	return false, ""
 }
 
@@ -163,9 +182,6 @@ func GrantedWriteRootRefused(root string) (refused bool, code string) {
 	}
 	if ClassifyBlockedWrite(resolved).Kind != WriteSubjectOrdinary {
 		return true, WriteRootCodeSecretStore
-	}
-	if writeRootContainsStateTree(resolved) {
-		return true, WriteRootCodeContainsState
 	}
 	return false, ""
 }

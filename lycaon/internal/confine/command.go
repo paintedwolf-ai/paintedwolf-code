@@ -8,15 +8,11 @@ import (
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
-// Command builds the process for the selected confinement boundary.
-func Command(
-	ctx context.Context,
-	self, name string,
-	args []string,
-	c Confinement,
-) (*exec.Cmd, func(), error) {
+// CommandWithLaunchMark adds the host's private process attribution mark.
+func CommandWithLaunchMark(ctx context.Context, self, name string, args []string, c Confinement, mark sandboxmark.Launch) (*exec.Cmd, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, func() {}, err
 	}
@@ -40,10 +36,14 @@ func Command(
 		if err := preparePackageCacheDataRoots(c, fseffect.MkdirAll); err != nil {
 			return nil, func() {}, err
 		}
+		if err := c.prepareControlPlaneEntries(); err != nil {
+			return nil, func() {}, err
+		}
 		profile, err = renderProfile(c)
 		if err != nil {
 			return nil, func() {}, err
 		}
+		profile += sandboxMarkerRule(mark.Path())
 		if err := ctx.Err(); err != nil {
 			return nil, func() {}, err
 		}
@@ -64,7 +64,14 @@ func Command(
 	}
 	// ExtraFiles[0] lands on helperProfileFD in the child.
 	files := []*os.File{pr}
-	if marker := c.lineage.ChildFile(); marker != nil {
+	marker, err := c.lineage.SpawnFile()
+	if err != nil {
+		_ = pr.Close()
+		_ = pw.Close()
+		closeSockets()
+		return nil, func() {}, err
+	}
+	if marker != nil {
 		helperArgs = append(helperArgs, lineageFDFlag, strconv.Itoa(helperLineageFD))
 		files = append(files, marker)
 	}
@@ -79,6 +86,9 @@ func Command(
 	}
 	files, err = appendSocketCommandFiles(files, socketFiles)
 	if err != nil {
+		if marker != nil {
+			_ = marker.Close()
+		}
 		_ = pr.Close()
 		_ = pw.Close()
 		closeReports()
@@ -92,13 +102,23 @@ func Command(
 		defer func() { _ = pw.Close() }()
 		_, _ = io.WriteString(pw, profile)
 	}()
-	// Releasing the host's own end lets the marker report end-of-file once the
-	// last descendant exits.
+	// Releasing this launch's duplicate leaves the action lease holding the live
+	// lineage until ActionLease.Close retires it.
 	cleanup := func() {
 		closeSockets()
 		_ = pr.Close()
 		closeReports()
-		c.lineage.Started()
+		if marker != nil {
+			_ = marker.Close()
+		}
 	}
 	return cmd, cleanup, nil
+}
+
+// sandboxMarkerRule admits only an individual read-only ownership marker.
+func sandboxMarkerRule(path string) string {
+	if path == "" {
+		return ""
+	}
+	return "(allow file-write-data (literal " + sbplString(path) + "))\n"
 }

@@ -4,7 +4,7 @@ import {
   walkState,
 } from "../../../files/walk/walk-store.ts";
 import { transcriptViewportForSession } from "../../stream/transcript-viewport.tsx";
-import { visibleTranscriptToolTarget } from "../projection/transcript-item-anchors.ts";
+import { visibleTranscriptToolTarget } from "../projection/activity-group-anchors.ts";
 
 const MARK_CLASS = "den-walk-step-mark";
 const STREAM_SELECTOR = ".den-chat-stream";

@@ -21,6 +21,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -297,7 +298,7 @@ func TestLinuxLocalListenGrantIsReachableFromTheHost(t *testing.T) {
 		}
 		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
+		cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
 		testutil.FailErr(t, "confine.Command", err)
 		cmd.Env = append(probeEnv("serve"), linuxProbePathsEnv+"="+addr)
 		var out terminalWatch
@@ -444,7 +445,7 @@ func TestLinuxConcurrentActionsKeepTheirOwnRefusals(t *testing.T) {
 		r := &run{lease: lease, target: net.JoinHostPort("127.0.0.1", strconv.Itoa(int(servicePort(t))))}
 		runs[i] = r
 		// The connection is made by a grandchild of the helper.
-		cmd, cleanup, err := confine.Command(t.Context(), helperBinary(t, self), "/bin/sh", []string{"-c", self + " " + probeTestFlag}, *c)
+		cmd, cleanup, err := confinetest.Command(t.Context(), helperBinary(t, self), "/bin/sh", []string{"-c", self + " " + probeTestFlag}, *c)
 		testutil.FailErr(t, "confine.Command", err)
 		cmd.Env = append(probeEnv("tcpconnect"), linuxProbePathsEnv+"="+r.target)
 		go func() {
@@ -471,7 +472,7 @@ func TestLinuxSupervisorLossEndsTheSandbox(t *testing.T) {
 	c, lease := boundConfinement(t, confine.Confinement{
 		Roots: sandboxRoots(t.TempDir()), Network: confine.NetworkDeny, EgressOff: confine.EgressOffOverride,
 	})
-	cmd, cleanup, err := confine.Command(t.Context(), helperBinary(t, self), "/bin/sh", []string{"-c", "sleep 30 & echo ready; sleep 30"}, *c)
+	cmd, cleanup, err := confinetest.Command(t.Context(), helperBinary(t, self), "/bin/sh", []string{"-c", "sleep 30 & echo ready; sleep 30"}, *c)
 	testutil.FailErr(t, "confine.Command", err)
 	var out terminalWatch
 	cmd.Stdout, cmd.Stderr = &out, &out

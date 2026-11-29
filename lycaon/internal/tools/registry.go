@@ -60,6 +60,8 @@ type SourceRunCapture struct {
 	SourceRevision   string
 	SourceRootDigest string
 	Cwd              string
+	UserIntentID     string
+	WorkflowRunID    string
 }
 
 // ToolInvocationOut collects host-side invocation outputs.
@@ -99,6 +101,7 @@ type ToolInvocationOut struct {
 	CommandProgram           *api.CommandProgramReceipt
 	ProgramRefusal           *ProgramRefusalVisibility
 	programProgressPublished atomic.Bool
+	planItemCompleted        atomic.Bool
 	// CommandStarted records whether any operation started in the program.
 	CommandStarted bool
 	// CommandDeliveryReject records a refused output delivery after evaluation.
@@ -239,6 +242,7 @@ type InvocationSource struct {
 	GitMutations    SourceGitMutations
 	Observations    *sourceledger.Inventory
 	SourceMutations sourceeffect.Journal
+	CheckoutUsage   CheckoutUsageRecorder
 	// EditorDocuments serves and lands text for files the person has open; nil without an editor host.
 	EditorDocuments EditorDocuments
 	// RepoFileCount is the active root's observed file count.
@@ -253,6 +257,8 @@ type InvocationSource struct {
 type InvocationTurn struct {
 	ToolAccess    sandbox.ToolAccess
 	TurnSurfaceID string
+	UserIntentID  string
+	WorkflowRunID string
 	// TurnOfferedToolNames binds execution to the schemas on this model request.
 	// Nil leaves non-model callers unconstrained; empty permits no tools.
 	TurnOfferedToolNames []string
@@ -273,15 +279,18 @@ type InvocationTurn struct {
 
 // InvocationFiles carries reviewed file authority.
 type InvocationFiles struct {
+	// ResolveProtectedAttachment checks a specifically named file against the current attachments.
+	ResolveProtectedAttachment func(context.Context, string) (string, error) `json:"-"`
 	// ApprovedFileAccess is exact path authority for this invocation only.
 	ApprovedFileAccess []hitl.GrantedPathDelta
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
 	PreparedFileAccess []hitl.GrantedPathDelta
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
-	GrantedWriteRoots []string
-	PolicyWriteGrants []confine.ProtectedPathGrant
-	FileChangeReview  FileChangeReviewer
-	contentReviews    *contentReviews
+	GrantedWriteRoots   []string
+	PolicyWriteGrants   []confine.ProtectedPathGrant
+	ControlPlanePermits []*confine.ControlPlanePermit
+	FileChangeReview    FileChangeReviewer
+	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.
 	SessionReadPaths []string
 	// ReadRoots are host-selected read-only confinement exceptions.
@@ -417,6 +426,10 @@ type InvocationEffects struct {
 	// branch found no repository. Program children have no Out and may run
 	// concurrently, so they share this.
 	GitNoRepository *atomic.Bool
+	// RetainGitTransport persists the transport check before its facts are shown.
+	RetainGitTransport func(context.Context, confine.GitTransportObservation) error
+	// GrepStops receives multi-file grep inputs stopped on a record budget.
+	GrepStops *GrepStops
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter

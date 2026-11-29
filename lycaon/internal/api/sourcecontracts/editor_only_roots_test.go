@@ -15,6 +15,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -23,24 +24,19 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// Every editor file operation works in an editor-only root of each
-// class, through the same source API the editor uses everywhere.
-func TestEditorOperationsWorkInEditorOnlyRoots(t *testing.T) {
+func TestEditorOperationsWorkInProtectedAttachedRoots(t *testing.T) {
 	facts := rootfacts.Install(t)
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
-		d.Source.EditorDocuments = editordoc.New(editordoc.NewStore(database), ledger, ledger.History, d.Core.Projects)
+		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
 	})
-	for _, class := range facts.EditorOnly() {
+	for _, class := range facts.Protected() {
 		t.Run(class.Name, func(t *testing.T) {
 			dir := filepath.Join(class.Path, "edit-"+uuid.NewString()[:8])
 			testutil.FailErr(t, "create folder", os.MkdirAll(dir, 0o700))
 			testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("seed"), 0o600))
 			p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, class.Path)
 			testutil.FailErr(t, "create project", err)
-			if admitted, _ := p.Roots[0].Admission(); admitted {
-				t.Fatalf("%s is admitted; the case needs an editor-only root", class.Path)
-			}
 			root := p.Roots[0].ID
 			rel := filepath.Base(dir)
 			do := editorClient{t: t, srv: srv, base: "/v1/projects/" + p.ID + "/source"}

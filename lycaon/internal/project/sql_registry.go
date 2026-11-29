@@ -32,6 +32,30 @@ func NewSQLRegistry(database db.Handle) *SQLRegistry {
 }
 
 func (r *SQLRegistry) Create(ctx context.Context, params CreateParams) (*Project, error) {
+	return r.create(ctx, uuid.NewString(), params, ensureDraftScratchRoot, nil)
+}
+
+// CreateReserved creates a draft project under an ID reserved before the call.
+// commit runs inside the creating transaction. A scratch directory left by an
+// interrupted attempt is reused only while it is an empty directory.
+func (r *SQLRegistry) CreateReserved(ctx context.Context, id string, params CreateParams, commit func(context.Context, *sql.Tx) error) (*Project, error) {
+	parsed, err := uuid.Parse(strings.TrimSpace(id))
+	if err != nil {
+		return nil, fmt.Errorf("reserved project id: %w", err)
+	}
+	if !params.Draft || len(params.Roots) > 0 {
+		return nil, ErrReservedProjectShape
+	}
+	return r.create(ctx, parsed.String(), params, ensureReservedDraftScratchRoot, commit)
+}
+
+func (r *SQLRegistry) create(
+	ctx context.Context,
+	id string,
+	params CreateParams,
+	draftRoot func(context.Context, string, func(AttachRootParams) (Root, error)) (func(), error),
+	commit func(context.Context, *sql.Tx) error,
+) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -39,7 +63,6 @@ func (r *SQLRegistry) Create(ctx context.Context, params CreateParams) (*Project
 		return nil, ErrDraftRootImmutable
 	}
 	now := time.Now().UTC()
-	id := uuid.NewString()
 	name := sql.NullString{}
 	if trimmed := DefaultNameForCreate(params); trimmed != "" {
 		name = db.NullString(trimmed)
@@ -48,7 +71,13 @@ func (r *SQLRegistry) Create(ctx context.Context, params CreateParams) (*Project
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	var rollbackDraft func()
+	defer func() {
+		if rollbackDraft != nil {
+			rollbackDraft()
+		}
+		_ = tx.Rollback()
+	}()
 	q := r.queries.WithTx(tx)
 	if err := q.CreateProject(ctx, db.CreateProjectParams{
 		ID:              id,
@@ -78,9 +107,10 @@ func (r *SQLRegistry) Create(ctx context.Context, params CreateParams) (*Project
 		roots = append(roots, root)
 	}
 	if params.Draft && len(params.Roots) == 0 {
-		if err := ensureDraftScratchRoot(ctx, id, func(in AttachRootParams) (Root, error) {
+		rollbackDraft, err = draftRoot(ctx, id, func(in AttachRootParams) (Root, error) {
 			return attachRootTx(ctx, q, id, nil, in, RootKindDraft)
-		}); err != nil {
+		})
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -91,11 +121,31 @@ func (r *SQLRegistry) Create(ctx context.Context, params CreateParams) (*Project
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventCreated, p); err != nil {
 		return nil, err
 	}
+	if commit != nil {
+		if err := commit(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	rollbackDraft = nil
 	r.notifyProjectEvents()
 	return p, nil
+}
+
+// GetForRemoval loads a project for lifecycle removal/recovery even when an
+// interrupted deletion already removed child rows (such as the outside root).
+func GetForRemoval(ctx context.Context, reg interface {
+	Get(context.Context, string) (*Project, error)
+}, id string) (*Project, error) {
+	type removalGetter interface {
+		GetForRemoval(context.Context, string) (*Project, error)
+	}
+	if rg, ok := reg.(removalGetter); ok {
+		return rg.GetForRemoval(ctx, id)
+	}
+	return reg.Get(ctx, id)
 }
 
 func (r *SQLRegistry) Get(ctx context.Context, id string) (*Project, error) {
@@ -105,30 +155,67 @@ func (r *SQLRegistry) Get(ctx context.Context, id string) (*Project, error) {
 	return loadProject(ctx, r.queries, id)
 }
 
+func (r *SQLRegistry) GetForRemoval(ctx context.Context, id string) (*Project, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return loadProjectForRemoval(ctx, r.queries, id)
+}
+
+func fetchListProjectRows(ctx context.Context, q *db.Queries) (
+	[]db.ListProjectsRow,
+	[]db.ProjectRoots,
+	[]db.ListProjectOutsideRootsRow,
+	[]db.ProjectPromotions,
+	error,
+) {
+	rows, err := q.ListProjects(ctx)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	allRoots, err := q.ListAllProjectRoots(ctx)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	outsideRows, err := q.ListProjectOutsideRoots(ctx)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	promotionRows, err := q.ListProjectPromotions(ctx)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return rows, allRoots, outsideRows, promotionRows, nil
+}
+
 func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := r.queries.ListProjects(ctx)
-	if err != nil {
-		return nil, err
+	var (
+		rows          []db.ListProjectsRow
+		allRoots      []db.ProjectRoots
+		outsideRows   []db.ListProjectOutsideRootsRow
+		promotionRows []db.ProjectPromotions
+		err           error
+	)
+	if reader, ok := r.db.(db.ReadHandle); ok {
+		tx, beginErr := reader.BeginReadTx(ctx)
+		if beginErr != nil {
+			return nil, beginErr
+		}
+		rows, allRoots, outsideRows, promotionRows, err = fetchListProjectRows(ctx, r.queries.WithTx(tx))
+		_ = tx.Rollback()
+	} else {
+		rows, allRoots, outsideRows, promotionRows, err = fetchListProjectRows(ctx, r.queries)
 	}
-	allRoots, err := r.queries.ListAllProjectRoots(ctx)
 	if err != nil {
 		return nil, err
 	}
 	rootsByProject := projectRootsByProjectID(allRoots)
-	outsideRows, err := r.queries.ListProjectOutsideRoots(ctx)
-	if err != nil {
-		return nil, err
-	}
 	outside := make(map[string]string, len(outsideRows))
 	for _, row := range outsideRows {
 		outside[row.ProjectID] = row.ID
-	}
-	promotionRows, err := r.queries.ListProjectPromotions(ctx)
-	if err != nil {
-		return nil, err
 	}
 	promotions := make(map[string]*Promotion, len(promotionRows))
 	for _, row := range promotionRows {
@@ -140,6 +227,12 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 	}
 	out := make([]Project, 0, len(rows))
 	for _, row := range rows {
+		// Delete removes child project_roots (including the outside namespace)
+		// in bounded batches before deleting the projects row; omit projects
+		// already mid-removal rather than exposing half-deleted entries.
+		if strings.TrimSpace(outside[row.ID]) == "" {
+			continue
+		}
 		p, err := projectFromListRow(row, rootsByProject[row.ID])
 		if err != nil {
 			return nil, err

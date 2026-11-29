@@ -68,13 +68,20 @@ func TestSnapshotPayloadCompressesAndPreservesMetadata(t *testing.T) {
 	if int64(len(payload))*10 >= logical {
 		t.Fatalf("snapshot compression: stored=%d logical=%d", len(payload), logical)
 	}
-	decoded, err := decodeSnapshot(payload)
+	var compressed []byte
+	cell := f.store.bytes(&d.ID, &d.Revision, "snapshot_payload", &compressed)
+	testutil.FailErr(t, "open compressed snapshot", cell.Scan(payload))
+	decoded, err := decodeSnapshot(compressed)
 	testutil.FailErr(t, "decode stored snapshot", err)
 	if decoded.Draft != pinned.Draft || decoded.BaseContent != pinned.BaseContent || decoded.BaseSHA256 != pinned.BaseSHA256 || decoded.Revision != pinned.Revision || decoded.Epoch != pinned.Epoch || decoded.RootID != pinned.RootID {
 		t.Fatal("snapshot payload changed durable state")
 	}
 	payload[len(payload)/2] ^= 0xff
-	if _, err := decodeSnapshot(payload); err == nil {
+	if err := cell.Scan(payload); err == nil {
+		t.Fatal("corrupt envelope was accepted")
+	}
+	compressed[len(compressed)/2] ^= 0xff
+	if _, err := decodeSnapshot(compressed); err == nil {
 		t.Fatal("corrupt snapshot was accepted")
 	}
 }
