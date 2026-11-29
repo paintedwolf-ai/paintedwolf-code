@@ -356,7 +356,7 @@ func (i *credentialIndex) next(root *credentialRoot) (credentialStep, bool) {
 		if epoch.BootID == root.epoch.BootID && epoch.Value <= root.epoch.Value {
 			continue
 		}
-		if epoch.BootID != root.epoch.BootID || epoch.Value != root.epoch.Value+1 {
+		if !event.ContiguousAfter(root.epoch) {
 			root.full = true
 			continue
 		}
