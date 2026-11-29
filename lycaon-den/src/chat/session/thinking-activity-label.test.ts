@@ -17,7 +17,7 @@ import {
   formatThinkingLabel,
   resolveThinkingActivityLabel,
   selectThinkingActivityCandidate,
-  waitToolRunningLabel,
+  waitConditionsLabel,
 } from "./thinking-activity-label.ts";
 
 function assistantWithTool(
@@ -98,29 +98,20 @@ describe("thinking-activity-label", () => {
     ).toBe("Running tests · ./task check-fast...");
   });
 
-  it("maps wait conditions to specific labels", () => {
-    expect(
-      waitToolRunningLabel({ conditions: [{ kind: "process_done" }] }),
-    ).toBe("Waiting for a command to finish");
-    expect(
-      resolveThinkingActivityLabel({
-        messages: [
-          { id: "u1", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "go", created_at: "t" },
-          assistantWithTool("a1", "wait", {
-            conditions: [{ kind: "all_workers_idle" }],
-          }),
-        ],
-      }),
-    ).toBe("Waiting for workers...");
-  });
-
-  it("uses wait reason when conditions have no mapped trigger", () => {
-    expect(
-      waitToolRunningLabel({
-        reason: "parallel scouts finishing survey",
-        until: ["timer"],
-      }),
-    ).toBe("parallel scouts finishing survey");
+  it("labels the host's selected triggers and ignores unadmitted wait arguments", () => {
+    expect(waitConditionsLabel(["process_done"])).toBe("Waiting for a command to finish");
+    const messages = [assistantWithTool("a1", "wait", {
+      reason: "parallel scouts finishing survey",
+      conditions: [{ kind: "process_done" }],
+    })];
+    expect(resolveThinkingActivityLabel({ messages })).toBe("Waiting...");
+    expect(resolveThinkingActivityLabel({
+      messages,
+      activities: [{
+        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
+        tool_name: "wait", wait_delivery: "waiting", wait_triggers: ["all_workers_idle"],
+      }],
+    })).toBe("Waiting for workers...");
   });
 
   describe("cut marker vs thinking dots", () => {

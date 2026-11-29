@@ -436,6 +436,14 @@ components:
             awaiting_wake, and what the client names rather than inferring a
             subject from the sleep reason. A parked command's lease subscribes
             to program_done, which only the host arms.
+        wait_delivery:
+          $ref: events.yaml#/components/schemas/WaitDeliveryState
+          description: Host delivery phase for an awaiting_wake lease.
+        wait_handles:
+          type: array
+          items:
+            type: string
+          description: Exact handles selected by the host for this wait lease.
         decision_trigger:
           $ref: turn-load.yaml#/components/schemas/TurnLoadTrigger
           description: >-
@@ -446,6 +454,9 @@ components:
           x-go-pointer: true
           $ref: events.yaml#/components/schemas/CredentialIndexingProgress
           description: Present only on indexing_credentials.
+    WaitDeliveryState:
+      type: string
+      enum: [waiting, report_pending, delivering]
     CredentialIndexingProgress:
       x-go-generate: true
       type: object

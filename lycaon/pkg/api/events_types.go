@@ -91,6 +91,14 @@ const (
 )
 
 // ActivityKind names a closed host work phase; Den supplies its presentation copy.
+type WaitDeliveryState string
+
+const (
+	WaitDeliveryStateWaiting       WaitDeliveryState = "waiting"
+	WaitDeliveryStateReportPending WaitDeliveryState = "report_pending"
+	WaitDeliveryStateDelivering    WaitDeliveryState = "delivering"
+)
+
 type ActivityKind string
 
 const (

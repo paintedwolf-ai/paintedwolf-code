@@ -89,6 +89,7 @@ type parkedProgram struct {
 	sessionID   string
 	workerJobID string
 	programID   string
+	toolCallID  string
 	reason      string
 	interrupt   func(context.Context) string
 	// armed holds until the lease exists, so an early interruption settles it.
@@ -111,7 +112,7 @@ func (p ProgramParking) ParkProgram(ctx context.Context, tctx tools.ToolContext,
 	}
 	parked := &parkedProgram{
 		loop: l, sessionID: sessionID, workerJobID: strings.TrimSpace(tctx.Identity.WorkerJobID),
-		programID: park.ProgramID, reason: park.Reason, interrupt: park.Interrupt,
+		programID: park.ProgramID, toolCallID: tctx.Identity.ToolCallID, reason: park.Reason, interrupt: park.Interrupt,
 	}
 	parked.armed.Lock()
 	defer parked.armed.Unlock()
@@ -238,7 +239,7 @@ func (p *parkedProgram) finish(event parkedEvent) bool {
 }
 
 func (p *parkedProgram) lease() awaitstore.Lease {
-	return awaitstore.Lease{ID: p.LeaseID(), SessionID: p.sessionID, WorkerJobID: p.workerJobID}
+	return awaitstore.Lease{ID: p.LeaseID(), SessionID: p.sessionID, WorkerJobID: p.workerJobID, ToolCallID: p.toolCallID}
 }
 
 // programWinner is the condition a parked program's lease settles on.
@@ -293,7 +294,8 @@ func (l *WaitSubscriptions) resolveLease(ctx context.Context, store *awaitstore.
 func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
 	coordinator := strings.TrimSpace(lease.WorkerJobID) == ""
 	if coordinator {
-		l.Deliveries.rememberWaitWinner(lease.SessionID, lease.ID, winner)
+		activity := l.Waits.beginWaitDelivery(ctx, lease.SessionID, lease.ToolCallID)
+		l.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ID, winner, activity)
 	}
 	l.Waits.breakSleep(ctx, lease.SessionID, winner.Kind, false)
 	if coordinator {

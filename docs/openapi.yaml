@@ -17399,6 +17399,14 @@ components:
           items:
             type: string
           description: Subscriptions that will end an awaiting_wake lease, in the host's own vocabulary (timer, next_worker_done, process_done, …). Present only on awaiting_wake, and what the client names rather than inferring a subject from the sleep reason. A parked command's lease subscribes to program_done, which only the host arms.
+        wait_delivery:
+          $ref: '#/components/schemas/WaitDeliveryState'
+          description: Host delivery phase for an awaiting_wake lease.
+        wait_handles:
+          type: array
+          items:
+            type: string
+          description: Exact handles selected by the host for this wait lease.
         decision_trigger:
           $ref: '#/components/schemas/TurnLoadTrigger'
           description: What asked the local decision engine. Present only on deciding, which the host opens only while an available engine is answering; the answer arrives as a turn_load event.
@@ -31549,6 +31557,12 @@ components:
         matches:
           type: integer
           minimum: 0
+    WaitDeliveryState:
+      type: string
+      enum:
+        - waiting
+        - report_pending
+        - delivering
     CredentialIndexingProgress:
       x-go-generate: true
       type: object

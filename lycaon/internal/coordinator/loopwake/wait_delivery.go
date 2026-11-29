@@ -25,6 +25,7 @@ type WaitDelivery struct {
 type waitWinner struct {
 	LeaseID        string
 	Condition      awaitstore.Condition
+	activity       WaitLease
 	deliveryActive atomic.Bool
 	retryScheduled atomic.Bool
 	retryAttempt   atomic.Uint32

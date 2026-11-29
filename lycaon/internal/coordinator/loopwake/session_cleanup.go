@@ -28,8 +28,12 @@ func (l *LoopEngine) ForgetSession(ctx context.Context, sessionID string) {
 func (l *WaitSubscriptions) InterruptSession(ctx context.Context, sessionID string) {
 	l.interruptUnownedLeases(ctx, sessionID, "canceled")
 }
-func (l *WaitDeliveries) ForgetSession(sessionID string) { l.waitWinners.Delete(sessionID) }
-func (l *HostTurns) ForgetSession(sessionID string)      { l.promptActive.Delete(sessionID) }
+func (l *WaitDeliveries) ForgetSession(sessionID string) {
+	if old, loaded := l.waitWinners.LoadAndDelete(sessionID); loaded {
+		l.publishDeliveryActivity(context.Background(), old.(*waitWinner).activity)
+	}
+}
+func (l *HostTurns) ForgetSession(sessionID string) { l.promptActive.Delete(sessionID) }
 func (l *PromptObservations) ForgetSession(sessionID string) {
 	l.promptObservedSeq.Delete(sessionID)
 	l.promptWorkflow.Delete(sessionID)

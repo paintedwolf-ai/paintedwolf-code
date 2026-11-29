@@ -189,6 +189,10 @@ type ActivityEvent struct {
 	Progress   *ToolProgress `json:"progress,omitempty"`
 	// Subscriptions that will end an awaiting_wake lease, in the host's own vocabulary (timer, next_worker_done, process_done, …). Present only on awaiting_wake, and what the client names rather than inferring a subject from the sleep reason. A parked command's lease subscribes to program_done, which only the host arms.
 	WaitTriggers []string `json:"wait_triggers,omitempty"`
+	// Host delivery phase for an awaiting_wake lease.
+	WaitDelivery WaitDeliveryState `json:"wait_delivery,omitempty"`
+	// Exact handles selected by the host for this wait lease.
+	WaitHandles []string `json:"wait_handles,omitempty"`
 	// What asked the local decision engine. Present only on deciding, which the host opens only while an available engine is answering; the answer arrives as a turn_load event.
 	DecisionTrigger TurnLoadTrigger `json:"decision_trigger,omitempty"`
 	// Present only on indexing_credentials.

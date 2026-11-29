@@ -6421,6 +6421,10 @@ export interface components {
             progress?: components["schemas"]["ToolProgress"];
             /** @description Subscriptions that will end an awaiting_wake lease, in the host's own vocabulary (timer, next_worker_done, process_done, …). Present only on awaiting_wake, and what the client names rather than inferring a subject from the sleep reason. A parked command's lease subscribes to program_done, which only the host arms. */
             wait_triggers?: string[];
+            /** @description Host delivery phase for an awaiting_wake lease. */
+            wait_delivery?: components["schemas"]["WaitDeliveryState"];
+            /** @description Exact handles selected by the host for this wait lease. */
+            wait_handles?: string[];
             /** @description What asked the local decision engine. Present only on deciding, which the host opens only while an available engine is answering; the answer arrives as a turn_load event. */
             decision_trigger?: components["schemas"]["TurnLoadTrigger"];
             /** @description Present only on indexing_credentials. */
@@ -12045,6 +12049,8 @@ export interface components {
             files_skipped: number;
             matches: number;
         };
+        /** @enum {string} */
+        WaitDeliveryState: "waiting" | "report_pending" | "delivering";
         /** @description One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate. */
         CredentialIndexingProgress: {
             /** Format: uuid */
@@ -33718,6 +33724,7 @@ export type CommandProgramOutputLimit = components["schemas"]["CommandProgramOut
 export type CommandProgramOutputWindow = components["schemas"]["CommandProgramOutputWindow"];
 export type CommandProgramReceipt = components["schemas"]["CommandProgramReceipt"];
 export type ToolProgress = components["schemas"]["ToolProgress"];
+export type WaitDeliveryState = components["schemas"]["WaitDeliveryState"];
 export type CredentialIndexingProgress = components["schemas"]["CredentialIndexingProgress"];
 export type MessageOrigin = components["schemas"]["MessageOrigin"];
 export type ContentAuthority = components["schemas"]["ContentAuthority"];
