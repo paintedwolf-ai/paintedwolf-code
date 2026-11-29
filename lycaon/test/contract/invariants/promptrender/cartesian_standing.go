@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -516,6 +517,26 @@ func runCoordinatorStandingBoundaryVariants(
 		sum.CoordinatorPromptCount++
 		viols := checkClaimsOnce(s, "standing-boundary/"+tr.ExecutionModeEntered, text, auth, sample.SessionMode, sample.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 		sum.Violations = append(sum.Violations, viols...)
+	}
+
+	sum.markCase("investigate delegation without worker messaging")
+	offered := slices.DeleteFunc(slices.Clone(auth.Offered), func(name string) bool { return name == "instruct_worker" })
+	reader, err := auth.Reader.Restricted(offered)
+	if err != nil {
+		return err
+	}
+	vars, err := buildCoordinatorStandingVars(sample, reader, skillsList, prompts.ExecutionModePromptTransition{}, true)
+	if err != nil {
+		return err
+	}
+	text, err := renderStandingFromVars(ctx, engine, unitCat, sample.TurnProfile, reader.Selection(), vars)
+	if err != nil {
+		return err
+	}
+	sum.CoordinatorPromptCount++
+	if !strings.Contains(text, "Use `task()` for substantial research") ||
+		strings.Contains(text, "send related follow-up work to an idle worker") {
+		sum.Violations = append(sum.Violations, "investigate delegation did not preserve task guidance while omitting unavailable worker messaging")
 	}
 	return nil
 }
