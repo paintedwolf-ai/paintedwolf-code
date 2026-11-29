@@ -55,6 +55,10 @@ func TestEditorOutboxSurvivesRelocatedRestoreAndRecoveryPreimage(t *testing.T) {
 	source := t.TempDir()
 	sourceDB := testdbfixture.OpenPath(t, filepath.Join(source, "store.db"))
 	relative, want := seedEditorOutbox(t, source)
+	// A superseded generation and an interrupted append are outside the published header.
+	log := filepath.Join(source, relative)
+	testutil.FailErr(t, "seed interrupted append", os.WriteFile(log, append(append([]byte(nil), want...), []byte("unfinished-public-record")...), 0600))
+	testutil.FailErr(t, "seed retired generation", os.WriteFile(filepath.Join(filepath.Dir(log), "records-7.log"), []byte("retired-public-record"), 0600))
 	archive, _, err := createArchive(t, t.Context(), backup.CreateOpts{ConfigDir: source, DBPath: filepath.Join(source, "store.db"), SQLDB: sourceDB, SchemaUserVersion: db.SchemaVersion, AppVersion: "test"})
 	testutil.FailErr(t, "capture collaborative work", err)
 	target := t.TempDir()
