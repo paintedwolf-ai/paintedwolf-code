@@ -41,8 +41,8 @@ keyed to the session's attached roots. The model-facing grammar:
   projects label their scratch root `Draft`, and single-root projects still
   carry a mandatory label — so the grammar is uniform across layouts.
 - **`.` or an empty path in discovery operations** (`find`, `grep`, `ls` in
-  `command`, `survey_repo`) walks **every attached folder**; bare file operands
-  and `cwd` still resolve in the session folder.
+  `command`, `survey_repo`) walks the standing workspace scope. Use a specific
+  `@label/<path>` to request an exact protected operation.
 - **`@scratch/<path>`** addresses the session's temporary scratch directory and
   **`@output/<path>`** addresses retained command/tool output spills. These
   virtual labels are host-owned; no attached root may carry a virtual label.
@@ -52,8 +52,8 @@ keyed to the session's attached roots. The model-facing grammar:
 
 The prompt partials teach the same rule
 ([`workspace-roots.md`](../lycaon/config/packs/painted-wolf/platform/shared/partials/workspace-roots.md)
-lists every attached folder as an `@<label>` row with `(session folder)` on the
-active one), and [Compatibility](compatibility.md#agent-public-vocabulary)
+lists attached folders by `@<label>` and marks the active ordinary working
+folder as `(session folder)`), and [Compatibility](compatibility.md#agent-public-vocabulary)
 records the grammar as agent-public vocabulary. Git operations are the one
 deliberate exception: their pathspecs stay repository-relative on the session
 folder rather than root-labelled, because they name Git revisions and index
@@ -639,6 +639,8 @@ Native reads also resolve under the operating system’s temporary, cache, and t
 Multi-root calls use explicit root addressing when a relative path is ambiguous. Host-data-relative spill paths are a separate jailed namespace that never exposes the absolute config directory.
 
 `@scratch/<path>` addresses the invoking session's private scratch folder, a host namespace no attached root may share, and `@label/<path>` an attached folder. One grammar resolves them for native tools, `cwd` and redirects. In a `command` program an unquoted leading `@label` or `@scratch` expands to the folder's absolute path in every argument and assignment value, external programs included; a quoted one stays literal, and a label no folder carries stays literal for the program to read. Expansion grants nothing; the operation or launch that uses the path checks it. `native_path` converts a computed path explicitly. `SCRATCH_DIR` names the same folder, and `TMPDIR`, `TMP` and `TEMP` name its untracked `.tmp` folder for native utilities and processes, where `mktemp` creates; literal `/tmp` names the machine’s shared temp folder. `pwd` and `$PWD` are absolute, and the command guidance lists each folder's label and absolute path with the scratch path ([paths in command programs](projects.md#paths-in-command-programs)). A path or label of a folder that was removed, moved or renamed refuses with `ROOT_NOT_ATTACHED` and lists the current folders ([root changes](projects.md#root-changes-during-a-session)). A worker's scratch is its own, so a worker returns findings in its result rather than as a scratch path.
+
+Each chat has a stable 10-character scratch folder name. A longer home directory or custom state root leaves fewer bytes for a program's Unix socket path under `TMPDIR`. The kernel's path buffer has 104 bytes on macOS and 108 on Linux, including the terminating byte.
 
 `@output/<program>.stdout` and `.stderr` address the invoking chat's retained
 command output copies. Failed child diagnostics use

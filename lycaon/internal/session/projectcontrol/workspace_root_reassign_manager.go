@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -26,7 +25,7 @@ func (m *Service) ReassignSessionsAfterRootDetach(ctx context.Context, projectID
 			_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, "", nil, bgprocess.TerminationRootDetached)
 		} else if m.projects != nil {
 			if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
-				if detached, ok := projectroot.RootRefByID(project.RootRefsFrom(p), detachedRootID); ok && strings.TrimSpace(detached.Path) != "" {
+				if detached, ok := projectroot.RootRefByID(p.SourceRoots(), detachedRootID); ok && strings.TrimSpace(detached.Path) != "" {
 					_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, detached.Path, nil, bgprocess.TerminationRootDetached)
 				}
 			}

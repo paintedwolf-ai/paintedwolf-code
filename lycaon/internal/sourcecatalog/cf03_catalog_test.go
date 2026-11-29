@@ -158,7 +158,7 @@ func cf03PickDir(rng *rand.Rand, maxDepth int) string {
 // TestCF03_K01_Membership runs 2,000 seeded in-process K01 instances (1-2,000 entries, depth 1-8)
 // comparing settled sourcecatalog membership against an independent reference walk, including
 // hidden/ignored, empty dirs, VCS metadata, boundary dirs, nested checkouts, directory symlinks,
-// .paintedwolf human vs agent projections, and an editor-only root edge.
+// .paintedwolf human vs agent projections, and a protected direct attachment.
 func TestCF03_K01_Membership(t *testing.T) {
 	const planned = 2000
 	cfgDir := t.TempDir()
@@ -252,13 +252,13 @@ func TestCF03_K01_Membership(t *testing.T) {
 	// Editor-only root edge: boundary at the root, zero eager files listed.
 	facts := rootfacts.Install(t)
 	cEd := New()
-	t.Cleanup(func() { testutil.FailErr(t, "drain editor-only", cEd.Drain(context.Background())) })
-	for _, er := range facts.EditorOnly() {
+	t.Cleanup(func() { testutil.FailErr(t, "drain protected roots", cEd.Drain(context.Background())) })
+	for _, er := range facts.Protected() {
 		writeIndexFile(t, er.Path, "notes/item.txt", "ed")
 		cr := Root{ID: er.Name, Path: er.Path}
 		r := waitIndex(t, cEd, cr)
 		if got := cf03AllIndexedPaths(t, r, FileScope{Audience: HumanAudience, IncludeHidden: true}); len(got) != 0 {
-			t.Fatalf("editor-only root %s eagerly listed %v", er.Name, got)
+			t.Fatalf("protected root %s eagerly listed %v", er.Name, got)
 		}
 	}
 

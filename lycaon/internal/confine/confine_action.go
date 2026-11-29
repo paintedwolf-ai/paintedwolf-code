@@ -77,6 +77,13 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 	lease.line = line
 	c.lineage = line
 	c.LineageID = string(line.ID())
+	if cmd.SessionID != "" && cmd.ProjectID != "" && cmd.ProjectID == c.ProjectID {
+		chatID := cmd.RootSessionID
+		if chatID == "" {
+			chatID = cmd.SessionID
+		}
+		c.sessionSocketOwner = sessionSocketOwner{projectID: cmd.ProjectID, chatID: chatID}
+	}
 	refusalWatch.bindLineage(lease.refusalTag, c.LineageID)
 	egressBroker.mu.Lock()
 	egressBroker.rememberLineageLocked(c.LineageID, cmd)
@@ -89,6 +96,7 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 	if err != nil {
 		_ = line.Close()
 		c.lineage, c.LineageID = nil, ""
+		c.sessionSocketOwner = sessionSocketOwner{}
 		lease.unwatchRefusals(c)
 		return nil, err
 	}

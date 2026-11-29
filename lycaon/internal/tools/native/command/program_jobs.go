@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -69,6 +70,7 @@ type jobWaiter struct{ unblock func() }
 type ProgramJobOrigin struct {
 	Tool, ToolCallID, RootSessionID string
 	ToolContext                     tools.ToolContext
+	reviewPathRefusals              PathRefusalReviewer
 }
 
 type programJobsBinding struct {
@@ -209,6 +211,10 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 	handle, err = j.Registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 		SessionID: j.SessionID, RootSessionID: binding.origin.RootSessionID, ProjectID: j.ProjectID,
 		CommandLine: commandLine, OriginTool: binding.origin.Tool, ToolCallID: binding.origin.ToolCallID,
+		OnSettlement: func(ctx context.Context, handle string, observation confine.Observation) {
+			review := binding.origin.reviewPathRefusals
+			reviewSettledPathRefusals(ctx, review, binding.origin.ToolContext, binding.origin.Tool, commandLine, handle, observation)
+		},
 		Run: func(stopCtx context.Context, stdout, stderr io.Writer) (bgprocess.ProgramJobResult, error) {
 			defer close(done)
 			defer release()

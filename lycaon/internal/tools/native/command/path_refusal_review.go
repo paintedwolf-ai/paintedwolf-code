@@ -21,16 +21,22 @@ type PathRefusalReviewer interface {
 }
 
 func (r *ProgramRuntime) reviewPathRefusals(ctx context.Context, tc tools.ToolContext, tool, source string, obs confine.Observation) {
-	if r == nil || r.PathRefusals == nil || tc.Source.WorkerBranchRoot != "" {
+	if r != nil {
+		reviewSettledPathRefusals(ctx, r.PathRefusals, tc, tool, source, tc.EffectActionID(), obs)
+	}
+}
+
+func reviewSettledPathRefusals(ctx context.Context, reviewer PathRefusalReviewer, tc tools.ToolContext, tool, source, actionID string, obs confine.Observation) {
+	if reviewer == nil || tc.Source.WorkerBranchRoot != "" {
 		return
 	}
-	r.PathRefusals.ReviewPathRefusals(ctx, PathRefusalReview{
+	reviewer.ReviewPathRefusals(ctx, PathRefusalReview{
 		SandboxWriteRootAsk: SandboxWriteRootAsk{
 			SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID, ProjectID: tc.Identity.ProjectID,
 			ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), ToolName: tool, Command: source,
 			SessionScratchRoot: tc.Host.SessionScratchDir, SessionOutputRoot: tc.Host.SessionOutputDir,
 		},
-		ActionID:      tc.EffectActionID(),
+		ActionID:      actionID,
 		ReadDenyPaths: tools.ActionConfineInputsForContext(tc, nil).ReadDenyPaths,
 		Observation:   obs,
 	})

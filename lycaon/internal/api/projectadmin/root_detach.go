@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -86,14 +87,16 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 			slog.WarnContext(r.Context(), "credential-file index update on root detach", "project_id", id, "err", err)
 		}
 	}
-	afterRoots := project.RootRefsFrom(change.After)
+	afterRoots := change.After.SourceRoots()
 	s.Sessions.ProjectControl.ReassignSessionsAfterRootDetach(r.Context(), id, rootID, afterRoots)
 	s.Sessions.ProjectControl.InvalidateSessionWorkspacePaths(r.Context(), id)
-	s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, project.RootRefsFrom(change.Before), afterRoots)
+	s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, change.Before.SourceRoots(), afterRoots)
 	if detachedPath != "" {
 		s.releaseUnattachedSourceRoots(r.Context(), []string{detachedPath})
-		if removed := s.Sandboxes.reconcileProjectSandboxes(r.Context(), id, detachedPath); removed > 0 {
-			slog.InfoContext(r.Context(), "reconciled stale worker sandboxes on root detach", "project_id", id, "workspace_path", detachedPath, "removed", removed)
+		if !confine.PathObservationRestricted(detachedPath) {
+			if removed := s.Sandboxes.reconcileProjectSandboxes(r.Context(), id, detachedPath); removed > 0 {
+				slog.InfoContext(r.Context(), "reconciled stale worker sandboxes on root detach", "project_id", id, "workspace_path", detachedPath, "removed", removed)
+			}
 		}
 		s.Settings.Verify.ClearProposal(detachedPath)
 		// Checkpoints are keyed by source root, and a detached root is one no
@@ -102,7 +105,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 			slog.WarnContext(r.Context(), "remove session checkpoints on root detach", "path", detachedPath, "err", err)
 		}
 	}
-	if len(afterRoots) > 0 {
+	if len(project.ObservationRoots(change.After)) > 0 {
 		s.Verification.detectVerifyAsync(r.Context(), id)
 	}
 	s.sourceWatch.ScheduleSourceInventory(r.Context(), id)

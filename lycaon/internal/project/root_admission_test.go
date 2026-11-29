@@ -1,7 +1,6 @@
 package project_test
 
 import (
-	"errors"
 	"os"
 	"slices"
 	"testing"
@@ -14,49 +13,42 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
 )
 
-func TestRootAdmissionFollowsTheStandingWriteRootCheck(t *testing.T) {
-	facts := rootfacts.Install(t)
-	if admitted, code := (project.Root{Path: facts.Work}).Admission(); !admitted || code != "" {
-		t.Fatalf("work folder admission = (%v, %q), want admitted", admitted, code)
-	}
-	for _, root := range facts.EditorOnly() {
-		admitted, code := (project.Root{Path: root.Path}).Admission()
-		if admitted || code != root.Code {
-			t.Errorf("%s admission = (%v, %q), want (false, %q)", root.Name, admitted, code, root.Code)
-		}
-	}
-}
-
-func TestAgentReadingsHoldAdmittedRootsOnly(t *testing.T) {
+func TestAgentReadingsHoldObservationRootsOnly(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", "")
 	facts := rootfacts.Install(t)
 	primary := true
-	params := project.CreateParams{Roots: []project.AttachRootParams{{Path: facts.ContainsState, IsPrimary: &primary}, {Path: facts.Work}}}
-	for _, root := range facts.EditorOnly()[1:] {
+	params := project.CreateParams{Roots: []project.AttachRootParams{{Path: facts.Work}}}
+	for _, root := range facts.Protected() {
 		params.Roots = append(params.Roots, project.AttachRootParams{Path: root.Path})
 	}
-	p, err := projecttest.NewRegistry(t).Create(t.Context(), params)
+	registry := projecttest.NewRegistry(t)
+	p, err := registry.Create(t.Context(), params)
 	testutil.FailErr(t, "create project", err)
+	change, err := registry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: facts.Home, IsPrimary: &primary})
+	testutil.FailErr(t, "attach home ancestor", err)
+	p = change.After
+	home := rootByPath(t, p, facts.Home)
 	work := rootByPath(t, p, facts.Work)
 
 	refs := project.RootRefsFrom(p)
-	if len(refs) != 1 || refs[0].ID != work.ID || !refs[0].IsPrimary {
-		t.Fatalf("RootRefsFrom = %+v, want only the work root as primary", refs)
+	if len(refs) != 2 || refs[0].ID != home.ID || !refs[0].IsPrimary || refs[1].ID != work.ID {
+		t.Fatalf("RootRefsFrom = %+v, want home as primary followed by work", refs)
 	}
-	if got := project.RootPaths(p); !slices.Equal(got, []string{facts.Work}) {
-		t.Fatalf("RootPaths = %v, want [%s]", got, facts.Work)
+	if got := project.RootPaths(p); !slices.Equal(got, []string{facts.Home, facts.Work}) {
+		t.Fatalf("RootPaths = %v, want [%s, %s]", got, facts.Home, facts.Work)
 	}
-	if got := project.PrimaryRootPath(p); got != facts.Work {
-		t.Fatalf("PrimaryRootPath = %q, want the first admitted root", got)
+	if got := project.PrimaryRootPath(p); got != facts.Home {
+		t.Fatalf("PrimaryRootPath = %q, want the attached home root", got)
 	}
-	if got := project.AttachedPrimaryPath(p); got != facts.ContainsState {
+	if got := project.AttachedPrimaryPath(p); got != facts.Home {
 		t.Fatalf("AttachedPrimaryPath = %q, want the attached primary", got)
 	}
-	if id, path, err := project.ResolveWorkspaceRoot(p, ""); err != nil || id != work.ID || path != facts.Work {
-		t.Fatalf("ResolveWorkspaceRoot(\"\") = (%q, %q, %v), want the work root", id, path, err)
+	if id, path, err := project.ResolveWorkspaceRoot(p, ""); err != nil || id != home.ID || path != facts.Home {
+		t.Fatalf("ResolveWorkspaceRoot(\"\") = (%q, %q, %v), want the home root", id, path, err)
 	}
-	home := rootByPath(t, p, facts.ContainsState)
-	if _, _, err := project.ResolveWorkspaceRoot(p, home.ID); !errors.Is(err, project.ErrNotFound) {
-		t.Fatalf("ResolveWorkspaceRoot(editor-only) err = %v, want ErrNotFound", err)
+	state := rootByPath(t, p, facts.InsideState)
+	if id, path, err := project.ResolveWorkspaceRoot(p, state.ID); err != nil || id != state.ID || path != "" {
+		t.Fatalf("ResolveWorkspaceRoot(protected) = (%q, %q, %v), want attached identity with no automatic working directory", id, path, err)
 	}
 
 	source := p.SourceRoots()
@@ -68,43 +60,36 @@ func TestAgentReadingsHoldAdmittedRootsOnly(t *testing.T) {
 	}
 }
 
-func TestProjectWireStatesAdmission(t *testing.T) {
+func TestProjectWireIncludesEachAttachedRoot(t *testing.T) {
 	facts := rootfacts.Install(t)
 	params := project.CreateParams{Roots: []project.AttachRootParams{{Path: facts.Work}}}
-	for _, root := range facts.EditorOnly() {
+	for _, root := range facts.Protected() {
 		params.Roots = append(params.Roots, project.AttachRootParams{Path: root.Path})
 	}
 	p, err := projecttest.NewRegistry(t).Create(t.Context(), params)
 	testutil.FailErr(t, "create project", err)
-	want := map[string]string{facts.Work: ""}
-	for _, root := range facts.EditorOnly() {
-		want[root.Path] = root.Code
+	wire := project.ToAPI(p)
+	if len(wire.Roots) != len(p.Roots) {
+		t.Fatalf("project wire has %d roots, want %d", len(wire.Roots), len(p.Roots))
 	}
-	for _, root := range project.ToAPI(p).Roots {
-		code, ok := want[root.Path]
-		if !ok {
-			t.Fatalf("unexpected wire root %q", root.Path)
-		}
-		switch {
-		case code == "" && (!root.Admitted || root.AdmissionCode != nil):
-			t.Errorf("%s: admitted=%v code=%v, want admitted with no code", root.Path, root.Admitted, root.AdmissionCode)
-		case code != "" && (root.Admitted || root.AdmissionCode == nil || *root.AdmissionCode != code):
-			t.Errorf("%s: admitted=%v code=%v, want editor-only with %q", root.Path, root.Admitted, root.AdmissionCode, code)
+	for i, root := range wire.Roots {
+		if stored := p.Roots[i]; root.ID != stored.ID || root.Path != stored.Path || root.IsPrimary != stored.IsPrimary {
+			t.Errorf("wire root %d = %+v, want identity from %+v", i, root, stored)
 		}
 	}
 }
 
-func TestAllAdmittedProjectReadingsAgree(t *testing.T) {
+func TestOrdinaryProjectRootReadersAgree(t *testing.T) {
 	facts := rootfacts.Install(t)
 	other := facts.Work + "-other"
 	testutil.FailErr(t, "mkdir", os.MkdirAll(other, 0o700))
 	p, err := projecttest.NewRegistry(t).Create(t.Context(), project.CreateParams{Roots: []project.AttachRootParams{{Path: facts.Work}, {Path: other}}})
 	testutil.FailErr(t, "create project", err)
 	if !slices.Equal(project.RootRefsFrom(p), p.SourceRoots()) {
-		t.Fatalf("RootRefsFrom = %+v, SourceRoots = %+v; an all-admitted project must read the same", project.RootRefsFrom(p), p.SourceRoots())
+		t.Fatalf("RootRefsFrom = %+v, SourceRoots = %+v; a project with ordinary roots must read the same", project.RootRefsFrom(p), p.SourceRoots())
 	}
 	if project.PrimaryRootPath(p) != project.AttachedPrimaryPath(p) {
-		t.Fatal("primary paths differ for an all-admitted project")
+		t.Fatal("primary paths differ for a project with ordinary roots")
 	}
 }
 

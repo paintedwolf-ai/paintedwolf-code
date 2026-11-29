@@ -18,17 +18,20 @@ func TestConfineRequestForSpawnRefusesUnsafeRoot(t *testing.T) {
 	}
 }
 
-func TestConfineRequestForSpawnRefusesStateAncestorAndKeepsOrdinaryRoot(t *testing.T) {
-	_, reject := ConfineRequestForSpawn(t.Context(), ToolContext{}, []string{string(filepath.Separator)})
+func TestConfineRequestForSpawnKeepsStateAncestorAndRefusesDirectState(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	_, reject := ConfineRequestForSpawn(t.Context(), ToolContext{}, []string{state})
 	if reject == nil || reject.Code != "SANDBOX_CONTROL_PLANE_DENIED" {
 		t.Fatalf("reject = %+v, want SANDBOX_CONTROL_PLANE_DENIED", reject)
 	}
-	if reject.Data["reason"] != confine.WriteRootCodeContainsState {
-		t.Fatalf("reject data = %+v, want reason %q", reject.Data, confine.WriteRootCodeContainsState)
+	if reject.Data["reason"] != confine.WriteRootCodeControlPlane {
+		t.Fatalf("reject data = %+v, want reason %q", reject.Data, confine.WriteRootCodeControlPlane)
 	}
 	ordinary := t.TempDir()
-	req, reject := ConfineRequestForSpawn(t.Context(), ToolContext{}, []string{ordinary})
-	if reject != nil || !slices.Contains(req.GrantedWriteRoots, ordinary) {
+	ancestor := filepath.Dir(state)
+	req, reject := ConfineRequestForSpawn(t.Context(), ToolContext{}, []string{ancestor, ordinary})
+	if reject != nil || !slices.Contains(req.GrantedWriteRoots, ordinary) || !slices.Contains(req.GrantedWriteRoots, ancestor) {
 		t.Fatalf("ordinary root request=%+v rejection=%+v", req, reject)
 	}
 }

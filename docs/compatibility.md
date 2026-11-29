@@ -309,6 +309,8 @@ docs/openapi/** -> bundled OpenAPI -> generated Den/Go types and operation bindi
 
 A deliberate breaking change updates Den in the same release. `./task openapi:diff` reports against the committed baseline for release review; findings are informational, only a failure to produce the report fails the command, and it does not gate `check`. After review, advance the baseline by copying the generated bundle; Git retains the previous snapshots. See [OpenAPI release review](dev-tasks.md#openapi-release-review).
 
+The co-shipped `ProjectRoot` wire drops `admitted` and `admission_code`. Files presents every attached folder, and the host decides protected operations using the invocation’s own approval. The generated host and Den DTOs change together.
+
 Responses remain additive-friendly: Den ignores unknown properties. Request object schemas are closed so unknown fields cannot silently change intent. Do not create multi-version adapters between co-shipped components.
 
 The Linux launch broker's descriptor-slot layout is co-shipped native `bundle` wire, not persisted state or agent vocabulary. Its optional layout preserves explicitly closed inherited slots across descriptor transport; an omitted layout keeps all supplied slots open. The engine relay and broker move together, with validation and actual-child descriptor invariants covering both sides. No store migration or OpenAPI consumer changes are involved.

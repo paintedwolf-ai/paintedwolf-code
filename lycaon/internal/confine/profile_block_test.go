@@ -223,16 +223,29 @@ func TestBoundaryForeignTemporaryTreeWriteDenied(t *testing.T) {
 // admitted root and is refused in each attached editor-only root.
 func TestConfinedLaunchStaysOutOfEditorOnlyRoots(t *testing.T) {
 	self := requireLiveBoundary(t)
+	t.Setenv("LYCAON_CONFIG_DIR", "")
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	facts := rootfacts.Install(t)
 	params := project.CreateParams{Roots: []project.AttachRootParams{{Path: facts.Work}}}
-	for _, root := range facts.EditorOnly() {
+	for _, root := range facts.Protected() {
 		params.Roots = append(params.Roots, project.AttachRootParams{Path: root.Path})
 	}
-	p, err := projecttest.NewRegistry(t).Create(t.Context(), params)
+	registry := projecttest.NewRegistry(t)
+	p, err := registry.Create(t.Context(), params)
 	testutil.FailErr(t, "create project", err)
+	change, err := registry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: facts.ContainsState})
+	testutil.FailErr(t, "attach ordinary state ancestor", err)
+	p = change.After
 	c := confine.Confinement{Roots: project.RootPaths(p)}
 	escapeAssertWriteLands(t, self, c, filepath.Join(facts.Work, "agent-write.txt"))
-	for _, root := range facts.EditorOnly() {
+	escapeAssertWriteLands(t, self, c, filepath.Join(facts.ContainsState, "ordinary-write.txt"))
+	protected := filepath.Join(facts.InsideState, "host-fixture")
+	const marker = "synthetic state"
+	testutil.FailErr(t, "seed state file", os.WriteFile(protected, []byte(marker), 0o600))
+	if code, out := confinedRun(t, self, c, "/bin/cat", protected); code == 0 || strings.Contains(out, marker) {
+		t.Fatalf("confined state read: exit=%d, output=%q", code, out)
+	}
+	for _, root := range facts.Protected() {
 		t.Run(root.Name, func(t *testing.T) {
 			escapeAssertWriteRefused(t, self, c, filepath.Join(root.Path, "agent-write.txt"))
 		})

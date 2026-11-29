@@ -24,7 +24,16 @@ func underSecretReadAllowBack(path string) bool {
 
 // Store descendants stay protected within an admitted standing root.
 func attachedWriteRootForbidden(path string) bool {
-	return underSecretReadDeny(path) || underAny(path, KeyMaterialWritePaths()) || underAny(path, CredentialStorePaths())
+	return CurrentControlPlane().Contains(path) || underSecretReadDeny(path) ||
+		underAny(path, KeyMaterialWritePaths()) || underAny(path, CredentialStorePaths())
+}
+
+// PathObservationRestricted keeps protected paths out of automatic project discovery.
+func PathObservationRestricted(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	return attachedWriteRootForbidden(fspath.CanonicalPath(path))
 }
 
 // NormalizeWriteRootKey returns a stable deny-set / pending-map key for a write root.

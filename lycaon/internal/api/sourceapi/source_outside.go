@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -81,7 +80,7 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 			continue
 		}
 		dto := chatLocationDTO(p, location)
-		scratch := labelScratch(ctx, s.Views.SessionQueries, chatID, &dto)
+		scratch := s.Views.Workspace.labelScratch(ctx, chatID, &dto)
 		if !scratch && s.LocationAccess != nil && dto.Available {
 			dto.Access = s.LocationAccess(chatID, p.ID, dto.Path, location.Kind == sourceledger.ChatLocationFile)
 		}
@@ -101,33 +100,41 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 
 // labelScratch names a chat's own scratch location "@scratch" and a worker's
 // by the worker's title, and reports the session's own write access there.
-func labelScratch(ctx context.Context, sessions requestscope.Sessions, chatID string, dto *wire.SourceChatLocation) bool {
-	scratch, owner, ok := confine.SessionScratchOwner(dto.Path)
-	if !ok || !confine.PathEqual(scratch, dto.Path) {
+func (s *Workspace) labelScratch(ctx context.Context, chatID string, dto *wire.SourceChatLocation) bool {
+	if s == nil {
 		return false
 	}
-	dto.Label = "@scratch"
+	folder, owner, ok := s.ScratchFolders.OwnerForPath(ctx, dto.Path)
+	if !ok || !confine.PathEqual(folder, dto.Path) {
+		return false
+	}
+	label := "@scratch"
 	if owner != chatID {
+		session, err := s.SessionQueries.Get(ctx, owner)
+		if err != nil || session.ParentSessionID != chatID {
+			return false
+		}
 		worker := "worker"
-		if session, err := sessions.Get(ctx, owner); err == nil && session.ParentSessionID == chatID && strings.TrimSpace(session.Title) != "" {
+		if strings.TrimSpace(session.Title) != "" {
 			worker = strings.TrimSpace(session.Title)
 		}
-		dto.Label = "@scratch (" + worker + ")"
+		label = "@scratch (" + worker + ")"
 	}
+	dto.Label = label
 	dto.Access = &wire.SourceLocationAccess{Path: dto.Path, Mode: "write", Tree: true, Scope: "chat"}
 	return true
 }
 
 // ownsScratch reports whether abs lies in the scratch of chat or one of its workers.
-func ownsScratch(ctx context.Context, sessions requestscope.Sessions, chatID, abs string) bool {
-	_, owner, ok := confine.SessionScratchOwner(abs)
+func (s *Workspace) ownsScratch(ctx context.Context, chatID, abs string) bool {
+	_, owner, ok := s.ScratchFolders.OwnerForPath(ctx, abs)
 	if !ok {
 		return false
 	}
 	if owner == chatID {
 		return true
 	}
-	session, err := sessions.Get(ctx, owner)
+	session, err := s.SessionQueries.Get(ctx, owner)
 	return err == nil && session.ParentSessionID == chatID
 }
 

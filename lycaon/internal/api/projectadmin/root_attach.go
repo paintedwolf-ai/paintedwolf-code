@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -50,7 +51,7 @@ func (s *Roots) HandleAttachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		s.afterRootAttached(r.Context(), id, change.Added.Path)
 	}
 	s.Verification.detectVerifyAsync(r.Context(), id)
-	s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, project.RootRefsFrom(change.Before), project.RootRefsFrom(change.After))
+	s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, change.Before.SourceRoots(), change.After.SourceRoots())
 	s.Sessions.Chats.ReopenOrientation(r.Context(), id, s.Sessions.Coordinator.Runtime.Board())
 	s.Projects.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, change.After)
 	httpio.WriteJSON(w, http.StatusCreated, project.ToAPI(change.After))
@@ -86,7 +87,7 @@ func (s *Roots) HandleUpdateProjectRoot(w http.ResponseWriter, r *http.Request) 
 	s.sourceViews.InvalidateProjectSourceViews(id)
 	s.Sessions.ProjectControl.InvalidateSessionWorkspacePaths(r.Context(), id)
 	if change.RootContextChanged {
-		s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, project.RootRefsFrom(change.Before), project.RootRefsFrom(change.After))
+		s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, change.Before.SourceRoots(), change.After.SourceRoots())
 	}
 	if change.RootContextChanged {
 		s.sourceWatch.ScheduleSourceInventory(r.Context(), id)
@@ -112,8 +113,8 @@ func (s *Roots) ensureProjectRootsMutable(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Roots) afterRootAttached(ctx context.Context, projectID, workspacePath string) {
-	admitted, _ := (project.Root{Path: workspacePath}).Admission()
-	if admitted {
+	observeAttached := !confine.PathObservationRestricted(workspacePath)
+	if observeAttached {
 		s.ScanCadence.RootAttached(workspacePath)
 	}
 	if files := s.Sessions.ToolContext.CredentialFiles; files != nil {
@@ -127,7 +128,7 @@ func (s *Roots) afterRootAttached(ctx context.Context, projectID, workspacePath 
 			overlayPaths = overlay.Paths
 		}
 	}
-	if len(overlayPaths) == 0 && strings.TrimSpace(workspacePath) != "" {
+	if observeAttached && len(overlayPaths) == 0 && strings.TrimSpace(workspacePath) != "" {
 		overlayPaths = []string{workspacePath}
 	}
 	for _, rootPath := range overlayPaths {
@@ -141,10 +142,13 @@ func (s *Roots) afterRootAttached(ctx context.Context, projectID, workspacePath 
 			slog.WarnContext(ctx, "warm project rules overlay on root attach", "paths", overlayPaths, "err", err)
 		}
 	}
-	if admitted {
+	if observeAttached {
 		s.Git.WarmRepoBrief(workspacePath)
 	}
 	s.sourceWatch.ScheduleSourceInventory(ctx, projectID)
+	if !observeAttached {
+		return
+	}
 	s.background.Go(ctx, func(ctx context.Context) {
 		s.attachRootBackgroundWarm(ctx, projectID, workspacePath)
 	})
