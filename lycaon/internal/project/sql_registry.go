@@ -53,7 +53,7 @@ func (r *SQLRegistry) create(
 	ctx context.Context,
 	id string,
 	params CreateParams,
-	draftRoot func(context.Context, string, func(AttachRootParams) (Root, error)) error,
+	draftRoot func(context.Context, string, func(AttachRootParams) (Root, error)) (func(), error),
 	commit func(context.Context, *sql.Tx) error,
 ) (*Project, error) {
 	if err := ctx.Err(); err != nil {
@@ -71,7 +71,13 @@ func (r *SQLRegistry) create(
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	var rollbackDraft func()
+	defer func() {
+		if rollbackDraft != nil {
+			rollbackDraft()
+		}
+		_ = tx.Rollback()
+	}()
 	q := r.queries.WithTx(tx)
 	if err := q.CreateProject(ctx, db.CreateProjectParams{
 		ID:              id,
@@ -101,9 +107,10 @@ func (r *SQLRegistry) create(
 		roots = append(roots, root)
 	}
 	if params.Draft && len(params.Roots) == 0 {
-		if err := draftRoot(ctx, id, func(in AttachRootParams) (Root, error) {
+		rollbackDraft, err = draftRoot(ctx, id, func(in AttachRootParams) (Root, error) {
 			return attachRootTx(ctx, q, id, nil, in, RootKindDraft)
-		}); err != nil {
+		})
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -122,6 +129,7 @@ func (r *SQLRegistry) create(
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	rollbackDraft = nil
 	r.notifyProjectEvents()
 	return p, nil
 }
