@@ -124,11 +124,12 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
           await revokeComposerSecret(client, target.projectId, metadata.reference);
           throw error;
         }
-        if (sessionId() === target.sessionId && text() === originalDraft) {
-          removeMarkedDraftRange(captured.start, captured.end, nextDraft);
+        if (sessionId() !== target.sessionId || (text() !== originalDraft && text() !== nextDraft)) {
+          return metadata.name;
         }
+        removeMarkedDraftRange(captured.start, captured.end, nextDraft);
         queueMicrotask(() => {
-          if (!input.current) return;
+          if (!input.current || sessionId() !== target.sessionId || text() !== nextDraft) return;
           input.current.setSelectionRange(captured.start, captured.start);
           growDraft();
         });
