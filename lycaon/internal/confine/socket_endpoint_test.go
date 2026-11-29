@@ -28,7 +28,7 @@ func TestSocketReferencesDoNotRewriteOrdinaryArgumentsOrEnvironment(t *testing.T
 	testutil.FailErr(t, "capture explicit socket reference", err)
 	defer owner.Close()
 	grant := SocketGrant{ApprovedPath: path, ResolvedPath: path, Binding: owner.Binding()}
-	boundary := &Confinement{SocketGrants: []SocketGrant{grant}, socketEndpoints: map[string]string{socketEndpointKey(grant.Binding, "unix"): "/bound/endpoint", socketEndpointKey(grant.Binding, "unixgram"): "/bound/datagrams"}}
+	boundary := &Confinement{SocketGrants: []SocketGrant{grant}, actionBinding: actionBinding{socketEndpoints: map[string]string{socketEndpointKey(grant.Binding, "unix"): "/bound/endpoint", socketEndpointKey(grant.Binding, "unixgram"): "/bound/datagrams"}}}
 	reference := socketReferencePrefix + url.PathEscape(path) + "}}"
 	urlReference := socketReferencePrefix + "unix-url:" + url.PathEscape(path) + "}}"
 	args := []string{"/bin/rm", path, reference, "--socket=" + path, "unix://" + path, urlReference}
@@ -66,7 +66,7 @@ func TestSocketReferencesRequireExactLiveReviewedAuthority(t *testing.T) {
 		{"invalid encoding", "{{paintedwolf-socket:/tmp/%xx}}", nil, string(SocketResolveInvalid)},
 		{"relative target", "{{paintedwolf-socket:relative}}", nil, string(SocketResolveInvalid)},
 		{"NUL target", "{{paintedwolf-socket:/tmp/%00}}", nil, string(SocketResolveInvalid)},
-		{"unknown instance", "{{paintedwolf-socket:/tmp/service}}", &Confinement{SocketGrants: []SocketGrant{{ApprovedPath: "/tmp/service", ResolvedPath: "/tmp/service", Binding: socketref.Binding{Enforcement: socketref.RetainedObject, ID: "forged"}}}, socketEndpoints: map[string]string{"retained_object\x00forged": "/bound/endpoint"}}, string(SocketResolveChanged)},
+		{"unknown instance", "{{paintedwolf-socket:/tmp/service}}", &Confinement{SocketGrants: []SocketGrant{{ApprovedPath: "/tmp/service", ResolvedPath: "/tmp/service", Binding: socketref.Binding{Enforcement: socketref.RetainedObject, ID: "forged"}}}, actionBinding: actionBinding{socketEndpoints: map[string]string{"retained_object\x00forged": "/bound/endpoint"}}}, string(SocketResolveChanged)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := ResolveSocketArguments(tc.boundary, []string{tc.value}, nil)
