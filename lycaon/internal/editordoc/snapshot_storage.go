@@ -121,7 +121,7 @@ func (s *Store) pinSnapshot(ctx context.Context, d *Document, head *ReplicaHead,
 	return s.Tx(ctx, func(tx *sql.Tx) error {
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		_, err := tx.ExecContext(ctx, `INSERT INTO editor_document_snapshots(document_id,revision,payload,logical_bytes,created_at)
-          VALUES(?,?,?,?,?) ON CONFLICT(document_id,revision) DO UPDATE SET created_at=excluded.created_at`, d.ID, d.Revision, payload, logical, now)
+          VALUES(?,?,?,?,?) ON CONFLICT(document_id,revision) DO UPDATE SET created_at=excluded.created_at`, d.ID, d.Revision, s.bytes(&d.ID, &d.Revision, "snapshot_payload", &payload), logical, now)
 		if err != nil {
 			return err
 		}

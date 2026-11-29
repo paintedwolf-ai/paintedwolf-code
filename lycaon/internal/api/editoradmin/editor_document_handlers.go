@@ -457,6 +457,8 @@ func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Reques
 		s.responses.Fail(w, wire.ApiErrorCodeEditorRootDetached, "the file's root is no longer attached to this project")
 	case errors.Is(err, projectsource.ErrSourcePathDenied):
 		s.responses.Fail(w, wire.ApiErrorCodeSourcePathDenied, "source path is outside the project")
+	case errors.Is(err, editordoc.ErrRecoveryUnavailable):
+		s.responses.Fail(w, wire.ApiErrorCodeSourceReadOnly, "This editor draft needs its original device vault. The working file can still be read independently.")
 	case errors.Is(err, editordoc.ErrReadOnly):
 		s.responses.Fail(w, wire.ApiErrorCodeSourceReadOnly, "the file is read-only")
 	case errors.Is(err, projectsource.ErrSourceBinary):
