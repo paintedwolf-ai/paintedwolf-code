@@ -33,7 +33,7 @@ func (o ApprovalOption) validateKind() error {
 			AuthorityReadPathChat, AuthorityLocalListenChat, AuthorityLoopbackConnectChat, AuthorityGrantedPath,
 			AuthorityTrustDestination:
 			reusable = true
-		case AuthorityCurrentAction, AuthoritySocketPermit, AuthorityDirectIPPermit, AuthorityAskQuiet:
+		case AuthorityCurrentAction, AuthoritySocketPermit, AuthorityDirectIPPermit, AuthorityControlPlanePermit, AuthorityAskQuiet:
 		}
 	}
 	switch o.Kind {
@@ -106,7 +106,10 @@ func (o ApprovalOption) validateKind() error {
 }
 
 func (d ApprovalAuthorityDelta) validate() error {
-	if d.ExecutionID != "" && ((d.Kind != AuthoritySocketPermit && d.Kind != AuthorityDirectIPPermit) || !d.PermitIdentity().Valid()) {
+	if d.ControlPlaneAccess != nil && d.Kind != AuthorityControlPlanePermit {
+		return fmt.Errorf("control-plane binding requires current-action authority")
+	}
+	if d.ExecutionID != "" && ((d.Kind != AuthoritySocketPermit && d.Kind != AuthorityDirectIPPermit && d.Kind != AuthorityControlPlanePermit) || !d.PermitIdentity().Valid()) {
 		return fmt.Errorf("execution identity is valid only on exact one-action authority")
 	}
 
@@ -177,6 +180,17 @@ func (d ApprovalAuthorityDelta) validate() error {
 			}
 		} else if !d.hasGrant() || strings.TrimSpace(d.ChatSession()) == "" || d.SessionID != "" || d.ToolCallID != "" || d.ActionDigest != "" || len(d.Sockets) != 0 || len(d.WriteRoots) != 0 {
 			return fmt.Errorf("direct-IP chat fields are invalid")
+		}
+	case AuthorityControlPlanePermit:
+		if d.ControlPlaneAccess == nil || !d.ControlPlaneAccess.Binding.ReviewComplete() ||
+			!d.PermitIdentity().Valid() || strings.TrimSpace(d.ActionDigest) == "" ||
+			(d.ControlPlaneAccess.NativeRead && (d.ControlPlaneAccess.Binding.Access != confine.AccessRead || d.ExecutionID == "")) {
+			return fmt.Errorf("control-plane permit is incomplete")
+		}
+		if d.hasGrant() || d.ChatSessionID != "" || d.DirectIPLease != nil || len(d.Sockets) != 0 ||
+			len(d.WriteRoots) != 0 || len(d.ReadPaths) != 0 || len(d.ListenPorts) != 0 ||
+			len(d.ConnectPorts) != 0 || d.AskQuiet != nil || d.GrantedPath != nil || d.TrustDestination != nil || d.TTLSeconds != 0 {
+			return fmt.Errorf("control-plane permit contains unrelated authority")
 		}
 	case AuthorityWriteRootChat:
 		if !d.hasGrant() ||

@@ -119,7 +119,7 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 			if err != nil {
 				return nil, err
 			}
-			admitted := project.AdmittedRoots(p)
+			admitted := project.ObservationRoots(p)
 			roots := make([]projectignore.Root, 0, len(admitted))
 			for _, r := range admitted {
 				roots = append(roots, projectignore.Root{ID: r.ID, Path: r.Path})

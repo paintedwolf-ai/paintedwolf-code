@@ -685,21 +685,21 @@
     },
     "metadata-ls-options": {
       "bsd": {
-        "input": "sha256:8353c82f0b6742dee55972a72efb0e35b0c8c51b3a4e5149e5ef0dd30cedf8ea",
+        "input": "sha256:dfea8e406f6c3ba4df42bd7cfe93ce1ee595a629d51440f08ced7f0d00cc5a38",
         "status": 0,
-        "stdout": "a.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.\n..\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.hidden.txt\nbinary.bin\ncode.go\nconfig.json\ndata.yaml\nempty.txt\nnotes.txt\nnumbers.txt\npatterns.txt\nsub\ntable.tsv\nempty.txt\nsub/\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n\nsub/nested:\ndeep.go\nb.txt\na.txt\nbad.sh\nscript.sh\nnested\n",
+        "stdout": "a.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.\n..\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.hidden.txt\nbinary.bin\ncode.go\nconfig.json\ndata.yaml\nempty.txt\nnotes.txt\nnumbers.txt\npatterns.txt\nsub\ntable.tsv\nempty.txt\nsub/\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n\nsub/nested:\ndeep.go\nsub/b.txt\nsub/a.txt\nsub/bad.sh\nsub/script.sh\n",
         "stderr": ""
       },
       "busybox": {
-        "input": "sha256:8442e8eeee85fcf678b0bf00af3ac864f14987f4299a01cd3d97a5f612e225ef",
+        "input": "sha256:12409f0600ebb2db2dfbf5188daf11e5a37f261a0da63c991a2e92f7826c56de",
         "status": 0,
-        "stdout": "a.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.\n..\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.hidden.txt\nbinary.bin\ncode.go\nconfig.json\ndata.yaml\nempty.txt\nnotes.txt\nnumbers.txt\npatterns.txt\nsub\ntable.tsv\nempty.txt\nsub/\nsub:\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n\nsub/nested:\ndeep.go\nb.txt\na.txt\nbad.sh\nscript.sh\nnested\n",
+        "stdout": "a.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.\n..\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.hidden.txt\nbinary.bin\ncode.go\nconfig.json\ndata.yaml\nempty.txt\nnotes.txt\nnumbers.txt\npatterns.txt\nsub\ntable.tsv\nempty.txt\nsub/\nsub:\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n\nsub/nested:\ndeep.go\nsub/b.txt\nsub/a.txt\nsub/bad.sh\nsub/script.sh\n",
         "stderr": ""
       },
       "gnu": {
-        "input": "sha256:8353c82f0b6742dee55972a72efb0e35b0c8c51b3a4e5149e5ef0dd30cedf8ea",
+        "input": "sha256:dfea8e406f6c3ba4df42bd7cfe93ce1ee595a629d51440f08ced7f0d00cc5a38",
         "status": 0,
-        "stdout": "a.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.\n..\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.hidden.txt\nbinary.bin\ncode.go\nconfig.json\ndata.yaml\nempty.txt\nnotes.txt\nnumbers.txt\npatterns.txt\nsub\ntable.tsv\nempty.txt\nsub/\nsub:\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n\nsub/nested:\ndeep.go\nb.txt\na.txt\nbad.sh\nscript.sh\nnested\n",
+        "stdout": "a.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.\n..\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n.hidden.txt\nbinary.bin\ncode.go\nconfig.json\ndata.yaml\nempty.txt\nnotes.txt\nnumbers.txt\npatterns.txt\nsub\ntable.tsv\nempty.txt\nsub/\nsub:\na.txt\nb.txt\nbad.sh\nnested\nscript.sh\n\nsub/nested:\ndeep.go\nsub/b.txt\nsub/a.txt\nsub/bad.sh\nsub/script.sh\n",
         "stderr": ""
       }
     },

@@ -1,6 +1,5 @@
 description: >-
-  Recover recorded observations or original messages. Use query or own-session
-  history coordinates. Branch on resolution and next_action; check source currency.
+  Recover observations or your session’s messages. Check resolution, next_action and source currency.
 
 schema:
   type: object
@@ -9,24 +8,22 @@ schema:
       type: string
       minLength: 1
       description: >-
-        Exact handle lookup: handle:read#3. Free terms are ANDed; AND, OR, NOT and
-        parentheses are supported. Filters: worker:<name>, agent:scout, leg:<id>,
-        session:<id>, tool:read, after:2026-08-01, before:2026-08-02, kind:evidence,
-        path:src/*.go, url:<url>, untrusted:true, verified:false, run:<id>.
+        Use handle:read#3, AND (default), OR, NOT and parentheses. Filters: worker, agent, leg,
+        session, tool, after/before (date), kind, path (glob), url, untrusted, verified, run.
     history:
       type: object
       description: >-
-        Use message_id for a body or through_ord for the index. Pass record_request
-        as history or next_request as recall arguments; omit query and widen.
+        message_id for bodies; through_ord for index. Pass record_request as history or next_request
+        as recall arguments. Omit query and widen.
       properties:
         search: {type: string, minLength: 1, maxLength: 256, description: "Up to eight literal terms, all required."}
-        format: {type: string, enum: [text, record], description: "Body format. record includes original parts and arguments; concatenate pages before parsing."}
-        body_runes: {type: integer, minimum: 1, maximum: 4096, description: "Unicode characters per body page."}
+        format: {type: string, enum: [text, record], description: "record preserves parts and arguments; join pages before parsing."}
+        body_runes: {type: integer, minimum: 1, maximum: 4096, description: "Runes per body page."}
         after_ord: {type: integer, minimum: 0, description: "Start index after this ordinal."}
         through_ord: {type: integer, minimum: 1, description: "Inclusive upper ordinal bound."}
         source_seq: {type: integer, minimum: 0, description: "Sequence stamp to detect row edits."}
         message_id: {type: string, minLength: 1, description: "Row ID from record_request; evidence handles use query."}
-        offset: {type: integer, minimum: 0, description: "Unicode character offset for body paging."}
+        offset: {type: integer, minimum: 0, description: "Body offset in runes."}
       anyOf:
         - required: [through_ord]
         - required: [message_id]
@@ -35,16 +32,13 @@ schema:
       type: string
       enum: [subtree, project, all]
       description: >-
-        Default: your session and worker legs. subtree keeps that scope; project
-        searches this project's sessions; all searches attached projects. Workers
-        cannot widen. History recovery always stays in your own session.
+        Default/subtree: own session and workers. project: project sessions; all: attached projects.
+        Workers cannot widen; history stays local.
     limit:
       type: integer
       minimum: 1
       maximum: 50
-      description: >-
-        Maximum rows to return (default 20). A broad answer returns snippets and
-        facets instead of bodies; narrow the query to get bodies back.
+      description: "Default 20. Broad queries yield snippets and facets; narrow for bodies."
   oneOf:
     - required: [query]
     - required: [history]

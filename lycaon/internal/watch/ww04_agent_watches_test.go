@@ -274,7 +274,8 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 		}
 	}
 
-	// 6. Capacity validation: 8 live explicit watches succeed, 9th rejected with WATCH_CAPACITY_REACHED and reclaimable handles.
+	// 6. Capacity validation: 8 live explicit watches succeed, 9th rejected with WATCH_CAPACITY_REACHED and
+	// reclaimable handles.
 	for i := range MaxLiveExplicitWatches {
 		_, r := callWW04Tool(t, reg, "watch", map[string]any{
 			"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 60000}},
@@ -641,10 +642,10 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 		Handles:   []string{wShort.Handle, wLong.Handle},
 		AllowPark: true,
 		ParkLease: awaitstore.Lease{
-			SessionID: owner.SessionID,
-			ProjectID: owner.ProjectID,
+			SessionID:  owner.SessionID,
+			ProjectID:  owner.ProjectID,
 			ToolCallID: "wait-timeout-before-expiry",
-			Deadline:  base.Add(1 * time.Minute),
+			Deadline:   base.Add(1 * time.Minute),
 			Conditions: []awaitstore.Condition{
 				{Kind: ConditionWatchMatch, Handles: []string{wShort.Handle, wLong.Handle}},
 				{Kind: "next_worker_done"},
@@ -818,7 +819,8 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 
 // TestWW04_C11_C12_C13_RolesHoldsHandoffAndWorkerDecisions covers ledger slots:
 // - C11-roles-and-holds: job replacement, session end, approval/budget/input holds with authorized turn count.
-// - C12-bash-command-handoff: derived vs explicit vs direct process wait single delivery, shell join, H1-H3 replay orderings.
+// - C12-bash-command-handoff: derived vs explicit vs direct process wait single delivery, shell join, H1-H3
+// replay orderings.
 // - C13-worker-decision-failure: open/close worker decision preserved for owner, worker fail + retry new job identity.
 func TestWW04_C11_C12_C13_RolesHoldsHandoffAndWorkerDecisions(t *testing.T) {
 	base := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)

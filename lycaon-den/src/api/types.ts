@@ -4607,7 +4607,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Registered worktree checkouts for one project repository */
+        /**
+         * Registered worktree checkouts for one project repository
+         * @description Refreshes the inventory from Git so the returned checkout identities are available for subsequent operations.
+         */
         get: operations["listGitWorktrees"];
         put?: never;
         post?: never;
@@ -7088,13 +7091,6 @@ export interface components {
              * @enum {string}
              */
             kind: "draft" | "attached";
-            /** @description Whether agents work in this folder. The host derives it from the standing write-root check on current facts. A folder that is not admitted stays attached for the editor only; agents, tools, subprocesses and project policy never see it. */
-            admitted: boolean;
-            /**
-             * @description Why agents do not work in this folder; null when admitted. write_root_under_secret_store: the folder is inside the engine's state, key material or a credential store. write_root_contains_control_plane: the folder contains the engine's state.
-             * @enum {string|null}
-             */
-            admission_code: "write_root_under_secret_store" | "write_root_contains_control_plane" | null;
         };
         CreateProjectRootInput: {
             path: string;
@@ -11509,6 +11505,7 @@ export interface components {
             min_gap_minutes: number;
             target: components["schemas"]["StandingWatchTarget"];
             workflow_id: string;
+            /** @description Model override. An empty value uses the project model when the watch runs. */
             model_id: string;
             /** Format: int64 */
             run_spend_limit_nano_usd: number;
@@ -11575,7 +11572,7 @@ export interface components {
             time_zone?: string;
         };
         UpdateStandingWatchRequest: {
-            revision?: number;
+            revision: number;
             name?: string;
             prompt?: string;
             conditions?: components["schemas"]["WatchCondition"][];
@@ -11598,7 +11595,7 @@ export interface components {
         };
         UpdateWatchDeliveryRequest: {
             /** @enum {string} */
-            delivery?: "collect" | "wake";
+            delivery: "collect" | "wake";
         };
         KeepWatchRequest: {
             name?: string;
@@ -19278,6 +19275,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Policy or confinement refuses the operation; `code` says which. */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description A resource the request addresses does not exist; `code` names the resource. */
         NotFound: {
             headers: {
@@ -19336,15 +19342,6 @@ export interface components {
         };
         /** @description A subsystem the operation needs is not available yet; `code` names it. */
         ServiceUnavailable: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description Policy or confinement refuses the operation; `code` says which. */
-        Forbidden: {
             headers: {
                 [name: string]: unknown;
             };
@@ -19530,6 +19527,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             default: components["responses"]["Error"];
         };
     };
@@ -19555,6 +19553,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             default: components["responses"]["Error"];
         };
@@ -19586,6 +19585,8 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
@@ -19624,6 +19625,8 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
@@ -19656,6 +19659,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];

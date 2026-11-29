@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -29,9 +28,9 @@ import (
 // directory frame and returns the reviewed form; it runs nothing.
 type NativeOperation struct {
 	Tool string
-	// ClosedForms keeps unsupported owner forms as typed refusals instead of
-	// launching an installed program with different authority.
+	// ClosedForms keeps unsupported owner forms as typed refusals instead of launching externally.
 	ClosedForms bool
+	DisallowGap func(commandprogram.Fields) bool
 	// SecretSlots are the review argument slots where this command form
 	// carries managed-secret references to its owner; elsewhere they refuse.
 	SecretSlots []string
@@ -85,10 +84,9 @@ type ProgramOwners struct {
 	Input           commandprogram.InputRedirection
 	Sources         commandprogram.SourceCapture
 	// Redirections binds redirect owners to a directory frame after cd.
-	Redirections func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication)
-	// Builtins are in-process utility owners bound to this program's ports;
-	// release runs once the program and its jobs have settled.
-	Builtins func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
+	Redirections  func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication)
+	Builtins      func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
+	DeclareLaunch func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
 }
 
 // BuiltinPorts are one program's resources for in-process utility owners.
@@ -113,8 +111,9 @@ type ProgramDispatcher struct {
 	// redirections binds redirect owners to this frame's directory.
 	redirections func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication)
 	// paths is this directory frame; cd moves it and Fork copies it.
-	paths  *projectpaths.ProgramPaths
-	shared *dispatchShared
+	paths         *projectpaths.ProgramPaths
+	shared        *dispatchShared
+	declareLaunch func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
 }
 
 // dispatchShared is per-program state every forked frame shares.
@@ -378,7 +377,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
 					}
-					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, window: d.run.window}.Launch(ctx, execution, streams)
+					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
 				})
 			}}, nil
 		},
@@ -454,7 +453,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
-	prepared.Review.PathTargets = absolutePathTargets(d.paths.Cwd().Abs, d.run.tc.Host.SessionScratchDir, prepared.Review.PathTargets)
+	prepared.Review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, prepared.Review.PathTargets)
 	if err := d.checkPreparedPolicy(ctx, d.run.tc, spec, mode, request, d.paths.Cwd(), prepared.Review); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
@@ -470,7 +469,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		operationDef = offeredProgramDefinition(tool, definition.Operation, operation.SecretSlots)
 	} else if tool == spec.Name {
 		var err error
-		operationDef, err = d.catalogDefinition(spec)
+		operationDef, err = catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
 		if err != nil {
 			return refusedResult("COMMAND_PLATFORM_UNAVAILABLE"), err
 		}
@@ -483,7 +482,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
-	review.PathTargets = absolutePathTargets(d.paths.Cwd().Abs, d.run.tc.Host.SessionScratchDir, review.PathTargets)
+	review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, review.PathTargets)
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker
@@ -520,7 +519,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				actual.Review.OperationID = operationDef.Facts().Identity
-				actual.Review.PathTargets = absolutePathTargets(frame.Cwd().Abs, admitted.Host.SessionScratchDir, actual.Review.PathTargets)
+				actual.Review.PathTargets = nativeReviewPathTargets(ctx, admitted, spec.Name, frame.Cwd().Abs, actual.Review.PathTargets)
 			}
 			actualMode := actual.Mode
 			if actualMode == "" {
@@ -615,218 +614,6 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	return native.Producer, joinSettle(runErr, d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: native.Producer, OwnerInvoked: native.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: native.HostStopCode, Conflict: revisionConflict(runErr)}))
 }
 
-func (d *ProgramDispatcher) validateCandidateAlternative(ctx context.Context, baseReq commandprogram.OperationRequest, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
-	bound, review, ok := d.validateCandidateInFrame(ctx, d.paths, baseReq, argv)
-	if !ok {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, nil, false
-	}
-	freshPaths := d.paths.Fork()
-	var cdOut strings.Builder
-	if cdRes, cdErr := freshPaths.Invoke(ctx, commandprogram.OperationRequest{OperationID: "cd", Argv: valueFields([]string{"cd"})}, commandprogram.Streams{Output: &cdOut, Error: &cdOut}); cdErr != nil || cdRes.Status != 0 {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, nil, false
-	}
-	if filepath.Clean(d.paths.Cwd().Abs) == filepath.Clean(freshPaths.Cwd().Abs) {
-		return bound, review, argv, true
-	}
-	rewrittenArgv, ok := d.rewriteCandidateForFreshFrame(freshPaths, argv, review)
-	if !ok {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, nil, false
-	}
-	freshBound, freshReview, freshOK := d.validateCandidateInFrame(ctx, freshPaths, baseReq, rewrittenArgv)
-	if !freshOK || !slices.Equal(freshReview.PathTargets, review.PathTargets) {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, nil, false
-	}
-	return freshBound, freshReview, rewrittenArgv, true
-}
-
-func (d *ProgramDispatcher) rewriteCandidateForFreshFrame(freshPaths *projectpaths.ProgramPaths, argv []string, review commandprogram.ArgvReview) ([]string, bool) {
-	if len(review.PathTargets) == 0 || d.paths == nil || freshPaths == nil {
-		return nil, false
-	}
-	cwdAbs := d.paths.Cwd().Abs
-	freshRootAbs := freshPaths.Cwd().Abs
-	scratchDir := d.run.tc.Host.SessionScratchDir
-	rewritten := slices.Clone(argv)
-	for _, target := range review.PathTargets {
-		if target.Path == "" || target.Write || !filepath.IsAbs(target.Path) {
-			return nil, false
-		}
-		freshSpelling := target.Path
-		if rel, err := filepath.Rel(freshRootAbs, target.Path); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			freshSpelling = filepath.ToSlash(rel)
-		}
-		matched := false
-		for i := 1; i < len(rewritten); i++ {
-			resolvedWord := resolveCandidatePathWord(cwdAbs, scratchDir, rewritten[i])
-			if filepath.Clean(resolvedWord) == filepath.Clean(target.Path) {
-				rewritten[i] = freshSpelling
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return nil, false
-		}
-	}
-	return rewritten, true
-}
-
-func resolveCandidatePathWord(cwd, scratch, word string) string {
-	if word == "" {
-		return ""
-	}
-	if word == "@scratch" || strings.HasPrefix(word, "@scratch/") {
-		rel := strings.TrimPrefix(strings.TrimPrefix(word, "@scratch"), "/")
-		clean := filepath.Clean(rel)
-		if scratch != "" && clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			return filepath.Join(scratch, clean)
-		}
-		return word
-	}
-	if filepath.IsAbs(word) {
-		return filepath.Clean(word)
-	}
-	return filepath.Clean(filepath.Join(cwd, filepath.FromSlash(word)))
-}
-
-func (d *ProgramDispatcher) validateCandidateInFrame(ctx context.Context, paths *projectpaths.ProgramPaths, baseReq commandprogram.OperationRequest, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, bool) {
-	if len(argv) == 0 || argv[0] == "" || paths == nil {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-	}
-	spec, native := d.run.commands[argv[0]]
-	if !native || spec.Name == "external" {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-	}
-	operation := d.natives[spec.Name]
-	if operation.Prepare == nil {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-	}
-	frameDispatch := *d
-	frameDispatch.paths = paths
-	fields := valueFields(argv)
-	candidateReq := baseReq
-	candidateReq.OperationID = spec.Name
-	candidateReq.Argv = fields
-	candidateReq.EffectMode = ""
-	candidateReq.StreamPreparation = nil
-	candidateReq.Invocation.Scope.Directory = paths.Cwd().Abs
-	if (spec.Name == "git" || spec.Owner == "git") && len(d.run.baseEnv) > 0 && len(candidateReq.Environment) > 0 {
-		var explicit []string
-		for _, entry := range candidateReq.Environment {
-			if !slices.Contains(d.run.baseEnv, entry) {
-				explicit = append(explicit, entry)
-			}
-		}
-		candidateReq.Environment = explicit
-	}
-	prepared, err := operation.Prepare(ctx, paths, &frameDispatch, candidateReq)
-	if err != nil {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-	}
-	if prepared.Release != nil {
-		defer prepared.Release()
-	}
-	if prepared.DeferredSource {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-	}
-	if prepared.Command != "" {
-		resolved, ok := d.run.catalogCommand(prepared.Command)
-		if !ok {
-			return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-		}
-		spec = resolved
-	}
-	mode := prepared.Mode
-	if mode == "" {
-		mode = selectEffectMode(spec, "")
-	} else {
-		mode = selectEffectMode(spec, mode)
-	}
-	for _, target := range prepared.Review.PathTargets {
-		if target.Path == "" || target.Write {
-			return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-		}
-		boundPath, bindErr := paths.Bind(ctx, target.Path, false)
-		if bindErr != nil || boundPath.Null {
-			return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-		}
-	}
-	prepared.Review.PathTargets = absolutePathTargets(paths.Cwd().Abs, d.run.tc.Host.SessionScratchDir, prepared.Review.PathTargets)
-	if err := frameDispatch.checkPreparedPolicy(ctx, d.run.tc, spec, mode, candidateReq, paths.Cwd(), prepared.Review); err != nil {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-	}
-	tool := prepared.Tool
-	if tool == "" {
-		tool = operation.Tool
-	}
-	var operationDef toolcontract.OperationDefinition
-	if tool == "" {
-		definitions, defErr := d.run.controlDefinitions()
-		if defErr != nil {
-			return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-		}
-		var ok bool
-		operationDef, ok = definitions[spec.Name]
-		if !ok {
-			return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-		}
-	} else if definition, ok := d.run.registry.Operation(tool); ok && definitionHasCommand(definition.Operation, spec.Name) {
-		operationDef = offeredProgramDefinition(tool, definition.Operation, operation.SecretSlots)
-	} else if tool == spec.Name {
-		operationDef, err = d.catalogDefinition(spec)
-		if err != nil {
-			return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-		}
-	} else {
-		definitions, defErr := d.run.controlDefinitions()
-		if defErr != nil {
-			return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-		}
-		var ok bool
-		operationDef, ok = definitions[spec.Name]
-		if !ok {
-			return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-		}
-	}
-	bound, err := toolcontract.BindOperation(operationDef, candidateReq.Invocation, spec.Name, mode, frameDispatch.childEffectSet(ctx, spec, mode, candidateReq))
-	if err != nil {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-	}
-	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	if !readOnly.Allows(bound.Effects()) {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-	}
-	if err := d.run.surface.ValidateOperation(bound); err != nil {
-		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
-	}
-	review := prepared.Review
-	review.OperationID = operationDef.Facts().Identity
-	return bound, review, true
-}
-
-func absolutePathTargets(cwd, scratch string, targets []commandprogram.PathTarget) []commandprogram.PathTarget {
-	if targets == nil {
-		return nil
-	}
-	resolved := make([]commandprogram.PathTarget, len(targets))
-	for i, target := range targets {
-		resolved[i] = target
-		if target.Path == "@scratch" || strings.HasPrefix(target.Path, "@scratch/") {
-			rel := strings.TrimPrefix(target.Path, "@scratch")
-			rel = strings.TrimPrefix(rel, "/")
-			clean := filepath.Clean(rel)
-			if scratch != "" && clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-				resolved[i].Path = filepath.Join(scratch, clean)
-			}
-			continue
-		}
-		if target.Path != "" && !filepath.IsAbs(target.Path) {
-			resolved[i].Path = filepath.Clean(filepath.Join(cwd, target.Path))
-		}
-	}
-	return resolved
-}
-
 func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, cause error, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	cause = tools.CommandResourceRejection(cause)
 	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
@@ -896,7 +683,7 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 
 // prepare records a child of a catalog command that has no registered tool.
 func (d *ProgramDispatcher) prepare(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, inputs map[string]any) (programChild, error) {
-	definition, err := d.catalogDefinition(spec)
+	definition, err := catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
 	if err != nil {
 		return programChild{}, err
 	}
@@ -971,12 +758,6 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 	settlement.OutputPublishable = settlement.Result.PublicationEligible && settlement.HostStopCode == ""
 	settlement.DetailReference = child.reference
 	return d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement)
-}
-
-// catalogDefinition compiles one definition per catalog command without a
-// registered tool, attributed to the command's declared owner.
-func (d *ProgramDispatcher) catalogDefinition(spec toolcontract.CommandSpecification) (toolcontract.OperationDefinition, error) {
-	return catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
 }
 
 // compiledCatalogDefinitions holds each command's definition for the process:

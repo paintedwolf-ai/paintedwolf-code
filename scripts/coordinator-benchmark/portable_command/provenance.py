@@ -5,10 +5,11 @@ import os
 import pathlib
 import platform
 import shlex
+import shutil
 import subprocess
 import uuid
-import zipfile
 import smoke
+import yaml
 from built_runtime import engine_path
 from portable_command.contracts import DIRECTORY, ROOT, bytes_value
 
@@ -38,18 +39,35 @@ def resolve_engine_manifest(engine_manifest=None):
     return pathlib.Path(env_manifest).resolve() if env_manifest else None
 
 
-def materialize_helpers(helpers, helpers_dir):
+CASE_HELPERS = {
+    'temp-native-process-handoff': {'fixture-reader': {'kind': 'read-file-arg'}},
+    'owned-background-state': {'fixture-job': {'kind': 'print-env-fixture'}},
+    'fractional-logstat': {'fixture-task': {'kind': 'fixture-task'}},
+    'wordle-explicit-history': {'fixture-task': {'kind': 'fixture-task'}},
+}
+
+
+def materialize_helpers(helpers, helpers_dir, case_id=None):
     """Materialize fixture helper executables into a per-case bin directory."""
-    if not helpers:
+    merged = {**(CASE_HELPERS.get(case_id) or {}), **(helpers or {})}
+    if not merged:
         return None
     dest = pathlib.Path(helpers_dir).resolve()
     dest.mkdir(parents=True, exist_ok=True)
-    for name, spec in helpers.items():
+    for name, spec in merged.items():
         if not name or '/' in name or '\\' in name or name in {'.', '..'}:
             raise ValueError('invalid helper executable name: ' + str(name))
         script = dest / name
-        if spec.get('kind') == 'argv-json':
-            script.write_text("#!/bin/sh\nexec python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' \"$@\"\n")
+        kind = spec.get('kind')
+        if kind == 'argv-json':
+            script.write_text("#!/bin/sh\nexec python3 -c 'import json,sys; print(json.dumps(sys.argv[1:], separators=(\",\", \":\")))' \"$@\"\n")
+        elif kind == 'read-file-arg':
+            script.write_text("#!/bin/sh\nexec python3 -c 'import pathlib,sys; sys.stdout.buffer.write(pathlib.Path(sys.argv[1]).read_bytes())' \"$1\"\n")
+        elif kind == 'print-env-fixture':
+            script.write_text("#!/bin/sh\nprintf '%s\\n%s\\n' \"${FIXTURE:-}\" \"$(pwd -P)\"\n")
+        elif kind == 'fixture-task':
+            from portable_command.task_oracles import TASK_HELPER_SCRIPT
+            script.write_text(TASK_HELPER_SCRIPT)
         else:
             out = shlex.quote(str(spec.get('stdout') or ''))
             err = shlex.quote(str(spec.get('stderr') or ''))
@@ -59,25 +77,26 @@ def materialize_helpers(helpers, helpers_dir):
     return dest
 
 
-def materialize_host_facts(host_facts, project_dir):
-    """Materialize supported file-based host_facts (e.g. archive_fixture) into project_dir."""
-    if not host_facts:
-        return True, {}
-    bindings, unhandled = {}, []
-    for key, spec in host_facts.items():
-        if key == 'archive_fixture' and isinstance(spec, dict) and spec.get('kind') == 'zip':
-            zpath = pathlib.Path(project_dir) / 'hostile.zip'
-            with zipfile.ZipFile(zpath, 'w') as zf:
-                for entry in spec.get('entries') or ():
-                    zf.writestr(entry['path'], bytes_value(entry['bytes']))
-            bindings[key] = {'injected': True, 'path': 'hostile.zip', 'entries': len(spec.get('entries') or ())}
-        else:
-            bindings[key] = {'injected': False}
-            unhandled.append(key)
-    return not unhandled, bindings
+def materialize_denied_progress_scope(case, dest):
+    """Narrow the disposable coordinator scope for the pinned native Q20 call."""
+    facts = case['setup'].get('host_facts') or {}
+    if case['id'] != 'progress-then-denial' or set(facts) != {'denied_path'}:
+        return None
+    filename = facts['denied_path']
+    if (not isinstance(filename, str) or not filename or filename in {'.', '..'}
+            or not all(c.isascii() and (c.isalnum() or c in '-_.') for c in filename)):
+        raise ValueError('progress denial requires one literal fixture filename')
+    shutil.copytree(ROOT / 'lycaon/config', dest / 'config')
+    scopes = dest / 'config/packs/painted-wolf/platform/host/path-scopes.yaml'
+    catalog = yaml.safe_load(scopes.read_text())
+    scope = catalog['scopes']['coordinator_product_write']
+    scope['deny'] = [*scope.get('deny', []), filename]
+    scopes.write_text(yaml.safe_dump(catalog, sort_keys=False))
+    return {'denied_path': filename, 'scope_id': 'coordinator_product_write',
+            'path_scopes_sha256': file_sha256(scopes)}
 
 
-def make_app_factory(engine_bin=None, base_factory=smoke.Application, helpers_dir=None):
+def make_app_factory(engine_bin=None, base_factory=smoke.Application, helpers_dir=None, config_root=None):
     """Wrap smoke.Application so an explicit engine binary, PW_ENGINE_BIN, or helper PATH is honored."""
     if base_factory is not smoke.Application:
         return base_factory
@@ -89,7 +108,7 @@ def make_app_factory(engine_bin=None, base_factory=smoke.Application, helpers_di
         if helpers_dir is not None:
             os.environ['PATH'] = str(helpers_dir) + (os.pathsep + orig_path if orig_path else '')
         try:
-            return base_factory(directory)
+            return base_factory(directory) if config_root is None else base_factory(directory, config_root=config_root)
         finally:
             smoke.engine_path = orig
             if helpers_dir is not None:
@@ -113,7 +132,10 @@ def inject_drafts(application, project_id, root_id, drafts):
                 'operation_id': str(uuid.uuid4()), 'client_id': 'portable-command-harness',
                 'expected_revision': opened['revision'], 'content': text, 'eol': 'lf',
             }, method='PUT')
-            bindings[rel_path] = {'injected': True, 'document_id': updated['id'], 'revision': updated['revision'], 'alias': spec.get('revision')}
+            bindings[rel_path] = {
+                'injected': True, 'document_id': updated['id'], 'revision': updated['revision'],
+                'alias': spec.get('revision'), 'sha256': hashlib.sha256(bytes_value(spec['bytes'])).hexdigest(),
+            }
         except Exception as exc:
             all_ok = False
             bindings[rel_path] = {'injected': False, 'alias': spec.get('revision'), 'error': str(exc)}

@@ -163,15 +163,7 @@ func (f *commandWorkflowFixture) outcome(t *testing.T, callID string) command.Pr
 		}
 		_, _, err := messageview.RetainedContent(raw, "tool_output", callID)
 		testutil.FailErr(t, "retained content "+callID, err)
-		_, jsonBody, _, ok := hostmarker.SplitToolJSONBody(raw.ToolResult.Content)
-		if !ok {
-			t.Fatalf("call %s tool result has no json body: %q", callID, raw.ToolResult.Content)
-		}
-		var out command.ProgramOutcome
-		testutil.FailErr(t, "unmarshal outcome "+callID, json.Unmarshal([]byte(jsonBody), &out))
-		if out.ProgramID == "" {
-			t.Fatalf("call %s missing program_id in %s", callID, jsonBody)
-		}
+		out := f.h.SettledCommandOutcome(t, f.session, raw.ToolResult.Content)
 		if out.State == "parked" {
 			for _, wake := range msgs {
 				if wake.Kind != wire.MessageKindHostLoopWake {
@@ -446,8 +438,12 @@ func TestWorkflowFailedRedirectPublishThenTargetedCorrection(t *testing.T) {
 			},
 		},
 		{
+			callID:  "read-conflict-turn",
+			command: `cat target.txt`,
+		},
+		{
 			callID:  "recover-turn",
-			command: `cat target.txt; printf 'merged-payload\n' | tee target.txt; printf 'step3-done\n' | tee step3.txt`,
+			command: `printf 'merged-payload\n' | tee target.txt; printf 'step3-done\n' | tee step3.txt`,
 		},
 	})
 	f.seed(t, "target.txt", initialTarget)
@@ -457,7 +453,7 @@ func TestWorkflowFailedRedirectPublishThenTargetedCorrection(t *testing.T) {
 		t.Fatalf("unexpected files after conflict recovery")
 	}
 	progs := f.programs(t)
-	if len(progs) != 2 || progs[0].id == progs[1].id || progs[0].state != "rejected" || progs[0].stopCode != "COMMAND_REVISION_CONFLICT" || progs[1].state != "completed" {
+	if len(progs) != 3 || progs[0].state != "rejected" || progs[0].stopCode != "COMMAND_REVISION_CONFLICT" || progs[1].state != "completed" || progs[2].state != "completed" {
 		t.Fatalf("programs = %+v", progs)
 	}
 	var conflictRow execRow
@@ -469,9 +465,9 @@ func TestWorkflowFailedRedirectPublishThenTargetedCorrection(t *testing.T) {
 	if !strings.HasSuffix(conflictRow.conflictPath, "target.txt") || !strings.HasSuffix(conflictRow.expectedRev, "@1") || !strings.HasSuffix(conflictRow.observed, "@3") || conflictRow.expectedRev == conflictRow.observed {
 		t.Fatalf("conflict receipt = %+v", conflictRow)
 	}
-	pins2 := f.pins(t, progs[1].id)
-	if !hasPin(pins2, "source", "published_disk", "target.txt", sha256Hex(concurrentTarget)) || !hasPin(pins2, "destination", "accepted_document", "target.txt", sha256Hex(concurrentTarget)) {
-		t.Fatalf("turn2 pins did not chain from observed conflict revision: %+v", pins2)
+	pinsRead, pinsWrite := f.pins(t, progs[1].id), f.pins(t, progs[2].id)
+	if !hasPin(pinsRead, "source", "published_disk", "target.txt", sha256Hex(concurrentTarget)) || !hasPin(pinsWrite, "destination", "accepted_document", "target.txt", sha256Hex(concurrentTarget)) {
+		t.Fatalf("recovery pins did not chain from the observed conflict revision: read=%+v write=%+v", pinsRead, pinsWrite)
 	}
 	if f.journalCount(t, "step1.txt") != 1 || f.journalCount(t, "target.txt") != 2 || f.journalCount(t, "step3.txt") != 1 {
 		t.Fatalf("completed effects duplicated or missing: step1=%d target=%d step3=%d", f.journalCount(t, "step1.txt"), f.journalCount(t, "target.txt"), f.journalCount(t, "step3.txt"))

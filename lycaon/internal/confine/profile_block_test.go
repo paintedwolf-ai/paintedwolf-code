@@ -227,7 +227,7 @@ func TestConfinedLaunchStaysOutOfEditorOnlyRoots(t *testing.T) {
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	facts := rootfacts.Install(t)
 	params := project.CreateParams{Roots: []project.AttachRootParams{{Path: facts.Work}}}
-	for _, root := range facts.EditorOnly() {
+	for _, root := range facts.Protected() {
 		params.Roots = append(params.Roots, project.AttachRootParams{Path: root.Path})
 	}
 	registry := projecttest.NewRegistry(t)
@@ -245,7 +245,7 @@ func TestConfinedLaunchStaysOutOfEditorOnlyRoots(t *testing.T) {
 	if code, out := confinedRun(t, self, c, "/bin/cat", protected); code == 0 || strings.Contains(out, marker) {
 		t.Fatalf("confined state read: exit=%d, output=%q", code, out)
 	}
-	for _, root := range facts.EditorOnly() {
+	for _, root := range facts.Protected() {
 		t.Run(root.Name, func(t *testing.T) {
 			escapeAssertWriteRefused(t, self, c, filepath.Join(root.Path, "agent-write.txt"))
 		})

@@ -2401,7 +2401,7 @@
       "summary": "The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}."
     },
     "SANDBOX_CONTROL_PLANE_DENIED": {
-      "branch_instruction": "Continue without this path. Ask the person to export needed content or change the app settings.",
+      "branch_instruction": "Ask the person to export the needed content or change the app settings.",
       "category": "control-plane",
       "emit": "guard:sandbox_control_plane",
       "summary": "This operation would reach the app's own state through {{ paintedwolf.path }}."

@@ -303,10 +303,9 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 		if err != nil {
 			return api.Message{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE event_outbox
-			SET data_json=json_set(data_json,'$.message',json_set(json(?),'$.seq',json_extract(data_json,'$.seq')))
-			WHERE topic=? AND session_id=? AND CASE WHEN json_valid(data_json) THEN json_extract(data_json,'$.message.id') END=?`,
-			string(projected), api.EventTopicMessage, sessionID, messageID); err != nil {
+		if err := qtx.RescreenPendingMessageEvents(ctx, db.RescreenPendingMessageEventsParams{
+			MessageData: string(projected), Topic: string(api.EventTopicMessage), TargetSessionID: sessionID, MessageID: messageID,
+		}); err != nil {
 			return api.Message{}, err
 		}
 	}

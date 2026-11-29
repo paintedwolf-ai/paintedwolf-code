@@ -4,6 +4,7 @@ package gitrepo
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"io"
 	"io/fs"
 	"os"
@@ -88,26 +89,7 @@ func CanonicalDir(dir string) string {
 	if err != nil {
 		return ""
 	}
-	abs = filepath.Clean(abs)
-	if resolved, resolveErr := filepath.EvalSymlinks(abs); resolveErr == nil {
-		return filepath.Clean(resolved)
-	}
-	cur := abs
-	var tail []string
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return abs
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-		if resolved, resolveErr := filepath.EvalSymlinks(cur); resolveErr == nil {
-			for i := len(tail) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, tail[i])
-			}
-			return filepath.Clean(resolved)
-		}
-	}
+	return fspath.CanonicalPath(abs)
 }
 
 // repoAt fills in the layout for a directory already known to hold a .git entry.

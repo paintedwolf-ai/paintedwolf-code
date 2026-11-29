@@ -119,13 +119,13 @@ func permissions(mode, fallback fs.FileMode) fs.FileMode {
 	return mode.Perm()
 }
 
-func (r *conformanceRunner) runCase(t *testing.T, c commandconformance.Case) runtimeObservation {
-	return r.runCaseWithRecommendedApprovals(t, c, 0)
+func (r *conformanceRunner) runCase(t *testing.T, c commandconformance.Case, readBefore ...string) runtimeObservation {
+	return r.runCaseWithRecommendedApprovals(t, c, 0, readBefore...)
 }
 
 // runCaseWithRecommendedApprovals answers each approval card with its recommended
 // option, as a person would, and fails unless exactly expectedCards appear.
-func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c commandconformance.Case, expectedCards int) runtimeObservation {
+func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c commandconformance.Case, expectedCards int, readBefore ...string) runtimeObservation {
 	t.Helper()
 	dir := r.seedWorkspace(t, c)
 	projectID := uuid.NewString()
@@ -135,6 +135,9 @@ func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c comm
 	defer r.model.use(t, sess.ID, c)()
 	testutil.FailErr(t, "set implementer agent", r.h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
 	r.h.SeedProgress(t, t.Context(), sess.ID)
+	if len(readBefore) > 0 {
+		r.h.SeedDeliveredEditorReads(t, sess.ID, readBefore...)
+	}
 	var plans []wire.ApprovalPlan
 	if expectedCards == 0 {
 		_, err = r.h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "run case "+c.ID)

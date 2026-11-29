@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/installbinding"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
 type preparedLifecycle struct {
@@ -20,12 +21,13 @@ type preparedLifecycle struct {
 	cleanup         func()
 	untrack         func()
 	record          func(pid int) error
+	executablePath  string
+	launchMark      sandboxmark.Launch
 }
 
 var preparedLifecycles sync.Map
 
-// launchEnvironment builds the final child environment and the captured cwd
-// a launch with opts selects its program from.
+// launchEnvironment builds the final child environment and captured cwd for opts.
 func launchEnvironment(opts ExecOpts, stageEnv map[string]string, terminal bool) (*exec.Cmd, string, error) {
 	final := &exec.Cmd{}
 	if err := configureStageCmdEnv(final, opts, stageEnv); err != nil {
@@ -141,8 +143,15 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 		_ = inputs.Close()
 		return nil, nil, err
 	}
-	cmd, baseCleanup, err := confine.Command(ctx, self, name, args, boundary)
+	mark, err := prepareLaunchMark(opts.Launch.Kind, boundary)
 	if err != nil {
+		cancel()
+		_ = inputs.Close()
+		return nil, nil, err
+	}
+	cmd, baseCleanup, err := confine.CommandWithLaunchMark(ctx, self, name, args, boundary, mark)
+	if err != nil {
+		mark.Remove()
 		cancel()
 		_ = inputs.Close()
 		return nil, nil, err
@@ -163,11 +172,18 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 	if err != nil {
 		cancel()
 		baseCleanup()
+		mark.Remove()
 		_ = inputs.Close()
 		return nil, nil, err
 	}
-	state := &preparedLifecycle{record: opts.Launch.startRecorder(opts.Dir)}
-	state.cleanup = func() { cancel(); release(); baseCleanup(); _ = inputs.Close() }
+	state := &preparedLifecycle{record: opts.Launch.startRecorder(opts.Dir), executablePath: metadataPath, launchMark: mark}
+	state.cleanup = func() {
+		cancel()
+		release()
+		baseCleanup()
+		mark.Remove()
+		_ = inputs.Close()
+	}
 	preparedLifecycles.Store(cmd, state)
 	cleanup := func() {
 		state.once.Do(func() {

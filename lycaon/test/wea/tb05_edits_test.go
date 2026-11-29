@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -88,10 +89,7 @@ func newTB05Harness(t *testing.T, files map[string][]byte) *tb05Harness {
 		}
 	}
 
-	sqlDB, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
 
 	projectID := "proj-tb05-" + uuid.NewString()[:8]
 	rootID := uuid.NewString()
@@ -932,10 +930,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 			t.Fatalf("write durable.txt: %v", err)
 		}
 
-		sqlDB1, err := db.Open(dbPath)
-		if err != nil {
-			t.Fatalf("db.Open #1: %v", err)
-		}
+		sqlDB1 := testdbfixture.OpenPath(t, dbPath)
 		projectID := "proj-e10-" + uuid.NewString()[:8]
 		rootID := uuid.NewString()
 		now := time.Now().UTC().Format(time.RFC3339)
@@ -975,11 +970,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 		_ = sqlDB1.Close()
 
 		// Boot fresh DB + fresh ledger + fresh editordoc.Service and run Recover().
-		sqlDB2, err := db.Open(dbPath)
-		if err != nil {
-			t.Fatalf("db.Open #2: %v", err)
-		}
-		defer sqlDB2.Close()
+		sqlDB2 := testdbfixture.OpenPath(t, dbPath)
 		ledger2 := sourceledger.New(sqlDB2, blobDir, sourceledger.Timing{})
 		store2 := editordoc.NewStore(sqlDB2)
 		svc2 := editordoc.New(store2, ledger2, ledger2.History, tb05FixedRoots{p: p})

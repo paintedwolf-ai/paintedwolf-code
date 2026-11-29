@@ -47,6 +47,7 @@ func TestFailureDigestSurvivesTheCommandResultWindow(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := programtest.New(t, programtest.Options{})
+			f.Runtime.Clock = programtest.NewManualClock()
 			f.Configure = func(tc2 *tools.ToolContext) { tc2.Host.ModelContextWindow = tc.contextTokens }
 			source := "external -- " + python + " -B " + script + " " + f.Dir
 			out, err := f.Call(t, t.Context(), source)

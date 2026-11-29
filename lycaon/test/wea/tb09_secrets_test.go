@@ -41,6 +41,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsecrets"
@@ -69,11 +70,7 @@ func tb09OpenStoreAndVault(t *testing.T, dbPath, vaultPath string) (*db.Store, *
 	t.Helper()
 	// D6 strict isolation: never touch the host developer config directory or vault.
 	t.Setenv(configdir.EnvConfigDir, filepath.Join(filepath.Dir(vaultPath), "isolated-config"))
-	store, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := testdbfixture.OpenPath(t, dbPath)
 
 	var ownerID string
 	if err := store.QueryRowContext(t.Context(), `SELECT id FROM people WHERE role = 'owner' LIMIT 1`).Scan(&ownerID); err != nil {
@@ -491,8 +488,8 @@ func TestWEATB09_A11_ReferenceHandlingAndProjectScoping(t *testing.T) {
 	// 2. Damaged / malformed references are refused cleanly.
 	malformedRefs := []string{
 		"{{paintedwolf-secret:not-a-uuid}}",
-		"{{paintedwolf-secret:11111111-2222-3333-4444-55555555555}}", // truncated
-		"{{paintedwolf-secret:11111111-2222-3333-4444-555555555555",  // missing close
+		"{{paintedwolf-secret:11111111-2222-3333-4444-55555555555}}",  // truncated
+		"{{paintedwolf-secret:11111111-2222-3333-4444-555555555555",   // missing close
 		"{{paintedwolf-secret:AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}}", // uppercase non-canonical
 	}
 	for _, bad := range malformedRefs {
@@ -587,7 +584,8 @@ func TestWEATB09_A11_ReferenceHandlingAndProjectScoping(t *testing.T) {
 // TestWEATB09_A13_PresenceUnlockRevealReplaceRevokeRestart exercises:
 //   - Presence unlock gating for person-held values (locked -> refused, unlocked + released -> allowed).
 //   - Presence-verified reveal (returns exact canary, records audit without plaintext, single-use replay refused).
-//   - Replace stored value (keeps same reference, bumps version, retired bytes never resolve but still screen, no equality oracle).
+//   - Replace stored value (keeps same reference, bumps version, retired bytes never resolve but still screen,
+//     no equality oracle).
 //   - Revoke asymmetry (agent cannot revoke person-held; agent can revoke chat-generated; person revoke is permanent).
 //   - Engine restart (fresh presence.Unlocks + fresh secretcap.Service on same persisted SQLite & vault):
 //     every chat starts LOCKED, and a revoked value NEVER resolves or reveals again.

@@ -1,10 +1,13 @@
 package project
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 )
@@ -24,26 +27,23 @@ func (p *Project) WorkspaceID() string {
 	return sourceworkspace.ID(p.ID, attached)
 }
 
-// ResolveWorkspaceRoot selects the requested or primary admitted root for a
-// chat. A project without admitted roots has no workspace root.
+// ResolveWorkspaceRoot selects an attachment and returns its automatic working path when available.
 func ResolveWorkspaceRoot(p *Project, workspaceRootID string) (rootID, workspacePath string, err error) {
-	roots := AdmittedRoots(p)
+	roots := p.SourceRoots()
 	if len(roots) == 0 {
 		return "", "", nil
 	}
-	want := strings.TrimSpace(workspaceRootID)
-	if want == "" {
-		if !roots[0].IsPrimary {
-			return "", "", ErrRootNotFound
-		}
-		return roots[0].ID, roots[0].Path, nil
+	root, err := projectroot.ActiveRoot(roots, workspaceRootID)
+	if errors.Is(err, projectroot.ErrUnknownRootLabel) {
+		return "", "", fmt.Errorf("%w: workspace_root_id %s", ErrNotFound, strings.TrimSpace(workspaceRootID))
 	}
-	for _, root := range roots {
-		if root.ID == want {
-			return root.ID, root.Path, nil
-		}
+	if err != nil {
+		return "", "", ErrRootNotFound
 	}
-	return "", "", fmt.Errorf("%w: workspace_root_id %s", ErrNotFound, want)
+	if confine.PathObservationRestricted(root.Path) {
+		return root.ID, "", nil
+	}
+	return root.ID, root.Path, nil
 }
 
 // WithWorktree applies one durable checkout binding to the current root set.

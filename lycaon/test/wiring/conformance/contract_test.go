@@ -18,6 +18,8 @@ type contractCase struct {
 	Stderr string
 	// Files are the expected contents of the tracked paths.
 	Files map[string]string
+	// ReadBefore names inputs delivered to the chat before the program.
+	ReadBefore []string
 	// Validate replaces the stdout comparison for typed native results.
 	Validate func(*testing.T, runtimeObservation)
 	// External allows the program to launch an installed binary.
@@ -141,6 +143,7 @@ var baseContractCases = []contractCase{
 			Program: `edit --path sub/a.txt --old-string first --new-string EDITED --replace-all && replace-lines --path sub/b.txt --start 1 --end 1 --content REPLACED && code-rewrite --pattern 'OldName' --rewrite 'NewName' --path sub/nested/deep.go --lang go --syntax-override-reason fixture --dry-run >/dev/null && jq-edit --path config.json --query '.enabled = ($on == "yes")' --format json --arg on yes`,
 			Tracked: []string{"sub/a.txt", "sub/b.txt", "config.json"},
 		},
+		ReadBefore: []string{"sub/a.txt", "sub/b.txt", "config.json"},
 		Files: map[string]string{
 			"sub/a.txt":   "EDITED\nsecond\n",
 			"sub/b.txt":   "REPLACED\nthird\n",
@@ -185,7 +188,7 @@ func TestCommandLanguageContracts(t *testing.T) {
 			if c.Prepare != nil {
 				input = c.Prepare(t, input)
 			}
-			verifyContract(t, c, runner.runCase(t, input))
+			verifyContract(t, c, runner.runCase(t, input, c.ReadBefore...))
 		})
 		if c.MutatesManagedSecrets {
 			current := secrets.ScreeningGeneration()

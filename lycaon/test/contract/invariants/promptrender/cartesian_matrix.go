@@ -321,11 +321,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-core@L5:C473:elif", hoststate.ExpectedZeroTrue, fmt.Sprintf(coordinatorFloorOnly, "command"))
 	tracker.ExpectZeroTemplateBranch("guidance/source-changes@L7:C454:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history")+" (inject-source-changes.yaml selects surface: coordinator)")
-	// command-jobs renders only while command jobs are live.
-	liveJobs := "toolcontract.Implied projects command_output and command_stop onto every turn with live command jobs, so neither is requestable while command-jobs renders"
-	for _, id := range []string{"guidance/command-jobs@L8:C155:elif", "guidance/command-jobs@L8:C474:elif", "guidance/command-jobs@L9:C250:elif"} {
-		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroTrue, liveJobs)
-	}
 	tracker.ExpectZeroTemplateBranch("shared/partials/agent-tool-surface@L33:C4:if", hoststate.ExpectedZeroFalse,
 		"prompts.fillWorkerReaderFacts sets reject_codes from recoverableRejectCodes over the host's shipped hint catalog, which is never empty")
 	runnerReach := "native-tools.yaml: command and verify each accept capability_request.socket_paths, " +

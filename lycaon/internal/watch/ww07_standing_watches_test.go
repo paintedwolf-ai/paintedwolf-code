@@ -652,7 +652,8 @@ func TestWW07C24CalendarDSTCatchup(t *testing.T) {
 	}
 	testutil.FailErr(t, "complete Tuesday run", hCal.engine.SettleRun(ctx, tueRun.SessionID, RunCompleted))
 
-	// Outage across Wed Dec 2, Thu Dec 3, Fri Dec 4 09:00 -> recover at Fri Dec 4 10:00 -> 1 catch-up run (MissedCount=2) + 2 RunMissed rows.
+	// Outage across Wed Dec 2, Thu Dec 3, Fri Dec 4 09:00 -> recover at Fri Dec 4 10:00 -> 1 catch-up run
+	// (MissedCount=2) + 2 RunMissed rows.
 	testutil.FailErr(t, "push commit 3", os.WriteFile(filepath.Join(hCal.rootDir, ".git", "refs", "heads", "main"), []byte("3333333333333333333333333333333333333333\n"), 0o644))
 	hCal.clock.Set(time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC))
 	hCal.restartStore(ctx)
@@ -910,10 +911,10 @@ func TestWW07C25DispatchConcurrencyOverlap(t *testing.T) {
 	}
 
 	emitWW07Evidence(t, "C25-dispatch-concurrency-overlap", map[string]any{
-		"registered_watches":   len(listed),
-		"concurrency_cap":      MaxConcurrentProjectRuns,
-		"coalesced_total_runs": len(cRunsAfter),
-		"skipped_busy":         foundSkippedBusy,
+		"registered_watches":     len(listed),
+		"concurrency_cap":        MaxConcurrentProjectRuns,
+		"coalesced_total_runs":   len(cRunsAfter),
+		"skipped_busy":           foundSkippedBusy,
 		"hourly_budget_enforced": foundDispatched,
 	})
 }
@@ -1247,7 +1248,8 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 	}
 	testutil.FailErr(t, "settle run 2", h.engine.SettleRun(ctx, runsAfterExt[0].SessionID, RunCompleted))
 
-	// 5. Agent isolation: agent tools cannot create enabled standing watches or inspect/cancel/pause/resume/run/delete them.
+	// 5. Agent isolation: agent tools cannot create enabled standing watches or
+	// inspect/cancel/pause/resume/run/delete them.
 	beforePersonWatches, _ := h.engine.List(ctx, h.projectID, true)
 	draftRaw, err := h.execTool(ctx, "watch", map[string]any{
 		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 30 * 60 * 1000}},

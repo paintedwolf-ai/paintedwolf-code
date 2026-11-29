@@ -123,7 +123,7 @@ func (p *profileCaseProducer) Run(ctx context.Context, site, recipient, id strin
 // standingTemplates names the mode or surface template a coordinator case
 // binds for site; other sites render under the investigate surface's own.
 func standingTemplates(site string) string {
-	name := strings.TrimPrefix(site, "agents/prompts/")
+	name := strings.TrimPrefix(siteUnit(site), "agents/prompts/")
 	switch {
 	case strings.HasPrefix(name, "coordinator-mode-"):
 		return "mode:" + strings.TrimPrefix(name, "coordinator-mode-")

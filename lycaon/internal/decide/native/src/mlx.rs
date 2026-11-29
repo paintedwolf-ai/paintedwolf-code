@@ -415,7 +415,10 @@ impl From<mlx_rs::error::Exception> for Error {
 mod tests {
     use crate::device::DeviceChoice;
     use crate::engine::{Engine, EngineOptions, HEAD_CODE_RANK};
-    use crate::testutil::{assert_agrees_with_cpu, scratch_dir, write_tiny_checkpoint, write_tiny_head};
+    use crate::testutil::{
+        assert_agrees_with_cpu, scratch_dir, write_tiny_checkpoint, write_tiny_head,
+        write_tiny_parity_checkpoint,
+    };
 
     #[test]
     fn half_precision_graph_keeps_its_activation_dtype() {
@@ -444,8 +447,7 @@ mod tests {
     #[test]
     fn mlx_half_matches_cpu_reference() {
         let dir = scratch_dir("mlx-half-parity");
-        write_tiny_checkpoint(&dir);
-        let head = write_tiny_head(&dir, "rank", "tiny");
+        let head = write_tiny_parity_checkpoint(&dir);
         let mlx = Engine::load(&EngineOptions {
             model_dir: dir.to_path_buf(), device: DeviceChoice::Mlx, dtype: "f16".into(),
             heads: vec![(HEAD_CODE_RANK.to_string(), head.clone())], ..Default::default()

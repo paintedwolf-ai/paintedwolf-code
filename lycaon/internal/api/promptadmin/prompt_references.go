@@ -159,7 +159,7 @@ func (s *References) resolveReferencePath(ctx context.Context, projectID, rootID
 	target := wire.NavigationTarget{ProjectID: p.ID, RootID: root.ID, Path: projectroot.ScopeRel(root, abs)}
 	admitted := project.RootRefsFrom(p)
 	if _, ok := projectroot.RootRefByID(admitted, root.ID); !ok {
-		// Agents do not address an editor-only root, so they get the absolute path.
+		// Use the absolute path when the attachment is outside standing tool scope.
 		return abs, target, nil
 	}
 	rel := projectroot.Qualify(admitted, workspaceRootID, root, abs)

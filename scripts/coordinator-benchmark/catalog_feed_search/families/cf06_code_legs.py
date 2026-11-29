@@ -323,7 +323,8 @@ def run_s02_sidecar(
     ans1 = _filter_code_hits(driver.search("project:current kind:code after_edit_s02_needle", default_root_id=roots[0], origin_project_id=pid, budget="complete"))
     summary.record_edge(any(h.hit.path == "live.txt" for h in ans1.hits), {"edge": "s02_1_edit_before_reindex", "hits": len(ans1.hits)})
 
-    # Edge 2 (Decision 057): Unsaved editor draft with authoritative open/update/reread, unchanged disk bytes, and saved-file positive.
+    # Edge 2 (Decision 057): Unsaved editor draft with authoritative open/update/reread, unchanged disk bytes,
+    # and saved-file positive.
     try:
         saved_file = edir / "saved_control.txt"
         saved_file.write_text("saved_s02_positive_control\n", encoding="utf-8")

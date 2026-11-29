@@ -20,7 +20,7 @@ func (b *Runtime) ScanIgnores(ctx context.Context, root string) map[string]proje
 	projectID := ""
 	canonical := fspath.CanonicalPath(root)
 	for _, p := range projects {
-		for _, r := range project.AdmittedRoots(&p) {
+		for _, r := range project.ObservationRoots(&p) {
 			if fspath.CanonicalPath(r.Path) != canonical {
 				continue
 			}

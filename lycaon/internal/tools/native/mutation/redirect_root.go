@@ -12,7 +12,7 @@ import (
 )
 
 // RedirectRootReview asks for a write root covering an output redirect.
-type RedirectRootReview func(ctx context.Context, tc tools.ToolContext, operator, path, root string) (tools.ToolContext, error)
+type RedirectRootReview func(ctx context.Context, tc tools.ToolContext, executionID, operator, path, root string) (tools.ToolContext, error)
 
 // RedirectReadReview asks for read access to an input redirect or sourced script.
 type RedirectReadReview func(ctx context.Context, tc tools.ToolContext, operator, path string) (tools.ToolContext, error)
@@ -29,7 +29,7 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 	if !ok {
 		return bound, tc, err
 	}
-	tc, err = p.ReviewRoot(ctx, tc, destination.Redirect.Operator, path, root)
+	tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, path, root)
 	if err != nil {
 		return bound, tc, err
 	}

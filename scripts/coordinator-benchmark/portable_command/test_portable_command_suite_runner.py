@@ -36,14 +36,11 @@ class ProbeFakeApp(FakeApp):
         for idx, tc in enumerate(calls, start=1):
             cid = tc['id']
             pu = (tc.get('args') or {}).get('progress_update') or {}
-            prog_text = pu.get('content', '')
+            rows = pu.get('replace', [])
             if self.reject:
                 db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','rejected',0)", (f'rcpt-{cid}', self.session_id, cid))
                 res = {'outcome': 'rejected', 'codes': ['COMMAND_ARGS_INVALID'], 'content': json.dumps({'refusal': {'code': 'COMMAND_ARGS_INVALID'}})}
-            elif self.native_progress and self.turn >= 1 and pu.get('expected_revision') != 1:
-                db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','rejected',0)", (f'rcpt-{cid}', self.session_id, cid))
-                res = {'outcome': 'rejected', 'codes': ['PROGRESS_REVISION_REQUIRED'], 'content': json.dumps({'refusal': {'code': 'PROGRESS_REVISION_REQUIRED'}})}
-            elif self.native_progress and '- [ ]' not in prog_text:
+            elif self.native_progress and not any(row.get('state', 'pending') == 'pending' for row in rows):
                 db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','rejected',0)", (f'rcpt-{cid}', self.session_id, cid))
                 res = {'outcome': 'rejected', 'codes': ['PROGRESS_NO_OPEN_STEP'], 'content': json.dumps({'refusal': {'code': 'PROGRESS_NO_OPEN_STEP'}})}
             else:
@@ -112,8 +109,10 @@ class PortableCommandSuiteRunnerTests(unittest.TestCase):
             self.assertFalse(r1['native_envelope_qualified'])
             self.assertFalse(r1['sibling_fallback_used'])
             self.assertEqual([c['name'] for c in app_no_prop[0].recorded_calls], ['command', 'command'])
-            self.assertIn('- [ ]', app_no_prop[0].recorded_calls[0]['args']['progress_update']['content'])
-            self.assertNotIn('- [ ]', app_no_prop[0].recorded_calls[1]['args']['progress_update']['content'])
+            self.assertEqual(app_no_prop[0].recorded_calls[0]['args']['progress_update']['replace'][0],
+                             {'label': 'Probe native envelope'})
+            self.assertEqual(app_no_prop[0].recorded_calls[1]['args']['progress_update']['replace'],
+                             [{'label': 'Probe native envelope', 'state': 'done'}])
             self.assertTrue((root / 'p1' / 'envelope-probe.json').is_file())
             self.assertTrue(r2['schema_has_progress_update'])
             self.assertEqual(r2['envelope_status'], 'supported')

@@ -3,6 +3,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,14 +32,17 @@ func TestCommandProgramGitRunsUnderTheAgentLaunch(t *testing.T) {
 	testutil.FailErr(t, "change notes", os.WriteFile(filepath.Join(s.dir, "notes.txt"), []byte("agent note\n"), 0o644))
 
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-	result := s.result(t)
+	outcome := s.outcome(t, "program-1")
+	if outcome.State != "completed" || outcome.Status != 0 || outcome.Truncated {
+		t.Fatalf("git program outcome = %+v, executions %v", outcome, s.executions(t))
+	}
 	if state := s.programState(t); state != "completed" {
-		t.Fatalf("program state = %q, executions %v, result %q", state, s.executions(t), result)
+		t.Fatalf("program receipt state = %q, executions %v", state, s.executions(t))
 	}
 	head := strings.TrimSpace(gittest.Run(t, s.dir, "rev-parse", "HEAD"))
 	pushed := strings.TrimSpace(gittest.Run(t, filepath.Join(s.dir, "remote.git"), "rev-parse", "refs/heads/main"))
-	if pushed != head || !strings.Contains(result, head) {
-		t.Fatalf("remote main %q, local HEAD %q, result %q", pushed, head, result)
+	if pushed != head || !slices.Contains(strings.Split(outcome.Stdout, "\n"), head) {
+		t.Fatalf("remote main %q, local HEAD %q, stdout %q", pushed, head, outcome.Stdout)
 	}
 	// One completed git child receipt per statement shows each ran as a child
 	// of the agent's command program.
@@ -51,7 +55,7 @@ func TestCommandProgramGitRunsUnderTheAgentLaunch(t *testing.T) {
 			t.Fatalf("child receipts = %v, want completed git children only", executions)
 		}
 	}
-	if outcome := s.outcome(t, "program-1"); outcome.NativeGaps != 0 {
+	if outcome.NativeGaps != 0 {
 		t.Fatalf("git ran as an installed-program gap %d times", outcome.NativeGaps)
 	}
 }

@@ -40,6 +40,10 @@ func TestLsLongReportsOwnerNamesAndUTCTimes(t *testing.T) {
 	seed(t, h.root, map[string]string{"void/": ""})
 	h.exec("", "ls", "-l", "void").expect(t, "ls -l empty dir", "total 0\n", "", 0)
 	h.exec("", "ls", "-ld", "input").expect(t, "ls -ld", row("-rw-r--r--", "10", "2026-01-02 03:04", "input"), "", 0)
+	linkOperand, err := os.Lstat(filepath.Join(h.root, "link"))
+	testutil.FailErr(t, "lstat link operand", err)
+	h.exec("", "ls", "-ldu", "link").expect(t, "ls -ldu link",
+		row("l"+linkOperand.Mode().Perm().String()[1:], "5", "2026-01-02 03:04", "link -> input"), "", 0)
 	big := strings.Repeat("x", 5000)
 	seed(t, h.root, map[string]string{"big/f": big})
 	bigBlocks := int64(rawStat(t, filepath.Join(h.root, "big", "f")).Blocks)
@@ -52,13 +56,18 @@ func TestStatDefaultIsGNUsDescription(t *testing.T) {
 	h := formHarness(t)
 	paths := mustPaths(t, h)
 	describe := func(name, shown, kind string) string {
-		raw := rawStat(t, filepath.Join(h.root, name))
-		st, err := os.Lstat(filepath.Join(h.root, name))
-		testutil.FailErr(t, "lstat", err)
+		path := filepath.Join(h.root, name)
 		bound, err := paths.Bind(t.Context(), name, false)
 		testutil.FailErr(t, "bind "+name, err)
 		observed, err := bound.Stat(false)
 		testutil.FailErr(t, "stat "+name, err)
+		if observed.Mode&os.ModeSymlink != 0 {
+			stamp := unix.NsecToTimeval(fixtureTime.UnixNano())
+			testutil.FailErr(t, "restore link timestamps", unix.Lutimes(path, []unix.Timeval{stamp, stamp}))
+		}
+		raw := rawStat(t, path)
+		st, err := os.Lstat(path)
+		testutil.FailErr(t, "lstat", err)
 		mode := fmt.Sprintf("%04o", uint32(st.Mode().Perm()))
 		perms := modeString(st.Mode())
 		user, group := accountName(lookupUser, raw.Uid), groupName(raw.Gid)
@@ -72,7 +81,9 @@ func TestStatDefaultIsGNUsDescription(t *testing.T) {
 			shown, st.Size(), raw.Blocks, raw.Blksize, kind, unix.Major(uint64(raw.Dev)), unix.Minor(uint64(raw.Dev)), raw.Ino, raw.Nlink, mode, perms, raw.Uid, user, raw.Gid, group, atime, ctime, btime)
 	}
 	h.exec("", "stat", "input").expect(t, "stat input", describe("input", "input", "regular file"), "", 0)
-	h.exec("", "stat", "link", "empty").expect(t, "stat link empty", describe("link", "link -> input", "symbolic link")+describe("empty", "empty", "regular empty file"), "", 0)
+	// Reading the link target can change its access time.
+	want := describe("link", "link -> input", "symbolic link") + describe("empty", "empty", "regular empty file")
+	h.exec("", "stat", "link", "empty").expect(t, "stat link empty", want, "", 0)
 	seed(t, h.root, map[string]string{"two words": "x"})
 	testutil.FailErr(t, "time", os.Chtimes(filepath.Join(h.root, "two words"), fixtureTime, fixtureTime))
 	h.exec("", "stat", "two words").expect(t, "quoted name", describe("two words", "'two words'", "regular file"), "", 0)
@@ -139,7 +150,8 @@ func TestLsInodeSizeTimesAndNumericOwners(t *testing.T) {
 	h.exec("", "ls", "-lc", "dir/a").expect(t, "ls -lc", fmt.Sprintf("-rw-r--r-- 1 %s %s 1 %s dir/a\n", owner, group, ctime), "", 0)
 	h.exec("", "ls", "-lu", "dir/a").expect(t, "ls -lu", fmt.Sprintf("-rw-r--r-- 1 %s %s 1 2026-01-03 03:04 dir/a\n", owner, group), "", 0)
 	h.exec("", "ls", "-u", "dir").expect(t, "ls -u sorts by access", "a\nb\nexe\nlink\n", "", 0)
-	h.exec("", "ls", "-ut", "-r", "dir").expect(t, "ls -utr", lsByAccessReversed(t, h), "", 0)
+	byAccess := lsByAccessReversed(t, h)
+	h.exec("", "ls", "-ut", "-r", "dir").expect(t, "ls -utr", byAccess, "", 0)
 	h.exec("", "ls", "-uc", "dir/a").expect(t, "last of -u and -c wins", "dir/a\n", "", 0)
 
 	h.exec("", "ls", "-lG", "input").expect(t, "ls -lG omits the group", fmt.Sprintf("-rw-r--r-- 1 %s 10 2026-01-02 03:04 input\n", owner), "", 0)
@@ -151,6 +163,22 @@ func TestLsInodeSizeTimesAndNumericOwners(t *testing.T) {
 	h.exec("", "ls", "-nG", "input").expect(t, "ls -nG", fmt.Sprintf("-rw-r--r-- 1 %d 10 2026-01-02 03:04 input\n", uid), "", 0)
 	h.exec("", "ls", "-lL", "dir/link").expect(t, "ls -lL", fmt.Sprintf("-rw-r--r-- 1 %s %s 1 2026-01-02 03:04 dir/link\n", owner, group), "", 0)
 	h.exec("", "ls", "--color=always", "dir").refused(t, "color always", "COMMAND_OPERAND_INVALID")
+}
+
+func TestLsSizeSortUsesMeasuredDirectorySize(t *testing.T) {
+	h := formHarness(t)
+	root := filepath.Join(h.root, "size-order")
+	dir := filepath.Join(root, "a-directory")
+	testutil.FailErr(t, "create size fixture directory", os.MkdirAll(dir, 0o755))
+	directory, err := os.Stat(dir)
+	testutil.FailErr(t, "stat size fixture directory", err)
+	testutil.FailErr(t, "create empty fixture", os.WriteFile(filepath.Join(root, "b-empty"), nil, 0o644))
+	larger := filepath.Join(root, "c-larger")
+	testutil.FailErr(t, "create larger fixture", os.WriteFile(larger, nil, 0o644))
+	testutil.FailErr(t, "size larger fixture", os.Truncate(larger, directory.Size()+1))
+
+	h.exec("", "ls", "-1", "-S", "-r", "size-order").expect(t, "ls reversed size order",
+		"b-empty\na-directory\nc-larger\n", "", 0)
 }
 
 // lsByAccessReversed is dir's names by access time, oldest first, with the

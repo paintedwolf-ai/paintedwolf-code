@@ -328,6 +328,11 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, args map[string]any, catalogDigest string) (*projectpaths.ProgramPaths, error) {
 	tc := run.tc
 	cwd, _ := args["cwd"].(string)
+	scratchOnly := tc.Files.ResolveProtectedAttachment != nil && len(tc.Source.Roots) == 0 &&
+		tc.Source.WorkerBranchRoot == "" && tc.Host.SessionScratchDir != ""
+	if scratchOnly && cwd == "" {
+		cwd = "@scratch"
+	}
 	paths, err := projectpaths.NewProgramPaths(ctx, r.Boundary, tc, cwd)
 	if err != nil {
 		return nil, err
@@ -348,6 +353,10 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 		ActorID: session.OwnerPersonID, SessionID: tc.Identity.SessionID,
 		Scope:        toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: tc.Identity.ProjectID, RootID: tc.Source.ActiveRootID, BranchID: branch.String(), Directory: cwd},
 		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
+	}
+	if scratchOnly {
+		root.Scope.RootID, root.Scope.BranchID = "", ""
+		root.Scope.Directory = paths.Cwd().Abs
 	}
 	submitted := tc.Effects.RequestedArgs
 	if submitted == nil {
@@ -441,7 +450,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		"pkill": pkillOperation(jobs, run.commands["pkill"]),
 		"sleep": sleepOperation(run.commands["sleep"]),
 	}
-	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: commandprogram.CatalogBinder{}, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections}
+	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: commandprogram.CatalogBinder{}, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections, declareLaunch: owners.DeclareLaunch}
 	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], dispatcher, r.clock())
 	natives["nohup"] = nohupOperation(run.commands["nohup"], dispatcher)
 	maps.Copy(natives, owners.Natives)
@@ -596,6 +605,7 @@ func (r *ProgramRuntime) retainScreened(ctx context.Context, memory *toolcontrac
 // overrides it with the interruption RunProgram reported.
 func (r *ProgramRuntime) settleProgram(ctx context.Context, run *programRun, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome, stopped bool) error {
 	settlement := evaluated.Settlement("output:program-source:" + run.root.Identity.ProgramID)
+	settlement.Status = &result.Status
 	if stopped || result.Terminal == toolcontract.ProducerInterrupted {
 		status := 130
 		settlement.State, settlement.Status, settlement.StopCode = "interrupted", &status, toolrejection.ToolOwnerInterruptedCode

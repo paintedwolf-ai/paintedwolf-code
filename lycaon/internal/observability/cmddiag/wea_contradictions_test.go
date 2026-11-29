@@ -867,7 +867,7 @@ func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) 
 	if got[0].RuleID != RuleWEALandedPathMismatch || got[0].Disposition != DispositionContradiction {
 		t.Fatalf("unexpected finding: %+v", got[0])
 	}
-	if stats := enabledObs.Stats(); stats.Emitted != 1 || stats.Deduplicated != 2 {
+	if stats := enabledObs.stats(); stats.Emitted != 1 || stats.Deduplicated != 2 {
 		t.Fatalf("unexpected observer stats: %+v", stats)
 	}
 
@@ -1014,8 +1014,8 @@ func TestWEAEnabledDisabledRuntimeParityAndBoundedBurst(t *testing.T) {
 	closeGate()
 	burstObs.Close()
 
-	if burstObs.Stats().Dropped != int64(dropped) {
-		t.Fatalf("stats.Dropped = %d, want %d", burstObs.Stats().Dropped, dropped)
+	if burstObs.stats().Dropped != int64(dropped) {
+		t.Fatalf("stats.Dropped = %d, want %d", burstObs.stats().Dropped, dropped)
 	}
 	mu.Lock()
 	defer mu.Unlock()

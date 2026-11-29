@@ -40,7 +40,7 @@ type gitFinding struct {
 
 func scanGitOneDoor(f *invariants.GoFile, inGitexec bool) []gitFinding {
 	var out []gitFinding
-	f.Calls(f.AST, func(call *ast.CallExpr, _, _ string) {
+	f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
 		if isLookPathGit(call) {
 			out = append(out, gitFinding{call.Pos(), `LookPath("git")`})
 		} else if bin, ok := gitExecBinaryLiteral(call); ok && !inGitexec {
