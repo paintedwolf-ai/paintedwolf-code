@@ -69,6 +69,7 @@ export const ACTIVITY_LABEL_WEIGHTS = {
   providerWait: 120,
   hostRunningTool: 105,
   deciding: 105,
+  boundWait: 102,
   runningTool: 100,
   preparingContext: 90,
   startingWorkflow: 90,
@@ -391,7 +392,7 @@ function singleHostActivityCandidate(
     return {
       label: reason ? `Waiting · ${reason}` : named ?? WAIT_CONDITION_LABELS.timer,
       weight: named && activity.tool_name === "wait"
-        ? ACTIVITY_LABEL_WEIGHTS.pendingWait
+        ? ACTIVITY_LABEL_WEIGHTS.boundWait
         : named ? ACTIVITY_LABEL_WEIGHTS.awaitingWake : ACTIVITY_LABEL_WEIGHTS.awaitingWakeUnnamed,
       source: "host_activity",
     };
