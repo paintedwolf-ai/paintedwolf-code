@@ -45,6 +45,7 @@ type worktreeWatcher struct {
 	// lack of per-user watch capacity, until a later registration succeeds.
 	watchLimit    bool
 	limitReported bool
+	streamErrors  uint64
 	// rootInfo is the directory identity captured when the root bound; a stat
 	// failure or identity change (e.g. unmounted volume) marks the watcher faulted.
 	rootInfo os.FileInfo
@@ -56,7 +57,7 @@ type worktreeWatcher struct {
 	refs        refObserver
 	debounce    *debouncer
 	loopContext context.Context
-	syncCh      chan chan struct{}
+	syncCh      chan chan SettleStatus
 }
 
 func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *watchfd.Budget) (*worktreeWatcher, error) {
@@ -84,7 +85,7 @@ func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *w
 		watched:   map[string]int{},
 		rootInfo:  rootInfo,
 		refs:      refObserver{root: root, physicalRoot: physicalRoot},
-		syncCh:    make(chan chan struct{}),
+		syncCh:    make(chan chan SettleStatus),
 	}
 	if w.addMeasuredDir(root) != addRegistered {
 		w.setTruncated(1)
@@ -414,16 +415,7 @@ func (w *worktreeWatcher) loop(ctx context.Context) {
 			if !ok {
 				return
 			}
-			if errors.Is(err, fsnotify.ErrEventOverflow) {
-				w.recoverOverflow(ctx)
-				continue
-			}
-			w.mu.Lock()
-			w.faulted = true
-			w.mu.Unlock()
-			slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root", w.root, "error", err)
-			w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
-			w.refs.reconcile(ctx, w.addMeasuredDir)
+			w.handleWatcherError(ctx, err)
 		case _, ok := <-w.watcher.ResyncChannel():
 			if !ok {
 				return
@@ -431,13 +423,30 @@ func (w *worktreeWatcher) loop(ctx context.Context) {
 			w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 			w.refs.reconcile(ctx, w.addMeasuredDir)
 		case ack := <-w.syncCh:
-			ok := w.drainPending(ctx)
-			close(ack)
-			if !ok {
+			status := w.drainPending(ctx)
+			ack <- status
+			if status == SettleUnsettled {
 				return
 			}
 		}
 	}
+}
+
+func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
+	overflow := errors.Is(err, fsnotify.ErrEventOverflow)
+	w.mu.Lock()
+	w.streamErrors++
+	if !overflow {
+		w.faulted = true
+	}
+	w.mu.Unlock()
+	if overflow {
+		w.recoverOverflow(ctx)
+		return
+	}
+	slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root", w.root, "error", err)
+	w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+	w.refs.reconcile(ctx, w.addMeasuredDir)
 }
 
 func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Event) {

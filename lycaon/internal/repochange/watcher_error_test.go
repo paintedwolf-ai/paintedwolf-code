@@ -52,3 +52,17 @@ func TestWatcherErrorInvalidatesRootAndCoverage(t *testing.T) {
 		t.Fatal("watcher error retained complete coverage")
 	}
 }
+
+func TestPendingWatcherFailureCannotAcknowledgeAQuietBarrier(t *testing.T) {
+	platform := &errorTestWatcher{
+		events: make(chan fsnotify.Event), errors: make(chan error, 1), resync: make(chan struct{}),
+	}
+	w := &worktreeWatcher{root: t.TempDir(), watcher: platform}
+	platform.errors <- errors.New("watch stream failed")
+	if got := w.drainPending(t.Context()); got != SettleUnproven {
+		t.Fatalf("drain reported %v for a pending watcher failure", got)
+	}
+	if !w.faulted || w.streamErrors != 1 {
+		t.Fatalf("watcher did not record pending interruption: faulted=%v errors=%d", w.faulted, w.streamErrors)
+	}
+}
