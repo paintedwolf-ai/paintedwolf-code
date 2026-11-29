@@ -272,9 +272,17 @@ func (m *queueMachine) check(rt *rapid.T) {
 func TestSQLWorkerQueueStateMachine(t *testing.T) {
 	dir := t.TempDir()
 	run := 0
+	var setupElapsed, reopenElapsed time.Duration
+	var setupStatements, reopenStatements int64
+	reopens := 0
+	beforeTest := db.ProcessWork().Statements
 	rapid.Check(t, func(rt *rapid.T) {
 		run++
+		setupStarted := time.Now()
+		beforeSetup := db.ProcessWork().Statements
 		m := newQueueMachine(t, filepath.Join(dir, fmt.Sprintf("queue-%d.db", run)))
+		setupStatements += db.ProcessWork().Statements - beforeSetup
+		setupElapsed += time.Since(setupStarted)
 		for range rapid.IntRange(1, 4).Draw(rt, "backlog") {
 			m.enqueue(rt)
 		}
@@ -289,8 +297,18 @@ func TestSQLWorkerQueueStateMachine(t *testing.T) {
 			"fence":            m.fence,
 			"cancel":           m.cancel,
 			"expireAndRecover": m.expireAndRecover,
-			"restart":          m.restart,
-			"":                 m.check,
+			"restart": func(rt *rapid.T) {
+				reopenStarted := time.Now()
+				beforeReopen := db.ProcessWork().Statements
+				m.restart(rt)
+				reopenStatements += db.ProcessWork().Statements - beforeReopen
+				reopenElapsed += time.Since(reopenStarted)
+				reopens++
+			},
+			"": m.check,
 		})
 	})
+	t.Logf("TE05 phase=initial-store open_calls=%d wrapped_sql_statements=%d elapsed=%s", run, setupStatements, setupElapsed)
+	t.Logf("TE05 phase=restart-store open_calls=%d wrapped_sql_statements=%d elapsed=%s", reopens, reopenStatements, reopenElapsed)
+	t.Logf("TE05 test-body wrapped_sql_statements=%d", db.ProcessWork().Statements-beforeTest)
 }
