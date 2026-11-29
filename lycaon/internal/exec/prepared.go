@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/installbinding"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
 type preparedLifecycle struct {
@@ -21,6 +22,7 @@ type preparedLifecycle struct {
 	untrack         func()
 	record          func(pid int) error
 	executablePath  string
+	launchMark      sandboxmark.Launch
 }
 
 var preparedLifecycles sync.Map
@@ -141,8 +143,15 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 		_ = inputs.Close()
 		return nil, nil, err
 	}
-	cmd, baseCleanup, err := confine.Command(ctx, self, name, args, boundary)
+	mark, err := prepareLaunchMark(opts.Launch.Kind, boundary)
 	if err != nil {
+		cancel()
+		_ = inputs.Close()
+		return nil, nil, err
+	}
+	cmd, baseCleanup, err := confine.CommandWithLaunchMark(ctx, self, name, args, boundary, mark)
+	if err != nil {
+		mark.Remove()
 		cancel()
 		_ = inputs.Close()
 		return nil, nil, err
@@ -163,11 +172,18 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 	if err != nil {
 		cancel()
 		baseCleanup()
+		mark.Remove()
 		_ = inputs.Close()
 		return nil, nil, err
 	}
-	state := &preparedLifecycle{record: opts.Launch.startRecorder(opts.Dir), executablePath: metadataPath}
-	state.cleanup = func() { cancel(); release(); baseCleanup(); _ = inputs.Close() }
+	state := &preparedLifecycle{record: opts.Launch.startRecorder(opts.Dir), executablePath: metadataPath, launchMark: mark}
+	state.cleanup = func() {
+		cancel()
+		release()
+		baseCleanup()
+		mark.Remove()
+		_ = inputs.Close()
+	}
 	preparedLifecycles.Store(cmd, state)
 	cleanup := func() {
 		state.once.Do(func() {

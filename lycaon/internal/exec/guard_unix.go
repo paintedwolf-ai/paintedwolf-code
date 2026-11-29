@@ -170,7 +170,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	g.mu.Lock()
 	g.snapshotBeforeReapLocked()
 	g.mu.Unlock()
-	return cmd.Wait()
+	return waitWithLaunchMark(cmd)
 }
 
 func (g *unixGuard) snapshotBeforeReapLocked() {
