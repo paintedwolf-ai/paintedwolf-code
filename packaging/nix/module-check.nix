@@ -45,6 +45,10 @@ let
   restricted = evaluateWith true { enable = true; additionalTrustedPackages = [ previous ]; };
   restrictedDisabled = evaluateWith true { enable = false; };
 in
+assert enabled.security.wrappers.pw-launch.setuid;
+assert enabled.security.wrappers.pw-launch.source == "${package}/libexec/painted-wolf-code/pw-launch";
+assert !(disabled.security.wrappers ? pw-launch);
+assert enabled.system.activationScripts ? paintedwolf-desktop-policy;
 assert service.serviceConfig.DynamicUser == "yes";
 assert service.serviceConfig.CapabilityBoundingSet == "CAP_SYS_PTRACE";
 assert service.serviceConfig.AmbientCapabilities == "CAP_SYS_PTRACE";

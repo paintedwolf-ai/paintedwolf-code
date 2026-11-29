@@ -68,6 +68,10 @@ func openRootControlled(path string, directory bool) (*os.File, error) {
 }
 
 func openControlledAt(base *os.File, rel string, directory bool) (*os.File, error) {
+	return openCheckedAt(base, rel, directory, trustedObject)
+}
+
+func openCheckedAt(base *os.File, rel string, directory bool, check func(os.FileInfo) error) (*os.File, error) {
 	dupFD, err := unix.Dup(int(base.Fd()))
 	if err != nil {
 		return nil, err
@@ -104,7 +108,7 @@ func openControlledAt(base *os.File, rel string, directory bool) (*os.File, erro
 			_ = current.Close()
 			return nil, errors.New("trusted path has an unexpected object type")
 		}
-		if err := trustedObject(info); err != nil {
+		if err := check(info); err != nil {
 			_ = current.Close()
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}

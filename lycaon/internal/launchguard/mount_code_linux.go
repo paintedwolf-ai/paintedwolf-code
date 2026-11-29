@@ -47,7 +47,7 @@ func captureModuleCodeRoots(policy GenerationPolicy, desktop *os.File) (_ []modu
 		}
 	}()
 	for name, directory := range types {
-		object, openErr := openRootControlled(name, directory)
+		object, openErr := policy.openSelected(name, directory)
 		if openErr != nil {
 			return nil, fmt.Errorf("retain module policy object: %w", openErr)
 		}
@@ -57,7 +57,7 @@ func captureModuleCodeRoots(policy GenerationPolicy, desktop *os.File) (_ []modu
 		}
 	}
 	sort.Slice(roots, func(a, b int) bool { return roots[a].path < roots[b].path })
-	generation, err := openRootControlled(policy.LogicalInstallRoot, true)
+	generation, err := policy.openSelected(policy.LogicalInstallRoot, true)
 	if err != nil {
 		return nil, err
 	}

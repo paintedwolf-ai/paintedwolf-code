@@ -51,12 +51,12 @@ func restrictExecution(policy GenerationPolicy, image *os.File) error {
 	}
 	defer func() { _ = unix.Close(int(ruleset)) }()
 	if abi >= 2 {
-		if err := allowExecutionRule(int(ruleset), "/", unix.LANDLOCK_ACCESS_FS_REFER); err != nil {
+		if err := policy.allowExecutionRule(int(ruleset), "/", unix.LANDLOCK_ACCESS_FS_REFER); err != nil {
 			return err
 		}
 	}
 	for _, path := range paths {
-		if err := allowExecutionRule(int(ruleset), path, unix.LANDLOCK_ACCESS_FS_EXECUTE); err != nil {
+		if err := policy.allowExecutionRule(int(ruleset), path, unix.LANDLOCK_ACCESS_FS_EXECUTE); err != nil {
 			return err
 		}
 	}
@@ -68,10 +68,10 @@ func restrictExecution(policy GenerationPolicy, image *os.File) error {
 
 // allowExecutionRule grants one right in the execution ruleset below a
 // root-controlled path. Reparenting and execution have separate grants.
-func allowExecutionRule(ruleset int, path string, access uint64) error {
-	object, err := openRootControlled(path, true)
+func (policy GenerationPolicy) allowExecutionRule(ruleset int, path string, access uint64) error {
+	object, err := policy.openSelected(path, true)
 	if errors.Is(err, unix.ENOTDIR) {
-		object, err = openRootControlled(path, false)
+		object, err = policy.openSelected(path, false)
 	}
 	if err != nil {
 		return fmt.Errorf("executable path %s: %w", path, err)
