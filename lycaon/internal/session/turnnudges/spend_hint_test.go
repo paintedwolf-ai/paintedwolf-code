@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/prompts"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -16,9 +17,10 @@ func TestSpendSoftStopResolvesOARHintAndRejectsUnregisteredBareCode(t *testing.T
 	setupanchor.Install()
 	s := New(turnload.NewLedger(), nil)
 	sess := &api.Session{ID: "spend-sess"}
+	reader := surfaceReader(t, "implement_investigate", api.SessionModeAgent)
 
 	// Stock hint binding resolves the full OAR hint message with its host marker.
-	nudge := s.SpendSoftStop(t.Context(), sess)
+	nudge := s.SpendSoftStop(t.Context(), sess, reader)
 	if nudge.Empty() {
 		t.Fatal("expected stock spend soft-stop hint nudge")
 	}
@@ -48,13 +50,13 @@ func TestSpendSoftStopResolvesOARHintAndRejectsUnregisteredBareCode(t *testing.T
 	release := anchor.SetAnchorsFor(func(context.Context, string) *anchor.Registry { return emptyHintsReg })
 	t.Cleanup(release)
 
-	missing := s.SpendSoftStop(t.Context(), sess)
+	missing := s.SpendSoftStop(t.Context(), sess, reader)
 	if !missing.Empty() {
 		t.Fatalf("SpendSoftStop with unregistered hint returned %+v, want empty nudge for safe prose closeout", missing)
 	}
 
-	// Non-required Render still follows OAR-HINT-4 bare code rendering.
-	bare := s.Render(t.Context(), sess, anchor.TurnSpendSoftStop, nil)
+	// Non-required rendering still follows OAR-HINT-4 bare code rendering.
+	bare := s.RenderWithReader(t.Context(), sess, reader, anchor.TurnSpendSoftStop, nil)
 	if bare.Content != "COORDINATOR_SPEND_WIND_DOWN" {
 		t.Fatalf("Render(unregistered hint) = %q, want bare code", bare.Content)
 	}
@@ -74,14 +76,18 @@ func TestSpendSoftStopTemplateOverrideRequiresFullCopy(t *testing.T) {
 	t.Cleanup(release)
 
 	sess := &api.Session{ID: "spend-tpl-sess"}
+	reader := surfaceReader(t, "implement_investigate", api.SessionModeAgent)
 	s := New(turnload.NewLedger(), nil)
-	if got := s.SpendSoftStop(t.Context(), sess); !got.Empty() {
+	if got := s.SpendSoftStop(t.Context(), sess, reader); !got.Empty() {
 		t.Fatalf("SpendSoftStop with nil prompts returned %+v, want empty", got)
 	}
 
 	r := &recordedKick{}
 	s.SetPrompts(r)
-	got := s.SpendSoftStop(t.Context(), sess)
+	if got := s.SpendSoftStop(t.Context(), sess, prompts.Reader{}); !got.Empty() {
+		t.Fatalf("SpendSoftStop with no request reader returned %+v, want empty", got)
+	}
+	got := s.SpendSoftStop(t.Context(), sess, reader)
 	if got.Empty() || got.Content != "coordinator-spend-soft-stop" || got.SignalID != string(anchor.TurnSpendSoftStop) {
 		t.Fatalf("SpendSoftStop template override = %+v, want rendered stem", got)
 	}
