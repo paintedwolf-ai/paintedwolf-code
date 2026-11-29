@@ -22,7 +22,7 @@ func (s *Submission) grantPromptReferences(ctx context.Context, sessionID, opera
 		if part.ReferenceKind != wire.MessageReferenceKindExternalFile && part.ReferenceKind != wire.MessageReferenceKindExternalFolder {
 			continue
 		}
-		if confine.ControlPlanePathDenied(part.Path, true, "", "") {
+		if confine.ControlPlaneTree(part.Path) {
 			continue
 		}
 		if s.GrantedPaths == nil {
