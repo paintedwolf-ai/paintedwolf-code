@@ -107,3 +107,32 @@ class FreshnessRunnerReceipts(unittest.TestCase):
                          ["slot_divergence", "d5_wording_invariance_divergence"])
         fault = next(row for row in run["slots"] if row["mode"] == "proof_layer")
         self.assertFalse(json.loads(Path(fault["artifact_path"]).read_text())["passed"])
+
+    def test_worker_dispatch_parks_owned_root_and_skips_known_session(self):
+        client = MagicMock()
+        client.wait_pending.side_effect = [
+            {"id": "offer", "tools": ["request_tools"]}, {"id": "progress", "tools": ["update_progress"]},
+            {"id": "task", "tools": ["task"]},
+        ]
+        older = {"pending": True, "session_id": "known", "id": "other"}
+        parked = {"pending": True, "session_id": "root", "id": "root-ready"}
+        child = {"pending": True, "session_id": "child", "id": "child-ready"}
+        client.request.side_effect = [older, parked, child, parked, older, child]
+        ignore = {"root", "known"}
+        with (
+            patch.object(sidecar_support.time, "monotonic", return_value=0.0),
+            patch.object(sidecar_support.time, "sleep"),
+        ):
+            owned, receipt = sidecar_support._dispatch_worker_and_get_child(
+                client, root_sid="root", agent_type="repo-researcher", scope_mode="read",
+                scope_paths=("gate.go",), goal="inspect fixture", ignore_sessions=ignore,
+            )
+            pending = sidecar_support._wait_for_session_pending(client, "child", "root")
+        self.assertEqual(owned, "child")
+        self.assertEqual(receipt, child)
+        self.assertEqual(pending, child)
+        self.assertEqual(ignore, {"root", "known", "child"})
+        actions = [tool for entry in client.respond.call_args_list for tool in entry.kwargs["tool_calls"]]
+        self.assertEqual([tool["name"] for tool in actions], ["request_tools", "update_progress", "task", "wait", "wait"])
+        self.assertEqual(actions[2]["args"]["scope"], {"mode": "read", "paths": ["gate.go"]})
+        self.assertEqual(actions[-1]["args"]["conditions"], [{"kind": "next_worker_done"}])
