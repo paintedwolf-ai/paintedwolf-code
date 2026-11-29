@@ -28,6 +28,8 @@ type ProgramJobSpec struct {
 	OriginTool    string
 	ToolCallID    string
 	StartedAt     time.Time
+	// History is the confinement a continued program gathered in the foreground.
+	History ProgramHistory
 	// OnStop runs synchronously before an explicit Stop acknowledgment returns,
 	// outside registry locks, and is not invoked on ordinary exit.
 	OnStop func(reason TerminationReason)
@@ -77,6 +79,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		processConfinementState: processConfinementState{cwd: spec.Cwd},
 		Stages:                  []hostcmd.StageResult{{Command: spec.CommandLine}},
 	}
+	proc.seed(spec.History)
 	if proc.RootSessionID == "" {
 		proc.RootSessionID = sessionID
 	}

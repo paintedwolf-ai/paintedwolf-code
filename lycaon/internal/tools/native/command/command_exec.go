@@ -348,7 +348,11 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 	}
 	boundary := confine.BoundaryOf(bound.confinement)
 	report := CommandConfinementReport(boundary, "", tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution)
-	settleJob := attachJobStage(ctx, bgprocess.ProgramStage{Boundary: boundary, Report: report, Lease: bound.lease})
+	stage := bgprocess.ProgramStage{Boundary: boundary, Report: report}
+	if bound.lease != nil {
+		stage.Lease = bound.lease
+	}
+	settleJob := attachProgramStage(ctx, stage)
 	if bound.directIPApplied {
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
 	}
@@ -367,7 +371,7 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 // observeAgentLaunch settles a native owner's confined launch into the
 // command's confinement facts, as an external stage's are: what the kernel
 // refused, what the host's own services declined, and whether it failed.
-func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, settleJob func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation), commandLine string, outcome tools.AgentLaunchOutcome) {
+func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, settleJob stageSettler, commandLine string, outcome tools.AgentLaunchOutcome) {
 	settleCtx := context.WithoutCancel(ctx)
 	refusals := bound.lease.SettledRefusals(settleCtx)
 	if outcome.SuppressSSHSpeculation {
