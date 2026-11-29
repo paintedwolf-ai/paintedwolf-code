@@ -426,7 +426,7 @@ func projectCommandJobsTarget(
 		}),
 		ImplementSessionState: implState,
 		ProjectRootCount:      func(context.Context, *api.Session) int { return rootCount },
-		LiveResources: func(string) toolcontract.ResourcePresence {
+		LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 			return toolcontract.ResourcePresence{CommandJobs: true}
 		},
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
