@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/api/apitest"
 	"pgregory.net/rapid"
 )
 
@@ -91,7 +90,7 @@ func (m *ordMachine) Patch(t *rapid.T) {
 	// Patches carry stale or forged creation fields; the store keeps its own.
 	patch.Ord = rapid.Int64Range(0, m.high+5).Draw(t, "patch_ord")
 	patch.Seq = rapid.Int64Range(0, 5).Draw(t, "patch_seq")
-	patch.DraftStatus = rapid.SampledFrom(append([]api.DraftStatus{""}, apitest.AllDraftStatuses()...)).Draw(t, "patch_draft_status")
+	patch.DraftStatus = rapid.SampledFrom(append([]api.DraftStatus{""}, api.AllDraftStatusValues()...)).Draw(t, "patch_draft_status")
 	_, err := m.store.Transcript.UpdateMessage(m.ctx, m.session, patch.ID, patch)
 	failErr(t, "patch", err)
 	m.entries[i].content = patch.Content
