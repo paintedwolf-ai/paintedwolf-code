@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -87,7 +88,7 @@ type completionCueHarness struct {
 	st           *store.Repositories
 	progress     progress.Store
 	tracker      *completioncue.Tracker
-	hints        *guidance.HintConfig
+	hintRules    *oar.RuleSet
 	sess         *api.Session
 	llm          *capturingScriptLLM
 	loop         *promptloop.PromptLoop
@@ -102,6 +103,11 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load stock hint config", err)
+	anchors, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load stock hint rules", err)
+	rules := anchors.Rules()
+	outcomeHint, _ := rules.RenderHint(completioncue.CodeOutcomeCoverage)
+	finalHint, _ := rules.RenderHint(completioncue.CodeFinalItemCoverage)
 
 	ctx := t.Context()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
@@ -112,7 +118,7 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 		t:            t,
 		st:           st,
 		progress:     prog,
-		hints:        hints,
+		hintRules:    rules,
 		sess:         sess,
 		llm:          &capturingScriptLLM{steps: steps},
 		checkCurrent: true,
@@ -216,8 +222,8 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 	deps.Closeout.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, anchor string, obs oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
 		if anchor == oar.AnchorContentInput {
 			for _, seg := range obs.Segments {
-				if seg.Content == hints.ResolveHintMessage(completioncue.CodeOutcomeCoverage) ||
-					seg.Content == hints.ResolveHintMessage(completioncue.CodeFinalItemCoverage) {
+				if seg.Content == outcomeHint ||
+					seg.Content == finalHint {
 					h.oarSawCue++
 				}
 			}
@@ -226,6 +232,16 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 	}
 	if withFeature {
 		deps.Context.CompletionCues = h.tracker
+		deps.Context.CompletionCueRules = func(context.Context, string) *oar.RuleSet { return rules }
+		deps.Tools.RecordSourceRunEvidence = func(_ context.Context, sessionID string, _ *api.Session, producer string, run tools.SourceRunCapture) {
+			if (producer != "verify" && producer != "command") || !run.IsCheck || run.Verdict != api.SourceVerdictPassed || run.CheckID == "" || run.UserIntentID == "" {
+				return
+			}
+			h.tracker.RecordPassingCheck(completioncue.CheckFact{
+				CheckID: run.CheckID, SessionID: sessionID, IntentID: run.UserIntentID, WorkflowRunID: run.WorkflowRunID,
+				SourceRevision: run.SourceRevision, SourceRootDigest: run.SourceRootDigest,
+			})
+		}
 		deps.Context.PendingProgressCount = func(ctx context.Context, s *api.Session) (int, bool) {
 			snap, err := prog.Snapshot(ctx, s.ID)
 			if err != nil || len(snap.Rows) == 0 {
@@ -426,7 +442,7 @@ func TestCompletionCueAcceptanceRequestSequenceAndBaselineParity(t *testing.T) {
 			cue.Authority != api.ContentAuthoritySystem || cue.TrustTier != api.ContentTrustTierTrusted {
 			t.Fatalf("decision %d unexpected cue provenance: %+v", idx, cue)
 		}
-		wantText := candidate.hints.ResolveHintMessage(wantCodes[idx])
+		wantText, _ := candidate.hintRules.RenderHint(wantCodes[idx])
 		if cue.Content != wantText {
 			t.Fatalf("decision %d cue content = %q, want %q", idx, cue.Content, wantText)
 		}
@@ -726,7 +742,7 @@ func TestCompletionCueRebuildStability(t *testing.T) {
 	if !ok {
 		t.Fatal("missing cue on decision 2")
 	}
-	wantText := h.hints.ResolveHintMessage(completioncue.CodeOutcomeCoverage)
+	wantText, _ := h.hintRules.RenderHint(completioncue.CodeOutcomeCoverage)
 	if strings.TrimSpace(cueMsg.Content) != wantText {
 		t.Fatalf("cue content = %q, want %q", cueMsg.Content, wantText)
 	}

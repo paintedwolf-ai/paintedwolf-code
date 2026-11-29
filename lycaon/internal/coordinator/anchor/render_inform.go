@@ -9,30 +9,42 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 )
 
-// ResolveInformRender returns Binding.render for id (fail-closed).
+// ResolveInformRender returns the template stem for an inform binding.
 func ResolveInformRender(ctx context.Context, id ID, match MatchContext) (string, error) {
-	reg := RegistryFor(ctx, match.SessionID)
-	if reg == nil {
-		return "", fmt.Errorf("anchor: Binding registry not installed")
-	}
-	b, err := reg.ResolveInform(id, match)
+	resolved, err := resolveInform(ctx, id, match)
 	if err != nil {
 		return "", err
 	}
+	return resolved.templateStem(id)
+}
+
+func resolveInform(ctx context.Context, id ID, match MatchContext) (ResolvedInform, error) {
+	reg := RegistryFor(ctx, match.SessionID)
+	if reg == nil {
+		return ResolvedInform{}, fmt.Errorf("anchor: Binding registry not installed")
+	}
+	b, err := reg.ResolveInform(id, match)
+	if err != nil {
+		return ResolvedInform{}, err
+	}
 	if b == nil {
-		return "", fmt.Errorf("anchor: no inform Binding for %s", id)
+		return ResolvedInform{}, fmt.Errorf("anchor: no inform Binding for %s", id)
 	}
-	stem := strings.TrimSpace(b.Render)
-	if stem == "" {
-		return "", fmt.Errorf("anchor: empty render for Binding on %s", id)
-	}
-	return stem, nil
+	return ResolvedInform{Binding: b, Registry: reg}, nil
 }
 
 // ResolvedInform pairs a matched inform binding with the registry that selected it.
 type ResolvedInform struct {
 	Binding  *Binding
 	Registry *Registry
+}
+
+func (r ResolvedInform) templateStem(id ID) (string, error) {
+	stem := strings.TrimSpace(r.Binding.Render)
+	if stem == "" {
+		return "", fmt.Errorf("anchor: empty render for Binding on %s", id)
+	}
+	return stem, nil
 }
 
 // RenderHint returns OAR hint copy when the resolved binding declares hint_code.
@@ -53,12 +65,8 @@ func (r ResolvedInform) RenderHint() (text string, isHint bool, found bool) {
 // ResolveInformTarget resolves the matching inform binding for id when its
 // condition holds.
 func ResolveInformTarget(ctx context.Context, id ID, match MatchContext) (ResolvedInform, bool) {
-	reg := RegistryFor(ctx, match.SessionID)
-	if reg == nil {
-		return ResolvedInform{}, false
-	}
-	b, err := reg.ResolveInform(id, match)
-	if err != nil || b == nil {
+	resolved, err := resolveInform(ctx, id, match)
+	if err != nil {
 		return ResolvedInform{}, false
 	}
 	gc := oar.NewGuardContext()
@@ -66,10 +74,10 @@ func ResolveInformTarget(ctx context.Context, id ID, match MatchContext) (Resolv
 	gc.Session.Surface = match.Surface
 	gc.Session.PermissionProfile = match.Profile
 	gc.Session.SessionPosture = match.SessionPosture
-	if !reg.WhenMatches(b, gc) {
+	if !resolved.Registry.WhenMatches(resolved.Binding, gc) {
 		return ResolvedInform{}, false
 	}
-	return ResolvedInform{Binding: b, Registry: reg}, true
+	return resolved, true
 }
 
 // InformRenderFor resolves a matching synchronous render stem.
@@ -89,27 +97,19 @@ func RenderInform(
 	inj *prompts.InjectRenderer,
 	vars map[string]any,
 ) (string, error) {
-	reg := RegistryFor(ctx, match.SessionID)
-	if reg == nil {
-		return "", fmt.Errorf("anchor: Binding registry not installed")
-	}
-	b, err := reg.ResolveInform(id, match)
+	resolved, err := resolveInform(ctx, id, match)
 	if err != nil {
 		return "", err
 	}
-	if b == nil {
-		return "", fmt.Errorf("anchor: no inform Binding for %s", id)
-	}
-	if strings.TrimSpace(b.HintCode) != "" {
-		text, _ := reg.RenderHint(b.HintCode)
+	if text, hint, _ := resolved.RenderHint(); hint {
 		return text, nil
 	}
 	if inj == nil {
 		return "", fmt.Errorf("anchor: inject renderer not configured")
 	}
-	stem := strings.TrimSpace(b.Render)
-	if stem == "" {
-		return "", fmt.Errorf("anchor: empty render for Binding on %s", id)
+	stem, err := resolved.templateStem(id)
+	if err != nil {
+		return "", err
 	}
 	return inj.Render(ctx, stem, vars)
 }
@@ -123,10 +123,17 @@ func RenderInformWithReader(
 	reader prompts.Reader,
 	occurrence map[string]any,
 ) (string, error) {
+	resolved, err := resolveInform(ctx, id, match)
+	if err != nil {
+		return "", err
+	}
+	if text, hint, _ := resolved.RenderHint(); hint {
+		return text, nil
+	}
 	if inj == nil {
 		return "", fmt.Errorf("anchor: inject renderer not configured")
 	}
-	stem, err := ResolveInformRender(ctx, id, match)
+	stem, err := resolved.templateStem(id)
 	if err != nil {
 		return "", err
 	}

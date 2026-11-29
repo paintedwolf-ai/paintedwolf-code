@@ -53,6 +53,7 @@ type ContextDeps struct {
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
 
 	CompletionCues       *completioncue.Tracker
+	CompletionCueRules   func(context.Context, string) *oar.RuleSet
 	PendingProgressCount func(ctx context.Context, sess *api.Session) (int, bool)
 	ConfirmCheckCurrent  func(ctx context.Context, sess *api.Session, check completioncue.CheckFact) bool
 	ContextSurfaceDeps
