@@ -241,6 +241,10 @@ func rowsOf(t *testing.T, dump storeDump, table string) []map[string]any {
 func checkCrashRun(t *testing.T, run, reference crashRun) {
 	t.Helper()
 	for table, rows := range run.crashed {
+		if table == "source_manifest_staging" {
+			checkCrashedSourceStaging(t, rows, run)
+			continue
+		}
 		if _, ok := reclaimedTables[table]; ok {
 			continue
 		}
