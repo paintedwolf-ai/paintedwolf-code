@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
@@ -14,6 +15,7 @@ import (
 )
 
 func TestOpenBreakerKeepsRedactedCallUndispatched(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	runtime := generationFixtureRegistry(t)
 	breaker := runtime.Calls.breakerFor("tracker")
 	for range runtime.Calls.breakerTh {
