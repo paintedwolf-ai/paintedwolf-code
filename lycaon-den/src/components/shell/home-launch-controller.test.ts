@@ -95,3 +95,33 @@ it("replaces attachments and opens the exact chat already bound by the host", as
   expect(homeLaunches.record(id)).toBeUndefined();
   expect(shell.state.launch?.launchId).toBe(id);
 });
+
+it("restores a foreground launch and gives a bound idea a new ID when sent again", async () => {
+  const outbox = memoryHomeOutbox({
+    format: 1, revision: 2, foregroundLaunchId: "previous",
+    composition: { id: "composition", revision: 3, text: "Still editing", chips: [], updatedAt: 1 },
+    launches: [{
+      launchId: "previous", localRevision: 1, createdAt: 1,
+      compositionId: "submitted", compositionRevision: 1, text: "Already bound",
+      mode: "agent", chips: [], intent: "send", promptOperationId: "previous",
+    }],
+  });
+  resetHomeLaunchesForTest(outbox);
+  const { controller, shell } = fixture();
+  await controller.load();
+  expect(controller.restoredComposition()?.text).toBe("Still editing");
+  expect(shell.state.launch?.launchId).toBe("previous");
+  expect(driveLaunch).toHaveBeenCalledWith("previous");
+
+  applyHostState("previous", {
+    launch_id: "previous", phase: "session_bound", revision: 2, project_id: "p", session_id: "s",
+    first_prompt: { operation_id: "previous", admitted: false },
+  } as HomeStart);
+  controller.sendHere("previous");
+  const next = shell.state.launch?.launchId;
+  expect(next).toBeTruthy();
+  expect(next).not.toBe("previous");
+  expect(homeLaunches.record("previous")).toBeUndefined();
+  expect(homeLaunches.record(next!)?.text).toBe("Already bound");
+  await vi.waitFor(() => expect(driveLaunch).toHaveBeenCalledWith(next));
+});
