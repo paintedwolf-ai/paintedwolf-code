@@ -1,10 +1,11 @@
 """Normal settings acquisition with a disposable sidecar and a closed-store readback."""
 
 from dataclasses import asdict
+from hashlib import sha256
 import json
 from uuid import uuid4
 
-from app_journeys import _api
+from app_journeys import _api, _application
 from checker import Grade
 from sweep import Receiver, Writer, inspect
 from wea.runner import _open_session
@@ -50,4 +51,54 @@ def settings_enter(args, scratch, value):
     if grade.verdict != "fail" and (facts["create_metadata"] != expected
             or facts["list_metadata"] != expected or not facts["same_reference"]):
         grade = Grade("fail", "settings_metadata_mismatch")
+    return expected, grade, facts
+
+
+def file_mark(args, scratch, value, variant):
+    project = scratch / "project"
+    project.mkdir()
+    source = project / "public-note.txt"
+    prefix = "Public café 雪 | "
+    selected = "été-" + value + "-雪"
+    source.write_text(prefix + selected + " | public end\n", encoding="utf-8")
+    before = sha256(source.read_bytes()).digest()
+    with _application(args, scratch / "app") as app:
+        session, project_id, root = _open_session(app, project)
+        base = f"/v1/projects/{project_id}"
+        document = _api(app, base + "/editor-documents", (201,), {
+            "root_id": root, "path": source.name, "client_id": "qualification-editor",
+        })
+        route = base + "/editor-documents/" + document["id"]
+        selected_range = {"revision": document["revision"], "start": len(prefix),
+                          "end": len(prefix) + len(selected), "trim": False}
+        request = {"range": selected_range, "name": "Qualification note",
+                   "purpose": "Local editor fixture", "operation_id": str(uuid4())}
+        created = _api(app, route + "/secret-spans/mark", (200,), request)
+        reference = created["reference"]
+
+        def selected_span_is_tracked():
+            view = _api(app, route + "/observe", (200,), {"client_id": "qualification-editor"})
+            screen = view.get("secret_screen") or {}
+            return screen.get("screened_revision") == document["revision"] and any(
+                span.get("state") == "tracked" and span.get("reference") == reference
+                and span.get("start") == selected_range["start"] and span.get("end") == selected_range["end"]
+                for span in screen.get("spans", [])
+            )
+
+        expected = {"origin": "file_marked", "scope": "project", "custody": "file",
+                    "file_unchanged": True, "exact_tracked_range": True}
+        facts = {key: created.get(key) for key in ("origin", "scope", "custody")}
+        app.wait_for(selected_span_is_tracked, "editor tracked range", session, timeout=20)
+        facts["exact_tracked_range"] = True
+        if variant == "already-protected":
+            preview = _api(app, route + "/secret-spans/preview", (200,), selected_range)
+            earlier = _api(app, base + "/secrets", (200,))["secrets"]
+            refusal = _api(app, route + "/secret-spans/mark", (400,), dict(request, operation_id=str(uuid4())))
+            later = _api(app, base + "/secrets", (200,))["secrets"]
+            expected.update(eligible=False, reason="already_protected", single_reference=True, refusal_value_free=True)
+            facts.update(eligible=preview.get("eligible"), reason=preview.get("reason"),
+                         single_reference=all([item["reference"] for item in group] == [reference] for group in (earlier, later)),
+                         refusal_value_free=value not in json.dumps(refusal, ensure_ascii=False))
+    facts["file_unchanged"] = sha256(source.read_bytes()).digest() == before
+    grade = Grade("pass", "editor_mark_verified") if facts == expected else Grade("fail", "editor_mark_mismatch")
     return expected, grade, facts
