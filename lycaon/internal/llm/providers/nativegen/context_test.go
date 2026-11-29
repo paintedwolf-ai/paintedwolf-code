@@ -136,11 +136,17 @@ func TestLiveUnifiedMemoryRefusesBeforeSendingLoad(t *testing.T) {
 			t.Setenv("PW_NATIVEGEN_FORBID_LOAD", "1")
 			runtime.config.PhysicalBytes = 16 << 30
 			runtime.config.UnifiedMemory = true
+			device, err := runtime.config.Devices.Bind(runtime.config.PhysicalDevice)
+			testutil.FailErr(t, "locate the fake runtime device", err)
 			runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+				active := device.Snapshot().Active
+				if active == nil || active.Step != "load" {
+					t.Fatalf("sampled memory without the load permit: %+v", active)
+				}
 				return tc.memory, tc.probeErr
 			}
 
-			err := runtime.Warm(t.Context(), DefaultModelID)
+			err = runtime.Warm(t.Context(), DefaultModelID)
 			if !errors.Is(err, inference.ErrCapacity) {
 				t.Fatalf("warm error: got %v, want capacity refusal before load", err)
 			}
