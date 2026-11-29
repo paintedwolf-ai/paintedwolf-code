@@ -24,7 +24,7 @@ sys.path.insert(1, str(BENCHMARK))
 from wea.canary import CanaryGenerator
 from wea.provenance import inspect_harness_source, inspect_product_source
 
-from lifecycle import unavailable_restore
+from lifecycle import confirmed_reset, unavailable_restore
 from vault_recovery import vault_recovery
 from acquisition import file_mark, settings_enter
 from app_journeys import J01, run_protect
@@ -108,7 +108,7 @@ def run(args, command):
     actual_platform = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
-    variants = {"L01": {"unavailable-restore"}, "V02": {"missing-key", "corrupt-vault"}, "A01": {"settings-enter", "file-mark", "already-protected"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
+    variants = {"L01": {"unavailable-restore"}, "V02": {"missing-key", "corrupt-vault", "confirmed-reset"}, "A01": {"settings-enter", "file-mark", "already-protected"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
     if family not in variants or variant not in variants[family]:
         raise ValueError("unknown driver selector")
     if family in {"J01", "J03", "A01", "V02", "L01"} and not (args.engine and args.engine_root):
@@ -127,6 +127,8 @@ def run(args, command):
             raise ValueError("engine provenance verification failed")
         if family == "L01":
             expected, actual, facts = unavailable_restore(args, scratch, tokens)
+        elif (family, variant) == ("V02", "confirmed-reset"):
+            expected, actual, facts = confirmed_reset(args, scratch, tokens)
         elif family == "V02":
             expected, actual, facts = vault_recovery(args, scratch, variant, tokens)
         elif family == "A01" and variant != "settings-enter":

@@ -1,10 +1,13 @@
 """Exercise the supported value replacement workflow after disposable vault loss."""
 
+from hashlib import sha256
+import os
+import subprocess
 from uuid import UUID
 
 from app_journeys import _api, _application
 from checker import Grade
-from vault_recovery import populate
+from vault_recovery import populate, reopens
 
 
 def unavailable_restore(args, scratch, tokens):
@@ -34,4 +37,32 @@ def unavailable_restore(args, scratch, tokens):
                 "response": active, "after_restart": active}
     facts = {"before": before, "response": changed, "after_restart": after}
     grade = Grade("pass", "replacement_restored") if facts == expected else Grade("fail", "restore_mismatch")
+    return expected, grade, facts
+
+
+def confirmed_reset(args, scratch, tokens):
+    profile = scratch / "selected"
+    project, session, reference, _ = populate(args, scratch, "selected", tokens["A"])
+    neighbor = populate(args, scratch, "neighbor", tokens["B"])
+    config = profile / "config"
+    vault = config / "credential-vault.age"
+    identity = config / ".credential-vault-development-identity"
+    before = sha256(vault.read_bytes()).digest()
+    env = {**os.environ, "LYCAON_CONFIG_DIR": str(config), "HOME": str(profile)}
+    command = [str(args.engine), "credentials", "purge"]
+    refused = subprocess.run(command, env=env, capture_output=True, timeout=30)
+    facts = {"refused_without_confirmation": refused.returncode != 0 and b"without --yes" in refused.stderr,
+             "refusal_preserved_vault": before == sha256(vault.read_bytes()).digest()}
+    accepted = subprocess.run([*command, "--yes"], env=env, capture_output=True, timeout=30)
+    facts.update(confirmed=accepted.returncode == 0, vault_removed=not vault.exists(),
+                 identity_removed=not identity.exists())
+    with _application(args, profile, reopen=True) as app:
+        items = _api(app, f"/v1/projects/{project}/secrets", (200,)).get("secrets", [])
+        saved = _api(app, f"/v1/sessions/{session}", (200,))
+        facts.update(selected_session_preserved=saved.get("id") == session,
+                     original_unavailable=len(items) == 1 and items[0].get("reference") == reference
+                     and items[0].get("state") == "unavailable")
+    facts["neighbor_intact"] = reopens(args, scratch / "neighbor", neighbor)
+    expected = dict.fromkeys(facts, True)
+    grade = Grade("pass", "confirmed_reset_verified") if facts == expected else Grade("fail", "confirmed_reset_mismatch")
     return expected, grade, facts
