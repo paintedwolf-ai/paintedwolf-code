@@ -43,16 +43,16 @@ func sourceRanges(mappings []toolcontract.StreamSourceMapping) [][4]int64 {
 	return out
 }
 
-// Text grep prints from mapped stdin keeps its producer's source; prefixes,
-// separators and replacements stay unmapped.
+// Text and separators copied from mapped stdin keep their source. Prefixes
+// and replacement text are generated.
 func TestGrepCarriesPipedStdinMappings(t *testing.T) {
 	const text = "alpha\nbeta\ngamma"
 	for _, c := range []struct {
 		argv []string
 		want [][4]int64
 	}{
-		{[]string{"grep", "beta"}, [][4]int64{{0, 4, 106, 110}}},
-		{[]string{"grep", "-n", "a"}, [][4]int64{{2, 7, 100, 105}, {10, 14, 106, 110}, {17, 22, 111, 116}}},
+		{[]string{"grep", "beta"}, [][4]int64{{0, 5, 106, 111}}},
+		{[]string{"grep", "-n", "a"}, [][4]int64{{2, 8, 100, 106}, {10, 15, 106, 111}, {17, 22, 111, 116}}},
 		{[]string{"grep", "-o", "et"}, [][4]int64{{0, 2, 107, 109}}},
 		{[]string{"rg", "-r", "X", "beta"}, [][4]int64{}},
 	} {
@@ -74,5 +74,23 @@ func TestGrepCarriesPipedStdinMappings(t *testing.T) {
 				t.Fatalf("%v maps %q to %q", c.argv, out, src)
 			}
 		}
+	}
+}
+
+func TestGrepMapsNumberedEmptyRecordsWithTheirNeighbors(t *testing.T) {
+	const text = "alpha\n\nbeta\n"
+	h := newHarness(t, grepTree)
+	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1 << 20, State: 1 << 20})
+	testutil.FailErr(t, "program memory", err)
+	h.owners.Revisions.Memory = memory
+	var stdout mappingBuffer
+	streams := commandprogram.Streams{Input: newPipedStdin(text), Output: &stdout, Error: io.Discard}
+	result, err := invokeSearch(h.owners, t.Context(), h.tc, mustPaths(t, h), h.dispatch, requestFor(h, "grep", "-n", ""), streams)
+	if err != nil || result.Terminal != toolcontract.ProducerCompleted {
+		t.Fatalf("numbered grep: %+v %v", result, err)
+	}
+	want := [][4]int64{{2, 8, 100, 106}, {10, 11, 106, 107}, {13, 18, 107, 112}}
+	if got := sourceRanges(stdout.mappings); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("numbered records %q map to %v, want %v", stdout.String(), got, want)
 	}
 }

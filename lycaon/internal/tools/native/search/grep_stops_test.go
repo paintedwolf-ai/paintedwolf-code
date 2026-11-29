@@ -45,7 +45,7 @@ func TestGrepRecursiveStopReportsEveryInput(t *testing.T) {
 	}
 	searches := h.tc.Effects.GrepStops.Searches()
 	if len(searches) != 1 || len(searches[0].Stopped) != 1 ||
-		searches[0].Stopped[0].Path != "b.txt" || searches[0].Stopped[0].Line != 2 {
+		searches[0].Stopped[0].Path != "./b.txt" || searches[0].Stopped[0].Line != 2 {
 		t.Fatalf("recursive stop facts = %+v", searches)
 	}
 	for _, line := range []string{"./a.txt:1\n", "./c.txt:1\n"} {

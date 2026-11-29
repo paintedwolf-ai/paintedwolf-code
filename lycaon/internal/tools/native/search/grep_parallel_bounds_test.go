@@ -29,7 +29,7 @@ func TestGrepFileStreamsPreserveMappingsAndPinBeforeOutput(t *testing.T) {
 	}
 	for i, mapping := range output.mappings {
 		expected, ok := h.pins.pins[r.inv.request.Invocation.Identity.ExecutionID][i].SourcePin()
-		if !ok || mapping.Source != expected || mapping.OutputStartByte != int64(9+i*11) || mapping.OutputEndByte != int64(17+i*11) || mapping.SourceStartByte != 0 || mapping.SourceEndByte != 8 {
+		if !ok || mapping.Source != expected || mapping.OutputStartByte != int64(9+i*11) || mapping.OutputEndByte != int64(18+i*11) || mapping.SourceStartByte != 0 || mapping.SourceEndByte != 9 {
 			t.Fatalf("mapping %d = %+v", i, mapping)
 		}
 	}
