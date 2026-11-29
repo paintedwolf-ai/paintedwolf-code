@@ -22,8 +22,6 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
 )
 
-// Coordinator standing prompts, attached units and tool procedures name only
-// what each coordinator host state can reach.
 func bundledPromptSnapshot(t *testing.T) *prompts.FileTemplateEngine {
 	t.Helper()
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
@@ -34,6 +32,8 @@ func bundledPromptSnapshot(t *testing.T) *prompts.FileTemplateEngine {
 	return snapshot
 }
 
+// Coordinator standing prompts, attached units and tool procedures name only
+// what each coordinator host state can reach.
 func TestRenderedCoordinatorPromptsNameOnlyReachableTools(t *testing.T) {
 	t.Cleanup(hoststate.HoldAuthorityMemos())
 	ctx := t.Context()
