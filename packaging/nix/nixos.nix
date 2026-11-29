@@ -47,6 +47,21 @@ let
       {format_version: 1, store_directory: $store, generations: .}
     ' generations/*.json > "$out"
   '';
+  launchClosure = pkgs.closureInfo {
+    rootPaths = [ cfg.package ] ++ cfg.extraRuntimePackages
+      ++ lib.optionals config.hardware.graphics.enable
+        ([ config.hardware.graphics.package ] ++ config.hardware.graphics.extraPackages)
+      ++ lib.optional config.i18n.inputMethod.enable config.i18n.inputMethod.package
+      ++ lib.filter (value: builtins.hasContext value) sessionModules;
+  };
+  launchPolicy = pkgs.runCommand "painted-wolf-desktop-launch.json" {} ''
+    ${pkgs.python3}/bin/python ${./launch-policy.py} ${cfg.package} ${launchClosure}/store-paths > "$out"
+  '';
+  desktopEntry = pkgs.runCommand "painted-wolf-protected-desktop-entry" {} ''
+    mkdir -p "$out/share/applications"
+    substitute ${../linux/dev.paintedwolf.code.desktop} "$out/share/applications/dev.paintedwolf.code.desktop" \
+      --replace-fail /usr/libexec/painted-wolf-code/pw-launch ${lib.escapeShellArg "${config.security.wrapperDir}/pw-launch"}
+  '';
   # The package service is the common hardening contract for every Linux init.
   serviceContract = lib.foldl' (state: line:
     if lib.hasPrefix "[" line then state // { active = line == "[Service]"; }
@@ -88,7 +103,23 @@ in {
       assertion = builtins.length selected <= 8 && builtins.length (lib.unique (map toString selected)) == builtins.length selected;
       message = "Painted Wolf Code custody requires one to eight distinct, explicitly selected package generations.";
     }];
-    environment.systemPackages = [ cfg.package ];
+    environment.systemPackages = [ (lib.hiPrio desktopEntry) cfg.package ];
+    security.wrappers.pw-launch = {
+      source = "${cfg.package}/libexec/painted-wolf-code/pw-launch";
+      owner = "root";
+      group = "root";
+      setuid = true;
+    };
+    # The launch guard requires a regular, root-owned policy at its fixed path.
+    system.activationScripts.paintedwolf-desktop-policy = {
+      deps = [ "etc" ];
+      text = ''
+        install -d -m0755 -o root -g root /etc/paintedwolf
+        policy_tmp=$(mktemp /etc/paintedwolf/.launch.json.XXXXXXXX)
+        install -m0644 -o root -g root ${launchPolicy} "$policy_tmp"
+        mv -fT "$policy_tmp" /etc/paintedwolf/launch.json
+      '';
+    };
     environment.pathsToLink = [ "/share/polkit-1" ];
     security.polkit.enable = lib.mkIf cfg.polkit.enable true;
     # This is kernel setup for exact engines, not a vault identity grant.

@@ -36,6 +36,7 @@ var (
 
 // GenerationPolicy binds a physical immutable generation to its logical paths.
 type GenerationPolicy struct {
+	NixStore           string `json:"nix_store,omitempty"`
 	Version            int    `json:"version"`
 	GenerationRoot     string `json:"generation_root"`
 	ManifestSHA256     string `json:"manifest_sha256"`
@@ -111,7 +112,7 @@ func CaptureGeneration() (*Generation, error) {
 	if !samePolicy(policy, rechecked) {
 		return nil, errors.New("launch policy changed before generation lock was acquired")
 	}
-	directory, err := openRootControlled(policy.GenerationRoot, true)
+	directory, err := policy.openSelected(policy.GenerationRoot, true)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +169,7 @@ func CaptureGeneration() (*Generation, error) {
 }
 
 func samePolicy(a, b GenerationPolicy) bool {
-	return a.Version == b.Version &&
+	return a.Version == b.Version && a.NixStore == b.NixStore &&
 		a.GenerationRoot == b.GenerationRoot &&
 		a.ManifestSHA256 == b.ManifestSHA256 &&
 		a.LogicalInstallRoot == b.LogicalInstallRoot &&
@@ -189,6 +190,9 @@ func decodePolicy(raw []byte) (GenerationPolicy, error) {
 	digest, err := hex.DecodeString(policy.ManifestSHA256)
 	if policy.Version != 1 || err != nil || len(digest) != sha256.Size || strings.ToLower(policy.ManifestSHA256) != policy.ManifestSHA256 {
 		return policy, errors.New("invalid launch policy identity")
+	}
+	if err := policy.validateNixSelection(); err != nil {
+		return policy, err
 	}
 	for _, path := range policy.SystemExecutables {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
@@ -279,12 +283,17 @@ func ReadPolicy() (GenerationPolicy, error) {
 		return GenerationPolicy{}, err
 	}
 	defer func() { _ = policyFile.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(policyFile, 16385))
+	const maxNixPolicyBytes = 64 << 10
+	raw, err := io.ReadAll(io.LimitReader(policyFile, maxNixPolicyBytes+1))
 	if err != nil {
 		return GenerationPolicy{}, err
 	}
-	if len(raw) > 16384 {
+	if len(raw) > maxNixPolicyBytes {
 		return GenerationPolicy{}, errors.New("launch policy exceeds its bound")
 	}
-	return decodePolicy(raw)
+	policy, err := decodePolicy(raw)
+	if err == nil && policy.NixStore == "" && len(raw) > 16384 {
+		return GenerationPolicy{}, errors.New("launch policy exceeds its bound")
+	}
+	return policy, err
 }
