@@ -175,7 +175,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	stateGitNoRepository(e)
 	stateGrepStops(e)
 	if ending.err == nil {
-		r.handoffBackgroundJobs(callCtx, e, &ending.settlement.outcome)
+		handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
 	}
 	return ending.content()
 }
