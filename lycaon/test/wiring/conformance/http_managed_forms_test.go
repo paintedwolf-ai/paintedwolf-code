@@ -16,8 +16,9 @@ var managedHTTPContract = contractCase{
 		ID: "http-curl-managed-session", Commands: []string{"curl"},
 		Forms: []string{"curl:--managed-cookie-jar", "curl:--managed-token-jar", "curl:--capture-token", "curl:--review-redaction"},
 	},
-	Prepare: prepareManagedHTTPSession,
-	Stdout:  "session started\nsession resumed\n",
+	Prepare:               prepareManagedHTTPSession,
+	Stdout:                "session started\nsession resumed\n",
+	MutatesManagedSecrets: true,
 }
 
 func prepareManagedHTTPSession(t *testing.T, c commandconformance.Case) commandconformance.Case {
