@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -93,7 +94,11 @@ func (l *modelTurn) appendCompletionCue(
 	if binding.Code == "" {
 		return messages
 	}
-	content := l.Closeout.Deps.HintConfig.ResolveHintMessage(binding.Code)
+	var rules *oar.RuleSet
+	if l.Context.Deps.CompletionCueRules != nil {
+		rules = l.Context.Deps.CompletionCueRules(ctx, sessionID)
+	}
+	content, _ := rules.RenderHint(binding.Code)
 	if content == "" {
 		return messages
 	}
@@ -137,32 +142,5 @@ func (l *PromptLoop) observeBatchCompletionCue(
 	}
 	if batchResult.planItemCompleted {
 		l.Context.Deps.CompletionCues.RecordPlanItemCompleted(sessionID, workflowRunID, intentID)
-	}
-	if batchResult.passingCheck != nil {
-		l.Context.Deps.CompletionCues.RecordPassingCheck(*batchResult.passingCheck)
-	}
-}
-
-func checkFactFromRun(sess *api.Session, sessionID, toolName string, run toolInvocation) *completioncue.CheckFact {
-	if sess == nil || sess.IsWorkerChild() || !run.succeeded() || run.captures.sourceRun == nil {
-		return nil
-	}
-	if toolName != "verify" && toolName != "command" {
-		return nil
-	}
-	sr := run.captures.sourceRun
-	if !sr.IsCheck || strings.TrimSpace(sr.CheckID) == "" || sr.Verdict != api.SourceVerdictPassed {
-		return nil
-	}
-	if strings.TrimSpace(sr.UserIntentID) == "" {
-		return nil
-	}
-	return &completioncue.CheckFact{
-		CheckID:          strings.TrimSpace(sr.CheckID),
-		SessionID:        strings.TrimSpace(sessionID),
-		WorkflowRunID:    strings.TrimSpace(sr.WorkflowRunID),
-		IntentID:         strings.TrimSpace(sr.UserIntentID),
-		SourceRevision:   sr.SourceRevision,
-		SourceRootDigest: sr.SourceRootDigest,
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
-	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/ingestion"
@@ -84,7 +83,6 @@ type toolCallOutcome struct {
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
 	endTurn           error
 	planItemCompleted bool
-	passingCheck      *completioncue.CheckFact
 }
 
 func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]api.ToolCall {
@@ -160,7 +158,6 @@ type toolBatchOutcome struct {
 	breakToolLoop        bool
 	progress             batchProgressOutcome
 	planItemCompleted    bool
-	passingCheck         *completioncue.CheckFact
 }
 
 func (l *toolBatch) executeToolCallsInTurn(
@@ -260,9 +257,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 			if out.planItemCompleted {
 				result.planItemCompleted = true
 			}
-			if out.passingCheck != nil {
-				result.passingCheck = out.passingCheck
-			}
 			var err error
 			result.history, err = l.persistClassifiedToolOutcome(
 				ctx, sessionID, sess, result.history, toolCallOutcome{
@@ -304,9 +298,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 			result.progress.observe(out.advanced, out.toolMsg.ToolResult)
 			if out.planItemCompleted {
 				result.planItemCompleted = true
-			}
-			if out.passingCheck != nil {
-				result.passingCheck = out.passingCheck
 			}
 		}
 
@@ -416,7 +407,6 @@ func (l *toolBatch) runConcurrentToolBatch(
 				taskMessageID:     out.toolMsg.ID,
 				endTurn:           out.endTurn,
 				planItemCompleted: out.planItemCompleted,
-				passingCheck:      out.passingCheck,
 			}
 			l.appendParallelResult(ctx, commit, &outcomes[i])
 		}(idx, tc)
@@ -500,7 +490,6 @@ type singleToolOutcome struct {
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
 	endTurn           error
 	planItemCompleted bool
-	passingCheck      *completioncue.CheckFact
 }
 
 func (l *toolBatch) executeOneToolCall(
@@ -592,7 +581,6 @@ func (l *toolBatch) executeOneToolCall(
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,
-		passingCheck:      checkFactFromRun(sess, sessionID, tc.Name, run),
 	}
 }
 

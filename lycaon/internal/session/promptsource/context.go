@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
@@ -111,6 +113,9 @@ func (m *Context) Build() promptloop.ContextDeps {
 			return count
 		},
 		CompletionCues: rt.CompletionCues(),
+		CompletionCueRules: func(ctx context.Context, sessionID string) *oar.RuleSet {
+			return anchor.RegistryFor(ctx, sessionID).Rules()
+		},
 		PendingProgressCount: func(ctx context.Context, sess *api.Session) (int, bool) {
 			if m == nil || m.Progress == nil || sess == nil {
 				return 0, false
