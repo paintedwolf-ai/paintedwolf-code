@@ -50,6 +50,17 @@ func (e *Metadata) argsSchemaFor(ctx context.Context, sessionID, tool string) ma
 	return nil
 }
 
+func (e *Metadata) invocationArgsSchema(ctx context.Context, sessionID, tool string, filter platform.ToolFilter) map[string]any {
+	schema := e.argsSchemaFor(ctx, sessionID, tool)
+	if schema == nil {
+		return schema
+	}
+	if tool == "command" && !e.ProfileCanPark(ctx, filter) {
+		return toolschema.PruneCommandParkSchema(schema)
+	}
+	return schema
+}
+
 // List returns tools from the underlying registry filtered by profile when set.
 func (e *Metadata) List(ctx context.Context, filter platform.ToolFilter) ([]tools.ToolMeta, error) {
 	all := e.registry.List()
@@ -105,8 +116,23 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 			}
 		}
 		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden)
+		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
+			meta.ArgsSchema = tools.PruneCommandProgressSchema(meta.ArgsSchema)
+		}
+		if !e.ProfileCanPark(ctx, filter) {
+			meta.ArgsSchema = toolschema.PruneCommandParkSchema(meta.ArgsSchema)
+		}
 	}
 	return meta
+}
+
+// ProfileCanPark reports whether the request can wait on its originating command.
+func (e *Metadata) ProfileCanPark(ctx context.Context, filter platform.ToolFilter) bool {
+	if e == nil || e.policy == nil || filter.ProfileID == "" {
+		return false
+	}
+	conditions, ok := e.policy.(interface{ WaitConditions(string) []string })
+	return ok && toolschema.CanParkCommand(filter.ProfileID, e.toolVisibleForFilter(ctx, filter, "wait"), conditions.WaitConditions(filter.ProfileID))
 }
 
 func pruneWatchSchema(schema map[string]any, allowed []string, profileID string, filter platform.ToolFilter) map[string]any {
@@ -145,6 +171,24 @@ func pruneWatchControlSchema(schema map[string]any, profileID string) map[string
 		delivery["enum"] = []any{"collect"}
 	}
 	return cloned
+}
+
+func (e *Metadata) toolVisibleForFilter(ctx context.Context, filter platform.ToolFilter, tool string) bool {
+	if filter.SurfaceID != "" {
+		surfaceTools, err := surfaceCommandFormTools(filter.SurfaceID)
+		if err != nil || (surfaceTools != nil && !surfaceTools[tool]) {
+			return false
+		}
+	}
+	if e == nil || e.policy == nil {
+		return true
+	}
+	decision, err := tools.EvaluateListVisible(ctx, e.policy, platform.PolicyContext{
+		ProfileID:  filter.ProfileID,
+		ToolAccess: filter.ToolAccess,
+		ToolName:   tool,
+	})
+	return err == nil && decision != nil && decision.Allowed
 }
 
 // SetCommandExternalHidden withdraws the explicit external selector from the

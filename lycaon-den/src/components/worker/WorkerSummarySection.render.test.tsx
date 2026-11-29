@@ -57,7 +57,7 @@ function makeSnapshot(partial: Partial<BriefingSnapshot>): BriefingSnapshot {
     status: "idle",
     pending_sections: [],
     outcome: { state: "succeeded" },
-    error_code: "",
+    section_failures: [], error_code: "",
     error_message: "",
     ...partial,
   };

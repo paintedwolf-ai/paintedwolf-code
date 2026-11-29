@@ -24,7 +24,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function snapshot(key: string): BriefingSnapshot {
   return { profile_id: "source_step", profile_version: "1", target_key: key, scope_fingerprint: "f", target: {}, cache_epoch: "1", revision: "1",
-    status: "idle", pending_sections: [], outcome: { state: "unknown" }, error_code: "", error_message: "" };
+    status: "idle", pending_sections: [], outcome: { state: "unknown" }, section_failures: [], error_code: "", error_message: "" };
 }
 
 function setup() {

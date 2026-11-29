@@ -198,7 +198,7 @@ func (q *Queries) EnsureBriefingEpoch(ctx context.Context, projectID string) err
 
 const failBriefingTargetAttempt = `-- name: FailBriefingTargetAttempt :one
 UPDATE briefing_targets SET
-    attempt_status = ?, error_code = ?, error_message = ?,
+    attempt_status = ?, error_code = ?, error_message = ?, sections_json = ?,
     revision = revision + 1, updated_at = ?
 WHERE project_id = ? AND profile_id = ? AND target_key = ?
   AND attempt_id = ? AND attempt_status = 'pending'
@@ -209,6 +209,7 @@ type FailBriefingTargetAttemptParams struct {
 	AttemptStatus string `json:"attempt_status"`
 	ErrorCode     string `json:"error_code"`
 	ErrorMessage  string `json:"error_message"`
+	SectionsJson  string `json:"sections_json"`
 	UpdatedAt     string `json:"updated_at"`
 	ProjectID     string `json:"project_id"`
 	ProfileID     string `json:"profile_id"`
@@ -221,6 +222,7 @@ func (q *Queries) FailBriefingTargetAttempt(ctx context.Context, arg FailBriefin
 		arg.AttemptStatus,
 		arg.ErrorCode,
 		arg.ErrorMessage,
+		arg.SectionsJson,
 		arg.UpdatedAt,
 		arg.ProjectID,
 		arg.ProfileID,

@@ -109,6 +109,10 @@ func (p progressFacts) ProgramProgressState(ctx context.Context, id string) (pro
 	return progress.PrerequisiteState{SessionID: id, RootSessionID: id, Content: p.store.Get(ctx, id)}, nil
 }
 
+func (p progressFacts) ProgramProgressStore() progress.Store { return p.store }
+
+func (p progressFacts) ProgramProgressReconciler() progress.Reconciler { return nil }
+
 // New composes the entry. Structured tools exist only as owner identities.
 func New(t testing.TB, options Options) *Fixture {
 	t.Helper()
@@ -141,7 +145,7 @@ func New(t testing.TB, options Options) *Fixture {
 	}
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
 	testutil.FailErr(t, "compile profile effects", err)
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true}, CommandEffects: classes}})
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true, "wait": true}, WaitConditions: []string{"process_done"}, CommandEffects: classes}})
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, "fixture")
 	owner := progress.NewSQLStore(database)
 	testutil.FailErr(t, "set actual progress", owner.Set(session, "- [ ] Run the fixture program"))
@@ -205,6 +209,12 @@ func (f *Fixture) AttachLedger(t testing.TB, timing sourceledger.Timing) *source
 
 // SetProgress changes the session checklist observed by reached command writes.
 func (f *Fixture) SetProgress(content string) error { return f.progress.Set(f.Session, content) }
+
+// Progress returns the session's current checklist content.
+func (f *Fixture) Progress(ctx context.Context) string { return f.progress.Get(ctx, f.Session) }
+
+// ProgressStore returns the fixture's backing progress store.
+func (f *Fixture) ProgressStore() progress.Store { return f.progress }
 
 // Call opens a real model receipt for one command call and runs the entry.
 func (f *Fixture) Call(t testing.TB, ctx context.Context, source string) (string, error) {

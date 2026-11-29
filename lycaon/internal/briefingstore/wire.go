@@ -25,7 +25,7 @@ type SnapshotQuery struct {
 // absent at the current epoch.
 func (s *Store) Snapshot(ctx context.Context, query SnapshotQuery) (wire.BriefingSnapshot, error) {
 	out := wire.BriefingSnapshot{ProfileID: query.ProfileID, ProfileVersion: query.Version, TargetKey: query.TargetKey,
-		Target: map[string]any{}, Status: "absent", Revision: "0", PendingSections: []string{}, Outcome: wire.BriefingOutcome{State: "unknown"}}
+		Target: map[string]any{}, Status: "absent", Revision: "0", PendingSections: []string{}, SectionFailures: []wire.BriefingSectionFailure{}, Outcome: wire.BriefingOutcome{State: "unknown"}}
 	target, err := s.GetTarget(ctx, query.ProjectID, query.ProfileID, query.TargetKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		epoch, err := s.Epoch(ctx, query.ProjectID)
@@ -45,6 +45,7 @@ func (s *Store) Snapshot(ctx context.Context, query SnapshotQuery) (wire.Briefin
 		out.Status = "canceled"
 	}
 	out.RegenerateOutcome, out.ErrorCode, out.ErrorMessage = string(target.Attempt.Regenerate), target.Attempt.ErrorCode, target.Attempt.Error
+	out.SectionFailures = append(out.SectionFailures, target.Attempt.SectionFailures...)
 	out.UpdatedAt = timelayout.Format(target.UpdatedAt)
 	if target.Attempt.Status == "pending" {
 		out.ReconcileAfterAt = timelayout.Format(query.Policy.Deadline(target.Attempt.StartedAt))

@@ -1,3 +1,4 @@
+import type { Message } from "../../../api/types.ts";
 import { describe, expect, it } from "vitest";
 import { finalizeTranscriptItems, messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
@@ -44,7 +45,7 @@ describe("transcript-items", () => {
     const withProvisional = messagesToTranscriptItems(messages);
     expect(withProvisional.some((item) => item.kind === "tool")).toBe(true);
     const items = createTranscriptDisplayProjector()(messages, [withProvisional])[0]!;
-    const spans = items.filter((item) => item.kind === "activity_span");
+    const spans = items.filter((item) => item.kind === "activity_group");
     expect(spans).toHaveLength(1);
     expect(spans[0]?.entries).toHaveLength(1);
   });
@@ -236,7 +237,7 @@ describe("transcript-items", () => {
     ];
     const items = createTranscriptDisplayProjector()(messages, undefined)[0]!;
     const tools = items.flatMap((item) =>
-      item.kind === "activity_span"
+      item.kind === "activity_group"
         ? item.entries.flatMap((entry) =>
             entry.kind === "tool" ? [entry.part.tool] : [],
           )
@@ -285,7 +286,7 @@ describe("transcript-items", () => {
   it("keeps task cards before later user turns in message order", () => {
     // One job, one row — the task tool-result row carries the worker_summary
     // metadata in place; there is no separate assistant worker_summary message.
-    const items = messagesToTranscriptItems([
+    const messages: Message[] = [
       { id: "u1", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "build game", created_at: "t" },
       {
         id: "a1",
@@ -329,9 +330,10 @@ describe("transcript-items", () => {
         created_at: "t",
       },
       { id: "u2", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "what happened next?", created_at: "t" },
-    ]);
+    ];
 
-    const display = finalizeTranscriptItems(items);
+    const orderedMessages = messages.map((message, index) => ({ ...message, ord: index + 1 }));
+    const display = finalizeTranscriptItems(messagesToTranscriptItems(orderedMessages), { messages: orderedMessages });
     const taskIdx = display.findIndex((i) => i.kind === "worker_group");
     const followUpIdx = display.findIndex(
       (i) => i.kind === "user" && i.text === "what happened next?",

@@ -29,6 +29,7 @@ func CommandGuidanceFactKeys() []string {
 		"profile_has_terminal_send",
 		"profile_has_verify",
 		"profile_has_wait",
+		"profile_can_park_command",
 		"profile_mutation_capable",
 		"project_dir",
 		"reviews_confined_writes",

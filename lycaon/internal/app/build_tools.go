@@ -400,6 +400,7 @@ func (b *serveBuilder) wireMCP() error {
 				Progress: b.sessions.Manager.Coordinator.Guards, Sessions: b.storage.Sessions.Sessions,
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
 				SourceRuns: b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
+				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
 			}); err != nil {
 				return err
 			}
@@ -420,9 +421,7 @@ func (b *serveBuilder) wireMCP() error {
 		}
 		// Editor spans preview outbound screening.
 		b.security.Spans = secretspan.New(matcher)
-		b.security.BindTranscript(matcher, func(redactor func(context.Context, wire.Message) (wire.Message, bool)) {
-			b.sessions.Manager.Runner.Transcript.SetRedactor(redactor)
-		}, b.sessions.Manager.Runner.Transcript.SweepSessionTree)
+		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)
 		if b.providers.Service != nil && b.providers.Service.Registry != nil {
 			screen := llm.NewModelSecretScreen(matcher, b.security.Ask(b.execution.Host.Executor.Secrets, b.execution.Host.Authority.ApprovalsDisabled))
 			if b.security.Capabilities != nil {

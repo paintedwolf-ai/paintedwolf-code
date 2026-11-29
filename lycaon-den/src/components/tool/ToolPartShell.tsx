@@ -35,6 +35,7 @@ import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 
 import { TranscriptChickletSummary } from "../transcript/TranscriptChickletSummary.tsx";
 import type { ToolBriefingSlots } from "./tool-briefing-slots.ts";
+import { BriefingEvidenceLink } from "../../briefing/BriefingSummary.tsx";
 
 type Props = {
   part: ToolPartView;
@@ -86,7 +87,7 @@ export function ToolPartShell(props: Props) {
   onCleanup(
     subscribeBackgroundProcessStore(() => {
       setProcessRevision((n) => n + 1);
-    }, () => ({ sessionId: props.sessionId, processId: props.part.process?.handle, statusOnly: true })),
+    }, () => ({ sessionId: props.sessionId, processId: props.part.process?.handle ?? props.part.commandActivity?.fact.job_handle, statusOnly: true })),
   );
   const summary = () => {
     processRevision();
@@ -159,8 +160,8 @@ export function ToolPartShell(props: Props) {
   });
   const outputAccess = contentAccess("output");
   const argsAccess = contentAccess("args");
-  bindChatContentFind({ access: outputAccess, host: hostEl, collapsed: () => !open(), expand: revealTemporarily, reveal: match => { if ("offset" in match) setOutputOffset(match.offset); } });
-  bindChatContentFind({ access: argsAccess, host: hostEl, collapsed: () => !open(), expand: revealTemporarily, reveal: match => { if ("offset" in match) setArgsOffset(match.offset); } });
+  bindChatContentFind({ access: outputAccess, host: hostEl, collapsed: () => !open(), expand: revealTemporarily, reveal: match => { if ("offset" in match) { setRevealedCallId(props.part.toolCallId); setOutputOffset(match.offset); } } });
+  bindChatContentFind({ access: argsAccess, host: hostEl, collapsed: () => !open(), expand: revealTemporarily, reveal: match => { if ("offset" in match) { setRevealedCallId(props.part.toolCallId); setArgsOffset(match.offset); } } });
 
   // Small unmounted bodies use the data corpus; retained bodies use host search.
   bindFindableView({
@@ -185,7 +186,7 @@ export function ToolPartShell(props: Props) {
   bindVirtualListFind({
     items: () => [props.part], host: () => hostEl() ?? undefined,
     enabled: () => !!props.part.commandActivity,
-    search: (part, query, sensitive, signal) => searchToolPart(part, props.sessionId, query, sensitive, signal),
+    search: (part, query, sensitive, signal) => searchToolPart(part, props.sessionId, query, sensitive, signal, { client: props.client }),
     reveal: (_index, match) => hostEl()?.dispatchEvent(new CustomEvent(TOOL_CONTENT_REVEAL_EVENT, { detail: match })),
   });
 
@@ -208,6 +209,8 @@ export function ToolPartShell(props: Props) {
       data-testid={props.testId ?? "tool-part-card"}
       data-tool={props.part.tool}
       data-command-activity={props.part.commandActivity ? "" : undefined}
+      data-activity-mutate-path={props.part.commandActivity?.fact.subject ||
+        (props.part.fileEdits?.length === 1 ? props.part.fileEdits[0]?.path : undefined)}
       data-tool-call-id={props.part.toolCallId}
       data-tool-part-id={props.part.id}
       data-invocation-owner={props.part.invocation?.owner}
@@ -247,7 +250,7 @@ export function ToolPartShell(props: Props) {
             {props.target}
             {props.slots?.summary}
             {props.children}
-            <Show when={props.slots?.evidence}>{(evidence) => <nav class="den-activity-footer" aria-label="Activity records">{evidence()}</nav>}</Show>
+            <Show when={props.slots?.evidence} keyed>{(evidence) => <nav class="den-activity-footer" aria-label="Activity records"><BriefingEvidenceLink reference={evidence} /></nav>}</Show>
           </Show>
         </ToolContentProvider>
       </TranscriptDisclosurePanel>

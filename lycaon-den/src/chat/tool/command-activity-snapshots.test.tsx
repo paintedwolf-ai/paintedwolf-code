@@ -1,4 +1,5 @@
 import { expect, it, vi, beforeEach } from "vitest";
+import { createSignal } from "solid-js";
 import { render, waitFor } from "@solidjs/testing-library";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import type { CommandProgramReceipt } from "../../api/types.ts";
@@ -71,4 +72,279 @@ it("resolves every saved program to its newest view", async () => {
   if (requested) expect(get).toHaveBeenCalledWith("session", persisted.id, { limit: 1 });
   view.unmount();
  }
+});
+
+it("shares one read across concurrent consumers and reuses empty terminal summaries on remount", async () => {
+ const get = vi.fn().mockResolvedValue({ program: { ...program, activity_revision: 11 }, activities: [], executions: [], nodes: [] });
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+ const mount = () => render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [entry], () => "session");
+  return <span>{snapshot(entry.part)?.activity_revision}</span>;
+ });
+ const a = mount();
+ const b = mount();
+ await waitFor(() => expect([a.container.textContent, b.container.textContent]).toEqual(["11", "11"]));
+ expect(get).toHaveBeenCalledTimes(1);
+ a.unmount();
+ b.unmount();
+
+ const c = mount();
+ expect(c.container.textContent).toBe("11");
+ expect(get).toHaveBeenCalledTimes(1);
+ c.unmount();
+});
+
+it("refreshes on revision or client change, retries after failure, and evicts beyond 32 entries", async () => {
+ const revision = 20;
+ const firstClient = stubClient({
+  getCommandProgramReceipt: vi.fn(async (_sid, id) => {
+   if (id === "fail-program") throw new Error("transient");
+   return { program: { id, state: "completed", activity_revision: revision }, activities: [], executions: [], nodes: [] };
+  }),
+ });
+ vi.mocked(getLycaonClient).mockReturnValue(firstClient);
+
+ // Failed read is not cached and retries cleanly.
+ const failEntry = row({ id: "fail-program", state: "completed", activity_revision: 1 } as CommandProgramReceipt, "fail-call");
+ const failView = render(() => {
+  const s = useCommandActivitySnapshots(() => [failEntry], () => "session");
+  return <span>{s(failEntry.part)?.activities === undefined ? "err" : "ok"}</span>;
+ });
+ await waitFor(() => expect(failView.container.textContent).toBe("err"));
+ failView.unmount();
+
+ // Traverse 39 distinct keys under the 32-entry budget; oldest is evicted and re-fetched.
+ for (let i = 0; i < 39; i++) {
+  const e = row({ id: `prog-${i}`, state: "completed", activity_revision: 1 } as CommandProgramReceipt, `call-${i}`);
+  const v = render(() => {
+   const s = useCommandActivitySnapshots(() => [e], () => "session");
+   return <span>{s(e.part)?.id ?? ""}</span>;
+  });
+  await waitFor(() => expect(v.container.textContent).toBe(`prog-${i}`));
+  v.unmount();
+ }
+ const callsBefore = vi.mocked(firstClient.getCommandProgramReceipt).mock.calls.length;
+ const evictedEntry = row({ id: "prog-0", state: "completed", activity_revision: 1 } as CommandProgramReceipt, "call-0");
+ const evictedView = render(() => {
+  const s = useCommandActivitySnapshots(() => [evictedEntry], () => "session");
+  return <span>{s(evictedEntry.part)?.id ?? ""}</span>;
+ });
+ await waitFor(() => expect(evictedView.container.textContent).toBe("prog-0"));
+ expect(vi.mocked(firstClient.getCommandProgramReceipt).mock.calls.length).toBe(callsBefore + 1);
+ evictedView.unmount();
+
+ // Client change does not reuse the previous client's cache.
+ const secondClient = stubClient({
+  getCommandProgramReceipt: vi.fn(async (_sid, id) => ({
+   program: { id, state: "completed", activity_revision: 99 },
+   activities: [], executions: [], nodes: [],
+  })),
+ });
+ vi.mocked(getLycaonClient).mockReturnValue(secondClient);
+ const warmOnFirst = row({ id: "prog-38", state: "completed", activity_revision: 1 } as CommandProgramReceipt, "call-38");
+ const secondView = render(() => {
+  const s = useCommandActivitySnapshots(() => [warmOnFirst], () => "session");
+  return <span>{s(warmOnFirst.part)?.activity_revision ?? ""}</span>;
+ });
+ await waitFor(() => expect(secondView.container.textContent).toBe("99"));
+ expect(secondClient.getCommandProgramReceipt).toHaveBeenCalledTimes(1);
+ secondView.unmount();
+});
+
+it("refuses to cache a stale receipt revision and retries on remount to recover", async () => {
+ let attempt = 0;
+ const get = vi.fn(async () => {
+  attempt += 1;
+  // First response lags at revision 9 despite program requesting revision 10.
+  const rev = attempt === 1 ? 9 : 10;
+  return {
+   program: { ...program, activity_revision: rev },
+   activities: rev === 10 ? [{ id: "done", label: "Run", subject: "ok", group: "Run", state: "completed", outcome: "ok", execution_ids: [], spans: [], steps: [] }] : [],
+   executions: [],
+   nodes: [],
+  };
+ });
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+
+ const first = render(() => {
+  const s = useCommandActivitySnapshots(() => [entry], () => "session");
+  return <span>{s(entry.part)?.activity_revision ?? ""}</span>;
+ });
+ await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+ await new Promise((resolve) => setTimeout(resolve, 0));
+ // Stale revision 9 never downgrades the canonical revision 10.
+ expect(first.container.textContent).toBe("10");
+ first.unmount();
+
+ // Remount must re-fetch rather than serving stale revision 9 from cache.
+ const second = render(() => {
+  const s = useCommandActivitySnapshots(() => [entry], () => "session");
+  return <span>{`${s(entry.part)?.activity_revision}:${s(entry.part)?.activities?.length ?? 0}`}</span>;
+ });
+ await waitFor(() => expect(second.container.textContent).toBe("10:1"));
+ expect(get).toHaveBeenCalledTimes(2);
+ second.unmount();
+});
+
+it("does not re-fetch already-settled programs when pagination appends new entries", async () => {
+ const progA = { id: "prog-a", state: "completed", activity_revision: 10 } as CommandProgramReceipt;
+ const progB = { id: "prog-b", state: "completed", activity_revision: 11 } as CommandProgramReceipt;
+ const entryA = row(progA, "call-a");
+ const entryB = row(progB, "call-b");
+ const factFor = (id: string) => ({ id, label: "Run", subject: id, group: "Running programs", state: "completed", outcome: "Finished", execution_ids: [id], spans: [], steps: [] });
+ const get = vi.fn(async (_session: string, programId: string) => ({
+  program: programId === "prog-a" ? progA : progB,
+  activities: [factFor(programId)],
+  executions: [],
+  nodes: [],
+ }));
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+
+ const [entries, setEntries] = createSignal<readonly ActivitySpanEntry[]>([entryA]);
+ let resolve!: ReturnType<typeof useCommandActivitySnapshots>;
+ const view = render(() => {
+  resolve = useCommandActivitySnapshots(entries, () => "session");
+  return <span>{resolve(entryA.part)?.activities?.[0]?.id ?? "loading"}:{resolve(entryB.part)?.activities?.[0]?.id ?? "none"}</span>;
+ });
+ await waitFor(() => expect(view.container.textContent).toBe("prog-a:none"));
+ expect(get).toHaveBeenCalledTimes(1);
+
+ setEntries([entryA, entryB]);
+ await waitFor(() => expect(view.container.textContent).toBe("prog-a:prog-b"));
+ expect(get).toHaveBeenCalledTimes(2);
+ expect(get).toHaveBeenNthCalledWith(1, "session", "prog-a", { limit: 1 });
+ expect(get).toHaveBeenNthCalledWith(2, "session", "prog-b", { limit: 1 });
+ view.unmount();
+});
+
+it("reuses cached settled snapshots on remount while keeping running programs live and sessions isolated", async () => {
+ const settled = { id: "prog-settled", state: "completed", activity_revision: 4 } as CommandProgramReceipt;
+ const running = { id: "prog-running", state: "running", activity_revision: 5 } as CommandProgramReceipt;
+ const settledEntry = row(settled, "call-settled");
+ const runningEntry = row(running, "call-running");
+ const fact = { id: "act", label: "Run", subject: "cmd", group: "Running programs", state: "completed", outcome: "Finished", execution_ids: ["x"], spans: [], steps: [] };
+ const get = vi.fn(async (_session: string, programId: string) => ({
+  program: programId === "prog-settled" ? settled : running,
+  activities: [fact],
+  executions: [],
+  nodes: [],
+ }));
+ const client = stubClient({ getCommandProgramReceipt: get });
+ vi.mocked(getLycaonClient).mockReturnValue(client);
+
+ const first = render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [settledEntry], () => "session-1");
+  return <span>{snapshot(settledEntry.part)?.activities?.[0]?.id ?? "loading"}</span>;
+ });
+ await waitFor(() => expect(first.container.textContent).toBe("act"));
+ expect(get).toHaveBeenCalledTimes(1);
+ first.unmount();
+
+ // Remounting with the same client and session hits the settled cache with zero extra requests.
+ const remounted = render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [settledEntry], () => "session-1");
+  return <span>{snapshot(settledEntry.part)?.activities?.[0]?.id ?? "loading"}</span>;
+ });
+ expect(remounted.container.textContent).toBe("act");
+ expect(get).toHaveBeenCalledTimes(1);
+ remounted.unmount();
+
+ // A different session does not share the cached snapshot.
+ const otherSession = render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [settledEntry], () => "session-2");
+  return <span>{snapshot(settledEntry.part)?.activities?.[0]?.id ?? "loading"}</span>;
+ });
+ await waitFor(() => expect(otherSession.container.textContent).toBe("act"));
+ expect(get).toHaveBeenCalledTimes(2);
+ otherSession.unmount();
+
+ // Still-running programs are not cached, so remounting fetches fresh progress.
+ const live1 = render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [runningEntry], () => "session-1");
+  return <span>{snapshot(runningEntry.part)?.activities?.[0]?.id ?? "loading"}</span>;
+ });
+ await waitFor(() => expect(live1.container.textContent).toBe("act"));
+ expect(get).toHaveBeenCalledTimes(3);
+ live1.unmount();
+
+ const live2 = render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [runningEntry], () => "session-1");
+  return <span>{snapshot(runningEntry.part)?.activities?.[0]?.id ?? "loading"}</span>;
+ });
+ await waitFor(() => expect(get).toHaveBeenCalledTimes(4));
+ live2.unmount();
+});
+
+it("re-fetches when an already-requested program advances its activity_revision with an unchanged ID set", async () => {
+ const v10 = { id: "prog-adv", state: "running", activity_revision: 10 } as CommandProgramReceipt;
+ const v11 = { id: "prog-adv", state: "completed", activity_revision: 11 } as CommandProgramReceipt;
+ const fact10 = { id: "act-10", label: "Run", subject: "v10", group: "Running programs", state: "running", outcome: "running", execution_ids: ["x"], spans: [] };
+ const fact11 = { id: "act-11", label: "Run", subject: "v11", group: "Running programs", state: "completed", outcome: "Finished", execution_ids: ["x"], spans: [], steps: [] };
+ const get = vi.fn()
+  .mockResolvedValueOnce({ program: v10, activities: [fact10], executions: [], nodes: [] })
+  .mockResolvedValueOnce({ program: v11, activities: [fact11], executions: [], nodes: [] });
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+
+ const [entries, setEntries] = createSignal<readonly ActivitySpanEntry[]>([row(v10, "call-adv")]);
+ const view = render(() => {
+  const snapshot = useCommandActivitySnapshots(entries, () => "session");
+  const label = () => {
+   const current = entries()[0];
+   return current?.kind === "tool" ? snapshot(current.part)?.activities?.[0]?.id ?? "loading" : "none";
+  };
+  return <span>{label()}</span>;
+ });
+ await waitFor(() => expect(view.container.textContent).toBe("act-10"));
+ expect(get).toHaveBeenCalledTimes(1);
+
+ setEntries([row(v11, "call-adv")]);
+ await waitFor(() => expect(view.container.textContent).toBe("act-11"));
+ expect(get).toHaveBeenCalledTimes(2);
+ view.unmount();
+});
+
+it("prevents out-of-order downgrade when older settled or active responses resolve after a newer settled entry", async () => {
+ const v10 = { id: "prog-ooo", state: "running", activity_revision: 10 } as CommandProgramReceipt;
+ const v11 = { id: "prog-ooo", state: "completed", activity_revision: 11 } as CommandProgramReceipt;
+ const v12 = { id: "prog-ooo", state: "completed", activity_revision: 12 } as CommandProgramReceipt;
+ const fact = (id: string, state: CommandProgramReceipt["state"]) => ({ id, label: "Run", subject: id, group: "Running programs", state, outcome: state, execution_ids: [id], spans: [], steps: [] });
+ const deferred: Array<(value: unknown) => void> = [];
+ const get = vi.fn(() => new Promise(resolve => { deferred.push(resolve); }));
+ const client = stubClient({ getCommandProgramReceipt: get });
+ vi.mocked(getLycaonClient).mockReturnValue(client);
+
+ const [entries, setEntries] = createSignal<readonly ActivitySpanEntry[]>([row(v10, "call-ooo")]);
+ const view = render(() => {
+  const snapshot = useCommandActivitySnapshots(entries, () => "session");
+  const label = () => {
+   const current = entries()[0];
+   return current?.kind === "tool" ? snapshot(current.part)?.activities?.[0]?.id ?? "loading" : "none";
+  };
+  return <span>{label()}</span>;
+ });
+ await waitFor(() => expect(deferred).toHaveLength(1));
+
+ // Advance to rev 11 and rev 12 while earlier requests are still in flight; resolve rev 12 first.
+ setEntries([row(v11, "call-ooo")]);
+ await waitFor(() => expect(deferred).toHaveLength(2));
+ setEntries([row(v12, "call-ooo")]);
+ await waitFor(() => expect(deferred).toHaveLength(3));
+ deferred[2]?.({ program: v12, activities: [fact("rev-12", "completed")], executions: [], nodes: [] });
+ await waitFor(() => expect(view.container.textContent).toBe("rev-12"));
+
+ // Late older settled and active responses resolve afterward and must neither downgrade nor evict rev 12.
+ deferred[1]?.({ program: v11, activities: [fact("rev-11-settled", "completed")], executions: [], nodes: [] });
+ deferred[0]?.({ program: v10, activities: [fact("rev-10-active", "running")], executions: [], nodes: [] });
+ await Promise.resolve();
+ expect(view.container.textContent).toBe("rev-12");
+ view.unmount();
+
+ // Remounting must still serve the cached rev 12 without re-fetching.
+ const remounted = render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [row(v12, "call-ooo")], () => "session");
+  return <span>{snapshot(row(v12, "call-ooo").part)?.activities?.[0]?.id ?? "loading"}</span>;
+ });
+ expect(remounted.container.textContent).toBe("rev-12");
+ expect(get).toHaveBeenCalledTimes(3);
+ remounted.unmount();
 });

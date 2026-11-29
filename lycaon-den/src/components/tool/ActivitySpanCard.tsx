@@ -1,21 +1,17 @@
 import { Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
-import {
-  activitySpanEnterFadeKey,
-  useTranscriptEntry,
-} from "../../chat/transcript/presentation/transcript-entry.ts";
+import { activitySpanEnterFadeKey, useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import {
   TranscriptDisclosurePanel,
   TranscriptDisclosureShell,
   TranscriptDisclosureToggle,
   useTranscriptDisclosure,
 } from "../../chat/transcript/presentation/transcript-disclosure.tsx";
-import { transcriptDisclosureKey } from "../../chat/transcript/presentation/transcript-disclosure-key.ts";
+import { transcriptDisclosureKey, type TranscriptDisclosureKey } from "../../chat/transcript/presentation/transcript-disclosure-key.ts";
+import { pinnedRevealTool } from "../../chat/transcript/presentation/transcript-reveal.ts";
+import type { LycaonClient } from "../../api/client.ts";
 import { subscribeBackgroundProcessStore } from "../../chat/tool/background-process-store.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
-import {
-  createActivitySpanAccordion,
-  ActivitySpanAccordionProvider,
-} from "../../chat/tool/activity-span-accordion.ts";
+import { createActivitySpanAccordion, ActivitySpanAccordionProvider } from "../../chat/tool/activity-span-accordion.ts";
 import { activitySpanSummary } from "../../chat/tool/activity-span-summary.ts";
 import { activitySpanEntryKey, type ActivitySpanEntry } from "../../chat/transcript/projection/transcript-item-model.ts";
 import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
@@ -27,16 +23,22 @@ import { TurnLoadCard } from "./TurnLoadCard.tsx";
 import { VirtualCardList } from "../primitives/VirtualCardList.tsx";
 import { searchToolPart, TOOL_CONTENT_REVEAL_EVENT, toolPartFindCorpus } from "../../chat/tool/tool-part-find.ts";
 import { findController } from "../../find/find-controller.ts";
-import { webkitAtspiWorkaroundActive } from "../../platform/desktop/webkit-atspi-workaround.ts";
-import type { VirtualListMatch } from "../../find/virtual-list-find.ts";
+import { bindVirtualListFind, type VirtualListMatch } from "../../find/virtual-list-find.ts";
+import { findMatchingActivityToolEntry, formatActivityCountChip } from "../../chat/tool/activity-span-presentation.ts";
 
 export type ActivitySpanCardProps = {
   label: string;
+  activeHeadline?: string;
   sequence?: string;
   entries: readonly ActivitySpanEntry[];
   layout: TranscriptLayout;
   sessionId?: string;
+  client?: LycaonClient | null;
   entryKey?: string;
+  disclosureKey?: TranscriptDisclosureKey;
+  chrome?: "card" | "section";
+  toolCallIds?: string;
+  waitCount?: number;
   running?: boolean;
   renderToolEntry: (part: () => ToolPartView) => JSX.Element;
 };
@@ -126,28 +128,17 @@ function ActivitySpanEntryRow(props: {
   );
 }
 
-function ActivityFailureChip(props: { failed: number }) {
-  return (
-    <Show when={props.failed > 0}>
-      <span class="den-activity-span-failed" data-testid="activity-span-failed">
-        {props.failed} failed
-      </span>
-    </Show>
-  );
-}
-
 export function ActivitySpanCard(props: ActivitySpanCardProps) {
   const entries = () => props.entries;
-  const label = () => formatSentenceCase(props.label);
+  const asSection = () => props.chrome === "section";
+  const label = () => props.activeHeadline?.trim() || formatSentenceCase(props.label);
   const { bindTranscriptEntry } = useTranscriptEntry(() => {
     const key = props.entryKey?.trim();
-    if (!key) return { sessionId: props.sessionId };
-    return {
-      sessionId: props.sessionId,
-      entryKey: activitySpanEnterFadeKey(key),
-    };
+    if (!key) return { sessionId: props.sessionId, skipFade: asSection() };
+    return { sessionId: props.sessionId, entryKey: activitySpanEnterFadeKey(key), skipFade: asSection() };
   });
   const disclosure = useTranscriptDisclosure(() => {
+    if (props.disclosureKey) return props.disclosureKey;
     const key = props.entryKey?.trim();
     return key ? transcriptDisclosureKey.activitySpan(key) : undefined;
   });
@@ -156,22 +147,49 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
   const [findToolKey, setFindToolKey] = createSignal<string>();
   let revealRow: ((key: string) => void) | undefined;
   let restoreFind: (() => void) | undefined;
+
+  const pinnedEntryKey = createMemo(() => {
+    const pinned = pinnedRevealTool();
+    if (!pinned || (props.sessionId && pinned.sessionId !== props.sessionId)) return undefined;
+    return findMatchingActivityToolEntry(entries(), pinned.toolCallId, pinned.path)?.part.id;
+  });
+
+  createEffect(() => {
+    const key = pinnedEntryKey();
+    if (key && open()) revealRow?.(key);
+  });
+
   const revealTool = (toolCallId: string, match: VirtualListMatch) => {
-    const entry = entries().find(entry => entry.kind === "tool" && (entry.part.toolCallId === toolCallId || entry.part.commandActivity?.calls.some(call => call.toolCallId === toolCallId)));
-    if (entry?.kind !== "tool") return;
-    restoreFind?.(); restoreFind = revealTemporarily();
-    setFindToolKey(entry.part.id); revealRow?.(entry.part.id);
-    queueMicrotask(() => hostEl()?.querySelector(`[data-tool-part-id="${CSS.escape(entry.part.id)}"]`)?.dispatchEvent(new CustomEvent(TOOL_CONTENT_REVEAL_EVENT, { detail: match })));
+    const entry = findMatchingActivityToolEntry(entries(), toolCallId);
+    if (!entry) return;
+    restoreFind?.();
+    restoreFind = revealTemporarily();
+    setFindToolKey(entry.part.id);
+    revealRow?.(entry.part.id);
+    queueMicrotask(() =>
+      hostEl()
+        ?.querySelector(`[data-tool-part-id="${CSS.escape(entry.part.id)}"]`)
+        ?.dispatchEvent(
+          new CustomEvent(TOOL_CONTENT_REVEAL_EVENT, { detail: { ...match, toolCallId } }),
+        ),
+    );
   };
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
   createEffect(() => {
-    void findController.query(); void findController.isOpen();
-    restoreFind?.(); restoreFind = undefined; setFindToolKey(undefined);
+    void findController.query();
+    void findController.isOpen();
+    restoreFind?.();
+    restoreFind = undefined;
+    setFindToolKey(undefined);
   });
   onCleanup(() => restoreFind?.());
   createEffect(() => {
-    const host = hostEl(); if (!host) return;
-    const reveal = (event: Event) => { const match = (event as CustomEvent<VirtualListMatch>).detail; if (match.toolCallId) revealTool(match.toolCallId, match); };
+    const host = hostEl();
+    if (!host) return;
+    const reveal = (event: Event) => {
+      const match = (event as CustomEvent<VirtualListMatch>).detail;
+      if (match.toolCallId) revealTool(match.toolCallId, match);
+    };
     host.addEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal);
     onCleanup(() => host.removeEventListener(TOOL_CONTENT_REVEAL_EVENT, reveal));
   });
@@ -183,16 +201,36 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
     hostEl,
     isCollapsed: () => !open(),
     revealForFind: revealTemporarily,
-    // Under the WebKitGTK AT-SPI workaround a closed span mounts no cards, so it searches theirs from data.
-    collapsedCorpus: () => (webkitAtspiWorkaroundActive() ? collapsedToolCorpus() : ""),
+    collapsedCorpus: () => collapsedToolCorpus(),
     collapsedCorpusAnchor: hostEl,
   });
+  // Retained output references are excluded from collapsedCorpus and searched via the host while closed.
+  bindVirtualListFind({
+    items: entries,
+    host: () => hostEl() ?? undefined,
+    enabled: () => !open(),
+    ownsCorpus: false,
+    search: (entry, query, sensitive, signal) =>
+      entry.kind === "tool"
+        ? searchToolPart(entry.part, props.sessionId, query, sensitive, signal, {
+            referencesOnly: true,
+            client: props.client,
+          })
+        : Promise.resolve([]),
+    reveal: (index, match) => {
+      const entry = entries()[index];
+      if (entry?.kind === "tool") revealTool(match.toolCallId ?? entry.part.toolCallId, match);
+    },
+  });
   const count = () => entries().length;
+  const countChip = () => formatActivityCountChip(entries(), props.waitCount ?? 0, asSection());
+  const announcedCount = () => formatActivityCountChip(entries(), props.waitCount ?? 0, true);
   const [processRevision, setProcessRevision] = createSignal(0);
   onCleanup(
-    subscribeBackgroundProcessStore(() => {
-      setProcessRevision((n) => n + 1);
-    }, () => ({ sessionId: props.sessionId, statusOnly: true })),
+    subscribeBackgroundProcessStore(
+      () => setProcessRevision((n) => n + 1),
+      () => ({ sessionId: props.sessionId, statusOnly: true }),
+    ),
   );
   const summary = createMemo(() => {
     processRevision();
@@ -207,9 +245,7 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
     const entry = entries()[0];
     return count() === 1 && entry?.kind === "tool" ? entry.part.id : null;
   };
-  const handleSummaryClick: JSX.EventHandler<HTMLButtonElement, MouseEvent> = (
-    event,
-  ) => {
+  const handleSummaryClick: JSX.EventHandler<HTMLButtonElement, MouseEvent> = (event) => {
     const expanding = !open();
     onToggleClick(event);
     const toolKey = singletonToolKey();
@@ -223,35 +259,47 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
         bindTranscriptEntry(el);
         setHostEl(el);
       }}
-      class="den-activity-span den-transcript-card den-transcript-disclosure-card"
+      class={
+        asSection()
+          ? "den-activity-span den-activity-span--section den-transcript-disclosure-card"
+          : "den-activity-span den-transcript-card den-transcript-disclosure-card"
+      }
       data-testid="activity-span-card"
+      data-chrome={asSection() ? "section" : "card"}
       data-tool={props.label}
       data-count={count()}
       data-layout={props.layout}
       data-status={summary().status}
+      data-tool-call-ids={props.toolCallIds || undefined}
     >
       <TranscriptDisclosureToggle
         disclosure={disclosure}
         onClick={handleSummaryClick}
-        aria-label={`${label()}, ${summary().status}, ${count()} ${count() === 1 ? "action" : "actions"}${
-          summary().failureCount > 0 ? `, ${summary().failureCount} failed` : ""
-        }`}
+        aria-label={[
+          label(), summary().status, announcedCount(),
+          summary().failureCount > 0 ? `${summary().failureCount} failed` : null,
+        ].filter(Boolean).join(", ")}
       >
-        <span class="den-activity-span-chicklet">
+        <span class={asSection() ? "den-activity-span-chicklet--section" : "den-activity-span-chicklet"}>
           <span class="den-activity-span-chip">
-            <span
-              class="den-tool-part-status-dot"
-              data-status={summary().status}
-              aria-hidden="true"
-            />
+            <span class="den-tool-part-status-dot" data-status={summary().status} aria-hidden="true" />
             <span class="den-activity-span-name">{label()}</span>
-            <Show when={count() > 1}>
-              <span class="den-activity-span-count">×{count()}</span>
+            <Show when={countChip()}>
+              {(chip) => <span class="den-activity-span-count" data-testid="activity-span-count">{chip()}</span>}
             </Show>
-            <ActivityFailureChip failed={summary().failureCount} />
+            <Show when={summary().failureCount > 0}>
+              <span class="den-activity-span-failed" data-testid="activity-span-failed">
+                {summary().failureCount} failed
+              </span>
+            </Show>
           </span>
-          <span class="den-tool-chicklet-caret" aria-hidden="true" />
-          <Show when={props.sequence !== undefined}>
+          <Show when={asSection() && props.sequence !== undefined}>
+            <span class="den-activity-span-hint den-activity-span-hint--inline" data-tip={props.sequence || undefined} data-tip-when-clipped="">
+              {props.sequence}
+            </span>
+          </Show>
+          <span class={asSection() ? "den-disclosure-chevron" : "den-tool-chicklet-caret"} aria-hidden="true" />
+          <Show when={!asSection() && props.sequence !== undefined}>
             <span class="den-activity-span-hint" data-tip={props.sequence || undefined} data-tip-when-clipped="">
               {props.sequence}
             </span>
@@ -260,14 +308,25 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
       </TranscriptDisclosureToggle>
       <TranscriptDisclosurePanel disclosure={disclosure} class="den-activity-span-items">
         <ActivitySpanAccordionProvider value={accordion}>
-          <VirtualCardList threshold={100} scroll="ancestor" items={entries()} keyOf={activitySpanEntryKey} label="Actions"
-            pinnedKeys={[accordion.activeKey(), findToolKey()].filter((key): key is string => !!key)}
-            onReveal={value => { revealRow = value; }}
-            search={(entry, query, sensitive, signal) => entry.kind === "tool" ? searchToolPart(entry.part, props.sessionId, query, sensitive, signal) : Promise.resolve([])}
+          <VirtualCardList
+            threshold={100}
+            scroll="ancestor"
+            keepReadingPosition
+            items={entries()}
+            keyOf={activitySpanEntryKey}
+            label="Actions"
+            pinnedKeys={[accordion.activeKey(), findToolKey(), pinnedEntryKey()].filter((key): key is string => !!key)}
+            onReveal={(value) => {
+              revealRow = value;
+            }}
+            search={(entry, query, sensitive, signal) =>
+              entry.kind === "tool" ? searchToolPart(entry.part, props.sessionId, query, sensitive, signal, { client: props.client }) : Promise.resolve([])
+            }
             onFindReveal={(entry, match) => {
               if (entry.kind !== "tool") return;
               revealTool(match.toolCallId ?? entry.part.toolCallId, match);
-            }}>
+            }}
+          >
             {(entry) => (
               <div class="den-activity-span-item" data-activity-entry-key={activitySpanEntryKey(entry())}>
                 <ActivitySpanEntryRow

@@ -3,8 +3,10 @@ package toolexecution
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -101,5 +103,33 @@ func TestCredentialFileAdmissionAllowsReadyIndexForBothEntries(t *testing.T) {
 		if err != nil || output != "dispatched" || !dispatched || index.project != "project" {
 			t.Fatalf("program=%v output=%q dispatched=%v project=%q error=%v", program, output, dispatched, index.project, err)
 		}
+	}
+}
+
+func TestCredentialAdmissionEmitsValueFreeEnterAndExitPhases(t *testing.T) {
+	var mu sync.Mutex
+	var phases []awaitstore.PhaseRecord
+	phaseCtx := awaitstore.WithPhaseObserver(t.Context(), func(rec awaitstore.PhaseRecord) {
+		mu.Lock()
+		phases = append(phases, rec)
+		mu.Unlock()
+	})
+
+	registry := tools.NewDefaultRegistry()
+	registerTestDefinition(t, registry, "probe", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return "ok", nil
+	})
+	executor := NewExecutor(nil, registry, "implement")
+	tc := fixtureToolContext(t.TempDir())
+	tc.Identity.SessionID = "s-admit"
+	tc.Identity.ToolCallID = "call-admit"
+	tc.Identity.ProjectID = "project"
+	if _, err := executor.Invoke(phaseCtx, "probe", map[string]any{}, tc); err != nil {
+		t.Fatalf("invoke without credential index: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(phases) != 2 || phases[0].Phase != "tool_admission_enter" || phases[1].Phase != "tool_admission_exit" {
+		t.Fatalf("admission phases = %+v", phases)
 	}
 }

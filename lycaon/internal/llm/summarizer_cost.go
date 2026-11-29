@@ -118,7 +118,7 @@ func (r *RegistrySummarizer) completeUtility(ctx context.Context, p modelcall.Pr
 		return nil, err
 	}
 	if callCtx.Err() != nil {
-		err = callCtx.Err()
+		err = preserveCallerContextError(err, callCtx.Err())
 	}
 	if err != nil && !adm.Dispatched() {
 		attempt.void()

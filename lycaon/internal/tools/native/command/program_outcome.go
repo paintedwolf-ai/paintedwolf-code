@@ -47,6 +47,8 @@ type ProgramOutcome struct {
 	// Refusal is the host decision that stopped the program; the output and
 	// status of every child that ran before it stay in this outcome.
 	Refusal *ProgramRefusal `json:"refusal,omitempty"`
+	// ProgressUpdate is the independently settled optional progress_update result.
+	ProgressUpdate *ProgramProgressOutcome `json:"progress_update,omitempty"`
 	// SourceWindow is the observation window of a program that launched an
 	// external process.
 	SourceWindow *hostcmd.SourceWindow `json:"source_window,omitempty"`
@@ -73,17 +75,19 @@ type ProgramVerification struct {
 
 // ProgramExecutionOutcome identifies a child without repeating its output body.
 type ProgramExecutionOutcome struct {
-	EvidenceKind      string                   `json:"evidence_kind,omitempty"`
-	ExecutionID       string                   `json:"execution_id"`
-	SourceUnitID      string                   `json:"source_unit_id"`
-	Span              toolcontract.SourceSpan  `json:"span"`
-	State             string                   `json:"state"`
-	StatusCode        *int                     `json:"status_code,omitempty"`
-	OwnerStarted      bool                     `json:"owner_started"`
-	OwnerInvoked      bool                     `json:"owner_invoked"`
-	OutputPublishable bool                     `json:"output_publishable"`
-	DetailRef         string                   `json:"detail_ref"`
-	Outputs           []ProgramExecutionOutput `json:"outputs,omitempty"`
+	EvidenceKind      string                         `json:"evidence_kind,omitempty"`
+	ExecutionID       string                         `json:"execution_id"`
+	SourceUnitID      string                         `json:"source_unit_id"`
+	Span              toolcontract.SourceSpan        `json:"span"`
+	State             string                         `json:"state"`
+	StatusCode        *int                           `json:"status_code,omitempty"`
+	EffectCertainty   string                         `json:"effect_certainty,omitempty"`
+	OwnerStarted      bool                           `json:"owner_started"`
+	OwnerInvoked      bool                           `json:"owner_invoked"`
+	OutputPublishable bool                           `json:"output_publishable"`
+	DetailRef         string                         `json:"detail_ref"`
+	Outputs           []ProgramExecutionOutput       `json:"outputs,omitempty"`
+	Transport         *api.CommandExecutionTransport `json:"transport,omitempty"`
 }
 
 // ProgramExecutionOutput exposes retained diagnostics without copying their body.

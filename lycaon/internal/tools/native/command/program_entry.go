@@ -24,6 +24,8 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -72,6 +74,7 @@ type ProgramRuntime struct {
 	Clock commandprogram.Clock
 	// Effects records the file edits a program makes after its call returns.
 	Effects        tools.ProgramEffectSink
+	PostTool       func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
 	SharedTemp     SharedTempReviewer
 	SourceRuns     SourceRunRecorder
 	FailureTracker *CommandFailureTracker
@@ -137,10 +140,11 @@ type programRun struct {
 	baseEnv       []string
 
 	// envelope carries the call's launch capability requests to each launch.
-	envelope   map[string]any
-	window     *programWindow
-	custody    programCustodyReader
-	provenance programProvenanceState
+	envelope        map[string]any
+	progressOutcome *ProgramProgressOutcome
+	window          *programWindow
+	custody         programCustodyReader
+	provenance      programProvenanceState
 }
 
 // Run parses and validates the whole submitted program before any effect,
@@ -193,6 +197,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 	}()
 
+	progressUpdate, err := extractProgramProgressUpdate(tool, args)
+	if err != nil {
+		return "", err
+	}
 	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
@@ -200,6 +208,13 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	releasePlan := release
 	release = func() { run.frame.Close(); releasePlan() }
+	preparedProgress, progressStore, progressReconciler, err := prepareProgramProgress(ctx, r, run, parsed, progressUpdate)
+	if err != nil {
+		return "", err
+	}
+	if preparedProgress != nil {
+		defer preparedProgress.Close()
+	}
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
 		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "@output"})
 	}
@@ -247,6 +262,9 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err := r.beginProgram(ctx, run, outputs, snapshot.Plan, scope, screening); err != nil {
 		return "", err
 	}
+	if run.progressOutcome, err = applyProgramProgress(ctx, r, run, preparedProgress, progressStore, progressReconciler); err != nil {
+		return "", err
+	}
 	ctx = observeProgramActivities(ctx, r.Recorder, tc)
 	stdout, stderr := r.newProgramStreams(ctx, run)
 	releaseOutputs := release
@@ -282,9 +300,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	run.tc.Effects.GitNoRepository = &atomic.Bool{}
 	park := call.park
 	ports.Waits = park
+	untilComplete, _ := args["until_complete"].(bool)
 	handedOff = true
 	return r.attend(callCtx, &programEvaluation{
-		ctx: ctx, run: run, call: call, park: park, plan: snapshot.Plan, ports: ports, dispatcher: dispatcher,
+		ctx: ctx, run: run, call: call, park: park, untilComplete: untilComplete, plan: snapshot.Plan, ports: ports, dispatcher: dispatcher,
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
 		paths: paths, verification: verification, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
@@ -358,6 +377,18 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 		output := invocation.RetainedOutput{ExecutionID: executionID, Stream: stream, Reference: "output:" + executionID + ":" + stream, Complete: complete && spill.Complete, Redacted: redacted}
 		_, err = outputs.Attach(ctx, root.Identity.ProgramID, output, spill)
 		return errors.Join(err, spill.Close())
+	}
+	run.tc.Effects.RetainGitTransport = func(ctx context.Context, obs confine.GitTransportObservation) error {
+		if err := run.custodyError(); err != nil {
+			return err
+		}
+		retainSerial.Lock()
+		defer retainSerial.Unlock()
+		err := outputs.AttachExecutionTransport(ctx, root.Identity.ProgramID, obs.ExecutionID, toWireExecutionTransport(obs))
+		if err != nil {
+			run.recordCustodyError(err)
+		}
+		return err
 	}
 	maximumNodes := 0
 	for _, limit := range run.catalog.Language.Limits {

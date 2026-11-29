@@ -107,6 +107,9 @@ facts:
   - name: on_worker_branch
     type: bool
     states: The workspace is on an isolated worker branch.
+  - name: profile_can_park_command
+    type: bool
+    states: The offered command schema accepts until_complete.
   - name: profile_command_external_exec
     type: bool
     states: The executor admits command programs that run external executables.
