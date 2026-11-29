@@ -62,7 +62,9 @@ type programEvaluation struct {
 	paths          *projectpaths.ProgramPaths
 	verification   *programVerificationSource
 	failureAttempt *commandFailureAttempt
-	release        func()
+	// stages carries the program's external stages into its job if it continues.
+	stages  *stageTracker
+	release func()
 	// callTC is the call's own tool context; evaluation writes its effects to
 	// run.tc's private outcome, which is merged into the call when it returns.
 	callTC tools.ToolContext
@@ -81,6 +83,7 @@ type programEnding struct {
 	finishedAt time.Time
 	personWait time.Duration
 	encodeOnce sync.Once
+	recordOnce sync.Once
 	encoded    string
 	encodeErr  error
 }
@@ -119,7 +122,8 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	defer budget.Close()
 	expired := budget.Expired()
 	e.waits = &programWaits{budget: budget}
-	e.ctx = hitl.WithHumanWaitObserver(e.ctx, e.waits)
+	e.stages = &stageTracker{}
+	e.ctx = withStageTracker(hitl.WithHumanWaitObserver(e.ctx, e.waits), e.stages)
 	//nolint:contextcheck // Detached evaluation outlives a parked call.
 	go func() {
 		ending.settlement, ending.err = r.finish(e)
@@ -168,6 +172,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	r.reviewSharedTemp(callCtx, e.callTC, e.run.tool, e.run.source, false)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
+	stateGrepStops(e)
 	if ending.err == nil {
 		r.handoffBackgroundJobs(callCtx, e, &ending.settlement.outcome)
 	}
@@ -227,20 +232,9 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	settleCtx := context.WithoutCancel(callCtx)
 	go func() {
 		<-ending.done
-		r.recordParkedRun(settleCtx, run)
-		r.recordDetachedEffects(settleCtx, run)
-		content, err := ending.content()
-		if err == nil && r.PostTool != nil && run.tc.Effects.Out != nil {
-			if sess, sessErr := r.Sessions.Get(settleCtx, run.tc.Identity.SessionID); sessErr == nil && sess != nil {
-				var facts guidance.ToolResultFacts
-				run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-					facts = out.Facts
-				})
-				content, _ = r.PostTool(settleCtx, sess, run.tool, run.envelope, content, 0, facts)
-			}
-		}
-		parked.Settle(settleCtx, content, err)
+		r.settleParked(settleCtx, run, ending, parked)
 	}()
+	e.stages.onHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, parked) })
 	if out := e.callTC.Effects.Out; out != nil {
 		out.MergeChild(run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
 		if receipt, err := r.Recorder.ActivitySummary(callCtx, run.tc.Identity.SessionID, programID); err == nil {
@@ -249,6 +243,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	e.observeRunningConfinement()
 	stateGitNoRepository(e)
+	stateGrepStops(e)
 	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
 	if run.tool == "verify" {
 		result.ResultVersion = 2
@@ -284,6 +279,13 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 		return ""
 	}
 	return result
+}
+
+func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *programRun, ending *programEnding) {
+	ending.recordOnce.Do(func() {
+		r.recordParkedRun(ctx, run)
+		r.recordDetachedEffects(ctx, run)
+	})
 }
 
 // recordParkedRun records the run evidence an inline call would have stamped.

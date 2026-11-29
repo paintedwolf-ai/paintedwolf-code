@@ -42,9 +42,7 @@ func (l *Waits) loopDeps() WaitsDeps {
 // result.
 func (l *Waits) InterruptSleep(ctx context.Context, sessionID string) {
 	l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
-	if store := l.Subscriptions.durableWaitStore(); store != nil {
-		_ = store.InterruptSession(ctx, sessionID, "interrupted")
-	}
+	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted")
 	l.Deliveries.ForgetSession(strings.TrimSpace(sessionID))
 	l.breakSleep(ctx, sessionID, "user_prompt", false)
 	l.Nudges.ClearPending(sessionID)

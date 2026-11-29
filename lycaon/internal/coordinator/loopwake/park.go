@@ -83,8 +83,7 @@ type ProgramParking struct{ Subscriptions *WaitSubscriptions }
 
 var _ tools.ProgramParking = ProgramParking{}
 
-// parkedProgram is one session's parked command call. Whoever removes it from
-// the session's slot settles its lease: the program's end or an interruption.
+// parkedProgram serializes promotion, completion, and interruption for one wait lease.
 type parkedProgram struct {
 	loop        *WaitSubscriptions
 	sessionID   string
@@ -93,8 +92,11 @@ type parkedProgram struct {
 	reason      string
 	interrupt   func(context.Context) string
 	// armed holds until the lease exists, so an early interruption settles it.
-	armed   sync.Mutex
-	leaseID string
+	armed     sync.Mutex
+	leaseID   string
+	promoting bool
+	closing   bool
+	pending   *parkedEvent
 }
 
 // ParkProgram arms the session's lease on the program's completion once the
@@ -140,16 +142,99 @@ func (p *parkedProgram) LeaseID() string {
 	return p.leaseID
 }
 
+type parkedEvent struct {
+	winner    awaitstore.Condition
+	ctx       context.Context
+	interrupt bool
+	deliver   bool
+}
+
 // Settle resolves the lease on the program's end and starts the resume.
 func (p *parkedProgram) Settle(ctx context.Context, result string, err error) {
-	if !p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p) {
-		return
-	}
 	winner := programWinner(p.programID, "completed", result)
 	if err != nil {
 		winner.Outcome, winner.Report = "failed", err.Error()
 	}
-	_, _ = p.loop.resolveLease(ctx, p.loop.durableWaitStore(), p.lease(), winner)
+	p.acceptEvent(parkedEvent{winner: winner, ctx: context.WithoutCancel(ctx)})
+}
+
+func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.PromotedProgram, error)) error {
+	p.armed.Lock()
+	if p.closing || p.promoting || p.leaseID == "" {
+		p.armed.Unlock()
+		return tools.ErrWaitEnded
+	}
+	p.promoting = true
+	p.armed.Unlock()
+
+	promoted, err := start()
+	delivered := false
+	if promoted.Delivery != nil {
+		defer func() { promoted.Delivery(delivered) }()
+	}
+	p.armed.Lock()
+	p.promoting = false
+	pending := p.pending
+	p.pending = nil
+	if err != nil && pending == nil {
+		p.armed.Unlock()
+		return err
+	}
+	p.closing = true
+	p.armed.Unlock()
+
+	if pending != nil {
+		p.finish(*pending)
+		return err
+	}
+	winner := programWinner(p.programID, "refused", promoted.Result)
+	winner.Handle = promoted.Handle
+	delivered = p.finish(parkedEvent{winner: winner, ctx: context.WithoutCancel(ctx)})
+	return err
+}
+
+func (p *parkedProgram) acceptEvent(event parkedEvent) bool {
+	p.armed.Lock()
+	switch {
+	case p.closing || p.leaseID == "":
+		p.armed.Unlock()
+		return false
+	case p.promoting:
+		if p.pending == nil {
+			p.pending = &event
+		}
+		p.armed.Unlock()
+		return true
+	default:
+		p.closing = true
+		p.armed.Unlock()
+		p.finish(event)
+		return true
+	}
+}
+
+func (p *parkedProgram) finish(event parkedEvent) bool {
+	store, lease := p.loop.durableWaitStore(), p.lease()
+	if !event.interrupt {
+		won := false
+		if store != nil {
+			won, _ = store.SettleLease(event.ctx, lease.ID, "resolved", event.winner)
+		}
+		p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
+		if won {
+			p.loop.resumeResolvedLease(event.ctx, lease, event.winner)
+		}
+		return won
+	}
+	winner := programWinner(p.programID, "interrupted", p.interrupt(event.ctx))
+	if store != nil {
+		_, _ = store.SettleLease(event.ctx, lease.ID, "interrupted", winner)
+	}
+	p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
+	if event.deliver {
+		p.loop.Deliveries.rememberEndedWait(p.sessionID, winner)
+	}
+	return false
 }
 
 func (p *parkedProgram) lease() awaitstore.Lease {
@@ -173,20 +258,22 @@ func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionI
 	if l == nil {
 		return false
 	}
-	value, ok := l.parkedPrograms.LoadAndDelete(strings.TrimSpace(sessionID))
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
 	if !ok {
 		return false
 	}
-	parked := value.(*parkedProgram)
-	leaseID := parked.LeaseID()
-	winner := programWinner(parked.programID, "interrupted", parked.interrupt(ctx))
-	if store := l.durableWaitStore(); store != nil && leaseID != "" {
-		_, _ = store.SettleLease(context.WithoutCancel(ctx), leaseID, "interrupted", winner)
+	return value.(*parkedProgram).acceptEvent(parkedEvent{
+		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver,
+	})
+}
+
+func (l *WaitSubscriptions) interruptUnownedLeases(ctx context.Context, sessionID, status string) {
+	if _, ownsLease := l.parkedPrograms.Load(strings.TrimSpace(sessionID)); ownsLease {
+		return
 	}
-	if deliver {
-		l.Deliveries.rememberEndedWait(parked.sessionID, winner)
+	if store := l.durableWaitStore(); store != nil {
+		_ = store.InterruptSession(ctx, sessionID, status)
 	}
-	return true
 }
 
 // resolveLease settles a lease on the condition that ended it and starts its
@@ -199,6 +286,11 @@ func (l *WaitSubscriptions) resolveLease(ctx context.Context, store *awaitstore.
 	if err != nil || !won {
 		return won, err
 	}
+	l.resumeResolvedLease(ctx, lease, winner)
+	return true, nil
+}
+
+func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
 	coordinator := strings.TrimSpace(lease.WorkerJobID) == ""
 	if coordinator {
 		l.Deliveries.rememberWaitWinner(lease.SessionID, lease.ID, winner)
@@ -207,7 +299,6 @@ func (l *WaitSubscriptions) resolveLease(ctx context.Context, store *awaitstore.
 	if coordinator {
 		l.Deliveries.runWaitResumeAsync(ctx, lease.SessionID)
 	}
-	return true, nil
 }
 
 // SetLostProgramResult installs the program owner's account of a program the

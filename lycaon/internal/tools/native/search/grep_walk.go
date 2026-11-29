@@ -27,6 +27,8 @@ func (r *grepRun) searchOperands() (finalErr error) {
 		operands, implicit = commandprogram.Fields{{Value: "."}}, true
 	}
 	multiple := len(operands) > 1
+	r.multiFile = multiple || r.recursive
+	defer r.reportStops()
 	if r.mode != modeFileList && (multiple || r.recursive) {
 		var err error
 		r.files, err = newGrepFiles(r, grepWorkerCount())
@@ -75,7 +77,9 @@ func (r *grepRun) searchStdin() error {
 	if r.tabs {
 		err = r.searchAlignedStdin()
 	} else {
-		err = r.searchStream(label, r.inv.input, r.inv.owners.streamBytes(), 0, -1, nil, r.forcedNames(false))
+		err = r.inv.out.mapStdin(r.inv.ctx, r.inv.input, r.inv.owners.Revisions.Memory, func() error {
+			return r.searchStream(label, r.inv.input, r.inv.owners.streamBytes(), 0, -1, nil, r.forcedNames(false))
+		})
 	}
 	if errors.Is(err, errQuietMatch) {
 		r.stopped = true
