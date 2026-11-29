@@ -180,7 +180,7 @@ func buildPortablePythonRequest(
 		readOnly = true
 	}
 	if readOnly {
-		allowedEffects.AllowMutation = false
+		allowedEffects = &pythonadmission.AllowedEffects{}
 	}
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
 
@@ -199,7 +199,7 @@ func buildPortablePythonRequest(
 		InitiatingTool: initiatingTool,
 		ReadOnly:       readOnly,
 		AllowedEffects: allowedEffects,
-		Policy:         buildPythonSessionPolicy(tc, approvals, broker),
+		Policy:         buildPythonSessionPolicy(tc, approvals, broker, readOnly),
 		Roots:          roots,
 		RootSpecs:      rootSpecs,
 		Editor:         editorBridge,
@@ -216,6 +216,7 @@ func buildPythonSessionPolicy(
 	tc tools.ToolContext,
 	approvals *settings.ApprovalStore,
 	broker *pythonadmission.ApprovalBroker,
+	readOnly bool,
 ) pythonadmission.PolicyEvaluator {
 	return func(ctx context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		switch op.Family {
@@ -277,11 +278,11 @@ func buildPythonSessionPolicy(
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 
 		case pythonruntime.EffectPreviewListener:
-			if strings.TrimSpace(tc.Identity.SessionID) == "" || tc.Source.AskMode {
+			if strings.TrimSpace(tc.Identity.SessionID) == "" || readOnly {
 				return pythonadmission.PolicyDecision{
 					Kind:      pythonruntime.DecisionStop,
 					Condition: pythonadmission.ConditionEffectDenied,
-					Reason:    "preview listener blocked: requires active non-ask session",
+					Reason:    "preview listener blocked: requires an active write-capable session",
 				}
 			}
 			return pythonadmission.PolicyDecision{

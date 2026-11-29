@@ -7,9 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
-	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -48,64 +46,6 @@ type PythonExecutionResponse struct {
 // pytest, markdown-it) in the curated WASI image.
 type PythonRunner interface {
 	ExecuteCommand(ctx context.Context, req PythonExecutionRequest) (PythonExecutionResponse, error)
-}
-
-type portablePythonServiceRunner struct {
-	svc *portablepython.Service
-}
-
-// NewPortablePythonRunner adapts a live portablepython.Service to PythonRunner.
-func NewPortablePythonRunner(svc *portablepython.Service) PythonRunner {
-	if svc == nil {
-		return nil
-	}
-	return portablePythonServiceRunner{svc: svc}
-}
-
-func (r portablePythonServiceRunner) ExecuteCommand(ctx context.Context, req PythonExecutionRequest) (PythonExecutionResponse, error) {
-	if r.svc == nil {
-		return PythonExecutionResponse{}, fmt.Errorf("portable python runtime is not configured")
-	}
-	rootID := req.RootID
-	if rootID == "" {
-		rootID = "workspace"
-	}
-	var roots []pythondocuments.HostRootConfig
-	if req.RootPath != "" {
-		roots = []pythondocuments.HostRootConfig{{
-			ID:       rootID,
-			Dir:      req.RootPath,
-			ReadOnly: req.ReadOnly,
-		}}
-	}
-	resp, err := r.svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		Actor:    req.ToolCtx.Identity.Agent,
-		Surface:  "command",
-		ReadOnly: req.ReadOnly,
-		Mode:     req.Mode,
-		Code:     req.Code,
-		Script:   req.Script,
-		Module:   req.Module,
-		CLI:      req.CLI,
-		CWD:      req.CWD,
-		Args:     req.Args,
-		Env:      req.Env,
-		Stdin:    req.Stdin,
-		Roots:    roots,
-	})
-	if err != nil {
-		return PythonExecutionResponse{}, err
-	}
-	out := PythonExecutionResponse{
-		ExitCode: resp.ExitCode,
-		Stdout:   resp.Stdout,
-		Stderr:   resp.Stderr,
-	}
-	if resp.Stop != nil {
-		out.StopCode = string(resp.Stop.Code)
-		out.StopMsg = resp.Stop.Reason
-	}
-	return out, nil
 }
 
 func resolveDirectPythonOffered(r *ProgramRuntime, tool string, tc tools.ToolContext) bool {
