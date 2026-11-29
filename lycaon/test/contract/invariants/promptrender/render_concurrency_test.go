@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
@@ -67,6 +68,53 @@ func TestRenderMachineryIsRaceFree(t *testing.T) {
 	contractcheck.FailErr(t, "parallel coordinator kicks", err)
 	if sweep.rendered != len(representativeKicks) {
 		t.Fatalf("parallel coordinator kick renders = %d, want %d", sweep.rendered, len(representativeKicks))
+	}
+	t.Run("ordered-template-sweeps", checkTemplateSweepOrder)
+}
+
+func checkTemplateSweepOrder(t *testing.T) {
+	const source = "{% if allowed and enabled %}yes{% else %}no{% endif %}"
+	template, err := pongoplain.Compile(source)
+	contractcheck.FailErr(t, "compile condition template", err)
+	tracker := hoststate.NewCoverageTracker()
+	contractcheck.FailErr(t, "register condition template", tracker.RegisterTemplate("sweep.md", source, pongoplain.Isolated))
+	tracker.ObserveConditions(nil, nil)
+	defer tracker.Install()()
+
+	cases := []struct {
+		label   string
+		enabled bool
+	}{
+		{label: "first", enabled: true},
+		{label: "second", enabled: false},
+		{label: "third", enabled: true},
+	}
+	var sweeps []templateSweep
+	for _, c := range cases {
+		sweeps = append(sweeps, func(ctx context.Context, summary *CartesianSummary) error {
+			summary.markCase(c.label)
+			_, err := pongoplain.Execute(ctx, template, map[string]any{"allowed": true, "enabled": c.enabled})
+			return err
+		})
+	}
+	_, err = runTemplateSweeps(t.Context(), tracker, sweeps)
+	contractcheck.FailErr(t, "run parallel template sweeps", err)
+	conditions := tracker.Conditions()
+	if len(conditions) != 1 {
+		t.Fatalf("sweep conditions = %d, want 1", len(conditions))
+	}
+	type observation struct {
+		decision bool
+		label    string
+		count    int
+	}
+	var got []observation
+	for _, vector := range conditions[0].Vectors {
+		got = append(got, observation{decision: vector.Decision, label: vector.Case, count: vector.Count})
+	}
+	want := []observation{{decision: true, label: "first", count: 2}, {decision: false, label: "second", count: 1}}
+	if len(got) != len(want) || !slices.Contains(got, want[0]) || !slices.Contains(got, want[1]) {
+		t.Fatalf("sweep observations = %+v, want %+v", got, want)
 	}
 }
 

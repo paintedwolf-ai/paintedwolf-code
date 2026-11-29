@@ -148,28 +148,41 @@ func sweepSettings(knobs []casegen.Knob) []casegen.Setting {
 
 // runGuidanceCaseSweep renders every guidance case over sweepSettings and
 // checks each render's claims against the recipient's authority.
-func runGuidanceCaseSweep(ctx context.Context, s *Stock, sum *CartesianSummary) error {
+func runGuidanceCaseSweep(ctx context.Context, s *Stock, tracker *hoststate.CoverageTracker, sum *CartesianSummary) error {
 	e, err := newGuidanceCaseEnv(ctx, s)
 	if err != nil {
 		return err
 	}
+	sweeps := make([]templateSweep, 0, len(e.cases))
 	for _, c := range e.cases {
-		for _, set := range sweepSettings(c.knobs) {
-			id := "guidance case " + c.recipient + ":" + c.unit + casegen.Label(c.knobs, set)
-			sum.markCase(id)
-			r, err := c.render(ctx, e, set)
-			if err != nil {
-				return fmt.Errorf("%s: %w", id, err)
-			}
-			if strings.TrimSpace(r.text) == "" {
-				continue
-			}
-			sum.InjectAndGuidanceCount++
-			if r.recipientless {
-				continue
-			}
-			sum.Violations = append(sum.Violations, checkClaimsOnce(s, id, r.text, r.auth, r.mode, r.posture, toolvocabtest.SubjectSelfNow(), nil, nil, r.resolveNamed, r.backticks)...)
+		sweeps = append(sweeps, func(ctx context.Context, part *CartesianSummary) error {
+			return runGuidanceSettings(ctx, e, c, part)
+		})
+	}
+	parts, err := runTemplateSweeps(ctx, tracker, sweeps)
+	if err != nil {
+		return err
+	}
+	mergeInjectSummaries(sum, parts)
+	return nil
+}
+
+func runGuidanceSettings(ctx context.Context, e *guidanceCaseEnv, c guidanceCase, sum *CartesianSummary) error {
+	for _, set := range sweepSettings(c.knobs) {
+		id := "guidance case " + c.recipient + ":" + c.unit + casegen.Label(c.knobs, set)
+		sum.markCase(id)
+		r, err := c.render(ctx, e, set)
+		if err != nil {
+			return fmt.Errorf("%s: %w", id, err)
 		}
+		if strings.TrimSpace(r.text) == "" {
+			continue
+		}
+		sum.InjectAndGuidanceCount++
+		if r.recipientless {
+			continue
+		}
+		sum.Violations = append(sum.Violations, checkClaimsOnce(e.s, id, r.text, r.auth, r.mode, r.posture, toolvocabtest.SubjectSelfNow(), nil, nil, r.resolveNamed, r.backticks)...)
 	}
 	return nil
 }
