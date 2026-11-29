@@ -27,7 +27,7 @@ const (
 type LaunchPlan struct {
 	// PrepareStage verifies a stage immediately before the native helper releases its target.
 	// The returned acknowledgement runs only after the target exec is confirmed.
-	PrepareStage func(context.Context, int) (func(), error)
+	PrepareStage func(context.Context, int) (confine.ProcessDelivery, error)
 	Kind         LaunchKind
 	Subject      string
 	Confinement  *confine.Confinement

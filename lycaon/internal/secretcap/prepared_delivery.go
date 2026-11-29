@@ -120,3 +120,24 @@ func (d *PreparedDelivery) Commit(ctx context.Context) {
 		d.resolution.recordIDs(ctx, DeliveryHandedOff, d.ids, d.unlockID, d.localOnly)
 	})
 }
+
+// Unconfirmed retains the pending use when a released native target loses its acknowledgement.
+// A later confirmed stage can still establish that the same capability was handed off.
+func (d *PreparedDelivery) Unconfirmed() {
+	if d == nil {
+		return
+	}
+	d.once.Do(func() {
+		r := d.resolution
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.delivery == nil {
+			r.delivery = map[string]deliveryState{}
+		}
+		for id := range d.ids {
+			state := r.delivery[id]
+			state.unconfirmed = true
+			r.delivery[id] = state
+		}
+	})
+}

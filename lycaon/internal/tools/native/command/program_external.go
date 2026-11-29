@@ -123,12 +123,12 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	}
 	defer release()
 	if tctx.Effects.Secrets.HasBoundValues() {
-		opts.Launch.PrepareStage = func(ctx context.Context, _ int) (func(), error) {
+		opts.Launch.PrepareStage = func(ctx context.Context, _ int) (confine.ProcessDelivery, error) {
 			delivery, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx)
 			if err != nil {
 				return nil, toolrejection.HeldHandOffReject("command", err)
 			}
-			return func() { delivery.Commit(ctx) }, nil
+			return delivery, nil
 		}
 	}
 	opts.Started = func(pid int) { noteJobProcess(ctx, pid, launchArgv) }

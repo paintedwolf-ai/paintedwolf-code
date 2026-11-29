@@ -28,8 +28,9 @@ const (
 )
 
 type deliveryState struct {
-	outcome  string
-	redacted bool
+	outcome     string
+	redacted    bool
+	unconfirmed bool
 }
 
 // UseRecipient is one reviewed recipient as use history records it.
@@ -129,7 +130,7 @@ func (r *Resolution) recordIDs(ctx context.Context, delivery string, ids map[str
 	defer cancel()
 	for id := range ids {
 		state := r.delivery[id]
-		if state.outcome != "" {
+		if state.outcome != "" || state.unconfirmed && delivery != DeliveryHandedOff {
 			continue
 		}
 		state.outcome = delivery

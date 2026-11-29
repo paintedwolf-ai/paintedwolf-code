@@ -19,7 +19,7 @@ func deliveryFixtures(t *testing.T, tool string) (*Resolution, [2]string, func([
 		refs[i] = meta.Reference
 	}
 	ctx := t.Context()
-	input := "{Up}" + refs[0] + ":" + refs[1]
+	input := "{Up}" + refs[0] + ":" + refs[1] + ":" + refs[0] + ":public"
 	resolution, err := service.Resolve(ctx, map[string]any{"input": input}, ResolveContext{
 		ProjectID: testdbseed.DefaultProjectID, ToolName: tool, ToolCallID: "delivery-call"})
 	testutil.FailErr(t, "resolve private fixtures", err)
@@ -89,5 +89,23 @@ func TestProcessUseSettlesOnlyConfirmedStages(t *testing.T) {
 			release()
 			check([2]string{DeliveryHandedOff, DeliveryNotDispatched})
 		})
+	}
+}
+
+func TestProcessUseRetainsLostAcknowledgement(t *testing.T) {
+	for _, later := range []bool{false, true} {
+		r, refs, check := deliveryFixtures(t, "command")
+		first, err := r.PrepareProcessFields(t.Context(), []string{refs[0]})
+		testutil.FailErr(t, "prepare first target", err)
+		first.Unconfirmed()
+		want := DeliveryPending
+		if later {
+			next, err := r.PrepareProcessFields(t.Context(), []string{refs[0]})
+			testutil.FailErr(t, "prepare second target", err)
+			next.Commit(t.Context())
+			want = DeliveryHandedOff
+		}
+		r.Finish(t.Context())
+		check([2]string{want, DeliveryNotDispatched})
 	}
 }
