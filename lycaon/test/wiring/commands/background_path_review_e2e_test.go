@@ -10,6 +10,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -17,6 +19,10 @@ import (
 )
 
 func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
+	testutil.FailErr(t, "require confined command execution", confine.RequireApplied(confine.Enforcing()))
 	host := newProgramHost(t, gate.PostureBalanced)
 	outside := fspath.CanonicalPath(outsideCommandFolder(t))
 	target := filepath.Join(outside, "writer-output")
