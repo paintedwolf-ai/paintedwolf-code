@@ -369,19 +369,23 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 		}
 		return []Call{call}, true
 	case Loadable:
+		load := Load(call.Tool)
+		if _, hasLoaderSchema := r.ToolSchema(LoaderTool); hasLoaderSchema && !callArgsAdmitted(r, "", LoaderTool, load.Args) {
+			return nil, false
+		}
 		if call.Program != "" {
-			return []Call{Load(call.Tool), call}, true
+			return []Call{load, call}, true
 		}
 		if hasSchema {
 			if !callArgsAdmitted(r, "", call.Tool, canonicalMap(call.Args)) {
 				return nil, false
 			}
-			return []Call{Load(call.Tool), call}, true
+			return []Call{load, call}, true
 		}
 		if len(call.Args) > 0 {
-			return []Call{Load(call.Tool)}, true
+			return []Call{load}, true
 		}
-		return []Call{Load(call.Tool), call}, true
+		return []Call{load, call}, true
 	default:
 		return nil, false
 	}

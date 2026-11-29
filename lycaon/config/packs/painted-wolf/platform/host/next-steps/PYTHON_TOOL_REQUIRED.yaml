@@ -1,4 +1,4 @@
 steps:
   - tool: "python"
-    say: "{% if load %}Load the tool with {{ load }}, then run{% else %}Run{% endif %} this step with {{ call }} using `code`, `script`, or `module`."
-    otherwise: "Use an explicit project interpreter when project Python is permitted on this surface."
+    say: "{% if load %}Load the tool with {{ load }}, then run{% else %}Run{% endif %} the stopped step with {{ call }}."
+    otherwise: "Report that the stopped step cannot be resumed with the tools available here."

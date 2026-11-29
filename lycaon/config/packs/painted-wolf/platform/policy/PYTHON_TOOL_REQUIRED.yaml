@@ -12,7 +12,7 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:python_tool_routing
 message: use the direct Python tool for bare interpreter launches
 what: '{% if paintedwolf.command %}Bare {{ paintedwolf.command }} launch{% else %}Bare Python interpreter launch{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %} stopped before startup.'
-cause: The direct Python tool is offered on this surface.
+cause: The direct Python tool was offered when this step stopped.
 why: Earlier completed operations remain authoritative.
 fix: '{{ paintedwolf.next_steps }}'
 instead: Preserve earlier completed operations instead of replaying prior steps.

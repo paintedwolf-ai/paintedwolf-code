@@ -81,6 +81,7 @@ func runOARNextStepsMatrix(
 	if err != nil {
 		return err
 	}
+	runPythonRoutingMatrix(ctx, s, harness, cells, sum)
 	hookOutcomes, err := harness.RunLifecycleHookProducers(ctx, cells)
 	if err != nil {
 		return err
@@ -210,7 +211,7 @@ func buildOARAuthorityCells(
 		if ws.Excluded || ws.RootCount != 1 {
 			continue
 		}
-		pk := ws.ToolProfile + ":" + string(ws.Posture) + ":" + string(ws.Loading)
+		pk := ws.ToolProfile + ":" + string(ws.Posture) + ":" + string(ws.Loading) + ":" + string(ws.ParentSessionMode)
 		if seenWorkerProf[pk] >= 1 {
 			continue
 		}

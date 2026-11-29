@@ -67,18 +67,18 @@ func TestOARTrigger2CommandBareInterpreterRenderedPackRouting(t *testing.T) {
 	bp := stockBlockPlane(t)
 
 	cases := []struct {
-		name           string
-		reach          toolreach.Request
-		wantNextTools  []string
-		wantNeedArg    string
-		wantFixSubstr  string
-		forbidSubstrs  []string
+		name          string
+		reach         toolreach.Request
+		wantNextTools []string
+		wantNeedArg   string
+		wantFixSubstr string
+		forbidSubstrs []string
 	}{
 		{
 			name:          "python offered",
 			reach:         toolreach.Offered([]string{"command", "python"}),
 			wantNextTools: []string{"python"},
-			wantFixSubstr: "`python(…)` using `code`, `script`, or `module`",
+			wantFixSubstr: "Run the stopped step with `python(…)`",
 			forbidSubstrs: []string{"request_tools"},
 		},
 		{
@@ -89,7 +89,7 @@ func TestOARTrigger2CommandBareInterpreterRenderedPackRouting(t *testing.T) {
 			),
 			wantNextTools: []string{"request_tools", "python"},
 			wantNeedArg:   "python",
-			wantFixSubstr: `after loading it with ` + "`request_tools(need=\"python\")`",
+			wantFixSubstr: `Load the tool with ` + "`request_tools(need=\"python\")`",
 		},
 		{
 			name:          "python absent",
