@@ -71,8 +71,8 @@ func (r *Resolution) HoldsPersonValues() bool {
 
 // heldWithoutRelease names the selected person-held values that no reviewed
 // handoff covers and no redaction removed. Callers hold r.mu.
-func (r *Resolution) heldWithoutRelease(included func(string) bool) (names []string, held bool) {
-	for id := range r.selectedIDs(included) {
+func (r *Resolution) heldWithoutRelease(selected map[string]bool) (names []string, held bool) {
+	for id := range selected {
 		value := r.values[id]
 		if !value.custody.Held() || r.delivery[id].redacted {
 			continue

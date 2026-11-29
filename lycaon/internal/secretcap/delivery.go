@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,8 +28,9 @@ const (
 )
 
 type deliveryState struct {
-	outcome  string
-	redacted bool
+	outcome     string
+	redacted    bool
+	unconfirmed bool
 }
 
 // UseRecipient is one reviewed recipient as use history records it.
@@ -38,7 +40,11 @@ type UseRecipient struct {
 }
 
 // Withhold records a policy refusal before handoff.
-func (r *Resolution) Withhold(ctx context.Context) { r.recordDelivery(ctx, DeliveryWithheld, nil, "") }
+func (r *Resolution) Withhold(ctx context.Context) {
+	if r != nil {
+		r.recordIDs(ctx, DeliveryWithheld, r.selectedIDs(nil), "", false)
+	}
+}
 
 // Redacted marks only identities consumed by the rewritten transport fields.
 func (r *Resolution) Redacted(included func(string) bool) {
@@ -80,7 +86,17 @@ func (e *HeldUnreleasedError) Error() string {
 
 // Finish settles attempts that never reached a consumer, including canceled calls.
 func (r *Resolution) Finish(ctx context.Context) {
-	r.recordDelivery(ctx, DeliveryNotDispatched, nil, "")
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.pendingLaunches > 0 {
+		r.finishRequested = true
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+	r.recordIDs(ctx, DeliveryNotDispatched, r.selectedIDs(nil), "", false)
 }
 
 func (r *Resolution) selectedIDs(included func(string) bool) map[string]bool {
@@ -99,9 +115,9 @@ func (r *Resolution) selectedIDs(included func(string) bool) map[string]bool {
 	return ids
 }
 
-// recordDelivery settles each selected use once; a handoff records its
+// recordIDs settles each selected use once; a handoff records its
 // reviewed recipients and the unlock it used.
-func (r *Resolution) recordDelivery(ctx context.Context, delivery string, included func(string) bool, unlockID string) {
+func (r *Resolution) recordIDs(ctx context.Context, delivery string, ids map[string]bool, unlockID string, localOnly bool) {
 	if r == nil || r.service == nil {
 		return
 	}
@@ -112,9 +128,9 @@ func (r *Resolution) recordDelivery(ctx context.Context, delivery string, includ
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), secretHistoryTimeout)
 	defer cancel()
-	for id := range r.selectedIDs(included) {
+	for id := range ids {
 		state := r.delivery[id]
-		if state.outcome != "" {
+		if state.outcome != "" || state.unconfirmed && delivery != DeliveryHandedOff {
 			continue
 		}
 		state.outcome = delivery
@@ -129,6 +145,9 @@ func (r *Resolution) recordDelivery(ctx context.Context, delivery string, includ
 		params := db.UpdateManagedSecretDeliveryParams{Delivery: state.outcome, RecipientsJson: "[]", ID: v.useID}
 		if state.outcome == DeliveryHandedOff {
 			recipients, _ := r.releasedToLocked(v.fingerprint)
+			if localOnly {
+				recipients = slices.DeleteFunc(recipients, func(recipient secretmatch.Recipient) bool { return !recipient.IsLocal() })
+			}
 			params.RecipientsJson = useRecipientsJSON(recipients)
 			if v.custody.Held() {
 				params.UnlockID = sql.NullString{String: unlockID, Valid: unlockID != ""}

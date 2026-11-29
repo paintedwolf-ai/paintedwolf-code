@@ -10,7 +10,8 @@ import struct
 from . import nix_apparmor, payload_inventory
 
 FORMAT_VERSION = payload_inventory.FORMAT_VERSION
-ROLES = ("painted-wolf-code", "pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen", "pw-desktop-settings")
+ROLES = ("painted-wolf-code", "pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen", "pw-desktop-settings",
+         "pw-launch-entry", "pw-mount-intake-transition")
 MACHINES = {"x86_64": 62, "aarch64": 183}
 
 

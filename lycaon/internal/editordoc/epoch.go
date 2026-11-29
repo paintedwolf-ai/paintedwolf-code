@@ -109,7 +109,7 @@ func (c replicaCommitter) rebaseEpoch(ctx context.Context, id string) error {
 		h := entry.head
 		_, err = tx.ExecContext(ctx, `UPDATE editor_replica_heads SET epoch=?, host_client=?, filesystem_client=?, published_checkpoint=?,
 			checkpoint=?, checkpoint_revision=?, vector=?, published_revision=? WHERE document_id=?`,
-			h.Epoch, h.HostClient, h.FilesystemClient, h.PublishedCheckpoint, h.Checkpoint, h.CheckpointRevision, h.Vector, h.PublishedRevision, id)
+			h.Epoch, h.HostClient, h.FilesystemClient, s.store.bytes(&id, nil, "published_checkpoint", &h.PublishedCheckpoint), s.store.bytes(&id, nil, "checkpoint", &h.Checkpoint), h.CheckpointRevision, h.Vector, h.PublishedRevision, id)
 		return err
 	})
 	if err != nil {

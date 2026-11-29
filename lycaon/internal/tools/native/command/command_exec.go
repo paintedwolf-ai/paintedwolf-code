@@ -205,10 +205,11 @@ func runCommandForeground(
 	if bound.lease != nil {
 		spawnFacts.Network = bound.lease.ObservedHosts
 	}
-	if err := tctx.Effects.Secrets.HandOff(ctx, nil); err != nil {
+	if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 		bound.close(ctx)
 		return RunOutcome{}, toolrejection.HeldHandOffReject(toolName, err)
 	}
+	req.Launch.PrepareStage = tctx.ProcessStageDelivery(args, stages, toolName)
 	var drafts toolcontract.LaunchDrafts
 	var source commandSourceIdentity
 	req.BeforeStart = func(ctx context.Context) (hostcmd.SourceIdentity, error) {
@@ -221,6 +222,7 @@ func runCommandForeground(
 		return hostcmd.SourceIdentity{Revision: source.Revision, RootDigest: source.Root}, nil
 	}
 	index := watchIndex(tctx, confinement)
+	releaseHistory := tctx.Effects.Secrets.HoldLaunchSettlement(ctx)
 	handle, err := registry.StartPipeline(ctx, bgprocess.PipelineSpec{
 		IsCheck: tctx.Execution.VerificationCheck, Cwd: cwdDisplay,
 		SessionID: tctx.Identity.SessionID, RootSessionID: tctx.ChatSessionID(),
@@ -233,10 +235,12 @@ func runCommandForeground(
 		Facts:           spawnFacts,
 	})
 	if err != nil {
+		releaseHistory()
 		index.Release()
 		bound.close(ctx)
 		return RunOutcome{}, nameCatalogAlternates(commandStartError(err), tctx.Host.ExecutableAlternates)
 	}
+	registry.Lifecycle.OnExit(tctx.Identity.SessionID, handle, releaseHistory)
 	if directIPApplied {
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
 	}
