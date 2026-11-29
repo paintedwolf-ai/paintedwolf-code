@@ -11,7 +11,7 @@ import (
 // ProcessStageDelivery selects only the reference-bearing fields wired to each child.
 func (c ToolContext) ProcessStageDelivery(args map[string]any, stages []exec.Stage, tool string) func(context.Context, int) (func(), error) {
 	r := c.Effects.Secrets
-	if r == nil {
+	if !r.HasBoundValues() {
 		return nil
 	}
 	if c.Effects.CanonicalArgs != nil {

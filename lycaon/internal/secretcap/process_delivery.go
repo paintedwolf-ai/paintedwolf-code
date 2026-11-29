@@ -3,14 +3,18 @@ package secretcap
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/ptyinput"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
+// HasBoundValues reports whether this invocation resolved any capability.
+func (r *Resolution) HasBoundValues() bool { return r != nil && len(r.values) > 0 }
+
 // HoldLaunchSettlement lets later stages of an asynchronous command finish their own accounting.
 func (r *Resolution) HoldLaunchSettlement(ctx context.Context) func() {
-	if r == nil {
+	if !r.HasBoundValues() {
 		return func() {}
 	}
 	r.mu.Lock()
@@ -59,15 +63,23 @@ type terminalSpan struct {
 
 // TerminalDelivery binds the rendered PTY input to private capability offsets.
 type TerminalDelivery struct {
-	Payload    []byte
+	payload    []byte
 	resolution *Resolution
 	first      map[string]int
 }
 
+// Format prevents diagnostic formatting from exposing the pending PTY input.
+func (d TerminalDelivery) Format(state fmt.State, _ rune) {
+	_, _ = state.Write([]byte("<terminal input>"))
+}
+
+// Bytes returns the rendered bytes for the single PTY write.
+func (d TerminalDelivery) Bytes() []byte { return d.payload }
+
 func (r *Resolution) RenderTerminalInput(input string) (TerminalDelivery, error) {
 	if r == nil || len(r.terminalSpans) == 0 {
 		payload, err := ptyinput.ExpandControlInput(input)
-		return TerminalDelivery{Payload: payload, resolution: r}, err
+		return TerminalDelivery{payload: payload, resolution: r}, err
 	}
 	if r.Arguments["input"] != input {
 		return TerminalDelivery{}, errors.New("terminal input changed after resolution")
@@ -100,7 +112,7 @@ func (r *Resolution) RenderTerminalInput(input string) (TerminalDelivery, error)
 	if crossed {
 		return TerminalDelivery{}, errors.New("terminal control crosses a protected input boundary")
 	}
-	return TerminalDelivery{Payload: payload, resolution: r, first: first}, nil
+	return TerminalDelivery{payload: payload, resolution: r, first: first}, nil
 }
 
 // Prepare checks current authority and returns a receipt bound to the accepted byte count.

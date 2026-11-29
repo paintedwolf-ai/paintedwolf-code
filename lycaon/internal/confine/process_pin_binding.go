@@ -175,7 +175,7 @@ func ConfirmProcessLaunch(ctx context.Context, cmd *exec.Cmd) error {
 
 // ConfirmProcessLaunchWithDelivery prepares a delivery immediately before releasing
 // the native helper and acknowledges it only after the target exec succeeds.
-func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepare func() (func(), error)) error {
+func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepare func(context.Context) (func(), error)) error {
 	value, ok := processHandoffs.Load(cmd)
 	if !ok {
 		return fmt.Errorf("prepared launch handoff is absent")
@@ -204,15 +204,15 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 	if err := state.inputs.revalidate(ctx); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	var acknowledge func()
 	if prepare != nil {
-		acknowledge, err = prepare()
+		acknowledge, err = prepare(ctx)
 		if err != nil {
 			return err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if _, err := state.releaseWrite.Write([]byte{1}); err != nil {
 		return err

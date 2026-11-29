@@ -71,15 +71,14 @@ func (r *Resolution) HoldsPersonValues() bool {
 
 // heldWithoutRelease names the selected person-held values that no reviewed
 // handoff covers and no redaction removed. Callers hold r.mu.
-func (r *Resolution) heldWithoutRelease(selected map[string]bool, localOnly bool) (names []string, held bool) {
+func (r *Resolution) heldWithoutRelease(selected map[string]bool) (names []string, held bool) {
 	for id := range selected {
 		value := r.values[id]
 		if !value.custody.Held() || r.delivery[id].redacted {
 			continue
 		}
 		held = true
-		recipients, released := r.releasedToLocked(value.fingerprint)
-		if !released || localOnly && !slices.ContainsFunc(recipients, secretmatch.Recipient.IsLocal) {
+		if _, released := r.releasedToLocked(value.fingerprint); !released {
 			names = append(names, value.name)
 		}
 	}

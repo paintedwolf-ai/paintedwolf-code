@@ -37,7 +37,7 @@ func (r *Resolution) prepareDelivery(ctx context.Context, included func(string) 
 
 func (r *Resolution) prepareIDs(ctx context.Context, selected map[string]bool, recordRefusal, localOnly bool) (*PreparedDelivery, error) {
 	r.mu.Lock()
-	unreleased, held := r.heldWithoutRelease(selected, localOnly)
+	unreleased, held := r.heldWithoutRelease(selected)
 	var activeIDs []string
 	for id := range selected {
 		if !r.delivery[id].redacted {
@@ -109,11 +109,13 @@ func (d *PreparedDelivery) Commit(ctx context.Context) {
 		return
 	}
 	d.once.Do(func() {
-		d.resolution.mu.Lock()
-		_, held := d.resolution.heldWithoutRelease(d.ids, d.localOnly)
-		d.resolution.mu.Unlock()
-		if held && d.unlockID != "" {
-			d.resolution.unlocks.UseIfCurrent(d.resolution.access.ChatSessionID, d.unlockID)
+		if d.unlockID != "" {
+			d.resolution.mu.Lock()
+			_, held := d.resolution.heldWithoutRelease(d.ids)
+			d.resolution.mu.Unlock()
+			if held {
+				d.resolution.unlocks.UseIfCurrent(d.resolution.access.ChatSessionID, d.unlockID)
+			}
 		}
 		d.resolution.recordIDs(ctx, DeliveryHandedOff, d.ids, d.unlockID, d.localOnly)
 	})
