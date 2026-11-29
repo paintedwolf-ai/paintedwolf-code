@@ -55,3 +55,15 @@ func waitForCrashStaging(t *testing.T, h *Harness, crashed map[string]string, de
 	// Commit observation can precede visibility through the read pool.
 	testutil.WaitFor(t, "source snapshot sweep commits staging cleanup", settled)
 }
+
+// checkCrashedSourceStaging verifies disposal of unpublished rows from the exited child.
+func checkCrashedSourceStaging(t *testing.T, crashed map[string]string, run crashRun) {
+	t.Helper()
+	for key := range crashed {
+		_, first := run.boot1["source_manifest_staging"][key]
+		_, second := run.boot2["source_manifest_staging"][key]
+		if first || second {
+			t.Errorf("orphan source staging row %s remains after boot (first: %t, second: %t)", key, first, second)
+		}
+	}
+}
