@@ -1,0 +1,15 @@
+name: BriefingFailureStage
+go_const_prefix: BriefingFailureStage
+values:
+  - id: queue
+    comment: The attempt was waiting for execution.
+  - id: admission
+    comment: The attempt was being admitted to execute.
+  - id: evidence_reconciliation
+    comment: The host was reconciling evidence before a model call.
+  - id: screening
+    comment: The host was checking material before sending it to a model.
+  - id: generation
+    comment: The model was generating the section.
+  - id: parse
+    comment: The generated text was being checked against its contract.

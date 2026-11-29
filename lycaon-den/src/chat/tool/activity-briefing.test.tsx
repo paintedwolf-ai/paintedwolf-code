@@ -55,7 +55,7 @@ function snapshot(over: Partial<BriefingSnapshot>, summary: Record<string, strin
     status: "complete",
     pending_sections: [],
     outcome: { state: "unknown" },
-    error_code: "",
+    section_failures: [], error_code: "",
     error_message: "",
     result: Object.keys(summary).length
       ? {
@@ -172,13 +172,15 @@ describe("useActivityBriefingSlots", () => {
         revision: "5",
         status: "failed",
         error_code: "generation_failed",
-        error_message: "purpose [admission]: admission failed (utility slot busy); change [screening]: protected content withheld",
+        error_message: "host diagnostics",
+        section_failures: [
+          { section_id: "purpose", stage: "admission", kind: "slot_busy" },
+          { section_id: "change", stage: "screening", kind: "screening_failed" },
+        ],
       }),
     });
     await waitFor(() =>
-      expect(view.container.querySelector('[data-section="outcome"]')?.textContent).toContain(
-        "Outcome: Screening: protected content withheld.",
-      ),
+      expect(view.container.querySelector('[data-section="outcome"]')?.getAttribute("data-failure-kind")).toBe("screening_failed"),
     );
     expect(part().status).toBe("completed");
   });

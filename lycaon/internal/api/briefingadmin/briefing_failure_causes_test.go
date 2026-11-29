@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -88,7 +89,7 @@ func (p twoSectionProfile) Resolve(_ context.Context, target briefing.Target) (b
 	}
 	return briefing.Request{
 		ProjectID: target.ProjectID, ProjectDir: target.ProjectDir, ProfileID: p.ID(), Version: p.Version(),
-		TargetKey: ref.Key, TargetKind: "activity", TargetJSON: string(target.Ref), ScopeFingerprint: ref.Key,
+		TargetKey: ref.Key, TargetKind: briefing.TargetActivity, TargetJSON: string(target.Ref), ScopeFingerprint: ref.Key,
 		Manual: target.Manual, Policy: p.policy,
 		Sections: []briefing.SectionPlan{sec("purpose", ref.Purpose), sec("change", ref.Change)},
 	}, nil
@@ -203,15 +204,18 @@ func TestRealGeneratorBusySlotAndManualFallbackAcrossStoreAndSSE(t *testing.T) {
 	if lite.calls.Load() != 0 || coord.calls.Load() != 0 {
 		t.Fatalf("busy slot invoked provider: lite=%d coord=%d", lite.calls.Load(), coord.calls.Load())
 	}
+	wantFailures := []wire.BriefingSectionFailure{
+		{SectionID: "purpose", Stage: wire.BriefingFailureStageAdmission, Kind: wire.BriefingFailureKindSlotBusy},
+		{SectionID: "change", Stage: wire.BriefingFailureStageAdmission, Kind: wire.BriefingFailureKindSlotBusy},
+	}
 	if failedSSE.Status != "failed" || failedSSE.ErrorCode != briefing.CodeGenerationFailed ||
-		!strings.Contains(failedSSE.ErrorMessage, "purpose [admission]: admission failed") ||
-		!strings.Contains(failedSSE.ErrorMessage, "change [admission]: admission failed") {
+		!slices.Equal(failedSSE.SectionFailures, wantFailures) {
 		t.Fatalf("live SSE snapshot lost admission cause: %+v", failedSSE)
 	}
 
 	// Fresh automatic read during cooldown returns the stored admission failure without calling the model.
 	storedSnap := postBriefing(t, router, proj.ID, target, "automatic")
-	if storedSnap.Status != "failed" || storedSnap.ErrorMessage != failedSSE.ErrorMessage || lite.calls.Load() != 0 {
+	if storedSnap.Status != "failed" || !slices.Equal(storedSnap.SectionFailures, wantFailures) || lite.calls.Load() != 0 {
 		t.Fatalf("stored snapshot mismatch: %+v", storedSnap)
 	}
 
@@ -221,7 +225,8 @@ func TestRealGeneratorBusySlotAndManualFallbackAcrossStoreAndSSE(t *testing.T) {
 	target2 := twoSectionTarget{Key: "cmd-2", Purpose: "run-tests-2", Change: "fail-change"}
 	_ = postBriefing(t, router, proj.ID, target2, "automatic")
 	partialFail := <-hub.snapshots
-	if partialFail.Status != "failed" || !strings.Contains(partialFail.ErrorMessage, "change [generation]: provider request failed") {
+	wantPartial := []wire.BriefingSectionFailure{{SectionID: "change", Stage: wire.BriefingFailureStageGeneration, Kind: wire.BriefingFailureKindProviderFailed}}
+	if partialFail.Status != "failed" || !slices.Equal(partialFail.SectionFailures, wantPartial) {
 		t.Fatalf("expected change provider failure, got %+v", partialFail)
 	}
 	if coord.calls.Load() != 0 {

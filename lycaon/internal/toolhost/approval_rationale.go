@@ -105,7 +105,7 @@ func (a *approvalRationaleAttacher) run(parent context.Context, req toolapproval
 	snap, err := a.deps.Engine.Request(ctx, briefing.Request{
 		ProjectID: identity.ProjectID, ProjectDir: req.ToolContext.ActiveRootPath(),
 		ProfileID: ApprovalProfileID, Version: approvalProfileVersion, TargetKey: req.CheckpointID,
-		TargetKind: "effect", TargetJSON: approvalTarget(req), ScopeFingerprint: identity.ToolCallID,
+		TargetKind: briefing.TargetEffect, TargetJSON: approvalTarget(req), ScopeFingerprint: identity.ToolCallID,
 		Policy: briefing.ApprovalPolicy, Sections: []briefing.SectionPlan{section},
 	})
 	if err != nil {
