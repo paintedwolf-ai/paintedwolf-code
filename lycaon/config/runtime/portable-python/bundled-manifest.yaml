@@ -6,11 +6,10 @@
 #     Pillow 11.1.0 + lxml 5.3.0 + regex 2024.11.6 + NumPy 1.26.4 + pandas 2.2.3) and paired
 #     cumulative deterministic checked-hash .pyc image pp-cpython-3.12.0-wasi-1d990859f4afeed1
 #     (67 public distributions, 99 total, 7855 .pyc files, bundled DejaVu 2.37 Unicode TrueType fonts).
-#   - Production HTTPS release URLs below document the future published release locations
-#     (release publication dependency). During development, staging resolves the exact
-#     SHA-256-verified retained producer artifacts from PW_PORTABLE_PYTHON_ARTIFACT_DIR or
-#     ~/.local/share/paintedwolf-portable-python/results/cumulative/{image,engine}/ before
-#     falling back to HTTPS fetch, and fails closed if neither verified source is obtainable.
+#   - The published HTTPS release is used for normal staging. Development can
+#     use matching retained archives via PW_PORTABLE_PYTHON_ARTIFACT_DIR or
+#     ~/.local/share/paintedwolf-portable-python/results/cumulative/{image,engine}/.
+#     Staging verifies the pinned digests for either source.
 portable_python_engine:
   version: 3.12.0+paintedwolf.5
   origin: downstream
