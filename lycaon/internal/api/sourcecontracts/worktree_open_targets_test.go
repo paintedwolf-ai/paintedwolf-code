@@ -12,6 +12,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
@@ -72,7 +73,7 @@ func TestWorktreeOpenTargetsHistoricalDiffsRenamesAndSiblingProvenance(t *testin
 	testutil.FailErr(t, "edit unstaged.go", os.WriteFile(filepath.Join(workerDir, "pkg", "unstaged.go"), []byte("package pkg\nconst unstaged = \"worker-unstaged-v2\"\n"), 0o644))
 
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
-	docStore := editordoc.NewStore(database)
+	docStore := editordoctest.NewStore(database)
 	var docs *editordoc.Service
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
 		docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects)

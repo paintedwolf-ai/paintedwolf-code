@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
@@ -189,7 +190,7 @@ func TestSQLLifecycleMutationsProtectDirtyEditorDocuments(t *testing.T) {
 			DocumentState: editordoc.DocumentState{UpdatedAt: now},
 		},
 	}
-	testutil.FailErr(t, "insert dirty document", editordoc.NewStore(sqlDB).Insert(ctx, document))
+	testutil.FailErr(t, "insert dirty document", editordoctest.NewStore(sqlDB).Insert(ctx, document))
 
 	_, err = reg.DetachRoot(ctx, p.ID, root.ID)
 	if !errors.Is(err, project.ErrRootBusy) {

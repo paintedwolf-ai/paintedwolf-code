@@ -23,10 +23,6 @@ type Store struct {
 	people  *peoplestore.Store
 }
 
-func NewStore(database storedb.Handle) *Store {
-	return NewStoreAt(database, storedb.DataDir(database))
-}
-
 func NewStoreAt(database storedb.Handle, dataDir string) *Store {
 	located, ok := database.(interface{ DataDir() string })
 	return &Store{db: database, dataDir: dataDir, memory: ok && located.DataDir() == "" && dataDir == "", people: peoplestore.New(database)}

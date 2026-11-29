@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -90,7 +91,7 @@ func NewSecretSpanFixture(t *testing.T) SecretSpanFixture {
 	srv := NewTestServer(t, WithSessionStore(repositories), func(d *hostapi.Dependencies) {
 		d.Host.Events = hub
 		sourceHistory16 := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
-		d.Source.EditorDocuments = editordoc.New(editordoc.NewStore(database), sourceHistory16, sourceHistory16.History, d.Core.Projects)
+		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), sourceHistory16, sourceHistory16.History, d.Core.Projects)
 		d.Approvals.SecretSpans = secretspan.New(matcher)
 		d.Approvals.ManagedSecrets = secretcap.NewWithStore(database, values, matcher.Remember)
 		d.Approvals.ApprovalGate = settings.NewRuleApprovalGate(approvals, settingstest.EmptySources())
