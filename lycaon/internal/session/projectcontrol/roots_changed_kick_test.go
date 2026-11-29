@@ -245,7 +245,7 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	externalHidden := false
 	prof.SetCommandExternalHidden(func() bool { return externalHidden })
 
-	renderPrompt := func(surface prompts.AgentPromptSurface) string {
+	renderPrompt := func(surface prompts.AgentPromptSurface) bool {
 		profilesList, err := sandbox.LoadToolProfiles()
 		testutil.FailErr(t, "load tool profiles", err)
 		reader, err := prompts.NewReader(prompts.HostFacts{
@@ -263,9 +263,9 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 		prompts.MergeWorkspaceRootsVars(occ, roots, created.Roots[0].ID)
 		vars, err := prompts.Vars(reader, occ)
 		testutil.FailErr(t, "vars", err)
-		out, err := engine.Render(ctx, "partials/command-surface.md", vars)
+		_, err = engine.Render(ctx, "partials/command-surface.md", vars)
 		testutil.FailErr(t, "render command-surface", err)
-		return out
+		return vars["reviews_confined_writes"] == true
 	}
 
 	// Turn 1: device posture is balanced and no repository overlay exists.
@@ -273,7 +273,9 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	if surface1.Posture != gate.PostureBalanced {
 		t.Fatalf("turn 1 posture = %q want balanced", surface1.Posture)
 	}
-	_ = renderPrompt(surface1)
+	if renderPrompt(surface1) {
+		t.Fatal("balanced posture published the strict write-review fact")
+	}
 	if _, ok := kicks.PeekPendingKickID(sess.ID); ok {
 		t.Fatal("initial turn queued a posture change notice")
 	}
@@ -288,9 +290,8 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	if surface2.Posture != gate.PostureStrict {
 		t.Fatalf("turn 2 posture = %q want strict", surface2.Posture)
 	}
-	prompt2 := renderPrompt(surface2)
-	if !strings.Contains(prompt2, "Declared writes outside these folders and scratch are reviewed.") {
-		t.Fatalf("turn 2 prompt kept non-strict copy:\n%s", prompt2)
+	if !renderPrompt(surface2) {
+		t.Fatal("strict posture omitted the confined write-review fact")
 	}
 	if got := kicks.TakePendingKickIDUnless(sess.ID, nil); got != "coordinator-posture-changed" {
 		t.Fatalf("pending kick after overlay tightening = %q want coordinator-posture-changed", got)
