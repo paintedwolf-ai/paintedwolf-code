@@ -1,6 +1,7 @@
 package pongoplain
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -62,6 +63,8 @@ type BranchRecorder struct {
 	Partition         func(scope map[string]any) string
 	Label             func() string
 	Conditions        map[string]*ConditionHit
+	// SelectRecorder can route a render to a context-scoped recorder.
+	SelectRecorder func(context.Context) *BranchRecorder
 	// Rendered counts executions of each named template, root or included.
 	Rendered map[string]int
 }
