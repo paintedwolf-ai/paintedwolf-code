@@ -221,7 +221,8 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.Runtime, Checkpoints: b.Checkpoints, Authz: b.Authz,
 		InvokingSessionID: invokingSessionID, Key: reviewKey, ToolCallID: in.ToolCallID,
-		ProjectID: in.ProjectID, Tool: "write_root",
+		ReservationID: in.ReviewExecutionID,
+		ProjectID:     in.ProjectID, Tool: "write_root",
 		AskFamily: authzledger.AskFamilyWriteRoot, CheckpointLabel: "write-root",
 		BuildCard: func() (sandboxAskCard, error) {
 			return b.buildWriteRootCard(in, invokingSessionID, rootSessionID, projectDir, proposed, subject, decision, approvalMatches, creation)

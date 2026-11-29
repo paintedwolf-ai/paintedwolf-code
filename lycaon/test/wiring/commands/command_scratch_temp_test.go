@@ -65,19 +65,16 @@ func TestApprovedSharedTempRecordsWhatWasTouched(t *testing.T) {
 	}
 	s := newProgramHost(t, gate.PostureBalanced).programWithArgs(t, args, wire.CreateSessionRequest{}, "")
 	t.Setenv("TMPDIR", temp)
-	cards := runCommandWithApprovals(t, s, "recommended")
-	plan := cards[0].ToolApproval.Plan
+	cards := runCommandWithApprovals(t, s, "recommended", "recommended")
+	for i, want := range []string{loose, output} {
+		plan := cards[i].ToolApproval.Plan
+		if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet ||
+			len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != want {
+			t.Fatalf("shared temp review for %q = %+v", want, plan)
+		}
+	}
 	if outcome := s.outcome(t, "program-1"); outcome.Status != 0 {
 		t.Fatalf("shared temp program = %+v", outcome)
-	}
-	if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet ||
-		!slices.ContainsFunc(plan.Subject.Targets, func(target wire.ApprovalTarget) bool { return target.Label == loose }) {
-		t.Fatalf("shared temp review = %+v", plan)
-	}
-	for _, target := range plan.Subject.Targets {
-		if target.Label != loose && target.Label != output {
-			t.Fatalf("shared temp review included an unexpected target %q", target.Label)
-		}
 	}
 	anchors := s.chatAnchors(t)
 	want := []string{outsideRel(t, folder), outsideRel(t, loose)}
