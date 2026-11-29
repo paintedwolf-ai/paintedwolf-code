@@ -4,6 +4,7 @@ package contract
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
