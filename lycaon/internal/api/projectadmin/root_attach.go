@@ -51,7 +51,7 @@ func (s *Roots) HandleAttachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		s.afterRootAttached(r.Context(), id, change.Added.Path)
 	}
 	s.Verification.detectVerifyAsync(r.Context(), id)
-	s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, project.RootRefsFrom(change.Before), project.RootRefsFrom(change.After))
+	s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, change.Before.SourceRoots(), change.After.SourceRoots())
 	s.Sessions.Chats.ReopenOrientation(r.Context(), id, s.Sessions.Coordinator.Runtime.Board())
 	s.Projects.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, change.After)
 	httpio.WriteJSON(w, http.StatusCreated, project.ToAPI(change.After))
@@ -87,7 +87,7 @@ func (s *Roots) HandleUpdateProjectRoot(w http.ResponseWriter, r *http.Request) 
 	s.sourceViews.InvalidateProjectSourceViews(id)
 	s.Sessions.ProjectControl.InvalidateSessionWorkspacePaths(r.Context(), id)
 	if change.RootContextChanged {
-		s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, project.RootRefsFrom(change.Before), project.RootRefsFrom(change.After))
+		s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, change.Before.SourceRoots(), change.After.SourceRoots())
 	}
 	if change.RootContextChanged {
 		s.sourceWatch.ScheduleSourceInventory(r.Context(), id)

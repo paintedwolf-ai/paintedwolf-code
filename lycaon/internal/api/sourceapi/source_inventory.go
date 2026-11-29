@@ -65,7 +65,7 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 	inventory := s.SourceInventory
 	req := sourceInventoryRequest(p)
 	s.background.Go(parent, func(ctx context.Context) {
-		for _, root := range p.Roots {
+		for _, root := range req.Roots {
 			if err := sourcecatalog.Process().Directories.WarmNavigation(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}); err != nil {
 				s.responses.Logger.WarnContext(ctx, "source structure", "project_id", p.ID, "root", root.ID, "err", err)
 			}
@@ -73,7 +73,7 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 		if inventory == nil || len(req.Roots) == 0 {
 			return
 		}
-		for _, root := range p.Roots {
+		for _, root := range req.Roots {
 			if err := sourcecatalog.Process().Directories.AwaitNavigation(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}); err != nil {
 				s.responses.Logger.WarnContext(ctx, "source structure", "project_id", p.ID, "root", root.ID, "err", err)
 				return
