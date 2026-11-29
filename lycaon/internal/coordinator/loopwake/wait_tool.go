@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"time"
 
@@ -40,7 +41,7 @@ type WaitToolDeps struct {
 	ProfileConditions map[string]map[string]bool
 	SecretMatcher     *secretmatch.Matcher
 	RuntimeContext    context.Context
-	Clock             awaitstore.Clock
+	Clock             commandprogram.Clock
 	// WorkerKnown reports whether handle names a worker of the session, or a
 	// job of it that runs no worker round.
 	WorkerKnown func(ctx context.Context, sessionID, handle string) bool
@@ -74,7 +75,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 	if deps.Watches != nil {
 		loop.SetWatchStore(deps.Watches)
 	}
-	if deps.Clock.NowFunc != nil || deps.Clock.NewTimerFunc != nil {
+	if deps.Clock != nil {
 		loop.SetClock(deps.Clock)
 	}
 	return reg.Register("wait", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (outStr string, retErr error) {
@@ -112,7 +113,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 			return executeWatchWait(ctx, loop, deps, args, tctx, request)
 		}
 		if len(request.ProcessHandles) > 0 {
-			winner, ready := loop.processConditionOutcome(tctx.Identity.SessionID, awaitstore.Condition{
+			winner, ready := loop.processConditionOutcome(ctx, tctx.Identity.SessionID, awaitstore.Condition{
 				Kind: "process_done", Handles: request.ProcessHandles,
 			})
 			if ready {

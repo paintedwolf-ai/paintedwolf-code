@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -22,24 +21,22 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 
 	var phaseMu sync.Mutex
 	var phases []awaitstore.PhaseRecord
-	unsub := awaitstore.RegisterPhaseObserver(func(rec awaitstore.PhaseRecord) {
+	phaseCtx := awaitstore.WithPhaseObserver(t.Context(), func(rec awaitstore.PhaseRecord) {
 		phaseMu.Lock()
 		phases = append(phases, rec)
 		phaseMu.Unlock()
 	})
-	defer unsub()
 
 	// 1. Published terminal report before wait: 0 park, 0 lease, 0 timer ticks, 1 transcript observation.
 	handle1, comp1 := h.startAndSettleJob(h.sess.ID, "stdout-stream-alpha\n", "stderr-stream-beta\n")
-	h.procCtrl.HandleCommandCompletion(t.Context(), comp1)
-	dispatchedAt := h.now.Add(-15 * time.Millisecond)
-	msgs := h.runAgentToolTurn(awaitstore.WithDispatchTime(t.Context(), dispatchedAt), api.ToolCall{
+	h.procCtrl.HandleCommandCompletion(phaseCtx, comp1)
+	msgs := h.runAgentToolTurn(phaseCtx, api.ToolCall{
 		ID:   "wait-published-1",
 		Name: "wait",
 		Args: map[string]any{"until_complete": true, "conditions": []any{map[string]any{"kind": "process_done", "handles": []any{handle1}}}},
 	})
-	if h.parkCalls.Load() != 0 || h.timerTicks.Load() != 0 {
-		t.Fatalf("published wait parked=%d ticks=%d", h.parkCalls.Load(), h.timerTicks.Load())
+	if h.parkCalls.Load() != 0 || h.clock.Pending() != 0 {
+		t.Fatalf("published wait parked=%d ticks=%d", h.parkCalls.Load(), h.clock.Pending())
 	}
 	activeLeases, err := h.waitStore.Active(t.Context())
 	testutil.FailErr(t, "active leases after ready wait", err)
@@ -60,7 +57,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	}
 	// Duplicate terminal signal cannot redeliver or emit unsolicited guidance.
 	h.unsolicited.Store(0)
-	h.procCtrl.HandleCommandCompletion(t.Context(), comp1)
+	h.procCtrl.HandleCommandCompletion(phaseCtx, comp1)
 	if h.unsolicited.Load() != 0 {
 		t.Fatalf("duplicate completion emitted %d unsolicited signals", h.unsolicited.Load())
 	}
@@ -75,14 +72,14 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 
 	raceDone := make(chan []api.Message, 1)
 	go func() {
-		raceDone <- h.runAgentToolTurn(t.Context(), api.ToolCall{
+		raceDone <- h.runAgentToolTurn(phaseCtx, api.ToolCall{
 			ID:   "wait-held-admission-2",
 			Name: "wait",
 			Args: map[string]any{"until_complete": true, "conditions": []any{map[string]any{"kind": "process_done", "handles": []any{handle2}}}},
 		})
 	}()
 	<-entered
-	h.procCtrl.HandleCommandCompletion(t.Context(), comp2)
+	h.procCtrl.HandleCommandCompletion(phaseCtx, comp2)
 	h.credGate.mu.Lock()
 	h.credGate.entered, h.credGate.release = nil, nil
 	h.credGate.mu.Unlock()
@@ -112,8 +109,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 		},
 	})
 	testutil.FailErr(t, "start running job", err)
-	h.timerTicks.Store(0)
-	_ = h.runAgentToolTurn(t.Context(), api.ToolCall{
+	_ = h.runAgentToolTurn(phaseCtx, api.ToolCall{
 		ID:   "wait-running-3",
 		Name: "wait",
 		Args: map[string]any{"until_complete": true, "conditions": []any{map[string]any{"kind": "process_done", "handles": []any{runningHandle}}}},
@@ -126,9 +122,9 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	close(jobRelease)
 	_, _, err = h.bg.Lifecycle.Wait(t.Context(), h.sess.ID, runningHandle)
 	testutil.FailErr(t, "wait running job exit", err)
-	h.procCtrl.HandleCommandCompletion(t.Context(), bgprocess.Completion{
+	h.procCtrl.HandleCommandCompletion(phaseCtx, bgprocess.Completion{
 		SessionID: h.sess.ID, Handle: runningHandle, OriginTool: "command",
-		TerminationReason: bgprocess.TerminationExited, FinishedAt: h.now,
+		TerminationReason: bgprocess.TerminationExited, FinishedAt: h.clock.Now(),
 		Tail: "live-wake-output", ExitObservation: &bgprocess.ExitObservation{},
 	})
 	resumedCond := <-h.resumeDone
@@ -139,7 +135,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 
 	// 4. Termination before report publication: finished job with unpublished report parks instead of returning empty.
 	handle4, comp4 := h.startAndSettleJob(h.sess.ID, "unpublished-then-published\n", "")
-	_ = h.runAgentToolTurn(t.Context(), api.ToolCall{
+	_ = h.runAgentToolTurn(phaseCtx, api.ToolCall{
 		ID:   "wait-unpub-4",
 		Name: "wait",
 		Args: map[string]any{"until_complete": true, "conditions": []any{map[string]any{"kind": "process_done", "handles": []any{handle4}}}},
@@ -149,7 +145,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	if len(activeLeases) != 1 {
 		t.Fatalf("finished job with unpublished report did not arm lease: %+v", activeLeases)
 	}
-	h.procCtrl.HandleCommandCompletion(t.Context(), comp4)
+	h.procCtrl.HandleCommandCompletion(phaseCtx, comp4)
 	resumed4 := <-h.resumeDone
 	h.loop.Turns.WaitForAsyncTurns(t.Context())
 	if !strings.Contains(resumed4.Report, "unpublished-then-published") {
@@ -159,7 +155,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	// 5. Missing and wrong-session handles + 6. wait/output competition + 7. Restart recovery.
 	otherHandle, _ := h.startAndSettleJob("other-session", "foreign-secret", "")
 	for _, bad := range []string{"missing-handle", otherHandle} {
-		badMsgs := h.runAgentToolTurn(t.Context(), api.ToolCall{
+		badMsgs := h.runAgentToolTurn(phaseCtx, api.ToolCall{
 			ID:   "wait-bad-" + bad,
 			Name: "wait",
 			Args: map[string]any{"timeout_ms": 1000, "conditions": []any{map[string]any{"kind": "process_done", "handles": []any{bad}}}},
@@ -177,11 +173,11 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 
 	// Competition with command_output + restart recovery.
 	handle6, comp6 := h.startAndSettleJob(h.sess.ID, "shared-stream-6\n", "")
-	_ = h.runAgentToolTurn(t.Context(), api.ToolCall{
+	_ = h.runAgentToolTurn(phaseCtx, api.ToolCall{
 		ID: "out-6", Name: "command_output", Args: map[string]any{"handle": handle6},
 	})
-	h.procCtrl.HandleCommandCompletion(t.Context(), comp6)
-	compMsgs := h.runAgentToolTurn(t.Context(), api.ToolCall{
+	h.procCtrl.HandleCommandCompletion(phaseCtx, comp6)
+	compMsgs := h.runAgentToolTurn(phaseCtx, api.ToolCall{
 		ID:   "wait-comp-6",
 		Name: "wait",
 		Args: map[string]any{"until_complete": true, "conditions": []any{map[string]any{"kind": "process_done", "handles": []any{handle6}}}},
@@ -204,7 +200,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	})
 	testutil.FailErr(t, "arm restart lease", err)
 	h.procCtrl.SetLoop(nil, nil)
-	h.procCtrl.HandleCommandCompletion(t.Context(), comp7)
+	h.procCtrl.HandleCommandCompletion(phaseCtx, comp7)
 	restarted := h.newLoopEngine()
 	restarted.Subscriptions.SetWaitStore(h.waitStore)
 	t.Cleanup(func() { restarted.ForgetSession(context.Background(), h.sess.ID) })

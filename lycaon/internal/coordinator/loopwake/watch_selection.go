@@ -97,7 +97,7 @@ func mapWatchReject(err error) error {
 
 func evaluateDirectCondition(ctx context.Context, loop *WaitSubscriptions, sessionID string, request waitRequest, triggers []WaitTrigger) *awaitstore.Condition {
 	if len(request.ProcessHandles) > 0 {
-		if winner, ready := loop.processConditionOutcome(sessionID, awaitstore.Condition{Kind: "process_done", Handles: request.ProcessHandles}); ready {
+		if winner, ready := loop.processConditionOutcome(ctx, sessionID, awaitstore.Condition{Kind: "process_done", Handles: request.ProcessHandles}); ready {
 			return &winner
 		}
 	}

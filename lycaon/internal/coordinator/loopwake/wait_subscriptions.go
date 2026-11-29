@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -31,7 +32,7 @@ type WaitSubscriptions struct {
 	deps       WaitSubscriptionsDeps
 	waitStore  *awaitstore.Store
 	watchStore *watch.Store
-	clockVal   awaitstore.Clock
+	clockVal   commandprogram.Clock
 	// parkedPrograms holds each session's parked command call.
 	parkedPrograms    sync.Map
 	lostProgramResult func(ctx context.Context, sessionID, programID string) (string, error)
@@ -63,7 +64,7 @@ func (l *WaitSubscriptions) SetWaitStore(store *awaitstore.Store) {
 	l.waitStore = store
 	l.depsMu.Unlock()
 }
-func (l *WaitSubscriptions) SetClock(c awaitstore.Clock) {
+func (l *WaitSubscriptions) SetClock(c commandprogram.Clock) {
 	if l == nil {
 		return
 	}
@@ -71,12 +72,15 @@ func (l *WaitSubscriptions) SetClock(c awaitstore.Clock) {
 	l.clockVal = c
 	l.depsMu.Unlock()
 }
-func (l *WaitSubscriptions) clock() awaitstore.Clock {
+func (l *WaitSubscriptions) clock() commandprogram.Clock {
 	if l == nil {
-		return awaitstore.Clock{}
+		return commandprogram.SystemClock()
 	}
 	l.depsMu.RLock()
 	defer l.depsMu.RUnlock()
+	if l.clockVal == nil {
+		return commandprogram.SystemClock()
+	}
 	return l.clockVal
 }
 func (l *WaitSubscriptions) durableWaitStore() *awaitstore.Store {
@@ -177,7 +181,7 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	l.Waits.breakSleep(ctx, sessionID, string(anchor.WorkerTaskFinished), false)
 	l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 }
-func (l *WaitSubscriptions) processConditionOutcome(sessionID string, condition awaitstore.Condition) (awaitstore.Condition, bool) {
+func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, sessionID string, condition awaitstore.Condition) (awaitstore.Condition, bool) {
 	deps := l.loopDeps()
 	now := l.clock().Now()
 	for _, handle := range condition.Handles {
@@ -186,7 +190,7 @@ func (l *WaitSubscriptions) processConditionOutcome(sessionID string, condition 
 			known, running = deps.ProcessState(sessionID, handle)
 		}
 		if known && running {
-			awaitstore.EmitPhaseRecord(context.Background(), awaitstore.PhaseRecord{
+			awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 				SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
 				Outcome: "running", RecordedAt: now,
 			})
@@ -195,7 +199,7 @@ func (l *WaitSubscriptions) processConditionOutcome(sessionID string, condition 
 		if !known {
 			condition.Handles = []string{handle}
 			condition.Outcome = "unavailable"
-			awaitstore.EmitPhaseRecord(context.Background(), awaitstore.PhaseRecord{
+			awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 				SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
 				Outcome: "unavailable", RecordedAt: now,
 			})
@@ -204,7 +208,7 @@ func (l *WaitSubscriptions) processConditionOutcome(sessionID string, condition 
 		if deps.ProcessReport != nil {
 			report, published := deps.ProcessReport(sessionID, handle)
 			if !published {
-				awaitstore.EmitPhaseRecord(context.Background(), awaitstore.PhaseRecord{
+				awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 					SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
 					Outcome: "unpublished", RecordedAt: now,
 				})
@@ -214,7 +218,7 @@ func (l *WaitSubscriptions) processConditionOutcome(sessionID string, condition 
 		}
 		condition.Handles = []string{handle}
 		condition.Outcome = "satisfied"
-		awaitstore.EmitPhaseRecord(context.Background(), awaitstore.PhaseRecord{
+		awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 			SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
 			Outcome: "satisfied", RecordedAt: now,
 		})
