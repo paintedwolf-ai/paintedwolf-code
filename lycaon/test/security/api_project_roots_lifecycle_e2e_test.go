@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -85,54 +86,38 @@ func admissionJSONPath(t *testing.T, path string) string {
 	return string(b)
 }
 
-// assertProjectRootEditorOnly creates a project on path over the real server
-// and requires the root to be registered editor-only with code, both in the
-// create response and when the project is read back, while the execution
-// boundary refuses the same root with the same code.
-func assertProjectRootEditorOnly(t *testing.T, base, path, code string) {
+func assertProjectRootRegistered(t *testing.T, base, path string) {
 	t.Helper()
 	created := createAPIProject(t, base, `{"roots":[{"path":`+admissionJSONPath(t, path)+`}]}`)
 	read := OpenAPIGetJSON[wire.Project](t, base, "/v1/projects/{id}", map[string]string{"id": created.ID}, http.StatusOK)
 	for name, p := range map[string]wire.Project{"created": created, "read back": read} {
-		if len(p.Roots) != 1 || p.Roots[0].Admitted || p.Roots[0].AdmissionCode == nil || *p.Roots[0].AdmissionCode != code {
-			t.Fatalf("%s root %s = %+v, want editor-only with %q", name, path, p.Roots, code)
+		if len(p.Roots) != 1 || p.Roots[0].ID == "" || p.Roots[0].ID != created.Roots[0].ID || p.Roots[0].Path != path {
+			t.Fatalf("%s root %s = %+v, want the same attached identity", name, path, p.Roots)
 		}
 	}
-	if err := confine.ValidateAttachedWriteRoots([]string{path}); err == nil || err.Code != code {
-		t.Fatalf("execution boundary for %s: %v, want code %q", path, err, code)
-	}
 }
 
-// assertProjectRootAdmitted is the positive control: an ordinary folder is
-// admitted with no code.
-func assertProjectRootAdmitted(t *testing.T, base string) {
-	t.Helper()
-	created := CreateAPIProjectAtPath(t, base, t.TempDir())
-	if len(created.Roots) != 1 || !created.Roots[0].Admitted || created.Roots[0].AdmissionCode != nil {
-		t.Fatalf("positive control: ordinary root = %+v, want admitted", created.Roots)
-	}
-}
-
-// A folder holding the state tree registers editor-only.
-func TestConfinementIntegrityProjectRootStateAncestorRefused(t *testing.T) {
+func TestConfinementIntegrityProjectRootStateAncestorAttaches(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	srv := httptest.NewServer(h.Server)
 	t.Cleanup(srv.Close)
 	ancestor := rootfacts.Install(t).ContainsState
-	assertProjectRootEditorOnly(t, srv.URL, ancestor, confine.WriteRootCodeContainsState)
-	assertProjectRootAdmitted(t, srv.URL)
+	assertProjectRootRegistered(t, srv.URL, ancestor)
+	if err := confine.ValidateAttachedWriteRoots([]string{ancestor}); err != nil {
+		t.Fatalf("state ancestor standing boundary = %v, want allowed with path floors", err)
+	}
 }
 
-// A caller holding the bearer token still cannot make the state tree an
-// agent write root: it registers editor-only as a secret store.
-func TestConfinementIntegrityTokenHolderCannotAdmitControlPlaneRoot(t *testing.T) {
+func TestConfinementIntegrityDirectControlPlaneRootAttachesWithoutStandingWrite(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	srv := httptest.NewServer(h.Server)
 	t.Cleanup(srv.Close)
-	cfg := os.Getenv("LYCAON_CONFIG_DIR")
+	cfg := fspath.CanonicalPath(os.Getenv("LYCAON_CONFIG_DIR"))
 	if cfg == "" {
 		t.Fatal("harness did not set LYCAON_CONFIG_DIR")
 	}
-	assertProjectRootEditorOnly(t, srv.URL, cfg, confine.WriteRootCodeSecretStore)
-	assertProjectRootAdmitted(t, srv.URL)
+	assertProjectRootRegistered(t, srv.URL, cfg)
+	if err := confine.ValidateAttachedWriteRoots([]string{cfg}); err == nil || err.Code != confine.WriteRootCodeSecretStore {
+		t.Fatalf("control-plane standing write boundary = %v", err)
+	}
 }

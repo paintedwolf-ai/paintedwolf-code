@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -112,8 +113,8 @@ func (s *Roots) ensureProjectRootsMutable(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Roots) afterRootAttached(ctx context.Context, projectID, workspacePath string) {
-	admitted, _ := (project.Root{Path: workspacePath}).Admission()
-	if admitted {
+	observeAttached := !confine.PathObservationRestricted(workspacePath)
+	if observeAttached {
 		s.ScanCadence.RootAttached(workspacePath)
 	}
 	if files := s.Sessions.ToolContext.CredentialFiles; files != nil {
@@ -127,7 +128,7 @@ func (s *Roots) afterRootAttached(ctx context.Context, projectID, workspacePath 
 			overlayPaths = overlay.Paths
 		}
 	}
-	if len(overlayPaths) == 0 && strings.TrimSpace(workspacePath) != "" {
+	if observeAttached && len(overlayPaths) == 0 && strings.TrimSpace(workspacePath) != "" {
 		overlayPaths = []string{workspacePath}
 	}
 	for _, rootPath := range overlayPaths {
@@ -141,10 +142,13 @@ func (s *Roots) afterRootAttached(ctx context.Context, projectID, workspacePath 
 			slog.WarnContext(ctx, "warm project rules overlay on root attach", "paths", overlayPaths, "err", err)
 		}
 	}
-	if admitted {
+	if observeAttached {
 		s.Git.WarmRepoBrief(workspacePath)
 	}
 	s.sourceWatch.ScheduleSourceInventory(ctx, projectID)
+	if !observeAttached {
+		return
+	}
 	s.background.Go(ctx, func(ctx context.Context) {
 		s.attachRootBackgroundWarm(ctx, projectID, workspacePath)
 	})

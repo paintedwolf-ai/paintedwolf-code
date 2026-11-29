@@ -5,15 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/projectsource"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/projectsource"
 )
 
 // SourceID binds source effects to the durable project identity.
@@ -36,37 +36,30 @@ func (p *Project) SourceRoots() []projectroot.RootRef {
 	return out
 }
 
-// Admission reports whether agents work in r. A root the standing write-root
-// check refuses stays attached for the editor only; code names the class.
-func (r Root) Admission() (admitted bool, code string) {
-	refused, code := confine.AttachedWriteRootRefused(r.Path)
-	return !refused, code
-}
-
-// AdmittedRoots returns the roots agents work in, primary first. When the
-// stored primary is not admitted, the first admitted root is primary.
-func AdmittedRoots(p *Project) []Root {
+// ObservationRoots returns the folders eligible for automatic project reads.
+// The first observable folder supplies the observation primary.
+func ObservationRoots(p *Project) []Root {
 	if p == nil || len(p.Roots) == 0 {
 		return nil
 	}
 	out := make([]Root, 0, len(p.Roots))
-	primaryRefused := false
+	primaryRestricted := false
 	for _, r := range primaryFirst(p.Roots) {
-		if admitted, _ := r.Admission(); admitted {
+		if !confine.PathObservationRestricted(r.Path) {
 			out = append(out, r)
 		} else if r.IsPrimary {
-			primaryRefused = true
+			primaryRestricted = true
 		}
 	}
-	if primaryRefused && len(out) > 0 {
+	if primaryRestricted && len(out) > 0 {
 		out[0].IsPrimary = true
 	}
 	return out
 }
 
-// RootPaths returns unique admitted root paths, primary first.
+// RootPaths returns unique automatic observation paths, primary first.
 func RootPaths(p *Project) []string {
-	roots := AdmittedRoots(p)
+	roots := ObservationRoots(p)
 	out := make([]string, 0, len(roots))
 	seen := make(map[string]struct{}, len(roots))
 	for _, r := range roots {
@@ -86,9 +79,9 @@ func RootPaths(p *Project) []string {
 	return out
 }
 
-// RootRefsFrom returns the admitted roots exposed to agents, primary first.
+// RootRefsFrom returns roots for automatic observation and standing tool scope.
 func RootRefsFrom(p *Project) []projectroot.RootRef {
-	roots := AdmittedRoots(p)
+	roots := ObservationRoots(p)
 	if len(roots) == 0 {
 		return nil
 	}
