@@ -200,8 +200,8 @@ func TestAskContinuedTurnsAndBetweenTurnUpgradeDeliverAccurateContextAndOneTimeN
 	var id string
 	var turnNum atomic.Int32
 	var roundInTurn atomic.Int32
-	mock := llm.NewRecordingClient(llm.NewKickDrivenMock(llm.KickDrivenConfig{
-		Fallback: func(ctx context.Context, _ llm.Snapshot) modelcall.Completion {
+	mock := llmtest.NewRecordingClient(llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{
+		Fallback: func(ctx context.Context, _ llmtest.Snapshot) modelcall.Completion {
 			currentTurn := turnNum.Load()
 			r := roundInTurn.Add(1)
 			switch currentTurn {
@@ -231,14 +231,13 @@ func TestAskContinuedTurnsAndBetweenTurnUpgradeDeliverAccurateContextAndOneTimeN
 	h = BuildForTest(t, WithLLMClient(mock), WithDecider(decide.Absent{}))
 	ctx := h.OwnerCtx(t, t.Context())
 	dir := h.ProjectDir(t, "ask-between-turn-upgrade")
-	writeTestProjectApprovalsAllowWrite(t, dir)
+	WriteTestProjectApprovalsAllowWrite(t, dir)
 	testutil.FailErr(t, "seed project source", os.WriteFile(filepath.Join(dir, "note.txt"), []byte("alpha\n"), 0o600))
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: new(api.SessionModeAsk)}, dir)
 	testutil.FailErr(t, "create Ask session", err)
 	id = sess.ID
 	h.SeedProgress(t, ctx, id)
-	cancel := h.StartBackgroundWorkers(t, ctx)
-	t.Cleanup(cancel)
+	h.Start(t)
 
 	// 1. First Ask turn: standing context names Ask mode, no transition notice.
 	turnNum.Store(1)
@@ -300,7 +299,7 @@ func TestAskContinuedTurnsAndBetweenTurnUpgradeDeliverAccurateContextAndOneTimeN
 
 	// 3. Between-turn ask -> agent upgrade: Turn 3's first request uses Agent standing context,
 	// full command schema, and carries session.mode.agent_enabled once.
-	_, err = h.Store.SetMode(ctx, id, api.SessionModeAgent)
+	_, err = h.Store.Sessions.SetMode(ctx, id, api.SessionModeAgent)
 	testutil.FailErr(t, "switch Ask -> Agent between turns", err)
 	turnNum.Store(3)
 	roundInTurn.Store(0)
@@ -319,7 +318,7 @@ func TestAskContinuedTurnsAndBetweenTurnUpgradeDeliverAccurateContextAndOneTimeN
 	}
 
 	// 4. Refused agent -> ask downgrade produces no transition notice, and Turn 4 in Agent mode has no duplicate notice.
-	if _, err := h.Store.SetMode(ctx, id, api.SessionModeAsk); !errors.Is(err, store.ErrSessionModeLocked) {
+	if _, err := h.Store.Sessions.SetMode(ctx, id, api.SessionModeAsk); !errors.Is(err, store.ErrSessionModeLocked) {
 		t.Fatalf("expected ErrSessionModeLocked on Agent -> Ask downgrade, got %v", err)
 	}
 	turnNum.Store(4)
@@ -340,9 +339,9 @@ func TestAskContinuedTurnsAndBetweenTurnUpgradeDeliverAccurateContextAndOneTimeN
 
 	// 5. An ordinary Agent session (created in Ask mode, switched to Agent before any turn starts)
 	// never emits session.mode.agent_enabled.
-	ordinarySess, err := h.Store.Create(ctx, api.CreateSessionRequest{Mode: new(api.SessionModeAsk)}, sess.ProjectID)
+	ordinarySess, err := h.Store.Sessions.Create(ctx, api.CreateSessionRequest{Mode: new(api.SessionModeAsk)}, sess.ProjectID)
 	testutil.FailErr(t, "create unstarted Ask session", err)
-	_, err = h.Store.SetMode(ctx, ordinarySess.ID, api.SessionModeAgent)
+	_, err = h.Store.Sessions.SetMode(ctx, ordinarySess.ID, api.SessionModeAgent)
 	testutil.FailErr(t, "switch unstarted Ask session to Agent", err)
 	h.SeedProgress(t, ctx, ordinarySess.ID)
 	turnNum.Store(5)

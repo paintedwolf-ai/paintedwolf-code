@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -76,12 +75,10 @@ func TestAskProgramOutputSpillCanBeSlicedInFollowUpAskCommand(t *testing.T) {
 	if win.OutputPath != "@output/"+out.ProgramID+".stdout" {
 		t.Fatalf("output path = %q", win.OutputPath)
 	}
-	re := regexp.MustCompile(`\(sed -n '(\d+),(\d+)p' (@output/[^)]+)\)`)
-	m := re.FindStringSubmatch(out.Stdout)
-	if m == nil {
-		t.Fatalf("missing sed spill notice in stdout:\n%s", out.Stdout)
+	if !strings.Contains(out.Stdout, "full output: "+win.OutputPath) {
+		t.Fatalf("missing saved-output notice for %q", win.OutputPath)
 	}
-	sliceCmd := fmt.Sprintf("sed -n '%s,%sp' %s", m[1], m[2], m[3])
+	sliceCmd := fmt.Sprintf("sed -n '%d,%dp' %s", win.HeadEndLine+1, win.HeadEndLine+4, win.OutputPath)
 	slicedRaw, err := f.Call(t, t.Context(), sliceCmd)
 	testutil.FailErr(t, "slice @output in Ask", err)
 	sliced := decodeOutcome(t, slicedRaw)
