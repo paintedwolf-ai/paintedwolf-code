@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type countedStage func()
@@ -43,7 +44,7 @@ func TestNativeStageRequiresConfirmedExecAfterHelperRelease(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "unstartable")
 	if err := os.WriteFile(path, []byte("#!/missing-fixture-interpreter\n"), 0700); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	plan := HostLaunch("failed exec receipt fixture")
 	var starts, prepared, confirmed int

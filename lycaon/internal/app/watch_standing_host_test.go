@@ -418,7 +418,8 @@ func TestStandingWatchRunSettlementBarrier(t *testing.T) {
 				}
 			}
 
-			// Non-resurrection check: once terminal, subsequent session/checkpoint events or settlement calls must not mutate the row.
+			// Non-resurrection check: once terminal, subsequent session/checkpoint events or settlement calls
+			// must not mutate the row.
 			if tc.wantEnded {
 				cpPending, _ := json.Marshal(api.CheckpointEvent{SessionID: run.SessionID, Status: api.CheckpointStatusPending})
 				observeStandingWatchEvent(ctx, b, engine, tracker, api.EventEnvelope{Topic: api.EventTopicCheckpoint, Data: cpPending})

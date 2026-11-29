@@ -28,16 +28,16 @@ import (
 const cf03BaseSeed = "20261127"
 
 type cf03Summary struct {
-	Family       string         `json:"family"`
-	Lane         string         `json:"lane"`
-	BaseSeed     string         `json:"base_seed"`
-	Platform     string         `json:"platform"`
-	CaseSensitive bool          `json:"case_sensitive"`
-	Planned      int            `json:"planned"`
-	Executed     int            `json:"executed"`
-	Passed       int            `json:"passed"`
-	Failed       int            `json:"failed"`
-	DeclaredGaps map[string]int `json:"declared_gaps"`
+	Family        string         `json:"family"`
+	Lane          string         `json:"lane"`
+	BaseSeed      string         `json:"base_seed"`
+	Platform      string         `json:"platform"`
+	CaseSensitive bool           `json:"case_sensitive"`
+	Planned       int            `json:"planned"`
+	Executed      int            `json:"executed"`
+	Passed        int            `json:"passed"`
+	Failed        int            `json:"failed"`
+	DeclaredGaps  map[string]int `json:"declared_gaps"`
 }
 
 func cf03SeedRNG(baseSeed, family string, instance int) *rand.Rand {
@@ -704,10 +704,10 @@ func TestCF03_K03_GenerationsAndRestart(t *testing.T) {
 }
 
 // TestCF03_K04_TraversalSafetyAndNames runs 1,000 seeded in-process K04 instances covering:
-// 1) ancestor symlink swap mid-walk verifying nothing outside root is read,
-// 2) mid-walk permission flip,
-// 3) hostile names: Unicode NFC/NFD, case-only diffs (D9 platform-aware), very long paths,
-//    and newline/control characters.
+//  1. ancestor symlink swap mid-walk verifying nothing outside root is read,
+//  2. mid-walk permission flip,
+//  3. hostile names: Unicode NFC/NFD, case-only diffs (D9 platform-aware), very long paths,
+//     and newline/control characters.
 func TestCF03_K04_TraversalSafetyAndNames(t *testing.T) {
 	const planned = 1000
 	cfgDir := t.TempDir()

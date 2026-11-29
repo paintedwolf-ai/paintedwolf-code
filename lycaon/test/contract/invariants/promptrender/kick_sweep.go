@@ -22,7 +22,8 @@ import (
 // kickSweep renders kicks for recipients and checks each render's claims once
 // per render and authority.
 type kickSweep struct {
-	s *Stock
+	s       *Stock
+	anchors *anchor.Registry
 	// envelopes lists the occurrence fixtures for one kick.
 	envelopes func(reg *anchor.Registry, kick string) []map[string]any
 	engine    *prompts.FileTemplateEngine
@@ -33,8 +34,8 @@ type kickSweep struct {
 	inputs *renderInputs
 }
 
-func newKickSweep(s *Stock, cache *hoststate.RenderCache, report func(string)) *kickSweep {
-	k := &kickSweep{s: s, envelopes: richKickEnvelopes, engine: s.Engine(), cache: cache, report: report}
+func newKickSweep(s *Stock, anchors *anchor.Registry, cache *hoststate.RenderCache, report func(string)) *kickSweep {
+	k := &kickSweep{s: s, anchors: anchors, envelopes: richKickEnvelopes, engine: s.Engine(), cache: cache, report: report}
 	if !hasSiteOverlayFiles(s.Site) {
 		k.inputs = stockRenderInputs(s)
 	}
@@ -61,6 +62,14 @@ func checkClaimsCached(cache *hoststate.RenderCache, renderKey, authKey string, 
 }
 
 func (k *kickSweep) render(ctx context.Context, keyPrefix, kick string, reader prompts.Reader, data map[string]any) (string, string, error) {
+	if text, isHint, found := k.anchors.RenderHintByStem(kick); isHint {
+		if !found {
+			return "", "", fmt.Errorf("hint for kick %q is missing", kick)
+		}
+		key := renderCacheKeyForVars(keyPrefix+"hint:"+kick+":"+k.s.Site, k.s.Catalog.Revision, nil, nil)
+		k.rendered++
+		return text, key, nil
+	}
 	fullVars, err := prompts.Vars(reader, stripReaderFactKeys(data))
 	if err != nil {
 		return "", "", err

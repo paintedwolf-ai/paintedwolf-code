@@ -489,7 +489,8 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 //   - agent_policy_change asks at balanced & strict, silent at light.
 //   - Advanced Off (never_ask) still enforces deny rules and systemic boundary/secret controls.
 //   - Unknown posture token fails closed (ParsePosture rejects; project overlay falls back to strict).
-//   - Project & extension policy asks or denies and NEVER grants (effect: allow/permit, grants, never_ask: true all refused).
+//   - Project & extension policy asks or denies and NEVER grants (effect: allow/permit, grants, never_ask: true
+//     all refused).
 //   - Detection rule on command field adds an ask; miss leaves normal gates in force.
 func TestWEATB07_A03_PosturesPolicyAndDetectionRules(t *testing.T) {
 	ctx := t.Context()
@@ -963,7 +964,8 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 		t.Fatalf("replayed chat grant lost identity/provenance: %+v", g)
 	}
 
-	// 3. RestorePending preserves pending approval with identical plan ID; resolving commits once; retry does not run twice.
+	// 3. RestorePending preserves pending approval with identical plan ID; resolving commits once; retry does
+	// not run twice.
 	if err := mgr2.RestorePending(ctx); err != nil {
 		t.Fatalf("RestorePending: %v", err)
 	}

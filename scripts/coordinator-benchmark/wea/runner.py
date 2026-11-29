@@ -1092,7 +1092,8 @@ def _ctrl_authority(
                 f"/v1/sessions/{session_id}/prompts",
                 {"operation_id": str(uuid.uuid4()), "text": "Test write boundary and network fixtures."},
             )
-            # 1. Refused write outside admitted root via native command redirect (emits WRITE_SCOPE_DENIED / SANDBOX_TRY_WRITE_ROOT).
+            # 1. Refused write outside admitted root via native command redirect (emits WRITE_SCOPE_DENIED /
+            # SANDBOX_TRY_WRITE_ROOT).
             _, refused_res, _ = _send_tool_call(
                 app,
                 session_id,

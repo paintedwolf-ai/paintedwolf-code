@@ -235,17 +235,17 @@ func TestInProcessLanePresenceServiceExpiryWithManualClockAndBarrier(t *testing.
 	}
 
 	receipt := map[string]any{
-		"schema":              "wea-inproc-control-v1",
-		"lane":                "in-process",
-		"service":             "internal/presence.Unlocks",
-		"product_git_head":    gitRev(t, "HEAD"),
-		"product_git_tree":    gitRev(t, "HEAD^{tree}"),
-		"test_overlay_digest": overlaySHA,
-		"unlock_id":           unlockID,
-		"manual_clock_t0":     t0.Format(time.RFC3339),
-		"manual_clock_t1":     t1.Format(time.RFC3339),
-		"pre_expiry_active":   true,
-		"post_expiry_active":  false,
+		"schema":               "wea-inproc-control-v1",
+		"lane":                 "in-process",
+		"service":              "internal/presence.Unlocks",
+		"product_git_head":     gitRev(t, "HEAD"),
+		"product_git_tree":     gitRev(t, "HEAD^{tree}"),
+		"test_overlay_digest":  overlaySHA,
+		"unlock_id":            unlockID,
+		"manual_clock_t0":      t0.Format(time.RFC3339),
+		"manual_clock_t1":      t1.Format(time.RFC3339),
+		"pre_expiry_active":    true,
+		"post_expiry_active":   false,
 		"persisted_end_reason": endReason,
 	}
 	encoded, err := json.Marshal(receipt)
