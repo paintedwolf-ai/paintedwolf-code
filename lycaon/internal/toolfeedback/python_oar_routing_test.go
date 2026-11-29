@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -40,7 +39,7 @@ func requireRefusal(t *testing.T, err error, wantCode string) (*guidance.Refusal
 // ordinary direct Python calls succeed without any extra OAR routing copy).
 func TestOARTrigger1DirectPythonNoExtraRoutingCopy(t *testing.T) {
 	bp := stockBlockPlane(t)
-	ctx := tools.WithCallReach(t.Context(), toolreach.Offered([]string{"python", "command"}))
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"python", "command"}))
 
 	// Normal pre-invoke of direct python produces no block or routing copy.
 	if err := bp.Evaluate(ctx, oar.AnchorToolPreInvoke, "python", "implement", map[string]any{"code": "raise ValueError('bad row')"}, nil); err != nil {
@@ -101,7 +100,7 @@ func TestOARTrigger2CommandBareInterpreterRenderedPackRouting(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := tools.WithCallReach(t.Context(), tc.reach)
+			ctx := toolreach.WithRequest(t.Context(), tc.reach)
 			err := bp.RejectObservation(ctx, "command", "implement", map[string]any{"command": "echo ok && python3 helper.py"}, &toolrejection.ToolReject{
 				Code: "PYTHON_TOOL_REQUIRED",
 				Data: map[string]any{
@@ -146,7 +145,7 @@ func TestOARTrigger2CommandBareInterpreterRenderedPackRouting(t *testing.T) {
 // Trigger 3: A declared project runner reports a failing test or missing project dependency.
 func TestOARTrigger3DeclaredProjectRunnerNoPortablePythonRouting(t *testing.T) {
 	bp := stockBlockPlane(t)
-	ctx := tools.WithCallReach(t.Context(), toolreach.Offered([]string{"command", "python", "request_tools"}))
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "python", "request_tools"}))
 
 	// Pre-invoke of declared project runner is not blocked by PYTHON_TOOL_REQUIRED.
 	if err := bp.Evaluate(ctx, oar.AnchorToolPreInvoke, "command", "implement", map[string]any{"command": "external -- python3 -m pytest"}, nil); err != nil {
@@ -167,7 +166,7 @@ func TestOARTrigger3DeclaredProjectRunnerNoPortablePythonRouting(t *testing.T) {
 func TestOARTrigger4CommandPipelineShellStagePreservesCommandInitiator(t *testing.T) {
 	bp := stockBlockPlane(t)
 	ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: "sess-1", Posture: "ask"})
-	ctx = tools.WithCallReach(ctx, toolreach.Offered([]string{"command", "python", "read"}))
+	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command", "python", "read"}))
 
 	err := bp.RejectObservation(ctx, "command", "implement", map[string]any{"command": "python3 gen.py && rm out.txt"}, &toolrejection.ToolReject{
 		Code: "COMMAND_EFFECT_NOT_ALLOWED",
@@ -198,7 +197,7 @@ func TestOARTrigger4CommandPipelineShellStagePreservesCommandInitiator(t *testin
 // Trigger 5: Either tool (python or command) reaches the same denied HTTP request or workspace write.
 func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *testing.T) {
 	bp := stockBlockPlane(t)
-	ctx := tools.WithCallReach(t.Context(), toolreach.Offered([]string{"python", "command", "read"}))
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"python", "command", "read"}))
 
 	for _, toolName := range []string{"python", "command"} {
 		t.Run(toolName+"_http_denied_with_held_op", func(t *testing.T) {
@@ -285,7 +284,7 @@ func TestOARTrigger6SurfaceChangeAfterHoldRendersOnlyCurrentReach(t *testing.T) 
 	}
 
 	// Loadable: request_tools offered + python deferred -> renders loader step + exact need="python".
-	ctxLoadable := tools.WithCallReach(t.Context(), toolreach.Freeze(
+	ctxLoadable := toolreach.WithRequest(t.Context(), toolreach.Freeze(
 		[]string{"command", "request_tools"},
 		toolsurface.Compile([]string{"command", "request_tools"}, []string{"python"}),
 	))
@@ -301,7 +300,7 @@ func TestOARTrigger6SurfaceChangeAfterHoldRendersOnlyCurrentReach(t *testing.T) 
 	}
 
 	// Loader absent even though python is deferred -> MUST omit loader and unavailable tool!
-	ctxNoLoader := tools.WithCallReach(t.Context(), toolreach.Freeze(
+	ctxNoLoader := toolreach.WithRequest(t.Context(), toolreach.Freeze(
 		[]string{"command"},
 		toolsurface.Compile([]string{"command"}, []string{"python"}),
 	))
