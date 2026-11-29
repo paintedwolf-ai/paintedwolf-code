@@ -188,7 +188,7 @@ type crashPoint struct {
 
 // killAndBoot runs every point's child processes, a bounded number at once;
 // each point's checks run afterwards in its own subtest.
-func killAndBoot(t *testing.T, points []string) []crashPoint {
+func killAndBoot(t *testing.T, points []string, storeTemplate []byte) []crashPoint {
 	t.Helper()
 	runs := make([]crashPoint, len(points))
 	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
@@ -199,6 +199,10 @@ func killAndBoot(t *testing.T, points []string) []crashPoint {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			run := &runs[i]
+			if err := writeDatabaseBaseline(filepath.Join(run.dir, crashStore), storeTemplate); err != nil {
+				run.err = fmt.Errorf("copy empty store template: %w", err)
+				return
+			}
 			if run.kill, run.err = runCrashChild("turn", run.dir, point); run.err != nil || run.kill.code != crashExit {
 				return
 			}
@@ -378,6 +382,8 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	commandPath, err := os.ReadFile(filepath.Join(dir, crashCommandPath))
 	testutil.FailErr(t, "read reference command PATH", err)
 	t.Setenv("LYCAON_COMMAND_PATH", string(commandPath))
+	storeTemplate, err := os.ReadFile(filepath.Join(dir, crashStoreTemplate))
+	testutil.FailErr(t, "read reference store template", err)
 	points := readCommitPoints(t, dir)
 	boot, err := runCrashChild("boot", dir, "")
 	testutil.FailErr(t, "boot uninterrupted store", err)
@@ -388,7 +394,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	t.Logf("%d recovery entries settled over two boots:\n%s", len(reference.recovered), strings.Join(slices.Compact(reference.recovered), "\n"))
 	requirePinnedCommitPoints(t, points)
 
-	runs := killAndBoot(t, points)
+	runs := killAndBoot(t, points, storeTemplate)
 	for i, point := range points {
 		t.Run(point, func(t *testing.T) {
 			run := runs[i]
@@ -431,7 +437,10 @@ const (
 	crashPrompt  = "prompt.json"
 )
 
-const crashCommandPath = "command-path"
+const (
+	crashCommandPath   = "command-path"
+	crashStoreTemplate = "empty-store-template.db"
+)
 
 // commitTracer names each commit on the host's store by the table operations
 // it carried and that label's occurrence since arming, and can exit the
@@ -496,6 +505,7 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	if killAt == "" {
 		commandPath := []byte(hostexec.ResolvedPathValue())
 		testutil.FailErr(t, "record reference command PATH", os.WriteFile(filepath.Join(dir, crashCommandPath), commandPath, 0o600))
+		cloneDatabaseBaseline(t, filepath.Join(dir, crashStoreTemplate))
 	}
 	project := h.ProjectDir(t, "project")
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(project, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
