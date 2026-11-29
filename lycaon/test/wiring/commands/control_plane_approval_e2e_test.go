@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -54,6 +56,9 @@ func TestCommandReviewsExactProtectedAttachmentFromScratch(t *testing.T) {
 }
 
 func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	testutil.FailErr(t, "require confined command execution", confine.RequireApplied(confine.Enforcing()))
 	p := newProgramHost(t, gate.PostureBalanced)
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	state, err := configdir.Root()
