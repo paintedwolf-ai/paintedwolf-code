@@ -2,6 +2,7 @@ package confine
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -61,4 +62,19 @@ func writeRootContainsStateTree(path string) bool {
 		}
 	}
 	return false
+}
+
+// controlPlaneAncestorPins protects directory entries whose movement would
+// carry host state out of its protected location.
+func controlPlaneAncestorPins(writeRoots, controlTops []string) []string {
+	var pins []string
+	for _, top := range controlTops {
+		for path := filepath.Dir(top); filepath.Dir(path) != path; path = filepath.Dir(path) {
+			if underAny(path, writeRoots) && !slices.Contains(pins, path) {
+				pins = append(pins, path)
+			}
+		}
+	}
+	slices.Sort(pins)
+	return pins
 }

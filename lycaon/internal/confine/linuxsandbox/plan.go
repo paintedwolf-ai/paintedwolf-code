@@ -79,6 +79,8 @@ type Filesystem struct {
 	// ReadOnlyNames are basenames protected at any depth below a directory,
 	// including entries created after launch.
 	ReadOnlyNames []NamedFloor `json:"read_only_names,omitempty"`
+	// PinnedAncestors hold directory entries against unlink and rename.
+	PinnedAncestors []string `json:"pinned_ancestors,omitempty"`
 }
 
 // Network modes, matching the confinement's network mode names.
@@ -233,6 +235,11 @@ func (p Plan) Validate() error {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "protected name " + named.Name + " below " + named.Below}
 		}
 	}
+	for _, pin := range p.Filesystem.PinnedAncestors {
+		if !filepath.IsAbs(pin) || pin != filepath.Clean(pin) || pin == "/" || strings.ContainsRune(pin, 0) {
+			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid pinned ancestor"}
+		}
+	}
 	if root := n.SessionSocketRoot; root != "" && (!filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" || strings.ContainsRune(root, 0)) {
 		return &Unsupported{Code: UnsupportedNetworkGrant, Detail: "invalid session socket root"}
 	}
@@ -270,7 +277,7 @@ func (p Plan) Validate() error {
 
 // sorted orders every list so plans compare and apply deterministically.
 func (f Filesystem) sorted() Filesystem {
-	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ReadOnly, &f.Hidden, &f.Restored} {
+	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors} {
 		*list = dedupeSorted(*list)
 	}
 	sort.Slice(f.ReadOnlyNames, func(i, j int) bool {
