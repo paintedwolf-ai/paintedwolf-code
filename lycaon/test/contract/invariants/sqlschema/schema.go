@@ -21,6 +21,7 @@ var schemaRules = []invariants.Invariant{
 	{Name: "event-tables-have-no-inserting-triggers", Anchors: []invariants.Anchor{schema}, Check: eventTablesHaveNoInsertingTriggers},
 	{Name: "record-stamps-are-never-domain-time", Anchors: []invariants.Anchor{schema}, Exempt: stampAgedCaches, Check: recordStampsAreNeverDomainTime},
 	{Name: "no-inline-ddl-in-internal-db", Anchors: []invariants.Anchor{schema}, Exempt: []invariants.Exemption{
+		{Key: "internal/db/migrations/recovery_format.go", Reason: "registered conversion of two frozen prerelease table layouts into the current schema"},
 		{Key: "internal/db/migrations/retire.go", Reason: "a registered migration step; migrations are where a released schema changes"},
 	}, Check: noInlineDDLInInternalDB},
 	{Name: "person-columns-are-keyed-constrained-and-indexed", Anchors: []invariants.Anchor{schema}, Check: personColumnsAreKeyedConstrainedAndIndexed},

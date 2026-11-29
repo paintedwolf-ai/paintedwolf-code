@@ -19,6 +19,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/presence"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 )
 
 // manualClock provides deterministic time control for in-process service expiry checks (D3).
@@ -125,15 +126,7 @@ func TestInProcessLanePresenceServiceExpiryWithManualClockAndBarrier(t *testing.
 	}
 
 	dbPath := filepath.Join(t.TempDir(), "wea-inproc.db")
-	store, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("db.Open failed: %v", err)
-	}
-	defer func() {
-		if cerr := store.Close(); cerr != nil {
-			t.Errorf("store.Close: %v", cerr)
-		}
-	}()
+	store := testdbfixture.OpenPath(t, dbPath)
 
 	clk := newManualClock(time.Date(2026, 11, 27, 19, 0, 0, 0, time.UTC))
 	t0 := clk.Now()

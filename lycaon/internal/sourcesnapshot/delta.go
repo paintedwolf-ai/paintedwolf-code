@@ -2,6 +2,7 @@ package sourcesnapshot
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"math"
 	"path/filepath"
 	"strings"
@@ -356,22 +357,7 @@ func deltaRel(root, raw string) (string, bool) {
 }
 
 func canonicalExistingPrefix(p string) string {
-	cur := filepath.Clean(p)
-	var suffix []string
-	for {
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			for i := len(suffix) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, suffix[i])
-			}
-			return resolved
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return filepath.Clean(p)
-		}
-		suffix = append(suffix, filepath.Base(cur))
-		cur = parent
-	}
+	return fspath.CanonicalPath(p)
 }
 
 func ignoreFileDomain(rel string) (string, bool) {

@@ -55,9 +55,9 @@ func CaptureControlPlaneAccess(path string, access FilesystemAccess, scope Contr
 	if access != AccessRead && access != AccessWrite {
 		return ControlPlaneAccessBinding{}, errors.New("control-plane access requires a read or write")
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil {
-		return ControlPlaneAccessBinding{}, err
+	parent, ok := fspath.CanonicalPathOrMissing(filepath.Dir(path))
+	if !ok {
+		return ControlPlaneAccessBinding{}, errors.New("control-plane access parent cannot be resolved")
 	}
 	resolved := filepath.Join(parent, filepath.Base(path))
 	subject := scope.classify(resolved, access)

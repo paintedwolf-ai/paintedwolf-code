@@ -1,6 +1,7 @@
 package repochange
 
 import (
+	"github.com/lycaon/lycaon/internal/fspath"
 	"path/filepath"
 	"strings"
 )
@@ -44,27 +45,5 @@ func canonicalDir(root string) string {
 }
 
 func physicalDir(root string) string {
-	abs := canonicalDir(root)
-	if abs == "" {
-		return ""
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return filepath.Clean(resolved)
-	}
-	cur := abs
-	var tail []string
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return abs
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			for i := len(tail) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, tail[i])
-			}
-			return filepath.Clean(resolved)
-		}
-	}
+	return fspath.CanonicalPath(canonicalDir(root))
 }

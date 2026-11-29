@@ -41,6 +41,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsecrets"
@@ -69,11 +70,7 @@ func tb09OpenStoreAndVault(t *testing.T, dbPath, vaultPath string) (*db.Store, *
 	t.Helper()
 	// D6 strict isolation: never touch the host developer config directory or vault.
 	t.Setenv(configdir.EnvConfigDir, filepath.Join(filepath.Dir(vaultPath), "isolated-config"))
-	store, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := testdbfixture.OpenPath(t, dbPath)
 
 	var ownerID string
 	if err := store.QueryRowContext(t.Context(), `SELECT id FROM people WHERE role = 'owner' LIMIT 1`).Scan(&ownerID); err != nil {
