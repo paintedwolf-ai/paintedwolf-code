@@ -161,9 +161,28 @@ components:
           type: "string"
           minLength: 1
           maxLength: 65536
+        before_path:
+          type: "string"
+          minLength: 1
+          maxLength: 65536
+        before_blob_oid:
+          x-go-name: "BeforeBlobOID"
+          type: "string"
         expected_head:
           type: "string"
           x-go-pointer: true
+        expected_after_sha256:
+          type: "string"
+          x-go-pointer: true
+        worktree_id:
+          type: "string"
+          format: "uuid"
+        stage:
+          type: "string"
+          enum:
+            - "working"
+            - "staged"
+            - "unstaged"
     BlobComparisonSource:
       x-go-generate: true
       type: "object"
@@ -322,6 +341,9 @@ components:
         root_id:
           type: "string"
           format: "uuid"
+        worktree_id:
+          type: "string"
+          format: "uuid"
         path:
           type: "string"
           minLength: 1
@@ -341,6 +363,9 @@ components:
           format: "uuid"
           description: The recorded outside file ID. Use without root_id or path.
         root_id:
+          type: "string"
+          format: "uuid"
+        worktree_id:
           type: "string"
           format: "uuid"
         path:
@@ -421,6 +446,13 @@ components:
         session_id:
           type: "string"
           format: "uuid"
+        worktree_ids:
+          type: "array"
+          maxItems: 64
+          uniqueItems: true
+          items:
+            type: "string"
+            format: "uuid"
         source:
           $ref: "#/components/schemas/SourceComparisonSelector"
         intent:

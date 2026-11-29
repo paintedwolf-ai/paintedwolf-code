@@ -24,14 +24,15 @@ import type {
 } from "../api/types.ts";
 import type { GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
 import type { ResolveProjectRoot } from "../api/project-path.ts";
+import type { AppStore } from "../store/app-state-model.ts";
 import { GitCheckout, type GitCheckoutActions } from "./GitCheckout.tsx";
+import { GitStripChangedFiles } from "./GitStripChangedFiles.tsx";
 import {
   gitReposChangeCount,
   nonRepoRootId,
   resolveScope,
   type GitScope,
 } from "./git-repo-scope.ts";
-import { SourcePathLink } from "./source/SourcePathLink.tsx";
 import { createModalFocusTrap } from "../platform/interaction/modal-focus-trap.ts";
 import {
   type LoadState,
@@ -42,6 +43,7 @@ import {
 import { isImeComposition } from "../platform/interaction/ime-composition.ts";
 
 type Props = GitCheckoutActions & {
+  appStore?: AppStore;
   status: LoadState<GitWorkspaceStatus>;
   repos?: readonly GitRepoEntry[];
   activeRepoId?: string;
@@ -70,21 +72,6 @@ type Props = GitCheckoutActions & {
   onGroupCommit?: () => void;
 };
 
-function statusLabel(code: string): string {
-  const xy = code.trim();
-  if (xy === "??") return "new";
-  if (xy.startsWith("R")) return "renamed";
-  if (xy.startsWith("D") || xy.endsWith("D")) return "deleted";
-  if (xy.startsWith("A")) return "added";
-  return "modified";
-}
-
-function statusFileChange(code: string): "added" | "deleted" | undefined {
-  const label = statusLabel(code);
-  if (label === "deleted") return "deleted";
-  return label === "new" || label === "added" ? "added" : undefined;
-}
-
 function entryChangeCount(entry: GitRepoEntry): number {
   return (entry.staged_count ?? 0) + (entry.unstaged_count ?? 0);
 }
@@ -106,16 +93,6 @@ function scopeLabel(scope: GitScope, repos: readonly GitRepoEntry[]): string {
   );
 }
 
-function rootsForFile(
-  file: GitFileEntry,
-  rootRefs: readonly ResolveProjectRoot[] | undefined,
-): ResolveProjectRoot[] | undefined {
-  const rid = file.root_id?.trim();
-  if (!rid || !rootRefs?.length) return undefined;
-  const match = rootRefs.filter((r) => r.id === rid);
-  return match.length ? match : undefined;
-}
-
 export function GitStrip(props: Props) {
   const [message, setMessage] = createSignal("");
   const [committing, setCommitting] = createSignal(false);
@@ -124,6 +101,12 @@ export function GitStrip(props: Props) {
   const [scopeOpen, setScopeOpen] = createSignal(false);
   const [drafting, setDrafting] = createSignal(false);
   const [confirmDiscard, setConfirmDiscard] = createSignal(false);
+  const [checkoutUnavailable, setCheckoutUnavailable] = createSignal(false);
+  const [inspectedTarget, setInspectedTarget] = createSignal<{
+    branchLabel: string;
+    shortDir: string;
+    isProjectCheckout: boolean;
+  }>();
   let discardDialogRef: HTMLDivElement | undefined;
 
   createModalFocusTrap(confirmDiscard, () => discardDialogRef, {
@@ -154,13 +137,6 @@ export function GitStrip(props: Props) {
 
   const repos = () => props.repos ?? [];
   const live = useResidentLive();
-  const pendingStatusRefresh = createAdaptivePoller(async () => {
-    await props.onRefreshRepos?.();
-  }, 250, 2_000);
-  onCleanup(pendingStatusRefresh.cancel);
-  createEffect(() => {
-    pendingStatusRefresh.setEnabled(live() && !busy() && repoSummaryPending(repos()));
-  });
   const showScope = () => repos().length > 1;
   const scope = () =>
     resolveScope(repos(), props.activeRepoId ?? "", props.scopePin ?? null);
@@ -170,13 +146,29 @@ export function GitStrip(props: Props) {
   // A cached status remains usable during refresh.
   const statusKnown = () => isLoaded(props.status) || status() !== undefined;
   const statusError = () => errorOf(props.status);
+  const pendingStatusRefresh = createAdaptivePoller(async () => {
+    await props.onRefreshRepos?.();
+  }, 250, 2_000);
+  onCleanup(pendingStatusRefresh.cancel);
+  createEffect(() => {
+    pendingStatusRefresh.setEnabled(
+      live() &&
+        !busy() &&
+        (repoSummaryPending(repos()) || statusError()?.includes("Git status is still loading") === true),
+    );
+  });
   const available = () => status()?.available === true;
   const files = (): GitFileEntry[] => status()?.files ?? [];
   const dirty = () => status()?.dirty === true;
   const upstream = () => (status()?.upstream ?? "").trim().length > 0;
   const ahead = () => status()?.ahead ?? 0;
   const behind = () => status()?.behind ?? 0;
-  const canCommit = () => !busy() && dirty() && message().trim().length > 0;
+  const canMutateCheckout = () => !busy() && !checkoutUnavailable();
+  const canCommit = () => canMutateCheckout() && dirty() && message().trim().length > 0;
+  const linkedCommitTarget = () => {
+    const target = inspectedTarget();
+    return target && !target.isProjectCheckout ? target : undefined;
+  };
 
   const closeSiblingLists = () => {
     setBranchesOpen(false);
@@ -245,11 +237,13 @@ export function GitStrip(props: Props) {
     const projectId = props.projectId;
     const sessionId = props.sessionId;
     const repoId = status()?.repo_id;
+    const worktreeId = status()?.worktree_id;
     setCommitting(true);
     try {
       const committed = await props.onCommit(submitted.trim());
       if (committed && message() === submitted && props.projectId === projectId &&
-          props.sessionId === sessionId && status()?.repo_id === repoId) {
+          props.sessionId === sessionId && status()?.repo_id === repoId &&
+          status()?.worktree_id === worktreeId) {
         setMessage("");
       }
     } finally {
@@ -299,8 +293,19 @@ export function GitStrip(props: Props) {
     return (status()?.repo_id ?? "").trim();
   };
 
+  let discardTargetKey = "";
+  const currentDiscardTargetKey = () =>
+    [props.projectId ?? "", props.sessionId ?? "", worktreeRepoId(), status()?.worktree_id ?? "", status()?.head_sha ?? ""].join("\0");
+  createEffect(() => {
+    const key = currentDiscardTargetKey();
+    if (confirmDiscard() && discardTargetKey && key !== discardTargetKey) {
+      setConfirmDiscard(false);
+    }
+  });
+
   const checkout = (children?: import("solid-js").JSX.Element) => (
     <GitCheckout
+      appStore={props.appStore}
       projectId={props.projectId}
       sessionId={props.sessionId}
       repoId={worktreeRepoId()}
@@ -323,6 +328,12 @@ export function GitStrip(props: Props) {
       onBindWorktree={props.onBindWorktree}
       onLandWorktree={props.onLandWorktree}
       onUnbindWorktree={props.onUnbindWorktree}
+      onListWorktrees={props.onListWorktrees}
+      onSelectWorktree={props.onSelectWorktree}
+      onClearWorktreePin={props.onClearWorktreePin}
+      onOpenInFiles={props.onOpenInFiles}
+      onInspectionUnavailableChange={setCheckoutUnavailable}
+      onInspectedTargetChange={setInspectedTarget}
     >
       {children}
     </GitCheckout>
@@ -581,7 +592,7 @@ export function GitStrip(props: Props) {
                   type="button"
                   class="git-strip__sync-btn"
                   data-testid="git-pull"
-                  disabled={busy()}
+                  disabled={!canMutateCheckout()}
                   data-tip="Fetch and fast-forward from upstream"
                   onClick={() => props.onPull()}
                 >
@@ -591,7 +602,7 @@ export function GitStrip(props: Props) {
                   type="button"
                   class="git-strip__sync-btn"
                   data-testid="git-push"
-                  disabled={busy() || ahead() === 0}
+                  disabled={!canMutateCheckout() || ahead() === 0}
                   onClick={() => props.onPush()}
                 >
                   Push
@@ -635,7 +646,7 @@ export function GitStrip(props: Props) {
                   data-testid="git-message"
                   placeholder="Commit message… (⏎ commit · ⇧⏎ newline)"
                   value={message()}
-                  disabled={busy()}
+                  disabled={!canMutateCheckout()}
                   onInput={(e) => setMessage(e.currentTarget.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey && !isImeComposition(e)) {
@@ -651,7 +662,7 @@ export function GitStrip(props: Props) {
                     type="button"
                     class="git-strip__ai"
                     data-testid="git-ai"
-                    disabled={busy() || drafting()}
+                    disabled={!canMutateCheckout() || drafting()}
                     data-tip="Draft this commit message from the diff"
                     onClick={() => void draft()}
                   >
@@ -663,7 +674,7 @@ export function GitStrip(props: Props) {
                         type="button"
                         class="git-strip__ai"
                         data-testid="git-group-commit"
-                        disabled={busy()}
+                        disabled={!canMutateCheckout()}
                         data-tip="Let the agent commit all changes in logical groups"
                         onClick={() => onGroupCommit()}
                       >
@@ -672,6 +683,13 @@ export function GitStrip(props: Props) {
                     )}
                   </Show>
                 </div>
+                <Show when={linkedCommitTarget()}>
+                  {(target) => (
+                    <span class="git-checkout__hint" data-testid="git-commit-target">
+                      {target().branchLabel} · {target().shortDir}
+                    </span>
+                  )}
+                </Show>
                 <button
                   type="button"
                   class="git-strip__commit"
@@ -690,7 +708,7 @@ export function GitStrip(props: Props) {
                 type="button"
                 class="git-strip__stash"
                 data-testid="git-stash"
-                disabled={busy()}
+                disabled={!canMutateCheckout()}
                 data-tip="Stash all changes (including untracked)"
                 onClick={() => props.onStash()}
               >
@@ -700,9 +718,12 @@ export function GitStrip(props: Props) {
                 type="button"
                 class="git-strip__discard"
                 data-testid="git-discard"
-                disabled={busy()}
+                disabled={!canMutateCheckout()}
                 data-tip="Discard all changes (cannot be undone)"
-                onClick={() => setConfirmDiscard(true)}
+                onClick={() => {
+                  discardTargetKey = currentDiscardTargetKey();
+                  setConfirmDiscard(true);
+                }}
               >
                 Discard
               </button>
@@ -711,56 +732,14 @@ export function GitStrip(props: Props) {
         </Show>
 
         <Show when={filesOpen() && dirty()}>
-          <Scrollport
-            class="git-strip__files"
-            contentAs="ul"
-            contentClass="git-strip__files-content"
-            data-testid="git-files"
-          >
-            <For each={files()}>
-              {(f) => {
-                const attributed = () => (f.root_id ?? "").trim().length > 0;
-                return (
-                  <li class="git-strip__file">
-                    <span class="git-strip__file-status">
-                      {statusLabel(f.status)}
-                    </span>
-                    <Show
-                      when={attributed() && props.projectId?.trim()}
-                      fallback={
-                        <span
-                          class="den-source-path-plain den-source-path--truncate"
-                          data-testid="git-file-unlinked"
-                          data-file-change={statusFileChange(f.status)}
-                        >
-                          {f.path}
-                        </span>
-                      }
-                      keyed
-                    >
-                      {(pid) => (
-                        <SourcePathLink
-                          truncate
-                          projectId={pid}
-                          path={f.root_relative_path || f.path}
-                          change={statusFileChange(f.status)}
-                          rootRefs={rootsForFile(f, props.rootRefs)}
-                          chatDestination={
-                            props.sessionId?.trim()
-                              ? {
-                                  projectId: pid,
-                                  sessionId: props.sessionId.trim(),
-                                }
-                              : null
-                          }
-                        />
-                      )}
-                    </Show>
-                  </li>
-                );
-              }}
-            </For>
-          </Scrollport>
+          <GitStripChangedFiles
+            files={files()}
+            projectId={props.projectId}
+            sessionId={props.sessionId}
+            repoId={worktreeRepoId()}
+            worktreeId={status()?.worktree_id}
+            rootRefs={props.rootRefs}
+          />
         </Show>
 
         <Show when={confirmDiscard()}>
@@ -793,6 +772,13 @@ export function GitStrip(props: Props) {
                 <p class="den-dialog__hint">
                   This permanently discards every staged, unstaged, and
                   untracked change in the working tree. It cannot be undone.
+                  <Show when={inspectedTarget()}>
+                    {(target) => (
+                      <span data-testid="git-discard-target">
+                        {" "}Target: <strong>{target().branchLabel}</strong> (<code>{target().shortDir}</code>).
+                      </span>
+                    )}
+                  </Show>
                 </p>
                 <footer class="den-dialog__footer">
                   <DenButton

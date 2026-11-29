@@ -10,13 +10,21 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-// WorktreeEntry is one linked worktree as `git worktree list --porcelain` reports it.
+// WorktreeEntry is one checkout registration reported by `git worktree list --porcelain -z`.
 type WorktreeEntry struct {
-	Path   string
-	Branch string // refs/heads/... trimmed to the short name; empty when detached
-	Bare   bool
+	Path        string
+	HeadSHA     string
+	Branch      string // refs/heads/... trimmed to the short name; empty when detached
+	Bare        bool
+	Detached    bool
+	Locked      bool
+	LockReason  string
+	Prunable    bool
+	PruneReason string
 }
 
 // MergeConflictError reports an aborted conflicting merge.
@@ -61,6 +69,7 @@ func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, bran
 	if code != 0 {
 		return fmt.Errorf("git worktree add failed: %s", strings.TrimSpace(string(out)))
 	}
+	notifyRepoChange(ctx, dir, repochange.HeadMoved)
 	return nil
 }
 
@@ -115,23 +124,24 @@ func (m *gitBranchManager) RemoveWorktree(ctx context.Context, toplevel, path st
 	if code != 0 {
 		return fmt.Errorf("git worktree remove failed: %s", strings.TrimSpace(string(out)))
 	}
+	notifyRepoChange(ctx, dir, repochange.HeadMoved)
 	return nil
 }
 
-// ListWorktrees returns every linked worktree of the repository.
+// ListWorktrees returns every worktree registration of the repository.
 func (m *gitBranchManager) ListWorktrees(ctx context.Context, toplevel string) ([]WorktreeEntry, error) {
 	dir, err := absProjectDir(toplevel)
 	if err != nil {
 		return nil, err
 	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"worktree", "list", "--porcelain"}, hermeticOpts(0))
+	out, code, err := gitexec.Run(ctx, dir, []string{"--no-optional-locks", "worktree", "list", "--porcelain", "-z"}, hermeticOpts(0))
 	if err != nil {
 		return nil, err
 	}
 	if code != 0 {
 		return nil, fmt.Errorf("git worktree list failed: %s", strings.TrimSpace(string(out)))
 	}
-	return parseWorktreePorcelain(string(out)), nil
+	return parseWorktreePorcelainZ(out), nil
 }
 
 // ValidateWorktree confirms a registered branch checkout.
@@ -140,7 +150,10 @@ func (m *Manager) ValidateWorktree(ctx context.Context, toplevel, path, branch s
 }
 
 func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch string) error {
-	path = filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("worktree path must be absolute")
+	}
+	path = filepath.Clean(path)
 	if path == "." || !filepath.IsAbs(path) {
 		return fmt.Errorf("worktree path must be absolute")
 	}
@@ -188,6 +201,90 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 	return fmt.Errorf("worktree is not registered: %s", path)
 }
 
+// RemoveStaleWorktreeRegistration removes only the administrative registration for a missing checkout path,
+// leaving all other sibling registrations (including unrelated stale ones) untouched.
+func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, toplevel, targetWorktreePath string) error {
+	dir, err := absProjectDir(toplevel)
+	if err != nil {
+		return err
+	}
+	targetClean := filepath.Clean(strings.TrimSpace(targetWorktreePath))
+	if targetClean == "" || targetClean == "." || !filepath.IsAbs(targetClean) {
+		return fmt.Errorf("worktree path must be absolute")
+	}
+	release, err := gitlease.Repository(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	if _, statErr := os.Lstat(targetClean); statErr == nil {
+		return fmt.Errorf("worktree path still exists: %s", targetClean)
+	} else if !os.IsNotExist(statErr) {
+		return fmt.Errorf("stat worktree path: %w", statErr)
+	}
+
+	repo, ok := gitrepo.Discover(dir)
+	if !ok || repo.CommonDir == "" {
+		return fmt.Errorf("%w: %s", ErrNotRepository, dir)
+	}
+	worktreesAdminRoot := filepath.Join(repo.CommonDir, "worktrees")
+	entries, err := os.ReadDir(worktreesAdminRoot)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read git worktrees directory: %w", err)
+	}
+
+	targetComparable := comparableMissingWorktreePath(targetClean)
+	removed := false
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		adminDir := filepath.Join(worktreesAdminRoot, entry.Name())
+		rawGitdir, readErr := os.ReadFile(filepath.Join(adminDir, "gitdir"))
+		if readErr != nil {
+			continue
+		}
+		gitdirPath := strings.TrimSpace(string(rawGitdir))
+		if gitdirPath == "" {
+			continue
+		}
+		if !filepath.IsAbs(gitdirPath) {
+			gitdirPath = filepath.Join(adminDir, gitdirPath)
+		}
+		candidatePath := filepath.Clean(filepath.Dir(gitdirPath))
+		if candidatePath != targetClean && comparableMissingWorktreePath(candidatePath) != targetComparable {
+			continue
+		}
+		if _, lockErr := os.Lstat(filepath.Join(adminDir, "locked")); lockErr == nil {
+			return fmt.Errorf("worktree registration is locked: %s", targetClean)
+		}
+		if _, statErr := os.Lstat(candidatePath); statErr == nil {
+			return fmt.Errorf("worktree path still exists: %s", candidatePath)
+		}
+		if rmErr := os.RemoveAll(adminDir); rmErr != nil {
+			return fmt.Errorf("remove stale worktree registration: %w", rmErr)
+		}
+		removed = true
+	}
+	if removed {
+		notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	}
+	return nil
+}
+
+func comparableMissingWorktreePath(p string) string {
+	parent := filepath.Dir(p)
+	base := filepath.Base(p)
+	if canonParent := gitrepo.CanonicalDir(parent); canonParent != "" {
+		return filepath.Join(canonParent, base)
+	}
+	return filepath.Clean(p)
+}
+
 // PruneWorktrees removes stale worktree records.
 func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) error {
 	dir, err := absProjectDir(toplevel)
@@ -206,6 +303,7 @@ func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) 
 	if code != 0 {
 		return fmt.Errorf("git worktree prune failed: %s", strings.TrimSpace(string(out)))
 	}
+	notifyRepoChange(ctx, dir, repochange.HeadMoved)
 	return nil
 }
 
@@ -232,7 +330,7 @@ func (m *gitBranchManager) LocalBranchExists(ctx context.Context, toplevel, bran
 	}
 }
 
-func parseWorktreePorcelain(out string) []WorktreeEntry {
+func parseWorktreePorcelainZ(out []byte) []WorktreeEntry {
 	var entries []WorktreeEntry
 	var cur *WorktreeEntry
 	flush := func() {
@@ -241,16 +339,20 @@ func parseWorktreePorcelain(out string) []WorktreeEntry {
 			cur = nil
 		}
 	}
-	for _, line := range strings.Split(out, "\n") {
-		if line == "" {
+	for _, token := range strings.Split(string(out), "\x00") {
+		if token == "" {
 			flush()
 			continue
 		}
-		key, value, _ := strings.Cut(line, " ")
+		key, value, hasValue := strings.Cut(token, " ")
 		switch key {
 		case "worktree":
 			flush()
 			cur = &WorktreeEntry{Path: value}
+		case "HEAD":
+			if cur != nil {
+				cur.HeadSHA = value
+			}
 		case "branch":
 			if cur != nil {
 				cur.Branch = strings.TrimPrefix(value, "refs/heads/")
@@ -259,8 +361,24 @@ func parseWorktreePorcelain(out string) []WorktreeEntry {
 			if cur != nil {
 				cur.Bare = true
 			}
-		case "detached", "HEAD", "locked", "prunable":
-			// Detached worktrees have no branch.
+		case "detached":
+			if cur != nil {
+				cur.Detached = true
+			}
+		case "locked":
+			if cur != nil {
+				cur.Locked = true
+				if hasValue {
+					cur.LockReason = value
+				}
+			}
+		case "prunable":
+			if cur != nil {
+				cur.Prunable = true
+				if hasValue {
+					cur.PruneReason = value
+				}
+			}
 		}
 	}
 	flush()
