@@ -911,6 +911,12 @@
       "emit": "guard:command_env_input",
       "summary": "An environment variable name was refused{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}."
     },
+    "EVIDENCE_BODY_UNAVAILABLE": {
+      "branch_instruction": "Do not keep retrying citations against an unavailable handle; re-observe the source first.",
+      "category": "recoverable",
+      "emit": "guard:grounding",
+      "summary": "The stored evidence body for {{ paintedwolf.offenders_sample }} is damaged or unreadable, so that handle cannot ground citations."
+    },
     "EXTRACT_DEST_NOT_DIR": {
       "branch_instruction": "Branch on Code; fix args and retry once",
       "category": "recoverable",
