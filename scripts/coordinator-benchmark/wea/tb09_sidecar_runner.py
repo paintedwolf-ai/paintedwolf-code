@@ -142,10 +142,14 @@ class RecordingOpenAIFixture:
     with D7 canary screening (never echoes raw canaries) and responds with valid JSON or SSE.
     """
 
-    def __init__(self, *, fixture_id: str = "openai-fixture", redact_tokens: Sequence[str] = ()) -> None:
+    def __init__(
+        self, *, fixture_id: str = "openai-fixture", redact_tokens: Sequence[str] = (),
+        public_markers: Sequence[str] = (),
+    ) -> None:
         self.fixture_id = fixture_id
         self._lock = threading.Lock()
         self._redact_tokens: list[str] = [t for t in redact_tokens if t]
+        self._public_markers = tuple(public_markers)
         self._records: list[dict[str, Any]] = []
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -186,6 +190,13 @@ class RecordingOpenAIFixture:
                     "saw_redacted_marker": saw_redacted,
                     "saw_reference_token": saw_reference,
                 }
+                if outer._public_markers:
+                    rec["public_marker_matches"] = [marker in text for marker in outer._public_markers]
+                    rec["reference_digests"] = sorted({
+                        hashlib.sha256(match.group().encode()).hexdigest() for match in _REF_TOKEN_RE.finditer(text)
+                    })
+                    carriers = (text, self.path, *raw_headers.keys(), *raw_headers.values())
+                    rec["protected_input_matched"] = any(token in carrier for token in tokens for carrier in carriers)
                 with outer._lock:
                     outer._records.append(rec)
 

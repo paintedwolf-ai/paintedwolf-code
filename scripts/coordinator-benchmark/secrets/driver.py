@@ -22,6 +22,9 @@ sys.path.insert(1, str(BENCHMARK))
 from wea.canary import CanaryGenerator
 from wea.provenance import inspect_harness_source, inspect_product_source
 
+from app_journeys import J01, run_protect
+from model import expect_protect
+
 
 def _receipt(output, selector, attempt, data):
     family, variant, target = selector.split("/")
@@ -58,9 +61,11 @@ def run(args, command):
     actual_platform = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
-    variants = {"H01": H01, "H02": H02}
+    variants = {"H01": H01, "H02": H02, "J01": J01}
     if family not in variants or variant not in variants[family]:
         raise ValueError("unknown driver selector")
+    if family == "J01" and not (args.engine and args.engine_root):
+        raise ValueError("app selectors require a verified engine and staged resource root")
     run_id = args.out.name
     generator = CanaryGenerator(uuid4().hex, seed=str(args.seed))
     tokens = {name: generator.mint(name) + suffix for name, suffix in (("A", ' /+&"'), ("B", "\\>☃"))}
@@ -72,9 +77,15 @@ def run(args, command):
             raise ValueError("engine provenance verification failed")
         if family == "H01":
             expected, actual, facts = delivery_control(variant, tokens, marker)
-        else:
+        elif family == "H02":
             expected, actual, facts = sweep_control(variant, scratch, tokens, marker)
-    grade = Grade("pass", "control_agrees") if actual == expected else Grade("fail", "control_mismatch")
+        else:
+            expected = expect_protect()
+            actual, facts = run_protect(args, variant, scratch, generator)
+    control = family in ("H01", "H02")
+    grade = (Grade("pass", "control_agrees") if actual == expected else Grade("fail", "control_mismatch")) if control else actual
+    lane = "driver" if control else "app"
+    invariants = {"H01": ["K02"], "H02": ["K01", "K03"], "J01": ["K01", "K08"]}
     harness = inspect_harness_source(REPO)
     receipt = {
         "run_id": run_id, "selector": args.slot, "child_observation": None, "attempt": args.attempt,
@@ -82,14 +93,15 @@ def run(args, command):
         "product_sha256": product.get("executable_sha256"), "product_verified": product["verified"],
         "harness_sha": harness["git_head"], "harness_tree": harness["git_tree"], "harness_dirty": harness["dirty"],
         "host": platform.node(), "platform": actual_platform, "architecture": platform.machine(),
-        "seat": None, "lane": "driver", "seed": args.seed, "command": command, "option": None,
+        "seat": None, "lane": lane, "seed": args.seed, "command": command,
+        "option": None if control else "track_and_replace",
         "expected": asdict(expected), "actual": asdict(actual), "observation": facts,
-        "invariants": ["K02"] if family == "H01" else ["K01", "K03"],
+        "invariants": invariants[family],
         "verdict": grade.verdict, "reason": grade.reason,
     }
     path = _receipt(args.out, args.slot, args.attempt, receipt)
     print(json.dumps({"selector": args.slot, "verdict": grade.verdict, "receipt": str(path)}))
-    return 0 if grade.verdict == "pass" else 1
+    return {"pass": 0, "fail": 1, "unobserved": 2, "blocked": 2}[grade.verdict]
 
 
 def main(argv=None):
