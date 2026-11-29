@@ -69,10 +69,12 @@ func TestRedirectWriteRootAsksForTheSmallestUsefulGrant(t *testing.T) {
 	outside, err = filepath.EvalSymlinks(outside)
 	testutil.FailErr(t, "resolve outside folder", err)
 	file := filepath.Join(outside, "out.txt")
+	volumeRoot := filepath.VolumeName(file) + string(filepath.Separator)
 	for _, tc := range []struct{ name, path, requested, want string }{
 		{"ordinary file", file, "", file},
 		{"declared file", file, file, file},
-		{"declared root refused", file, string(filepath.Separator), file},
+		{"declared containing folder", file, outside, outside},
+		{"declared filesystem root", file, volumeRoot, volumeRoot},
 		{"declaration elsewhere", file, filepath.Join(shared, "x"), file},
 		{"shared temp", filepath.Join(shared, "out.txt"), "", filepath.Join(shared, "out.txt")},
 		{"declared temp file", filepath.Join(shared, "out.txt"), filepath.Join(shared, "out.txt"), filepath.Join(shared, "out.txt")},
