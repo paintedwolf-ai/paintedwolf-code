@@ -55,7 +55,7 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 		hitl.AuthorityReadPathChat,
 		hitl.AuthorityLocalListenChat,
 		hitl.AuthorityLoopbackConnectChat:
-		return s.installChatApprovalDelta(checkpointID, delta)
+		return s.installChatApprovalDelta(ctx, checkpointID, delta)
 	case hitl.AuthorityGenericGrant:
 		if delta.Grant == nil {
 			return nil, fmt.Errorf("generic approval grant is missing")
