@@ -2,10 +2,11 @@ package hitl
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/confine"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/confine"
 )
 
 func (o ApprovalOption) validateGrantIdentities() error {
@@ -122,6 +123,19 @@ func (d ApprovalAuthorityDelta) validate() error {
 	if d.AskQuiet != nil {
 		if err := ValidateElevatedEffects(d.AskQuiet.ElevatedEffects); err != nil {
 			return err
+		}
+	}
+	if len(d.CreateDirectories) != 0 {
+		if d.Kind != AuthorityWriteRootChat {
+			return fmt.Errorf("authority %q cannot create a write-root directory", d.Kind)
+		}
+		seen := make(map[string]bool, len(d.CreateDirectories))
+		for _, dir := range d.CreateDirectories {
+			if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path ||
+				strings.TrimSpace(dir.ParentIdentity) == "" || !slices.Contains(d.WriteRoots, dir.Path) || seen[dir.Path] {
+				return fmt.Errorf("directory creation must name an exact approved write root and its parent identity")
+			}
+			seen[dir.Path] = true
 		}
 	}
 	if d.Kind != AuthorityLocalListenChat && len(d.ListenPorts) != 0 {

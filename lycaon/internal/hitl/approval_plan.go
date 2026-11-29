@@ -178,6 +178,12 @@ type ApprovalSocketTarget struct {
 	ResolvedPath string            `json:"resolved_path"`
 }
 
+// ApprovedWriteRootCreation binds a new directory to its reviewed parent.
+type ApprovedWriteRootCreation struct {
+	Path           string `json:"path"`
+	ParentIdentity string `json:"parent_identity"`
+}
+
 // ApprovalAuthorityDelta is authority installed before action release.
 type ApprovalAuthorityDelta struct {
 	Kind  AuthorityDeltaKind `json:"kind"`
@@ -187,11 +193,12 @@ type ApprovalAuthorityDelta struct {
 	SessionID     string `json:"session_id,omitempty"`
 	ToolCallID    string `json:"tool_call_id,omitempty"`
 	// ExecutionID binds native child once authority; absent retains structured-only history.
-	ExecutionID   string                 `json:"execution_id,omitempty"`
-	ActionDigest  string                 `json:"action_digest,omitempty"`
-	Sockets       []ApprovalSocketTarget `json:"sockets,omitempty"`
-	DirectIPLease *DirectIPLease         `json:"direct_ip_lease,omitempty"`
-	WriteRoots    []string               `json:"write_roots,omitempty"`
+	ExecutionID       string                      `json:"execution_id,omitempty"`
+	ActionDigest      string                      `json:"action_digest,omitempty"`
+	Sockets           []ApprovalSocketTarget      `json:"sockets,omitempty"`
+	DirectIPLease     *DirectIPLease              `json:"direct_ip_lease,omitempty"`
+	WriteRoots        []string                    `json:"write_roots,omitempty"`
+	CreateDirectories []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
 	// ReadPaths carries protected-path read grants; separate from write roots.
 	ReadPaths []string `json:"read_paths,omitempty"`
 	// ListenPorts narrows a local-listen grant to exact local ports; empty means any.

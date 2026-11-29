@@ -15,6 +15,7 @@ import { isDenTranscriptMessage, isInternalTranscriptUserMessage, isWorkflowBoun
 import { workflowBoundaryLabel } from "../../workflow/workflow-boundary-label.ts";
 import { coordinatorSlotItem } from "./coordinator-slot.ts";
 import { turnLoadRows } from "../../turnload/turn-load-rows.ts";
+import { projectUserMessageParts } from "../content/user-message-parts.ts";
 import { type TranscriptItem, type RawTranscriptItem, type DisplayTranscriptItem, type TranscriptBuildOptions } from "./transcript-item-model.ts";
 
 function fallbackTranscriptItem(msg: Message): Extract<TranscriptItem, { kind: "fallback" }> {
@@ -339,7 +340,8 @@ export function messagesToTranscriptItems(
 
     if (
       msg.role === "user" &&
-      (msg.content.trim() || (msg.artifact_ids?.length ?? 0) > 0)
+      (msg.content.trim() || (msg.artifact_ids?.length ?? 0) > 0 ||
+        projectUserMessageParts(msg.content, msg.content_parts).copyText.trim())
     ) {
       if (isInternalTranscriptUserMessage(msg)) continue;
       const artifactIds = (msg.artifact_ids ?? []).map((id) => id.trim()).filter(Boolean);

@@ -22,6 +22,7 @@ type creationFloors struct {
 	writeFiles []string
 	// protected are write- and read-floor locations, existing or not.
 	protected []string
+	pinned    []string
 	// names are basenames protected at any depth below a directory.
 	names []NamedFloor
 	// grants are approved writes beneath a protected location.
@@ -36,6 +37,7 @@ func newCreationFloors(fs Filesystem) creationFloors {
 		writeRoots: append(append([]string(nil), fs.WriteRoots...), fs.Restored...),
 		writeFiles: fs.WriteFiles,
 		names:      fs.ReadOnlyNames, sensitive: map[string]bool{},
+		pinned: fs.PinnedAncestors,
 	}
 	f.protected = append(append(f.protected, fs.ReadOnly...), fs.Hidden...)
 	f.grants = append(append(append(f.grants, fs.Restored...), fs.WriteFiles...), fs.WriteRoots...)
@@ -45,6 +47,9 @@ func newCreationFloors(fs Filesystem) creationFloors {
 				f.sensitive[strings.ToLower(component)] = true
 			}
 		}
+	}
+	for _, path := range f.pinned {
+		f.sensitive[strings.ToLower(filepath.Base(path))] = true
 	}
 	for _, n := range f.names {
 		f.sensitive[strings.ToLower(n.Name)] = true
@@ -78,6 +83,25 @@ const (
 	// renameTarget moves an entry, with everything beneath it, to its path.
 	renameTarget
 )
+
+// pinnedAncestorForMove identifies an ancestor entry a move or unlink would
+// replace, or the pin carried by a destination directory that would be replaced.
+func (f creationFloors) pinnedAncestorForMove(path string, destination bool) string {
+	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
+	for _, pin := range f.pinned {
+		if strings.EqualFold(path, pin) {
+			return pin
+		}
+	}
+	if destination {
+		for _, pin := range f.pinned {
+			if atOrUnderFold(pin, path) {
+				return pin
+			}
+		}
+	}
+	return ""
+}
 
 // refuses reports whether the floors hold path against the creation.
 func (f creationFloors) refuses(kind creation, path string) bool {

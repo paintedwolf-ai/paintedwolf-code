@@ -121,7 +121,7 @@ export function createShellResidency({ activeProjectId, nav, showHome, launchSur
   };
   const stageStack = useResidentStack(stageSurfaceActiveKey, {
     retain: (key) =>
-      retainStageSurface(key, activeProjectId()),
+      retainStageSurface(key, activeProjectId(), launchSurface()),
   });
   const presentedStageColumn = useStageLayoutPresentation({
     projectId: () => activeProjectId(),

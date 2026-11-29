@@ -173,6 +173,8 @@ type Confinement struct {
 	LineageID string
 	// lineage is the live descendant handle; BindAction opens it.
 	lineage *lineage.Lineage
+	// sessionSocketOwner binds a launch's private socket custody to the chat.
+	sessionSocketOwner sessionSocketOwner
 	// refusalTag names the bound action in every deny rule, so the kernel's
 	// refusal reports reach its lease. BindAction mints it.
 	refusalTag string
@@ -193,6 +195,11 @@ type Confinement struct {
 	// Process sets resource limits and signal dispositions the target
 	// starts with; they narrow the process, never the boundary.
 	Process ProcessAttributes
+}
+
+type sessionSocketOwner struct {
+	projectID string
+	chatID    string
 }
 
 // DefaultConfinement builds the boundary for a valid rooted request.
@@ -479,6 +486,9 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		return rules, err
 	}
 	closeViewStorage(&rules, c.View)
+	// An ordinary directory grant must not move a control-plane parent.
+	pins := controlPlaneAncestorPins(writeRoots, controlPlaneReadDenyRootsResolved())
+	rules.add(fsRule{op: opUnlink, matches: literalMatches(pins, FloorControlPlane)})
 	if err := rules.checkStringLengths(); err != nil {
 		return rules, err
 	}
