@@ -65,6 +65,8 @@ type CapabilityRequest struct {
 	LoopbackConnect *LoopbackConnectRequest
 	// WriteRoots lists absolute write roots requested before the process starts.
 	WriteRoots []string
+	// DirectoryWriteRoots are write roots explicitly marked as directories.
+	DirectoryWriteRoots []string
 	// ReadPaths lists exact protected paths this invocation must read.
 	ReadPaths []string
 }
@@ -158,14 +160,15 @@ func ParseCapabilityRequest(args map[string]any) (*CapabilityRequest, *toolrejec
 		out.LoopbackConnect = connect
 	}
 	if rootRaw, ok := obj["write_root"]; ok {
-		roots, reject := parsePathSet(rootRaw, "write_root", MaxWriteRoots, "write_root must name between one and 32 absolute paths")
+		roots, directories, reject := parsePathSet(rootRaw, "write_root", MaxWriteRoots, "write_root must name between one and 32 absolute paths")
 		if reject != nil {
 			return nil, reject
 		}
 		out.WriteRoots = roots
+		out.DirectoryWriteRoots = directories
 	}
 	if pathRaw, ok := obj["read_path"]; ok {
-		paths, reject := parsePathSet(pathRaw, "read_path", MaxReadPaths, "read_path must name between one and 32 exact protected paths")
+		paths, _, reject := parsePathSet(pathRaw, "read_path", MaxReadPaths, "read_path must name between one and 32 exact protected paths")
 		if reject != nil {
 			return nil, reject
 		}
@@ -204,28 +207,33 @@ func CanonicalArguments(args map[string]any) map[string]any {
 	return out
 }
 
-func parsePathSet(raw any, capability string, limit int, limitError string) ([]string, *toolrejection.ToolReject) {
+func parsePathSet(raw any, capability string, limit int, limitError string) ([]string, []string, *toolrejection.ToolReject) {
 	values, isList := raw.([]any)
 	if !isList {
 		values = []any{raw}
 	}
 	if len(values) == 0 || len(values) > limit {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
+		return nil, nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
 			"reason": limitError, "capability": capability,
 		})
 	}
 	paths := make([]string, 0, len(values))
+	var directories []string
 	for _, value := range values {
 		path, reject := parseCapabilityPath(value, capability)
 		if reject != nil {
-			return nil, reject
+			return nil, nil, reject
+		}
+		if strings.HasSuffix(strings.TrimSpace(value.(string)), "/") && !slices.Contains(directories, path) {
+			directories = append(directories, path)
 		}
 		if !slices.Contains(paths, path) {
 			paths = append(paths, path)
 		}
 	}
 	slices.Sort(paths)
-	return paths, nil
+	slices.Sort(directories)
+	return paths, directories, nil
 }
 
 // parseCapabilityPath validates syntax; authority requires the invocation scratch root.
