@@ -2,10 +2,11 @@ package evidence
 
 import (
 	"context"
-	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -93,16 +94,80 @@ func BuildProgramObservation(tool string, receipt *api.CommandProgramReceipt, co
 	if receipt == nil || strings.TrimSpace(receipt.ID) == "" || strings.TrimSpace(receipt.ParentReceiptID) == "" {
 		return Record{}
 	}
-	if tool != "command_output" && tool != "command_stop" && !toolcontract.ProgramResultTool(tool) {
+	if !isProgramObservationTool(tool) {
 		return Record{}
 	}
 	rec := Record{Kind: "command", Shape: ShapeCommand, SourceTool: tool, Fidelity: FidelityOpaque}
-	body := fmt.Sprintf("program_id: %s\nstate: %s", receipt.ID, receipt.State)
-	if receipt.StatusCode != nil {
-		body += fmt.Sprintf("\nstatus_code: %d", *receipt.StatusCode)
-	}
-	captureRecordBody(&rec, body+"\n\n"+content)
+	captureRecordBody(&rec, formatProgramObservation(receipt, content))
 	return rec
+}
+
+const (
+	programIDMarker      = "program_id:"
+	programIDField       = programIDMarker + " "
+	programStateField    = "state: "
+	programStatusField   = "status_code: "
+	programBodySeparator = "\n\n"
+)
+
+func isProgramObservationTool(tool string) bool {
+	return tool == "command_output" || tool == "command_stop" || toolcontract.ProgramResultTool(tool)
+}
+
+func formatProgramObservation(receipt *api.CommandProgramReceipt, content string) string {
+	header := programIDField + receipt.ID + "\n" + programStateField + receipt.State
+	if receipt.StatusCode != nil {
+		header += "\n" + programStatusField + strconv.Itoa(*receipt.StatusCode)
+	}
+	return header + programBodySeparator + content
+}
+
+func parseProgramObservation(stored string) (api.CommandProgramReceipt, string, bool) {
+	header, content, _ := strings.Cut(stored, programBodySeparator)
+	idLine, fields, ok := strings.Cut(header, "\n")
+	id, idOK := strings.CutPrefix(idLine, programIDField)
+	if !ok || !idOK || strings.TrimSpace(id) == "" {
+		return api.CommandProgramReceipt{}, "", false
+	}
+	stateLine, statusLine, hasStatus := strings.Cut(fields, "\n")
+	state, ok := strings.CutPrefix(stateLine, programStateField)
+	if !ok {
+		return api.CommandProgramReceipt{}, "", false
+	}
+	receipt := api.CommandProgramReceipt{ID: id, State: state}
+	if hasStatus {
+		status, ok := strings.CutPrefix(statusLine, programStatusField)
+		exit, err := strconv.Atoi(status)
+		if !ok || err != nil {
+			return api.CommandProgramReceipt{}, "", false
+		}
+		receipt.StatusCode = &exit
+	}
+	return receipt, content, true
+}
+
+// programObservationExcerptBodies reads only the output shown by the provider.
+func programObservationExcerptBodies(rec Record) []string {
+	var output []string
+	for _, body := range rec.Body {
+		if !strings.HasPrefix(body, programIDMarker) {
+			output = append(output, body)
+			continue
+		}
+		receipt, content, ok := parseProgramObservation(body)
+		if !ok {
+			continue
+		}
+		if !toolpresentation.CommandResultProjectsStreams(rec.SourceTool) {
+			output = append(output, content)
+			continue
+		}
+		if result, _, ok := toolpresentation.DecodeCommandResult(content, &receipt); ok {
+			stdout, stderr := result.Streams()
+			output = append(output, stdout, stderr)
+		}
+	}
+	return output
 }
 
 // ProgramPublicationKey locates an unfinished publication.

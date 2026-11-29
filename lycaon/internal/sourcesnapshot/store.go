@@ -210,6 +210,9 @@ admit:
 	if req.Unwatched {
 		key += "\x00unwatched"
 	}
+	if req.Settle {
+		key += "\x00settle"
+	}
 	s.mu.Lock()
 	if existing := s.jobs[key]; existing != nil {
 		alreadyReading := existing.reading
@@ -224,7 +227,7 @@ admit:
 			if existing.err != nil {
 				return existing.snapshot, existing.err
 			}
-			if req.Verify == VerifyContent && alreadyReading {
+			if alreadyReading && (req.Verify == VerifyContent || req.Settle) {
 				goto admit
 			}
 			if !jobResultFresh(ctx, s, req, scopeKey, existing) {
