@@ -9,8 +9,8 @@ import unittest
 
 class AppBuildExecutionTest(unittest.TestCase):
     def test_profile_controls_build_and_opened_artifact(self):
-        for profile in ("release", "debug"):
-            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as temp:
+        for profile, running in (("release", False), ("debug", False), ("debug", True)):
+            with self.subTest(profile=profile, running=running), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 scripts = root / "scripts"
                 scripts.mkdir()
@@ -37,7 +37,8 @@ class AppBuildExecutionTest(unittest.TestCase):
                     "cargo": "#!/bin/sh\nexit 0\n",
                     "rustc": "#!/bin/sh\nprintf 'test-host\\n'\n",
                     "uname": "#!/bin/sh\nprintf 'Darwin\\n'\n",
-                    "open": '#!/bin/sh\nprintf "%s" "$1" > "$APP_TEST_OPEN_LOG"\n',
+                    "open": '#!/bin/sh\nprintf "%s\\n" "$@" > "$APP_TEST_OPEN_LOG"\n',
+                    "ps": '#!/bin/sh\nprintf "%s\\n" "$APP_TEST_RUNNING_BINARY"\n',
                     "bun": '''#!/usr/bin/env python3
 import json, os, pathlib, shutil, sys
 pathlib.Path(os.environ["APP_TEST_BUILD_LOG"]).write_text(json.dumps(sys.argv[1:]))
@@ -52,9 +53,14 @@ profile = "debug" if "--debug" in sys.argv else "release"
                     executable = binaries / name
                     executable.write_text(content)
                     executable.chmod(0o755)
+                expected = den / "src-tauri" / "target" / "test-host" / profile / "bundle" / "macos" / "Fixture.app"
+                command_path = expected.resolve() / "Contents/MacOS/painted-wolf-code"
+                profile_dir = root / "Scratch profile"
                 env = dict(os.environ, PATH=f"{binaries}{os.pathsep}{os.environ['PATH']}",
                            APP_TEST_BUILD_LOG=str(build_log), APP_TEST_OPEN_LOG=str(open_log),
-                           APP_TEST_STAGE_LOG=str(stage_log))
+                           APP_TEST_STAGE_LOG=str(stage_log),
+                           APP_TEST_RUNNING_BINARY=str(command_path if running else root / "Other.app" / command_path.name),
+                           LYCAON_CONFIG_DIR=str(profile_dir), LYCAON_ATTACH_ONLY="1")
                 env.pop("LYCAON_OPENGREP_CANDIDATE", None)
                 env.pop("IBToolNeverDeque", None)
                 args = ["bash", str(scripts / "den-build-app.sh"), "--open", "--no-devtools"]
@@ -69,8 +75,14 @@ profile = "debug" if "--debug" in sys.argv else "release"
                 config = json.loads(command[command.index("--config") + 1])
                 self.assertFalse(config["bundle"]["createUpdaterArtifacts"])
                 self.assertNotIn("icon", config["bundle"])
-                expected = den / "src-tauri" / "target" / "test-host" / profile / "bundle" / "macos" / "Fixture.app"
-                self.assertEqual(open_log.read_text(), str(expected))
+                if profile == "release":
+                    launch = [str(expected)]
+                elif running:
+                    launch = ["-a", str(expected.resolve())]
+                else:
+                    launch = ["-n", "-a", str(expected.resolve()), "--env",
+                              f"LYCAON_CONFIG_DIR={profile_dir}", "--env", "LYCAON_ATTACH_ONLY="]
+                self.assertEqual(open_log.read_text().splitlines(), launch)
 
     def test_missing_frontend_inputs_fail_before_preparation(self):
         with tempfile.TemporaryDirectory() as temp:
