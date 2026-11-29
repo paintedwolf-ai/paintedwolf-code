@@ -2763,6 +2763,11 @@ CREATE TABLE IF NOT EXISTS store_meta (
     value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE recovery_storage (
+    owner TEXT PRIMARY KEY,
+    state TEXT NOT NULL CHECK (state IN ('compact', 'complete'))
+) STRICT, WITHOUT ROWID;
+
 -- Durable evidence ledger: one row per successful evidence-producing tool result.
 -- body lives in a content-addressed blob (content_blob_objects); empty sha256
 -- means an empty body ('[]').

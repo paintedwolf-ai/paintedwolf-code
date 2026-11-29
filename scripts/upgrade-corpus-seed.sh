@@ -268,8 +268,38 @@ python3 "${ROOT}/scripts/upgrade-corpus-semantics.py" capture --base "${BASE}" \
   --token-file "${CONFIG_DIR}/api.token" --fixture "${STAGE_DIR}" --config-dir "${CONFIG_DIR}"
 curl -fsS --retry 5 --retry-all-errors --retry-delay 1 "${AUTH_HDR[@]}" \
   "${BASE}/v1/backup" -o "${STAGE_DIR}/backup.zip"
+# Freeze the independent source file at the archive's revision before exercising
+# same-device replay. Materialized corpora deliberately carry no device vault.
+mkdir -p "${STAGE_DIR}/project-root"
+cp -a "${SEED_PROJECT_ROOT}/." "${STAGE_DIR}/project-root/"
+editor_sealed="$(python3 - "${CONFIG_DIR}/store.db" "${STAGE_DIR}/MANIFEST.json" <<'PYCODE'
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+evidence = json.loads(Path(sys.argv[2]).read_text())["editor_history"]
+with sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True) as database:
+    row = database.execute("SELECT draft FROM editor_documents WHERE id=?", (evidence["document_id"],)).fetchone()
+if row and row[0] == evidence["accepted_text"]:
+    print(0)
+elif row and isinstance(row[0], str) and row[0].startswith("pw-editor-v1:"):
+    print(1)
+else:
+    raise SystemExit("unrecognized stored representation for the seeded editor draft")
+PYCODE
+)"
+if [[ "${editor_sealed}" == 1 ]]; then
+  "${SIDECAR}" diagnostics upgrade-fixture-verify "${CONFIG_DIR}" "${STAGE_DIR}/MANIFEST.json"
+  node "${ROOT}/scripts/upgrade-editor-fixture.mjs" verify "${BASE}" "${CONFIG_DIR}" "${STAGE_DIR}/MANIFEST.json"
+  node "${ROOT}/scripts/upgrade-editor-fixture.mjs" replay "${BASE}" "${CONFIG_DIR}" "${STAGE_DIR}/MANIFEST.json" "${SEED_PROJECT_ROOT}"
+  jq '.editor_history.credential_free_restore = true' "${STAGE_DIR}/MANIFEST.json" >"${STAGE_DIR}/manifest-editor.json"
+  mv "${STAGE_DIR}/manifest-editor.json" "${STAGE_DIR}/MANIFEST.json"
+fi
 upgrade_stop_owned_child
-"${SIDECAR}" diagnostics upgrade-fixture-verify "${CONFIG_DIR}" "${STAGE_DIR}/MANIFEST.json"
+if [[ "${editor_sealed}" != 1 ]]; then
+  "${SIDECAR}" diagnostics upgrade-fixture-verify "${CONFIG_DIR}" "${STAGE_DIR}/MANIFEST.json"
+fi
 
 DB_PATH="${CONFIG_DIR}/store.db"
 if [[ ! -f "${DB_PATH}" ]]; then
@@ -306,7 +336,6 @@ if sqlite3 "${DB_PATH}" "SELECT path FROM project_roots;" | grep -F "${SEED_PROJ
   exit 1
 fi
 
-mkdir -p "${STAGE_DIR}/project-root"
 python3 - "${STAGE_DIR}" <<'PYCODE'
 from pathlib import Path
 import shutil
@@ -328,7 +357,6 @@ connection.close()
 PYCODE
 rm -f "${STAGE_DIR}/store.db-wal" "${STAGE_DIR}/store.db-shm"
 cp -a "${APP_STATE_PATH}" "${STAGE_DIR}/app-state-v1"
-cp -a "${SEED_PROJECT_ROOT}/." "${STAGE_DIR}/project-root/"
 # Boot restores the overlay directory name from this fixture placeholder.
 mv "${STAGE_DIR}/project-root/${OVERLAY_DIR}" "${STAGE_DIR}/project-root/${OVERLAY_FIXTURE_DIR}"
 if [[ -d "${CONFIG_DIR}/extensions-cache" ]] && [[ -n "$(ls -A "${CONFIG_DIR}/extensions-cache" 2>/dev/null || true)" ]]; then

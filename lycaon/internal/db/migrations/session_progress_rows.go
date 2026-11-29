@@ -12,6 +12,9 @@ import (
 //go:embed session_progress_rows.sql
 var sessionProgressRowsSQL []byte
 
+//go:embed session_progress_row_tables.sql
+var sessionProgressRowTablesSQL []byte
+
 //go:embed session_progress_rows.go
 var sessionProgressRowsSource []byte
 
@@ -28,7 +31,8 @@ ORDER BY sp.session_id, COALESCE(spi.ord, -1)`,
 // SessionProgressRows extracts released checklist rows into session_progress_items
 // and drops the retired Markdown content column.
 func SessionProgressRows() Part {
-	source := append(append([]byte(nil), sessionProgressRowsSQL...), sessionProgressRowsSource...)
+	source := append(append([]byte(nil), sessionProgressRowsSQL...), sessionProgressRowTablesSQL...)
+	source = append(source, sessionProgressRowsSource...)
 	return Part{Source: source, Apply: migrateSessionProgressRows}
 }
 
@@ -44,6 +48,16 @@ type shippedProgressSession struct {
 
 func migrateSessionProgressRows(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, string(sessionProgressRowsSQL)); err != nil {
+		return err
+	}
+	if err := backfillProgressRows(ctx, tx); err != nil {
+		return err
+	}
+	return DropReleased(ctx, tx, "source-manifests-and-command-records", sessionProgressContentRetirement)
+}
+
+func backfillProgressRows(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, string(sessionProgressRowTablesSQL)); err != nil {
 		return err
 	}
 	after := ""
@@ -75,7 +89,7 @@ func migrateSessionProgressRows(ctx context.Context, tx *sql.Tx) error {
 		}
 		after = last
 	}
-	return DropReleased(ctx, tx, "source-manifests-and-command-records", sessionProgressContentRetirement)
+	return nil
 }
 
 func readShippedProgressBatch(ctx context.Context, tx *sql.Tx, after string) (batch []shippedProgressSession, last string, err error) {

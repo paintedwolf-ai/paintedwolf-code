@@ -388,7 +388,7 @@ func stageSinkWriter(sink argv.Sink, pipe *os.File, call callStreams, files *sta
 	}
 }
 
-func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, dir string, started func(pid int)) error {
+func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, dir string, firstStage int, started func(pid int)) error {
 	record := plan.startRecorder(dir)
 	for i := range wired {
 		err := confine.ValidateProcessInputs(ctx, wired[i].cmd)
@@ -410,7 +410,7 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			err = record(wired[i].cmd.Process.Pid)
 		}
 		if err == nil {
-			err = confine.ConfirmProcessLaunch(ctx, wired[i].cmd)
+			err = plan.confirmStage(ctx, wired[i].cmd, firstStage+i)
 		}
 		if err != nil {
 			killWired(wired[:i+1])
