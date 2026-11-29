@@ -4,6 +4,7 @@ content_blob_objects:insert evidence_records:insert #1
 content_blob_objects:insert evidence_records:insert #2
 content_blob_objects:insert model_outputs:insert #1
 content_blob_objects:insert model_outputs:insert #2
+coordinator_completion_cues:insert #1
 editor_document_snapshots:insert #1
 editor_documents:insert history_storage_clock:update #1
 editor_replica_heads:insert #1
