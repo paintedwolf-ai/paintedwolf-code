@@ -527,7 +527,11 @@ func TestTB11WiredEndToEndParityAndContradictions(t *testing.T) {
 	fixed := time.Date(2026, 11, 27, 14, 0, 0, 0, time.UTC)
 
 	// 1. Healthy wired workflow: DISABLED vs ENABLED parity (0 contradictions on both).
-	obsOff := cmddiag.NewObserver(cmddiag.Config{Enabled: false})
+	var healthyOffFindings atomic.Int64
+	obsOff := cmddiag.NewObserver(cmddiag.Config{
+		Enabled: false,
+		Sink:    func(cmddiag.Finding) { healthyOffFindings.Add(1) },
+	})
 	restoreOff := cmddiag.SetObserver(obsOff)
 	healthyOff := runWiredProductWorkflow(t, obsOff, false)
 	restoreOff()
@@ -561,8 +565,8 @@ func TestTB11WiredEndToEndParityAndContradictions(t *testing.T) {
 		healthyOff.AuthorizedToolRuns != healthyOn.AuthorizedToolRuns {
 		t.Fatalf("healthy enabled/disabled parity mismatch:\noff=%+v\non=%+v", healthyOff, healthyOn)
 	}
-	if obsOff.Stats().Emitted != 0 {
-		t.Fatalf("disabled observer emitted %d findings, want 0", obsOff.Stats().Emitted)
+	if count := healthyOffFindings.Load(); count != 0 {
+		t.Fatalf("disabled observer emitted %d findings, want 0", count)
 	}
 	mu.Lock()
 	for _, f := range healthyFindings {
@@ -573,7 +577,11 @@ func TestTB11WiredEndToEndParityAndContradictions(t *testing.T) {
 	mu.Unlock()
 
 	// 2. Wired contradiction injection (worker landing + edit read-basis + edit retained author): DISABLED vs ENABLED.
-	obsInjOff := cmddiag.NewObserver(cmddiag.Config{Enabled: false})
+	var injectedOffFindings atomic.Int64
+	obsInjOff := cmddiag.NewObserver(cmddiag.Config{
+		Enabled: false,
+		Sink:    func(cmddiag.Finding) { injectedOffFindings.Add(1) },
+	})
 	restoreInjOff := cmddiag.SetObserver(obsInjOff)
 	injOff := runWiredProductWorkflow(t, obsInjOff, true)
 	restoreInjOff()
@@ -675,8 +683,8 @@ func TestTB11WiredEndToEndParityAndContradictions(t *testing.T) {
 		injOff.AuthorizedToolRuns != injOn.AuthorizedToolRuns {
 		t.Fatalf("injected enabled/disabled parity mismatch:\noff=%+v\non=%+v", injOff, injOn)
 	}
-	if obsInjOff.Stats().Emitted != 0 {
-		t.Fatalf("disabled injected run emitted %d findings, want 0", obsInjOff.Stats().Emitted)
+	if count := injectedOffFindings.Load(); count != 0 {
+		t.Fatalf("disabled injected run emitted %d findings, want 0", count)
 	}
 	for _, want := range []cmddiag.RuleID{
 		cmddiag.RuleWEALandedPathMismatch,
