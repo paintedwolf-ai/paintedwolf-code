@@ -52,7 +52,7 @@ def file_discovery(args, scratch, tokens, variant):
         with _application(args, profile) as app:
             _register_primary(app, providers[0], scratch / "configuration-project")
             project = _api(app, "/v1/projects", (200, 201), {"roots": [{"path": str(root)}]})
-            sid = _api(app, "/v1/sessions", (200, 201), {"project_id": project["id"], "posture": "build"})["id"]
+            sid = _api(app, "/v1/sessions", (200, 201, 202), {"project_id": project["id"], "posture": "build"})["id"]
             _idle(app, sid)
             _api(app, f"/v1/projects/{project['id']}/secrets", (201,), {"operation_id": str(uuid4()),
                  "name": "qualification control", "purpose": "vault exercise", "secret_value": tokens["A"]})
