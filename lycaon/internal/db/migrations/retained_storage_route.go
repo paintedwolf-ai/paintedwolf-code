@@ -9,7 +9,7 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
-	if sqlite3.SQLITE_SOURCE_ID != sourceID || p.Target != (Baseline{Revision: 5, Shape: "7cffb725d223d38da77df5a8516478ed4c9c1fafb106ec90a273e4245962562c"}) {
+	if sqlite3.SQLITE_SOURCE_ID != sourceID || p.Target != (Baseline{Revision: 5, Shape: "002a30b5d4033d0204000b71c8c08ff39f6c72032edfa3892e3655635a2d4102"}) {
 		return false
 	}
 	if p.Source != manifestLayoutSource || p.CopyPlan() == nil || len(p.steps) != 1 {
@@ -23,5 +23,5 @@ func (p Plan) reviewedRetainedRoute() bool {
 	// do not rewrite rows. Workflow manifest storage adds an empty table
 	// and a constant-default column. Watch and checkout usage storage start empty.
 	return p.steps[0].ID == "source-manifests-and-command-records" &&
-		p.steps[0].Checksum == "f24eb11c9ca5d04fde26a4238321bf0f85a0f6e1274009d888a6d3273f3bd7f0"
+		p.steps[0].Checksum == "df4d8132346158460c22255d446f7cf57f122c514795a8f7e5aafd0dfdc1425d"
 }

@@ -349,6 +349,18 @@ type CodeScans struct {
 	LongRunningAt     sql.NullString `json:"long_running_at"`
 }
 
+type CommandCompletions struct {
+	SessionID    string `json:"session_id"`
+	Handle       string `json:"handle"`
+	OccurrenceID string `json:"occurrence_id"`
+	Outcome      string `json:"outcome"`
+	Code         string `json:"code"`
+	Digest       string `json:"digest"`
+	FinishedAt   string `json:"finished_at"`
+	PublishedAt  string `json:"published_at"`
+	Observed     int64  `json:"observed"`
+}
+
 type CommandInvocations struct {
 	OperationID  string `json:"operation_id"`
 	InputDigest  string `json:"input_digest"`

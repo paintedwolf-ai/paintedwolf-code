@@ -70,6 +70,14 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 			Confine: completion.Observation, IndexWatch: completion.IndexWatch,
 		})
 	}
+	if m.Background != nil {
+		safe, err := m.Background.Output.ProjectCapturedText(ctx, completion.ProjectID, completion.RootSessionID, completion.SessionID, "command completion", digest)
+		if err != nil {
+			digest = fmt.Sprintf("handle=%s termination=%s exit_code=%d\nCommand details unavailable.", completion.Handle, completion.TerminationReason, completion.ExitCode)
+		} else {
+			digest = safe
+		}
+	}
 	publishedAt := time.Now().UTC()
 	handle := strings.TrimSpace(completion.Handle)
 	occID := strings.TrimSpace(completion.RunID)
@@ -80,14 +88,17 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if completion.ExitCode != 0 || completion.Failure != nil || completion.BoundaryRefusal != "" {
 		outcome = "failed"
 	}
-	m.processReports.publish(completion.SessionID, completion.Handle, processReport{
-		occurrenceID: occID,
-		outcome:      outcome,
-		code:         completion.ProgramStop.Code,
-		digest:       digest,
-		exit:         completion.ExitObservation,
-		publishedAt:  publishedAt,
-	})
+	fact := watch.ProcessCompletionFact{
+		OccurrenceID: occID,
+		Handle:       handle,
+		Outcome:      outcome,
+		Code:         completion.ProgramStop.Code,
+		Report:       digest,
+	}
+	observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
+	if err != nil {
+		return
+	}
 	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 		SessionID:   completion.SessionID,
 		ToolCallID:  completion.ToolCallID,
@@ -106,14 +117,6 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		env.CommandExitObservation = completion.ExitObservation
 	}
 
-	fact := watch.ProcessCompletionFact{
-		OccurrenceID: occID,
-		Handle:       handle,
-		Outcome:      outcome,
-		Code:         completion.ProgramStop.Code,
-		Report:       digest,
-	}
-
 	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnProcess(completion.SessionID, completion.Handle) {
 		m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle, fact)
 		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) {
@@ -128,13 +131,14 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		}
 		if pres.Claimed {
 			completion.ExitObservation.Observe()
+			m.Observe(completion.SessionID, handle)
 			return
 		}
 	}
 
 	// A stop reports the exit, not refusals the job met before it.
 	stoppedQuietly := completion.TerminationReason == bgprocess.TerminationStoppedByAgent && completion.UnshownRefusals == 0
-	if stoppedQuietly || completion.ExitObservation.Observed() {
+	if stoppedQuietly || observed || completion.ExitObservation.Observed() {
 		return
 	}
 	if sess == nil || !sess.IsWorkerChild() {

@@ -29,20 +29,17 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		"held_call_outcome": string(status.Settled.Outcome),
 	}}
 	publishedAt := time.Now().UTC()
-	occID := "held_done:" + strings.TrimSpace(status.Handle)
-	m.processReports.publish(sessionID, handle, processReport{
-		occurrenceID: occID,
-		outcome:      string(status.Settled.Outcome),
-		digest:       digest,
-		publishedAt:  publishedAt,
-	})
+	fact := watch.ProcessCompletionFact{
+		OccurrenceID: "held_done:" + strings.TrimSpace(status.Handle),
+		Handle:       strings.TrimSpace(status.Handle),
+		Outcome:      string(status.Settled.Outcome),
+		Report:       digest,
+	}
+	if _, err := m.recordReport(context.Background(), sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
+		return
+	}
 	if m.watches != nil {
-		_, _ = m.watches.RecordProcessDone(context.Background(), sessionID, watch.ProcessCompletionFact{
-			OccurrenceID: occID,
-			Handle:       strings.TrimSpace(status.Handle),
-			Outcome:      string(status.Settled.Outcome),
-			Report:       digest,
-		})
+		_, _ = m.watches.RecordProcessDone(context.Background(), sessionID, fact)
 	}
 	awaitstore.EmitPhaseRecord(context.Background(), awaitstore.PhaseRecord{
 		SessionID:  sessionID,
@@ -55,32 +52,6 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 	m.nudgeProcessWait(context.Background(), sessionID, handle, anchor.ProcessFinished, env)
 }
 
-// CompletedReport returns any retained completion report for handle.
-func (m *Service) CompletedReport(sessionID, handle string) (watch.ProcessCompletionFact, bool) {
-	if m == nil {
-		return watch.ProcessCompletionFact{}, false
-	}
-	rep, ok := m.processReports.lookup(sessionID, handle)
-	if !ok {
-		return watch.ProcessCompletionFact{}, false
-	}
-	occID := rep.occurrenceID
-	if occID == "" {
-		occID = "process_done:" + strings.TrimSpace(handle)
-	}
-	outcome := rep.outcome
-	if outcome == "" {
-		outcome = "satisfied"
-	}
-	return watch.ProcessCompletionFact{
-		OccurrenceID: occID,
-		Handle:       strings.TrimSpace(handle),
-		Outcome:      outcome,
-		Code:         rep.code,
-		Report:       rep.digest,
-	}, true
-}
-
 // HandleState answers for a background handle of either kind.
 func (m *Service) HandleState(sessionID, handle string) (known, running bool) {
 	if m == nil {
@@ -89,7 +60,11 @@ func (m *Service) HandleState(sessionID, handle string) (known, running bool) {
 	if known, running = m.Background.State(sessionID, handle); known {
 		return known, running
 	}
-	return m.Held.State(sessionID, handle)
+	if known, running = m.Held.State(sessionID, handle); known {
+		return known, running
+	}
+	_, complete := m.Report(sessionID, handle)
+	return complete, false
 }
 
 // HandleSubject returns the readable command or tool target for a handle.
@@ -122,7 +97,7 @@ func (m *Service) HandlesRunning(sessionID string, handles []string) bool {
 		return true
 	}
 	for _, h := range bgprocess.DeliverableFinishedHandles(m.Background, sessionID, handles) {
-		if _, published := m.processReports.lookup(sessionID, h); !published {
+		if _, published := m.Report(sessionID, h); !published {
 			return true
 		}
 	}

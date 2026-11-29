@@ -179,6 +179,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"prompt_attachment_blobs":         cascadeOwnedBy("projects"),
 	"session_entries":                 cascadeOwnedBy("sessions"),
 	"session_model_limits":            cascadeOwnedBy("sessions"),
+	"command_completions":             cascadeOwnedBy("sessions"),
 	"session_progress":                cascadeOwnedBy("sessions"),
 	"session_scan_bindings":           cascadeOwnedBy("sessions"),
 	"session_source_turns":            cascadeOwnedBy("sessions"),

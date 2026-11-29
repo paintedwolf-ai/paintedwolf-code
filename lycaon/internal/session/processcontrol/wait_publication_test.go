@@ -3,6 +3,7 @@ package processcontrol
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,7 +23,7 @@ import (
 func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t *testing.T) {
 	f := &completionFixture{}
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	service := New(f, f, f, f)
+	service := newCompletionFixtureService(t, f)
 	service.Background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	service.Held = heldcall.New(nil, nil)
 	t.Cleanup(func() { _ = service.Background.Lifecycle.Close(context.Background()) })
@@ -50,7 +52,7 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 	if !service.HandlesRunning("session", nil) || !service.HandlesRunning("session", []string{handle}) {
 		t.Fatal("finished job with unpublished report allowed cycle to close prematurely")
 	}
-	if _, ok := service.ReportPublishedAt("session", handle); ok {
+	if _, ok := service.Report("session", handle); ok {
 		t.Fatal("report marked published before HandleCommandCompletion")
 	}
 
@@ -64,12 +66,27 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 		FinishedAt:        finishedAt,
 		Tail:              secretOutput,
 	})
-	pubAt, ok := service.ReportPublishedAt("session", handle)
-	if !ok || pubAt.Before(finishedAt) {
-		t.Fatalf("publishedAt = %v (ok=%v), finishedAt = %v", pubAt, ok, finishedAt)
+	if _, ok := service.Report("session", handle); !ok {
+		t.Fatal("terminal report was not stored")
+	}
+	testdbseed.InsertSession(t, service.database, "another-session", testdbseed.DefaultProjectID)
+	for i := range 257 {
+		later := fmt.Sprintf("later-%d", i)
+		_, err := service.database.ExecContext(t.Context(), `
+			INSERT INTO command_completions
+				(session_id, handle, occurrence_id, outcome, code, digest, finished_at, published_at)
+			VALUES ('another-session', ?, 'later', 'satisfied', '', '', '', '')
+		`, later)
+		testutil.FailErr(t, "seed later completion", err)
 	}
 	if service.HandlesRunning("session", nil) {
-		t.Fatal("HandlesRunning stayed true after terminal report published")
+		t.Fatal("later completions hid the published report and held the wait open")
+	}
+	restarted := New(service.database, f, f, f, f)
+	got, known, err := restarted.ProcessCompletion(t.Context(), "session", handle)
+	testutil.FailErr(t, "read completion after rebuilding the service", err)
+	if !known || got.Handle != handle || got.Outcome != "satisfied" {
+		t.Fatalf("restarted completion = %+v, known=%v", got, known)
 	}
 
 	// Held call settlement also records publication phase.

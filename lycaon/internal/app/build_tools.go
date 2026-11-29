@@ -132,10 +132,7 @@ func newCoordinatorWatchStore(
 	if sessRuntime != nil && sessRuntime.Manager != nil && sessRuntime.Manager.Processes != nil {
 		processes := sessRuntime.Manager.Processes
 		processes.SetWatches(watchStore)
-		watchStore.SetProcessLookup(func(_ context.Context, sessionID, handle string) (watch.ProcessCompletionFact, bool, error) {
-			fact, ok := processes.CompletedReport(sessionID, handle)
-			return fact, ok, nil
-		})
+		watchStore.SetProcessLookup(processes.ProcessCompletion)
 	}
 	watchStore.SetLeaseWakeHandler(func(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
 		if lease.WorkerJobID != "" {

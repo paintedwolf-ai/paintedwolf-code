@@ -63,7 +63,7 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
-	procs := processcontrol.New(repos.Sessions, nil, nil, nil)
+	procs := processcontrol.New(database, repos.Sessions, nil, nil, nil)
 	procs.Background = bg
 
 	b := newTestWatchProducerBuilder(t, database, repos, procs, rt)
