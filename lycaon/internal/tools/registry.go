@@ -60,6 +60,8 @@ type SourceRunCapture struct {
 	SourceRevision   string
 	SourceRootDigest string
 	Cwd              string
+	UserIntentID     string
+	WorkflowRunID    string
 }
 
 // ToolInvocationOut collects host-side invocation outputs.
@@ -99,6 +101,7 @@ type ToolInvocationOut struct {
 	CommandProgram           *api.CommandProgramReceipt
 	ProgramRefusal           *ProgramRefusalVisibility
 	programProgressPublished atomic.Bool
+	planItemCompleted        atomic.Bool
 	// CommandStarted records whether any operation started in the program.
 	CommandStarted bool
 	// CommandDeliveryReject records a refused output delivery after evaluation.
@@ -240,6 +243,7 @@ type InvocationSource struct {
 	GitMutations    SourceGitMutations
 	Observations    *sourceledger.Inventory
 	SourceMutations sourceeffect.Journal
+	CheckoutUsage   CheckoutUsageRecorder
 	// EditorDocuments serves and lands text for files the person has open.
 	// Nil when the app runs without an editor host; tools then use the file.
 	EditorDocuments EditorDocuments
@@ -255,6 +259,8 @@ type InvocationSource struct {
 type InvocationTurn struct {
 	ToolAccess    sandbox.ToolAccess
 	TurnSurfaceID string
+	UserIntentID  string
+	WorkflowRunID string
 	// TurnOfferedToolNames binds execution to the schemas on this model request.
 	// Nil leaves non-model callers unconstrained; empty permits no tools.
 	TurnOfferedToolNames []string
@@ -421,6 +427,8 @@ type InvocationEffects struct {
 	GitNoRepository *atomic.Bool
 	// RetainGitTransport persists the transport check before its facts are shown.
 	RetainGitTransport func(context.Context, confine.GitTransportObservation) error
+	// GrepStops receives multi-file grep inputs stopped on a record budget.
+	GrepStops *GrepStops
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter

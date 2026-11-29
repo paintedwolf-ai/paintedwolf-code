@@ -21,6 +21,11 @@ func (s *Server) setupRoutes() {
 		s.registerV1Operation(r, operationGetHost, s.Routes.Activity.handleGetHost)
 		s.registerV1Operation(r, operationGetPreflight, s.Routes.Activity.handlePreflight)
 		s.registerV1Operation(r, operationExportDiagnostics, s.Routes.Activity.handleExportDiagnostics)
+		s.registerV1Operation(r, operationGetHomeStartCapabilities, s.Admin.HomeStart.HandleGetCapabilities)
+		s.registerV1Operation(r, operationReserveHomeStart, s.Admin.HomeStart.HandlePut)
+		s.registerV1Operation(r, operationGetHomeStart, s.Admin.HomeStart.HandleGet)
+		s.registerV1Operation(r, operationStopHomeStart, s.Admin.HomeStart.HandleStop)
+		s.registerV1Operation(r, operationReissueHomeStartFirstPrompt, s.Admin.HomeStart.HandleReissueFirstPrompt)
 		s.registerV1Operation(r, operationCreateSession, s.Admin.SessionAdmin.Lifecycle.HandleCreateSession)
 		s.registerV1Operation(r, operationGetSession, s.handleGetSession)
 		s.registerV1Operation(r, operationGetSessionBootstrap, s.Admin.SessionAdmin.Bootstrap.HandleSessionBootstrap)
@@ -385,6 +390,9 @@ func (s *Server) registerMCPRoutes(r chi.Router) {
 
 func (s *Server) registerGitRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationListGitRepos, s.Admin.Git.HandleGitRepos)
+	s.registerV1Operation(r, operationListGitWorktrees, s.Admin.Git.HandleGitWorktrees)
+	s.registerV1Operation(r, operationGetGitDiff, s.Admin.Git.HandleGitDiff)
+	s.registerV1Operation(r, operationListGitStashes, s.Admin.Git.HandleGitStashes)
 	s.registerV1Operation(r, operationGetGitStatus, s.Admin.Git.HandleGitStatus)
 	s.registerV1Operation(r, operationListGitChanges, s.Admin.Git.HandleGitChanges)
 	s.registerV1Operation(r, operationListGitBranches, s.Admin.Git.HandleGitBranches)

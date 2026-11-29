@@ -147,7 +147,32 @@ jobs:
       # jobs that build the engine only link them.
       - name: Warm desktop workspace builds
         if: steps.state.outputs.prepare == 'true' && (steps.setup.outputs.rust-cache-hit != 'true' || steps.setup.outputs.decide-cache-hit != 'true' || steps.setup.outputs.generation-cache-hit != 'true')
-        run: ./task setup-dev -- --workspace-cache
+        id: workspace-warm
+        env:
+          PYTHONPATH: scripts
+        run: |
+          if [[ "$GITHUB_REPOSITORY" == paintedwolf-ai/paintedwolf-code &&
+                "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main &&
+                -n "${ImageOS:-}" && -n "${ImageVersion:-}" ]]; then
+            if prepared_dir="$(mktemp -d "$RUNNER_TEMP/prepared-bialy-warm.XXXXXXXX")"; then
+              export PW_PREPARED_DECIDE_DIR="$prepared_dir"
+              export PW_PREPARED_DECIDE_IMAGE="$ImageOS/$ImageVersion"
+            fi
+          fi
+          ./task setup-dev -- --workspace-cache
+          if [[ -n "${PW_PREPARED_DECIDE_DIR:-}" ]]; then
+            python3 -m ci_policy.decide_sidecar_transport publish "$PW_PREPARED_DECIDE_DIR"
+          fi
+
+      - name: Upload prepared Bialy for native verification
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.workspace-warm.outputs.path != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.workspace-warm.outputs.name }}
+          path: ${{ steps.workspace-warm.outputs.path }}
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Warm release compiler inputs
         if: steps.state.outputs.prepare == 'true' && (runner.os == 'macOS' && (steps.release.outputs.cache-hit != 'true' || steps.setup.outputs.go-cache-hit != 'true'))

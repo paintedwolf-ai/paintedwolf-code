@@ -112,7 +112,6 @@ func cf06ReferenceFileLookup(paths []string, query string) []cf06RefLookupHit {
 
 func TestCF06_S04_FileLookup(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
-	t.Cleanup(func() { _ = sourcecatalog.Process().Drain(context.Background()) })
 	// Build a realistic 1..5,000 path corpus (200 paths in primary + 5,000-path stress corpus).
 	rootSmall := t.TempDir()
 	var smallPaths []string
@@ -139,12 +138,14 @@ func TestCF06_S04_FileLookup(t *testing.T) {
 	}
 	slices.Sort(largePaths)
 
+	catalog := sourcecatalog.New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain file lookup catalog", catalog.Drain(context.Background())) })
 	pSmall := &project.Project{ID: "p-s04-small", Roots: []project.Root{{ID: "r-small", Path: rootSmall}}}
 	pLarge := &project.Project{ID: "p-s04-large", Roots: []project.Root{{ID: "r-large", Path: rootLarge}}}
-	testutil.FailErr(t, "await small", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), pSmall.ID, sourcecatalog.Root{ID: "r-small", Path: rootSmall}))
-	testutil.FailErr(t, "await large", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), pLarge.ID, sourcecatalog.Root{ID: "r-large", Path: rootLarge}))
+	testutil.FailErr(t, "await small", catalogtest.AwaitIndex(t.Context(), catalog, pSmall.ID, sourcecatalog.Root{ID: "r-small", Path: rootSmall}))
+	testutil.FailErr(t, "await large", catalogtest.AwaitIndex(t.Context(), catalog, pLarge.ID, sourcecatalog.Root{ID: "r-large", Path: rootLarge}))
 
-	idxCache := projectsource.NewSourceIndexCache()
+	idxCache := projectsource.NewSourceIndexCache(catalog)
 	snapSmall := idxCache.Snapshot(t.Context(), pSmall)
 	defer snapSmall.Close()
 	snapLarge := idxCache.Snapshot(t.Context(), pLarge)
@@ -264,7 +265,7 @@ func TestCF06_S04_FileLookup(t *testing.T) {
 		})
 		testutil.FailErr(t, "hold cold lane", err)
 		defer hold()
-		testutil.FailErr(t, "await healthy", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), "p-s04-mix", sourcecatalog.Root{ID: "r-ok", Path: healthyDir}))
+		testutil.FailErr(t, "await healthy", catalogtest.AwaitIndex(t.Context(), catalog, "p-s04-mix", sourcecatalog.Root{ID: "r-ok", Path: healthyDir}))
 		pMix := &project.Project{ID: "p-s04-mix", Roots: []project.Root{
 			{ID: "r-ok", Path: healthyDir},
 			{ID: "r-cold", Path: coldDir},
@@ -280,7 +281,7 @@ func TestCF06_S04_FileLookup(t *testing.T) {
 
 		// Edge 2: Missing/failed root beside healthy root does not suppress healthy root matches.
 		missingDir := filepath.Join(t.TempDir(), "does-not-exist")
-		testutil.FailErr(t, "await healthy fail-proj", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), "p-s04-fail", sourcecatalog.Root{ID: "r-ok", Path: healthyDir}))
+		testutil.FailErr(t, "await healthy fail-proj", catalogtest.AwaitIndex(t.Context(), catalog, "p-s04-fail", sourcecatalog.Root{ID: "r-ok", Path: healthyDir}))
 		pFail := &project.Project{ID: "p-s04-fail", Roots: []project.Root{
 			{ID: "r-ok", Path: healthyDir},
 			{ID: "r-bad", Path: missingDir},

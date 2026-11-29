@@ -79,3 +79,25 @@ func TestMediatedSSHRecoveryRequiresObservedSameTypeMismatch(t *testing.T) {
 		})
 	}
 }
+
+func TestMediatedGitSSHReportsAgentRequestOnlyWithAWithheldSocket(t *testing.T) {
+	for _, tc := range []struct {
+		agent string
+		want  confine.SSHFailureCause
+	}{
+		{"", confine.SSHFailureRemoteOperation},
+		{"/tmp/example-signing-agent.sock", confine.SSHFailureIdentitiesRequested},
+	} {
+		input := gitSSHLaunchInput{
+			mediated: true, failed: true, requestedAgent: tc.agent,
+			transport: confine.GitTransportObservation{
+				Cause:    confine.GitTransportCauseEstablished,
+				Attempts: []confine.GitTransportAttempt{{HostKeyAccepted: true}},
+			},
+		}
+		got, refusals, _ := evaluateGitSSHRecovery(t.Context(), input)
+		if got == nil || got.Cause != tc.want || got.AgentSocket != tc.agent || len(refusals) != 0 {
+			t.Fatalf("agent socket %q recovery = %+v and refusals %+v", tc.agent, got, refusals)
+		}
+	}
+}

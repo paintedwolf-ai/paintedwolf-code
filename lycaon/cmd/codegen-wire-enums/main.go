@@ -93,6 +93,11 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		}
 	}
 
+	if e, ok := findEnum(enums, "ApiErrorCode"); ok {
+		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "api-error-recovery.generated.ts")
+		outputs = append(outputs, outputFile{path: path, body: renderErrorRecoveryTS(e), hint: "Den API error recovery"})
+	}
+
 	if et, ok := findEnum(enums, "EventTopic"); ok {
 		tsPath := filepath.Join(absRoot, "lycaon-den", "src", "api", "event-topics.generated.ts")
 		tsBody, err := renderEventTopicsTS(et)

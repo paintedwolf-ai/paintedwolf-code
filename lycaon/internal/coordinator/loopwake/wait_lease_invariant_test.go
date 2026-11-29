@@ -2,13 +2,16 @@ package loopwake
 
 import (
 	"context"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"sync"
-	"testing"
-	"time"
 )
 
 // leaseRecorder captures published lease edges in order.
@@ -151,7 +154,7 @@ func TestWaitLeaseRetiresWhenTimerFires(t *testing.T) {
 	loop := NewLoopEngine()
 	deps := leaseTestDeps(rec)
 	// Denied timer wakes retire the lease.
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) bool { return false }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
 	loop.SetDeps(deps)
 
 	loop.Waits.EnterSleep(
@@ -354,5 +357,48 @@ func TestOnTurnCompleteWithWorkersDoesNotInventWaitLease(t *testing.T) {
 	}
 	if loop.Waits.IsSleeping("sess") || rec.edgeCount() != 0 {
 		t.Fatal("unfinished workers created an implicit wait")
+	}
+}
+
+func TestWaitLeaseDeliveryTracksExactHandleUntilAdmission(t *testing.T) {
+	ctx := t.Context()
+	rec := newLeaseRecorder()
+	loop := NewLoopEngine()
+	loop.SetDeps(leaseTestDeps(rec))
+	loop.Waits.enterSleep(ctx, "sess", sleepArm{
+		triggers: []WaitTrigger{WaitTriggerProcessDone}, processHandles: []string{"handle"},
+		mover: SleepMoverHost, caller: waitCaller{tool: "wait", toolCallID: "call"},
+	})
+	loop.Waits.WaitReportPending(ctx, "sess", "unrelated")
+	if rec.edgeCount() != 1 {
+		t.Fatal("an unrelated process changed the wait lease")
+	}
+	loop.Waits.WaitReportPending(ctx, "sess", "handle")
+	loop.Waits.WaitReportPending(ctx, "sess", "handle")
+	activity := loop.Waits.beginWaitDelivery(ctx, "sess", "call")
+	loop.Deliveries.rememberWaitDelivery(ctx, "sess", "lease", awaitstore.Condition{
+		Kind: string(WaitTriggerProcessDone), Handles: []string{"handle"}, Outcome: "satisfied",
+	}, activity)
+	loop.Waits.breakSleep(ctx, "sess", string(WaitTriggerProcessDone), false)
+	if rec.openCount() != 1 {
+		t.Fatal("the wait lease closed before delivery was admitted")
+	}
+	winner, ok := loop.Deliveries.waitWinner("sess")
+	if !ok {
+		t.Fatal("missing durable delivery owner")
+	}
+	testutil.FailErr(t, "admit wait delivery", loop.Deliveries.markWaitWinnerDelivered(ctx, "sess", winner))
+	want := []api.WaitDeliveryState{api.WaitDeliveryStateWaiting, api.WaitDeliveryStateReportPending,
+		api.WaitDeliveryStateDelivering, api.WaitDeliveryStateDelivering}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.edges) != len(want) || len(rec.active) != 0 {
+		t.Fatalf("published edges = %+v", rec.edges)
+	}
+	for i, edge := range rec.edges {
+		if edge.Delivery != want[i] || !slices.Equal(edge.Handles, []string{"handle"}) ||
+			edge.ActivityID != activity.ActivityID || edge.ToolCallID != "call" || edge.Active != (i < len(want)-1) {
+			t.Fatalf("edge %d = %+v", i, edge)
+		}
 	}
 }

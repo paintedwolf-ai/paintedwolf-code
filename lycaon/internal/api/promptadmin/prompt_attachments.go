@@ -147,6 +147,14 @@ func (s *Submission) HandlePrompt(w http.ResponseWriter, r *http.Request) {
 			s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "this operation_id was already used for a different prompt")
 			return
 		}
+		if errors.Is(err, store.ErrHomeStartOperationClosed) {
+			s.responses.Fail(w, wire.ApiErrorCodeHomeStartClosed, "this first prompt was stopped or replaced")
+			return
+		}
+		if errors.Is(err, store.ErrHomeStartOperationMismatch) {
+			s.responses.Fail(w, wire.ApiErrorCodeHomeStartConflict, "this operation_id belongs to another chat's first prompt")
+			return
+		}
 		s.responses.InternalError(w, r, err)
 		return
 	}
@@ -206,7 +214,7 @@ func (s *Submission) preparePromptAdmission(
 			s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "Recovery cannot add attachments, references, or secrets; send them as a new message")
 			return promptAdmission{}, false
 		}
-		return promptAdmission{input: promptinput.Input{Text: text, Recovery: req.Recovery}}, true
+		return promptAdmission{input: promptinput.Input{Text: text, Recovery: req.Recovery, RecoveryContinuationID: req.RecoveryContinuationID}}, true
 	}
 
 	caps := s.Caps
@@ -267,7 +275,7 @@ func (s *Submission) preparePromptAdmission(
 
 	return promptAdmission{
 		input: promptinput.Input{
-			Text: text, ArtifactIDs: artifactIDs, Recovery: req.Recovery,
+			Text: text, ArtifactIDs: artifactIDs, Recovery: req.Recovery, RecoveryContinuationID: req.RecoveryContinuationID,
 			SourceContext: refResult.SourceContext(),
 			ContentParts:  PromptContentParts(userProse, ingested.Parts, refResult.Parts, secretParts),
 		},

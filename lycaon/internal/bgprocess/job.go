@@ -152,6 +152,8 @@ type PipelineSpec struct {
 	OriginTool      string
 	ToolCallID      string
 	RunID           string
+	UserIntentID    string
+	WorkflowRunID   string
 	Timeout         time.Duration
 	AllowConcurrent bool
 	Facts           confine.SpawnFacts
@@ -216,10 +218,13 @@ type Completion struct {
 	Cwd              string
 	Handle           string
 	SessionID        string
+	RootSessionID    string
 	ProjectID        string
 	OriginTool       string
 	ToolCallID       string
 	RunID            string
+	UserIntentID     string
+	WorkflowRunID    string
 	Mode             JobMode
 	StartedAt        time.Time
 	FinishedAt       time.Time
@@ -237,6 +242,8 @@ type Completion struct {
 	GuidanceCodes []string
 	// Observation records the confinement boundary.
 	Observation confine.Observation
+	// UnshownRefusals counts the refusals no result or notice showed.
+	UnshownRefusals int
 	// IndexWatch is the Git index captured at spawn; the consumer releases it.
 	IndexWatch indexwatch.Snapshot
 }

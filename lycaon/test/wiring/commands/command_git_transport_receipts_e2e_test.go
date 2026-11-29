@@ -403,7 +403,7 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 		})
 		wiring.WaitForSessionIdleGate(t, h, t.Context(), cont.session)
 		assertRenderedTransportDenied(t, "wait-before-exit-wake", contWake.Content, wantDest)
-		for _, wantToken := range []string{"exit_code=128", "program_id=" + contProgramID, "effect_certainty=none", "stderr_ref=output:"} {
+		for _, wantToken := range []string{"exit_code=128", "program_id=" + contProgramID, "effect_certainty=unknown", "stderr_ref=output:"} {
 			if !strings.Contains(contWake.Content, wantToken) {
 				t.Fatalf("continued wake missing %q in %q", wantToken, contWake.Content)
 			}
@@ -421,7 +421,7 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 			t.Fatalf("wait-after-exit and duplicate wait reports diverged:\nfirst: %s\ndup:   %s", waitAfterReport, waitDupReport)
 		}
 		assertRenderedTransportDenied(t, "wait-after-exit", waitAfterReport, wantDest)
-		for _, wantToken := range []string{"exit_code=128", "program_id=" + contProgramID, "effect_certainty=none", "stderr_ref=output:"} {
+		for _, wantToken := range []string{"exit_code=128", "program_id=" + contProgramID, "effect_certainty=unknown", "stderr_ref=output:"} {
 			if !strings.Contains(waitAfterReport, wantToken) {
 				t.Fatalf("wait-after-exit report missing %q in %q", wantToken, waitAfterReport)
 			}

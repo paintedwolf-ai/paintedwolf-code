@@ -59,7 +59,11 @@ func (o *bb05SourceObserver) CommitDeliveredSource(_ context.Context, _ string, 
 type bb05ProgressFacts struct{ store progress.Store }
 
 func (p bb05ProgressFacts) ProgramProgressState(ctx context.Context, id string) (progress.PrerequisiteState, error) {
-	return progress.PrerequisiteState{SessionID: id, RootSessionID: id, Content: p.store.Get(ctx, id)}, nil
+	snapshot, err := p.store.Snapshot(ctx, id)
+	if err != nil {
+		return progress.PrerequisiteState{}, err
+	}
+	return progress.PrerequisiteState{SessionID: id, RootSessionID: id, Missing: snapshot.Missing(), OpenSteps: snapshot.OpenStepCount()}, nil
 }
 
 type bb05RestartEnv struct {
@@ -124,7 +128,10 @@ func (e *bb05RestartEnv) boot(t *testing.T, reopen bool) *bb05RestartHost {
 	recorder := invocation.NewSQLRecorder(database)
 	progStore := progress.NewSQLStore(database)
 	if !reopen {
-		testutil.FailErr(t, "seed progress", progStore.Set(e.sessionID, "- [ ] Run BB05 M09 restart check"))
+		_, err := progStore.SeedIfMissing(ctx, e.sessionID, "run-"+e.sessionID, []progress.RowSpec{
+			{Label: "Run BB05 M09 restart check"},
+		})
+		testutil.FailErr(t, "seed progress", err)
 	}
 
 	rt, err := NewRuntime(RuntimeConfig{ConfigRoot: configlayout.FindModuleRoot(), Catalog: extpackstest.StockCatalog(t)})

@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/people/personactions"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/projectliveness"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -56,6 +57,7 @@ func (b *serveBuilder) wireRuntimeServices() error {
 		return err
 	}
 	b.sessions.Manager.SetBackgroundRegistry(b.interactions.Processes)
+	wireProcessOutputWatchProducer(b, b.watchStore())
 	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
 	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool); err != nil {
@@ -230,6 +232,18 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "preparing-sessions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		Run: b.server.Server.Admin.SessionAdmin.Lifecycle.ResumePreparingSessions,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "home-starts", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		After: []string{"preparing-sessions"}, Run: b.server.Server.Admin.HomeStart.ResumeUnfinished,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		Run: b.server.Server.Admin.Project.Promotion.RecoverPromotions,
 	}); err != nil {
@@ -291,6 +305,9 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		deps.Source.FileOperations.HoldBeforeWorkForTest(hold)
 	}
 	b.sessions.Manager.ToolContext.SetSourceMutations(sourceMutations)
+	worktreeInventory := worktrees.New(b.storage.Database, worktrees.Options{Git: b.git.mgr})
+	deps.Source.Worktrees = worktreeInventory
+	b.sessions.Manager.ToolContext.SetCheckoutUsage(worktrees.NewToolUsageRecorder(worktreeInventory))
 	editorDocuments := editordoc.New(editordoc.NewStore(b.storage.Database), b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects)
 	if b.worker.merge != nil {
 		b.worker.merge.Documents = editorDocuments

@@ -18,19 +18,7 @@ func ProjectProviderToolMeta(meta ToolMeta) ToolMeta {
 // capture parameters from the command schema when a profile or surface limits
 // command to read-only native utilities.
 func PruneCommandReadOnlySchema(schema map[string]any) map[string]any {
-	out := toolschema.ProjectArgsSchema(schema)
-	props, _ := out["properties"].(map[string]any)
-	for _, key := range []string{
-		"capability_request",
-		"secret_use",
-		"snapshot_capture",
-		"socks_proxy",
-		"terminal_capture",
-		"verification",
-	} {
-		delete(props, key)
-	}
-	return out
+	return toolschema.PruneCommandReadOnlySchema(schema)
 }
 
 // PruneCommandProgressSchema removes the optional progress_update parameter

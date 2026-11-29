@@ -40,7 +40,15 @@ func commandRecoveryView(data map[string]any) map[string]any {
 		}
 	case "observed", "active":
 		if len(counts) == 3 {
-			return map[string]any{"observed": state == "observed", "active": state == "active", "completed": counts["program_completed_effects"], "uncertain": counts["program_uncertain_effects"], "started": counts["program_executed_children"]}
+			hasEffects, present := data["program_has_effect_operations"].(bool)
+			if !present {
+				hasEffects = counts["program_completed_effects"] > 0 || counts["program_uncertain_effects"] > 0
+			}
+			return map[string]any{
+				"observed": state == "observed", "active": state == "active", "has_effects": hasEffects,
+				"completed": counts["program_completed_effects"], "uncertain": counts["program_uncertain_effects"],
+				"started": counts["program_executed_children"],
+			}
 		}
 	}
 	return nil

@@ -137,7 +137,7 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 		env = append(env, plan.Environment()...)
 	}
 	var started func(pid int)
-	if agent, ok := AgentLaunchFrom(ctx); ok && opts.Profile == ProfileNetwork && (agent.Credentials != nil || agent.SSH != nil) {
+	if agent, ok := AgentLaunchFrom(ctx); ok && opts.Profile == ProfileNetwork && (agent.Credentials != nil || agent.SSH != nil || agent.WithheldAgent != nil) {
 		if agent.Credentials != nil {
 			env = append(env, gitcredential.SocketEnv+"="+agent.Credentials.Socket())
 		}
@@ -155,6 +155,9 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 			}
 			if agent.SSH != nil {
 				_ = agent.SSH.Bind(pid)
+			}
+			if agent.WithheldAgent != nil {
+				_ = agent.WithheldAgent.Bind(pid)
 			}
 		}
 	} else if network.helper == hostHelperVault {

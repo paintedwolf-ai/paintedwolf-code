@@ -240,6 +240,10 @@
     "paintedwolf.command_json_programs": {
       "version": 1,
       "summary": "JSON extraction and validation run as jq or yq programs through command."
+    },
+    "paintedwolf.edit_follow_up_repeat": {
+      "version": 1,
+      "summary": "Count-only edit follow-up nudges are retired; consecutive turns with edits do not trigger an automatic debugging instruction."
     }
   },
   "vocabularies": {
@@ -570,6 +574,12 @@
       },
       "paintedwolf.profile_fetches_urls": [
         "paintedwolf.can_fetch_url"
+      ],
+      "paintedwolf.line_count": [
+        "paintedwolf.row_count"
+      ],
+      "paintedwolf.max_lines": [
+        "paintedwolf.max_rows"
       ]
     },
     "rejection_codes": {
@@ -766,7 +776,13 @@
       "HTTP_REQUEST_RESPONSE_PATH_DENIED": {
         "content_contract": "paintedwolf.http_request_response_path_denied",
         "version": 1
-      }
+      },
+      "PROGRESS_NESTED_LINE": [
+        "TOOL_ARGS_INVALID"
+      ],
+      "PROGRESS_TOO_MANY_LINES": [
+        "PROGRESS_TOO_MANY_ROWS"
+      ]
     },
     "tools": {
       "chmod": [
@@ -1001,6 +1017,10 @@
       },
       "worker.iterations.low": {
         "content_contract": "paintedwolf.worker_round_without_ceiling",
+        "version": 1
+      },
+      "edit.follow_up.repeat": {
+        "content_contract": "paintedwolf.edit_follow_up_repeat",
         "version": 1
       }
     },

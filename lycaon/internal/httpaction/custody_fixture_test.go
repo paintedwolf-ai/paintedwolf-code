@@ -37,8 +37,16 @@ func hostSecret(t *testing.T, service *secretcap.Service, operation, name, value
 // A value a person stored leaves over HTTP only under a reviewed release
 // while its chat is unlocked; a locked chat's request never reaches the server.
 func TestHeldValueLeavesOnlyWhileItsChatIsUnlocked(t *testing.T) {
-	for name, unlocked := range map[string]bool{"locked": false, "unlocked": true} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		reviewed, unlocked bool
+		fault              string
+	}{
+		{"unreviewed", false, true, secretmatch.FaultStageHeldUnreleased},
+		{"locked", true, false, secretmatch.FaultStageVaultLocked},
+		{"unlocked", true, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			service, owner := managedRequestService(t)
 			fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("h", 32)))
 			testutil.FailErr(t, "build fingerprinter", err)
@@ -61,12 +69,14 @@ func TestHeldValueLeavesOnlyWhileItsChatIsUnlocked(t *testing.T) {
 			registry := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register HTTP", registerPerform(registry, Deps{Boundary: testBoundary(), SecretMatcher: testSecretMatcher(t),
 				SecretAsk: func(ctx context.Context, alert secretmatch.Alert) (secretmatch.Resolution, error) {
-					secretcap.ResolutionFrom(ctx).ApproveRelease(secretcap.Release{Fingerprints: alert.Fingerprints})
+					if tc.reviewed {
+						secretcap.ResolutionFrom(ctx).ApproveRelease(secretcap.Release{Fingerprints: alert.Fingerprints})
+					}
 					return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
 				},
 			}))
 			unlocks := presence.NewUnlocks(presence.NewBroker())
-			if unlocked {
+			if tc.unlocked {
 				unlocks.Open(presence.NewUnlock("chat-1", presence.Verified{
 					ChallengeID: "11111111-1111-4111-8111-111111111111", PersonID: owner,
 					Authenticator: presence.AuthenticatorMacOS, WindowLabel: "main", VerifiedAt: time.Now(),
@@ -81,13 +91,13 @@ func TestHeldValueLeavesOnlyWhileItsChatIsUnlocked(t *testing.T) {
 					Secrets: resolved},
 			})
 			resolved.Finish(t.Context())
-			if !unlocked {
+			if tc.fault != "" {
 				reject := toolrejection.AsToolReject(runErr)
-				if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Data["fault_stage"] != secretmatch.FaultStageVaultLocked {
-					t.Fatalf("locked release result = %v", runErr)
+				if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Data["fault_stage"] != tc.fault {
+					t.Fatalf("release result = %v, want %s", runErr, tc.fault)
 				}
 				if received.Load() != 0 {
-					t.Fatal("a locked chat's request reached the server")
+					t.Fatal("a refused request reached the server")
 				}
 				return
 			}

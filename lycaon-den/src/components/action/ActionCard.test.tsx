@@ -1,9 +1,10 @@
 import { createSignal } from "solid-js";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
-import type { ActionDescriptor } from "../../api/types.ts";
+import type { ActionDescriptor, BackgroundProcessEvent } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { ACTION_FACT_LABELS, formatActionRow, formatFact } from "../../chat/action/action-format.ts";
+import { applyBackgroundProcessEvent, applyBackgroundProcessOutputs, resetBackgroundProcessStoreForTests } from "../../chat/tool/background-process-store.ts";
 import { pendingAction } from "../../chat/action/part-action.ts";
 import { retiredToolNames } from "../../chat/tool/tool-catalog-tools.ts";
 import { searchToolPart, toolPartFindCorpus } from "../../chat/tool/tool-part-find.ts";
@@ -46,6 +47,34 @@ describe("ActionCard", () => {
     expect(row.textContent).toContain(descriptor.label);
     expect(row.textContent).toContain(formatActionRow(descriptor));
     expect(container.querySelector('[data-testid="action-card"]')?.getAttribute("data-status")).toBe("done");
+  });
+
+  it("renders the host outcome for the exact background handle", () => {
+    const sessionId = "action-process-settlement";
+    const job = { ...part(), status: "running" as const, process: { handle: "p1", running: true } };
+    const action: ActionDescriptor = { ...descriptor, status: "running", facts: [], row: [] };
+    const card = render(() => <ActionCard part={job} action={action} layout="chat" sessionId={sessionId} />);
+    const shell = card.getByTestId("action-card");
+    const exit: BackgroundProcessEvent = { session_id: sessionId, process_id: "p1", stream: "exit", end_offset: 0, running: false, exit_code: 1 };
+    applyBackgroundProcessEvent({ ...exit, process_id: "unrelated", activity: { state: "failed", outcome: "Failed · exit 1" } });
+    expect(shell.getAttribute("data-status")).toBe("running");
+
+    applyBackgroundProcessEvent({ ...exit, activity: { state: "completed", outcome: "Completed · exit 1" } });
+    expect(shell.getAttribute("data-status")).toBe("done");
+    expect(shell.textContent).toContain("Completed · exit 1");
+
+    applyBackgroundProcessOutputs(sessionId, [{ process_id: "p1", chunks: [], running: false, exit_code: 2, activity: { state: "failed", outcome: "Failed · exit 2" } }]);
+    expect(shell.getAttribute("data-status")).toBe("error");
+    expect(shell.textContent).toContain("Failed · exit 2");
+
+    applyBackgroundProcessEvent({ ...exit, termination_reason: "stopped_by_user", activity: { state: "interrupted", outcome: "Interrupted" } });
+    expect(shell.getAttribute("data-status")).toBe("done");
+    expect(shell.textContent).toContain("Stopped by you");
+
+    applyBackgroundProcessEvent({ ...exit, termination_reason: "timed_out", activity: { state: "failed", outcome: "Timed out" } });
+    expect(shell.getAttribute("data-status")).toBe("error");
+    expect(shell.textContent).toContain("Timed out");
+    resetBackgroundProcessStoreForTests();
   });
 
   it("shows incomplete file observation on the row and explains the covered folder in the card", () => {

@@ -24,6 +24,8 @@ tags:
     description: Workflow catalogs, session composition, execution, and human transitions.
   - name: projects
     description: Project identity, roots, source access, and project-scoped history.
+  - name: home-starts
+    description: Home submissions that become a draft project, its first chat and first prompt.
   - name: blueprints
     description: Reusable project and workflow launch configurations.
   - name: workers
@@ -117,6 +119,166 @@ paths:
           description: Zip archive
           content:
             application/zip:
+              x-archive-entries:
+                action-outcomes.json:
+                  description: Retained host outcomes keyed by session ID.
+                  type: object
+                  additionalProperties:
+                    type: object
+                    required:
+                      - host_instance
+                      - wakes
+                      - turns
+                      - continuations
+                    properties:
+                      host_instance:
+                        type: string
+                        format: uuid
+                      wakes:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - sequence
+                            - session_id
+                            - anchor
+                            - state
+                            - steps
+                          properties:
+                            sequence:
+                              type: integer
+                              minimum: 1
+                            session_id:
+                              type: string
+                              format: uuid
+                            anchor:
+                              type: string
+                            state:
+                              $ref: '#/components/schemas/WakeState'
+                            reason:
+                              $ref: '#/components/schemas/WakeReason'
+                            continuation_id:
+                              type: string
+                              format: uuid
+                            turn_id:
+                              type: string
+                              format: uuid
+                            lease_id:
+                              type: string
+                              format: uuid
+                            steps:
+                              type: array
+                              items:
+                                type: object
+                                required:
+                                  - state
+                                properties:
+                                  state:
+                                    $ref: '#/components/schemas/WakeState'
+                                  reason:
+                                    $ref: '#/components/schemas/WakeReason'
+                      defects:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - sequence
+                            - problem
+                            - attempt
+                          properties:
+                            sequence:
+                              type: integer
+                              minimum: 1
+                            problem:
+                              type: string
+                            attempt:
+                              type: object
+                              required:
+                                - state
+                              properties:
+                                state:
+                                  $ref: '#/components/schemas/WakeState'
+                                reason:
+                                  $ref: '#/components/schemas/WakeReason'
+                      turns:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - turn_id
+                            - session_id
+                            - admitted_at
+                          properties:
+                            turn_id:
+                              type: string
+                              format: uuid
+                            session_id:
+                              type: string
+                              format: uuid
+                            admitted_at:
+                              type: string
+                              format: date-time
+                            dispatched_at:
+                              type: string
+                              format: date-time
+                            settled_at:
+                              type: string
+                              format: date-time
+                            outcome:
+                              $ref: '#/components/schemas/TurnOutcomeKind'
+                            lease_id:
+                              type: string
+                              format: uuid
+                            refusal:
+                              $ref: '#/components/schemas/WakeReason'
+                            failure_code:
+                              $ref: '#/components/schemas/NoticeCode'
+                            detail:
+                              type: string
+                            closeout_blocked:
+                              type: object
+                              properties:
+                                code:
+                                  type: string
+                                phase:
+                                  type: string
+                                open_gate_leaves:
+                                  type: array
+                                  items:
+                                    type: string
+                                notice:
+                                  type: string
+                            output_truncated:
+                              type: object
+                              properties:
+                                provider_id:
+                                  type: string
+                                model:
+                                  type: string
+                                finish_reason:
+                                  type: string
+                                max_tokens:
+                                  type: integer
+                                configured_max_tokens:
+                                  type: integer
+                                provider_max_tokens:
+                                  type: integer
+                                low_output_ceiling:
+                                  type: boolean
+                                tool_call_truncated:
+                                  type: boolean
+                                tool_name:
+                                  type: string
+                                tool_args_bytes:
+                                  type: integer
+                                notice:
+                                  type: string
+                            canceled_by:
+                              $ref: '#/components/schemas/TurnCancellationSource'
+                      continuations:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ActionContinuation'
               schema:
                 type: string
                 format: binary
@@ -125,6 +287,153 @@ paths:
         '500':
           $ref: '#/components/responses/Error'
           description: Diagnostics export assembly failed (diagnostics_export_failed)
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/home-starts/capabilities:
+    get:
+      tags:
+        - home-starts
+      operationId: getHomeStartCapabilities
+      summary: Read the Home start protocol and host binding
+      responses:
+        '200':
+          description: Protocol version, store identity and acting person
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomeStartCapabilities'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/home-starts/{launch_id}:
+    put:
+      tags:
+        - home-starts
+      operationId: reserveHomeStart
+      x-person-action: record
+      summary: Reserve or resume a Home submission
+      description: |
+        Reserves the project, chat and first-prompt operation for a client launch id, then creates them in the background. A matching repeat returns the latest state and resumes unfinished work; different choices under the same id conflict.
+      parameters:
+        - $ref: '#/components/parameters/LaunchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReserveHomeStartRequest'
+      responses:
+        '202':
+          description: The durable reservation and its current phase
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomeStart'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Provider discovery failed while validating the model choice
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    get:
+      tags:
+        - home-starts
+      operationId: getHomeStart
+      summary: Read a Home submission
+      parameters:
+        - $ref: '#/components/parameters/LaunchId'
+      responses:
+        '200':
+          description: The caller's Home start
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomeStart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/home-starts/{launch_id}/stop:
+    post:
+      tags:
+        - home-starts
+      operationId: stopHomeStart
+      x-person-action: record
+      summary: Stop a Home submission
+      description: |
+        Before first-prompt admission, fences the start so it admits no prompt; a Stop that precedes its PUT reserves a stopped launch. After admission, stops only that first turn while it is still the chat's latest.
+      parameters:
+        - $ref: '#/components/parameters/LaunchId'
+      responses:
+        '200':
+          description: The Home start after the stop
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomeStart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/home-starts/{launch_id}/reissue-first-prompt:
+    post:
+      tags:
+        - home-starts
+      operationId: reissueHomeStartFirstPrompt
+      x-person-action: record
+      summary: Reissue an unadmitted first prompt under a fresh operation
+      description: |
+        Retires the named first-prompt operation and binds a fresh one to the same chat, unless the old one was already admitted. A repeat with the same ids returns the recorded outcome.
+      parameters:
+        - $ref: '#/components/parameters/LaunchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReissueHomeStartFirstPromptRequest'
+      responses:
+        '200':
+          description: The Home start bound to the replacement operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomeStart'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions:
@@ -3337,6 +3646,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: file_id
           in: query
           description: Recorded file ID. Required for outside files. Use without path, root_id or worker_id.
@@ -3448,6 +3758,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
       requestBody:
         required: true
         content:
@@ -3529,6 +3840,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
       requestBody:
         required: true
         content:
@@ -3611,6 +3923,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: path
           in: query
           required: true
@@ -3706,6 +4019,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
       responses:
         '200':
           description: Physical workspace identity and resolved roots
@@ -3935,6 +4249,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
       requestBody:
         required: true
         content:
@@ -4459,6 +4774,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: document_id
           in: path
           required: true
@@ -4758,6 +5074,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: document_id
           in: path
           required: true
@@ -4861,6 +5178,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: document_id
           in: path
           required: true
@@ -5106,6 +5424,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: file_id
           in: query
           description: Recorded file ID. Required for outside files. Use without path, root_id or worker_id.
@@ -5228,6 +5547,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: path
           in: query
           required: true
@@ -5294,6 +5614,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
       requestBody:
         required: true
         content:
@@ -5370,6 +5691,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - $ref: '#/components/parameters/SourceRootIdQuery'
         - $ref: '#/components/parameters/SourceDirQuery'
       responses:
@@ -5583,6 +5905,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
       requestBody:
         required: true
         content:
@@ -5660,6 +5983,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
       requestBody:
         required: true
         content:
@@ -5730,6 +6054,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
       responses:
         '200':
           description: Ready source index summary (possibly refreshing)
@@ -5781,6 +6106,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: q
           in: query
           required: false
@@ -5853,6 +6179,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
       requestBody:
         required: true
         content:
@@ -5908,6 +6235,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: path
           in: query
           required: true
@@ -6376,6 +6704,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: file_id
           in: query
           required: true
@@ -6450,6 +6779,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: version_id
           in: path
           required: true
@@ -6529,6 +6859,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: commit_sha
           in: path
           required: true
@@ -7432,6 +7763,23 @@ paths:
           schema:
             type: string
           description: Commit path mode. HEAD observed by the listing, or empty for an unborn repository.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Commit path mode. Explicit registered checkout incarnation to compare instead of the project checkout.
+        - name: stage
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - working
+              - staged
+              - unstaged
+          description: Commit path mode. Selects HEAD vs working tree (working), HEAD vs index (staged), or index vs working tree (unstaged).
         - name: baseline
           in: query
           required: false
@@ -11963,6 +12311,178 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/projects/{id}/git/repos/{repo_id}/worktrees:
+    get:
+      tags:
+        - git
+      operationId: listGitWorktrees
+      summary: Registered worktree checkouts for one project repository
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Canonical project UUID.
+        - name: repo_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[a-zA-Z0-9_-]+$
+          description: Repository to list checkouts for.
+        - name: session_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Optional session whose binding and recorded checkout usage are projected.
+      responses:
+        '200':
+          description: Verified checkouts registered under this repository
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitWorktreesView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/projects/{id}/git/repos/{repo_id}/diff:
+    get:
+      tags:
+        - git
+      operationId: getGitDiff
+      summary: Staged, unstaged, or commit-preview diff for one checkout
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Canonical project UUID.
+        - name: repo_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[a-zA-Z0-9_-]+$
+          description: Repository to diff.
+        - name: session_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Optional session whose checkout supplies the default target.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation to diff.
+        - name: mode
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - unstaged
+              - staged
+              - commit
+            default: unstaged
+          description: Selects index-vs-worktree (unstaged), HEAD-vs-index (staged), or HEAD-vs-working-tree commit preview (commit).
+        - name: path
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional repo-relative path filter.
+      responses:
+        '200':
+          description: Unified patch and per-file stats for the selected checkout
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitDiffView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/projects/{id}/git/repos/{repo_id}/stashes:
+    get:
+      tags:
+        - git
+      operationId: listGitStashes
+      summary: Shared repository stash entries
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Canonical project UUID.
+        - name: repo_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[a-zA-Z0-9_-]+$
+          description: Repository whose shared stashes are listed.
+        - name: session_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Shared repository stashes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitStashesView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/projects/{id}/git/repos/{repo_id}/status:
     get:
       tags:
@@ -11991,6 +12511,13 @@ paths:
             type: string
             format: uuid
           description: Optional session whose checkout supplies the status.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation to report status for.
       responses:
         '200':
           description: Git status snapshot
@@ -12042,6 +12569,13 @@ paths:
             type: string
             format: uuid
           description: Optional session whose checkout supplies the changes.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation to page changes for.
         - name: revision
           in: query
           required: false
@@ -12112,6 +12646,13 @@ paths:
             type: string
             format: uuid
           description: Optional session whose checkout scopes the repository.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation to mark current branch for.
       responses:
         '200':
           description: Local branches
@@ -12158,6 +12699,13 @@ paths:
             type: string
             format: uuid
           description: Optional session whose checkout scopes the operation.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation to switch branches in.
       requestBody:
         required: true
         content:
@@ -12218,6 +12766,26 @@ paths:
             type: string
             format: uuid
           description: Optional session whose checkout scopes the operation.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation to discard changes in.
+        - name: expected_head
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional HEAD commit SHA observed during confirmation.
+        - name: expected_revision
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: uint64
+          description: Optional status revision observed during confirmation.
       responses:
         '200':
           description: Fresh git status after discard
@@ -12272,6 +12840,25 @@ paths:
             type: string
             format: uuid
           description: Optional session whose checkout scopes the operation.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation whose branch is pushed.
+        - name: remote
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional remote name when overriding default upstream.
+        - name: ref
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional branch or refspec when overriding default upstream.
       responses:
         '200':
           description: Fresh git status after push
@@ -12326,6 +12913,25 @@ paths:
             type: string
             format: uuid
           description: Optional session whose checkout scopes the operation.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation to fast-forward.
+        - name: remote
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional remote name when overriding default upstream.
+        - name: ref
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional remote branch when overriding default upstream.
       responses:
         '200':
           description: Fresh git status after pull
@@ -12380,6 +12986,13 @@ paths:
             type: string
             format: uuid
           description: Optional session whose checkout scopes the operation.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation to commit in.
       requestBody:
         required: true
         content:
@@ -12440,6 +13053,13 @@ paths:
             type: string
             format: uuid
           description: Optional session whose checkout scopes the operation.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation to stash or apply in.
       requestBody:
         required: true
         content:
@@ -12500,6 +13120,13 @@ paths:
             type: string
             format: uuid
           description: Optional session whose checkout scopes the operation.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation whose diff is summarized.
       responses:
         '200':
           description: Drafted commit message
@@ -15371,6 +15998,14 @@ paths:
           $ref: '#/components/responses/Error'
 components:
   parameters:
+    LaunchId:
+      name: launch_id
+      in: path
+      required: true
+      description: Client-generated identity of one Home submission.
+      schema:
+        type: string
+        format: uuid
     SessionId:
       name: id
       in: path
@@ -15422,6 +16057,19 @@ components:
       schema:
         type: string
         format: uuid
+    SourceWorktreeIdQuery:
+      name: worktree_id
+      in: query
+      required: false
+      style: form
+      explode: true
+      schema:
+        type: array
+        maxItems: 64
+        items:
+          type: string
+          format: uuid
+      description: Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations
     SourceRootIdQuery:
       name: root_id
       in: query
@@ -15583,14 +16231,14 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-    BadRequest:
-      description: The request is malformed or names invalid values; `code` says which.
+    NotFound:
+      description: A resource the request addresses does not exist; `code` names the resource.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-    NotFound:
-      description: A resource the request addresses does not exist; `code` names the resource.
+    BadRequest:
+      description: The request is malformed or names invalid values; `code` says which.
       content:
         application/json:
           schema:
@@ -15707,6 +16355,10 @@ components:
           type: string
           format: uuid
           description: Stable identity of this install, derived from its public key. It survives restarts and store resets, and changes only when the host key is replaced.
+        boot_id:
+          type: string
+          format: uuid
+          description: Identifies one running engine instance within this host installation.
         host_public_key:
           type: string
           description: Ed25519 public key of this host, standard base64 of the 32 key bytes.
@@ -16537,6 +17189,169 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/NoticeAction'
+    WakeState:
+      type: string
+      enum:
+        - received
+        - queued
+        - deferred
+        - delivered
+        - consumed
+        - routed_to_wait
+        - held
+        - skipped
+        - denied
+        - dropped
+        - superseded
+    WakeReason:
+      type: string
+      enum:
+        - worker_cycle
+        - prompt_active
+        - turn_blocked
+        - human_approval_awaiting
+        - host_obligation_held
+        - pending_user_input
+        - active_hold
+        - workflow_terminal
+        - non_actionable
+        - batch_closed
+        - turn_rearm
+        - no_request
+        - loop_disabled
+        - wrong_session_role
+        - escalated
+        - policy_denied
+        - stale_batch
+        - precedence_busy
+        - job_terminal
+        - budget_exhausted
+        - session_closed
+        - session_missing
+        - no_active_run
+        - lookup_failed
+        - prompt_interrupted
+        - user_stopped
+        - rewound
+        - turn_settled
+        - defect
+    TurnOutcomeKind:
+      type: string
+      enum:
+        - completed
+        - failed
+        - canceled
+        - refused
+    TurnCancellationSource:
+      type: string
+      enum:
+        - user
+        - host
+        - shutdown
+    ContinuationAction:
+      type: string
+      enum:
+        - plan_approval
+        - workflow_start
+        - workflow_resume
+        - feedback
+        - ask_answer
+    ContinuationState:
+      type: string
+      enum:
+        - pending
+        - continued
+        - held
+        - finished
+        - not_continued
+        - failed
+    ContinuationReason:
+      type: string
+      enum:
+        - human_approval_awaiting
+        - host_obligation_held
+        - pending_user_input
+        - active_hold
+        - workflow_paused
+        - workflow_canceled
+        - workflow_completed
+        - no_open_request
+        - turn_budget_reached
+        - run_inactive
+        - session_closed
+        - admission_denied
+        - user_interrupted
+        - action_interrupted
+        - host_restarted
+    HostContinuationFailure:
+      type: string
+      enum:
+        - host_lookup_failed
+        - host_invariant_failed
+    ContinuationNotice:
+      x-go-generate: true
+      type: object
+      required:
+        - session_id
+        - revision
+      additionalProperties: false
+      properties:
+        boot_id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          format: int64
+        continuation_id:
+          type: string
+          format: uuid
+        host_error:
+          x-go-pointer: true
+          $ref: '#/components/schemas/SessionHostError'
+    ActionContinuation:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - continuation_id
+        - session_id
+        - action
+        - state
+        - opened_at
+      properties:
+        boot_id:
+          type: string
+          format: uuid
+        continuation_id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        action:
+          $ref: '#/components/schemas/ContinuationAction'
+        state:
+          $ref: '#/components/schemas/ContinuationState'
+        reason:
+          $ref: '#/components/schemas/ContinuationReason'
+        turn_id:
+          type: string
+          format: uuid
+        failure_code:
+          x-go-type: string
+          anyOf:
+            - $ref: '#/components/schemas/HostContinuationFailure'
+            - $ref: '#/components/schemas/NoticeCode'
+        opened_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: string
+          format: date-time
+          x-go-pointer: true
     EventTopic:
       type: string
       enum:
@@ -16547,6 +17362,8 @@ components:
         - board
         - cost
         - llm
+        - continuation_notice
+        - continuation
         - activity
         - oar
         - scan
@@ -16588,6 +17405,8 @@ components:
         - $ref: '#/components/schemas/EventEnvelopeBoard'
         - $ref: '#/components/schemas/EventEnvelopeCost'
         - $ref: '#/components/schemas/EventEnvelopeLlm'
+        - $ref: '#/components/schemas/EventEnvelopeContinuationNotice'
+        - $ref: '#/components/schemas/EventEnvelopeContinuation'
         - $ref: '#/components/schemas/EventEnvelopeActivity'
         - $ref: '#/components/schemas/EventEnvelopeOar'
         - $ref: '#/components/schemas/EventEnvelopeScan'
@@ -16629,6 +17448,8 @@ components:
           board: '#/components/schemas/EventEnvelopeBoard'
           cost: '#/components/schemas/EventEnvelopeCost'
           llm: '#/components/schemas/EventEnvelopeLlm'
+          continuation_notice: '#/components/schemas/EventEnvelopeContinuationNotice'
+          continuation: '#/components/schemas/EventEnvelopeContinuation'
           activity: '#/components/schemas/EventEnvelopeActivity'
           oar: '#/components/schemas/EventEnvelopeOar'
           scan: '#/components/schemas/EventEnvelopeScan'
@@ -16911,6 +17732,14 @@ components:
           items:
             type: string
           description: Subscriptions that will end an awaiting_wake lease, in the host's own vocabulary (timer, next_worker_done, process_done, …). Present only on awaiting_wake, and what the client names rather than inferring a subject from the sleep reason. A parked command's lease subscribes to program_done, which only the host arms.
+        wait_delivery:
+          $ref: '#/components/schemas/WaitDeliveryState'
+          description: Host delivery phase for an awaiting_wake lease.
+        wait_handles:
+          type: array
+          items:
+            type: string
+          description: Exact handles selected by the host for this wait lease.
         decision_trigger:
           $ref: '#/components/schemas/TurnLoadTrigger'
           description: What asked the local decision engine. Present only on deciding, which the host opens only while an available engine is answering; the answer arrives as a turn_load event.
@@ -16932,6 +17761,24 @@ components:
         - app_quit
         - worker_completed
         - worker_canceled
+    BackgroundProcessActivity:
+      x-go-generate: true
+      type: object
+      description: The settled command activity, including handled nonzero exits.
+      additionalProperties: false
+      required:
+        - state
+        - outcome
+      properties:
+        state:
+          type: string
+          enum:
+            - completed
+            - failed
+            - refused
+            - interrupted
+        outcome:
+          type: string
     BackgroundProcessEvent:
       x-go-generate: true
       type: object
@@ -16963,6 +17810,9 @@ components:
         exit_code:
           x-go-pointer: true
           type: integer
+        activity:
+          x-go-pointer: true
+          $ref: '#/components/schemas/BackgroundProcessActivity'
         termination_reason:
           $ref: '#/components/schemas/BackgroundProcessTerminationReason'
         truncated:
@@ -16993,6 +17843,9 @@ components:
         exit_code:
           x-go-pointer: true
           type: integer
+        activity:
+          x-go-pointer: true
+          $ref: '#/components/schemas/BackgroundProcessActivity'
         termination_reason:
           $ref: '#/components/schemas/BackgroundProcessTerminationReason'
     BackgroundProcessStage:
@@ -17062,6 +17915,9 @@ components:
         exit_code:
           x-go-pointer: true
           type: integer
+        activity:
+          x-go-pointer: true
+          $ref: '#/components/schemas/BackgroundProcessActivity'
         termination_reason:
           $ref: '#/components/schemas/BackgroundProcessTerminationReason'
     PreviewEvent:
@@ -17490,6 +18346,11 @@ components:
         workspace_id:
           type: string
           pattern: ^ws_[0-9a-f]{32}$
+        branch_id:
+          type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
+        checkout_unavailable:
+          type: boolean
         file_id:
           type: string
           format: uuid
@@ -18158,6 +19019,10 @@ components:
         - updated_at
       additionalProperties: false
       properties:
+        continuation_id:
+          type: string
+          format: uuid
+          description: Outcome of the continuing action that produced this response.
         id:
           type: string
           format: uuid
@@ -21703,6 +22568,9 @@ components:
         - text
       additionalProperties: false
       properties:
+        recovery_continuation_id:
+          type: string
+          format: uuid
         mode:
           x-go-pointer: true
           $ref: '#/components/schemas/SessionMode'
@@ -22162,6 +23030,13 @@ components:
           description: Replay boundary captured before the snapshot was read
         session:
           $ref: '#/components/schemas/Session'
+        continuation_notice:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ContinuationNotice'
+        continuations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActionContinuation'
         activities:
           type: array
           description: Current host work leases for this session. Omitted when no leases remain.
@@ -24263,6 +25138,16 @@ components:
         root_relative_path:
           type: string
           description: Path relative to that project root; empty when root_id is empty.
+        old_path:
+          type: string
+          description: Previous repo-toplevel-relative path when renamed or copied.
+        old_root_id:
+          type: string
+          format: uuid
+          description: Project root containing old_path when renamed or copied.
+        old_root_relative_path:
+          type: string
+          description: Previous path relative to old_root_id when renamed or copied.
       required:
         - path
         - status
@@ -24278,6 +25163,9 @@ components:
         repo_id:
           type: string
           pattern: ^[a-zA-Z0-9_-]+$
+        worktree_id:
+          type: string
+          format: uuid
         root_ids:
           x-go-name: RootIDs
           type: array
@@ -24294,8 +25182,13 @@ components:
           description: True while a newer generation is loading behind these values. The values remain usable.
         branch:
           type: string
+        head_sha:
+          x-go-name: HeadSHA
+          type: string
         head_short:
           type: string
+        detached:
+          type: boolean
         upstream:
           type: string
         ahead:
@@ -24335,6 +25228,9 @@ components:
         repo_id:
           type: string
           pattern: ^[a-zA-Z0-9_-]+$
+        worktree_id:
+          type: string
+          format: uuid
         revision:
           x-go-type: uint64
           type: integer
@@ -24360,6 +25256,12 @@ components:
         repo_id:
           type: string
           pattern: ^[a-zA-Z0-9_-]+$
+        worktree_id:
+          type: string
+          format: uuid
+        head_sha:
+          x-go-name: HeadSHA
+          type: string
         revision:
           x-go-type: uint64
           type: integer
@@ -24450,6 +25352,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        worktree_id:
+          type: string
+          format: uuid
         branches:
           type: array
           items:
@@ -24466,6 +25371,9 @@ components:
         create:
           type: boolean
           description: Create the branch (checkout -b) before switching.
+        expected_head:
+          x-go-name: ExpectedHead
+          type: string
       required:
         - branch
     GitInitRequest:
@@ -24488,9 +25396,19 @@ components:
           type: string
         paths:
           type: array
-          description: Paths to stage; all changes are staged when omitted.
+          description: Paths to stage; all changes are staged when omitted unless staged_only is true.
           items:
             type: string
+        staged_only:
+          type: boolean
+          description: Commit only changes already staged in the checkout index.
+        expected_head:
+          x-go-name: ExpectedHead
+          type: string
+        expected_revision:
+          x-go-type: uint64
+          type: integer
+          format: uint64
       required:
         - message
     GitStashRequest:
@@ -24498,6 +25416,20 @@ components:
       type: object
       additionalProperties: false
       properties:
+        action:
+          type: string
+          enum:
+            - push
+            - apply
+            - pop
+            - drop
+        ref:
+          type: string
+        reinstate_index:
+          type: boolean
+        expected_head:
+          x-go-name: ExpectedHead
+          type: string
         message:
           type: string
     GitCommitMessageResponse:
@@ -24505,6 +25437,12 @@ components:
       type: object
       additionalProperties: false
       properties:
+        worktree_id:
+          type: string
+          format: uuid
+        head_sha:
+          x-go-name: HeadSHA
+          type: string
         message:
           type: string
       required:
@@ -24520,6 +25458,9 @@ components:
           type: boolean
           description: False means the chat has no worktree.
         session_id:
+          type: string
+          format: uuid
+        worktree_id:
           type: string
           format: uuid
         repo_id:
@@ -24613,6 +25554,216 @@ components:
       required:
         - repo_id
         - branch
+    GitWorktreeEntry:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      properties:
+        worktree_id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+            - primary
+            - linked
+        path:
+          type: string
+        branch:
+          type: string
+        base_branch:
+          type: string
+        head_sha:
+          x-go-name: HeadSHA
+          type: string
+        head_short:
+          type: string
+        detached:
+          type: boolean
+        locked:
+          type: boolean
+        lock_reason:
+          type: string
+        prunable:
+          type: boolean
+        prune_reason:
+          type: string
+        available:
+          type: boolean
+        managed:
+          type: boolean
+        is_project_checkout:
+          type: boolean
+        bound_to_session:
+          type: boolean
+        created_by_chat:
+          type: boolean
+        used_by_chat:
+          type: boolean
+        worker_ids:
+          x-go-name: WorkerIDs
+          type: array
+          items:
+            type: string
+        last_activity_at:
+          x-go-type: string
+          type: string
+          format: date-time
+        status_cached:
+          type: boolean
+        dirty:
+          type: boolean
+        staged_count:
+          type: integer
+        unstaged_count:
+          type: integer
+        changed_count:
+          type: integer
+        ahead:
+          type: integer
+        behind:
+          type: integer
+      required:
+        - worktree_id
+        - kind
+        - path
+        - detached
+        - locked
+        - prunable
+        - available
+        - managed
+        - is_project_checkout
+        - bound_to_session
+        - created_by_chat
+        - used_by_chat
+        - worker_ids
+        - status_cached
+    GitWorktreesView:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      properties:
+        repo_id:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]+$
+        project_checkout_id:
+          type: string
+          format: uuid
+        bound_worktree_id:
+          type: string
+          format: uuid
+        worktrees:
+          type: array
+          items:
+            $ref: '#/components/schemas/GitWorktreeEntry'
+      required:
+        - repo_id
+        - worktrees
+    GitDiffStatItem:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+        insertions:
+          type: integer
+        deletions:
+          type: integer
+        untracked:
+          type: boolean
+        root_id:
+          type: string
+          format: uuid
+        root_relative_path:
+          type: string
+        old_path:
+          type: string
+        old_root_id:
+          type: string
+          format: uuid
+        old_root_relative_path:
+          type: string
+        before_blob_oid:
+          x-go-name: BeforeBlobOID
+          type: string
+        after_blob_oid:
+          x-go-name: AfterBlobOID
+          type: string
+        after_sha256:
+          x-go-pointer: true
+          type: string
+      required:
+        - path
+        - insertions
+        - deletions
+        - root_id
+        - root_relative_path
+    GitDiffView:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      properties:
+        repo_id:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]+$
+        worktree_id:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum:
+            - unstaged
+            - staged
+            - commit
+        head_sha:
+          x-go-name: HeadSHA
+          type: string
+        patch:
+          type: string
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/GitDiffStatItem'
+      required:
+        - repo_id
+        - mode
+        - patch
+        - files
+    GitStashEntry:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      properties:
+        ref:
+          type: string
+        oid:
+          x-go-name: OID
+          type: string
+        subject:
+          type: string
+      required:
+        - ref
+        - oid
+        - subject
+    GitStashesView:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      properties:
+        repo_id:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]+$
+        worktree_id:
+          type: string
+          format: uuid
+        stashes:
+          type: array
+          items:
+            $ref: '#/components/schemas/GitStashEntry'
+      required:
+        - repo_id
+        - stashes
     GroundingEvent:
       x-go-generate: true
       type: object
@@ -26731,6 +27882,9 @@ components:
             - environment
         credential_slot:
           type: string
+        credential_rejected:
+          x-go-pointer: true
+          $ref: '#/components/schemas/WebResearchCredentialRejection'
         allow_private_endpoint:
           type: boolean
           description: Catalog flag — when true, endpoint may use http and private/LAN addresses (still blocking loopback and link-local metadata).
@@ -28182,6 +29336,7 @@ components:
         - paused_at
         - completed_at
         - ui
+        - continuation_id
       type: object
       required:
         - id
@@ -28195,6 +29350,10 @@ components:
         - updated_at
       additionalProperties: false
       properties:
+        continuation_id:
+          type: string
+          format: uuid
+          description: Outcome of the continuing action that produced this response.
         id:
           type: string
           format: uuid
@@ -29355,11 +30514,18 @@ components:
         - worktree_dirty
         - worktree_stale
         - worktree_land_blocked
+        - worktree_not_found
+        - worktree_unavailable
+        - git_state_changed
         - internal_error
         - invalid_json
         - invalid_path
         - blueprint_content_conflict
         - idempotency_conflict
+        - home_start_not_found
+        - home_start_conflict
+        - home_start_closed
+        - home_start_admitted
         - invalid_arguments
         - invalid_query
         - command_disabled
@@ -29530,6 +30696,7 @@ components:
         - security_disabled
         - grounding_escalated
         - session_spend_ceiling_reached
+        - coordinator_not_continued
         - prompt_failed
         - turn_closeout_tool_call
         - host_fault
@@ -29637,6 +30804,12 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+      x-error-recovery:
+        provider_catalog_unavailable: provider_setup
+        provider_not_found: provider_setup
+        provider_not_configured: provider_setup
+        model_catalog_unreachable: provider_setup
+        model_catalog_refresh_failed: provider_setup
     NoticeAction:
       type: string
       enum:
@@ -29911,6 +31084,169 @@ components:
             $ref: '#/components/schemas/PreflightProbe'
         attachment_capabilities:
           $ref: '#/components/schemas/AttachmentCapabilities'
+    HomeStartCapabilities:
+      x-go-generate: true
+      type: object
+      required:
+        - protocol_version
+        - store_id
+        - person_id
+      additionalProperties: false
+      description: What a client binds a Home submission to before replaying it. A changed store or person means saved launches belong to another host.
+      properties:
+        protocol_version:
+          type: integer
+          format: int32
+          enum:
+            - 1
+        store_id:
+          type: string
+          format: uuid
+          description: Durable identity of this host store; survives restarts.
+        person_id:
+          type: string
+          format: uuid
+          description: The acting person.
+    HomeStartChoices:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: Immutable creation choices of one Home submission. The prompt itself is sent separately through the session prompt endpoint.
+      dependentRequired:
+        provider_id:
+          - model
+        model:
+          - provider_id
+      properties:
+        mode:
+          x-go-pointer: true
+          $ref: '#/components/schemas/SessionMode'
+          description: Initial chat mode. Defaults to Agent.
+        provider_id:
+          type: string
+          pattern: ^[a-z0-9_-]{1,64}$
+          description: Explicit coordinator provider for the chat.
+        model:
+          type: string
+          minLength: 1
+          description: Explicit coordinator model for the chat.
+    HomeStartFirstPrompt:
+      x-go-generate: true
+      type: object
+      required:
+        - operation_id
+        - admitted
+      additionalProperties: false
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+          description: The only operation that may admit this chat's first prompt.
+        admitted:
+          type: boolean
+          description: A durable prompt receipt exists for operation_id in the bound chat.
+        status:
+          type: string
+          description: The receipt status once admitted.
+          enum:
+            - queued
+            - running
+            - complete
+            - failed
+            - interrupted
+            - canceled
+    HomeStartFailure:
+      x-go-generate: true
+      type: object
+      required:
+        - code
+        - resumable
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum:
+            - project_create_failed
+            - session_create_failed
+            - draft_workspace_occupied
+        resumable:
+          type: boolean
+          description: The same PUT resumes the failed step.
+    HomeStart:
+      x-go-generate: true
+      type: object
+      required:
+        - launch_id
+        - phase
+        - revision
+        - first_prompt
+      additionalProperties: false
+      description: The caller's view of one Home submission. IDs appear once their rows are committed; revision increases with every change.
+      properties:
+        launch_id:
+          type: string
+          format: uuid
+        phase:
+          type: string
+          description: reserved, project_created and session_bound record creation progress. stopped and retired admit no further work; failed carries failure.
+          enum:
+            - reserved
+            - project_created
+            - session_bound
+            - stopped
+            - retired
+            - failed
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+        choices:
+          x-go-pointer: true
+          $ref: '#/components/schemas/HomeStartChoices'
+          description: Absent for a launch stopped before its PUT.
+        project_id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        session_status:
+          $ref: '#/components/schemas/SessionStatus'
+        first_prompt:
+          $ref: '#/components/schemas/HomeStartFirstPrompt'
+        failure:
+          x-go-pointer: true
+          $ref: '#/components/schemas/HomeStartFailure'
+    ReserveHomeStartRequest:
+      x-go-generate: true
+      type: object
+      required:
+        - choices
+      additionalProperties: false
+      properties:
+        choices:
+          $ref: '#/components/schemas/HomeStartChoices'
+    ReissueHomeStartFirstPromptRequest:
+      x-go-generate: true
+      type: object
+      required:
+        - expected_revision
+        - operation_id
+        - replacement_operation_id
+      additionalProperties: false
+      properties:
+        expected_revision:
+          type: integer
+          format: int64
+          minimum: 1
+        operation_id:
+          type: string
+          format: uuid
+          description: The first-prompt operation being replaced.
+        replacement_operation_id:
+          type: string
+          format: uuid
+          description: Fresh operation the changed first prompt will use.
     PendingWorkflowStart:
       x-go-generate: true
       x-go-field-order:
@@ -30071,6 +31407,37 @@ components:
           minimum: 1
           description: |
             Moves a pinned session to this 1-based position in its project's pinned order; a position past the end moves it last. The project's pinned chats are renumbered 1…n.
+    NoticeCode:
+      type: string
+      enum:
+        - attachment_scanned_no_text
+        - coordinator_not_continued
+        - grounding_escalated
+        - host_fault
+        - model_refused
+        - project_mutation_in_progress
+        - prompt_failed
+        - provider_context_too_small
+        - provider_empty_completion
+        - provider_not_configured
+        - provider_overloaded
+        - provider_rate_limited
+        - provider_request_rejected
+        - provider_response_interrupted
+        - provider_server_error
+        - provider_silent
+        - provider_tool_calls_in_prose
+        - provider_tool_calls_unsupported
+        - provider_unreachable
+        - session_preparation_failed
+        - session_spend_ceiling_reached
+        - thinking_override_unavailable
+        - turn_closeout_tool_call
+        - user_image_not_visible
+        - workflow_active
+        - workflow_not_runnable
+        - workflow_version_unavailable
+        - worktree_stale
     ActivityKind:
       type: string
       description: Closed host work phase; presentation copy is client-supplied.
@@ -30220,6 +31587,7 @@ components:
         - io_error
         - settlement_failed
         - time_budget
+        - shared_temp
     SourceWindowBoundaryReason:
       type: string
       enum:
@@ -30606,6 +31974,12 @@ components:
         matches:
           type: integer
           minimum: 0
+    WaitDeliveryState:
+      type: string
+      enum:
+        - waiting
+        - report_pending
+        - delivering
     CredentialIndexingProgress:
       x-go-generate: true
       type: object
@@ -32253,6 +33627,18 @@ components:
         worker_id:
           type: string
           format: uuid
+        repo_id:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]+$
+          description: Verified repository identifier when the target belongs to an attached Git repository.
+        worktree_id:
+          type: string
+          format: uuid
+          description: Verified registered checkout identifier when the target belongs to a Git checkout.
+        revision:
+          type: string
+          maxLength: 128
+          description: Captured revision or immutable Git object identifier for historical navigation.
     SourceContext:
       x-go-generate: true
       type: object
@@ -32330,6 +33716,15 @@ components:
         deleted:
           type: boolean
           description: The current address is absent and has retained deletion history. Availability is rechecked when opening.
+        repo_id:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]+$
+        worktree_id:
+          type: string
+          format: uuid
+        revision:
+          type: string
+          maxLength: 128
         worker_id:
           type: string
           format: uuid
@@ -35708,6 +37103,14 @@ components:
           type: string
           pattern: ^[a-zA-Z0-9:._-]+$
           description: Durable source branch for this root; omitted for the primary tree. Roots unaffected by a worktree binding retain their primary branch.
+        repo_id:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]+$
+          description: Repository identifier when this root belongs to a Git repository.
+        worktree_id:
+          type: string
+          format: uuid
+          description: Verified checkout UUID supplying this root when resolved from a Git repository.
         id:
           type: string
           format: uuid
@@ -36314,6 +37717,10 @@ components:
         - client_id
       description: Use file_id for an outside file, or root_id and path for an attached file.
       properties:
+        document_id:
+          type: string
+          format: uuid
+          description: Existing editor document UUID for reopening a retained checkout-bound draft across restarts.
         file_id:
           type: string
           format: uuid
@@ -36500,6 +37907,11 @@ components:
         workspace_id:
           type: string
           pattern: ^ws_[0-9a-f]{32}$
+        branch_id:
+          type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
+        checkout_unavailable:
+          type: boolean
         file_id:
           type: string
           format: uuid
@@ -36730,6 +38142,8 @@ components:
         branch_id:
           type: string
           pattern: ^[a-zA-Z0-9:._-]*$
+        checkout_unavailable:
+          type: boolean
         revision:
           type: integer
           format: int64
@@ -37094,6 +38508,11 @@ components:
         workspace_id:
           type: string
           pattern: ^ws_[0-9a-f]{32}$
+        branch_id:
+          type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
+        checkout_unavailable:
+          type: boolean
         file_id:
           type: string
           format: uuid
@@ -41496,6 +42915,21 @@ components:
       enum:
         - results
         - seeds
+    WebResearchCredentialRejection:
+      x-go-generate: true
+      type: object
+      description: The provider rejected the credential currently in this slot. Clears when the credential changes or the provider is tested.
+      required:
+        - code
+        - observed_at
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Machine error code from the provider response, or http_<status>.
+        observed_at:
+          type: string
+          format: date-time
     WebResearchIndexHealth:
       x-go-generate: true
       type: object
@@ -44102,6 +45536,14 @@ components:
         session_id:
           type: string
           format: uuid
+        worktree_ids:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+          description: Person-selected checkout UUIDs overriding repository roots for this tree view.
         workspace_id:
           type: string
           pattern: ^ws_[0-9a-f]{32}$
@@ -44125,6 +45567,9 @@ components:
           format: uuid
           description: The recorded outside file ID. Use without root_id or path.
         root_id:
+          type: string
+          format: uuid
+        worktree_id:
           type: string
           format: uuid
         path:
@@ -44248,9 +45693,28 @@ components:
           type: string
           minLength: 1
           maxLength: 65536
+        before_path:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        before_blob_oid:
+          x-go-name: BeforeBlobOID
+          type: string
         expected_head:
           type: string
           x-go-pointer: true
+        expected_after_sha256:
+          type: string
+          x-go-pointer: true
+        worktree_id:
+          type: string
+          format: uuid
+        stage:
+          type: string
+          enum:
+            - working
+            - staged
+            - unstaged
     BlobComparisonSource:
       x-go-generate: true
       type: object
@@ -44413,6 +45877,9 @@ components:
         root_id:
           type: string
           format: uuid
+        worktree_id:
+          type: string
+          format: uuid
         path:
           type: string
           minLength: 1
@@ -44509,6 +45976,13 @@ components:
         session_id:
           type: string
           format: uuid
+        worktree_ids:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
         source:
           $ref: '#/components/schemas/SourceComparisonSelector'
         intent:
@@ -45160,6 +46634,12 @@ components:
           type: string
           minLength: 1
           maxLength: 128
+        outside_start:
+          type: integer
+          format: int64
+          minimum: 0
+          x-go-pointer: true
+          description: Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
         extent:
           $ref: '#/components/schemas/SourceViewExtent'
         span:
@@ -45662,36 +47142,6 @@ components:
         - updated
         - deleted
       description: Durable session lifecycle transition represented by an event.
-    NoticeCode:
-      type: string
-      enum:
-        - attachment_scanned_no_text
-        - grounding_escalated
-        - host_fault
-        - model_refused
-        - project_mutation_in_progress
-        - prompt_failed
-        - provider_context_too_small
-        - provider_empty_completion
-        - provider_not_configured
-        - provider_overloaded
-        - provider_rate_limited
-        - provider_request_rejected
-        - provider_response_interrupted
-        - provider_server_error
-        - provider_silent
-        - provider_tool_calls_in_prose
-        - provider_tool_calls_unsupported
-        - provider_unreachable
-        - session_preparation_failed
-        - session_spend_ceiling_reached
-        - thinking_override_unavailable
-        - turn_closeout_tool_call
-        - user_image_not_visible
-        - workflow_active
-        - workflow_not_runnable
-        - workflow_version_unavailable
-        - worktree_stale
     SessionIdleDisposition:
       type: string
       description: |
@@ -45785,6 +47235,30 @@ components:
               const: llm
             data:
               $ref: '#/components/schemas/LLMCallEvent'
+    EventEnvelopeContinuationNotice:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelopeBase'
+        - type: object
+          required:
+            - topic
+            - data
+          properties:
+            topic:
+              const: continuation_notice
+            data:
+              $ref: '#/components/schemas/ContinuationNotice'
+    EventEnvelopeContinuation:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelopeBase'
+        - type: object
+          required:
+            - topic
+            - data
+          properties:
+            topic:
+              const: continuation
+            data:
+              $ref: '#/components/schemas/ActionContinuation'
     EventEnvelopeActivity:
       allOf:
         - $ref: '#/components/schemas/EventEnvelopeBase'

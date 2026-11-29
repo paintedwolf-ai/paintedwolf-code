@@ -87,7 +87,10 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
     const driver = manualHarnessTools(request, sessionId);
     await driver.loadTools("command", "update_progress");
     await driver.completed(await driver.invoke("update_progress", {
-      content: "## Progress\n- [ ] Copy the project note\n- [ ] Check observation of the second folder\n",
+      replace: [
+        { label: "Copy the project note" },
+        { label: "Check observation of the second folder" },
+      ],
     }));
     const copy = await driver.invoke("command", {
       command: `external -- cp ${file} ${quotePath(changedPath)}`,
@@ -141,7 +144,7 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
     await expect(page.getByTestId("review-command-coverage").filter({ hasText: unreadable })).toBeVisible();
 
     await page.getByTestId("files-pane-files").click();
-    await expect(page.getByTestId("files-tree-outside-tag")).toBeVisible();
+    await expect(page.getByTestId("files-tree-outside-section")).toBeVisible();
     const location = page.getByRole("button", { name: new RegExp(`^(Expand|Collapse) ${path.basename(observed)}$`) });
     const locationId = await location.getAttribute("data-root");
     expect(locationId).toBeTruthy();

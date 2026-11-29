@@ -151,6 +151,7 @@ type ExecutionFacts struct {
 	SSHStage                      string
 	SSHDestination                string
 	SSHTrustPath                  string
+	SSHAgentSocket                string
 	SSHProbedPaths                []string
 	SSHClientIsNativeGit          bool
 }

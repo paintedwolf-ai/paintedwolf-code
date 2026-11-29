@@ -45,6 +45,8 @@ type Location struct {
 	Names []string `yaml:"names"`
 	// Protected entries ask even inside attached roots.
 	Protected bool `yaml:"protected"`
+	// ExistingFallback applies to existing paths after specific path and name rules.
+	ExistingFallback bool `yaml:"existing_fallback"`
 }
 
 // catalogVersion rejects overlays with unknown shapes.
@@ -63,6 +65,7 @@ type Match struct {
 	Pattern string
 	// Protected carries the entry's ask-inside-roots flag.
 	Protected bool
+	fallback  bool
 }
 
 // Catalog is the merged, home-expanded location set.
@@ -131,7 +134,11 @@ func Load(layers ...Layer) (*Catalog, error) {
 	// Longest prefix first, so the most specific statement about a path wins and
 	// a card cites the entry that says the most.
 	sort.SliceStable(cat.prefixes, func(i, j int) bool {
-		return len(cat.prefixes[i].prefix) > len(cat.prefixes[j].prefix)
+		a, b := cat.prefixes[i], cat.prefixes[j]
+		if a.loc.ExistingFallback != b.loc.ExistingFallback {
+			return !a.loc.ExistingFallback
+		}
+		return len(a.prefix) > len(b.prefix)
 	})
 	return cat, nil
 }
@@ -174,6 +181,9 @@ func (l Layer) read() ([]Location, error) {
 			}
 			if len(loc.Paths) == 0 && len(loc.Names) == 0 {
 				return nil, fmt.Errorf("sensitivepath: %s: %s: needs paths or names", name, loc.ID)
+			}
+			if loc.ExistingFallback && (loc.Protected || len(loc.Names) != 0 || loc.Mode != ModeRead) {
+				return nil, fmt.Errorf("sensitivepath: %s: %s: existing_fallback applies only to ordinary read paths", name, loc.ID)
 			}
 			out = append(out, loc)
 		}
@@ -237,9 +247,13 @@ func (c *Catalog) MatchCovering(root string, mode Mode) (Match, bool) {
 		if !entry.loc.Mode.covers(mode) {
 			continue
 		}
-		if confine.PathStrictlyUnder(entry.prefix, clean) {
-			return Match{ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.prefix, Protected: entry.loc.Protected}, true
+		if !confine.PathStrictlyUnder(entry.prefix, clean) {
+			continue
 		}
+		if entry.loc.ExistingFallback && pathAbsent(entry.prefix) {
+			continue
+		}
+		return entry.match(), true
 	}
 	return Match{}, false
 }
@@ -253,13 +267,18 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 	if clean == "" {
 		return Match{}, false
 	}
+	var fallback Match
 	for _, entry := range c.prefixes {
-		if !entry.loc.Mode.covers(mode) {
+		if !entry.loc.Mode.covers(mode) || !confine.PathAtOrUnder(clean, entry.prefix) {
 			continue
 		}
-		if confine.PathAtOrUnder(clean, entry.prefix) {
-			return Match{ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.prefix, Protected: entry.loc.Protected}, true
+		if !entry.loc.ExistingFallback {
+			return entry.match(), true
 		}
+		if !pathAbsent(clean) {
+			fallback = entry.match()
+		}
+		break
 	}
 	base := filepath.Base(clean)
 	for _, entry := range c.names {
@@ -270,18 +289,30 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 			return Match{ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.glob, Protected: entry.loc.Protected}, true
 		}
 	}
-	return Match{}, false
+	return fallback, fallback.ID != ""
+}
+
+func (e prefixEntry) match() Match {
+	return Match{ID: e.loc.ID, Title: e.loc.Title, Pattern: e.prefix, Protected: e.loc.Protected, fallback: e.loc.ExistingFallback}
+}
+
+func pathAbsent(path string) bool {
+	_, err := os.Stat(path)
+	return os.IsNotExist(err)
 }
 
 // ClassifyResolved checks the target and its sensitive descendants.
 func (c *Catalog) ClassifyResolved(path string, mode Mode) (Match, bool) {
-	if c == nil {
-		return Match{}, false
+	match, ok := c.Match(path, mode)
+	if !ok {
+		return c.MatchCovering(path, mode)
 	}
-	if m, ok := c.Match(path, mode); ok {
-		return m, true
+	if match.fallback {
+		if descendant, ok := c.MatchCovering(path, mode); ok && !descendant.fallback {
+			return descendant, true
+		}
 	}
-	return c.MatchCovering(path, mode)
+	return match, true
 }
 
 // Locations returns the merged entries, for Settings and readiness.

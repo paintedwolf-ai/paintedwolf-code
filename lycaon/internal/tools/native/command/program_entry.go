@@ -108,6 +108,8 @@ type SessionOwners interface {
 // programRun is one invocation's frozen frame, surface and ledger bindings.
 type programRun struct {
 	tool string
+	// sessions reads the owning session, for Ask refusals that name its mode.
+	sessions SessionOwners
 	// windows holds source windows its operations returned, until output delivery.
 	windows *tools.ProgramWindows
 	// drafts is the program's view of the person's unsaved documents.
@@ -151,6 +153,12 @@ type programRun struct {
 // freezes frame and surface, records the program, evaluates it under
 // supervision, settles it and returns the bounded owner projection.
 func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) (string, error) {
+	if tc.Source.AskMode {
+		if reject := tools.AskModeCommandFieldReject(tool, args); reject != nil {
+			return "", reject
+		}
+		tc.Source.ReadOnly = true
+	}
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	source, _ := args["command"].(string)
 	if source == "" {
@@ -237,6 +245,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 	}
 	run.executor, run.registry, run.recorder, run.supervisor, run.progress = r.Executor, r.Registry, r.Recorder, r.Supervisor, r.Progress
+	run.sessions = r.Sessions
 	run.custody = r.Provenance
 	run.externalHidden = r.ExternalHidden
 	run.publishDocument = owners.PublishDocument
@@ -298,6 +307,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	callTC := tc
 	run.tc.Effects.Out = &tools.ToolInvocationOut{}
 	run.tc.Effects.GitNoRepository = &atomic.Bool{}
+	run.tc.Effects.GrepStops = &tools.GrepStops{}
 	park := call.park
 	ports.Waits = park
 	untilComplete, _ := args["until_complete"].(bool)
@@ -595,7 +605,12 @@ func evaluatedResult(outcome commandprogram.ProgramOutcome) toolcontract.Produce
 	if outcome.Stop != nil {
 		return outcome.Stop.Result
 	}
-	return toolcontract.ProducerResult{Status: outcome.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: outcome.Status == 0, EffectCertainty: toolcontract.EffectUnknown}
+	result := toolcontract.ProducerResult{Status: outcome.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: outcome.Status == 0, EffectCertainty: toolcontract.EffectUnknown}
+	if outcome.Comparison {
+		result.PublicationEligible = true
+		result.PublicationBasis = toolcontract.NativeComparisonPublication
+	}
+	return result
 }
 
 func (r *ProgramRuntime) sessionOutputs(ctx context.Context, sessionID string) (*invocation.ProgramOutputRetention, error) {

@@ -56,7 +56,7 @@ func newBackendStream() (backendStream, error) {
 		file:    os.NewFile(uintptr(fd), "inotify"),
 		events:  make(chan fsnotify.Event),
 		errors:  make(chan error),
-		lost:    make(chan watchLoss, 64),
+		lost:    make(chan watchLoss),
 		closing: make(chan struct{}),
 		done:    make(chan struct{}),
 		byPath:  map[string]*inotifyWatch{},
@@ -327,7 +327,5 @@ func (s *inotifyStream) sendLost(loss watchLoss) bool {
 		return true
 	case <-s.closing:
 		return false
-	default:
-		return true
 	}
 }

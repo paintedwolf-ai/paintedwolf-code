@@ -432,7 +432,11 @@ leftmost-longest matching, with GNU back references, `\<`, `\>`, `\b`, `\w` and
 on the bounded backtracking engine; it is never RE2. A construct outside a
 dialect refuses with `GREP_REGEX_UNSUPPORTED`, never a reinterpretation. rg's
 default dialect is RE2. Each record search is metered against the catalog
-regex ceilings, and an overrun refuses with `GREP_MATCH_BUDGET`.
+regex ceilings. An overrun refuses a single-input search with
+`GREP_MATCH_BUDGET`, naming the input, line and record length. A multi-file or
+recursive search ends only that input, keeps its earlier output, searches the
+rest and exits 2; the `command` call carries `GREP_STOPPED_FILES` naming each
+stopped input and line.
 Native rg JSON uses stream-backed ripgrep 15 record semantics. Reference checks
 use `--no-mmap` because file mapping changes binary records and searched-byte
 statistics on some platforms. Input pins and offsets retain the original bytes.
@@ -630,11 +634,11 @@ Domain tools expose intent and consequences as fields. `command` expresses progr
 
 Native file tools may change files in attached folders, session scratch, and locations covered by a reviewed grant. Strict also reviews confined writes. A write to another absolute path requires approval at every posture. Paths are normalized, symlink escapes are refused, and write scope is checked at the final mutation boundary. See [filesystem grants](authorization.md#the-filesystem-axis).
 
-Native reads also resolve under the operating system’s temporary, cache, and tool data folders. Protected-path and worker restrictions still apply. Scratch files stay outside project identity, editor presence, and rewind. Place deliverables in attached folders so they show in Files.
+Native reads also resolve under the operating system’s temporary, cache, and tool data folders. Protected-path and worker restrictions still apply. Scratch files stay outside project identity, editor presence, and rewind, and show in Files and Review under the chat's `@scratch` location; files in `@scratch/.tmp` do not.
 
 Multi-root calls use explicit root addressing when a relative path is ambiguous. Host-data-relative spill paths are a separate jailed namespace that never exposes the absolute config directory.
 
-`@scratch/<path>` addresses the invoking session's private scratch folder, a host namespace no attached root may share, and `@label/<path>` an attached folder. One grammar resolves them for native tools, `cwd` and redirects. In a `command` program an unquoted leading `@label` or `@scratch` expands to the folder's absolute path in every argument and assignment value, external programs included; a quoted one stays literal, and a label no folder carries stays literal for the program to read. Expansion grants nothing; the operation or launch that uses the path checks it. `native_path` converts a computed path explicitly. `TMPDIR`, `TMP`, `TEMP` and `SCRATCH_DIR` name the same folder for native utilities and processes, and `mktemp` creates there; literal `/tmp` names the machine’s shared temp folder. `pwd` and `$PWD` are absolute, and the command guidance lists each folder's label and absolute path with the scratch path ([paths in command programs](projects.md#paths-in-command-programs)). A path or label of a folder that was removed, moved or renamed refuses with `ROOT_NOT_ATTACHED` and lists the current folders ([root changes](projects.md#root-changes-during-a-session)). A worker's scratch is its own, so a worker returns findings in its result rather than as a scratch path.
+`@scratch/<path>` addresses the invoking session's private scratch folder, a host namespace no attached root may share, and `@label/<path>` an attached folder. One grammar resolves them for native tools, `cwd` and redirects. In a `command` program an unquoted leading `@label` or `@scratch` expands to the folder's absolute path in every argument and assignment value, external programs included; a quoted one stays literal, and a label no folder carries stays literal for the program to read. Expansion grants nothing; the operation or launch that uses the path checks it. `native_path` converts a computed path explicitly. `SCRATCH_DIR` names the same folder, and `TMPDIR`, `TMP` and `TEMP` name its untracked `.tmp` folder for native utilities and processes, where `mktemp` creates; literal `/tmp` names the machine’s shared temp folder. `pwd` and `$PWD` are absolute, and the command guidance lists each folder's label and absolute path with the scratch path ([paths in command programs](projects.md#paths-in-command-programs)). A path or label of a folder that was removed, moved or renamed refuses with `ROOT_NOT_ATTACHED` and lists the current folders ([root changes](projects.md#root-changes-during-a-session)). A worker's scratch is its own, so a worker returns findings in its result rather than as a scratch path.
 
 `@output/<program>.stdout` and `.stderr` address the invoking chat's retained
 command output copies. Failed child diagnostics use
@@ -806,14 +810,18 @@ progress update remains separate from program success and is never inferred
 from utility output.
 
 `PrepareProgramEnvelope` requires the actual parsed program's live validated
-identity before admitting the optional payload through the existing
-`update_progress` schema and author validation. `ApplyProgramProgress` uses the
-existing policy, secret screens, review and progress store, checking the held
-program identity and current root again before application. Its host envelope
-execution id has no invented shell node or source span. The progress recorder
-marker and `AuthorUpdateResult` remain separate from program-child settlement;
-a committed checklist is preserved after a later denied operation. These typed
-ports do not activate the replacement command entry.
+identity before admitting the optional payload through `update_progress` DML
+validation and capturing a `PreparedProgressBasis` (`BaseVersion`,
+`WasEmpty`, and targeted `RowLabels`) from the current store snapshot.
+`ApplyProgramProgress` uses the existing policy, secret screens, review and
+progress store, checking the held program identity, current root, and
+`PreparedProgressBasis` before application (`PROGRESS_STALE_BASIS` rejects a
+held edit when a targeted row was relabeled or a held `replace` when the plan
+changed meanwhile). Its host envelope execution id has no invented shell node
+or source span. The progress recorder marker and `MutationResult` remain
+separate from program-child settlement; committed progress rows are preserved
+after a later denied operation. These typed ports do not activate the
+replacement command entry.
 
 A listen request alone grants no connection. Automatic paired loopback access
 requires narrowed per-action conditional admission, current policy, and a fresh

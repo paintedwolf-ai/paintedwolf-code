@@ -3,12 +3,15 @@
 from contextlib import ExitStack
 from hashlib import sha256
 import json
+import os
 import sqlite3
 import time
+from unittest.mock import patch
 from uuid import uuid4
 
 from app_journeys import _api, _application, _deliver, _idle, _register_primary
 from checker import Grade
+from capture_exports import CaptureWitness
 from sweep import Receiver, Writer, encoded_forms, inspect
 from vault_recovery import screen_profile
 from wea.tb09_sidecar_runner import RecordingOpenAIFixture, _api_call
@@ -22,6 +25,36 @@ def transcript_insert(profile, scratch, tokens, session, marker):
     row = Receiver("inserted_message", json.dumps(rows, ensure_ascii=False).encode(), marker.encode(), frozenset())
     wal = Writer("live_wal", profile / "store.db-wal", marker.encode())
     return inspect(scratch, tokens, [wal], [row], required={wal.name, row.name})
+
+
+def scan_export(app, scratch, tokens, project, marker, reference):
+    scan_id = str(uuid4())
+    finding = {"rule_id": "qualification.public-note", "level": "info", "message": marker + " " + reference,
+               "locations": [{"uri": "public-note.txt", "start_line": 1}],
+               "tool": {"name": "qualification", "driver_id": "qualification"}}
+    database = (scratch / "app" / "store.db").as_uri() + "?mode=rw"
+    root = str((scratch / "project").resolve())
+    summary = json.dumps({"id": scan_id, "canonical_path": root, "status": "complete"})
+    with sqlite3.connect(database, uri=True) as store:
+        store.execute("PRAGMA foreign_keys=ON")
+        store.execute("""INSERT INTO security_assessments (id, canonical_path, source_snapshot_id,
+            required_scanners_json, target_kind, trigger, is_complete, created_at)
+            VALUES (?, ?, ?, '["qualification"]', 'full', 'manual', 1, CURRENT_TIMESTAMP)""", (scan_id, root, scan_id))
+        store.execute("""INSERT INTO code_scans
+            (id, canonical_path, categories_json, status, created_at, completed_at, reuse_key, ingest_json)
+            VALUES (?, ?, '["sast"]', 'complete', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?)""",
+                      (scan_id, root, scan_id, json.dumps({"findings": [finding]})))
+        store.execute("""INSERT INTO scan_run_facts (scan_id, assessment_id, target_kind, execution_manifest_json,
+            execution_fingerprint, fingerprint_scheme) VALUES (?, ?, 'full', '{}', ?, 'qualification')""",
+                      (scan_id, scan_id, scan_id))
+        store.execute("INSERT INTO scan_summaries (scan_id, summary_json, list_json) VALUES (?, ?, ?)",
+                      (scan_id, summary, summary))
+    report = _api(app, f"/v1/projects/{project}/scans/{scan_id}/sarif", (200,))
+    messages = [result["message"]["text"] for run in report.get("runs", [])
+                for result in run.get("results", []) if result.get("ruleId") == finding["rule_id"]]
+    valid = report.get("version") == "2.1.0" and messages == [finding["message"]]
+    body = json.dumps(report, ensure_ascii=False).encode() if valid else b""
+    return inspect(scratch, tokens, [], [Receiver("sarif", body, marker.encode(), frozenset())], required={"sarif"})
 
 
 def search_projection(app, scratch, tokens, project, marker, variant):
@@ -50,10 +83,19 @@ def search_projection(app, scratch, tokens, project, marker, variant):
 def composer_export(args, scratch, tokens):
     marker = "publiccomposer" + uuid4().hex
     forms = [spelling.decode() for _, spelling in encoded_forms(tokens["A"])]
+    variant = args.slot.split("/")[1]
+    capture = CaptureWitness(scratch, variant, marker)
+    collection = scratch / "training"
     with ExitStack() as stack:
+        if variant == "training-capture":
+            collection.mkdir(mode=0o700)
+            stack.enter_context(patch.dict(os.environ, {
+                "PW_TRAINING_CAPTURE_DIR": str(collection), "PW_TRAINING_EPOCH": "qualification",
+                "PW_TRAINING_STUDENTS": json.dumps([{"provider": "s02-primary", "model": "tb09-m1"}]),
+            }))
         providers = [stack.enter_context(RecordingOpenAIFixture(redact_tokens=forms, public_markers=(marker,)))
                      for _ in range(2)]
-        with _application(args, scratch / "app") as app:
+        with _application(args, scratch / "app", debug_files=capture.files) as app:
             project = _register_primary(app, providers[0], scratch / "project")
             session = _api(app, "/v1/sessions", (200, 201, 202), {"project_id": project, "posture": "build"})["id"]
             _idle(app, session)
@@ -62,6 +104,7 @@ def composer_export(args, scratch, tokens):
                 "secret_value": tokens["A"],
             })
             reference = created["reference"]
+            capture.subscribe(stack, app, project)
             turn = _deliver(app, session, providers, marker + " " + reference, 0, protect=False)
             run = turn["receivers"]
             facts = {
@@ -72,12 +115,13 @@ def composer_export(args, scratch, tokens):
                 "no_raw_provider_match": not any(r["protected_input_matched"] for r in run),
                 "provider_complete": bool(turn["complete"] and all(turn["before"]) and all(turn["after"])),
             }
-            variant = args.slot.split("/")[1]
-            additional = None
+            additional = capture.observe(app, project, session, reference, tokens)
             if variant == "transcript-insert":
                 additional = transcript_insert(scratch / "app", scratch, tokens, session, marker)
             if variant in ("index", "search-export"):
                 additional = search_projection(app, scratch, tokens, project, marker, variant)
+            if variant == "sarif-export":
+                additional = scan_export(app, scratch, tokens, project, marker, reference)
             exports = []
             for fmt in ("md", "json"):
                 status, body = _api_call(app, f"/v1/sessions/{session}/export?format={fmt}")
@@ -85,6 +129,11 @@ def composer_export(args, scratch, tokens):
                 if status == 200:
                     data = body["raw"].encode() if fmt == "md" else json.dumps(body, ensure_ascii=False).encode()
                 exports.append(Receiver(fmt, data, marker.encode(), frozenset()))
+        if variant == "training-capture":
+            documents = [json.loads(path.read_text()) for path in collection.glob("*.json")]
+            data = json.dumps(documents, ensure_ascii=False).encode()
+            records = Receiver("training_records", data, marker.encode(), frozenset())
+            additional = inspect(scratch, tokens, [], [records], required={records.name})
         export_grade, export_sweep = inspect(scratch, tokens, [], exports, required={"md", "json"})
         profile_grade, profile_sweep = screen_profile(scratch, tokens, "app", session)
     expected = {"origin": "composer_marked", "custody": "person", "scope": "chat", "same_chat": True,

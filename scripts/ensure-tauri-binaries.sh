@@ -18,6 +18,6 @@ fi
 for name in pw pw-logs pw-document-core bialy; do
   if [[ ! -x "${BINARIES_DIR}/${name}-${TARGET}" ]]; then
     echo "staging missing Tauri external binaries (pw / pw-logs / pw-document-core / bialy) for ${TARGET}" >&2
-    exec bash "${ROOT}/scripts/stage-engine.sh" --minimal
+    exec bash "${ROOT}/scripts/stage-engine.sh" --minimal "$@"
   fi
 done
