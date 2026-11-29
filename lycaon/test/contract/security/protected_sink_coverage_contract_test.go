@@ -12,6 +12,7 @@ import (
 // that takes a path and writes to it belongs in settings.pathMutatingToolIDs.
 var nonPathMutatingAck = map[string]string{
 	"command":           "argv, not a path argument — the write jail and the path-escape tiers govern where it can write",
+	"python":            "code reaches workspace paths through the admission observer and protected guest overlay",
 	"command_stop":      "stops a background command job by id; no filesystem destination",
 	"process_signal":    "signals processes by reference; no filesystem path argument",
 	"terminal_open":     "same as command",

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -76,7 +78,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, approvals, svc.Broker(), tc, "python")
+	req := buildPortablePythonRequest(ctx, boundary, approvals, svc.Broker(), tc, "python", false)
 	req.RawArgs = args
 	resp, err := svc.ExecuteTool(ctx, req)
 	if err != nil {
@@ -100,7 +102,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, approvals, svc.Broker(), cmdReq.ToolCtx, "command")
+	req := buildPortablePythonRequest(ctx, boundary, approvals, svc.Broker(), cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
@@ -110,12 +112,12 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	req.Args = cmdReq.Args
 	req.Env = cmdReq.Env
 	req.Stdin = cmdReq.Stdin
-	if cmdReq.ReadOnly {
-		req.ReadOnly = true
-		if req.AllowedEffects != nil {
-			narrowed := *req.AllowedEffects
-			narrowed.AllowMutation = false
-			req.AllowedEffects = &narrowed
+	for i := range req.RootSpecs {
+		if req.RootSpecs[i].ID == cmdReq.RootID {
+			for j := range req.RootSpecs {
+				req.RootSpecs[j].Default = i == j
+			}
+			break
 		}
 	}
 	if len(req.Roots) == 0 && cmdReq.RootPath != "" {
@@ -171,8 +173,16 @@ func buildPortablePythonRequest(
 	broker *pythonadmission.ApprovalBroker,
 	tc tools.ToolContext,
 	initiatingTool string,
+	readOnly bool,
 ) portablepython.ToolRequest {
-	allowedEffects, readOnly := resolvePythonAllowedEffects(ctx, boundary, tc)
+	allowedEffects := resolvePythonAllowedEffects(ctx, boundary, tc)
+	readOnly = readOnly || tc.Source.ReadOnly || tc.Source.AskMode || !allowedEffects.AllowMutation
+	if tc.Identity.WorkerJobID != "" && tc.Source.WorkerBranchRoot == "" {
+		readOnly = true
+	}
+	if readOnly {
+		allowedEffects.AllowMutation = false
+	}
 	roots, rootSpecs := buildPythonRoots(tc, readOnly)
 
 	var mutationDoor pythondocuments.MutationDoor
@@ -318,13 +328,13 @@ var (
 // from the active profile (via sandbox.Boundary) and turn surface (via
 // surfacecatalog.RestrictCommandEffects), combined with tc.Source.ReadOnly and
 // tc.Source.AskMode. Always fails closed when an effect is absent.
-func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext) (*pythonadmission.AllowedEffects, bool) {
-	hasProfile := boundary != nil && tc.Identity.Agent != ""
+func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext) *pythonadmission.AllowedEffects {
+	hasProfile := boundary != nil
 	hasSurface := tc.Turn.TurnSurfaceID != ""
 	hasProfileOrSurface := hasProfile || hasSurface
 	var allowed toolcontract.CommandEffects
 	if hasProfile {
-		if profileEffects, err := boundary.CommandEffects(ctx, tc.Identity.Agent); err == nil {
+		if profileEffects, err := boundary.CommandEffects(ctx, tc.ProfileID()); err == nil {
 			allowed = profileEffects
 		} else {
 			// Fail closed: an unresolved required profile MUST NEVER widen
@@ -365,79 +375,44 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 		ae.AllowExternalExec = false
 	}
 
-	readOnly := tc.Source.ReadOnly || tc.Source.AskMode || !ae.AllowMutation
-	return &ae, readOnly
+	return &ae
 }
 
-// buildPythonRoots mounts all attached workspace roots from tc.Source.Roots
-// (preserving labels for @label/... addressing and active default root), or
-// falls back to tc.ActiveRootPath() when tc.Source.Roots is empty.
+// buildPythonRoots preserves logical root IDs and labels while addressing the
+// same physical view as command. Worker writes go to the worker branch.
 func buildPythonRoots(tc tools.ToolContext, readOnly bool) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
-	branch := string(tc.Source.ProjectSourceBranch)
-	if len(tc.Source.Roots) > 0 {
-		roots := make([]pythondocuments.HostRootConfig, 0, len(tc.Source.Roots))
-		specs := make([]pythondocuments.RootSpec, 0, len(tc.Source.Roots))
-		activeID := tc.Source.ActiveRootID
-		if activeID == "" {
-			activeID = tc.Source.Roots[0].ID
+	roots := make([]pythondocuments.HostRootConfig, 0, len(tc.Source.Roots))
+	specs := make([]pythondocuments.RootSpec, 0, len(tc.Source.Roots))
+	active, _ := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
+	for _, root := range tc.Source.Roots {
+		if root.Path == "" || root.ID == "" {
+			continue
 		}
-		for i, r := range tc.Source.Roots {
-			if r.Path == "" {
-				continue
+		dir := root.Path
+		if branchRoot := tc.Source.WorkerBranchRoot; branchRoot != "" {
+			dir = branchRoot
+			if len(tc.Source.Roots) > 1 {
+				subdir, err := projectroot.BranchDirForID(root.ID)
+				if err != nil {
+					continue
+				}
+				dir = filepath.Join(dir, subdir)
 			}
-			id := r.ID
-			if id == "" {
-				id = "default"
-			}
-			label := r.Label
-			if label == "" {
-				label = id
-			}
-			rootBranch := branch
-			if resolvedBranch, err := tc.SourceBranch(id); err == nil && resolvedBranch != "" {
-				rootBranch = string(resolvedBranch)
-			}
-			isDefault := (id == activeID) || (activeID == "" && i == 0)
-			roots = append(roots, pythondocuments.HostRootConfig{
-				ID:       id,
-				Branch:   rootBranch,
-				Dir:      r.Path,
-				ReadOnly: readOnly,
-			})
-			specs = append(specs, pythondocuments.RootSpec{
-				ID:       id,
-				Label:    label,
-				Branch:   rootBranch,
-				Default:  isDefault,
-				ReadOnly: readOnly,
-			})
 		}
-		if len(roots) > 0 {
-			return roots, specs
+		branch, err := tc.SourceBranch(root.ID)
+		if err != nil {
+			continue
 		}
+		label := root.Label
+		if label == "" {
+			label = root.ID
+		}
+		roots = append(roots, pythondocuments.HostRootConfig{ID: root.ID, Branch: branch.String(), Dir: dir, ReadOnly: readOnly})
+		specs = append(specs, pythondocuments.RootSpec{
+			ID: root.ID, Label: label, Branch: branch.String(), Default: root.ID == active.ID, ReadOnly: readOnly,
+		})
 	}
-
-	if rootPath := tc.ActiveRootPath(); rootPath != "" {
-		rootID := tc.Source.ActiveRootID
-		if rootID == "" {
-			rootID = "default"
-		}
-		roots := []pythondocuments.HostRootConfig{{
-			ID:       rootID,
-			Branch:   branch,
-			Dir:      rootPath,
-			ReadOnly: readOnly,
-		}}
-		specs := []pythondocuments.RootSpec{{
-			ID:       rootID,
-			Label:    rootID,
-			Branch:   branch,
-			Default:  true,
-			ReadOnly: readOnly,
-		}}
-		return roots, specs
-	}
-	return nil, nil
+	return roots, specs
 }
 
 // formTools are callable tools that run through their native command form.
