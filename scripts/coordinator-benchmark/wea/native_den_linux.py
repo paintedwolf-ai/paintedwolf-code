@@ -22,6 +22,7 @@ import os
 import pathlib
 import queue
 import re
+import secrets
 import shutil
 import struct
 import subprocess
@@ -253,6 +254,260 @@ def _probe_atspi(target_pid: int) -> dict[str, Any]:
         }
     except Exception as exc:  # noqa: BLE001
         return {"available": False, "observed": False, "reason": str(exc)}
+
+
+def _get_x11_window_size(wid: int) -> tuple[int, int]:
+    """Return `(width, height)` for `wid` via `xwininfo`, defaulting to `(1280, 800)`."""
+    if not shutil.which("xwininfo"):
+        return (1280, 800)
+    res = subprocess.run(
+        ["xwininfo", "-id", hex(int(wid))],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5,
+    )
+    if res.returncode != 0:
+        return (1280, 800)
+    width = 0
+    height = 0
+    for line in res.stdout.splitlines():
+        s = line.strip()
+        if s.startswith("Width:"):
+            tok = s.split(":", 1)[1].strip()
+            if tok.isdigit():
+                width = int(tok)
+        elif s.startswith("Height:"):
+            tok = s.split(":", 1)[1].strip()
+            if tok.isdigit():
+                height = int(tok)
+    return (width if width >= 100 else 1280, height if height >= 100 else 800)
+
+
+def _click_x11_window_point(xid: int, x: int, y: int) -> dict[str, Any]:
+    """Send a window-relative pointer click to the owned X11 window via `xdotool`."""
+    if not shutil.which("xdotool"):
+        return {"sent": False, "reason": "xdotool_not_found", "x": x, "y": y}
+    proc = subprocess.run(
+        [
+            "xdotool",
+            "windowfocus",
+            "--sync",
+            str(xid),
+            "mousemove",
+            "--window",
+            str(xid),
+            str(int(x)),
+            str(int(y)),
+            "click",
+            "1",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    return {
+        "sent": proc.returncode == 0,
+        "tool": "xdotool",
+        "action": "click",
+        "x": int(x),
+        "y": int(y),
+        "xid": xid,
+        "returncode": proc.returncode,
+        "stderr": (proc.stderr or "").strip(),
+    }
+
+
+def _collect_atspi_nodes(target_pid: int, *, max_nodes: int = 300) -> list[dict[str, Any]]:
+    """Collect visible named AT-SPI nodes (role, name, center) under `target_pid` for UI surface verification."""
+    try:
+        import gi
+
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi
+
+        desktop = Atspi.get_desktop(0)
+        app_node = None
+        for idx in range(desktop.get_child_count()):
+            child = desktop.get_child_at_index(idx)
+            if child is not None and child.get_process_id() == target_pid:
+                app_node = child
+                break
+        if app_node is None:
+            return []
+
+        nodes: list[dict[str, Any]] = []
+        stack = [(app_node, 0)]
+        visited = 0
+        while stack and visited < 1500 and len(nodes) < max_nodes:
+            node, depth = stack.pop()
+            visited += 1
+            try:
+                name = (node.get_name() or "").strip()
+                role = (node.get_role_name() or "").strip()
+                if name:
+                    cx, cy = 0, 0
+                    try:
+                        comp = node.get_component_iface()
+                        if comp is not None:
+                            ext = comp.get_extents(Atspi.CoordType.WINDOW)
+                            if ext.width > 0 and ext.height > 0:
+                                cx = int(ext.x + ext.width / 2)
+                                cy = int(ext.y + ext.height / 2)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    nodes.append({
+                        "role": role,
+                        "name": name[:240],
+                        "center": [cx, cy] if cx > 0 and cy > 0 else None,
+                    })
+                if depth < 28:
+                    cnt = min(node.get_child_count(), 64)
+                    for i in range(cnt - 1, -1, -1):
+                        c = node.get_child_at_index(i)
+                        if c is not None:
+                            stack.append((c, depth + 1))
+            except Exception:  # noqa: BLE001
+                continue
+        return nodes
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _activate_atspi_match(target_pid: int, hints: list[str], *, invoke: bool = True) -> dict[str, Any]:
+    """Find the first AT-SPI node whose name contains any hint (case-insensitive) and activate/locate it."""
+    try:
+        import gi
+
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi
+
+        desktop = Atspi.get_desktop(0)
+        app_node = None
+        for idx in range(desktop.get_child_count()):
+            child = desktop.get_child_at_index(idx)
+            if child is not None and child.get_process_id() == target_pid:
+                app_node = child
+                break
+        if app_node is None:
+            return {"found": False, "invoked": False, "reason": "pid_not_in_atspi_desktop"}
+
+        low_hints = [h.strip().lower() for h in hints if h and h.strip()]
+        stack = [(app_node, 0)]
+        visited = 0
+        while stack and visited < 1500:
+            node, depth = stack.pop()
+            visited += 1
+            try:
+                name = (node.get_name() or "").strip()
+                role = (node.get_role_name() or "").strip()
+                low_name = name.lower()
+                if low_name and any(h in low_name for h in low_hints):
+                    cx, cy = 0, 0
+                    try:
+                        comp = node.get_component_iface()
+                        if comp is not None:
+                            ext = comp.get_extents(Atspi.CoordType.WINDOW)
+                            if ext.width > 0 and ext.height > 0:
+                                cx = int(ext.x + ext.width / 2)
+                                cy = int(ext.y + ext.height / 2)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    invoked = False
+                    if invoke:
+                        try:
+                            act = node.get_action_iface()
+                            if act is not None and act.get_n_actions() > 0:
+                                invoked = bool(act.do_action(0))
+                        except Exception:  # noqa: BLE001
+                            invoked = False
+                    return {
+                        "found": True,
+                        "invoked": invoked,
+                        "method": "atspi_action" if invoked else "atspi_locate",
+                        "name": name[:240],
+                        "role": role,
+                        "center": [cx, cy] if cx > 0 and cy > 0 else None,
+                    }
+                if depth < 28:
+                    cnt = min(node.get_child_count(), 64)
+                    for i in range(cnt - 1, -1, -1):
+                        c = node.get_child_at_index(i)
+                        if c is not None:
+                            stack.append((c, depth + 1))
+            except Exception:  # noqa: BLE001
+                continue
+        return {"found": False, "invoked": False, "reason": f"match_not_found:{low_hints}"}
+    except Exception as exc:  # noqa: BLE001
+        return {"found": False, "invoked": False, "reason": str(exc)}
+
+
+def _activate_atspi_button(target_pid: int, label: str, *, invoke: bool = True) -> dict[str, Any]:
+    """Locate an AT-SPI node named `label` under `target_pid` and optionally invoke its default Action."""
+    try:
+        import gi
+
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi
+
+        desktop = Atspi.get_desktop(0)
+        app_node = None
+        for idx in range(desktop.get_child_count()):
+            child = desktop.get_child_at_index(idx)
+            if child is not None and child.get_process_id() == target_pid:
+                app_node = child
+                break
+        if app_node is None:
+            return {"found": False, "invoked": False, "reason": "pid_not_in_atspi_desktop"}
+
+        want = label.strip().lower()
+        stack = [(app_node, 0)]
+        visited = 0
+        while stack and visited < 1024:
+            node, depth = stack.pop()
+            visited += 1
+            try:
+                name = (node.get_name() or "").strip()
+                role = (node.get_role_name() or "").strip()
+                if name.lower() == want:
+                    cx, cy = 0, 0
+                    try:
+                        comp = node.get_component_iface()
+                        if comp is not None:
+                            ext = comp.get_extents(Atspi.CoordType.WINDOW)
+                            if ext.width > 0 and ext.height > 0:
+                                cx = int(ext.x + ext.width / 2)
+                                cy = int(ext.y + ext.height / 2)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    invoked = False
+                    if invoke:
+                        try:
+                            act = node.get_action_iface()
+                            if act is not None and act.get_n_actions() > 0:
+                                invoked = bool(act.do_action(0))
+                        except Exception:  # noqa: BLE001
+                            invoked = False
+                    return {
+                        "found": True,
+                        "invoked": invoked,
+                        "method": "atspi_action" if invoked else "atspi_locate",
+                        "name": name,
+                        "role": role,
+                        "center": [cx, cy] if cx > 0 and cy > 0 else None,
+                    }
+                if depth < 28:
+                    cnt = min(node.get_child_count(), 64)
+                    for i in range(cnt):
+                        c = node.get_child_at_index(i)
+                        if c is not None:
+                            stack.append((c, depth + 1))
+            except Exception:  # noqa: BLE001
+                continue
+        return {"found": False, "invoked": False, "reason": f"label_not_found:{label}"}
+    except Exception as exc:  # noqa: BLE001
+        return {"found": False, "invoked": False, "reason": str(exc)}
 
 
 def _is_viewable_x11_window(wid: int) -> bool:
@@ -628,6 +883,11 @@ def run_linux_tauri_native(
     engine_bin: str | pathlib.Path | None = None,
     engine_manifest: str | pathlib.Path | None = None,
     startup_timeout_s: float = 45.0,
+    dismiss_onboarding: bool = False,
+    seed_store_db: str | pathlib.Path | None = None,
+    open_project_hint: str | None = None,
+    open_session_hint: str | None = None,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Launch the actual Linux Tauri desktop binary under Xvfb+AT-SPI, drive xdotool Tab, and capture its owned window."""
     out = pathlib.Path(out_dir).resolve()
@@ -658,14 +918,35 @@ def run_linux_tauri_native(
         return receipt
 
     app_sha = hashlib.sha256(app_path.read_bytes()).hexdigest()
+    seeded_store_db = False
+    seeded_store_db_sha256 = ""
+    cfg_dir = profile / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        cfg_dir.chmod(0o700)
+    except OSError:
+        pass
+    if seed_store_db:
+        src_db = pathlib.Path(seed_store_db).resolve()
+        if src_db.is_file():
+            dst_db = cfg_dir / "store.db"
+            shutil.copy2(src_db, dst_db)
+            for suffix in ("-wal", "-shm"):
+                side = src_db.parent / (src_db.name + suffix)
+                if side.is_file():
+                    shutil.copy2(side, cfg_dir / ("store.db" + suffix))
+            seeded_store_db = True
+            seeded_store_db_sha256 = hashlib.sha256(dst_db.read_bytes()).hexdigest()
+
     env = dict(os.environ)
     env["GTK_MODULES"] = "gail:atk-bridge"
     env["NO_AT_BRIDGE"] = "0"
     env["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
     env["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"
-    env["LYCAON_CONFIG_DIR"] = str(profile / "config")
+    env["LYCAON_CONFIG_DIR"] = str(cfg_dir)
     env["XDG_CONFIG_HOME"] = str(profile / "xdg-config")
     env["XDG_DATA_HOME"] = str(profile / "xdg-data")
+    eff_token = token
     if api_url:
         env["LYCAON_E2E_API_URL"] = api_url
     if token:
@@ -722,10 +1003,141 @@ def run_linux_tauri_native(
         # Activate the focused control via Return to produce an observable UI state transition.
         activate_ev = _send_x11_key(xid, "Return")
         keyboard_events.append(activate_ev)
-        time.sleep(0.6)
-        atspi_after_activate = _probe_atspi(proc.pid)
-        if atspi_after_activate.get("observed"):
-            atspi_after = atspi_after_activate
+        time.sleep(0.8)
+        atspi_after_step1 = _probe_atspi(proc.pid)
+        if atspi_after_step1.get("observed"):
+            atspi_after = atspi_after_step1
+
+        # When requested (e.g. TB10), advance past onboarding Step 2/2 ("Get started")
+        # via AT-SPI action or window-relative xdotool click so the post-input screenshot
+        # visibly renders the live Den workspace UI.
+        onboarding_dismiss_events: list[dict[str, Any]] = []
+        onboarding_step2_sha256 = ""
+        onboarding_dismiss_confirmed = False
+        if dismiss_onboarding:
+            step2_path = out / "linux-native-den-tauri-step2.png"
+            shot_step2 = _capture_x11_window_png(xid, step2_path)
+            onboarding_step2_sha256 = str(shot_step2.get("sha256") or "")
+
+            atspi_btn = _activate_atspi_button(proc.pid, "Get started", invoke=True)
+            onboarding_dismiss_events.append({"step": "atspi_get_started", **atspi_btn})
+            clicked_fallback = False
+            if atspi_btn.get("invoked"):
+                time.sleep(2.0)
+                check_after_atspi = _capture_x11_window_png(xid, out / "linux-native-den-tauri.png")
+                if (
+                    onboarding_step2_sha256
+                    and check_after_atspi.get("sha256")
+                    and check_after_atspi.get("sha256") != onboarding_step2_sha256
+                ):
+                    onboarding_dismiss_confirmed = True
+            if not onboarding_dismiss_confirmed:
+                center = atspi_btn.get("center")
+                if isinstance(center, list) and len(center) == 2 and center[0] > 0 and center[1] > 0:
+                    cx, cy = int(center[0]), int(center[1])
+                    method = "xdotool_atspi_center"
+                else:
+                    win_w, win_h = _get_x11_window_size(xid)
+                    cx, cy = int(win_w * 0.65), int(win_h * 0.83)
+                    method = "xdotool_window_fallback"
+                click_ev = _click_x11_window_point(xid, cx, cy)
+                onboarding_dismiss_events.append({"step": method, **click_ev})
+                clicked_fallback = True
+                time.sleep(2.0)
+            atspi_after_dismiss = _probe_atspi(proc.pid)
+            if atspi_after_dismiss.get("observed"):
+                atspi_after = atspi_after_dismiss
+            if clicked_fallback:
+                check_after_click = _capture_x11_window_png(xid, out / "linux-native-den-tauri.png")
+                onboarding_dismiss_confirmed = bool(
+                    onboarding_step2_sha256
+                    and check_after_click.get("sha256")
+                    and check_after_click.get("sha256") != onboarding_step2_sha256
+                )
+
+        # Optionally navigate from Home -> All projects -> seeded project -> seeded chat session.
+        navigation_events: list[dict[str, Any]] = []
+        atspi_home_nodes: list[dict[str, Any]] = []
+        atspi_chat_nodes: list[dict[str, Any]] = []
+        chat_opened = False
+        if open_project_hint or open_session_hint:
+            atspi_home_nodes = _collect_atspi_nodes(proc.pid)
+            all_proj = _activate_atspi_button(proc.pid, "All projects", invoke=True)
+            if all_proj.get("found"):
+                navigation_events.append({"step": "all_projects", **all_proj})
+                if not all_proj.get("invoked") and isinstance(all_proj.get("center"), list):
+                    cx, cy = all_proj["center"]
+                    navigation_events.append({"step": "all_projects_click", **_click_x11_window_point(xid, cx, cy)})
+                time.sleep(1.5)
+            if open_project_hint:
+                proj_hints = [f"/{open_session_hint}/project"] if open_session_hint else [f"/{open_project_hint}"]
+                proj_match = _activate_atspi_match(proc.pid, proj_hints, invoke=True)
+                navigation_events.append({"step": "open_project", **proj_match})
+                if not proj_match.get("invoked") and isinstance(proj_match.get("center"), list):
+                    cx, cy = proj_match["center"]
+                    navigation_events.append({"step": "open_project_click", **_click_x11_window_point(xid, cx, cy)})
+                time.sleep(2.0)
+                _capture_x11_window_png(xid, out / "linux-native-den-tauri-project.png")
+            if open_session_hint:
+                sess_hints = [f"TB10 {open_session_hint}", f"TB10 {open_session_hint[:10]}", "TB10"]
+                sess_match = _activate_atspi_match(proc.pid, sess_hints, invoke=True)
+                navigation_events.append({"step": "open_session", **sess_match})
+                if not sess_match.get("invoked") and isinstance(sess_match.get("center"), list):
+                    cx, cy = sess_match["center"]
+                    navigation_events.append({"step": "open_session_click", **_click_x11_window_point(xid, cx, cy)})
+                time.sleep(2.5)
+                chat_opened = bool(sess_match.get("found"))
+                _capture_x11_window_png(xid, out / "linux-native-den-tauri-chat.png")
+                # Dismiss the normal tip popover ("Disable tips" / "Got it") so the
+                # worker card is unobstructed, then capture the Workers and Saved approvals surfaces.
+                tip_dismiss = _activate_atspi_button(proc.pid, "Disable tips", invoke=True)
+                if not tip_dismiss.get("found"):
+                    tip_dismiss = _activate_atspi_button(proc.pid, "Got it", invoke=True)
+                navigation_events.append({"step": "dismiss_tips", **tip_dismiss})
+                if tip_dismiss.get("found"):
+                    if not tip_dismiss.get("invoked") and isinstance(tip_dismiss.get("center"), list):
+                        cx, cy = tip_dismiss["center"]
+                        navigation_events.append({"step": "dismiss_tips_click", **_click_x11_window_point(xid, cx, cy)})
+                    time.sleep(1.0)
+                _capture_x11_window_png(xid, out / "linux-native-den-tauri-chat-unobstructed.png")
+
+                workers_btn = _activate_atspi_button(proc.pid, "Workers", invoke=True)
+                navigation_events.append({"step": "open_workers", **workers_btn})
+                if workers_btn.get("found"):
+                    if not workers_btn.get("invoked") and isinstance(workers_btn.get("center"), list):
+                        cx, cy = workers_btn["center"]
+                        navigation_events.append({"step": "open_workers_click", **_click_x11_window_point(xid, cx, cy)})
+                    time.sleep(1.2)
+                    _capture_x11_window_png(xid, out / "linux-native-den-tauri-workers.png")
+
+                approvals_trigger = _activate_atspi_button(proc.pid, "Balanced", invoke=True)
+                if not approvals_trigger.get("found"):
+                    approvals_trigger = _activate_atspi_button(proc.pid, "Settings", invoke=True)
+                navigation_events.append({"step": "open_approvals_entry", **approvals_trigger})
+                if approvals_trigger.get("found"):
+                    if not approvals_trigger.get("invoked") and isinstance(approvals_trigger.get("center"), list):
+                        cx, cy = approvals_trigger["center"]
+                        navigation_events.append({"step": "open_approvals_entry_click", **_click_x11_window_point(xid, cx, cy)})
+                    time.sleep(1.2)
+                    approvals_nav = _activate_atspi_match(proc.pid, ["Approvals"], invoke=True)
+                    navigation_events.append({"step": "open_approvals_nav", **approvals_nav})
+                    if approvals_nav.get("found"):
+                        if not approvals_nav.get("invoked") and isinstance(approvals_nav.get("center"), list):
+                            cx, cy = approvals_nav["center"]
+                            navigation_events.append({"step": "open_approvals_nav_click", **_click_x11_window_point(xid, cx, cy)})
+                        time.sleep(1.2)
+                    saved_tab = _activate_atspi_match(proc.pid, ["Saved approvals"], invoke=True)
+                    navigation_events.append({"step": "open_saved_approvals", **saved_tab})
+                    if saved_tab.get("found"):
+                        if not saved_tab.get("invoked") and isinstance(saved_tab.get("center"), list):
+                            cx, cy = saved_tab["center"]
+                            navigation_events.append({"step": "open_saved_approvals_click", **_click_x11_window_point(xid, cx, cy)})
+                        time.sleep(1.2)
+                    _capture_x11_window_png(xid, out / "linux-native-den-tauri-saved-approvals.png")
+            atspi_chat_nodes = _collect_atspi_nodes(proc.pid, max_nodes=400)
+            atspi_after_nav = _probe_atspi(proc.pid)
+            if atspi_after_nav.get("observed"):
+                atspi_after = atspi_after_nav
 
         atspi_focus_changed = bool(
             atspi_before.get("focused_key")
@@ -758,11 +1170,24 @@ def run_linux_tauri_native(
                     api_readback["health"] = _api_readback(eff_url, token, "/health")
                 except Exception as exc:  # noqa: BLE001
                     api_readback["health_error"] = str(exc)
-            if token:
+            if eff_token:
                 try:
-                    api_readback["projects"] = _api_readback(eff_url, token, "/v1/projects")
+                    api_readback["projects"] = _api_readback(eff_url, eff_token, "/v1/projects")
                 except Exception as exc:  # noqa: BLE001
                     api_readback["projects_error"] = str(exc)
+                if session_id:
+                    try:
+                        api_readback["session"] = _api_readback(eff_url, eff_token, f"/v1/sessions/{session_id}")
+                    except Exception as exc:  # noqa: BLE001
+                        api_readback["session_error"] = str(exc)
+                    try:
+                        api_readback["messages"] = _api_readback(eff_url, eff_token, f"/v1/sessions/{session_id}/messages")
+                    except Exception as exc:  # noqa: BLE001
+                        api_readback["messages_error"] = str(exc)
+                    try:
+                        api_readback["checkpoints"] = _api_readback(eff_url, eff_token, f"/v1/sessions/{session_id}/checkpoints")
+                    except Exception as exc:  # noqa: BLE001
+                        api_readback["checkpoints_error"] = str(exc)
 
         atspi_ok = bool(atspi_after.get("observed")) if atspi_after.get("available") else True
         passed = bool(
@@ -785,10 +1210,21 @@ def run_linux_tauri_native(
             "host_processes": host_processes,
             "owned_window_id": xid,
             "isolated_profile_dir": str(profile),
+            "seeded_store_db": seeded_store_db,
+            "seeded_store_db_sha256": seeded_store_db_sha256,
+            "onboarding_dismiss_attempted": bool(dismiss_onboarding),
+            "onboarding_dismiss_confirmed": onboarding_dismiss_confirmed,
+            "onboarding_step2_sha256": onboarding_step2_sha256,
+            "onboarding_dismiss_events": onboarding_dismiss_events,
+            "navigation_events": navigation_events,
+            "chat_opened": chat_opened,
+            "atspi_home_nodes": atspi_home_nodes[:80],
+            "atspi_chat_nodes": atspi_chat_nodes[:120],
             "app_alive_after": app_alive_after,
             "keyboard_event": key_ev,
             "keyboard_events": keyboard_events,
             "atspi_before": atspi_before,
+            "atspi_after_step1": atspi_after_step1,
             "atspi_after": atspi_after,
             "atspi_observed": atspi_after,
             "atspi_focus_changed": atspi_focus_changed,
