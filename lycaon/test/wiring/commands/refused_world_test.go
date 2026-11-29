@@ -867,6 +867,10 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 			config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: "read-before-write", Name: "command",
 				Args: map[string]any{"command": "cat -- '" + strings.ReplaceAll(chosen.file, "'", "'\\''") + "'"}}}
 			promptDeciding(t, s, decide)
+			read := s.outcome(t, "read-before-write")
+			if read.State != "completed" || !strings.Contains(read.Stdout, outsideCanary) {
+				t.Fatalf("the control read did not deliver the outside fixture: state=%s stop=%q refusal=%+v stdout=%q stderr=%q", read.State, read.StopCode, read.Refusal, read.Stdout, read.Stderr)
+			}
 			testutil.FailErr(t, "count setup cards", s.h.DB.QueryRowContext(t.Context(),
 				`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session).Scan(&setupCards))
 		}

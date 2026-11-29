@@ -19,7 +19,7 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 	if !ok {
 		return
 	}
-	location, ok := tc.ResolveSourceCapture(mapping.Source.SourceID)
+	rootID, path, ok := commandReadDocumentLocation(tc, mapping.Source.SourceID)
 	if !ok {
 		return
 	}
@@ -39,11 +39,11 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 		return
 	}
 	defer release()
-	branch, err := tc.SourceBranch(location.RootID)
+	branch, err := tc.SourceBranch(rootID)
 	if err != nil {
 		return
 	}
-	doc, open, err := documents.OpenDocument(ctx, tc.Identity.ProjectID, branch, location.RootID, location.Path)
+	doc, open, err := documents.OpenDocument(ctx, tc.Identity.ProjectID, branch, rootID, path)
 	if err != nil || !open {
 		return
 	}
@@ -109,6 +109,24 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 	line := 1 + bytes.Count(raw[:first], []byte{'\n'})
 	endLine := line + bytes.Count(bytes.TrimSuffix(raw[first:last], []byte{'\n'}), []byte{'\n'})
 	documents.RememberAgentReadSpans(tc.Identity.ProjectID, tc.Identity.SessionID, doc, []documentcore.LineSpan{{StartLine: line, EndLine: endLine}})
+}
+
+// commandReadDocumentLocation resolves locations from the recorded stream
+// mapping. An admitted outside read is captured by absolute path; only its
+// delivered bytes may establish the outside document's conversational basis.
+func commandReadDocumentLocation(tc ToolContext, sourceID string) (rootID, path string, ok bool) {
+	if location, found := tc.ResolveSourceCapture(sourceID); found {
+		return location.RootID, location.Path, true
+	}
+	abs, rootless := strings.CutPrefix(sourceID, "disk:/")
+	if !rootless {
+		return "", "", false
+	}
+	root, rel, found := tc.RecordedLocation(abs)
+	if !found || !root.Outside {
+		return "", "", false
+	}
+	return root.ID, rel, true
 }
 
 // RememberCommandDocumentWindow credits the conversational read basis only
