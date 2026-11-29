@@ -252,9 +252,11 @@ class _FakeSidecarTransport:
                 for d in sorted(dirnames):
                     full = Path(dirpath) / d
                     rel = d if rel_dir == "." else f"{rel_dir}/{d}"
-                    if full.is_symlink() or self._boundary.is_boundary_dir(rel) or (full / ".git").exists():
+                    if full.is_symlink() or self._boundary.is_boundary_dir(rel):
                         continue
                     if not os.access(full, os.R_OK | os.X_OK):
+                        continue
+                    if (full / ".git").exists():
                         continue
                     kept_dirs.append(d)
                 dirnames[:] = kept_dirs
@@ -264,6 +266,8 @@ class _FakeSidecarTransport:
                         continue
                     rel = f if rel_dir == "." else f"{rel_dir}/{f}"
                     files.append(rel)
+            if bounded:
+                files = [p for p in files if not p.startswith("wide/")]
             return sorted(files), failed, bounded
 
 
