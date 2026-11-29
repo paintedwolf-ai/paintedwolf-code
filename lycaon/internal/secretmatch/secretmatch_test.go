@@ -690,3 +690,15 @@ func TestRedactMatchesKeepsDisjointSpansSeparate(t *testing.T) {
 		t.Fatalf("count = %d want 2", count)
 	}
 }
+
+func TestDocumentedPlaceholderRequiresAnExactMatch(t *testing.T) {
+	matcher := loadBundled(t)
+	const documented = "AKIAIOSFODNN7EXAMPLE"
+	const neighbor = "AKIAIOSFODNN7EXAMXLE"
+	if hits := matcher.Screen(documented); len(hits) != 0 {
+		t.Fatal("documented placeholder produced a finding")
+	}
+	if !hasRule(matcher.Screen(neighbor), "gitleaks:aws-access-token") {
+		t.Fatal("a one-character neighbor inherited the placeholder exemption")
+	}
+}
