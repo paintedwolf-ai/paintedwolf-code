@@ -172,7 +172,7 @@ func pythonNativeOperation(spec toolcontract.CommandSpecification, runner Python
 				Mode:   mode,
 				Review: review,
 				Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					return runManagedPython(ctx, spec.Name, runner, frame, tc, request, streams, func(req *PythonExecutionRequest) error {
+					return runManagedPython(ctx, spec.Name, runner, frame, tc, mode == "read-only", request, streams, func(req *PythonExecutionRequest) error {
 						switch parsed.Mode {
 						case pythoncatalog.ModeCode:
 							req.Mode = pythonruntime.ModeCode
@@ -220,7 +220,7 @@ func pytestNativeOperation(spec toolcontract.CommandSpecification, runner Python
 				Mode:   mode,
 				Review: review,
 				Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					return runManagedPython(ctx, spec.Name, runner, frame, tc, request, streams, func(req *PythonExecutionRequest) error {
+					return runManagedPython(ctx, spec.Name, runner, frame, tc, mode == "read-only", request, streams, func(req *PythonExecutionRequest) error {
 						req.Mode = pythonruntime.ModeModule
 						req.Module = "pytest"
 						req.Args = args
@@ -243,7 +243,7 @@ func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner Py
 				Mode:   "default",
 				Review: review,
 				Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					return runManagedPython(ctx, spec.Name, runner, frame, tc, request, streams, func(req *PythonExecutionRequest) error {
+					return runManagedPython(ctx, spec.Name, runner, frame, tc, true, request, streams, func(req *PythonExecutionRequest) error {
 						req.Mode = pythonruntime.ModeCLI
 						req.CLI = "markdown-it"
 						req.Args = args
@@ -257,7 +257,8 @@ func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner Py
 }
 
 func selectPythonEffectMode(spec toolcontract.CommandSpecification, run *programRun) string {
-	if run != nil && (run.tc.Source.ReadOnly || run.tc.Source.AskMode) {
+	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	if run != nil && (run.tc.Source.ReadOnly || run.tc.Source.AskMode || !run.surface.AllowsEffects(mutation)) {
 		for _, eff := range spec.Effects {
 			if eff.Mode == "read-only" {
 				return "read-only"
@@ -273,6 +274,7 @@ func runManagedPython(
 	runner PythonRunner,
 	frame *projectpaths.ProgramPaths,
 	tc tools.ToolContext,
+	readOnly bool,
 	request commandprogram.OperationRequest,
 	streams commandprogram.Streams,
 	configure func(*PythonExecutionRequest) error,
@@ -285,6 +287,10 @@ func runManagedPython(
 		})
 	}
 	cwd := frame.Cwd()
+	rootID, rel := cwd.Root.ID, cwd.ScopeRel
+	if root, scopedRel, ok := tc.SourceLocation(cwd.Abs); ok {
+		rootID, rel = root.ID, scopedRel
+	}
 	env := make(map[string]string, len(request.Environment))
 	for _, entry := range request.Environment {
 		if k, v, ok := strings.Cut(entry, "="); ok {
@@ -292,9 +298,10 @@ func runManagedPython(
 		}
 	}
 	req := PythonExecutionRequest{
-		ReadOnly: tc.Source.ReadOnly || tc.Source.AskMode,
-		RootPath: cwd.Abs,
-		RootID:   cwd.Root.ID,
+		ReadOnly: readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
+		RootPath: cwd.Root.Path,
+		RootID:   rootID,
+		CWD:      rel,
 		Env:      env,
 		Stdin:    streams.Input,
 		ToolCtx:  tc,
