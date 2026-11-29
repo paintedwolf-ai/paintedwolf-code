@@ -79,7 +79,9 @@ func (p *profileCaseProducer) Knobs(site, recipient string) []casegen.Knob {
 		return nil
 	}
 	knobs := readerKnobs(p.siteFacts(site))
-	if !slices.ContainsFunc(knobs, func(k casegen.Knob) bool { return strings.HasPrefix(k.Name, "tool:") }) {
+	if !slices.ContainsFunc(knobs, func(k casegen.Knob) bool {
+		return strings.HasPrefix(k.Name, "tool:") || strings.HasPrefix(k.Name, "schema:")
+	}) {
 		return nil
 	}
 	return knobs

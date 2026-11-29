@@ -445,6 +445,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"changes_omitted":          0,
 		"primary_changed":          true,
 		"new_primary":              map[string]any{"label": "b"},
+		"active_root":              map[string]any{"label": "b", "requires_exact_approval": true},
 		"pending_overlays":         2,
 		"batch_phase":              "closed",
 		"producer_state":           "rejected",

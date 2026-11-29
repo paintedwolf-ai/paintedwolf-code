@@ -216,12 +216,25 @@ func (p *skillCaseProducer) Knobs(site, recipient string) []casegen.Knob {
 	return readerKnobs(p.siteFacts(site))
 }
 
+var runnerSchemaFields = []struct{ fact, field string }{
+	{"runner_local_listen_tools", "capability_request.local_listen"},
+	{"runner_loopback_connect_tools", "capability_request.loopback_connect"},
+	{"runner_write_root_tools", "capability_request.write_root"},
+}
+
 // readerKnobs lists the reader inputs that move facts: one per tool a fact
 // names, one per evidence kind a mints fact names, the command effects, the
 // root count, Git and the scratch folder.
 func readerKnobs(facts []string) []casegen.Knob {
 	var knobs []casegen.Knob
 	var tools []string
+	for _, resource := range runnerSchemaFields {
+		if slices.Contains(facts, resource.fact) {
+			knobs = append(knobs, casegen.Knob{
+				Name: "schema:" + resource.field, Facts: []string{resource.fact}, Values: []any{false, true}, Labels: []string{"present", "absent"},
+			})
+		}
+	}
 	for _, f := range facts {
 		for _, t := range factTools(f) {
 			if !slices.Contains(tools, t) {
@@ -273,11 +286,12 @@ func readerKnobs(facts []string) []casegen.Knob {
 
 // skillCase is one generated case's producer inputs.
 type skillCase struct {
-	tools   map[string]int
-	effects toolcontract.CommandEffects
-	roots   int
-	scratch string
-	git     string
+	tools      map[string]int
+	effects    toolcontract.CommandEffects
+	roots      int
+	scratch    string
+	git        string
+	omitFields []string
 }
 
 func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
@@ -306,6 +320,10 @@ func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
 			c.roots = v.(int)
 		case k.Name == "scratch":
 			c.scratch = v.(string)
+		case strings.HasPrefix(k.Name, "schema:"):
+			if v.(bool) {
+				c.omitFields = append(c.omitFields, strings.TrimPrefix(k.Name, "schema:"))
+			}
 		case k.Name == "git":
 			c.git = v.(string)
 		}
@@ -314,6 +332,22 @@ func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
 		c.roots = 2
 	}
 	return c
+}
+
+func (p *skillCaseProducer) projectedSchemas(names []string, omitFields []string) map[string]map[string]any {
+	if len(omitFields) == 0 {
+		return nil
+	}
+	schemas := make(map[string]map[string]any, len(names))
+	for _, name := range names {
+		if meta, ok := p.stock.Schemas.ToolMeta(name); ok {
+			schemas[name] = meta.ArgsSchema
+			if scope, found := toolcontract.MultiRootOf(name); found && scope == toolcontract.MultiRootCommand {
+				schemas[name] = withoutFields(meta.ArgsSchema, omitFields...)
+			}
+		}
+	}
+	return schemas
 }
 
 // reader builds recipient's Reader for c, or false when production admits no
@@ -361,7 +395,7 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 			}
 		}
 		host.Profiles, host.SpawnAllowlist = profiles, spawn.AmbientAllowedAgents()
-		r, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: skillCaseSurface, Plan: plan, Offered: plan.ImmediateNames()})
+		r, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: skillCaseSurface, Plan: plan, Offered: plan.ImmediateNames(), ProjectedSchemas: p.projectedSchemas(plan.ImmediateNames(), c.omitFields)})
 		return r, err == nil, err
 	}
 	// A worker with roots starts from the implementer's tools; one without
@@ -408,7 +442,7 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 	}
 	plan := toolsurface.Compile(immediate, deferred)
 	host.Profiles = append(slices.Clone(profiles), profile)
-	r, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: skillCaseProfileID, Plan: plan, Offered: plan.ImmediateNames()})
+	r, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: skillCaseProfileID, Plan: plan, Offered: plan.ImmediateNames(), ProjectedSchemas: p.projectedSchemas(plan.ImmediateNames(), c.omitFields)})
 	return r, err == nil, err
 }
 
