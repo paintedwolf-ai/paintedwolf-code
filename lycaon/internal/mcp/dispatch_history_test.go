@@ -16,7 +16,7 @@ import (
 func TestOpenBreakerKeepsRedactedCallUndispatched(t *testing.T) {
 	runtime := generationFixtureRegistry(t)
 	breaker := runtime.Calls.breakerFor("tracker")
-	for i := 0; i < runtime.Calls.breakerTh; i++ {
+	for range runtime.Calls.breakerTh {
 		_, _ = breaker.Execute(func() (any, error) { return nil, errors.New("transport unavailable") })
 	}
 	if breaker.State() != gobreaker.StateOpen {
