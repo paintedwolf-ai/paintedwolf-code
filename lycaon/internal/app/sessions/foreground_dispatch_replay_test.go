@@ -191,6 +191,7 @@ func promoteReplayCommand(t *testing.T, ctx context.Context, h *terminalWaitHarn
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
 	t.Setenv("LYCAON_SANDBOX", "on")
+	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: configlayout.FindModuleRoot(), Catalog: extpackstest.StockCatalog(t)})
 	testutil.FailErr(t, "compose command tool", err)
 	recorder := invocation.NewSQLRecorder(h.storage.DB())
