@@ -2,7 +2,6 @@ package pythonruntime
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,8 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/tetratelabs/wazero"
 )
 
 // ImportDisposition records the host policy for a Wasm binary import.
@@ -120,37 +117,6 @@ func DefaultWASIImportPolicy() []WasmImportSpec {
 		specs = append(specs, WasmImportSpec{Module: mod, Name: name, Kind: "func", Disposition: ImportDenied, Authority: "none", FailureMode: "rejected at module load"})
 	}
 	return specs
-}
-
-// AuditModuleImports compiles wasmBytes with wazero and verifies every actual
-// imported function against policy.
-func AuditModuleImports(ctx context.Context, wasmBytes []byte, policy []WasmImportSpec) (*ImportAuditReport, error) {
-	if len(wasmBytes) == 0 {
-		return nil, fmt.Errorf("audit module imports: empty wasm binary")
-	}
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter())
-	defer rt.Close(ctx)
-
-	compiled, err := rt.CompileModule(ctx, wasmBytes)
-	if err != nil {
-		return nil, fmt.Errorf("compile wasm for import audit: %w", err)
-	}
-	return AuditCompiledModule(compiled, policy), nil
-}
-
-// AuditCompiledModule inspects an already-compiled wazero module's imported
-// functions against policy.
-func AuditCompiledModule(compiled wazero.CompiledModule, policy []WasmImportSpec) *ImportAuditReport {
-	imports := compiled.ImportedFunctions()
-	observed := make([]WasmImportSpec, 0, len(imports))
-	for _, fn := range imports {
-		modName, fnName, ok := fn.Import()
-		if !ok {
-			continue
-		}
-		observed = append(observed, WasmImportSpec{Module: modName, Name: fnName, Kind: "func"})
-	}
-	return AuditObservedImports(observed, policy)
 }
 
 // AuditObservedImports classifies an observed list of Wasm imports against a

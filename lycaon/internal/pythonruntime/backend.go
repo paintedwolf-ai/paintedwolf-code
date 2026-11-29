@@ -109,7 +109,7 @@ func NewConfiguredRuntime(ctx context.Context, cfg RuntimeConfig) (Runtime, erro
 	case BackendNativeAOT:
 		return NewNativeEngineRuntime(ctx, cfg)
 	case BackendWazeroCompiler, BackendWazeroInterpreter:
-		return NewWazeroRuntime(ctx, cfg)
+		return newReferenceRuntime(ctx, cfg)
 	default:
 		return nil, fmt.Errorf("unsupported portable python runtime backend %q", backend)
 	}
@@ -144,7 +144,7 @@ func NewVerifiedRuntime(ctx context.Context, cfg RuntimeConfig) (Runtime, error)
 	case BackendNativeAOT:
 		return newNativeEngineRuntime(ctx, localCfg, verified)
 	case BackendWazeroCompiler, BackendWazeroInterpreter:
-		return NewWazeroRuntime(ctx, localCfg)
+		return newReferenceRuntime(ctx, localCfg)
 	default:
 		return nil, fmt.Errorf("unsupported portable python runtime backend %q", backend)
 	}
