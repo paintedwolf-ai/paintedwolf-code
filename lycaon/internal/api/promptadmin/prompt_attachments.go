@@ -225,7 +225,9 @@ func (s *Submission) preparePromptAdmission(
 		return promptAdmission{}, false
 	}
 	text = promptattach.JoinUserText(text, ingested.Fences())
-	refResult, err := promptattach.IngestReferences(s.References.ReferenceDeps(r.Context(), sess), previewBudget, req.References)
+	references := s.References.ReferenceDeps(r.Context(), sess)
+	references.PersonSelectedExternalFiles = requestscope.Caller(r).Valid()
+	refResult, err := promptattach.IngestReferences(references, previewBudget, req.References)
 	if err != nil {
 		s.WriteAttachmentError(w, err)
 		return promptAdmission{}, false

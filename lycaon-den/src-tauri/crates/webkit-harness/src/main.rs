@@ -8,6 +8,8 @@
 //! `./task den:webkit:scroll` runs the probe, then the invariants against the harness stack.
 
 #[cfg(target_os = "macos")]
+mod command_receipt_smoke;
+#[cfg(target_os = "macos")]
 mod driver;
 #[cfg(target_os = "macos")]
 mod probe;
@@ -18,7 +20,7 @@ mod wea_native_probe;
 #[cfg(target_os = "macos")]
 mod wheel_glide;
 
-const USAGE: &str = "usage: webkit-harness probe | scroll-invariants <harness URL> | wheel-glide | wea-native-probe <harness URL> <screenshot PNG>";
+const USAGE: &str = "usage: webkit-harness probe | scroll-invariants <harness URL> | command-receipt-smoke <harness URL> | wheel-glide | wea-native-probe <harness URL> <screenshot PNG>";
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -26,6 +28,7 @@ fn main() {
     let status = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["probe"] => probe::run(),
         ["scroll-invariants", url] => scroll_invariants::run(url),
+        ["command-receipt-smoke", url] => command_receipt_smoke::run(url),
         ["wheel-glide"] => wheel_glide::run(),
         ["wea-native-probe", url, screenshot_path] => wea_native_probe::run(url, screenshot_path),
         _ => {

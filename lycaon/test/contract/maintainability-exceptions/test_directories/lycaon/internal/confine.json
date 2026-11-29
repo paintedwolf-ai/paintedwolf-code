@@ -1,0 +1,6 @@
+{
+  "category": "test_directories",
+  "artifact": "lycaon/internal/confine",
+  "cap": 103,
+  "reason": "Keep policy, launch, and tracked refusal tests beside the platform adapters and their unexported fixtures. Separate test files preserve isolated platform requirements and report failures by boundary."
+}

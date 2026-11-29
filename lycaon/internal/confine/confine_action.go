@@ -54,6 +54,9 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 		// Rebinding would detach the existing action's descendants.
 		return nil, fmt.Errorf("confinement is already bound to an action")
 	}
+	if err := c.bindControlPlaneAccess(cmd); err != nil {
+		return nil, err
+	}
 	if err := lease.bindSockets(c); err != nil {
 		return nil, err
 	}

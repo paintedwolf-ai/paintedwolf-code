@@ -1420,7 +1420,8 @@ def _run_a12_restart_slots(
         # Boot 1:
         # 1) On session_id: install chat-scoped loopback_connect grant (keep across restart)
         # 2) On dedicated session_rev_id: install chat-scoped loopback_connect grant, then revoke ALL grants for session_rev_id
-        # 3) On session_id: open pending write_root checkpoint (distinct capability from loopback_connect!) and stop engine before resolving
+        # 3) On session_id: open pending write_root checkpoint (distinct capability from loopback_connect!) and
+        # stop engine before resolving
         app1 = _create_application(app_dir, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root)
         try:
             app1.ready()

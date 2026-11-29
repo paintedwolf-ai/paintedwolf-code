@@ -5,6 +5,8 @@ package launchguard
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestNixGenerationNamesExactStoreSelections(t *testing.T) {
@@ -13,7 +15,7 @@ func TestNixGenerationNamesExactStoreSelections(t *testing.T) {
 	generation := output + "/lib/painted-wolf-code"
 	policy := GenerationPolicy{GenerationRoot: generation, LogicalInstallRoot: generation, LibraryRoots: []string{output + "/lib"}}
 	if err := policy.validateNixSelection(); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "policy.validateNixSelection failed", err)
 	}
 	if _, err := policy.openSelected(output+"/bin/unselected", false); err == nil {
 		t.Fatal("unexpected unselected executable")

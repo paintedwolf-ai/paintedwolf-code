@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -186,15 +187,7 @@ func newTB06Env(t *testing.T, withGit bool) *tb06Env {
 		tb06InitGitRepo(t, projectDir)
 	}
 
-	sqlDB, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	t.Cleanup(func() {
-		if cerr := sqlDB.Close(); cerr != nil {
-			t.Errorf("close db: %v", cerr)
-		}
-	})
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
 
 	repos := sessionstore.NewSQL(sqlDB)
 	owner, err := repos.People.HostOwner(ctx)
@@ -325,14 +318,14 @@ func (e *tb06Env) logReceipt(t *testing.T, family string, payload map[string]any
 }
 
 // TestWEATB06E04AttributionAndBranchIdentity exercises E04:
-// - Versions from every author kind: person, agent, worker, landed worker result,
-//   command window, and external program.
-// - Trunk, registered worktree branch, and worker branch identity.
-// - Worker branch extends trunk file identity for an untouched path without moving trunk head.
-// - Landing preserves authoring worker identity (job_id + origin).
-// - Root-set mutation (attach/detach secondary root) preserves file identity and version history.
-// - Independent read-only SQLite verification of source_operations, source_versions,
-//   source_effects, and source_line_attr.
+//   - Versions from every author kind: person, agent, worker, landed worker result,
+//     command window, and external program.
+//   - Trunk, registered worktree branch, and worker branch identity.
+//   - Worker branch extends trunk file identity for an untouched path without moving trunk head.
+//   - Landing preserves authoring worker identity (job_id + origin).
+//   - Root-set mutation (attach/detach secondary root) preserves file identity and version history.
+//   - Independent read-only SQLite verification of source_operations, source_versions,
+//     source_effects, and source_line_attr.
 func TestWEATB06E04AttributionAndBranchIdentity(t *testing.T) {
 	env := newTB06Env(t, true)
 	ctx := env.callerCtx(t)
@@ -915,14 +908,14 @@ func TestWEATB06E05VersionsAndRestore(t *testing.T) {
 }
 
 // TestWEATB06E06RewindBlockersAndBoundaries exercises E06:
-// - Reaches rewind blockers (working_file_changed, later_change, intervening_change,
-//   command_authorship_unavailable, unsaved_agent_change, version_unavailable,
-//   workspace_unavailable, destination_occupied, unrecorded_change, stale plan_digest,
-//   and ineligible anchor) and verifies each leaves working tree (SHA-256) and
-//   SQLite transcript/ledger row counts untouched.
-// - Clean rewind + idempotent retry with same operation_id (no duplicate versions).
-// - Failed rewind midway -> compensation restores prior files without partial suffix.
-// - Restarted rewind mid-apply -> resumes cleanly with no duplicate source_versions.
+//   - Reaches rewind blockers (working_file_changed, later_change, intervening_change,
+//     command_authorship_unavailable, unsaved_agent_change, version_unavailable,
+//     workspace_unavailable, destination_occupied, unrecorded_change, stale plan_digest,
+//     and ineligible anchor) and verifies each leaves working tree (SHA-256) and
+//     SQLite transcript/ledger row counts untouched.
+//   - Clean rewind + idempotent retry with same operation_id (no duplicate versions).
+//   - Failed rewind midway -> compensation restores prior files without partial suffix.
+//   - Restarted rewind mid-apply -> resumes cleanly with no duplicate source_versions.
 func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 	trackedTables := []string{"messages", "source_operations", "source_versions", "source_effects"}
 
@@ -1003,7 +996,7 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			RecordLocation: sourceledger.RecordLocation{RootID: env.rootID, Path: "b.txt"},
 			ProjectID:      env.projectID,
 			Op:             api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal,
-			Before:         []byte("agent"), After: []byte("later-human"),
+			Before: []byte("agent"), After: []byte("later-human"),
 		})
 		assertBlockedUntouched(t, env, "later_change", func(ctx context.Context) error {
 			_, err := env.sourceRw.Prepare(ctx, env.project(t), env.sessionID, []string{anchor})
@@ -1024,7 +1017,7 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			RecordLocation: sourceledger.RecordLocation{RootID: env.rootID, Path: "c.txt"},
 			ProjectID:      env.projectID,
 			Op:             api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal,
-			Before:         []byte("t1"), After: []byte("ext-between"),
+			Before: []byte("t1"), After: []byte("ext-between"),
 		})
 		a2, t2 := env.appendUserAsk(t, "turn 2")
 		_ = os.WriteFile(filepath.Join(env.projectDir, "c.txt"), []byte("t2"), 0o644)
@@ -1054,8 +1047,8 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 		}
 		_ = os.WriteFile(filepath.Join(env.projectDir, "cmd.txt"), []byte("hi\n"), 0o644)
 		_ = env.ledger.Record(t.Context(), sourceledger.RecordInput{
-			RecordLocation:  sourceledger.RecordLocation{RootID: env.rootID, Path: "cmd.txt"},
-			ProjectID:       env.projectID, SessionID: env.sessionID, Turn: turn,
+			RecordLocation: sourceledger.RecordLocation{RootID: env.rootID, Path: "cmd.txt"},
+			ProjectID:      env.projectID, SessionID: env.sessionID, Turn: turn,
 			CommandWindowID: cmdWinID, Cause: sourceledger.CauseCommandWindow,
 			Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginExternal, After: []byte("hi\n"),
 		})
@@ -1387,22 +1380,22 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 	sort.Strings(reachedBlockers)
 	env := newTB06Env(t, false)
 	env.logReceipt(t, "E06", map[string]any{
-		"blockers_reached":         reachedBlockers,
-		"clean_rewind_verified":    true,
-		"idempotent_retry_clean":   true,
-		"midway_compensation_ok":   true,
-		"restart_no_dup_versions":  true,
+		"blockers_reached":        reachedBlockers,
+		"clean_rewind_verified":   true,
+		"idempotent_retry_clean":  true,
+		"midway_compensation_ok":  true,
+		"restart_no_dup_versions": true,
 	})
 }
 
 // TestWEATB06E07FilesMarksAndCounts exercises E07 (headless API/DB projection):
-// - Produces a known set of effects across multiple files (agent, external, user, worker branch).
-// - Compares Files marks (`Walk.QueryWalk(BaselinePresentation)`) and unpresented AI counts
-//   against independently counted rows in `db.OpenReadOnly`.
-// - Opens each marked file via `Comparisons.CompareScope(BaselinePresentation)` and verifies
-//   it resolves to the exact comparison (`InRange == true`, expected Before/After).
-// - Verifies `CompletePresentation` clears marks and `WithdrawPresentation` restores them,
-//   and re-resolving produces identical deterministic answers.
+//   - Produces a known set of effects across multiple files (agent, external, user, worker branch).
+//   - Compares Files marks (`Walk.QueryWalk(BaselinePresentation)`) and unpresented AI counts
+//     against independently counted rows in `db.OpenReadOnly`.
+//   - Opens each marked file via `Comparisons.CompareScope(BaselinePresentation)` and verifies
+//     it resolves to the exact comparison (`InRange == true`, expected Before/After).
+//   - Verifies `CompletePresentation` clears marks and `WithdrawPresentation` restores them,
+//     and re-resolving produces identical deterministic answers.
 func TestWEATB06E07FilesMarksAndCounts(t *testing.T) {
 	env := newTB06Env(t, false)
 	ctx := env.callerCtx(t)
@@ -1574,22 +1567,22 @@ func TestWEATB06E07FilesMarksAndCounts(t *testing.T) {
 	}
 
 	env.logReceipt(t, "E07", map[string]any{
-		"initial_marked_files":      len(walk1.Files),
-		"independent_trunk_files":   independentTrunkFiles,
-		"initial_agent_files":       independentAgentFiles,
-		"initial_agent_effects":     independentAgentEffects,
-		"post_look_marked_files":    len(walkAfterLook.Files),
+		"initial_marked_files":       len(walk1.Files),
+		"independent_trunk_files":    independentTrunkFiles,
+		"initial_agent_files":        independentAgentFiles,
+		"initial_agent_effects":      independentAgentEffects,
+		"post_look_marked_files":     len(walkAfterLook.Files),
 		"post_withdraw_marked_files": len(walkAfterWithdraw.Files),
-		"worker_branch_isolated":    true,
+		"worker_branch_isolated":     true,
 	})
 }
 
 // TestWEATB06E09OutsideProjectAndWorktrees exercises E09:
-// - Second registered checkout (git worktree) of the same repository attached as a root:
-//   editing the same relative path in each checkout lands in the addressed checkout only
-//   and records that checkout's distinct root_id and branch_id in SQLite.
-// - Out-of-root target without a grant is refused by sandbox.Boundary (`ProjectRootRequired`),
-//   leaving host bytes untouched (SHA-256) and granting no reusable write permission.
+//   - Second registered checkout (git worktree) of the same repository attached as a root:
+//     editing the same relative path in each checkout lands in the addressed checkout only
+//     and records that checkout's distinct root_id and branch_id in SQLite.
+//   - Out-of-root target without a grant is refused by sandbox.Boundary (`ProjectRootRequired`),
+//     leaving host bytes untouched (SHA-256) and granting no reusable write permission.
 func TestWEATB06E09OutsideProjectAndWorktrees(t *testing.T) {
 	env := newTB06Env(t, true)
 	ctx := env.callerCtx(t)

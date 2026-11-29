@@ -894,7 +894,8 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         refusal_attempt_info = barrier.wait_refusal_attempted(timeout_s=timeout_s, dump_state=driver._dump_state)
         source_obs.record_event("refusal_attempted", handle=handle, **refusal_attempt_info)
 
-        # 4. Observe resumed turn carrying typed refusal evidence and independently confirm job is STILL running via active ping/pong.
+        # 4. Observe resumed turn carrying typed refusal evidence and independently confirm job is STILL running
+        # via active ping/pong.
         refusal_req = driver.await_pending("c06:refusal_resumed")
         refusal_text, refusal_handle = _extract_refusal_from_pending(refusal_req, expected_handle=handle)
         refusal_lower = refusal_text.lower()

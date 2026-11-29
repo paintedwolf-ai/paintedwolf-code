@@ -220,7 +220,8 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 		t.Fatalf("missing precise cause or grounded fallback when form removed:\n%s", outNoFindForm.Refusal.Feedback)
 	}
 
-	// 2a. Offered command lacking program evidence (TurnPrograms == nil) also suppresses candidate and unverified form availability.
+	// 2a. Offered command lacking program evidence (TurnPrograms == nil) also suppresses candidate and
+	// unverified form availability.
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Turn.TurnOfferedToolNames = []string{"command"}
 		tc.Turn.TurnPrograms = nil
@@ -235,7 +236,8 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 		t.Fatalf("missing grounded fallback without program evidence:\n%s", outNoProgEvidence.Refusal.Feedback)
 	}
 
-	// 2b. Recipient reach matrix: loadable (with request_tools + proven program reach vs denied/missing program reach), absent, and unknown reach.
+	// 2b. Recipient reach matrix: loadable (with request_tools + proven program reach vs denied/missing program
+	// reach), absent, and unknown reach.
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Turn.TurnOfferedToolNames = []string{"request_tools"}
 		tc.Turn.TurnToolPlan = toolsurface.Compile([]string{"request_tools"}, []string{"command"})
@@ -287,7 +289,8 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	}
 	f.noReach = false
 
-	// 2c. Candidate with non-read or unknown nested effects (find -delete -exec rm / non-native) and unresolved relative target (../outside).
+	// 2c. Candidate with non-read or unknown nested effects (find -delete -exec rm / non-native) and unresolved
+	// relative target (../outside).
 	for _, nonReadFind := range []string{
 		`find src -name '*.tmp' -exec rm {} \; -delete`,
 		`find src -name '*.tmp' -exec unknown_external_binary {} \; -delete`,
@@ -330,7 +333,8 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 		t.Fatalf("mkdir feedback unexpectedly proposed a read form:\n%s", outMkdir.Refusal.Feedback)
 	}
 
-	// 4. Partially completed multi-statement program with retained results, including a program-local directory change (cd src) with distinguishable targets.
+	// 4. Partially completed multi-statement program with retained results, including a program-local directory
+	// change (cd src) with distinguishable targets.
 	testutil.FailErr(t, "write root notes.txt", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte("root-only\n"), 0o644))
 	rawCdSed, err := f.Call(t, t.Context(), "cd src && sed -i 's/beta/delta/' notes.txt")
 	testutil.FailErr(t, "cd src && sed -i notes.txt in Ask", err)
@@ -423,7 +427,8 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 		t.Fatalf("worker_readonly feedback in Agent mode mentioned Ask:\n%s", outWorkerRO.Refusal.Feedback)
 	}
 
-	// 7. Mixed-permission profile (web_research: read_only + network_egress, denying mutation) renders profile-neutral fallback variants.
+	// 7. Mixed-permission profile (web_research: read_only + network_egress, denying mutation) renders
+	// profile-neutral fallback variants.
 	mixedEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandNetworkEgress)
 	testutil.FailErr(t, "mixed command effects", err)
 	mixedTools := map[string]bool{"command": true, "read": true, "find": true, "grep": true, "list_dir": true, "stat": true, "wc": true, "jq": true, "http_request": true, "mkdir": true}
@@ -438,7 +443,8 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 		tc.Identity.ParentSessionID = "root-session"
 	}
 
-	// 7a. Mixed profile denying mutation when candidate is absent (e.g. find ../outside -delete) renders profile-neutral expected_form fallback.
+	// 7a. Mixed profile denying mutation when candidate is absent (e.g. find ../outside -delete) renders
+	// profile-neutral expected_form fallback.
 	rawMixedWithForm, err := f.Call(t, t.Context(), "find ../outside -name '*.tmp' -delete")
 	testutil.FailErr(t, "web_research find ../outside -delete", err)
 	outMixedWithForm := decodeOutcome(t, rawMixedWithForm)

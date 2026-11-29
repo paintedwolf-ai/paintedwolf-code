@@ -222,6 +222,16 @@ func TestCatalogSnapshotRebuildsAfterServingAMovingGeneration(t *testing.T) {
 		t.Fatal("first snapshot should be moving")
 	}
 
+	requestRoot := Root{ID: "r1", Path: root}
+	observed, err := catalog.snapshotRoot(t.Context(), "p1", requestRoot, rebuildExceptMoving)
+	testutil.FailErr(t, "serve the moving snapshot without rebuilding", err)
+	if !observed.Moving || observed.Revision != moving.Revision || builds.Load() != 1 {
+		t.Fatalf("observed moving=%t revision=%d builds=%d, want revision %d without another build", observed.Moving, observed.Revision, builds.Load(), moving.Revision)
+	}
+	if catalog.refreshing(rootKey("p1", requestRoot)) {
+		t.Fatal("serving the moving snapshot left a build claimed")
+	}
+
 	settled = true
 	pinned, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "r1", Path: root}})
 	testutil.FailErr(t, "second snapshot", err)
@@ -430,7 +440,7 @@ func TestShedRefreshLeavesTheRecordStaleNotFailed(t *testing.T) {
 	key := rootKey("p1", roots[0])
 
 	// A cold record whose only build was shed carries no answer about the tree.
-	catalog.claim(t.Context(), key, "p1", roots)
+	catalog.claim(t.Context(), key, "p1", roots, rebuildAlways)
 	catalog.publish(key, Snapshot{Roots: roots}, backgroundwork.ErrAcquireTimeout)
 
 	catalog.mu.Lock()
@@ -479,7 +489,7 @@ func buildForCaller(t *testing.T, catalog *Catalog, key string, root Root) weak.
 	t.Helper()
 	host := &callerHost{services: []string{"closed host"}}
 	ctx := context.WithValue(t.Context(), callerValueKey{}, host)
-	if claim := catalog.claim(ctx, key, "p1", []Root{root}); !claim.build {
+	if claim := catalog.claim(ctx, key, "p1", []Root{root}, rebuildAlways); !claim.build {
 		t.Fatal("a cold record did not start a build")
 	}
 	catalog.publish(key, Snapshot{Roots: []Root{root}}, nil)

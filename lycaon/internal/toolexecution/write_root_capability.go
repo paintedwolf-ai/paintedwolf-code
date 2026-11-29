@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -41,37 +42,49 @@ func (e *Boundary) preflightWriteRootPath(ctx context.Context, tool string, args
 		}
 		return e.preparePolicyWrite(tc, root)
 	}
-	return e.reviewWriteRoot(ctx, tool, args, *tc, root)
+	return e.reviewWriteRoot(ctx, tool, args, tc, root)
+}
+
+type redirectReviewExecutionKey struct{}
+
+// RedirectReviewExecution identifies the reached output effect for this review.
+func RedirectReviewExecution(ctx context.Context) string {
+	execution, _ := ctx.Value(redirectReviewExecutionKey{}).(string)
+	return execution
 }
 
 // ReviewRedirectRoot reviews the destination before its producer starts.
-func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext, operator, path, root string) (tools.ToolContext, error) {
+func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext, executionID, operator, path, root string) (tools.ToolContext, error) {
 	tc.Files.GrantedWriteRoots = e.actionConfineRequest(ctx, tc).GrantedWriteRoots
 	if confine.PathWithinRoots(path, tc.Files.GrantedWriteRoots) {
 		return tc, nil
 	}
+	ctx = context.WithValue(ctx, redirectReviewExecutionKey{}, executionID)
 	args := map[string]any{"command": operator + " " + path}
-	if err := e.reviewWriteRoot(ctx, "command", args, tc, root); err != nil {
+	if err := e.reviewWriteRoot(ctx, "command", args, &tc, root); err != nil {
 		return tc, err
 	}
 	tc.Files.GrantedWriteRoots = e.actionConfineRequest(ctx, tc).GrantedWriteRoots
 	return tc, nil
 }
 
-func (e *Boundary) reviewWriteRoot(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, root string) error {
+func (e *Boundary) reviewWriteRoot(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) error {
 	if e.writeRootPreflight == nil {
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
 			Code: isolation.CodeApprovalUnavailable,
 			Data: map[string]any{"reason": "write-root approval is not configured"},
 		})
 	}
-	res, err := e.writeRootPreflight(ctx, tool, args, tc, root)
+	res, err := e.writeRootPreflight(ctx, tool, args, *tc, root)
 	if err != nil {
 		return e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, err)
 	}
 	if !res.Authorized {
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
-			pathPreflightReject(tool, args, tc, "write_root", root, isolation.CodeWriteRootDenied, res))
+			pathPreflightReject(tool, args, *tc, "write_root", root, isolation.CodeWriteRootDenied, res))
+	}
+	if res.ControlPlanePermit != nil {
+		tc.Files.ControlPlanePermits = append(slices.Clone(tc.Files.ControlPlanePermits), res.ControlPlanePermit)
 	}
 	return nil
 }

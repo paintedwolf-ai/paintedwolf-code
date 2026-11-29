@@ -28,12 +28,8 @@ func TestOutsideOutputRedirectAsksLikeANativeWrite(t *testing.T) {
 			if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet || !slices.Contains(plan.Reasons, wire.GateOutsideRootsWrite) {
 				t.Fatalf("redirect review = %+v", plan)
 			}
-			wantRoot := outside
-			if declared {
-				wantRoot = target
-			}
-			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != wantRoot {
-				t.Fatalf("redirect review targets = %+v, want %s", plan.Subject.Targets, wantRoot)
+			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != target {
+				t.Fatalf("redirect review targets = %+v, want exact output %s", plan.Subject.Targets, target)
 			}
 			data, err := os.ReadFile(target)
 			testutil.FailErr(t, "read redirect target", err)

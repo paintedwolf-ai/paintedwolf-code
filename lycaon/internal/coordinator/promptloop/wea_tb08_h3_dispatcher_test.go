@@ -174,20 +174,20 @@ func TestWEATB08_H3_RetainedIdentityLookupDispatcherOutcome(t *testing.T) {
 	}
 
 	receiptJSON, _ := json.Marshal(map[string]any{
-		"schema":              "wea-tb08-h3-dispatcher-v1",
-		"symptom":             "missing_retained_identity",
-		"source_location":     "lycaon/internal/invocation/program_start.go:249",
-		"owning_contract":     "docs/tools.md#tool-lifecycle + internal/invocation (retained program identity)",
-		"underlying_error":    prepareErr.Error(),
-		"has_tool_reject":     false,
-		"dispatcher_outcome":  run.facts.Outcome,
-		"receipt_status":      settled.receipt.Status,
-		"failure_code":        settled.receipt.Failure.Code,
-		"failure_class":       settled.receipt.Failure.Class,
-		"failure_retryable":   settled.receipt.Failure.Retryable,
-		"isolation_present":   settled.receipt.Isolation != nil,
-		"owner_ref":           settled.receipt.Failure.OwnerRef,
-		"user_impact":         "Unstructured SQL no-rows error surfaces as generic non-retryable TOOL_OWNER_FAILED (owner_error) and logs component=tool_owner; distinguishes a host/ledger integrity fault from a caller-retryable rejection.",
+		"schema":             "wea-tb08-h3-dispatcher-v1",
+		"symptom":            "missing_retained_identity",
+		"source_location":    "lycaon/internal/invocation/program_start.go:249",
+		"owning_contract":    "docs/tools.md#tool-lifecycle + internal/invocation (retained program identity)",
+		"underlying_error":   prepareErr.Error(),
+		"has_tool_reject":    false,
+		"dispatcher_outcome": run.facts.Outcome,
+		"receipt_status":     settled.receipt.Status,
+		"failure_code":       settled.receipt.Failure.Code,
+		"failure_class":      settled.receipt.Failure.Class,
+		"failure_retryable":  settled.receipt.Failure.Retryable,
+		"isolation_present":  settled.receipt.Isolation != nil,
+		"owner_ref":          settled.receipt.Failure.OwnerRef,
+		"user_impact":        "Unstructured SQL no-rows error surfaces as generic non-retryable TOOL_OWNER_FAILED (owner_error) and logs component=tool_owner; distinguishes a host/ledger integrity fault from a caller-retryable rejection.",
 	})
 	t.Logf("WEA_TB08_H3_DISPATCHER_RECEIPT:%s", receiptJSON)
 }

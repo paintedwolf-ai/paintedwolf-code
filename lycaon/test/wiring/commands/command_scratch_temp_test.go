@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -19,7 +21,7 @@ func TestScratchWorkIsOneChatLocation(t *testing.T) {
 		t.Fatalf("scratch program = %+v", outcome)
 	}
 	anchors := s.chatAnchors(t)
-	if len(anchors) != 1 || !strings.HasSuffix(anchors[0], "/scratch/"+s.session) {
+	if want := outsideRel(t, s.scratchDir(t)); !slices.Equal(anchors, []string{want}) {
 		t.Fatalf("chat locations = %v, want the session's scratch alone", anchors)
 	}
 	if changed, _ := s.chatFileCounts(t); changed != 2 {
@@ -28,11 +30,13 @@ func TestScratchWorkIsOneChatLocation(t *testing.T) {
 }
 
 func TestProgramTempStaysOutOfHistory(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
 	program := `sh -c 'i=0; while [ $i -lt 3000 ]; do : > "$TMPDIR/t$i"; i=$((i+1)); done; printf kept > "$SCRATCH_DIR/result.txt"; printf "%s" "$TMPDIR"'`
 	s := newProgramHost(t).program(t, program, "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 	outcome := s.outcome(t, "program-1")
-	if outcome.Status != 0 || !strings.HasSuffix(outcome.Stdout, "/scratch/"+s.session+"/.tmp") {
+	if outcome.Status != 0 || outcome.Stdout != enginepaths.ProgramTempUnder(s.scratchDir(t)) {
 		t.Fatalf("program temp run = %+v", outcome)
 	}
 	// The command window can settle after the result is delivered.
@@ -52,12 +56,22 @@ func TestApprovedSharedTempRecordsWhatWasTouched(t *testing.T) {
 	temp := outsideCommandFolder(t)
 	loose := filepath.Join(temp, "loose.txt")
 	folder := filepath.Join(temp, "build")
-	program := "printf 'x\\n' > '" + loose + "'; mkdir -p '" + folder + "'; printf 'y\\n' > '" + folder + "/out.txt'; rm '" + loose + "'"
-	s := newProgramHost(t, gate.PostureBalanced).program(t, program, "")
+	testutil.FailErr(t, "create the fixture subdirectory", os.Mkdir(folder, 0o700))
+	output := filepath.Join(folder, "out.txt")
+	program := "printf 'x\\n' > '" + loose + "'; printf 'y\\n' > '" + output + "'; rm '" + loose + "'"
+	args := map[string]any{
+		"command":            program,
+		"capability_request": map[string]any{"write_root": []any{loose, output}},
+	}
+	s := newProgramHost(t, gate.PostureBalanced).programWithArgs(t, args, wire.CreateSessionRequest{}, "")
 	t.Setenv("TMPDIR", temp)
-	cards := runCommandWithApprovals(t, s, "recommended")
-	if plan := cards[0].ToolApproval.Plan; plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet {
-		t.Fatalf("shared temp review = %+v", plan)
+	cards := runCommandWithApprovals(t, s, "recommended", "recommended")
+	for i, want := range []string{loose, output} {
+		plan := cards[i].ToolApproval.Plan
+		if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet ||
+			len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != want {
+			t.Fatalf("shared temp review for %q = %+v", want, plan)
+		}
 	}
 	if outcome := s.outcome(t, "program-1"); outcome.Status != 0 {
 		t.Fatalf("shared temp program = %+v", outcome)
@@ -74,6 +88,8 @@ func TestApprovedSharedTempRecordsWhatWasTouched(t *testing.T) {
 }
 
 func TestSharedTempRootIsReportedNotCompared(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
 	temp := outsideCommandFolder(t)
 	program := `sh -c 'printf z > "` + filepath.Join(temp, "external.txt") + `"'`
 	args := map[string]any{"command": program, "capability_request": map[string]any{"write_root": temp}}
@@ -87,6 +103,18 @@ func TestSharedTempRootIsReportedNotCompared(t *testing.T) {
 		t.Fatalf("chat files changed = %d, want the whole temp root left uncompared", changed)
 	}
 	testutil.WaitFor(t, "the shared temp gap is recorded", func() bool { return s.windowGap(t, temp, wire.SourceWindowGapSharedTemp) })
+}
+
+func (s *commandProgramSession) scratchDir(t *testing.T) string {
+	t.Helper()
+	session, err := s.h.Store.Sessions.Get(t.Context(), s.session)
+	testutil.FailErr(t, "read session", err)
+	dirs, err := s.h.Sessions.Manager.Runner.Execution.SessionDirectories(t.Context(), session)
+	testutil.FailErr(t, "resolve session directories", err)
+	if dirs.Scratch == "" {
+		t.Fatal("missing session scratch directory")
+	}
+	return dirs.Scratch
 }
 
 func (s *commandProgramSession) chatAnchors(t *testing.T) []string {

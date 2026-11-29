@@ -5806,10 +5806,6 @@ type ProjectRoot struct {
 	AddedAt       time.Time `json:"added_at"`
 	// Engine-created draft workspace or user-attached folder.
 	Kind string `json:"kind"`
-	// Whether agents work in this folder. The host derives it from the standing write-root check on current facts. A folder that is not admitted stays attached for the editor only; agents, tools, subprocesses and project policy never see it.
-	Admitted bool `json:"admitted"`
-	// Why agents do not work in this folder; null when admitted. write_root_under_secret_store: the folder is inside the engine's state, key material or a credential store. write_root_contains_control_plane: the folder contains the engine's state.
-	AdmissionCode *string `json:"admission_code"`
 }
 
 // ProjectSettingsRejectedRow
@@ -9067,17 +9063,18 @@ type SourceWorkspaceRoot struct {
 
 // StandingWatch
 type StandingWatch struct {
-	WatchID              string               `json:"watch_id"`
-	ProjectID            string               `json:"project_id"`
-	OwnerPersonID        string               `json:"owner_person_id"`
-	Name                 string               `json:"name"`
-	Prompt               string               `json:"prompt"`
-	Conditions           []WatchCondition     `json:"conditions"`
-	ConditionSummary     string               `json:"condition_summary"`
-	Gate                 *WatchGate           `json:"gate,omitempty"`
-	MinGapMinutes        int                  `json:"min_gap_minutes"`
-	Target               StandingWatchTarget  `json:"target"`
-	WorkflowID           string               `json:"workflow_id"`
+	WatchID          string              `json:"watch_id"`
+	ProjectID        string              `json:"project_id"`
+	OwnerPersonID    string              `json:"owner_person_id"`
+	Name             string              `json:"name"`
+	Prompt           string              `json:"prompt"`
+	Conditions       []WatchCondition    `json:"conditions"`
+	ConditionSummary string              `json:"condition_summary"`
+	Gate             *WatchGate          `json:"gate,omitempty"`
+	MinGapMinutes    int                 `json:"min_gap_minutes"`
+	Target           StandingWatchTarget `json:"target"`
+	WorkflowID       string              `json:"workflow_id"`
+	// Model override. An empty value uses the project model when the watch runs.
 	ModelID              string               `json:"model_id"`
 	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd"`
 	AllowUnpriced        bool                 `json:"allow_unpriced"`
@@ -9759,7 +9756,7 @@ type UpdateSourceChatLocationRequest struct {
 
 // UpdateStandingWatchRequest
 type UpdateStandingWatchRequest struct {
-	Revision             int                  `json:"revision,omitempty"`
+	Revision             int                  `json:"revision"`
 	Name                 *string              `json:"name,omitempty"`
 	Prompt               *string              `json:"prompt,omitempty"`
 	Conditions           []WatchCondition     `json:"conditions,omitempty"`
@@ -9789,7 +9786,7 @@ type UpdateVerifySettingsRequest struct {
 
 // UpdateWatchDeliveryRequest
 type UpdateWatchDeliveryRequest struct {
-	Delivery string `json:"delivery,omitempty"`
+	Delivery string `json:"delivery"`
 }
 
 // UpdateWebResearchProviderRequest

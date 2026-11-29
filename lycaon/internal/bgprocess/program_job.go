@@ -157,10 +157,10 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		settleCtx := context.WithoutCancel(ctx)
 		observation := r.Output.publishTerminal(settleCtx, proc)
 		r.sweeper.onJobEnded()
-		close(proc.done)
 		if spec.OnSettlement != nil && len(observation.Refusals.Refusals) > 0 {
 			spec.OnSettlement(settleCtx, handle, observation)
 		}
+		close(proc.done)
 	}()
 	return handle, nil
 }

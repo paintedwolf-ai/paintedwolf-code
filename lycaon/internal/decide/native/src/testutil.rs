@@ -126,6 +126,12 @@ pub(crate) fn tiny_tokenizer() -> (tokenizers::Tokenizer, crate::tokenizer::Spec
 
 /// Write a complete, randomly initialised checkpoint small enough to build in milliseconds.
 pub(crate) fn write_tiny_checkpoint(dir: &Path) {
+    let enc_cfg = write_tiny_checkpoint_config(dir);
+    let weights = crate::model::random_weights(&enc_cfg, 1).expect("initialising weights");
+    candle_core::safetensors::save(&weights, dir.join("model.safetensors")).expect("weights");
+}
+
+fn write_tiny_checkpoint_config(dir: &Path) -> crate::modernbert::Config {
     let enc = json!({
         "model_type": "modernbert", "vocab_size": TINY_VOCAB.len(), "hidden_size": 16,
         "num_hidden_layers": 2, "num_attention_heads": 2, "intermediate_size": 32,
@@ -139,10 +145,55 @@ pub(crate) fn write_tiny_checkpoint(dir: &Path) {
     std::fs::write(dir.join("rl_agent_config.json"), agent.to_string()).expect("agent config");
     write_tiny_tokenizer(&dir.join("tokenizer"), None);
 
-    let enc_cfg = crate::config::load_encoder_config(&dir.join("encoder/config.json"))
-        .expect("the tiny encoder config is valid");
-    let weights = crate::model::random_weights(&enc_cfg, 1).expect("initialising weights");
-    candle_core::safetensors::save(&weights, dir.join("model.safetensors")).expect("weights");
+    crate::config::load_encoder_config(&dir.join("encoder/config.json"))
+        .expect("the tiny encoder config is valid")
+}
+
+/// Write a reproducible checkpoint and rank head for CPU and accelerator parity.
+#[cfg(feature = "mlx")]
+pub(crate) fn write_tiny_parity_checkpoint(dir: &Path) -> PathBuf {
+    let enc_cfg = write_tiny_checkpoint_config(dir);
+    let template = crate::model::random_weights(&enc_cfg, 1).expect("building tensor shapes");
+    let weights = parity_weights(&template, 1);
+    candle_core::safetensors::save(&weights, dir.join("model.safetensors"))
+        .expect("parity weights");
+
+    let head = parity_weights(&crate::model::head_tensors(&template), 2);
+    write_tiny_head_tensors(dir, "rank", "tiny", &head)
+}
+
+#[cfg(feature = "mlx")]
+fn parity_weights(
+    template: &std::collections::HashMap<String, candle_core::Tensor>,
+    mut sequence: u32,
+) -> std::collections::HashMap<String, candle_core::Tensor> {
+    use candle_core::{Device, Tensor};
+
+    let mut names: Vec<_> = template.keys().collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
+            let shape = template[name].shape();
+            let values = if shape.rank() == 1 && name.ends_with(".weight") {
+                vec![1.0; shape.elem_count()]
+            } else {
+                let fan_in = shape.dims().last().copied().unwrap_or(1) as f32;
+                let scale = 1.0 / fan_in.sqrt();
+                // Use the same asymmetric coefficients on every host and test run.
+                (0..shape.elem_count())
+                    .map(|_| {
+                        sequence = sequence.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        let unit = ((sequence >> 16) as f32 / 32768.0) - 1.0;
+                        unit * scale
+                    })
+                    .collect()
+            };
+            let tensor = Tensor::from_vec(values, shape.clone(), &Device::Cpu)
+                .expect("building parity tensor");
+            (name.clone(), tensor)
+        })
+        .collect()
 }
 
 /// Write `tensors` (f32) as a safetensors file with `meta` in its header, as the trainers do.
@@ -184,7 +235,15 @@ pub(crate) fn write_tiny_head(dir: &Path, label: &str, backbone: &str) -> PathBu
     let enc_cfg = crate::config::load_encoder_config(&dir.join("encoder/config.json"))
         .expect("the tiny encoder config is valid");
     let weights = crate::model::random_weights(&enc_cfg, 1).expect("initialising weights");
-    let tensors = crate::model::head_tensors(&weights);
+    write_tiny_head_tensors(dir, label, backbone, &crate::model::head_tensors(&weights))
+}
+
+fn write_tiny_head_tensors(
+    dir: &Path,
+    label: &str,
+    backbone: &str,
+    tensors: &std::collections::HashMap<String, candle_core::Tensor>,
+) -> PathBuf {
     let meta: std::collections::HashMap<String, String> = [
         (crate::heads::META_BACKBONE, backbone),
         (crate::heads::META_LABEL, label),
@@ -194,7 +253,7 @@ pub(crate) fn write_tiny_head(dir: &Path, label: &str, backbone: &str) -> PathBu
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
     let path = dir.join(format!("{label}.safetensors"));
-    write_safetensors(&path, &tensors, Some(&meta));
+    write_safetensors(&path, tensors, Some(&meta));
     path
 }
 

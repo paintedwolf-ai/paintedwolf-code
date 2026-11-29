@@ -951,7 +951,7 @@ func gitSSHEnv(c Confinement, selfPath, knownHosts, transportEntry string) []str
 		knownHostsFiles += " " + sshConfigPath(mirror)
 	}
 	sshCmd := strings.Join([]string{
-		"ssh",
+		"ssh", "-F", "/dev/null",
 		"-o", shellQuote("StrictHostKeyChecking=accept-new"),
 		"-o", shellQuote("UserKnownHostsFile=" + knownHostsFiles),
 		"-o", shellQuote("GlobalKnownHostsFile=/dev/null"),

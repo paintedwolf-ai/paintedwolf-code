@@ -489,7 +489,8 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 //   - agent_policy_change asks at balanced & strict, silent at light.
 //   - Advanced Off (never_ask) still enforces deny rules and systemic boundary/secret controls.
 //   - Unknown posture token fails closed (ParsePosture rejects; project overlay falls back to strict).
-//   - Project & extension policy asks or denies and NEVER grants (effect: allow/permit, grants, never_ask: true all refused).
+//   - Project & extension policy asks or denies and NEVER grants (effect: allow/permit, grants, never_ask: true
+//     all refused).
 //   - Detection rule on command field adds an ask; miss leaves normal gates in force.
 func TestWEATB07_A03_PosturesPolicyAndDetectionRules(t *testing.T) {
 	ctx := t.Context()
@@ -832,10 +833,7 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "tb07-a12.db")
 
 	// Boot 1: Create pending approval #1 (leaves pending across restart) and approve #2 (installs chat grant).
-	sqlDB1, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("db.Open boot1: %v", err)
-	}
+	sqlDB1 := testdbfixture.OpenPath(t, dbPath)
 	owner := tb07SeedSession(t, sqlDB1, "proj-a12", "sess-a12")
 	ownerCtx := people.WithCaller(ctx, owner)
 	mgr1 := tb07NewManager(t, sqlDB1)
@@ -933,11 +931,7 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 	}
 
 	// Boot 2: Fresh manager on same DB.
-	sqlDB2, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("db.Open boot2: %v", err)
-	}
-	defer func() { _ = sqlDB2.Close() }()
+	sqlDB2 := testdbfixture.OpenPath(t, dbPath)
 	mgr2 := tb07NewManager(t, sqlDB2)
 	inst2 := &tb07InstallRecorder{}
 	mgr2.Authority.SetApprovalAuthorityInstaller(inst2)
@@ -963,7 +957,8 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 		t.Fatalf("replayed chat grant lost identity/provenance: %+v", g)
 	}
 
-	// 3. RestorePending preserves pending approval with identical plan ID; resolving commits once; retry does not run twice.
+	// 3. RestorePending preserves pending approval with identical plan ID; resolving commits once; retry does
+	// not run twice.
 	if err := mgr2.RestorePending(ctx); err != nil {
 		t.Fatalf("RestorePending: %v", err)
 	}

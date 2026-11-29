@@ -32,7 +32,7 @@ var utilityLane = []invariants.Invariant{{
 		}
 		forbidCurationSelectors(r, outcomesDir, "Results.EnvelopeForTerminal", "MaybeCurateSynthesisEvidence", "appendSynthesisEnvelope", "Curate")
 		for _, f := range r.GoFiles(invariants.Production, "internal/workflow") {
-			ast.Inspect(f.AST, func(n ast.Node) bool {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if id, ok := n.(*ast.Ident); ok && (id.Name == "synthesisCurator" || id.Name == "SetSynthesisCurator") {
 					r.ReportAt(id.Pos(), "workflow must not hold a synthesis curator")
 				}

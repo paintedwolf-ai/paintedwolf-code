@@ -5,6 +5,7 @@ package toolhost
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -34,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 )
 
@@ -87,7 +89,27 @@ func TestBB04M05MultiRootAndGitIsolation(t *testing.T) {
 		t.Fatalf("git init fixture: %v: %s", err, combined)
 	}
 	testutil.FailErr(t, "seed tracked.txt", os.WriteFile(filepath.Join(gf.Dir, "tracked.txt"), []byte("hello-git\n"), 0o600))
-	gitOut := callComposedProgram(t, gf, "git add tracked.txt && git status --porcelain")
+	raw, err = gf.Call(t, t.Context(), "git add tracked.txt && git status --porcelain")
+	testutil.FailErr(t, "run git add/status", err)
+	gitOut := decodeProgramOutcome(t, raw)
+	if gitOut.State == "running" {
+		var running command.RunningProgramResult
+		testutil.FailErr(t, "read running Git program", json.Unmarshal([]byte(raw), &running))
+		status, stopped, err := gf.Background.Lifecycle.Wait(t.Context(), gf.Session, running.Handle)
+		testutil.FailErr(t, "wait for Git program", err)
+		output, err := gf.Background.Output.ReadCommandOutput(t.Context(), gf.Session, running.Handle, 0)
+		testutil.FailErr(t, "read settled Git output", err)
+		if status != 0 || stopped || output.ProgramStopCode != "" || output.Output.Running || output.Output.Truncated {
+			t.Fatalf("continued Git program status=%d stopped=%t output=%+v", status, stopped, output)
+		}
+		var stdout strings.Builder
+		for _, chunk := range output.Output.Chunks {
+			if chunk.Stream == "stdout" {
+				stdout.WriteString(chunk.Text)
+			}
+		}
+		gitOut.State, gitOut.Status, gitOut.Stdout = "completed", status, stdout.String()
+	}
 	if gitOut.State != "completed" || gitOut.Status != 0 || !strings.Contains(gitOut.Stdout, "A  tracked.txt") {
 		t.Fatalf("git add/status outcome = %+v", gitOut)
 	}

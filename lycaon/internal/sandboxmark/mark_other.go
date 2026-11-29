@@ -10,3 +10,9 @@ func Enable() (string, error) { return "", nil }
 
 // Processes finds nothing without a mark.
 func Processes(string) []osprocess.Incarnation { return nil }
+
+// NewLaunch needs no marker on systems with native launch ownership.
+func NewLaunch() (Launch, error) { return Launch{}, nil }
+
+// Settle has no marker work on this platform.
+func (Launch) Settle() error { return nil }

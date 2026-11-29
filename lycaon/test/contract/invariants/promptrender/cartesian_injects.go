@@ -89,7 +89,7 @@ func runAllKicksAndNudges(
 	// are kept so the reach invariants read them instead of repeating them.
 	sum.Kicks = map[string]*KickFamily{}
 	var current *KickFamily
-	sweep := newKickSweep(s, hoststate.NewRenderCache(), func(v string) {
+	sweep := newKickSweep(s, anchorReg, hoststate.NewRenderCache(), func(v string) {
 		sum.Violations = append(sum.Violations, v)
 		current.Violations = append(current.Violations, v)
 	})

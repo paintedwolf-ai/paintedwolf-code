@@ -70,6 +70,10 @@ type Filesystem struct {
 	WriteRoots []string `json:"write_roots"`
 	// WriteFiles are exact files the process may read and change.
 	WriteFiles []string `json:"write_files"`
+	// ControlPlaneWriteFiles are exact file writes that cannot move or link the entry.
+	ControlPlaneWriteFiles []string `json:"control_plane_write_files,omitempty"`
+	// WriteOnlyFiles excludes reads when only the write was reviewed.
+	WriteOnlyFiles []string `json:"write_only_files,omitempty"`
 	// ReadOnly are paths below a write grant the process may read but not change.
 	ReadOnly []string `json:"read_only"`
 	// Hidden are paths replaced by an empty read-only placeholder.
@@ -237,6 +241,16 @@ func (p Plan) Validate() error {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "protected name " + named.Name + " below " + named.Below}
 		}
 	}
+	for _, path := range p.Filesystem.ControlPlaneWriteFiles {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || !slices.Contains(p.Filesystem.WriteFiles, path) {
+			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid exact control-plane write"}
+		}
+	}
+	for _, path := range p.Filesystem.WriteOnlyFiles {
+		if !slices.Contains(p.Filesystem.ControlPlaneWriteFiles, path) {
+			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid write-only control-plane entry"}
+		}
+	}
 	for _, pin := range p.Filesystem.PinnedAncestors {
 		if !filepath.IsAbs(pin) || pin != filepath.Clean(pin) || pin == "/" || strings.ContainsRune(pin, 0) {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid pinned ancestor"}
@@ -287,7 +301,7 @@ func (p Plan) Validate() error {
 
 // sorted orders every list so plans compare and apply deterministically.
 func (f Filesystem) sorted() Filesystem {
-	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors} {
+	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors} {
 		*list = dedupeSorted(*list)
 	}
 	sort.Slice(f.ReadOnlyNames, func(i, j int) bool {

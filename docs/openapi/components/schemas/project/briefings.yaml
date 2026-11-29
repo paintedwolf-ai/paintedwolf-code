@@ -146,7 +146,7 @@ components:
       required: [section_id, stage, kind]
       additionalProperties: false
       properties:
-        section_id: {type: string}
+        section_id: {type: string, pattern: '^\S+$'}
         stage: {$ref: '#/components/schemas/BriefingFailureStage'}
         kind: {$ref: '#/components/schemas/BriefingFailureKind'}
     BriefingSnapshot:

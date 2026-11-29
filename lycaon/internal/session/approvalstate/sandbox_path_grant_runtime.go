@@ -3,10 +3,12 @@ package approvalstate
 import (
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
 // pathRunGrantCap bounds the unnamed path grants one chat derives while commands run.
@@ -14,7 +16,9 @@ const pathRunGrantCap = 32
 
 // SandboxPathGrantRuntime stores one independent read or write grant set.
 type SandboxPathGrantRuntime struct {
-	guard sandboxAskGuard[PathChatGrant]
+	guard              sandboxAskGuard[PathChatGrant]
+	controlPlaneMu     sync.Mutex
+	controlPlaneAccess scopedstore.LRU[controlPlaneAccessSlot]
 }
 
 // PathChatGrant is one revocable chat path authority.

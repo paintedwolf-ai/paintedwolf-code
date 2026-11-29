@@ -18,7 +18,7 @@ var commandImports = []invariants.Invariant{{
 		native := r.Go().Pkg(nativeDir)
 		allowed := []string{native + "/toolkit", native + "/terminal", native + "/command"}
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return f.Dir == commandDir }, commandDir) {
-			for _, spec := range f.AST.Imports {
+			for _, spec := range f.Syntax().Imports {
 				importPath, err := strconv.Unquote(spec.Path.Value)
 				r.Must(err)
 				if (importPath == native || strings.HasPrefix(importPath, native+"/")) && !slices.Contains(allowed, importPath) {

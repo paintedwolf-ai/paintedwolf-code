@@ -28,6 +28,14 @@ func attachedWriteRootForbidden(path string) bool {
 		underAny(path, KeyMaterialWritePaths()) || underAny(path, CredentialStorePaths())
 }
 
+// PathObservationRestricted keeps protected paths out of automatic project discovery.
+func PathObservationRestricted(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	return attachedWriteRootForbidden(fspath.CanonicalPath(path))
+}
+
 // NormalizeWriteRootKey returns a stable deny-set / pending-map key for a write root.
 func NormalizeWriteRootKey(root string) string {
 	return filepath.Clean(strings.TrimSpace(root))

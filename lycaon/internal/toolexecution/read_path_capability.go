@@ -5,9 +5,11 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -124,5 +126,48 @@ func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
 			pathPreflightReject(tool, args, *tc, "read_path", path, isolation.CodeReadPathDenied, res))
 	}
+	if res.ControlPlanePermit != nil {
+		tc.Files.ControlPlanePermits = append(slices.Clone(tc.Files.ControlPlanePermits), res.ControlPlanePermit)
+	}
 	return nil
+}
+
+func (e *Boundary) preflightNativeControlPlaneReads(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
+	if !tc.NativeControlPlaneReadIdentity().NativeRead || len(tc.Invocation.NativeStages) != 1 {
+		return nil
+	}
+	argv := tc.Invocation.NativeStages[0].Argv
+	if len(argv) < 2 {
+		return nil
+	}
+	named := map[string]bool{}
+	for _, operand := range argv[1:] {
+		if path := tc.ExactControlPlaneReadPath(ctx, operand); path != "" {
+			named[path] = true
+		}
+	}
+	seen := map[string]bool{}
+	for _, target := range nativePathTargetsFromArgs(args) {
+		path := target.Path
+		if target.Write || seen[path] || !named[path] ||
+			!confine.ControlPlanePathDenied(path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
+			continue
+		}
+		seen[path] = true
+		if err := e.authorizeReadPath(ctx, tool, args, tc, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func withReviewedNativeControlPlaneReads(ctx context.Context, tc tools.ToolContext) context.Context {
+	identity := tc.NativeControlPlaneReadIdentity()
+	var paths []string
+	for _, permit := range tc.Files.ControlPlanePermits {
+		if path := permit.NativeReadPath(identity); path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return settings.WithExactControlPlaneReads(ctx, paths)
 }

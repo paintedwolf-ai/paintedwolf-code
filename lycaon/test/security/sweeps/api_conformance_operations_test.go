@@ -39,6 +39,8 @@ type conformanceOp struct {
 	// IdempotentRelease marks a release whose unknown handle is already
 	// released (x-idempotent-release).
 	IdempotentRelease bool
+	// UpsertTarget names an address an operation can create before it exists.
+	UpsertTarget string
 	// MultiStream is the page stream a list answering several arrays declares
 	// (x-multi-stream-list); nil for a list of one array.
 	MultiStream *pageStream
@@ -61,6 +63,7 @@ func conformanceOperations(doc *openapi3.T) []*conformanceOp {
 			}
 			out.Authenticated = len(security) > 0
 			out.IdempotentRelease = op.Extensions["x-idempotent-release"] == true
+			out.UpsertTarget, _ = op.Extensions["x-upsert-target"].(string)
 			out.MultiStream = declaredPageStream(op.Extensions["x-multi-stream-list"])
 			out.ReadEffect, _ = op.Extensions["x-read-starts-work"].(string)
 			ops = append(ops, out)
@@ -173,11 +176,11 @@ func (op *conformanceOp) namesResource(i int) bool {
 	return schema == nil || len(schema.Enum) == 0
 }
 
-// upsertTarget reports whether path parameter i is the resource a PUT replaces
-// (the last path segment): PUT may create it, so an unknown id may succeed.
+// upsertTarget reports whether the operation can create the addressed resource.
 func (op *conformanceOp) upsertTarget(i int) bool {
-	return op.Method == http.MethodPut && i == len(op.PathParams)-1 &&
-		strings.HasSuffix(op.Path, "{"+op.PathParams[i].Name+"}")
+	name := op.PathParams[i].Name
+	return name == op.UpsertTarget || (op.Method == http.MethodPut && i == len(op.PathParams)-1 &&
+		strings.HasSuffix(op.Path, "{"+name+"}"))
 }
 
 func paramSchema(p *openapi3.Parameter) *openapi3.Schema {

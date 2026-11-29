@@ -92,6 +92,14 @@ type Boundary struct {
 	Filesystem FilesystemRules
 }
 
+// RouteSupport is one observation of the process boundary and its local routes.
+type RouteSupport struct {
+	ProcessSandbox   bool
+	UnixSocketGrants bool
+	UnixDatagrams    bool
+	DirectIP         bool
+}
+
 // BoundaryOf projects applied confinement into a boundary fact.
 func BoundaryOf(c *Confinement) Boundary {
 	if c != nil && c.HostExecution {
@@ -127,6 +135,7 @@ func (b Boundary) DeniesDirectSockets() bool {
 
 // Confinement describes the box for one command.
 type Confinement struct {
+	actionBinding
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
@@ -149,8 +158,6 @@ type Confinement struct {
 	SocketGrants []SocketGrant
 	// HostServicePaths are host-served sockets admitted by exact path.
 	HostServicePaths []string
-	// socketEndpoints are compiled from retained action authority, never input.
-	socketEndpoints map[string]string
 	// DroppedSocketGrants records rejected socket grants.
 	DroppedSocketGrants []SocketGrantDrop
 	// ProtectedWriteGrants are approved protected-path write transactions.
@@ -162,6 +169,9 @@ type Confinement struct {
 	ProtectedReadGrants []ProtectedPathGrant
 	// DroppedProtectedReadGrants records rejected read grants.
 	DroppedProtectedReadGrants []ProtectedPathDrop
+	ControlPlanePermits        []*ControlPlanePermit
+	controlPlaneAccess         []ControlPlaneAccessBinding
+	sessionOutputRoot          string
 	// Network is the egress policy.
 	Network NetworkMode
 	// ProxyAddr is the action lease's HTTP endpoint.
@@ -171,13 +181,6 @@ type Confinement struct {
 	// LineageID names the descendants this action answers for. It attributes
 	// mediated connections and never appears in a child environment.
 	LineageID string
-	// lineage is the live descendant handle; BindAction opens it.
-	lineage *lineage.Lineage
-	// sessionSocketOwner binds a launch's private socket custody to the chat.
-	sessionSocketOwner sessionSocketOwner
-	// refusalTag names the bound action in every deny rule, so the kernel's
-	// refusal reports reach its lease. BindAction mints it.
-	refusalTag string
 	// SocksProxyEnv enables mediated non-HTTP TCP routing.
 	SocksProxyEnv bool
 	// DirectIPPermits narrows direct IP by transport and port.
@@ -197,6 +200,18 @@ type Confinement struct {
 	Process ProcessAttributes
 }
 
+type actionBinding struct {
+	// socketEndpoints are compiled from retained action authority, never input.
+	socketEndpoints map[string]string
+	// lineage is the live descendant handle; BindAction opens it.
+	lineage *lineage.Lineage
+	// sessionSocketOwner binds a launch's private socket custody to the chat.
+	sessionSocketOwner sessionSocketOwner
+	// refusalTag names the bound action in every deny rule, so the kernel's
+	// refusal reports reach its lease. BindAction mints it.
+	refusalTag string
+}
+
 type sessionSocketOwner struct {
 	projectID string
 	chatID    string
@@ -205,6 +220,9 @@ type sessionSocketOwner struct {
 // DefaultConfinement builds the boundary for a valid rooted request.
 func DefaultConfinement(req Request) (*Confinement, bool) {
 	if req.HostExecution {
+		if len(req.ControlPlanePermits) != 0 {
+			return nil, false
+		}
 		return &Confinement{HostExecution: true, Network: NetworkDirectIP, Roots: append([]string(nil), req.Roots...)}, true
 	}
 	prepared, err := prepareRequest(req)
@@ -233,6 +251,8 @@ func DefaultConfinement(req Request) (*Confinement, bool) {
 		DroppedProtectedWriteGrants: prepared.DroppedProtected,
 		ProtectedReadGrants:         prepared.ProtectedReads,
 		DroppedProtectedReadGrants:  prepared.DroppedProtectedReads,
+		ControlPlanePermits:         slices.Clone(req.ControlPlanePermits),
+		sessionOutputRoot:           req.SessionOutputRoot,
 		LocalListen:                 prepared.LocalListen,
 		LocalListenPorts:            prepared.LocalListenPorts,
 		LoopbackConnect:             prepared.LoopbackConnect,
@@ -285,6 +305,14 @@ var ErrNestedHelper = errors.New("confine: this process is already applying a sa
 func validateProfileInputs(c Confinement) (Confinement, error) {
 	if c.HostExecution {
 		return c, fmt.Errorf("host execution has no sandbox profile")
+	}
+	if len(c.controlPlaneAccess) > 0 {
+		scope := c.controlPlaneAccessScope()
+		for _, grant := range c.controlPlaneAccess {
+			if err := grant.Validate(scope); err != nil {
+				return c, err
+			}
+		}
 	}
 	policy, err := ValidatePolicyWriteGrants(c.PolicyWriteGrants, c.Roots)
 	if err != nil {
@@ -486,6 +514,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		return rules, err
 	}
 	closeViewStorage(&rules, c.View)
+	addControlPlaneAccess(&rules, c)
 	// An ordinary directory grant must not move a control-plane parent.
 	pins := controlPlaneAncestorPins(writeRoots, controlPlaneReadDenyRootsResolved())
 	rules.add(fsRule{op: opUnlink, matches: literalMatches(pins, FloorControlPlane)})

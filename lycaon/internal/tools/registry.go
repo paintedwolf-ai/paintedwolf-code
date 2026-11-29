@@ -206,8 +206,7 @@ type InvocationSource struct {
 	ProjectRootBranches map[string]sourcebranch.ID
 	// ModelSourceContext is the source context of the request that proposed this call.
 	ModelSourceContext *api.SourceContext
-	// EditorReadBases freezes reads known before this response executes tools;
-	// the response's own accepted writes advance it.
+	// EditorReadBases freezes reads known before this response; accepted writes advance it.
 	EditorReadBases *AgentReadBases
 	Roots           []projectroot.RootRef
 	// OutsideRoot is the project's namespace for files beyond every root.
@@ -244,8 +243,7 @@ type InvocationSource struct {
 	Observations    *sourceledger.Inventory
 	SourceMutations sourceeffect.Journal
 	CheckoutUsage   CheckoutUsageRecorder
-	// EditorDocuments serves and lands text for files the person has open.
-	// Nil when the app runs without an editor host; tools then use the file.
+	// EditorDocuments serves and lands text for files the person has open; nil without an editor host.
 	EditorDocuments EditorDocuments
 	// RepoFileCount is the active root's observed file count.
 	RepoFileCount int
@@ -281,15 +279,18 @@ type InvocationTurn struct {
 
 // InvocationFiles carries reviewed file authority.
 type InvocationFiles struct {
+	// ResolveProtectedAttachment checks a specifically named file against the current attachments.
+	ResolveProtectedAttachment func(context.Context, string) (string, error) `json:"-"`
 	// ApprovedFileAccess is exact path authority for this invocation only.
 	ApprovedFileAccess []hitl.GrantedPathDelta
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
 	PreparedFileAccess []hitl.GrantedPathDelta
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
-	GrantedWriteRoots []string
-	PolicyWriteGrants []confine.ProtectedPathGrant
-	FileChangeReview  FileChangeReviewer
-	contentReviews    *contentReviews
+	GrantedWriteRoots   []string
+	PolicyWriteGrants   []confine.ProtectedPathGrant
+	ControlPlanePermits []*confine.ControlPlanePermit
+	FileChangeReview    FileChangeReviewer
+	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.
 	SessionReadPaths []string
 	// ReadRoots are host-selected read-only confinement exceptions.

@@ -212,12 +212,19 @@ func (e ExecutionRevisions) Verify(ctx context.Context, tctx tools.ToolContext, 
 	return nil
 }
 
-func captureDestinationRevision(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, toolcontract.ExecutionRevision, error) {
+func rejectReadOnlyDestination(resolved projectpaths.Resolved) error {
 	if info, err := os.Lstat(resolved.Abs); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0 {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, errors.Join(
+		return errors.Join(
 			&projectpaths.PathError{Code: "COMMAND_OPERAND_INVALID", Operand: resolved.DisplayPath, Cause: errors.New("destination is read-only")},
 			toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"path": resolved.DisplayPath, "reason": "destination is read-only"}),
 		)
+	}
+	return nil
+}
+
+func captureDestinationRevision(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, toolcontract.ExecutionRevision, error) {
+	if err := rejectReadOnlyDestination(resolved); err != nil {
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
 	}
 	root, rel := revisionLocation(resolved)
 	revision := toolcontract.ExecutionRevision{Role: toolcontract.DestinationRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel}
@@ -240,21 +247,34 @@ func captureDestinationRevision(ctx context.Context, tctx tools.ToolContext, res
 	if st.Editor != nil && st.Editor.Diverged {
 		return sourceview.Text{}, toolcontract.ExecutionRevision{}, divergedConflict(resolved, revision, st.Editor)
 	}
-	revision.ContentSHA256, revision.ContentBytes = textfile.SHA256([]byte(st.Content)), int64(len(st.Content))
+	revision = textDestinationRevision(resolved, st, true)
 	if st.Editor != nil {
-		revision.Mode, revision.Representation = toolcontract.AcceptedDocumentRevision, toolcontract.LogicalUTF8LF
-		revision.DocumentID, revision.DocumentRevision, revision.DiskSHA256 = st.Editor.ID, st.Editor.Revision, st.Editor.BaseSHA256
 		// Retaining the anchor lets later typing merge with the edit.
 		if documents, _, ok := sourceview.DocumentsFor(tctx, resolved); ok {
 			if err := documents.RetainRevision(ctx, tctx.Identity.ProjectID, st.Editor.ID, st.Editor.Revision); err != nil {
 				return sourceview.Text{}, toolcontract.ExecutionRevision{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: revision, Cause: err}
 			}
 		}
+	}
+	return st, revision, revision.Validate()
+}
+
+func textDestinationRevision(resolved projectpaths.Resolved, st sourceview.Text, exists bool) toolcontract.ExecutionRevision {
+	root, path := revisionLocation(resolved)
+	revision := toolcontract.ExecutionRevision{Role: toolcontract.DestinationRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: path}
+	if !exists {
+		revision.Mode = toolcontract.AbsentRevision
+		return revision
+	}
+	revision.ContentSHA256, revision.ContentBytes = textfile.StringSHA256(st.Content), int64(len(st.Content))
+	if st.Editor != nil {
+		revision.Mode, revision.Representation = toolcontract.AcceptedDocumentRevision, toolcontract.LogicalUTF8LF
+		revision.DocumentID, revision.DocumentRevision, revision.DiskSHA256 = st.Editor.ID, st.Editor.Revision, st.Editor.BaseSHA256
 	} else {
 		revision.Mode, revision.Representation = toolcontract.PublishedDiskRevision, toolcontract.UTF8SourceBytes
 		revision.DiskSHA256 = st.Disk.RawSHA256()
 	}
-	return st, revision, revision.Validate()
+	return revision
 }
 
 func linkRevision(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision) (toolcontract.ExecutionRevision, bool, error) {

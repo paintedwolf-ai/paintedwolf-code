@@ -1218,10 +1218,10 @@ func TestCF08_R03_ReplacementDifferential(t *testing.T) {
 
 	// R03-E05: All 4 encodings in one corpus with BOMs preserved byte-for-byte.
 	runEdge("R03-E05", map[string][]byte{
-		"u8.txt":     cf08EncodeWithBOM("alpha_10 line\n", "utf-8"),
-		"u8bom.txt":  cf08EncodeWithBOM("alpha_20 line\r\n", "utf-8-bom"),
-		"u16le.txt":  cf08EncodeWithBOM("alpha_30 line\r\n", "utf-16-le-bom"),
-		"u16be.txt":  cf08EncodeWithBOM("alpha_40 line\n", "utf-16-be-bom"),
+		"u8.txt":    cf08EncodeWithBOM("alpha_10 line\n", "utf-8"),
+		"u8bom.txt": cf08EncodeWithBOM("alpha_20 line\r\n", "utf-8-bom"),
+		"u16le.txt": cf08EncodeWithBOM("alpha_30 line\r\n", "utf-16-le-bom"),
+		"u16be.txt": cf08EncodeWithBOM("alpha_40 line\n", "utf-16-be-bom"),
 	}, "(alpha)_([0-9]+)", "${2}_$1", MatchFlags{Regex: true, CaseSensitive: false})
 
 	// R03-E06: Case-insensitive literal + regex across mixed-case tokens.

@@ -302,7 +302,7 @@ func boolOrder(b bool) int {
 // coordinator's authority is projected with the live resources, which
 // promote the resources' control tools.
 func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	shapes := []string{"running", "exited", "held", "running-held"}
+	shapes := []string{"running", "watched", "exited", "exited-refused", "held", "running-held"}
 	jobsFor := func(shape string) ([]bgprocess.JobSnapshot, []heldcall.Running) {
 		running := bgprocess.JobSnapshot{Handle: "cmd-run", Mode: bgprocess.JobModeAwaited, OriginTool: "command", StartedAt: e.now.Add(-30 * time.Second), Timeout: 2 * time.Minute, Stages: []hostcmd.StageResult{{Command: "go test ./..."}}}
 		exited := bgprocess.JobSnapshot{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: e.now.Add(-2 * time.Minute), Exited: true, ExitCode: 1}
@@ -310,15 +310,23 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		switch shape {
 		case "running":
 			return []bgprocess.JobSnapshot{running}, nil
+		case "watched":
+			running.WatchHandle = "watch-1"
+			running.Mode = bgprocess.JobModeBackground
+			running.Timeout = 0
+			return []bgprocess.JobSnapshot{running}, nil
 		case "exited":
+			return []bgprocess.JobSnapshot{exited}, nil
+		case "exited-refused":
+			exited.Refusals = 2
 			return []bgprocess.JobSnapshot{exited}, nil
 		case "held":
 			return nil, held
 		}
 		return []bgprocess.JobSnapshot{running}, held
 	}
-	jobFacts := []string{"has_running", "has_exited", "has_held"}
-	repFacts := []string{"wait_process_done_allowed", casegen.AnyFact}
+	jobFacts := []string{"has_running", "has_exited", "has_held", "has_watched", "has_unwatched_wait", "jobs"}
+	repFacts := []string{"wait_process_done_allowed", "wait_watch_match_allowed", "watch_control_offered", casegen.AnyFact}
 
 	coords := coordinatorRepsBy(e.cReps,
 		func(cr coordRep) bool { return slices.Contains(cr.auth.Offered, "command") },
@@ -326,8 +334,8 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 			return offers(cr.auth, "wait", "command_output", "command_stop", "held_result", "held_stop")
 		})
 	type authKey struct {
-		rep        int
-		jobs, held bool
+		rep                 int
+		jobs, held, watched bool
 	}
 	auths := map[authKey]hoststate.TurnAuthority{}
 	coordKnobs := []casegen.Knob{
@@ -353,10 +361,12 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 				idx := knobValue[int](coordKnobs, set, "rep")
 				jobs, held := jobsFor(shapes[knobValue[int](coordKnobs, set, "jobs")])
-				key := authKey{idx, len(jobs) > 0, len(held) > 0}
+				watched := slices.ContainsFunc(jobs, func(job bgprocess.JobSnapshot) bool { return job.WatchHandle != "" })
+				key := authKey{idx, len(jobs) > 0, len(held) > 0, watched}
 				auth, ok := auths[key]
 				if !ok {
-					a, err := hoststate.FreezeTurnAuthorityWithResources(ctx, coords[idx].state, toolcontract.ResourcePresence{CommandJobs: key.jobs, HeldCalls: key.held})
+					resources := toolcontract.ResourcePresence{CommandJobs: key.jobs, HeldCalls: key.held, Watches: key.watched}
+					a, err := hoststate.FreezeTurnAuthorityWithResources(ctx, coords[idx].state, resources)
 					if err != nil {
 						return guidanceRender{}, err
 					}

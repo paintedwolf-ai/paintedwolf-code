@@ -10,44 +10,23 @@ import (
 )
 
 var (
-	defaultMu       sync.Mutex
-	defaultObserver *Observer
-	overrideObs     *Observer
+	defaultMu        sync.Mutex
+	defaultObserver  *Observer
+	overrideObserver *Observer
 )
 
 // Enabled reports whether opt-in dev command diagnostics are active.
 func Enabled() bool {
-	defaultMu.Lock()
-	override := overrideObs
-	defaultMu.Unlock()
-	if override != nil {
-		return override.enabled
+	if observer := observerOverride(); observer != nil {
+		return observer.enabled
 	}
 	return debugpaths.Enabled(debugpaths.KindCommandDiagnostics)
 }
 
-// Observe submits an immutable observation when enabled.
-func Observe(obs Observation) bool {
-	if target := activeObserver(); target != nil {
-		return target.Submit(obs)
-	}
-	return false
-}
-
-// ObserveTask submits a deferred bounded read task when enabled.
-func ObserveTask(task Task) bool {
-	if target := activeObserver(); target != nil {
-		return target.SubmitTask(task)
-	}
-	return false
-}
-
-func activeObserver() *Observer {
-	defaultMu.Lock()
-	override := overrideObs
-	defaultMu.Unlock()
-	if override != nil {
-		return override
+// DefaultObserver returns the process-wide observer when diagnostics are enabled.
+func DefaultObserver() *Observer {
+	if observer := observerOverride(); observer != nil {
+		return observer
 	}
 	if !debugpaths.Enabled(debugpaths.KindCommandDiagnostics) {
 		return nil
@@ -55,15 +34,26 @@ func activeObserver() *Observer {
 	return ensureDefaultObserver()
 }
 
-// SetObserver installs a scoped observer override (intended for tests).
-func SetObserver(obs *Observer) func() {
+// ObserveTask submits a deferred bounded read task when diagnostics are enabled.
+func ObserveTask(task Task) bool {
+	return DefaultObserver().SubmitTask(task)
+}
+
+func observerOverride() *Observer {
 	defaultMu.Lock()
-	prev := overrideObs
-	overrideObs = obs
+	defer defaultMu.Unlock()
+	return overrideObserver
+}
+
+// SetObserver installs a scoped observer override for tests.
+func SetObserver(observer *Observer) func() {
+	defaultMu.Lock()
+	previous := overrideObserver
+	overrideObserver = observer
 	defaultMu.Unlock()
 	return func() {
 		defaultMu.Lock()
-		overrideObs = prev
+		overrideObserver = previous
 		defaultMu.Unlock()
 	}
 }

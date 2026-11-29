@@ -184,6 +184,10 @@ func (p *ProgramPaths) ToolContext() tools.ToolContext { return p.context }
 // Bind resolves one exact native operand. A write binding checks mutation scope
 // but does not record a mutation before a complete operation actually runs.
 func (p *ProgramPaths) Bind(ctx context.Context, operand string, write bool) (BoundPath, error) {
+	return p.bind(ctx, operand, write, nil)
+}
+
+func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, observeEntry func(addressed, modelPath string)) (BoundPath, error) {
 	if err := ctx.Err(); err != nil {
 		return BoundPath{}, err
 	}
@@ -212,14 +216,25 @@ func (p *ProgramPaths) Bind(ctx context.Context, operand string, write bool) (Bo
 	}
 	var resolved Resolved
 	var err error
+	modelPath := p.rootAddress(addressed)
 	if write {
-		resolved, err = resolveMutationScope(ctx, p.boundary, p.context, p.rootAddress(addressed))
+		resolved, err = resolveMutationScope(ctx, p.boundary, p.context, modelPath)
+	} else if observeEntry != nil {
+		if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(p.context)); reject != nil {
+			return BoundPath{}, reject
+		}
+		observeEntry(addressed, modelPath)
+		resolved, err = resolveUnderAdmittedRoots(ctx, nil, p.context, modelPath, sandbox.PathOpRead)
 	} else {
-		resolved, err = ResolveRead(ctx, nil, p.context, p.rootAddress(addressed))
+		resolved, err = ResolveRead(ctx, nil, p.context, modelPath)
 	}
 	if err != nil {
 		return BoundPath{}, err
 	}
+	return p.bindResolved(ctx, resolved, addressed, write)
+}
+
+func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addressed string, write bool) (BoundPath, error) {
 	identity, err := directoryIdentity(resolved.Root.Path)
 	if err != nil {
 		return BoundPath{}, err

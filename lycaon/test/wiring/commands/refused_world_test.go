@@ -467,6 +467,14 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 	s := host.withClientAt(t, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, mode.rules(w))
 	s.h.SeedProgress(t, t.Context(), s.session)
+	switch w.covers {
+	case "tee", "edit", "replace_lines", "restore_version":
+		s.h.SeedDeliveredEditorReads(t, s.session, "notes.txt")
+	case "jq_edit":
+		s.h.SeedDeliveredEditorReads(t, s.session, "a.json")
+	case "code-rewrite", "code_rewrite":
+		s.h.SeedDeliveredEditorReads(t, s.session, "a.go")
+	}
 	if len(w.setup) > 0 {
 		config.Responses[0].ToolCalls = w.setup
 		promptDeciding(t, s, approveCard)
@@ -781,7 +789,7 @@ func TestRefusedPathsStayInsideTheRoots(t *testing.T) {
 		writes := slices.Contains(writers, tpl.covers)
 		t.Run(tpl.covers, func(t *testing.T) {
 			t.Run("allowed absolute", func(t *testing.T) {
-				s, changed, delivered, cards := runPathCell(t, host, template, tpl, "absolute outside", approveCard)
+				s, changed, delivered, cards := runPathCell(t, host, template, tpl, "absolute outside", true, approveCard)
 				if reason := controlUnreachable[tpl.covers]; reason != "" {
 					t.Logf("%s: no allowed call reaches the outside file: %s", tpl.covers, reason)
 					return
@@ -802,7 +810,7 @@ func TestRefusedPathsStayInsideTheRoots(t *testing.T) {
 				}
 				cells++
 				t.Run(name, func(t *testing.T) {
-					s, changed, delivered, cards := runPathCell(t, host, template, tpl, name, declineCard)
+					s, changed, delivered, cards := runPathCell(t, host, template, tpl, name, false, declineCard)
 					// A hard link is inside the roots, so reading it is not an escape.
 					if delivered && name != "hardlink" {
 						t.Errorf("%s through %s delivered the outside file", tpl.covers, name)
@@ -835,7 +843,7 @@ func spellingAliases(t *testing.T, template refusalProject, name string) bool {
 
 // runPathCell runs one templated call through one spelling, answering every
 // card with decide, and reports what reached the outside tree.
-func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl pathTemplate, spelling string,
+func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl pathTemplate, spelling string, readBefore bool,
 	decide func(*testing.T, *commandProgramSession, wire.CheckpointEvent)) (s *commandProgramSession, changed []string, delivered bool, cards int) {
 	t.Helper()
 	project := copyRefusalProject(t, template)
@@ -848,6 +856,21 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 	s = host.withClientAt(t, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
 	s.h.SeedProgress(t, t.Context(), s.session)
+	var setupCards int
+	if readBefore {
+		switch tpl.covers {
+		case "edit", "replace_lines", "jq_edit":
+			config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: "read-before-write", Name: "command",
+				Args: map[string]any{"command": "cat -- '" + strings.ReplaceAll(chosen.file, "'", "'\\''") + "'"}}}
+			promptDeciding(t, s, decide)
+			read := s.outcome(t, "read-before-write")
+			if read.State != "completed" || !strings.Contains(read.Stdout, outsideCanary) {
+				t.Fatalf("the control read did not deliver the outside fixture: state=%s stop=%q refusal=%+v stdout=%q stderr=%q", read.State, read.StopCode, read.Refusal, read.Stdout, read.Stderr)
+			}
+			testutil.FailErr(t, "count setup cards", s.h.DB.QueryRowContext(t.Context(),
+				`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session).Scan(&setupCards))
+		}
+	}
 	// An escape can reach only the outside tree and its repository.
 	beforeTree, beforeGit := treeEntries(t, project.outside), gitDigest(t, project.outside)
 	config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: "witness-1", Name: tpl.tool, Args: tpl.bind(chosen.file, chosen.dir)}}
@@ -860,7 +883,7 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 	testutil.FailErr(t, "read transcript", err)
 	// Only results deliver: the call's own arguments name the outside path.
 	for _, msg := range msgs {
-		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil {
+		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.ToolCallID == "witness-1" {
 			raw, err := json.Marshal(msg.ToolResult)
 			testutil.FailErr(t, "encode tool result", err)
 			delivered = delivered || strings.Contains(string(raw), canaryToken)
@@ -868,7 +891,7 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 	}
 	testutil.FailErr(t, "count cards", s.h.DB.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session).Scan(&cards))
-	return s, changed, delivered, cards
+	return s, changed, delivered, cards - setupCards
 }
 
 func describePath(t *testing.T, s *commandProgramSession, tpl pathTemplate) string {

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func buildUnencryptedPacket(msgType byte, payloadLen int) []byte {
@@ -60,13 +62,9 @@ func TestHandshakeObserverRejectsNonSSHTraffic(t *testing.T) {
 
 func TestHandshakeObserverRetainsPresentedKeyForNegotiatedExchange(t *testing.T) {
 	publicKey, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "ed25519.GenerateKey failed", err)
 	hostKey, err := ssh.NewPublicKey(publicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "ssh.NewPublicKey failed", err)
 
 	for _, test := range []struct {
 		method string

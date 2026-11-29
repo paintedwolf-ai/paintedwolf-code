@@ -34,8 +34,13 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	if proposed == "" {
 		return out, nil
 	}
-	// Control-plane reads are denied without prompting.
 	if confine.ControlPlanePathDenied(proposed, false, in.SessionScratchRoot, in.SessionOutputRoot) {
+		if !in.AfterRefusal && in.ToolCallID != "" {
+			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessRead, in.ControlPlaneScope)
+			if err == nil {
+				return b.authorizeControlPlaneRead(ctx, in, binding, review)
+			}
+		}
 		return command.SandboxReadPathResult{
 			Denied:           true,
 			DenialCause:      isolation.PathDenialControlPlanePolicy,

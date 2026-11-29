@@ -21,7 +21,7 @@ func TestRedirectBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 	for _, outcome := range []string{"declined", "grant missing", "approved"} {
 		t.Run(outcome, func(t *testing.T) {
 			p := h.publication()
-			p.ReviewRoot = func(_ context.Context, tc tools.ToolContext, operator, target, root string) (tools.ToolContext, error) {
+			p.ReviewRoot = func(_ context.Context, tc tools.ToolContext, _, operator, target, root string) (tools.ToolContext, error) {
 				if operator != ">" || target != path || root != path {
 					t.Fatalf("reviewed operator %q, target %q, root %q", operator, target, root)
 				}

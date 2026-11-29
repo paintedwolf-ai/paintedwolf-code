@@ -28,16 +28,16 @@ import (
 const cf03BaseSeed = "20261127"
 
 type cf03Summary struct {
-	Family       string         `json:"family"`
-	Lane         string         `json:"lane"`
-	BaseSeed     string         `json:"base_seed"`
-	Platform     string         `json:"platform"`
-	CaseSensitive bool          `json:"case_sensitive"`
-	Planned      int            `json:"planned"`
-	Executed     int            `json:"executed"`
-	Passed       int            `json:"passed"`
-	Failed       int            `json:"failed"`
-	DeclaredGaps map[string]int `json:"declared_gaps"`
+	Family        string         `json:"family"`
+	Lane          string         `json:"lane"`
+	BaseSeed      string         `json:"base_seed"`
+	Platform      string         `json:"platform"`
+	CaseSensitive bool           `json:"case_sensitive"`
+	Planned       int            `json:"planned"`
+	Executed      int            `json:"executed"`
+	Passed        int            `json:"passed"`
+	Failed        int            `json:"failed"`
+	DeclaredGaps  map[string]int `json:"declared_gaps"`
 }
 
 func cf03SeedRNG(baseSeed, family string, instance int) *rand.Rand {
@@ -158,7 +158,7 @@ func cf03PickDir(rng *rand.Rand, maxDepth int) string {
 // TestCF03_K01_Membership runs 2,000 seeded in-process K01 instances (1-2,000 entries, depth 1-8)
 // comparing settled sourcecatalog membership against an independent reference walk, including
 // hidden/ignored, empty dirs, VCS metadata, boundary dirs, nested checkouts, directory symlinks,
-// .paintedwolf human vs agent projections, and an editor-only root edge.
+// .paintedwolf human vs agent projections, and a protected direct attachment.
 func TestCF03_K01_Membership(t *testing.T) {
 	const planned = 2000
 	cfgDir := t.TempDir()
@@ -252,13 +252,13 @@ func TestCF03_K01_Membership(t *testing.T) {
 	// Editor-only root edge: boundary at the root, zero eager files listed.
 	facts := rootfacts.Install(t)
 	cEd := New()
-	t.Cleanup(func() { testutil.FailErr(t, "drain editor-only", cEd.Drain(context.Background())) })
-	for _, er := range facts.EditorOnly() {
+	t.Cleanup(func() { testutil.FailErr(t, "drain protected roots", cEd.Drain(context.Background())) })
+	for _, er := range facts.Protected() {
 		writeIndexFile(t, er.Path, "notes/item.txt", "ed")
 		cr := Root{ID: er.Name, Path: er.Path}
 		r := waitIndex(t, cEd, cr)
 		if got := cf03AllIndexedPaths(t, r, FileScope{Audience: HumanAudience, IncludeHidden: true}); len(got) != 0 {
-			t.Fatalf("editor-only root %s eagerly listed %v", er.Name, got)
+			t.Fatalf("protected root %s eagerly listed %v", er.Name, got)
 		}
 	}
 
@@ -704,10 +704,10 @@ func TestCF03_K03_GenerationsAndRestart(t *testing.T) {
 }
 
 // TestCF03_K04_TraversalSafetyAndNames runs 1,000 seeded in-process K04 instances covering:
-// 1) ancestor symlink swap mid-walk verifying nothing outside root is read,
-// 2) mid-walk permission flip,
-// 3) hostile names: Unicode NFC/NFD, case-only diffs (D9 platform-aware), very long paths,
-//    and newline/control characters.
+//  1. ancestor symlink swap mid-walk verifying nothing outside root is read,
+//  2. mid-walk permission flip,
+//  3. hostile names: Unicode NFC/NFD, case-only diffs (D9 platform-aware), very long paths,
+//     and newline/control characters.
 func TestCF03_K04_TraversalSafetyAndNames(t *testing.T) {
 	const planned = 1000
 	cfgDir := t.TempDir()

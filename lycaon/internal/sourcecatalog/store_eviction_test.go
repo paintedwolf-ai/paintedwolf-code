@@ -5,9 +5,45 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func TestTreeEvictionDoesNotWaitForAnotherRoot(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	catalog := New()
+	trees := catalog.Trees
+	trees.limit = 2
+	t.Cleanup(func() { testutil.FailErr(t, "drain eviction fixture", catalog.Drain(context.Background())) })
+
+	busyRoot := Root{ID: "busy", Path: t.TempDir()}
+	idleRoot := Root{ID: "idle", Path: t.TempDir()}
+	newRoot := Root{ID: "new", Path: t.TempDir()}
+	busy, err := trees.indexStore(t.Context(), "project", busyRoot)
+	testutil.FailErr(t, "open busy root store", err)
+	idle, err := trees.indexStore(t.Context(), "project", idleRoot)
+	testutil.FailErr(t, "open idle root store", err)
+
+	busy.mu.Lock()
+	admitted := make(chan error, 1)
+	go func() {
+		_, err := trees.indexStore(t.Context(), "project", newRoot)
+		admitted <- err
+	}()
+	select {
+	case err = <-admitted:
+		busy.mu.Unlock()
+	case <-time.After(2 * time.Second):
+		busy.mu.Unlock()
+		<-admitted
+		t.Fatal("admitting an unrelated root waited for a busy tree store")
+	}
+	testutil.FailErr(t, "admit unrelated root", err)
+	if busy.retired || !idle.retired {
+		t.Fatalf("retired busy root = %v, idle root = %v", busy.retired, idle.retired)
+	}
+}
 
 func TestTreeEvictionRechecksPinAdmittedAfterSelection(t *testing.T) {
 	store := checkpointTestStore(t)

@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/keylock"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workscope"
@@ -175,8 +175,7 @@ func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*crede
 	}
 	var admitted []db.ProjectRoots
 	for _, row := range rows {
-		// Agents cannot write in an editor-only root, so it needs no index.
-		if ok, _ := (project.Root{Path: row.Path}).Admission(); ok {
+		if !confine.PathObservationRestricted(row.Path) {
 			admitted = append(admitted, row)
 			// The watcher binds before any pass reads its epoch.
 			repochange.EnsureRoot(ctx, row.Path)

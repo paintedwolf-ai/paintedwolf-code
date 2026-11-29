@@ -1,13 +1,16 @@
 package promptadmin
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/grantedpath"
+	"github.com/lycaon/lycaon/internal/people"
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/promptattach"
@@ -119,6 +122,43 @@ func TestPromptAdmissionWithExternalReferencesGrantsAccessAndPerceivesImages(t *
 	// Verify content parts contains references
 	if len(prepared.input.ContentParts) == 0 {
 		t.Fatalf("expected ContentParts to be populated")
+	}
+}
+
+func TestExplicitProtectedFileReferenceHasNoAgentGrant(t *testing.T) {
+	handler, _, attachments, sess := newPromptAttachmentRecoveryFixture(t)
+	handler.Submission.GrantedPaths = grantedpath.NewRuntime()
+	handler.Submission.Caps = promptattach.Active()
+	handler.Submission.References = &References{Caps: promptattach.Active()}
+	state := canonPath(t, t.TempDir())
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
+	file := filepath.Join(state, "reference.txt")
+	const content = "selected protected text"
+	testutil.FailErr(t, "write selection", os.WriteFile(file, []byte(content), 0o600))
+	req := wire.PromptRequest{
+		OperationID: uuid.NewString(), Text: "Read the selected lines",
+		References: []wire.PromptReferencePart{apitest.NewPromptReferenceExternalFile(
+			wire.PromptReferenceExternalFilePart{ProjectID: sess.ProjectID, Path: file},
+		)},
+	}
+	request := httptest.NewRequest("POST", "/", nil)
+	prepare := func(request *http.Request) (promptAdmission, bool) {
+		return handler.Submission.preparePromptAdmission(
+			httptest.NewRecorder(), request, sess.ID, sess, req, attachments, req.Text, req.Text, false,
+		)
+	}
+	if _, ok := prepare(request); ok {
+		t.Fatal("protected file admitted without an authenticated person")
+	}
+	prepared, ok := prepare(request.WithContext(people.WithCaller(t.Context(), testutil.HostOwner())))
+	if !ok || !strings.Contains(prepared.input.Text, content) {
+		t.Fatalf("explicit file reference did not deliver the selected text: admitted=%v", ok)
+	}
+	installed, err := handler.Submission.grantPromptReferences(t.Context(), sess.ID, req.OperationID, prepared.input.ContentParts)
+	testutil.FailErr(t, "apply prompt grants", err)
+	if len(installed) != 0 || len(handler.Submission.GrantedPaths.List(sess.ID)) != 0 {
+		t.Fatal("protected file reference granted subsequent agent access")
 	}
 }
 
