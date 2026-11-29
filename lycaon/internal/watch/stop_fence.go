@@ -99,6 +99,7 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 			if _, _, err := cancelRegistrationTx(ctx, tx, reg, OutcomeCanceled, now); err != nil {
 				return StopSummary{}, err
 			}
+			publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
 			expiredIDs = append(expiredIDs, reg.WatchID)
 			summary.CanceledCount++
 			summary.CanceledHandles = append(summary.CanceledHandles, reg.Handle)
@@ -107,14 +108,18 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 	if err := tx.Commit(); err != nil {
 		return StopSummary{}, err
 	}
+	if len(expiredIDs) > 0 {
+		NotifyEvents(s)
+	}
 	for _, wID := range expiredIDs {
-		s.heap.Remove(KindWatchExpiry, wID)
+		retireWatchRuntime(s, wID)
 	}
 	for _, lID := range leaseIDs {
 		s.heap.Remove(KindWaitDeadline, lID)
 	}
 	for _, id := range ids {
 		s.heap.Remove(KindTimerTick, "wake-retry:"+id)
+		_ = s.Standing().SettleRun(ctx, id, RunCanceled)
 	}
 	return summary, nil
 }
@@ -143,7 +148,7 @@ func (s *Store) IsSessionStopped(ctx context.Context, sessionID string) (bool, e
 	if sessionID == "" {
 		return false, nil
 	}
-	if s.isTreeStopping(sessionID) {
+	if isTreeStopping(s, sessionID) {
 		return true, nil
 	}
 	var stoppedAt sql.NullString

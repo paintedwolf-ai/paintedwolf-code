@@ -32,6 +32,7 @@ type OwnerKind string
 const (
 	OwnerSession OwnerKind = "session"
 	OwnerJob     OwnerKind = "job"
+	OwnerPerson  OwnerKind = "person"
 )
 
 type DeliveryMode string
@@ -39,13 +40,18 @@ type DeliveryMode string
 const (
 	DeliveryCollect DeliveryMode = "collect"
 	DeliveryWake    DeliveryMode = "wake"
+	DeliveryRun     DeliveryMode = "run"
 )
 
 type State string
 
 const (
-	StateLive     State = "live"
-	StateTerminal State = "terminal"
+	StateLive      State = "live"
+	StateTerminal  State = "terminal"
+	StateEnabled   State = "enabled"
+	StatePaused    State = "paused"
+	StateDisabled  State = "disabled"
+	StateCompleted State = "completed"
 )
 
 type TerminalOutcome string
@@ -70,36 +76,57 @@ const (
 
 // Owner identifies who owns a watch registration.
 type Owner struct {
-	Kind        OwnerKind `json:"kind"`
-	ProjectID   string    `json:"project_id"`
-	SessionID   string    `json:"session_id"`
-	WorkerJobID string    `json:"worker_job_id,omitempty"`
+	Kind          OwnerKind `json:"kind"`
+	ProjectID     string    `json:"project_id"`
+	SessionID     string    `json:"session_id,omitempty"`
+	WorkerJobID   string    `json:"worker_job_id,omitempty"`
+	OwnerPersonID string    `json:"owner_person_id,omitempty"`
 }
 
 func (o Owner) Normalized() Owner {
 	o.ProjectID = strings.TrimSpace(o.ProjectID)
 	o.SessionID = strings.TrimSpace(o.SessionID)
 	o.WorkerJobID = strings.TrimSpace(o.WorkerJobID)
-	if o.WorkerJobID != "" {
+	o.OwnerPersonID = strings.TrimSpace(o.OwnerPersonID)
+	switch {
+	case o.Kind == OwnerPerson || (o.OwnerPersonID != "" && o.SessionID == ""):
+		o.Kind = OwnerPerson
+	case o.WorkerJobID != "":
 		o.Kind = OwnerJob
-	} else {
+	default:
 		o.Kind = OwnerSession
 	}
 	return o
 }
 
 func (o Owner) Destination() string {
+	if o.Kind == OwnerPerson {
+		return "run"
+	}
 	if strings.TrimSpace(o.WorkerJobID) != "" {
 		return "job"
 	}
 	return "session"
 }
 
+// WatchRootGrant captures one authorized root mapping frozen at registration.
+type WatchRootGrant struct {
+	Label         string `json:"label"`
+	RootID        string `json:"root_id,omitempty"`
+	Path          string `json:"path"`
+	BranchID      string `json:"branch_id,omitempty"`
+	PrivateBranch bool   `json:"private_branch,omitempty"`
+}
+
 // Authority captures workspace and capability scope frozen at registration.
 type Authority struct {
-	WorkspaceID   string   `json:"workspace_id,omitempty"`
-	RootPaths     []string `json:"root_paths,omitempty"`
-	LoopbackPorts []uint16 `json:"loopback_ports,omitempty"`
+	RootSessionID   string           `json:"root_session_id,omitempty"`
+	ProjectDir      string           `json:"project_dir,omitempty"`
+	WorkspaceID     string           `json:"workspace_id,omitempty"`
+	RootPaths       []string         `json:"root_paths,omitempty"`
+	Roots           []WatchRootGrant `json:"roots,omitempty"`
+	LoopbackGranted bool             `json:"loopback_granted,omitempty"`
+	LoopbackPorts   []uint16         `json:"loopback_ports,omitempty"`
 }
 
 // StandingDraft captures an agent-proposed standing watch attached to a session watch.
@@ -164,10 +191,14 @@ type Registration struct {
 	Seq                  int
 	DerivedCommandHandle string
 	InvocationID         string
+	Standing             *StandingDraft
 	Conditions           []awaitstore.Condition
 	Authority            Authority
 	Cursors              map[string]string
 	Lifecycle            Lifecycle
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	EndedAt              *time.Time
 }
 
 // Lifecycle groups mutable watch state and retention metadata.
@@ -176,6 +207,7 @@ type Lifecycle struct {
 	Repeat         bool
 	ExpiresAt      time.Time
 	State          State
+	StateReason    string
 	Outcome        TerminalOutcome
 	SlotReleased   bool
 	MatchSeq       int

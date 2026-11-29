@@ -91,9 +91,10 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		Wake: wake, CompletingJobID: completingJobID, Subject: legID,
 		Worker:            l.workerName(ctx, completingJobID, legID),
 		ProcessHandles:    processHandles,
+		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		WorkerHandles:     workerHandlesFromConditions(lease.Conditions),
 		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID),
-		OverlayPromoteDue: l.overlayPromoteDue(ctx, sessionID),
+		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 		NeedsDecision:     env.HasWorkerDecision(),
 	})
 	condition.Report = processWakeReport(wake, env)
@@ -223,6 +224,10 @@ func (l *WaitSubscriptions) workerName(ctx context.Context, completingJobID, sub
 	return deps.WorkerName(ctx, job)
 }
 
+func (l *WaitSubscriptions) OverlayPromoteDue(ctx context.Context, sessionID string) bool {
+	return l.overlayPromoteDue(ctx, sessionID)
+}
+
 func (l *WaitSubscriptions) overlayPromoteDue(ctx context.Context, sessionID string) bool {
 	deps := l.loopDeps()
 	if deps.HostWakeOverlayPromoteDue == nil {
@@ -251,9 +256,10 @@ func (l *WaitSubscriptions) waitWakeAccepted(
 		Subject:           legID,
 		Worker:            l.workerName(ctx, completingJobID, legID),
 		ProcessHandles:    l.Waits.ActiveProcessHandles(sessionID),
+		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		WorkerHandles:     l.Waits.activeWorkerHandles(sessionID),
 		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID),
-		OverlayPromoteDue: l.overlayPromoteDue(ctx, sessionID),
+		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 		NeedsDecision:     env.HasWorkerDecision(),
 	}
 	return waitEventMatches(triggers, in)
@@ -266,8 +272,9 @@ func (l *WaitSubscriptions) matchesActiveWait(ctx context.Context, sessionID str
 		Wake: pending.wake, CompletingJobID: pending.completingJobID, Subject: pending.legID,
 		Worker:         l.workerName(ctx, pending.completingJobID, pending.legID),
 		ProcessHandles: l.Waits.ActiveProcessHandles(sessionID), WorkerHandles: l.Waits.activeWorkerHandles(sessionID),
+		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, pending.completingJobID),
-		OverlayPromoteDue: l.overlayPromoteDue(ctx, sessionID), NeedsDecision: pending.env.HasWorkerDecision(),
+		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID), NeedsDecision: pending.env.HasWorkerDecision(),
 	})
 	return matched
 }

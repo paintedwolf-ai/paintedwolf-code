@@ -24,13 +24,41 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	if err != nil {
 		return RegisterReceipt{}, err
 	}
-	if s.isTreeStopping(normalized.Owner.SessionID) {
+	if isTreeStopping(s, normalized.Owner.SessionID) {
 		return RegisterReceipt{}, ErrSessionStopped
 	}
 	initialMatches, err := collectInitialProcessMatches(ctx, s, normalized)
 	if err != nil {
 		return RegisterReceipt{}, err
 	}
+	if normalized.Repeat || len(initialMatches) == 0 {
+		outMatches, oErr := collectInitialProcessOutputMatches(ctx, s, &normalized)
+		if oErr != nil {
+			return RegisterReceipt{}, oErr
+		}
+		initialMatches = append(initialMatches, outMatches...)
+	}
+	if normalized.Repeat || len(initialMatches) == 0 {
+		coordMatches, coordCursors, cErr := collectInitialCoordinatorMatches(ctx, s, normalized)
+		if cErr != nil {
+			return RegisterReceipt{}, cErr
+		}
+		for k, v := range coordCursors {
+			normalized.Cursors[k] = v
+		}
+		initialMatches = append(initialMatches, coordMatches...)
+	}
+	initialManifests, gapMatch, sourceLostOnInit, bErr := initFileAndGitBaselines(ctx, s, &normalized)
+	if bErr != nil {
+		return RegisterReceipt{}, bErr
+	}
+	if gapMatch != nil {
+		initialMatches = append(initialMatches, *gapMatch)
+	}
+	if !normalized.Repeat && len(initialMatches) > 1 {
+		initialMatches = initialMatches[:1]
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RegisterReceipt{}, err
@@ -47,19 +75,40 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	if err != nil {
 		return RegisterReceipt{}, err
 	}
+	if !replayed {
+		publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision)
+	}
 	if err := tx.Commit(); err != nil {
 		return RegisterReceipt{}, err
 	}
-	if !replayed && reg.Lifecycle.State == StateLive {
-		s.heap.Upsert(KindWatchExpiry, reg.WatchID, reg.Lifecycle.ExpiresAt)
+	if !replayed {
+		NotifyEvents(s)
+		for altIdx, snap := range initialManifests {
+			s.manifests.set(reg.WatchID, altIdx, snap)
+		}
+		if sourceLostOnInit {
+			_ = s.MarkSourceLost(ctx, reg.WatchID)
+			receipt.State = string(StateTerminal)
+		} else if reg.Lifecycle.State == StateLive {
+			s.heap.Upsert(KindWatchExpiry, reg.WatchID, reg.Lifecycle.ExpiresAt)
+			scheduleWatchTimer(s, reg)
+			subscribeWatchSampler(s, reg, now)
+		}
 	}
 	if !replayed && len(initialMatches) > 0 {
-		receipt = s.reconcileInitialProcessClaims(ctx, reg, receipt, initialMatches)
+		receipt = reconcileInitialProcessClaims(s, ctx, reg, receipt, initialMatches)
+	}
+	if receipt.StandingDraft {
+		overlaps := s.Standing().Overlapping(ctx, normalized.Owner.ProjectID, normalized.Conditions)
+		if overlaps == nil {
+			overlaps = []OverlappingStandingWatch{}
+		}
+		receipt.OverlappingStanding = overlaps
 	}
 	return receipt, nil
 }
 
-func (s *Store) reconcileInitialProcessClaims(ctx context.Context, reg Registration, receipt RegisterReceipt, initial []MatchInput) RegisterReceipt {
+func reconcileInitialProcessClaims(s *Store, ctx context.Context, reg Registration, receipt RegisterReceipt, initial []MatchInput) RegisterReceipt {
 	for _, m := range initial {
 		if m.SourceKind != ConditionProcessDone {
 			continue
@@ -70,10 +119,10 @@ func (s *Store) reconcileInitialProcessClaims(ctx context.Context, reg Registrat
 			continue
 		}
 		if decision.TransferredKick && handle != "" {
-			s.notifyProcessKickTransfer(reg.Owner.SessionID, handle)
+			notifyProcessKickTransfer(s, reg.Owner.SessionID, handle)
 		}
 		if handle != "" {
-			s.notifyProcessObserve(reg.Owner.SessionID, handle)
+			notifyProcessObserve(s, reg.Owner.SessionID, handle)
 		}
 		if decision.AlreadyAdmitted && decision.ExistingReceiptID != "" {
 			if _, err := s.db.ExecContext(ctx, `UPDATE watch_matches
@@ -152,6 +201,9 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 	if req.Cursors == nil {
 		req.Cursors = map[string]string{}
 	}
+	if hasTimer && req.Cursors[timerAnchorCursorKey] == "" {
+		req.Cursors[timerAnchorCursorKey] = now.UTC().Format(time.RFC3339Nano)
+	}
 	if req.Standing != nil {
 		if raw, err := json.Marshal(req.Standing); err == nil {
 			req.Cursors[standingDraftCursorKey] = string(raw)
@@ -168,21 +220,26 @@ func (s *Store) DismissedStandingDraftHandle(ctx context.Context, sessionID stri
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" || len(conditions) == 0 {
 		return "", nil
 	}
-	condBytes, err := json.Marshal(conditions)
+	rows, err := s.db.QueryContext(ctx, `SELECT handle, conditions_json FROM watch_registrations
+		WHERE session_id = ? AND terminal_outcome = 'dismissed'
+		  AND (standing_draft IS NOT NULL OR json_extract(cursors_json, '$._standing_draft') IS NOT NULL)
+		ORDER BY seq DESC`,
+		strings.TrimSpace(sessionID))
 	if err != nil {
 		return "", err
 	}
-	var handle string
-	err = s.db.QueryRowContext(ctx, `SELECT handle FROM watch_registrations
-		WHERE session_id = ? AND terminal_outcome = 'dismissed'
-		  AND conditions_json = ?
-		  AND json_extract(cursors_json, '$._standing_draft') IS NOT NULL
-		ORDER BY seq DESC LIMIT 1`,
-		strings.TrimSpace(sessionID), string(condBytes)).Scan(&handle)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var handle, condJSON string
+		if err := rows.Scan(&handle, &condJSON); err != nil {
+			return "", err
+		}
+		var stored []awaitstore.Condition
+		if json.Unmarshal([]byte(condJSON), &stored) == nil && StandingConditionsEqual(stored, conditions) {
+			return handle, nil
+		}
 	}
-	return handle, err
+	return "", rows.Err()
 }
 
 func isTerminalCondition(cond awaitstore.Condition) bool {
@@ -211,7 +268,7 @@ func collectInitialProcessMatches(ctx context.Context, s *Store, req RegisterReq
 				continue
 			}
 			seen[handle] = true
-			fact, done, err := s.lookupProcess(ctx, req.Owner.SessionID, handle)
+			fact, done, err := lookupProcess(s, ctx, req.Owner.SessionID, handle)
 			if err != nil {
 				return nil, err
 			}
@@ -303,13 +360,22 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 		repeatInt = 1
 	}
 
+	var standingJSON string
+	if req.Standing != nil {
+		rawDraft, dErr := json.Marshal(req.Standing)
+		if dErr != nil {
+			return RegisterReceipt{}, Registration{}, false, dErr
+		}
+		standingJSON = string(rawDraft)
+	}
+
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_registrations (
 		watch_id, project_id, owner_kind, session_id, worker_job_id, handle, seq,
-		derived_command_handle, creating_invocation_id, conditions_json, authority_json,
+		derived_command_handle, creating_invocation_id, standing_draft, conditions_json, authority_json,
 		cursors_json, delivery, repeat, expires_at, state, created_at, updated_at
-	) VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, 'live', ?, ?)`,
+	) VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, 'live', ?, ?)`,
 		watchID, req.Owner.ProjectID, string(req.Owner.Kind), req.Owner.SessionID, req.Owner.WorkerJobID,
-		handle, seq, req.DerivedCommandHandle, req.InvocationID, string(condBytes), string(authBytes),
+		handle, seq, req.DerivedCommandHandle, req.InvocationID, standingJSON, string(condBytes), string(authBytes),
 		string(cursorBytes), string(req.Delivery), repeatInt, expStr, nowStr, nowStr,
 	); err != nil {
 		return RegisterReceipt{}, Registration{}, false, err
@@ -350,7 +416,7 @@ func buildRegisterReceipt(reg Registration, pending int) RegisterReceipt {
 		PendingMatches: pending,
 		Hint:           "When you need this result, pass this condition to wait.",
 	}
-	if reg.Cursors[standingDraftCursorKey] != "" {
+	if reg.Standing != nil || reg.Cursors[standingDraftCursorKey] != "" {
 		out.StandingDraft = true
 		out.OverlappingStanding = []OverlappingStandingWatch{}
 	}

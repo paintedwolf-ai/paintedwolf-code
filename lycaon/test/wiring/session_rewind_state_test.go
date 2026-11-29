@@ -138,6 +138,7 @@ func implementBatchSeq(t *testing.T, h *Harness, ctx context.Context, sessionID 
 // coordinator reads pending-overlay state out of.
 func TestRewindPastAWorkerDispatchLeavesNoGhostState(t *testing.T) {
 	h := BuildForTest(t)
+	h.Start(t)
 	ctx := h.OwnerCtx(t, context.Background())
 	projectDir := t.TempDir()
 	WriteTestProjectApprovalsAllowWrite(t, projectDir)

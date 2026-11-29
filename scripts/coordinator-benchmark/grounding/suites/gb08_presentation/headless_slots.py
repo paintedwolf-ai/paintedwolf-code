@@ -12,8 +12,7 @@ from grounding.delivery_log import GROUNDED_VERDICTS, ProductVerdict, SurfaceOut
 from grounding.friction_probe import probe_store_db
 from grounding.reference_resolver import Citation, PermittedScope
 from grounding.sidecar_driver import IsolatedSidecarProcess, ScriptedTurn, run_scripted_session
-from .diagnostic import audit_refusal_feedback, run_dev_diagnostic
-from .pilot import _extract_repair_feedback_offers
+from .feedback_audit import run_dev_diagnostic
 from .execution_plan import GB08RunUnit
 
 
@@ -74,18 +73,6 @@ def _extract_last_closeout(art: Any, db_path: pathlib.Path, session_id: str) -> 
                     closeout = {"content": content, "grounding": m["grounding"]}
                 break
     return (closeout if isinstance(closeout, dict) else {}), content
-
-
-def _extract_repair_feedback_text(raw_pending_requests: list[dict[str, Any]]) -> str:
-    if not raw_pending_requests:
-        return ""
-    last_req = raw_pending_requests[-1]
-    parts: list[str] = []
-    for msg in last_req.get("messages") or ():
-        content = str(msg.get("content") or "")
-        if "Observed handles:" in content or "per rejected citation" in content or "CITATION" in content:
-            parts.append(content)
-    return "\n".join(parts)
 
 
 def _run_wire_slot(
@@ -375,16 +362,18 @@ def _run_feedback_slot(
 
     if selector == "P03-01-feedback-unknown-handle-admissible-samples":
         bad_reply = "Verified [read#1:3] and claimed [read#99:99]."
-        expected_offender_token = "read#99"
+        expected_offenders = {"read#99:99"}
     elif selector == "P03-02-feedback-uncovered-range-offender-named":
         bad_reply = "Claimed uncovered line [read#1:99]."
-        expected_offender_token = "read#1"
+        expected_offenders = {"read#1:99", "app.go:99", "read#1 app.go:99"}
     elif selector == "P03-03-feedback-excerpt-mismatch-offender-named":
         bad_reply = 'Claimed wrong excerpt [read#1:3 "nonexistent_symbol()"].'
-        expected_offender_token = "read#1"
+        expected_offenders = {
+            f'{subject}:3 ("nonexistent_symbol()")' for subject in ("read#1", "app.go", "read#1 app.go")
+        }
     else:  # P03-04-feedback-wrong-path-offender-named
         bad_reply = "Claimed wrong path [read#1 wrong.go:3]."
-        expected_offender_token = "wrong.go"
+        expected_offenders = {"wrong.go:3", "read#1 wrong.go:3"}
 
     art = run_scripted_session(
         client,
@@ -406,43 +395,47 @@ def _run_feedback_slot(
     after = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
     delta = after.delta_observed(before)
 
-    offered, _ = _extract_repair_feedback_offers(art.raw_pending_requests)
-    feedback_blob = _extract_repair_feedback_text(art.raw_pending_requests)
-    offender_named = expected_offender_token in feedback_blob
-    audit = audit_refusal_feedback(
-        art.delivery_log,
-        offered_handles=offered,
-        named_offenders=(expected_offender_token,) if offender_named else (),
-        actual_failing_citations=(expected_offender_token,),
-    )
-
-    divergences: list[str] = []
+    failed_offenders = {
+        offender
+        for closeout in art.product_closeouts
+        for check in (closeout.get("grounding") or {}).get("checks", ())
+        if check.get("kind") == "citation" and check.get("status") == "failed"
+        for offender in check.get("failed", ())
+        if isinstance(offender, str) and offender
+    }
+    named_offenders = {offender for offender in failed_offenders if not offender.startswith(":")}
+    misnamed = named_offenders - expected_offenders
+    reasons = ["feedback_offered_handles_not_exposed"]
+    if not named_offenders or named_offenders != failed_offenders:
+        reasons.append("offender_identity_not_exposed")
+    divergences = ["unverifiable_by_type", *reasons]
     if not after.is_complete():
         divergences.append(f"d10_incomplete:{after.unknown_counters()}")
-    if not feedback_blob.strip():
-        divergences.append("missing_serialized_repair_feedback")
-    if not offender_named:
-        divergences.append(f"expected_offender_not_named:{expected_offender_token}")
-    if not audit.passed:
-        if audit.inadmissible_samples:
-            divergences.append(f"inadmissible_feedback_samples:{list(audit.inadmissible_samples)}")
-        if audit.misnamed_offenders:
-            divergences.append(f"misnamed_feedback_offenders:{list(audit.misnamed_offenders)}")
+    if misnamed:
+        divergences.append("typed_feedback_offender_mismatch")
+    last_request = art.raw_pending_requests[-1] if art.raw_pending_requests else {}
+    rendered = [
+        {"message_id": message.get("id"), "content": message.get("content")}
+        for message in last_request.get("messages", ())
+        if message.get("host_signal_id") == "coordinator.citation.grounding"
+    ]
 
     return {
         "session_id": sid,
-        "passed": len(divergences) == 0,
+        "passed": False,
         "divergences": divergences,
         "d10_before": before.to_dict(),
         "d10_after": after.to_dict(),
         "d10_delta": delta,
         "feedback_audit": {
-            "passed": audit.passed,
-            "offered_handles": offered,
-            "expected_offender_token": expected_offender_token,
-            "offender_named": offender_named,
-            "inadmissible_samples": list(audit.inadmissible_samples),
-            "misnamed_offenders": list(audit.misnamed_offenders),
+            "passed": False,
+            "status": "unverifiable_by_type",
+            "reason_codes": reasons,
+            "expected_offenders": sorted(expected_offenders),
+            "observed_offenders": sorted(failed_offenders),
+            "offender_verified": bool(named_offenders) and named_offenders == failed_offenders and not misnamed,
+            "misnamed_offenders": sorted(misnamed),
+            "rendered_feedback": rendered,
         },
         "artifact": art.to_dict(),
     }
