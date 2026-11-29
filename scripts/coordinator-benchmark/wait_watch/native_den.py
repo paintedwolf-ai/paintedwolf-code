@@ -7,16 +7,11 @@ import pathlib
 import platform
 import shutil
 import subprocess
+import tempfile
 import time
 from typing import Any
 
 from wait_watch.observers import DenObserver
-
-LINUX_PREFLIGHT_REF = (
-    "/Users/cdbeckman/.local/share/paintedwolf-portable-command-bug-bash/"
-    "evidence/linux-noble-desktop-preflight/"
-)
-
 
 def _file_sha256(path: pathlib.Path) -> str:
     if not path.is_file():
@@ -37,7 +32,7 @@ def _run_linux_smoke(out_dir: pathlib.Path, *, window_title: str = "Painted Wolf
             surface="linux-xvfb-gtk",
             os_name="Linux",
             blocked_reason="DISPLAY is not set; run inside the Ubuntu Noble desktop guest under Xvfb",
-            os_error=f"missing DISPLAY (see {LINUX_PREFLIGHT_REF})",
+            os_error="missing DISPLAY",
         ).snapshot()
 
     xdotool = shutil.which("xdotool")
@@ -68,7 +63,7 @@ def _run_linux_smoke(out_dir: pathlib.Path, *, window_title: str = "Painted Wolf
         check=False,
     )
     window_id = (win_proc.stdout.strip().splitlines() or [""])[0]
-    if win_proc.returncode != 0 or not window_id:
+    if win_proc.returncode != 0 or not (window_id.isascii() and window_id.isdecimal()):
         return DenObserver(
             status="blocked",
             surface="linux-xvfb-gtk",
@@ -100,20 +95,44 @@ def _run_linux_smoke(out_dir: pathlib.Path, *, window_title: str = "Painted Wolf
 
     before_tree = _snapshot_atspi()
     actions = [{"kind": "keyboard", "key": "Tab", "ts_ns": time.time_ns()}]
-    subprocess.run([xdotool, "windowfocus", "--sync", window_id], check=False)
-    subprocess.run([xdotool, "key", "--window", window_id, "Tab"], check=False)
+    for command in (["windowfocus", "--sync", window_id], ["key", "--window", window_id, "Tab"]):
+        navigation = subprocess.run([xdotool, *command], capture_output=True, text=True, check=False)
+        if navigation.returncode != 0:
+            return DenObserver(
+                status="blocked",
+                surface="linux-xvfb-gtk",
+                os_name="Linux",
+                window_id=window_id,
+                blocked_reason="native Den keyboard navigation failed",
+                os_error=(navigation.stderr or f"xdotool {command[0]} exited {navigation.returncode}").strip(),
+            ).snapshot()
     time.sleep(0.3)
     after_tree = _snapshot_atspi()
+    if not before_tree or not after_tree:
+        return DenObserver(
+            status="blocked",
+            surface="linux-xvfb-gtk",
+            os_name="Linux",
+            window_id=window_id,
+            before_tree=before_tree,
+            after_tree=after_tree,
+            blocked_reason="native Den accessibility tree was not visible before and after navigation",
+        ).snapshot()
 
     screenshot_path = out_dir / "native-den-linux.png"
+    screenshot_sha = ""
     xwd = shutil.which("xwd")
     convert = shutil.which("convert")
     if xwd and convert:
-        subprocess.run(
-            f"{xwd} -silent -id {window_id} | {convert} xwd:- {screenshot_path}",
-            shell=True,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory(dir=out_dir) as scratch, tempfile.TemporaryFile() as capture:
+            dump = subprocess.run([xwd, "-silent", "-id", window_id], stdout=capture, check=False)
+            if dump.returncode == 0:
+                capture.seek(0)
+                rendered = pathlib.Path(scratch) / screenshot_path.name
+                image = subprocess.run([convert, "xwd:-", str(rendered)], stdin=capture, check=False)
+                if image.returncode == 0 and rendered.is_file() and rendered.stat().st_size:
+                    rendered.replace(screenshot_path)
+                    screenshot_sha = _file_sha256(screenshot_path)
 
     pid_proc = subprocess.run([xdotool, "getwindowpid", window_id], capture_output=True, text=True, check=False)
     exe_sha = ""
@@ -131,8 +150,8 @@ def _run_linux_smoke(out_dir: pathlib.Path, *, window_title: str = "Painted Wolf
         before_tree=before_tree,
         actions=actions,
         after_tree=after_tree,
-        screenshot_path=str(screenshot_path) if screenshot_path.is_file() else "",
-        screenshot_sha256=_file_sha256(screenshot_path),
+        screenshot_path=str(screenshot_path) if screenshot_sha else "",
+        screenshot_sha256=screenshot_sha,
     ).snapshot()
 
 
@@ -188,10 +207,24 @@ def _run_macos_smoke(out_dir: pathlib.Path, *, app_name: str = "Painted Wolf Cod
         ).snapshot()
 
     win_name = proc.stdout.strip()
+    if not win_name:
+        return DenObserver(
+            status="blocked",
+            surface="macos-tauri-wkwebview",
+            os_name="Darwin",
+            blocked_reason="native Den navigation returned no window name",
+        ).snapshot()
+
     screenshot_path = out_dir / "native-den-macos.png"
+    screenshot_sha = ""
     screencapture = shutil.which("screencapture")
     if screencapture:
-        subprocess.run([screencapture, "-x", str(screenshot_path)], capture_output=True, check=False)
+        with tempfile.TemporaryDirectory(dir=out_dir) as scratch:
+            rendered = pathlib.Path(scratch) / screenshot_path.name
+            capture = subprocess.run([screencapture, "-x", str(rendered)], capture_output=True, check=False)
+            if capture.returncode == 0 and rendered.is_file() and rendered.stat().st_size:
+                rendered.replace(screenshot_path)
+                screenshot_sha = _file_sha256(screenshot_path)
 
     return DenObserver(
         status="passed",
@@ -201,8 +234,8 @@ def _run_macos_smoke(out_dir: pathlib.Path, *, app_name: str = "Painted Wolf Cod
         before_tree=[["window", win_name]],
         actions=[{"kind": "keyboard", "key": "Tab", "key_code": 48, "ts_ns": time.time_ns()}],
         after_tree=[["window", win_name]],
-        screenshot_path=str(screenshot_path) if screenshot_path.is_file() else "",
-        screenshot_sha256=_file_sha256(screenshot_path),
+        screenshot_path=str(screenshot_path) if screenshot_sha else "",
+        screenshot_sha256=screenshot_sha,
     ).snapshot()
 
 

@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         result = run_native_smoke(out_dir)
         _write_json(out_dir / "native-den-smoke.json", result)
         print(json.dumps(result, indent=2, sort_keys=True))
-        return 0 if result.get("status") in {"passed", "blocked"} else 1
+        return 0 if result.get("status") == "passed" else 1
 
     if args.case is not None:
         out_dir = args.out or pathlib.Path(f"out/{args.case}")
