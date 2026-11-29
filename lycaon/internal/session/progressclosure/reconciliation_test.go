@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -186,6 +187,18 @@ func TestAcknowledgeResultsResolvesOpenClosedAndRejectsForeign(t *testing.T) {
 	testutil.FailErr(t, "decode idempotent result", json.Unmarshal([]byte(body), &result))
 	if !slices.Equal(result.AcknowledgedResults, []string{handle}) {
 		t.Fatalf("acknowledged_results after close = %v, want [%s]", result.AcknowledgedResults, handle)
+	}
+}
+
+func TestUnsettledJobDoesNotAdvertiseAnAcknowledgementHandle(t *testing.T) {
+	f := newAckFixture(t)
+	progresstest.SeedRows(t, f.store, "session", progress.RowSpec{Label: "Deliver"})
+	f.closure.Arm(t.Context(), "session", "job-without-a-settled-round")
+	if _, armed := f.closure.Baseline("session"); armed {
+		t.Fatal("unsettled job armed the progress gate")
+	}
+	if got := f.closure.UnaccountedResults("session"); len(got) != 0 {
+		t.Fatalf("unsettled job exposed result handles: %+v", got)
 	}
 }
 
