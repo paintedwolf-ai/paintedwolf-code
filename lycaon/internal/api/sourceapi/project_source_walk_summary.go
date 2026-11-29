@@ -22,7 +22,7 @@ func (s *History) HandleGetProjectSourceWalkSummary(w http.ResponseWriter, r *ht
 	if !ok {
 		return
 	}
-	project, ok = requestscope.ProjectForRequest(s.SessionStore, s.responses, w, r, project)
+	project, ok = requestscope.ProjectForRequest(s.SessionQueries, s.responses, w, r, project)
 	if !ok {
 		return
 	}
@@ -109,7 +109,7 @@ func (s *History) HandleListProjectSourceWalk(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if query.currentTurn {
-		turnSource, err := s.SessionStore.ReadSourceTurn(r.Context(), bas.SessionID, 0)
+		turnSource, err := s.TranscriptQueries.ReadSourceTurn(r.Context(), bas.SessionID, 0)
 		turn := turnSource.Number
 		if err != nil {
 			s.responses.InternalError(w, r, err)
@@ -238,7 +238,7 @@ func (s *History) scopeProjectForWalk(w http.ResponseWriter, r *http.Request, p 
 		}
 		sessionID = bas.SessionID
 	}
-	scoped, ok := requestscope.ProjectForSession(s.SessionStore, s.responses, w, r, p, sessionID)
+	scoped, ok := requestscope.ProjectForSession(s.SessionQueries, s.responses, w, r, p, sessionID)
 	return scoped, sessionID, ok
 }
 
@@ -317,6 +317,21 @@ func mapSourceCommandWindow(w sourceledger.CommandWindow) *wire.SourceCommandWin
 	if !w.EndedTS.IsZero() {
 		ended := w.EndedTS
 		out.EndedAt = &ended
+	}
+	for _, folder := range w.Coverage {
+		out.Coverage = append(out.Coverage, mapSourceWindowCoverage(folder))
+	}
+	return out
+}
+
+func mapSourceWindowCoverage(folder sourceledger.FolderCoverage) wire.SourceWindowFolderCoverage {
+	out := wire.SourceWindowFolderCoverage{RootID: folder.RootID, Path: folder.Path, Coverage: folder.State, OmittedBoundaries: folder.OmittedBoundaries}
+	if folder.Reason != "" {
+		reason := folder.Reason
+		out.Reason = &reason
+	}
+	for _, boundary := range folder.Boundaries {
+		out.Boundaries = append(out.Boundaries, wire.SourceWindowBoundary{Path: boundary.Path, Reason: boundary.Reason})
 	}
 	return out
 }

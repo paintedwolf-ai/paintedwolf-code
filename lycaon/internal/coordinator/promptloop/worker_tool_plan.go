@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -83,13 +84,13 @@ func (l *promptContext) coordinatorToolsForTurn(
 	sess *api.Session,
 	profileID string,
 	history []api.Message,
-	userPrompt string,
+
 	iterIndex, maxIter int,
 	frame inject.CoordinatorTurnFrame,
 	st *promptLoopTurnState,
-) ([]tools.ToolMeta, toolsurface.Plan, string, error) {
+) (TurnTools, error) {
 	if l == nil {
-		return nil, toolsurface.Plan{}, "", nil
+		return TurnTools{ProfileID: profileID}, nil
 	}
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true
@@ -98,8 +99,9 @@ func (l *promptContext) coordinatorToolsForTurn(
 	if guard.IsCoordinatorProfile(profileID) {
 		surfaceID = l.resolveTurnProfile(ctx, sess, history, frame).SurfaceID
 	}
+	out := TurnTools{ProfileID: profileID, SurfaceID: surfaceID}
 	if l.Deps.Policy == nil {
-		return nil, toolsurface.Plan{}, surfaceID, nil
+		return out, nil
 	}
 	listCtx := ctx
 	if surfaceID != "" {
@@ -114,7 +116,11 @@ func (l *promptContext) coordinatorToolsForTurn(
 		all = l.appendActivatedOpenWorldMetas(all, activated)
 	}
 	if profileID != prompts.CoordinatorProfileID {
+		all = l.askEnabledMCPMetas(ctx, sess, all)
 		plan := l.compileWorkerToolPlan(ctx, sess, all, activated)
+		if sess != nil && sess.Mode == api.SessionModeAsk {
+			plan = clampAskMode(plan, all)
+		}
 		filtered := make([]tools.ToolMeta, 0, len(all))
 		for _, meta := range all {
 			if plan.Immediate(meta.Name) {
@@ -129,23 +135,74 @@ func (l *promptContext) coordinatorToolsForTurn(
 			}
 			plan = toolsurface.Compile(names, nil)
 		}
-		return trimPromptToolMetas(filtered), plan, "", nil
+		out.Metas, out.Plan = trimPromptToolMetas(filtered), plan
+		out.DeferredSchemas = deferredToolSchemas(plan, all, nil, false, nil)
+		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
 	rootCount := l.projectRootCount(ctx, sess)
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
-		return nil, toolsurface.Plan{}, surfaceID, fmt.Errorf("compile coordinator tool surface %q: %w", surfaceID, err)
+		return out, fmt.Errorf("compile coordinator tool surface %q: %w", surfaceID, err)
 	}
 	taskAllowlist := taskSpawnAllowlistForTurn(frame)
+	ask := sess != nil && sess.Mode == api.SessionModeAsk
+	if ask {
+		taskAllowlist = readOnlySpawnAllowlist(taskAllowlist)
+		plan = addAskWorkflowTools(plan, frame.RunContext, rootCount)
+	}
 	openWorld := plan.Immediate("request_tools")
 	if openWorld {
 		all = appendMissingMetas(all, l.liveMCPMetas())
 	}
+	all = l.askEnabledMCPMetas(ctx, sess, all)
 	mcpPlan := l.mcpToolPlan(ctx, sess, all, activated)
 	plan = l.compileRuntimeToolPlan(plan, frame.RunContext, all, activated, mcpPlan, openWorld, sess)
 	plan = filterToolPlanForRootCount(plan, rootCount)
-	return trimCoordinatorToolMetasForPlan(plan, all, taskAllowlist, phaseVerdictSchema(frame)), plan, surfaceID, nil
+	if ask {
+		plan = clampAskMode(plan, all)
+		if frame.RunContext.RunID == "" {
+			plan = plan.Without("ask_user")
+		}
+		all = ProjectAskToolMetas(all)
+	}
+	verdict := phaseVerdictSchema(frame)
+	out.Metas, out.Plan = trimCoordinatorToolMetasForPlan(plan, all, taskAllowlist, verdict), plan
+	out.DeferredSchemas = deferredToolSchemas(plan, all, taskAllowlist, true, verdict)
+	return out, nil
+}
+
+// deferredToolSchemas projects the provider schemas of the plan's deferred
+// tools as a load would offer them.
+func deferredToolSchemas(plan toolsurface.Plan, all []tools.ToolMeta, taskAllowlist []string, coordinator bool, verdict map[string]any) map[string]map[string]any {
+	if len(plan.DeferredNames()) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]any)
+	for _, meta := range all {
+		if !plan.Deferred(meta.Name) {
+			continue
+		}
+		if meta.Name == "submit_verdict" && verdict != nil {
+			meta.ArgsSchema = verdict
+		}
+		proj := tools.ProjectProviderToolMeta(meta)
+		if coordinator {
+			switch meta.Name {
+			case "task":
+				if taskAllowlist != nil && len(taskAllowlist) == 0 {
+					continue
+				}
+				proj = guard.ApplySpawnAllowlistSchema(proj, taskAllowlist)
+			case "instruct_worker":
+				proj = guard.ApplySpawnAllowlistSchema(proj, taskAllowlist)
+			}
+		}
+		if proj.ArgsSchema != nil {
+			out[meta.Name] = jsonvalue.CloneMap(proj.ArgsSchema)
+		}
+	}
+	return out
 }
 
 func filterToolPlanForRootCount(plan toolsurface.Plan, rootCount int) toolsurface.Plan {

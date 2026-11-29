@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-
 	"github.com/lycaon/lycaon/internal/api/capabilityadmin"
 	"github.com/lycaon/lycaon/internal/api/extensionadmin"
 	"github.com/lycaon/lycaon/internal/api/gitadmin"
@@ -38,15 +37,16 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 	}
 	requireDependencies(deps)
 	s := &Server{
-		responses:      httpio.Responder{Logger: logger, Notices: deps.Core.UserNotices},
-		apiToken:       strings.TrimSpace(token),
-		sessionStore:   deps.Core.Store,
+		responses:    httpio.Responder{Logger: logger, Notices: deps.Core.UserNotices},
+		apiToken:     strings.TrimSpace(token),
+		sessionStore: deps.Core.Store.Sessions, peopleStore: deps.Core.Store.People,
 		personActions:  deps.Core.PersonActions,
 		sessions:       deps.Core.Sessions,
 		fileBriefings:  deps.Source.Briefings.Files,
 		repoProvider:   deps.Source.RepoProvider,
 		events:         deps.Host.Events,
 		eventPublisher: deps.Host.EventPublisher,
+		eventOutbox:    deps.Host.EventOutbox,
 		presence:       deps.Host.Presence,
 		storagePaths: storagePaths{
 			dataDir:          strings.TrimSpace(deps.Storage.DataDir),
@@ -59,14 +59,14 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 			minDenVersion:      strings.TrimSpace(deps.Storage.MinDenVersion),
 		},
 	}
-	s.Admin.SessionView = sessionview.New(sessionview.Projector{Workflows: deps.Workflow.Workflows, Store: deps.Core.Store, Sessions: deps.Core.Sessions, Projects: deps.Core.Projects})
+	s.Admin.SessionView = sessionview.New(sessionview.Projector{Workflows: deps.Workflow.Workflows, Evidence: deps.Core.Store.Evidence, Sessions: deps.Core.Sessions, Projects: deps.Core.Projects})
 	s.Admin.Git = gitadmin.New(&s.responses, gitadmin.Deps{
 		Board: deps.Workflow.Board, CommitDrafter: deps.Providers.CommitDrafter, LLMService: deps.Providers.LLM, ProjectRegistry: deps.Core.Projects,
 		RepoSetCache: deps.Workflow.RepoSetCache, SessionStore: deps.Core.Store, Sessions: deps.Core.Sessions, DataDir: s.dataDir,
 	})
 	var attachmentStore func(context.Context, string) (blobstore.Store, bool)
 	var tryRunPromotion func(context.Context, string)
-	s.Sources = sourceapi.New(&s.responses, &s.background, sourceOperations, sourceapi.Deps{
+	s.Sources = sourceapi.New(&s.responses, &s.background, sourceOperations, sourceapi.Deps{Branches: deps.Workflow.Branches,
 		Git: &s.Admin.Git, MutationGate: deps.Core.MutationGate,
 		CatalogSnapshot: deps.Source.CatalogSnapshot, WatchNeedsSeed: deps.Source.WatchNeedsSeed,
 		EditorClients: deps.Source.EditorClients, EditorDocuments: deps.Source.EditorDocuments, ProjectViews: deps.Source.ProjectViews, Events: deps.Host.Events,
@@ -83,7 +83,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		VisualStore: deps.Source.VisualStore, Sources: &s.Sources, Video: deps.Source.Video,
 		GrantedPaths: deps.Approvals.Authority.GrantedPaths,
 	})
-	s.Admin.SessionAdmin = sessionadmin.New(&s.responses, &s.background, sessionadmin.Deps{
+	s.Admin.SessionAdmin = sessionadmin.New(&s.responses, &s.background, sessionadmin.Deps{Branches: deps.Workflow.Branches,
 		Checkpoints: deps.Approvals.Checkpoints, EventPublisher: deps.Host.EventPublisher, Events: deps.Host.Events,
 		Invocations: deps.Core.Invocations, LLMService: deps.Providers.LLM, Preview: deps.Host.Preview,
 		ProgressStore: deps.Source.ProgressStore, Projects: deps.Core.Projects, ProjectRules: deps.Source.ProjectRules, Store: deps.Core.Store,
@@ -105,7 +105,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 	s.Admin.Extensions = extensionadmin.New(&s.responses, &s.background, extensionadmin.Deps{
 		Owner: &extensionstate.Owner{Views: deps.Extensions.ExtensionViews, Scanners: deps.Extensions.ExtensionScanners,
 			Journal: deps.Extensions.ExtensionJournal}, Runtime: deps.Extensions.Contributions, Events: deps.Host.Events, MCPRegistry: deps.External.MCP,
-		ModuleRoot: deps.Storage.ModuleRoot, Projects: deps.Core.Projects, Store: deps.Core.Store, Sessions: deps.Core.Sessions,
+		ModuleRoot: deps.Storage.ModuleRoot, Projects: deps.Core.Projects, Store: deps.Core.Store.Sessions, Sessions: deps.Core.Sessions,
 		Settings: deps.Core.Settings, Workflow: &s.Admin.Workflow, Prompt: &s.Admin.Prompt, Scan: &s.Admin.Scan,
 	})
 	s.Admin.Project = projectadmin.New(&s.responses, &s.background, projectadmin.Deps{
@@ -124,11 +124,12 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		LLMService: deps.Providers.LLM, ManagedSecrets: deps.Approvals.ManagedSecrets, Projects: deps.Core.Projects, Store: deps.Core.Store,
 		Settings: deps.Core.Settings,
 	})
+	s.Sources.Trees.LocationAccess = s.Admin.Capabilities.Inventory.SourceLocationAccess
 	s.Admin.Settings = settingsadmin.New(&s.responses, settingsadmin.Deps{
 		Pricing: deps.Host.Pricing, Power: deps.Host.HostPower, Events: deps.Host.Events, Projects: deps.Core.Projects,
 		Sessions: deps.Core.Sessions, Service: deps.Core.Settings, Sources: &s.Sources,
 	})
-	s.Admin.modelAdmin = modeladmin.New(deps.Providers.LLM, deps.Core.Projects, deps.Host.Events, &s.responses)
+	s.Admin.Models = modeladmin.New(deps.Providers.LLM, deps.Core.Projects, deps.Host.Events, &s.responses)
 	s.Admin.historyAdmin = historyadmin.New(deps.External.HistoryStorage, &s.responses)
 	s.Admin.mcpAdmin = mcpadmin.New(deps.External.MCP, deps.Core.Projects, &s.responses)
 	s.Admin.researchAdmin = researchadmin.New(&s.responses, researchadmin.Deps{
@@ -165,6 +166,7 @@ func requireDependencies(deps Dependencies) {
 		httpio.Required{Name: "VisualStore", Present: deps.Source.VisualStore != nil},
 		httpio.Required{Name: "WorkerCancel", Present: deps.Workflow.WorkerCancel != nil},
 		httpio.Required{Name: "Workers", Present: deps.Workflow.Workers != nil},
+		httpio.Required{Name: "WorkerBranches", Present: deps.Workflow.Branches != nil},
 	)
 }
 

@@ -1,6 +1,7 @@
 import { createSourceViewsClient } from "../api/source-views-client.ts";
 import type { ProjectRoot, SourceTreeCommand, SourceTreeRow, SourceTreeView, SourceTreeViewUpdate } from "../api/types.ts";
 import { receiveSourceViewEvent } from "../ui/paged-view/source-view-session.ts";
+import { heldLeaseExpiry } from "./source-view-lease.ts";
 
 export const TREE_ROOTS: ProjectRoot[] = [{ id: "r1", path: "/repo", label: "repo", is_primary: true,
   kind: "attached", admitted: true, admission_code: null, added_at: "2026-01-01T00:00:00Z" }];
@@ -12,6 +13,7 @@ export function treeRow(path: string, kind: "file" | "directory" = "file", expan
 /** Scripted host frames keep DOM tests independent of filesystem traversal. */
 export function treeViewFixture(initial = [treeRow(".", "directory", true), treeRow("README.md")]) {
   let id = crypto.randomUUID();
+  const expiresAt = heldLeaseExpiry();
   // The host answers an expired handle as no longer retained.
   const expired = new Set<string>();
   let rows = initial;
@@ -23,6 +25,7 @@ export function treeViewFixture(initial = [treeRow(".", "directory", true), tree
   let intentRevision = 1;
   let workspace = "ws1";
   let intent: SourceTreeView["intent"] = {};
+  let outside: SourceTreeView["outside_locations"] = [];
   const requests: { method: string; path: string; body?: unknown; signal?: AbortSignal | null }[] = [];
   const commands: SourceTreeCommand[] = [];
   let update: ((command: SourceTreeCommand) => void | Promise<void>) | undefined;
@@ -33,11 +36,11 @@ export function treeViewFixture(initial = [treeRow(".", "directory", true), tree
   type Generation = { state: SourceTreeView; revision: string; rows: SourceTreeRow[]; total: number; rowAt: (index: number) => SourceTreeRow; rank?: (path: string) => number };
   // Captured generations remain immutable.
   const retained = new Map<string, Generation>();
-  const state = (): SourceTreeView => ({ kind: "tree", id, workspace_id: workspace, roots: TREE_ROOTS,
+  const state = (): SourceTreeView => ({ kind: "tree", id, workspace_id: workspace, roots: TREE_ROOTS, outside_locations: outside,
     intent_revision: `intent-${intentRevision}`, projection_revision: `projection-${revision}`,
     state: failure ? "failed" : complete ? "ready" : "preparing", extent: { rows: total, complete },
     ...(failure ? { failure: { code: "preparation_failed" as const, message: failure } } : {}),
-    expires_at: "2026-09-15T23:00:00Z", intent, loading_directories: loadingDirectories });
+    expires_at: expiresAt, intent, loading_directories: loadingDirectories });
   // Each projection revision identifies one row sequence.
   const keep = () => {
     const key = `projection-${revision}`;
@@ -66,6 +69,7 @@ export function treeViewFixture(initial = [treeRow(".", "directory", true), tree
     }
     if (method === "POST" && url.pathname.endsWith("/views")) {
       workspace = body?.workspace_id as string ?? "ws1";
+      intent = body?.intent as SourceTreeView["intent"] ?? {};
       if (expired.has(id)) id = crypto.randomUUID();
     }
     if (url.pathname.endsWith("/presentations") && method === "POST") {
@@ -117,6 +121,7 @@ export function treeViewFixture(initial = [treeRow(".", "directory", true), tree
       if (command.kind === "disclose") intent = { ...intent, disclosures: [...(intent.disclosures ?? []), ...command.disclosures] };
       if (command.kind === "filter") intent = { ...intent, filter: command.query };
       if (command.kind === "review") intent = { ...intent, review: command.scope };
+      if (command.kind === "select_chat") intent = { ...intent, chat_id: command.chat_id };
       await update?.(command);
 
       intentRevision++; revision++;
@@ -141,6 +146,7 @@ export function treeViewFixture(initial = [treeRow(".", "directory", true), tree
     /** Ends the current handle; the next create answers with a new view. */
     expire: () => { expired.add(id); revision++; },
     update: (handler: typeof update) => { update = handler; },
+    outside: (locations: SourceTreeView["outside_locations"]) => { outside = locations; },
     read: (handler: typeof read) => { read = handler; },
     rows: (next: SourceTreeRow[]) => { knownRows.clear(); rows = next; rank = undefined; total = rows.length; rowAt = index => next[index]!; },
     large: (count: number, select: typeof rowAt, locate?: (path: string) => number) => { knownRows.clear(); total = count; rowAt = select; rank = locate; },

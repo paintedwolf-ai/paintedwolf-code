@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/oarcopy"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
@@ -52,7 +53,7 @@ func TestPortablePackIsPortable(t *testing.T) {
 		t.Fatal("portable pack loaded no rules")
 	}
 	for _, r := range rules {
-		rep := LintPortability(r)
+		rep := lintPortability(r)
 		if !rep.Portable {
 			t.Errorf("%s is not portable: host_anchor=%q host_facts=%v", r.Qualified(), rep.HostAnchor, rep.HostFacts)
 		}

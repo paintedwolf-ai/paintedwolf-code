@@ -32,7 +32,7 @@ func TestApplySpendCeilingFencesWorkerRound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("applySpendCeiling: %v", err)
 	}
-	if decision.WindDown || st.spendSoftStopGranted {
+	if !decision.WindDown.Empty() || st.spendSoftStopGranted {
 		t.Fatalf("worker got a wind-down round: decision=%+v", decision)
 	}
 	if decision.Finished == nil || decision.Finished.Outcome != promptresult.OutcomeSpendLimit || !st.turnEndedGuidanceReject {
@@ -83,7 +83,7 @@ func TestToollessResponseBoundFallsBackToDefault(t *testing.T) {
 // refuseWorkerProse refuses a worker's tool-less response the way the host's
 // report guard does, so the loop's own bound decides when the round ends.
 func refuseWorkerProse(h *attemptHarness) {
-	h.deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, sess *api.Session, _ []api.Message, _, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
+	h.deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, sess *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
 		if !sess.IsWorkerChild() {
 			return nil, false
 		}

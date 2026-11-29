@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -27,16 +27,14 @@ import (
 
 func checkClosure(
 	opts CatalogValidateOptions,
-	condReg *conditions.ConditionRegistry,
 	path string,
 	m workflowdef.Manifest,
 	overlayRules bool,
 ) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
 	out = append(out, checkInvoke(opts, path, m)...)
-	out = append(out, checkPrompts(opts, path, m)...)
+	out = append(out, checkPrompts(path, m)...)
 	out = append(out, checkKicks(opts, path, m)...)
-	out = append(out, checkReadiness(condReg, path, m)...)
 	out = append(out, checkEvidenceKeys(path, m)...)
 	// Review-loop fixtures exist only in bundled source trees.
 	if opts.Mode == ModeBundled && !overlayRules {
@@ -47,20 +45,8 @@ func checkClosure(
 
 func checkOverlayGateKit(path string, m workflowdef.Manifest) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
-	for _, p := range m.PhaseDefs {
-		for _, id := range collectLeaves(p) {
-			if id == workflowdef.CompleteWhenGatesSatisfied {
-				continue
-			}
-			if strings.HasPrefix(id, workflowdef.CompleteWhenGateSatisfied) {
-				continue
-			}
-			if !workflow.IsGenericGateKitLeaf(id) {
-				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("domain_leaf_on_overlay"),
-					fmt.Sprintf("%s: phases[%s]", path, p.ID),
-					map[string]any{"leaf": id}))
-			}
-		}
+	for _, phase := range m.PhaseDefs {
+		out = append(out, phase.PredicateDiagnostics(fmt.Sprintf("%s: phases[%s]", path, phase.ID), vocabulary.IsPredicate, true)...)
 	}
 	return out
 }
@@ -121,15 +107,15 @@ func checkInvoke(opts CatalogValidateOptions, path string, m workflowdef.Manifes
 	return out
 }
 
-func checkPrompts(opts CatalogValidateOptions, path string, m workflowdef.Manifest) []api.ComposeValidationError {
+func checkPrompts(path string, m workflowdef.Manifest) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
 	for _, p := range m.PhaseDefs {
-		binding, err := workflowdef.ResolveSurfaceBinding(m, p.ID, m.ID, opts.ConfigRoot)
+		binding, err := workflowdef.ResolveSurfaceBinding(m, p.ID, m.ID)
 		if err != nil {
 			continue
 		}
 		if tmpl := strings.TrimSpace(binding.SurfaceTemplate); tmpl != "" {
-			if !promptExists(opts.ConfigRoot, tmpl) {
+			if !promptExists(tmpl) {
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_surface_template"),
 					fmt.Sprintf("%s: phases[%s].surface_template", path, p.ID),
 					map[string]any{"path": tmpl}))
@@ -137,7 +123,7 @@ func checkPrompts(opts CatalogValidateOptions, path string, m workflowdef.Manife
 		}
 		for _, ref := range binding.ModeRefs {
 			modePath := surface.ModeTemplateRef(ref)
-			if !promptExists(opts.ConfigRoot, modePath) {
+			if !promptExists(modePath) {
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_mode_ref"),
 					fmt.Sprintf("%s: phases[%s].mode_refs", path, p.ID),
 					map[string]any{"mode_ref": ref, "path": modePath}))
@@ -147,7 +133,7 @@ func checkPrompts(opts CatalogValidateOptions, path string, m workflowdef.Manife
 	return out
 }
 
-func promptExists(configRoot, rel string) bool {
+func promptExists(rel string) bool {
 	rel = strings.TrimSpace(rel)
 	if rel == "" {
 		return false
@@ -299,25 +285,6 @@ func renderTemplateExistsAny(dirs []extpacks.Source, render string) bool {
 	return false
 }
 
-func checkReadiness(condReg *conditions.ConditionRegistry, path string, m workflowdef.Manifest) []api.ComposeValidationError {
-	var out []api.ComposeValidationError
-	for _, p := range m.PhaseDefs {
-		if p.HumanApproval == nil {
-			continue
-		}
-		leaf := strings.TrimSpace(p.HumanApproval.Readiness)
-		if leaf == "" {
-			continue
-		}
-		if condReg != nil && !condReg.Has(leaf) && !workflowdef.IsKnownGateLeaf(leaf) {
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("unknown_readiness"),
-				fmt.Sprintf("%s: phases[%s].human_approval.readiness", path, p.ID),
-				map[string]any{"leaf": leaf}))
-		}
-	}
-	return out
-}
-
 func checkEvidenceKeys(path string, m workflowdef.Manifest) []api.ComposeValidationError {
 	known := knownEvidenceKeys()
 	var out []api.ComposeValidationError
@@ -374,15 +341,15 @@ func checkReviewLoopBundled(opts CatalogValidateOptions, path string, m workflow
 
 func validateBundledExtras(opts CatalogValidateOptions, condReg *conditions.ConditionRegistry, reg *workflowdef.Registry) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
-	out = append(out, checkAmbient(opts, reg)...)
+	out = append(out, checkAmbient(reg)...)
 	out = append(out, checkSpawnSubset(opts, reg)...)
-	out = append(out, checkGateFeedbackCoverage(opts, reg)...)
-	out = append(out, checkComposePolicy(opts, reg)...)
+	out = append(out, checkGateFeedbackCoverage(reg)...)
+	out = append(out, checkComposePolicy(reg)...)
 	out = append(out, checkTemplates(opts, condReg)...)
 	return out
 }
 
-func checkAmbient(opts CatalogValidateOptions, reg *workflowdef.Registry) []api.ComposeValidationError {
+func checkAmbient(reg *workflowdef.Registry) []api.ComposeValidationError {
 	ref, err := workflowdef.LoadRegistryConfig(extpacks.Bundled(config.PlatformFlows))
 	if err != nil {
 		return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "registry",
@@ -415,7 +382,7 @@ func checkSpawnSubset(_ CatalogValidateOptions, reg *workflowdef.Registry) []api
 }
 
 // checkSurfaceProgress validates progress-gated surfaces.
-func checkSurfaceProgress(_ CatalogValidateOptions) []api.ComposeValidationError {
+func checkSurfaceProgress() []api.ComposeValidationError {
 	surfaces, err := surface.CompileToolPlans(1)
 	if err != nil {
 		return nil
@@ -431,7 +398,7 @@ func checkSurfaceProgress(_ CatalogValidateOptions) []api.ComposeValidationError
 	return out
 }
 
-func checkGateFeedbackCoverage(opts CatalogValidateOptions, reg *workflowdef.Registry) []api.ComposeValidationError {
+func checkGateFeedbackCoverage(reg *workflowdef.Registry) []api.ComposeValidationError {
 	fbCat, err := feedback.LoadGateFeedbackCatalog()
 	if err != nil {
 		return nil
@@ -445,7 +412,7 @@ func checkGateFeedbackCoverage(opts CatalogValidateOptions, reg *workflowdef.Reg
 		}
 		for _, p := range m.PhaseDefs {
 			for _, leaf := range collectLeaves(p) {
-				if !workflowdef.IsKnownGateLeaf(leaf) && !workflowdef.IsKnownCompleteWhen(leaf) {
+				if !vocabulary.IsPredicate(leaf) {
 					continue
 				}
 				if !fbCat.Has(leaf) {
@@ -459,7 +426,7 @@ func checkGateFeedbackCoverage(opts CatalogValidateOptions, reg *workflowdef.Reg
 	return out
 }
 
-func checkComposePolicy(opts CatalogValidateOptions, reg *workflowdef.Registry) []api.ComposeValidationError {
+func checkComposePolicy(reg *workflowdef.Registry) []api.ComposeValidationError {
 	policy, err := workflowcomposition.LoadComposePolicy()
 	if err != nil {
 		return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "compose-policy",
@@ -517,25 +484,9 @@ func checkTemplates(opts CatalogValidateOptions, condReg *conditions.ConditionRe
 }
 
 func collectLeaves(p workflowdef.PhaseDef) []string {
-	var exprs []string
-	if cw := strings.TrimSpace(p.CompleteWhen); cw != "" && cw != workflowdef.CompleteWhenGatesSatisfied {
-		exprs = append(exprs, cw)
-	}
-	if ew := strings.TrimSpace(p.EntryWhen); ew != "" {
-		exprs = append(exprs, ew)
-	}
-	for _, g := range p.Gates {
-		if g = strings.TrimSpace(g); g != "" {
-			exprs = append(exprs, g)
-		}
-	}
-	seen := map[string]struct{}{}
 	var out []string
-	for _, e := range exprs {
-		seen[e] = struct{}{}
-	}
-	for id := range seen {
-		out = append(out, id)
+	for _, field := range p.PredicateFields() {
+		out = append(out, field.Leaves...)
 	}
 	return out
 }

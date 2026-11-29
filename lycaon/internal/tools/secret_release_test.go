@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
+	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -98,7 +99,7 @@ func TestActiveSecretReleaseSkipsCheckpoint(t *testing.T) {
 	gate := &secretReleaseGateStub{covered: true}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
-	ledger := authzcontext.NewMemoryStore()
+	ledger := authztest.NewStore(t, "worker", "sess")
 	exec.Approvals.SetAuthzRecorder(authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: ledger}})
 	got, askErr := exec.Secrets.AskSecretScreen(context.Background(), secretmatch.Alert{
 		SessionID: "worker", RootSessionID: "sess", ProjectID: "project-id", ProjectDir: "/project", Surface: secretmatch.SurfaceMCP,
@@ -338,6 +339,18 @@ func TestRedactionContestRequiresReviewDespiteEarlierPermission(t *testing.T) {
 		t.Fatal("redaction did not return a contest receipt")
 	}
 	finding.ContestToken = redacted.ReceiptToken
+	for _, change := range []func(*secretmatch.Alert){
+		func(other *secretmatch.Alert) { other.SessionID = "other-chat" },
+		func(other *secretmatch.Alert) { other.DestinationID = "other-service" },
+	} {
+		other := finding
+		change(&other)
+		got, err := exec.Secrets.AskSecretScreen(ctx, other)
+		testutil.FailErr(t, "check unmatched receipt", err)
+		if got.Decision != secretmatch.SendRedacted || mgr.req.SecretScreen != nil {
+			t.Fatal("a receipt contested another chat or recipient")
+		}
+	}
 	_, err = exec.Secrets.AskSecretScreen(ctx, finding)
 	testutil.FailErr(t, "review redaction contest", err)
 	if mgr.req.SecretScreen == nil || !mgr.req.SecretScreen.Contested {

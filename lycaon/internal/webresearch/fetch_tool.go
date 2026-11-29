@@ -3,6 +3,7 @@ package webresearch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/pkg/api"
 	"net/url"
 	"path"
@@ -27,10 +28,11 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		limit := intArg(args, "limit")
 		// Each remote host requires its own egress decision.
 		contest, _ := args["unredact"].(string)
-		dial := toolEgress{image: "fetch_url", origin: deps.addressOrigin(tctx, rawURL)}
+		dial := toolEgress{image: "fetch_url", origin: deps.addressOrigin(ctx, tctx, rawURL)}
 		ctx = withToolEgressGate(ctx, deps, tctx, dial, contest, screenDestination{})
 		defer confine.ForgetEgressAction(tctx.Identity.SessionID, tctx.Identity.ToolCallID)
 		out, fetched, err := fetchURLTool(ctx, fetchURLToolArgs{
+			Crawler:      deps.Crawler,
 			URL:          rawURL,
 			Offset:       offset,
 			Limit:        limit,
@@ -60,20 +62,21 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 
 // addressOrigin reports how the calling session or its chat came by exactly
 // this address, taking the stronger of the two.
-func (d ToolDeps) addressOrigin(tctx tools.ToolContext, rawURL string) confine.AddressOrigin {
+func (d ToolDeps) addressOrigin(ctx context.Context, tctx tools.ToolContext, rawURL string) confine.AddressOrigin {
 	rawURL = strings.TrimSpace(rawURL)
 	if d.AddressOrigin == nil || rawURL == "" {
 		return confine.AddressAuthored
 	}
 	session, chat := tctx.Identity.SessionID, tctx.ChatSessionID()
-	origin := d.AddressOrigin(session, rawURL)
+	origin := d.AddressOrigin(ctx, session, rawURL)
 	if chat != session {
-		origin = min(origin, d.AddressOrigin(chat, rawURL))
+		origin = min(origin, d.AddressOrigin(ctx, chat, rawURL))
 	}
 	return origin
 }
 
 type fetchURLToolArgs struct {
+	Crawler      *Crawler
 	URL          string
 	Offset       int
 	Limit        int
@@ -137,7 +140,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 		if err != nil {
 			return "", nil, err
 		}
-		body, err := fetchBytes(ctx, FetchOptions{URL: rawURL})
+		body, err := a.Crawler.fetchBytes(ctx, FetchOptions{URL: rawURL})
 		release()
 		if err != nil {
 			return "", nil, err
@@ -234,7 +237,7 @@ func mapFetchToolErr(err error) error {
 func acquireFetchBudget(ctx context.Context, a fetchURLToolArgs, rawURL string) (func(), error) {
 	b := a.Budget
 	if b == nil {
-		b = GlobalFetchBudget()
+		return nil, fmt.Errorf("fetch budget required")
 	}
 	return b.Acquire(ctx, a.Tctx.Identity.SessionID, rawURL)
 }

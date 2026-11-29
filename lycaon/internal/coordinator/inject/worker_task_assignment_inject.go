@@ -2,7 +2,6 @@ package inject
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,6 +32,7 @@ type RecordedVerdict struct {
 
 // WorkerTaskAssignmentInput is the host-defined charter for a worker leg.
 type WorkerTaskAssignmentInput struct {
+	Reader             prompts.Reader
 	CoverageAssignment *reviewcoverage.Binding
 	ScanInventory      string
 	SessionID          string
@@ -143,7 +144,7 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 	}
 	if in.CoverageAssignment != nil {
 		data.CoverageRequired = in.CoverageAssignment.CoverageRequired
-		if raw, err := json.Marshal(reviewcoverage.FirstPage(*in.CoverageAssignment)); err == nil {
+		if raw, err := surveyjson.Marshal(reviewcoverage.FirstPage(*in.CoverageAssignment)); err == nil {
 			data.CoverageAssignment = string(raw)
 		}
 	}
@@ -218,7 +219,7 @@ func WorkerTaskAssignmentToMap(data WorkerTaskAssignmentData) map[string]any {
 		"worker_name":         data.WorkerName,
 		"round_instructions":  data.RoundInstructions,
 		"view_kind":           data.ViewKind,
-		"has_git":             data.HasGit,
+		"scope_has_git":       data.HasGit,
 		"agent_type":          data.AgentType,
 		"worker_job_id":       data.WorkerJobID,
 		"goal":                data.Goal,
@@ -243,7 +244,7 @@ func RenderWorkerTaskAssignment(ctx context.Context, renderer *prompts.InjectRen
 		return "", fmt.Errorf("inject renderer not configured")
 	}
 	data := BuildWorkerTaskAssignmentData(ctx, in)
-	block, err := anchor.RenderInform(ctx, anchor.InjectWorkerTaskAssignment, anchor.MatchContext{Surface: "worker", SessionID: in.SessionID}, renderer, WorkerTaskAssignmentToMap(data))
+	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerTaskAssignment, anchor.MatchContext{Surface: "worker", SessionID: in.SessionID}, renderer, in.Reader, WorkerTaskAssignmentToMap(data))
 	if err != nil {
 		return "", err
 	}

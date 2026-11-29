@@ -53,7 +53,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 	out := api.CoordinatorRunContext{}
 	var records []workflowdrafts.Record
 
-	if l.SessionStore != nil {
+	if l.SessionStore != nil && (sess == nil || sess.Mode != api.SessionModeAsk) {
 		loaded, err := l.SessionStore.ListBySession(ctx, sessionID)
 		if err != nil {
 			return inject.CoordinatorTurnFrame{RunContext: out}, err
@@ -73,7 +73,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 	if err != nil {
 		return inject.CoordinatorTurnFrame{RunContext: out}, err
 	}
-	if active == nil {
+	if active == nil || sess != nil && sess.Mode == api.SessionModeAsk && runstate.IsAmbientRun(active) {
 		out.AllowedAgents = spawn.AmbientAllowedAgents()
 		return inject.CoordinatorTurnFrame{RunContext: out}, nil
 	}
@@ -123,7 +123,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 		}
 	}
 	out.SurfaceProfile = strings.TrimSpace(manifest.SurfaceProfile)
-	if binding, err := workflowdef.ResolveSurfaceBinding(manifest, active.CurrentPhase, active.WorkflowID, l.ConfigRoot); err == nil {
+	if binding, err := workflowdef.ResolveSurfaceBinding(manifest, active.CurrentPhase, active.WorkflowID); err == nil {
 		out.PhaseCoordinatorSurface = binding.CoordinatorSurface
 		out.PhaseSurfaceTemplate = binding.SurfaceTemplate
 		out.PhaseModeRefs = append([]string(nil), binding.ModeRefs...)

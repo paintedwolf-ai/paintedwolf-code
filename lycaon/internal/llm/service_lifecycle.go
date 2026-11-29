@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/configdir"
 	providercredentials "github.com/lycaon/lycaon/internal/llm/credentials"
@@ -14,8 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/modelfeed"
-	"os"
-	"path/filepath"
 )
 
 // NewService loads catalog, credentials, policy, registry, and router.
@@ -27,7 +28,11 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 	if err != nil {
 		return nil, err
 	}
-	credentials, err := providercredentials.New()
+	slot, err := providercredentials.DefaultSlot()
+	if err != nil {
+		return nil, err
+	}
+	credentials, err := providercredentials.Open(slot)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +58,7 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 	if ProviderUtilityCallsEnabled() {
 		refreshCancel, refreshDone = startModelFeedRefresh(ctx, feed)
 	}
-	router := NewStaticModelRouter(policy).WithLocalDefault(registry.IncludedModelAvailable)
+	router := NewStaticModelRouter(policy).WithLocalDefault(registry.IncludedModel)
 
 	svc := &Service{
 		modelFeedRefreshCancel: refreshCancel,
@@ -67,6 +72,18 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 		Utility:                NewUtilityPlane(),
 		Capacity:               NewCapacityGate(catalog.CapacityPolicy()),
 		Refusals:               providerretry.NewModelRefusalGate(),
+	}
+	if local != nil && local.Store != nil {
+		if err := local.Store.BindSelectedRoles(svc.initializeLocalRoles); err != nil {
+			if local.Runtime != nil {
+				local.Runtime.ReportSelectionError(err)
+			} else {
+				registry.localStartup.Detail = err.Error()
+			}
+		}
+	}
+	if local != nil && local.OfflineInstaller && local.Runtime != nil {
+		local.Runtime.SetupInstaller(local.OfflineTier, svc.initializeLocalRoles, func() { registry.RefreshDiscovery(IncludedProviderID); svc.ResetPlanes() }) //nolint:contextcheck // The runtime owns the installer transfer.
 	}
 	return svc, nil
 }
@@ -122,6 +139,8 @@ func NewRegistry(ctx context.Context, catalog *ProviderCatalog, credentials *pro
 	if local != nil {
 		r.localRuntime = local.Runtime
 		r.localStartup = local.Initial
+		r.localStore = local.Store
+		r.offlineInstaller = local.OfflineInstaller
 	}
 	r.rateGate = providerretry.NewProviderRateGate(rateDirectory)
 	r.catalog = catalog

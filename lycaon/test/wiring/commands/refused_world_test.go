@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
@@ -412,7 +411,6 @@ func TestRefusedOperationsLeaveTheWorldUnchanged(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("fetched\n")) }))
 	t.Cleanup(server.Close)
 	witnesses := mutatingWitnesses(t, server.URL)
-	gitengine.TestingEnableBundledBinary()
 	covered := map[string]bool{"command": true}
 	for _, w := range witnesses {
 		covered[w.covers] = true
@@ -576,11 +574,13 @@ func describeWitness(t *testing.T, s *commandProgramSession, w refusalWitness) s
 }
 
 // programEntry reports a tool whose result is a command program outcome.
-func programEntry(tool string) bool { return tool == "command" || tool == "verify" }
+func programEntry(tool string) bool {
+	return tool == "command" || tool == "verify" || tool == "code_rewrite" || tool == "summarize" || tool == "survey_repo" || tool == "inspect_source"
+}
 
 func findWitnessResult(t *testing.T, s *commandProgramSession) (*wire.ToolResult, bool) {
 	t.Helper()
-	msgs, err := s.h.Store.GetMessages(t.Context(), s.session)
+	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 	testutil.FailErr(t, "read transcript", err)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == wire.MessageRoleTool && msgs[i].ToolResult != nil && msgs[i].ToolResult.ToolCallID == "witness-1" {
@@ -668,6 +668,7 @@ func pathTemplates() []pathTemplate {
 		{covers: "view_video", tool: "view_video", args: map[string]any{"path": "{f}"}},
 		{covers: "summarize", tool: "summarize", args: map[string]any{"path": "{f}"}},
 		{covers: "survey_repo", tool: "survey_repo", args: map[string]any{"bundle": "layout_overview", "path": "{d}"}},
+		{covers: "inspect_source", tool: "inspect_source", args: map[string]any{"operation": "read", "path": "{f}"}},
 	}
 }
 
@@ -753,7 +754,6 @@ func escapeSpellings(t *testing.T, p refusalProject, hardLink bool) []escapeSpel
 }
 
 func TestRefusedPathsStayInsideTheRoots(t *testing.T) {
-	gitengine.TestingEnableBundledBinary()
 	templates := pathTemplates()
 	covered := map[string]bool{}
 	for _, tpl := range templates {
@@ -848,6 +848,9 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 	}
 	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 	s = host.withClientAt(t, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
+	if tpl.tool == "inspect_source" {
+		testutil.FailErr(t, "bind read-only profile", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, "path-explorer"))
+	}
 	s.h.SeedProgress(t, t.Context(), s.session)
 	// An escape can reach only the outside tree and its repository.
 	beforeTree, beforeGit := treeEntries(t, project.outside), gitDigest(t, project.outside)
@@ -857,7 +860,7 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 	if gitDigest(t, project.outside) != beforeGit {
 		changed = append(changed, "git state")
 	}
-	msgs, err := s.h.Store.GetMessages(t.Context(), s.session)
+	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 	testutil.FailErr(t, "read transcript", err)
 	// Only results deliver: the call's own arguments name the outside path.
 	for _, msg := range msgs {

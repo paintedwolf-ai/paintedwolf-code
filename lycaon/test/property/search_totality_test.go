@@ -1,11 +1,12 @@
 package property
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/api/apitest"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/search"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Progress markers and phase explain notes, whose text is manifest copy
@@ -42,10 +43,10 @@ func fixtureForKind(kind api.MessageKind) api.Message {
 		msg.DraftStatus = api.DraftStatusCommitted
 	case api.MessageKindProgressUpdate:
 		msg.Role = api.MessageRoleSystem
-		msg.ProgressUpdate = &api.ProgressUpdateMeta{Seq: 1, Initial: true}
+		msg.ProgressUpdate = &api.ProgressUpdateMeta{Initial: true}
 	case api.MessageKindProgressComplete:
 		msg.Role = api.MessageRoleSystem
-		msg.ProgressComplete = &api.ProgressCompleteMeta{Seq: 1}
+		msg.ProgressComplete = &api.ProgressCompleteMeta{}
 	case api.MessageKindIndexWarming:
 		msg.Role = api.MessageRoleSystem
 	case api.MessageKindWorkflowExplain:
@@ -69,7 +70,7 @@ func fixtureForKind(kind api.MessageKind) api.Message {
 }
 
 func TestSearchProjectionTotalOverMessageKinds(t *testing.T) {
-	for _, kind := range api.AllMessageKinds() {
+	for _, kind := range apitest.AllMessageKinds() {
 		t.Run(string(kind), func(t *testing.T) {
 			if kindProjectionExempt[kind] {
 				return

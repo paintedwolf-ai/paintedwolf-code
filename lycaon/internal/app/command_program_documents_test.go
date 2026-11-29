@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -29,18 +28,20 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 )
 
 func documentProgram(t *testing.T) (*programtest.Fixture, *editordoc.Service, *project.Project) {
 	t.Helper()
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
 	t.Setenv("LYCAON_SANDBOX", "on")
 	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	f := programtest.New(t, programtest.Options{})
 	p := &project.Project{ID: testdbseed.DefaultProjectID, Roots: []project.Root{{ID: "r1", ProjectID: testdbseed.DefaultProjectID, Path: f.Dir, IsPrimary: true}}}
 	testdbseed.InsertProjectRootWithID(t, f.Database, p.ID, "r1", f.Dir)
-	ledger := sourceledger.New(f.Database, "")
+	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
 	service := editordoc.New(editordoc.NewStore(f.Database), ledger, ledger.History, adapterRoots{p: p})
 	t.Cleanup(func() { _ = service.Close(context.Background()) })
 	f.Context = func(_ string, tc *tools.ToolContext) {
@@ -141,23 +142,6 @@ func typeHumanDraft(t *testing.T, service *editordoc.Service, p *project.Project
 	typed, err := service.ReplaceSnapshot(t.Context(), doc.ID, p.ID, editordoc.SnapshotReplacement{DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision}, Content: content, EOL: "lf"})
 	testutil.FailErr(t, "type "+path, err)
 	return typed
-}
-
-// Native reads serve the person's text; an installed program sees disk until
-// an agent operation saves it.
-func TestProgramReadsThePersonsUnsavedText(t *testing.T) {
-	f, service, p := documentProgram(t)
-	testutil.FailErr(t, "saved file", os.WriteFile(filepath.Join(f.Dir, "a.txt"), []byte("saved\n"), 0o644))
-	doc := typeHumanDraft(t, service, p, "a.txt", "human unsaved\n")
-	result := callDocumentProgram(t, f, `cat a.txt; python3 -c 'from pathlib import Path; print(Path("a.txt").read_text(),end="")'; cat < a.txt`)
-	if result.Status != 0 || result.Stdout != "human unsaved\nsaved\nhuman unsaved\n" || result.Stderr != "" {
-		t.Fatalf("reads=%+v", result)
-	}
-	live, err := service.CurrentSnapshot(t.Context(), p.ID, doc.ID)
-	testutil.FailErr(t, "draft after reads", err)
-	if !live.Dirty || live.Draft != "human unsaved\n" {
-		t.Fatalf("a read changed the draft: %+v", live)
-	}
 }
 
 // A native write over the person's draft lands with it and saves both.

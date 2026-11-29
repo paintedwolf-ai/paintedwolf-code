@@ -33,6 +33,9 @@ func (w wireRequest) render(t *testing.T) ([]api.Message, []string) {
 	testutil.FailErr(t, "load", err)
 	assembled, _ := w.svc.Assemble(ctx, w.sess, loaded, "")
 	req := requestFor(w.sess, w.frame, transcript.Project(api.FilterPromptHistory(assembled)))
+	if w.svc != nil && w.svc.recallAvailable != nil && w.svc.recallAvailable(ctx, w.sess) {
+		req = requestForWithRecall(t, w.sess, w.frame, transcript.Project(api.FilterPromptHistory(assembled)))
+	}
 	req.Model = "fixture-model"
 	fitted, err := w.svc.FitRequest(ctx, w.sess, assembled, req, w.budgets, nil)
 	testutil.FailErr(t, "fit", err)
@@ -78,7 +81,7 @@ func TestLongTurnThroughLoadPublishFitAndWire_AC_KV_06_AC_KV_07_AC_KV_09(t *test
 	const appends = 480
 	for step := range appends {
 		body := strings.Repeat("observation ", sizes[step%len(sizes)]/12+1)
-		testutil.FailErr(t, "append exchange", sqlStore.AppendMessages(t.Context(), sess.ID, turnExchange(5000+step, fmt.Sprintf("%d %s", step, body))...))
+		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(5000+step, fmt.Sprintf("%d %s", step, body))...))
 		rows, wire := request.render(t)
 		if input := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(rows)); input > cfg.HardCeilingTokens {
 			t.Fatalf("step %d: %d tokens over the %d ceiling", step, input, cfg.HardCeilingTokens)
@@ -125,7 +128,7 @@ func TestRowBoundHoldsAcrossALongActiveTurn_AC_KV_03(t *testing.T) {
 	}
 	starts := map[int64]bool{}
 	for step := range 200 {
-		testutil.FailErr(t, "append exchange", sqlStore.AppendMessages(t.Context(), sess.ID, turnExchange(5000+step, "small")...))
+		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(5000+step, "small")...))
 		loaded, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
 		starts[firstRetainedOrd(loaded)] = true
@@ -145,14 +148,14 @@ func TestFitHoldsItsCutWhenBodiesBoundIt_AC_KV_04(t *testing.T) {
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
 	body := strings.Repeat("observation ", 125)
 	seedTurn(t, sqlStore, sess.ID, 200, body)
-	testutil.FailErr(t, "append oversized body", sqlStore.AppendMessages(t.Context(), sess.ID, turnExchange(4999, strings.Repeat("large observation ", 400))...))
+	testutil.FailErr(t, "append oversized body", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(4999, strings.Repeat("large observation ", 400))...))
 	request := wireRequest{svc: svc, sess: sess, frame: strings.Repeat("Standing instructions. ", 400), budgets: fixedBudgets{window: cfg.ModelContextWindow},
 		provider: openaicompat.New("fixture", "http://127.0.0.1:1", "fixture", []modelinfo.Entry{{ID: "fixture-model"}}).WithProfile(providerprofile.Fireworks())}
 	var previous []string
 	moved := 0
 	const appends = 64
 	for step := range appends {
-		testutil.FailErr(t, "append exchange", sqlStore.AppendMessages(t.Context(), sess.ID, turnExchange(5000+step, body)...))
+		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(5000+step, body)...))
 		_, wire := request.render(t)
 		if previous != nil && commonPrefix(previous, wire) != len(previous) {
 			moved++

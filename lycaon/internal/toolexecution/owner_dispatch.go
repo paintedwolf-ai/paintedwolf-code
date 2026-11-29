@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -16,17 +17,27 @@ import (
 func invocationContext(ctx context.Context, tc tools.ToolContext) context.Context {
 	ctx = people.WithoutCaller(ctx)
 	ctx = gitexec.AgentEntry(ctx)
-	ctx = tools.WithCallReach(ctx, tools.TurnReach(tc))
+	ctx = toolreach.WithRequest(ctx, tools.TurnReach(tc))
 	if tc.Invocation.ToolName != "" && tc.Invocation.Contract.Owner != "" {
 		ctx = tools.WithRecoveryContract(ctx, tc.Invocation.ToolName, tc.Invocation.Contract)
 	}
 	ctx = tools.SandboxScopeContext(ctx, tc)
 	ctx = authzledger.WithInvocation(ctx, tc.Identity.SessionID, tc.Identity.ParentSessionID, tc.Identity.ToolCallID)
 	sessionFacts := curationctx.SessionFrom(ctx)
+	mode := sessionFacts.Mode
+	if tc.Source.AskMode && mode == "" {
+		mode = "ask"
+	}
+	surfaceID := tc.Turn.TurnSurfaceID
+	if surfaceID == "" {
+		surfaceID = sessionFacts.Surface
+	}
 	ctx = curationctx.WithSession(ctx, curationctx.Session{
 		SessionID:       tc.Identity.SessionID,
 		OwnerPersonID:   sessionFacts.OwnerPersonID,
 		Posture:         sessionFacts.Posture,
+		Mode:            mode,
+		Surface:         surfaceID,
 		ProjectID:       tc.Identity.ProjectID,
 		Agent:           tc.Identity.Agent,
 		ParentSessionID: tc.Identity.ParentSessionID,

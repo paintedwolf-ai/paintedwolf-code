@@ -44,7 +44,7 @@ func (m *Service) PromptWorkerResume(ctx context.Context, id, jobID, leaseID str
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		SubmissionID: strings.TrimSpace(leaseID), WorkerJobID: strings.TrimSpace(jobID), Text: loopwake.WaitEndedText(winner),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
-	}, onAdmitted)
+	}, m.waitObservation(id, winner, onAdmitted))
 }
 
 func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
@@ -60,7 +60,19 @@ func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.W
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		SubmissionID: strings.TrimSpace(delivery.LeaseID), Text: loopwake.WaitEndedText(delivery.Condition),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
-	}, delivery.Admitted)
+	}, m.waitObservation(id, delivery.Condition, delivery.Admitted))
+}
+
+func (m *Service) waitObservation(sessionID string, winner awaitstore.Condition, acknowledge func() error) func() error {
+	return func() error {
+		if acknowledge != nil {
+			if err := acknowledge(); err != nil {
+				return err
+			}
+		}
+		loopwake.ObserveProcessWait(sessionID, winner, m.observeProcess)
+		return nil
+	}
 }
 
 func (m *Service) LoopWake(ctx context.Context, id string) (*promptresult.Result, error) {
@@ -97,7 +109,7 @@ func (m *Service) RouteDraft(ctx context.Context, row *store.PromptSubmission, u
 }
 
 func (m *Service) HeadDispatchable(ctx context.Context, sessionID string) (bool, error) {
-	queued, err := m.store.ListQueuedUserPromptSubmissions(ctx, sessionID)
+	queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
 	if err != nil {
 		return false, fmt.Errorf("read queued prompt order before draft drain: %w", err)
 	}
@@ -118,7 +130,7 @@ func (m *Service) DrainNext(ctx context.Context, id string) (bool, error) {
 		for i := range pending {
 			ids[i] = pending[i].ID
 		}
-		rows, allClaimed, claimErr := m.store.ClaimPromptSubmissions(ctx, ids)
+		rows, allClaimed, claimErr := m.submissionStore.ClaimPromptSubmissions(ctx, ids)
 		if claimErr != nil {
 			return claimErr
 		}
@@ -142,7 +154,7 @@ func (m *Service) DrainNext(ctx context.Context, id string) (bool, error) {
 }
 
 func (m *Service) TakeSend(ctx context.Context, id string) ([]api.Message, error) {
-	if m == nil || m.queue == nil || m.store == nil {
+	if m == nil || m.queue == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return nil, nil
 	}
 	var applied api.Message
@@ -151,7 +163,7 @@ func (m *Service) TakeSend(ctx context.Context, id string) ([]api.Message, error
 		rows := make([]*store.PromptSubmission, 0, len(items))
 		queuedIDs := make([]string, 0, len(items))
 		for _, item := range items {
-			row, getErr := m.store.GetPromptSubmission(ctx, item.ID)
+			row, getErr := m.submissionStore.GetPromptSubmission(ctx, item.ID)
 			if getErr != nil {
 				return getErr
 			}
@@ -178,7 +190,7 @@ func (m *Service) TakeSend(ctx context.Context, id string) ([]api.Message, error
 			return appendErr
 		}
 		if len(queuedIDs) > 0 {
-			claimed, allClaimed, claimErr := m.store.ClaimPromptSubmissions(ctx, queuedIDs)
+			claimed, allClaimed, claimErr := m.submissionStore.ClaimPromptSubmissions(ctx, queuedIDs)
 			if claimErr != nil {
 				return claimErr
 			}
@@ -219,7 +231,7 @@ func (m *Service) runQueuedTurn(ctx context.Context, id string, claimedRows []st
 		if decodeErr != nil {
 			slog.ErrorContext(ctx, "queued prompt receipt input unusable; receipt failed",
 				"session_id", id, "submission_id", row.ID, "err", decodeErr)
-			if finishErr := m.store.FinishPromptSubmission(context.WithoutCancel(ctx), row.ID, row.ClaimToken,
+			if finishErr := m.submissionStore.FinishPromptSubmission(context.WithoutCancel(ctx), row.ID, row.ClaimToken,
 				store.PromptSubmissionFailed, "", store.PromptSubmissionFailure{Message: decodeErr.Error()}); finishErr != nil {
 				closeErr = errors.Join(closeErr, finishErr)
 				slog.ErrorContext(ctx, "queued prompt receipt close failed",

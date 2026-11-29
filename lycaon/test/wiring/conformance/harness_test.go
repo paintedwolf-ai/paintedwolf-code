@@ -130,7 +130,7 @@ func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c comm
 	dir := r.seedWorkspace(t, c)
 	projectID := uuid.NewString()
 	testdbseed.InsertProjectRoot(t, r.h.DB, projectID, dir)
-	sess, err := r.h.Store.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID}, projectID)
+	sess, err := r.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID}, projectID)
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "set implementer agent", r.h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
 	r.h.SeedProgress(t, t.Context(), sess.ID)
@@ -233,7 +233,8 @@ func (r *conformanceRunner) promptAnsweringApprovals(t *testing.T, projectID, se
 
 // joinRunningProgram follows a program past the foreground budget to its end: how long
 // a case takes on a given host decides nothing about what it prints. The program's
-// final outcome is the last line of its stderr stream.
+// settled outcome comes from its durable receipts, as the host reports programs it
+// no longer runs live.
 func (r *conformanceRunner) joinRunningProgram(t *testing.T, projectID, sessionID string, running command.RunningProgramResult) command.ProgramOutcome {
 	t.Helper()
 	type outputPage struct {
@@ -268,17 +269,17 @@ func (r *conformanceRunner) joinRunningProgram(t *testing.T, projectID, sessionI
 			stdout.WriteString(chunk.Text)
 		}
 	}
-	text := strings.TrimRight(stderr.String(), "\n")
-	cut := strings.LastIndexByte(text, '\n') + 1
+	raw, err := r.h.Commands.ProgramReceiptResult(t.Context(), sessionID, running.ProgramID)
+	testutil.FailErr(t, "read settled program receipt", err)
 	var outcome command.ProgramOutcome
-	testutil.FailErr(t, "decode final outcome", json.Unmarshal([]byte(text[cut:]), &outcome))
-	outcome.Stdout, outcome.Stderr = stdout.String(), text[:cut]
+	testutil.FailErr(t, "decode settled program", json.Unmarshal([]byte(raw), &outcome))
+	outcome.Stdout, outcome.Stderr = stdout.String(), stderr.String()
 	return outcome
 }
 
 func (r *conformanceRunner) toolResult(t *testing.T, sessionID, callID string) string {
 	t.Helper()
-	msgs, err := r.h.Store.GetMessages(t.Context(), sessionID)
+	msgs, err := r.h.Store.Transcript.GetMessages(t.Context(), sessionID)
 	testutil.FailErr(t, "read session messages", err)
 	for _, raw := range msgs {
 		msg := messageview.RedactMessage(raw)

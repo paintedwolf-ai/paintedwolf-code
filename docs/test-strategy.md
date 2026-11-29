@@ -45,9 +45,9 @@ Database architecture tests derive their scope from the live schema: they
 discover authored tables and foreign keys through SQLite, ask the query planner
 whether lifetime-parent lookups are indexed, and enforce strict keyed storage,
 so new tables and larger histories enter the same proof automatically.
-Behavioral stores use differential models where practical: the SQL and memory
-implementations must produce the same seek pages, and concurrency tests close
-and reopen the store before running integrity checks. The SQLite concurrency
+Behavioral stores use randomized state-machine models against SQLite: tests
+close and reopen the database file across restarts, compare every durable row to
+the model, and run integrity checks after concurrent operations. The SQLite concurrency
 suite holds a reader snapshot open while direct writes, immediate write
 transactions, and passive checkpoints overlap, proving that writes serialize
 without `BUSY_SNAPSHOT`, checkpoints report pinned frames without rejecting
@@ -95,6 +95,7 @@ observable behavior; they do not freeze prompt wording.
 - A test must invoke the production transition it claims to prove. Test-local copies of draft settlement or retention deletion are not lifecycle coverage.
 - Use virtual clocks for in-process timers (`testing/synctest` in Go and Vitest fake timers in Den). Mutex-contention tests need real bounded deadlines: a mutex wait prevents Go virtual time from advancing. Synchronize queue tests on admission and completion; use a required barrier when the queue deliberately drops writes.
 - A Go test never sleeps a fixed span to wait for something: it waits on the event, through `testutil.WaitFor`, `Receive` or `AwaitClosed`, or runs in a `synctest` bubble where `synctest.Wait` shows every goroutine is blocked. `test:fail-messages:check` refuses a `time.Sleep` statement in a `_test.go` file outside a loop, a bubble or a helper process that its parent test starts and kills.
+- Python, TypeScript and Rust tests follow the same rule, checked by `scripts/testclock/check.py` in the same task: no fixed sleep outside a poll loop that ends on its condition, no comparison or assertion on a real-clock reading, and no wait whose timeout fails the test when it runs out (`timeout=` on `wait`, `communicate`, `join`, `result` or `subprocess.run`). Wait on the event or on the producing process's exit, pin the clock, or use fake timers (`vi.useFakeTimers`, tokio paused time); the run's backstop ends a real hang. A timeout passed to product code is an input, and a test of its expiry gives it work that never finishes on its own.
 - Den runs its complete suite whenever its inputs change: model tests, component fixtures, accessibility checks, and repository scans run in `den:test`, which `den:coverage:changes` runs with the changed-coverage floor. Browser journeys remain their own explicit tier.
 
 ## Shared test infrastructure
@@ -621,6 +622,12 @@ production-mode report of unused Den files, exports and types
 (`lycaon-den/knip.json`) with the base the same way; it runs in the lanes that
 install Den's dependencies, and `arch-lint:changes` in the lanes that provision
 Go analysis tools. `arch-lint:report` lists every finding.
+The copy check compares shared fields across differently named types too, including adapters.
+It reports mostly copied shapes; deliberate partial seeds and projections without matching destination
+fields remain outside its scope. Findings require review of the intended value contract.
+Baseline findings are cached by source, scope, analyzer implementation, policy, host/build settings and
+frontend configuration, dependency lock and installed Knip identity when applicable. Removing the head's
+Knip configuration also removes the copied configuration in the scratch base tree.
 The test-support package rule, the shipped roots and the target platforms
 each host type-checks are declared in `scripts/arch-lint-policy.json`. A Linux
 host cannot type-check the darwin build of cgo-only packages, so Linux judges
@@ -773,8 +780,12 @@ typechecking, which leaves room for independent work even during a suite's
 final serial test. A declaration may request an explicit worker count; an
 undeclared operation reserves exclusive access. Go favors package fanout within
 that reservation and assigns unused package slots to `GOMAXPROCS` for small
-scopes; race runs default to two runtime workers per package. Parallel tests per
-package obey the same per-process share; Vitest uses at most four workers.
+scopes. A managed race stage defaults to the admitted workers divided by its
+selected package count, rounded down with a minimum default of two. The
+reservation limits each Go process, including explicit settings. The smallest
+`race_worker_cap` declared for any selected package in
+[`resources.json`](../scripts/ci_policy/resources.json) also limits the stage's
+Go runtime and test parallelism settings. Vitest uses at most four workers.
 Fuzzing and Rust builds share the same budget. Runners use the worker limits
 assigned at admission. Hosted CI sets
 `PW_TEST_HOST=dedicated`: one lane owns the runner, so the budget is every CPU
@@ -853,7 +864,14 @@ rest. `./task test:fuzz` gives each target that time in nightly verification,
 and `./task test:fuzz:smoke` in the ready tier replays seeds and committed
 corpus, then explores briefly, for targets in the packages a change touches.
 Minimized corpora live under each package's `testdata/fuzz/`, so ordinary Go
-tests replay them too. Den suites, transcript scale included, assert memory,
+tests replay them too. When nightly fuzzing writes any new crasher, the nightly
+workflow records its failure output and single-replay result (`reproduced`) and
+files both the input and `<id>.finding.json` manifest onto the `fuzz-findings`
+branch. `./task test:fuzz:findings` (required in the ready `fast` profile and
+the merge-queue `integration` profile) fails closed until a fix PR commits the
+finding's input byte-identically into the package's real `testdata/fuzz/<Target>/`
+alongside the code fix; once that lands on `main`, the clearing workflow removes
+the resolved finding from `fuzz-findings`. Den suites, transcript scale included, assert memory,
 DOM and row bounds, never elapsed time. SQL query and OpenAPI bundle generation drift are
 checked once through `db:sqlc:check` and `openapi:bundle:check` in
 `check:drift`; Go contracts inspect the generated surfaces without launching the
@@ -863,11 +881,9 @@ Hosted Go shards partition resolved package identities in both shared admission
 and direct captured-source execution. Each direct invocation records its selected
 packages in the Actions log, so later runs can verify the actual partition.
 
-The queue coordinator recovers an active merge group whose exact ref and commit
-have no CI run by explicitly dispatching the integration profile. The dispatched
-plan validates the live queue identity and obtains its comparison base from the
-queue before running affected-scope checks. Existing runs, including failures and
-cancellations, are never replaced by recovery. Draft events skip the aggregate
+An active merge group runs the integration profile on its exact ref and commit,
+validating the live queue identity and obtaining its comparison base from the
+queue before running affected-scope checks. Draft events skip the aggregate
 check; ready-review events still require successful admission.
 
 ## Working commands
@@ -915,6 +931,12 @@ allocation before claiming an end-to-end speedup.
 | `./task test:scanners` | Bundled scanners against the committed corpus, with a staged engine |
 | `./task perf:sidecar` | Sidecar service-level objectives and integrity invariants |
 | `./task perf:soak` | Steady-state resource growth, restart/replay recovery, and bounded work at realistic size |
+
+Exhaustive deterministic prompt-render and recipient-state sweeps run in ordinary
+builds, including `test:digest`, `test:full`, behavior lanes, and the ordinary
+nightly lanes. Their test files use `//go:build !race`. The focused concurrent
+render test runs in both builds and exercises shared rendering, evidence recording,
+and catalog and authority caches under the race detector.
 
 The [desktop self-upgrade gate](dev-tasks.md#desktop-self-upgrade-release-gate)
 runs after signed packaging and before immutable publication. Harness tests prove
@@ -1378,11 +1400,11 @@ and races remain blocking; there is no assertion retry policy.
 ##### Admission and scale execution
 
 Ready admission runs focused Go tests and frontend seam canaries after repository
-contracts. Changed Go coverage also runs early in admission; all changed-statement
-coverage and native compilation execute at the exact landing source. In the pull
-request, frontend and script coverage stages supply the complete assertion suites,
-avoiding a second uncovered execution; the landing source runs those suites once,
-unmeasured.
+contracts, along with changed Go, frontend, and script statement coverage. In the
+pull request, frontend and script coverage stages supply the complete assertion
+suites, avoiding a second uncovered execution; the merge queue leaves lint and
+changed-statement coverage to the pull request and runs the affected integration
+suites and native compilation at the exact landing source.
 The failed/unverified/previously-passed frontier changes order, never the complete
 successful-path inventory. Unknown source scope still selects the complete recipe.
 
@@ -1413,9 +1435,9 @@ not something feature CI performs.
 
 The first integration slots run build and the Go behavior shards. Each Go shard runs repository contracts with the full integration
 recipe before its remaining affected packages. The two phases are disjoint and
-retain the same shard, worker cap, and package measurements. A failed first phase
-never starts its second phase; the matrix cancels siblings on failure. Other
-profiles keep their complete recipes.
+retain the same shard, worker cap, and package measurements. Every phase and
+lane runs to completion so one round trip reports every failure. Other profiles
+keep their complete recipes.
 
 Queue health counts actual pull requests merged to main per observation hour.
 It reports success, failure, and cancellation separately, the fraction of decided
@@ -1441,14 +1463,17 @@ exhausting the runner while leaving room for the toolchain. A package that needs
 more declares its own ceiling with a tracking issue. A race build gets
 `race_scale` times its ceiling: the detector's
 shadow memory and instrumented heap are overhead the ordinary ceiling does not
-describe, and the largest contract packages reach 1.6 times it under the detector.
+describe, and the largest contract packages reach 2.3 times it under the detector.
 Unless a run sets `GOMEMLIMIT`, the test binary gets a soft limit at 80% of its
-ceiling, so the collector reclaims garbage before the ceiling instead of letting
-the heap reach twice its live size, and the guard measures retained memory
-rather than collector slack.
-Failure identifies the package, measured bytes, and bound. Security and wiring suites additionally
-check retained heap and goroutine growth after cleanup through
-`internal/testutil/resourceguard`. These guards detect resource regressions;
+unscaled Go heap ceiling, so the collector reclaims Go garbage before the ceiling
+instead of letting the heap expand with the detector's shadow memory, and the
+guard measures retained memory rather than collector slack.
+Failure identifies the package, measured bytes, and bound. Every executed Linux package records its ceiling, measurement source, and observed per-PID peak RSS and ratio (labelled as a lower bound, or marked unavailable with null peak and ratio if the process exits before observation) in the verification receipt regardless of outcome, and the CI step summary lists the ten packages closest to their ceiling. `./task budgets` warns without blocking admission when a package's latest qualifying receipt for the revision reaches 80% of its ordinary or race ceiling unless a valid bounded review record under `scripts/ci_policy/memory-reviews/` retains it, and nightly maintainability reconciliation tracks unretained memory warnings through the same post-merge cleanup workflow. The wiring suite additionally
+checks goroutines left running after cleanup through
+`internal/testutil/resourceguard`. Retained heap has no byte threshold, because
+a threshold can't tell a leak from a bounded cache. Leaked objects are caught by
+reachability checks on what a suite owns, and runaway memory by the RSS ceiling
+above. These guards detect resource regressions;
 they do not replace the host-release reachability guard or lifecycle repair in
 #356. Other platforms retain the end-of-package guards but do not claim Linux
 RSS enforcement.
@@ -1584,13 +1609,13 @@ budgets for the whole selected matrix. Runner caps do not depend on timing data.
 | Queue batching | `queue-batching.yml` | `queue-batching` | 1 |
 | Release rehearsals | release dry runs and replays, the weekly release-system live test, a dispatched release secrets check | one group per dry run or replay; `release-system-live-test`; none for the read-only secrets check | a dry run as a release; 1 otherwise |
 | Maintenance | dispatch-only Linux desktop environment and installed rehearsals, Linux candidate requests, dependency inventory, queue health, issue staleness, the issue sweep | `maintenance`, shared | 1 |
-| Merge queue | CI of merge groups | one run per group, two groups at once | 12: two groups × the `integration` cap of six |
+| Merge queue | CI of merge groups | one group at a time | 12 (2): the `integration` cap, including `native-macos` and `confinement-macos` when selected |
 | Ready pull requests | CI of pull requests | one run per pull request; a newer push cancels it | 6 per pull request beside the static job: the `fast` cap, with a two-hour execution ceiling |
 
 Nightly replaces its pending snapshot while a started run finishes. Qualification
 retains explicit release requests; both use one executor at a time. Maintenance
 workflows share one group across workflows and stagger their schedules. Issue
-intake, an issue's lifecycle nudge, and verification recovery handle one event
+intake and an issue's lifecycle nudge handle one event
 per run instead: each run is a single job bounded to fifteen minutes.
 
 Unsigned release artifacts are prepared once per source by a reusable
@@ -1613,7 +1638,8 @@ before changing one. Caps do not establish queue latency guarantees.
 On macOS, warming holds one runner, nightly four (as does a qualification that
 runs the lane set), and a release two. Nightly is scheduled outside the hours releases and qualification
 run; when they do overlap, macOS jobs wait for one of the five runners. The
-merge queue and the admission tier run on Linux.
+admission tier runs on Linux; the merge queue runs on Linux and selects macOS
+native and confinement lanes when those areas change.
 
 ### Upgrade rehearsal preparation and startup evidence
 

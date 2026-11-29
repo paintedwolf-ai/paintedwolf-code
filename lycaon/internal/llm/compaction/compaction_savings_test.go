@@ -3,6 +3,7 @@ package compaction
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,7 +36,7 @@ func savingsCompactor(t *testing.T, summary Summarizer) *SimpleCompactor {
 }
 
 func TestCompactionRejectsEnglishTokenGrowthDespiteCharacterSavings(t *testing.T) {
-	c := savingsCompactor(t, MockSummarizer{})
+	c := savingsCompactor(t, llmtest.Summarizer{Structured: SummaryFormatRequested})
 	before := []ContextMessage{{Role: "assistant", Content: strings.Repeat(" alphabet", 755)}}
 	after := []ContextMessage{{Role: "assistant", Content: strings.Repeat(" SQL, CSV, HTTP, JSON, YAML.", 180)}}
 	if EstimateMessagesTokens(after) >= EstimateMessagesTokens(before) {
@@ -58,7 +60,7 @@ func TestCompactionRejectsEnglishTokenGrowthDespiteCharacterSavings(t *testing.T
 }
 
 func TestCompactionKeepsCurrentRequestOnceWithOriginalAuthority(t *testing.T) {
-	c := savingsCompactor(t, MockSummarizer{Text: "Earlier observations retained."})
+	c := savingsCompactor(t, llmtest.Summarizer{Structured: SummaryFormatRequested, Text: "Earlier observations retained."})
 	request := strings.Repeat("Keep SQL and HTTP checks. ", 250)
 	messages := []ContextMessage{
 		{ID: "old", Role: "assistant", Content: strings.Repeat("Earlier work and measurements. ", 2000)},
@@ -101,7 +103,7 @@ func TestCompactionPreflightAvoidsPaidCallForProtectedHistory(t *testing.T) {
 }
 
 func TestCompactionMemoInvalidatesOnSourceModelAndPolicy(t *testing.T) {
-	raw, err := mockCompactionSummary(strings.Repeat("A long retained fact. ", 5))
+	raw, err := llmtest.SummaryJSON(strings.Repeat("A long retained fact. ", 5))
 	testutil.FailErr(t, "summary fixture", err)
 	summary := &chunkSummaryFixture{text: raw}
 	c := savingsCompactor(t, summary)
@@ -183,8 +185,8 @@ func TestCompactionMeasurementIncludesStructuredToolFeedback(t *testing.T) {
 func TestSessionRejectsValidEnglishSummaryThatExpandsTokens(t *testing.T) {
 	fields := map[string][]string{}
 	for field, count := range map[string]int{"facts": 8, "completed": 5, "pending": 5, "reacquire": 8, "constraints": 5} {
-		for range count {
-			fields[field] = append(fields[field], "Keep SQL, CSV, HTTP, JSON, YAML and ID checks; retry at most 2 times and log all failed rows.")
+		for i := range count {
+			fields[field] = append(fields[field], fmt.Sprintf("Check %d: Keep SQL, CSV, HTTP, JSON, YAML and ID checks. Retry twice and log all failed rows.", i))
 		}
 	}
 	raw, err := json.Marshal(fields)

@@ -14,9 +14,9 @@ import (
 // workflowfacts.ResolvedWorkflowRequest binds request text to its workflow start.
 
 // ResolvedRequest supplies a coordinator's resolved workflow request.
-func (m *Service) ResolvedRequest(ctx context.Context, sess *api.Session) workflowfacts.ResolvedWorkflowRequest {
+func (m *Service) ResolvedRequest(ctx context.Context, sess *api.Session) (workflowfacts.ResolvedWorkflowRequest, error) {
 	if m == nil || m.workflows == nil || sess == nil || sess.IsWorkerChild() {
-		return workflowfacts.ResolvedWorkflowRequest{}
+		return workflowfacts.ResolvedWorkflowRequest{}, nil
 	}
 	return m.workflows.ResolvedRequest(ctx, sess.ID)
 }
@@ -39,6 +39,23 @@ func (m *Service) Request(ctx context.Context, in promptinput.Input, history []a
 		return "", "", false
 	}
 	return opening, text, true
+}
+
+// HasRequest reports whether the chat holds a request a host turn could
+// continue: a user instruction or a workflow's resolved request. A worker
+// leg's request is its job brief, which every leg carries. A request that
+// cannot be read counts as present, so a store failure never drops a wake.
+func (m *Service) HasRequest(ctx context.Context, sess *api.Session, history []api.Message) bool {
+	if sess == nil || sess.IsWorkerChild() {
+		return true
+	}
+	request, err := m.ResolvedRequest(ctx, sess)
+	if err != nil {
+		turnLoadLog.Warn("workflow request unreadable", "session_id", sess.ID, "error", err)
+		return true
+	}
+	opening, text := RequestOpening(history, request)
+	return opening != "" && text != ""
 }
 
 func RequestOpening(history []api.Message, request workflowfacts.ResolvedWorkflowRequest) (string, string) {
@@ -75,10 +92,10 @@ func NewestUserInstruction(history []api.Message) (api.Message, bool) {
 // requestDecided reports whether a turn decision already serves the request
 // the message opened.
 func (m *Service) RequestDecided(ctx context.Context, openingMessageID string) bool {
-	if m == nil || m.store == nil {
+	if m == nil || m.turnStore == nil {
 		return true
 	}
-	receipts, err := m.store.ListTurnLoadReceiptsForTurns(ctx, []string{openingMessageID})
+	receipts, err := m.turnStore.ListTurnLoadReceiptsForTurns(ctx, []string{openingMessageID})
 	if err != nil {
 		// An unreadable ledger keeps the standing surface rather than re-deciding it.
 		turnLoadLog.Warn("turn load receipts unreadable", "opening_message_id", openingMessageID, "error", err)

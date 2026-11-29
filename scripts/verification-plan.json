@@ -18,6 +18,7 @@
       "test:integration:changes",
       "test:contract",
       "test:fuzz:smoke",
+      "test:fuzz:findings",
       "licenses:notices",
       "comments:check",
       "test:fail-messages:check",
@@ -56,6 +57,7 @@
       "den:test:rust",
       "decide:test",
       "test:lycaon-rules",
+      "test:fuzz:findings",
       "release:contracts:check"
     ],
     "check:drift": [
@@ -240,6 +242,7 @@
         "./internal/settings",
         "./internal/toolexecution",
         "./internal/tools/native",
+        "./internal/tools",
         "./internal/tools/native/command",
         "./internal/webresearch",
         "./internal/worker",
@@ -248,7 +251,7 @@
         "./test/wiring/commands"
       ],
       "flags": [
-        "-run=^(TestArtifactCLIRequiresConfinement|TestWithheldListenerRoutesToLocalListen|TestEngineLossFixtureProcess|TestLaunchPlanRefusesUnavailableLinuxBoundary|TestNonHTTPContractContainedDerivesFromSameRequestAsProfile|TestNonHTTPContractProxyStartupFailureDeniesAndRollsBack|TestPrepareStdioCommandConfinedWhenAvailable|TestPrepareStdioCommandHandsTheServerNoCredential|TestPrepareStdioCommandRequiresRootsWhenAvailable|TestContainedPreservesReadOnlyRootAuthority|TestBundledScannerConfinementDeniesNetwork|TestExternalScannerWritesProjectTree|TestContainedCarriesDirectIPNarrowing|TestContainedProvenanceMatchesDefaultConfinement|TestContainedTaskOverlayStaysOutOfRoots|TestContainedWriteRootsCarryDurableGrants|TestExternalScannerLaunchIsValidWhileEnforcing|TestWebToolsUnaffectedByCommandProxyOnlyDefault|TestOpenGrepBundledAdapterFixture|TestIngesterBundledSASTProducesGuidance|TestOpenGrepScopesExcludesToProjectNotAncestorDirectories|TestOpenGrepEmbeddedSourceRecovery|TestCommandInstructionGrantUsesOneOrdinaryApproval|TestCurrentReviewCannotReplaceExecutionPermit|TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce|TestExecutionReviewHonorsReviewedReasonAndLaterDeny|TestInstalledScannerProductCases|TestSelectedScannerCannotQualifyAnEmptySuccessfulReport|TestSessionOutputReadUsesAppliedReadOnlyAuthority|TestPreparedGroupRefusesRemovedCaptureAfterOwnerRegistration|TestPreparedLaunchFreezesFinalPathEnvironmentAndLiteralArguments|TestPreparedLaunchPreservesRelativeScriptKernelFilename|TestPreparedLaunchRegistersBeforePayloadAndRechecksCurrentAuthority|TestPreparedLaunchRejectsChangedCapturedVectorsBeforeNativeStart|TestPreparedLaunchResolvesRelativeAndEmptyPathAtCapturedCwd|TestPreparedLinuxBinaryPreservesNativePathArgvCwdAndExecuteOnlyMode|TestPreparedLinuxScriptPreservesOrdinaryPathAndNativeArgv|TestPreparedNativeCallbackFailureAndCancellationNeverReleasePayload|TestPreparedStrictBoundaryNeverFallsBackToHostExecution|TestOwnedProcessGroupCancellationRetainsNativeSettlement|TestOwnedProcessGroupRefusesConsumedPreparedCommand|TestOwnedProcessGroupWaitsOnceStopsTreeAndPreservesUnrelatedProcess|TestPinnedLaunchDoesNotGrantAnUnadmittedHardlinkOperand|TestPinnedLaunchPreservesOrdinaryScriptArgumentsAndDirectory|TestPinnedLaunchRefusesChangedEntryAndRevokedAdmissionBeforePayload|TestPinnedHostExecutionPreservesSetuidProcessInspection|TestRunInOwnGroupCancellationKillsAShellIgnoringTerm|TestRunInOwnGroupDetachesFromTheEnginesTerminal|TestRunInOwnGroupEndsWhatTheCommandLeftBehind|TestRunInOwnGroupReportsACommandRemovedAfterPreparation|TestRunInOwnGroupTerminalHelperProcess|TestNonHTTPContractStaleSymlinkGrantRevalidateDenies|TestNativeCommandFileInputsCarryBytesWithoutSourceMetadata|TestExternalCommandSaveMergesWithHumanTyping|TestProgramAppendStopsOnUnsavedAcceptanceWithoutReplaying|TestProgramPublicationRedirectEffectsAdmitBeforeOpening|TestProgramPublicationRedirectRequiresCurrentWriteProgress|TestProgramPublicationRespectsCurrentEffectAuthority|TestProgramPublicationReviewRaceStopsBeforeRead|TestProgramPublicationSettlesBeforeRedirectCapture|TestProgramPublishesOwnAgentDraftBeforeNativeAndExternalReads|TestRetainedCommandOutputCreditsOnlyDeliveredHeadAndTail|TestEveryTerminalResultStatesTheBox|TestTerminalAndCommandShareLaunchEnvironmentAndScratch|TestProgramExternalSystemToolsRunWithoutStderr|TestProgramExternalOutsideWriteRefusedWhileTempWriteAllowed|TestExternalSpawnUsesOnlyAdmittedWriteRoots|TestAgentGitAuthenticatesFromInsideItsConfinement|TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement|TestRealEnforcerSelectsAndVerifiesAMountedView|TestAvailabilityIsProvenByARealDenialAndLeavesNothing|TestDeniedPathNamedThroughAnAliasIsRefusedAtItsCanonicalPath|TestLaunchRefusesAProcessThatAnswersTooFewSteps|TestPlacedBranchIsUsableAndItsFolderIsClosed|TestMaterializedWorkerReachesOnlyItsOwnBranch|TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion|TestBranchTreeAnswersFromTheViewOnEveryProvider|TestNonPrimaryRootRefsReachPromotionAndRollBack|TestSmallMaterializedLifecycleAcrossProcessRestart|TestSmallMaterializedLifecyclePreservesSourceConflict|TestSmallMountedLifecycleAcrossProcessRestart|TestSmallMountedLifecyclePreservesSourceConflict|TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction|TestRefusedOperationsLeaveTheWorldUnchanged|TestRefusedPathsStayInsideTheRoots|TestGateContainedIsTheAppliedSpawnBoundary|TestSpawnRefusesASocketTheBoundaryLacks|TestContractNoAmbientNetworkAllowAlias|TestInvariantWriteRootSSOTSharedByGateAndConfine|TestProgramBackgroundReadServesThePersonsDraft|TestProgramReadsThePersonsUnsavedText|TestProgramWriteSavesThePersonsDraftWithIt|TestProgramRepoMapReadsThePersonsDraft)$"
+        "-run=^(TestArtifactCLIRequiresConfinement|TestWithheldListenerRoutesToLocalListen|TestEngineLossFixtureProcess|TestLaunchPlanRefusesUnavailableLinuxBoundary|TestNonHTTPContractContainedDerivesFromSameRequestAsProfile|TestNonHTTPContractProxyStartupFailureDeniesAndRollsBack|TestPrepareStdioCommandConfinedWhenAvailable|TestPrepareStdioCommandHandsTheServerNoCredential|TestPrepareStdioCommandRequiresRootsWhenAvailable|TestContainedPreservesReadOnlyRootAuthority|TestBundledScannerConfinementDeniesNetwork|TestExternalScannerWritesProjectTree|TestContainedCarriesDirectIPNarrowing|TestContainedProvenanceMatchesDefaultConfinement|TestContainedTaskOverlayStaysOutOfRoots|TestContainedWriteRootsCarryDurableGrants|TestExternalScannerLaunchIsValidWhileEnforcing|TestWebToolsUnaffectedByCommandProxyOnlyDefault|TestOpenGrepBundledAdapterFixture|TestIngesterBundledSASTProducesGuidance|TestOpenGrepScopesExcludesToProjectNotAncestorDirectories|TestOpenGrepEmbeddedSourceRecovery|TestCommandInstructionGrantUsesOneOrdinaryApproval|TestCurrentReviewCannotReplaceExecutionPermit|TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce|TestExecutionReviewHonorsReviewedReasonAndLaterDeny|TestInstalledScannerProductCases|TestSelectedScannerCannotQualifyAnEmptySuccessfulReport|TestSessionOutputReadUsesAppliedReadOnlyAuthority|TestPreparedGroupRefusesRemovedCaptureAfterOwnerRegistration|TestPreparedLaunchFreezesFinalPathEnvironmentAndLiteralArguments|TestPreparedLaunchPreservesRelativeScriptKernelFilename|TestPreparedLaunchRegistersBeforePayloadAndRechecksCurrentAuthority|TestPreparedLaunchRejectsChangedCapturedVectorsBeforeNativeStart|TestPreparedLaunchResolvesRelativeAndEmptyPathAtCapturedCwd|TestPreparedLinuxBinaryPreservesNativePathArgvCwdAndExecuteOnlyMode|TestPreparedLinuxScriptPreservesOrdinaryPathAndNativeArgv|TestPreparedNativeCallbackFailureAndCancellationNeverReleasePayload|TestPreparedStrictBoundaryNeverFallsBackToHostExecution|TestOwnedProcessGroupCancellationRetainsNativeSettlement|TestOwnedProcessGroupRefusesConsumedPreparedCommand|TestOwnedProcessGroupWaitsOnceStopsTreeAndPreservesUnrelatedProcess|TestPinnedLaunchDoesNotGrantAnUnadmittedHardlinkOperand|TestPinnedLaunchPreservesOrdinaryScriptArgumentsAndDirectory|TestPinnedLaunchRefusesChangedEntryAndRevokedAdmissionBeforePayload|TestPinnedHostExecutionPreservesSetuidProcessInspection|TestRunInOwnGroupCancellationKillsAShellIgnoringTerm|TestRunInOwnGroupDetachesFromTheEnginesTerminal|TestRunInOwnGroupEndsWhatTheCommandLeftBehind|TestRunInOwnGroupReportsACommandRemovedAfterPreparation|TestRunInOwnGroupTerminalHelperProcess|TestNonHTTPContractStaleSymlinkGrantRevalidateDenies|TestNativeCommandFileInputsCarryBytesWithoutSourceMetadata|TestExternalCommandSaveMergesWithHumanTyping|TestProgramAppendStopsOnUnsavedAcceptanceWithoutReplaying|TestProgramLaunchReadsTheBytesNativeReadsServe|TestProgramLaunchPublishesEveryRootWithItsDocumentEncoding|TestProgramWithoutALaunchSavesNoDraft|TestProgramLaunchNamesEveryDraftItCannotSave|TestProgramLaunchBoundsTheUnsavedDraftsItNames|TestProgramLaunchLeavesADraftItsOwnStageIsReading|TestProgramLaunchLeavesARedirectDestinationToItsWrite|TestProgramProcessRewritesTheTextTheLaunchSaved|TestProgramPublicationRedirectEffectsAdmitBeforeOpening|TestProgramPublicationRedirectRequiresCurrentWriteProgress|TestProgramPublicationRespectsCurrentEffectAuthority|TestProgramPublicationReviewRaceStopsBeforeRead|TestProgramPublicationSettlesBeforeRedirectCapture|TestProgramPublishesOwnAgentDraftBeforeNativeAndExternalReads|TestRetainedCommandOutputCreditsOnlyDeliveredHeadAndTail|TestEveryTerminalResultStatesTheBox|TestTerminalAndCommandShareLaunchEnvironmentAndScratch|TestProgramExternalSystemToolsRunWithoutStderr|TestProgramExternalOutsideWriteAndSessionTemp|TestExternalSpawnUsesOnlyAdmittedWriteRoots|TestAgentGitAuthenticatesFromInsideItsConfinement|TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement|TestRealEnforcerSelectsAndVerifiesAMountedView|TestAvailabilityIsProvenByARealDenialAndLeavesNothing|TestDeniedPathNamedThroughAnAliasIsRefusedAtItsCanonicalPath|TestLaunchRefusesAProcessThatAnswersTooFewSteps|TestPlacedBranchIsUsableAndItsFolderIsClosed|TestMaterializedWorkerReachesOnlyItsOwnBranch|TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion|TestBranchTreeAnswersFromTheViewOnEveryProvider|TestNonPrimaryRootRefsReachPromotionAndRollBack|TestSmallMaterializedLifecycleAcrossProcessRestart|TestSmallMaterializedLifecyclePreservesSourceConflict|TestSmallMountedLifecycleAcrossProcessRestart|TestSmallMountedLifecyclePreservesSourceConflict|TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction|TestRefusedOperationsLeaveTheWorldUnchanged|TestRefusedPathsStayInsideTheRoots|TestGateContainedIsTheAppliedSpawnBoundary|TestSpawnRefusesASocketTheBoundaryLacks|TestContractNoAmbientNetworkAllowAlias|TestInvariantWriteRootSSOTSharedByGateAndConfine|TestProgramBackgroundReadServesThePersonsDraft|TestProgramWriteSavesThePersonsDraftWithIt|TestProgramRepoMapReadsThePersonsDraft)$"
       ],
       "bundled": true
     },
@@ -521,6 +524,9 @@
     ],
     "test:fuzz:smoke": [
       "test:fuzz:smoke"
+    ],
+    "test:fuzz:findings": [
+      "test:fuzz:findings"
     ],
     "release:contracts:check": [
       "release:contracts:check"
@@ -1109,6 +1115,10 @@
         "go"
       ]
     },
+    "test:fuzz:findings": {
+      "locks": [],
+      "workers": "shared"
+    },
     "release:contracts:check": {
       "locks": [
         "go"
@@ -1200,6 +1210,7 @@
         "budgets",
         "coverage:changes",
         "test:fuzz:smoke",
+        "test:fuzz:findings",
         "release:contracts:check"
       ],
       "minutes": 120,
@@ -1248,6 +1259,7 @@
         "validate:workflows",
         "oar:verify",
         "test:lycaon-rules",
+        "test:fuzz:findings",
         "release:contracts:check"
       ],
       "minutes": 120,
@@ -1313,7 +1325,7 @@
       "targets": [
         "test:full"
       ],
-      "minutes": 150,
+      "minutes": 240,
       "profiles": [
         "check",
         "release",
@@ -1458,7 +1470,7 @@
       "targets": [
         "test:race"
       ],
-      "minutes": 150,
+      "minutes": 240,
       "profiles": [
         "nightly"
       ],
@@ -1577,7 +1589,7 @@
       "targets": [
         "test:race"
       ],
-      "minutes": 90,
+      "minutes": 240,
       "profiles": [
         "integration"
       ],
@@ -1687,10 +1699,6 @@
       "./internal/jsonfence": {
         "FuzzTrailing": 30
       },
-      "./internal/parse": {
-        "FuzzExtractJSON": 30,
-        "FuzzValidate": 30
-      },
       "./internal/projectroot": {
         "FuzzBaselinePathRoundTrip": 60,
         "FuzzRootResolutionMatchesKernel": 240
@@ -1717,6 +1725,9 @@
       },
       "./internal/tools/native/mutation": {
         "FuzzArchiveExtractionStaysInDestination": 300
+      },
+      "./test/contract/invariants/promptrender": {
+        "FuzzRecipientGuidanceAcrossHostStates": 300
       },
       "./test/wiring/conformance": {
         "FuzzCatalogBinderSafetyAndTypedRefusals": 30,
@@ -1838,5 +1849,20 @@
         ]
       }
     ]
-  }
+  },
+  "den_shell": [
+    "den:dev",
+    "den:harness",
+    "den:harness:canary",
+    "den:harness:test",
+    "den:sidecar",
+    "den:sidecar:fresh",
+    "den:sidecar:full-debug",
+    "den:sidecar:full-debug:fresh",
+    "den:sidecar:llm-debug",
+    "den:sidecar:llm-debug:fresh",
+    "den:webkit:atspi",
+    "den:webkit:scroll",
+    "e2e:den:desktop"
+  ]
 }

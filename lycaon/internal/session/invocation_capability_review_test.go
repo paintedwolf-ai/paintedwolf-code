@@ -3,8 +3,6 @@ package session
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,16 +12,20 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 type capabilityReviewCheckpoints struct {
@@ -101,6 +103,8 @@ type capabilityReviewFixture struct {
 	args        map[string]any
 	invocations int
 	wantPaths   bool
+	onlyRead    bool
+	readPaths   []string
 }
 
 func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFixture {
@@ -117,14 +121,14 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	read := filepath.Join(t.TempDir(), "protected-config")
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create fixture approval store", err)
-	authority := settings.NewRuleApprovalGate(store, settings.NoSources())
+	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	c := &capabilityReviewCheckpoints{
 		cannedWriteRootCheckpoints: cannedWriteRootCheckpoints{approve: approve},
 		write:                      approvalstate.NewSandboxPathGrantRuntime(), read: approvalstate.NewSandboxPathGrantRuntime(), sockets: approvalstate.NewSocketCapabilityRuntime(),
 		listen: approvalstate.NewSandboxPortGrantRuntime(), loopback: approvalstate.NewSandboxPortGrantRuntime(),
 	}
 	broker := &WriteRootCheckpointBroker{Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
-	f := &capabilityReviewFixture{checkpoints: c, wantPaths: true, context: tools.ToolContext{
+	f := &capabilityReviewFixture{checkpoints: c, wantPaths: true, readPaths: []string{read}, context: tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "cap-session",
 			ProjectID:  "cap-project",
 			ToolCallID: "cap-call",
@@ -143,11 +147,18 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 		if reject != nil {
 			return "", reject
 		}
-		if len(request.SocketGrants) != 1 || !request.LocalListen || !request.LoopbackConnect {
+		if !f.onlyRead && (len(request.SocketGrants) != 1 || !request.LocalListen || !request.LoopbackConnect) {
 			return "", fmt.Errorf("execution missed reviewed authority: %+v", request)
 		}
-		if f.wantPaths && (len(request.ProtectedReadGrants) != 1 || !slices.Contains(request.GrantedWriteRoots, write)) {
-			return "", fmt.Errorf("execution missed reviewed paths: %+v", request)
+		if f.wantPaths {
+			approvedReads := make([]string, 0, len(request.ProtectedReadGrants))
+			for _, grant := range request.ProtectedReadGrants {
+				approvedReads = append(approvedReads, grant.ApprovedPath)
+			}
+			slices.Sort(approvedReads)
+			if !slices.Equal(approvedReads, f.readPaths) || (!f.onlyRead && !slices.Contains(request.GrantedWriteRoots, write)) {
+				return "", fmt.Errorf("execution missed reviewed paths: %+v", request)
+			}
 		}
 		return "verified", nil
 	}))
@@ -156,13 +167,21 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	f.executor.Capabilities.SetSocketCapabilityRuntime(c.sockets)
 	f.executor.Boundary.SetSessionWriteRootOverlay(broker.SessionWriteRoots)
 	f.executor.Boundary.SetSessionReadPathOverlay(broker.SessionReadPaths)
-	f.executor.Boundary.SetWriteRootPreflight(func(ctx context.Context, tool string, _ map[string]any, tc tools.ToolContext, path string) (bool, bool, string, error) {
+	f.executor.Boundary.SetWriteRootPreflight(func(ctx context.Context, tool string, _ map[string]any, tc tools.ToolContext, path string) (toolexecution.PathPreflightResult, error) {
 		result, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{SessionID: tc.Identity.SessionID, ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), ToolName: tool, ProposedWriteRoot: path})
-		return result.Authorized, result.Denied, result.UserGuidance, err
+		return toolexecution.PathPreflightResult{
+			Authorized: result.Authorized, DenialCause: result.DenialCause,
+			ApprovalResolvedBy: result.ApprovalResolvedBy,
+			DeniedRules:        result.DeniedRules, UserGuidance: result.UserGuidance,
+		}, err
 	})
-	f.executor.Boundary.SetReadPathPreflight(func(ctx context.Context, tool string, _ map[string]any, tc tools.ToolContext, path string) (bool, bool, string, error) {
-		result, err := broker.AuthorizeRead(ctx, command.SandboxReadPathAsk{SessionID: tc.Identity.SessionID, ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), ToolName: tool, ProposedReadPath: path, ReadDenyPaths: []string{read}})
-		return result.Authorized, result.Denied, result.UserGuidance, err
+	f.executor.Boundary.SetReadPathPreflight(func(ctx context.Context, tool string, _ map[string]any, tc tools.ToolContext, path string) (toolexecution.PathPreflightResult, error) {
+		result, err := broker.AuthorizeRead(ctx, command.SandboxReadPathAsk{SessionID: tc.Identity.SessionID, ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), ToolName: tool, ProposedReadPath: path, ReadDenyPaths: f.readPaths})
+		return toolexecution.PathPreflightResult{
+			Authorized: result.Authorized, DenialCause: result.DenialCause,
+			ApprovalResolvedBy: result.ApprovalResolvedBy,
+			DeniedRules:        result.DeniedRules, UserGuidance: result.UserGuidance,
+		}, err
 	})
 	f.executor.Boundary.SetSessionListenGrant(func(_ context.Context, session, _ string) (bool, []uint16) {
 		return c.listen.SessionPorts(session)
@@ -291,7 +310,7 @@ func TestInvocationCapabilityOnceKeepsSecretReviewStable(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProject(t, database, f.context.Identity.ProjectID)
 	testdbseed.InsertSession(t, database, f.context.Identity.SessionID, f.context.Identity.ProjectID)
-	values := credentialstore.NewEmpty(credentialstore.Slot{
+	values := credentialstoretest.Open(t, credentialstore.Slot{
 		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
 		Namespace: credentialstore.NamespaceManagedSecrets, Context: "capability review test",
 	}, func(string) bool { return true })
@@ -316,5 +335,28 @@ func TestInvocationCapabilityOnceKeepsSecretReviewStable(t *testing.T) {
 	}
 	if !slices.ContainsFunc(f.checkpoints.requests[0].ApprovalPlan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == "secret" }) {
 		t.Fatal("combined review omitted disclosure")
+	}
+}
+
+func TestProtectedReadSetSharesOneReview(t *testing.T) {
+	f := newCapabilityReviewFixture(t, true)
+	f.onlyRead = true
+	dir := filepath.Dir(f.readPaths[0])
+	f.readPaths = []string{filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")}
+	f.args["capability_request"] = map[string]any{"read_path": []any{f.readPaths[2], f.readPaths[0], f.readPaths[1]}}
+	_, err := f.executor.Invoke(t.Context(), "command", f.args, f.context)
+	testutil.FailErr(t, "invoke with exact protected reads", err)
+	if len(f.checkpoints.requests) != 1 || f.invocations != 1 {
+		t.Fatalf("reviews = %d, command calls = %d", len(f.checkpoints.requests), f.invocations)
+	}
+	var reviewed []string
+	for _, target := range f.checkpoints.requests[0].ApprovalPlan.Subject.Targets {
+		if target.Kind == "read_path" {
+			reviewed = append(reviewed, target.Label)
+		}
+	}
+	slices.Sort(reviewed)
+	if !slices.Equal(reviewed, f.readPaths) {
+		t.Fatalf("approved paths = %v, want %v", reviewed, f.readPaths)
 	}
 }

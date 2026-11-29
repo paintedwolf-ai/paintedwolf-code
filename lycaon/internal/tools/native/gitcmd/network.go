@@ -24,10 +24,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
-func runNetwork(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer, certainty toolcontract.EffectCertainty) (toolcontract.ProducerResult, error) {
+func runNetwork(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer, certainty toolcontract.EffectCertainty) (toolcontract.ProducerResult, error) {
 	ctx, forget := attributeRemotes(ctx, p, tc, repo.Root)
 	defer forget()
 	admitted, err := authorizeRepoNetwork(ctx, p, tc, repo.Root, stderr)
@@ -72,7 +71,7 @@ func runNetwork(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: certainty}, nil
 }
 
-func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
+func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	ctx, forget := attributeRemotes(ctx, p, tc, repo.Root)
 	defer forget()
 	admitted, err := authorizeRepoNetwork(ctx, p, tc, repo.Root, stderr)
@@ -109,15 +108,23 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, 
 		}
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectUnknown}, nil
 	}
+	if len(admitted.urls) == 0 {
+		failed = true
+		return settleMutationError(&toolrejection.ToolReject{
+			Code: "GIT_OPERATION_PRECONDITION",
+			Data: map[string]any{"reason": "fetch_head_missing", "tool": "git_pull"},
+		}, toolcontract.EffectUnknown)
+	}
 	req := git.OperationRequest{Kind: "merge", Mode: "ff", Ref: "FETCH_HEAD"}
 	if has(p.Argv, "--rebase") {
 		req = git.OperationRequest{Kind: "rebase", Ref: "FETCH_HEAD"}
 	} else if has(p.Argv, "--ff-only") {
 		req.Mode = "ff_only"
 	}
-	mut := native.GitMutations{Git: p.owners.Git, Boundary: p.owners.Boundary, PrivateGit: p.owners.PrivateGit}
+	mut := p.mutations()
 	res, opErr := mut.Operate(ctx, tc, req)
 	result, err := settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), opErr)
+	failed = err != nil || result.Status != 0
 	// The merge or rebase places fetched content in the files it changed, and
 	// its summary names them.
 	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, files: mergedPaths(repo.Root, res.Paths)})
@@ -134,7 +141,7 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	ctx, forget := attributeRemotes(ctx, p, tc, dir)
 	defer forget()
 	admitted := admittedRemotes{urls: []string{rawURL}}
-	if err := authorizeRemote(ctx, p, tc, dir, rawURL, false, &admitted, stderr); err != nil {
+	if err := authorizeRemote(ctx, p, dir, rawURL, false, &admitted, stderr); err != nil {
 		return settleMutationError(err, toolcontract.NoEffect)
 	}
 	var destTarget string
@@ -226,7 +233,7 @@ func authorizeRepoNetwork(ctx context.Context, p Prepared, tc tools.ToolContext,
 	}
 	admitted := admittedRemotes{urls: urls}
 	for _, rawURL := range urls {
-		if err := authorizeRemote(ctx, p, tc, repoRoot, rawURL, intent.Push, &admitted, stderr); err != nil {
+		if err := authorizeRemote(ctx, p, repoRoot, rawURL, intent.Push, &admitted, stderr); err != nil {
 			return admittedRemotes{}, err
 		}
 	}
@@ -278,7 +285,7 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 	launchTC := tc
 	launchTC.Files.SessionReadPaths = append(slices.Clone(tc.Files.SessionReadPaths), admitted.reads...)
 	launchTC.Files.GrantedWriteRoots = append(slices.Clone(tc.Files.GrantedWriteRoots), admitted.writes...)
-	plan, release, err := p.owners.Launch(ctx, launchTC, "git", p.commandLine(), []confine.HostService{service})
+	plan, release, err := p.bindLaunch(ctx, launchTC, []confine.HostService{service})
 	if err != nil {
 		releaseService()
 		_ = credentials.Close()
@@ -301,7 +308,7 @@ func bindNetworkLaunch(ctx context.Context, p Prepared, tc tools.ToolContext, ad
 		releaseService()
 		_ = credentials.Close()
 	}
-	return gitexec.WithAgentLaunch(ctx, gitexec.AgentLaunch{Plan: plan, Credentials: credentials}), networkLaunch{done: done, credentials: credentials}, nil
+	return gitexec.WithAgentLaunch(ctx, gitexec.AgentLaunch{Plan: plan, Workspace: tc.Host.ActionWorkspace, Credentials: credentials}), networkLaunch{done: done, credentials: credentials}, nil
 }
 
 // withheldAgent reads a failed SSH network command without the user's SSH
@@ -369,7 +376,7 @@ func within(root, path string) bool {
 
 // authorizeRemote admits one remote: network hosts through the egress gate,
 // local repositories through filesystem authority, write for push.
-func authorizeRemote(ctx context.Context, p Prepared, tc tools.ToolContext, dir, rawURL string, push bool, admitted *admittedRemotes, stderr io.Writer) error {
+func authorizeRemote(ctx context.Context, p Prepared, dir, rawURL string, push bool, admitted *admittedRemotes, stderr io.Writer) error {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return nil

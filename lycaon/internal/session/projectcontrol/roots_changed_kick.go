@@ -45,10 +45,10 @@ func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string,
 		}
 	}
 	change, changed := m.rootHistory.Record(projectID, before, after)
-	if !changed || m.store == nil || m.anchors == nil {
+	if !changed || (m.sessionStore == nil) || m.anchors == nil {
 		return
 	}
-	sessions, err := m.store.List(ctx)
+	sessions, err := m.sessionStore.List(ctx)
 	if err != nil {
 		return
 	}
@@ -149,18 +149,14 @@ func (m *Service) ObserveSessionPosture(ctx context.Context, sessionID string, c
 			}
 			return
 		}
-		data := prompts.PostureChangedKickData(current)
-		curExt, _ := m.lastSessionExternalHidden.Load(sessionID)
-		data["command_external_changed"] = true
-		data["command_external_hidden"] = curExt.(bool)
+		data := map[string]any{"command_external_changed": true}
 		m.anchors.Emit(ctx, sessionID, anchor.ProjectPostureChanged, anchor.Envelope{Vars: data})
 		return
 	}
-	data := prompts.PostureChangedKickData(current)
+	data := map[string]any{}
 	if savedExt, ok := m.pendingExternalBaselines.Load(sessionID); ok {
 		if curExt, ok := m.lastSessionExternalHidden.Load(sessionID); ok && savedExt.(bool) != curExt.(bool) {
 			data["command_external_changed"] = true
-			data["command_external_hidden"] = curExt.(bool)
 		}
 	}
 	m.anchors.Emit(ctx, sessionID, anchor.ProjectPostureChanged, anchor.Envelope{Vars: data})
@@ -211,10 +207,9 @@ func (m *Service) ObserveSessionCommandExternal(ctx context.Context, sessionID s
 		}
 		return
 	}
-	data := prompts.PostureChangedKickData(currentPosture)
+	data := map[string]any{}
 	if baselineHidden != currentHidden {
 		data["command_external_changed"] = true
-		data["command_external_hidden"] = currentHidden
 	}
 	m.anchors.Emit(ctx, sessionID, anchor.ProjectPostureChanged, anchor.Envelope{Vars: data})
 }
@@ -225,10 +220,10 @@ func (m *Service) ObserveSessionCommandExternal(ctx context.Context, sessionID s
 // coalesce against the session's pre-change baseline, and reverting to the
 // same outside-folder write behavior drops the pending notice.
 func (m *Service) EnqueuePostureChangedKick(ctx context.Context, projectID string, before, after gate.Posture) {
-	if m == nil || m.store == nil || m.anchors == nil || before == after {
+	if m == nil || (m.sessionStore == nil) || m.anchors == nil || before == after {
 		return
 	}
-	sessions, err := m.store.List(ctx)
+	sessions, err := m.sessionStore.List(ctx)
 	if err != nil {
 		return
 	}

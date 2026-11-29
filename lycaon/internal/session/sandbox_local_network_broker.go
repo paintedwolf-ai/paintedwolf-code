@@ -2,13 +2,14 @@ package session
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -16,7 +17,7 @@ import (
 // LocalNetworkCheckpointBroker reviews combined listen and connect authority.
 type LocalNetworkCheckpointBroker struct {
 	Checkpoints       hitl.CheckpointManager
-	Store             Store
+	Store             sessiontree.Reader
 	Listen            *approvalstate.SandboxPortGrantRuntime
 	Loopback          *approvalstate.SandboxPortGrantRuntime
 	Provenance        LoopbackProvenanceResolver
@@ -98,6 +99,7 @@ func (b *LocalNetworkCheckpointBroker) raise(ctx context.Context, in tools.Local
 	}
 	return tools.LocalNetworkResult{
 		Raised: resolved.Raised, Authorized: resolved.Authorized, Denied: resolved.Denied,
+		DenialCause: resolved.DenialCause, ApprovalResolvedBy: resolved.ResolvedBy,
 		SecretApproved: resolved.Authorized && in.SecretPermission != nil,
 		UserGuidance:   resolved.UserGuidance,
 	}, nil

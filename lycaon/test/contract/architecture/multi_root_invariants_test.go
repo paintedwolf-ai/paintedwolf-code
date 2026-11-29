@@ -23,7 +23,7 @@ import (
 
 func TestMultiRootEveryBootToolClassified(t *testing.T) {
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registered := toolfixture.BootRegisteredToolSet(t, reg)
+	registered := tools.RegisteredToolSet(reg)
 	for name := range registered {
 		if !multiRootClassified(name) {
 			t.Errorf("boot tool %q is not classified — add it to multi_root in native-tools.yaml", name)
@@ -33,7 +33,7 @@ func TestMultiRootEveryBootToolClassified(t *testing.T) {
 
 func TestMultiRootExemptionHygiene(t *testing.T) {
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registered := toolfixture.BootRegisteredToolSet(t, reg)
+	registered := tools.RegisteredToolSet(reg)
 	for _, name := range multiRootProbeExemptNames() {
 		reason, _ := multiRootProbeExemption(name)
 		if strings.TrimSpace(reason) == "" {
@@ -51,7 +51,7 @@ func TestMultiRootExemptionHygiene(t *testing.T) {
 
 func TestMultiRootCapabilityDeclaredNamesAreBootTools(t *testing.T) {
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registered := toolfixture.BootRegisteredToolSet(t, reg)
+	registered := tools.RegisteredToolSet(reg)
 	schemas := contractToolSchemas(t)
 	manifest, err := nativemanifest.Load()
 	contractcheck.FailErr(t, "load native manifest", err)
@@ -75,7 +75,7 @@ func TestMultiRootPathDiscoveryToolsRejectUnknownLabel(t *testing.T) {
 	fix := newMultiRootFixture(t)
 	ctx := context.Background()
 	probe := "@missing/secondary-sentinel.txt"
-	registered := toolfixture.BootRegisteredToolSet(t, reg)
+	registered := tools.RegisteredToolSet(reg)
 	program := toolfixture.NewProgramFixture(t)
 	for _, name := range multiRootProbeNames(t, registered) {
 		cap := multiRootCapabilityOf(name)
@@ -86,7 +86,7 @@ func TestMultiRootPathDiscoveryToolsRejectUnknownLabel(t *testing.T) {
 			continue
 		}
 		schema := contractArgsSchemaFor(reg, schemas, name)
-		args, planted := multiRootPlantArgsFromSchema(schema, probe, true)
+		args, planted := multiRootPlantArgsFromSchema(name, schema, probe, true)
 		if !planted {
 			t.Errorf("path/discovery tool %q has no path-shaped schema property — add multiRootProbeExempt with a reason or extend multiRootPathArgProps", name)
 			continue
@@ -138,7 +138,7 @@ func TestMultiRootZeroRootsStructuredReject(t *testing.T) {
 		Identity: tools.InvocationIdentity{Agent: "implement",
 			SessionID: "s1"},
 	}
-	registered := toolfixture.BootRegisteredToolSet(t, reg)
+	registered := tools.RegisteredToolSet(reg)
 	program := toolfixture.NewProgramFixture(t)
 	for _, name := range multiRootProbeNames(t, registered) {
 		cap := multiRootCapabilityOf(name)
@@ -149,7 +149,7 @@ func TestMultiRootZeroRootsStructuredReject(t *testing.T) {
 			continue
 		}
 		schema := contractArgsSchemaFor(reg, schemas, name)
-		args, planted := multiRootPlantArgsFromSchema(schema, ".", false)
+		args, planted := multiRootPlantArgsFromSchema(name, schema, ".", false)
 		if !planted {
 			t.Errorf("path/discovery tool %q has no path-shaped schema property", name)
 			continue
@@ -191,6 +191,23 @@ func TestMultiRootZeroRootsStructuredReject(t *testing.T) {
 			t.Fatalf("err = %v code = %q want PROJECT_HAS_NO_ROOTS", err, code)
 		}
 	})
+}
+
+func TestMultiRootInspectSourceReportsSelectedRepository(t *testing.T) {
+	reg := toolfixture.ContractServeBootRegistry(t)
+	fix := newMultiRootFixture(t)
+	dir := filepath.Join(fix.secondaryDir, ".git")
+	oid := strings.Repeat("a", 40)
+	contractcheck.FailErr(t, "create metadata directory", os.Mkdir(dir, 0o700))
+	contractcheck.FailErr(t, "seed detached HEAD", os.WriteFile(filepath.Join(dir, "HEAD"), []byte(oid+"\n"), 0o600))
+
+	out, err := reg.Run(t.Context(), "inspect_source", map[string]any{
+		"operation": "git_head", "path": "@lycaon-den/secondary-sentinel.txt",
+	}, fix.tctx("s1"))
+	contractcheck.FailErr(t, "inspect secondary Git HEAD", err)
+	if !strings.Contains(out, oid) {
+		t.Fatalf("secondary Git HEAD = %s", out)
+	}
 }
 
 func TestMultiRootPathToolResolvesLabeledRoot(t *testing.T) {
@@ -272,7 +289,7 @@ func TestMultiRootInvariantI9_AnalyzeRootsParity(t *testing.T) {
 	provider := repotest.NewProvider(t)
 	defer func() { _ = provider.Close() }()
 	// Brief is non-blocking: compare materialized counts, not the placeholder.
-	brief, err := repoinfo.AwaitBrief(ctx, provider, dir)
+	brief, err := repotest.AwaitBrief(ctx, provider, dir)
 	contractcheck.FailErr(t, "AwaitBrief", err)
 	if brief.FileCount != 1 {
 		t.Fatalf("materialized file count = %d want 1", brief.FileCount)
@@ -417,6 +434,8 @@ func (fixedBriefProvider) Warm(string)                                      {}
 func (fixedBriefProvider) Changed(context.Context, string)                  {}
 func (fixedBriefProvider) SetOnSettled(func(string))                        {}
 func (fixedBriefProvider) Wait(context.Context) error                       { return nil }
+func (fixedBriefProvider) Epoch() uint64                                    { return 0 }
+func (fixedBriefProvider) Busy() bool                                       { return false }
 func (fixedBriefProvider) Stop()                                            {}
 func (fixedBriefProvider) Close() error                                     { return nil }
 

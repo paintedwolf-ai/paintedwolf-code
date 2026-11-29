@@ -8,6 +8,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// DeliveryObservation is shared by guidance and other deliveries of the same fact.
+type DeliveryObservation interface {
+	Observe()
+	Observed() bool
+}
+
 type KickOption func(*kickMeta)
 
 type kickMeta struct {
@@ -17,6 +23,7 @@ type kickMeta struct {
 	evidenceDigest        string
 	commandCompletion     string
 	commandRefusal        string
+	observation           DeliveryObservation
 	topologyOutput        string
 	promotedPaths         []string
 	scanID                string
@@ -46,6 +53,11 @@ func WithCommandCompletion(completion string) KickOption {
 	return func(m *kickMeta) {
 		m.commandCompletion = strings.TrimSpace(completion)
 	}
+}
+
+// WithDeliveryObservation suppresses guidance after its fact has been delivered.
+func WithDeliveryObservation(observation DeliveryObservation) KickOption {
+	return func(m *kickMeta) { m.observation = observation }
 }
 
 // WithCommandRefusal passes a running job's refusal report into process-refused guidance.
@@ -147,60 +159,6 @@ func WithWorkerDecisionRequest(req api.WorkerDecisionRequest, worker string) Kic
 			}
 		}
 	}
-}
-
-// WorkerDecisionRequestFromOptions extracts structured decision facts stamped on kick options.
-func WorkerDecisionRequestFromOptions(opts []KickOption) (api.WorkerDecisionRequest, bool) {
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		meta := kickMeta{}
-		opt(&meta)
-		if len(meta.workerDecisionRequest) == 0 {
-			continue
-		}
-		question, _ := meta.workerDecisionRequest["question"].(string)
-		if strings.TrimSpace(question) == "" {
-			continue
-		}
-		jobID, _ := meta.workerDecisionRequest["job_id"].(string)
-		child, _ := meta.workerDecisionRequest["child_session_id"].(string)
-		class, _ := meta.workerDecisionRequest["blocker_class"].(string)
-		artifactID, _ := meta.workerDecisionRequest["artifact_id"].(string)
-		var artifactIDs []string
-		switch raw := meta.workerDecisionRequest["artifact_ids"].(type) {
-		case []string:
-			artifactIDs = append([]string(nil), raw...)
-		case []any:
-			for _, it := range raw {
-				if s, ok := it.(string); ok && strings.TrimSpace(s) != "" {
-					artifactIDs = append(artifactIDs, strings.TrimSpace(s))
-				}
-			}
-		}
-		var options []string
-		switch raw := meta.workerDecisionRequest["options"].(type) {
-		case []string:
-			options = append([]string(nil), raw...)
-		case []any:
-			for _, it := range raw {
-				if s, ok := it.(string); ok && strings.TrimSpace(s) != "" {
-					options = append(options, strings.TrimSpace(s))
-				}
-			}
-		}
-		return api.WorkerDecisionRequest{
-			WorkerID:       strings.TrimSpace(jobID),
-			ChildSessionID: strings.TrimSpace(child),
-			Question:       strings.TrimSpace(question),
-			Options:        options,
-			BlockerClass:   api.WorkerBlockerClass(strings.TrimSpace(class)),
-			ArtifactID:     strings.TrimSpace(artifactID),
-			ArtifactIDs:    artifactIDs,
-		}, true
-	}
-	return api.WorkerDecisionRequest{}, false
 }
 
 // WithScanFinished passes terminal scan facts into the scan-finished kick template.
@@ -342,6 +300,7 @@ func cloneKickMeta(m kickMeta) kickMeta {
 		evidenceDigest:    m.evidenceDigest,
 		commandCompletion: m.commandCompletion,
 		commandRefusal:    m.commandRefusal,
+		observation:       m.observation,
 		topologyOutput:    m.topologyOutput,
 		scanID:            m.scanID,
 		scanStatus:        m.scanStatus,

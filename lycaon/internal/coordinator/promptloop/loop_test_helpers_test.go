@@ -2,12 +2,15 @@ package promptloop
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -44,29 +47,30 @@ func (s *testMessageStreams) Finish(ctx context.Context, sessionID string) {
 }
 
 // StoreDeps keeps history unchanged while wiring the session repository.
-func StoreDeps(st *store.SQL) PromptLoopDeps {
+func StoreDeps(st *store.Repositories) PromptLoopDeps {
 	return PromptLoopDeps{
 		Context: ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			ResolveEffectiveMode: st.ResolveEffectiveMode,
+			Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
 			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
 		},
 		Projection: ProjectionDeps{
-			AppendMessages: st.AppendMessages,
+			AppendMessages: st.Transcript.AppendMessages,
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-				_, err := st.UpdateMessage(ctx, sessionID, messageID, msg)
+				_, err := st.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
 				return err
 			},
 			Streams: &testMessageStreams{
 				project: func(ctx context.Context, sessionID string, msg api.Message) error {
-					return st.PatchLiveProjection(ctx, sessionID, msg.ID, msg.Content, msg.ToolCalls)
+					return st.Transcript.PatchLiveProjection(ctx, sessionID, msg.ID, msg.Content, msg.ToolCalls)
 				},
 			},
-			AppendDraftVersion:          st.AppendDraftVersion,
-			CountDraftVersions:          st.CountDraftVersions,
-			SettledModelOutputIteration: st.SettledModelOutputIteration,
+			AppendDraftVersion:          st.Transcript.AppendDraftVersion,
+			CountDraftVersions:          st.Transcript.CountDraftVersions,
+			SettledModelOutputIteration: st.Turns.SettledModelOutputIteration,
 		},
 	}
 }
@@ -97,8 +101,19 @@ func (emptyEvidenceLedger) WorkerLegs(context.Context, string, time.Time) ([]gui
 
 // NewPromptLoopForTest wires a PromptLoop for unit and integration tests.
 func NewPromptLoopForTest(deps PromptLoopDeps) *PromptLoop {
+	if deps.Context.ResolveEffectiveMode == nil {
+		deps.Context.ResolveEffectiveMode = func(_ context.Context, id string) (store.RootAuthority, error) {
+			return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
+		}
+	}
 	if deps.Context.Policy == nil && deps.Context.Tools != nil {
 		deps.Context.Policy = registryTestPolicy{metas: deps.Context.Tools.List()}
+	}
+	if deps.Context.HostFacts == nil {
+		deps.Context.HostFacts = testHostFacts
+	}
+	if deps.Context.SwapObservedSessionMode == nil {
+		deps.Context.SwapObservedSessionMode = observedModes()
 	}
 	if deps.Projection.UpdateMessage == nil {
 		deps.Projection.UpdateMessage = func(_ context.Context, _, _ string, _ api.Message) error { return nil }
@@ -125,4 +140,30 @@ func (p registryTestPolicy) ListForPrompt(context.Context, *api.Session, string)
 
 func (registryTestPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
 	return nil
+}
+
+// testHostFacts is a one-root session with the shipped profiles and web search on.
+func testHostFacts(_ context.Context, sess *api.Session) (prompts.HostFacts, error) {
+	profiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return prompts.HostFacts{}, err
+	}
+	mode := string(api.SessionModeAgent)
+	if sess != nil && sess.Mode == api.SessionModeAsk {
+		mode = string(api.SessionModeAsk)
+	}
+	return prompts.HostFacts{SessionMode: mode, Profiles: profiles, RootCount: 1, WebSearch: true}, nil
+}
+
+// observedModes stands in for the runtime's observed session modes.
+func observedModes() func(sessionID string, mode api.SessionMode) (api.SessionMode, bool) {
+	observed := &sync.Map{}
+	return func(sessionID string, mode api.SessionMode) (api.SessionMode, bool) {
+		prev, ok := observed.Swap(sessionID, mode)
+		if !ok {
+			return "", false
+		}
+		m, _ := prev.(api.SessionMode)
+		return m, m != ""
+	}
 }

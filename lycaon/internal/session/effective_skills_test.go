@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -64,8 +65,8 @@ func TestEffectiveSkillsGateMatrix(t *testing.T) {
 			if err := surfaces.PutEnabled(map[string]bool{projectcontrib.SurfaceSkills: tc.deviceOn}); err != nil {
 				testutil.FailErr(t, "PutEnabled", err)
 			}
-			reg := project.NewMemoryRegistry()
-			p, err := project.CreateWithRoot(ctx, reg, root)
+			reg := projecttest.NewRegistry(t)
+			p, err := projecttest.CreateWithRoot(ctx, reg, root)
 			testutil.FailErr(t, "CreateWithRoot", err)
 			if !tc.projectOn {
 				if _, err := reg.SetTrustEnabled(ctx, p.ID, map[string]bool{projectcontrib.SurfaceSkills: false}); err != nil {
@@ -122,8 +123,8 @@ func TestEffectiveSkillsGateOffReadsNothing(t *testing.T) {
 	if err := surfaces.PutEnabled(map[string]bool{projectcontrib.SurfaceSkills: false}); err != nil {
 		testutil.FailErr(t, "PutEnabled", err)
 	}
-	reg := project.NewMemoryRegistry()
-	p, err := project.CreateWithRoot(ctx, reg, root)
+	reg := projecttest.NewRegistry(t)
+	p, err := projecttest.CreateWithRoot(ctx, reg, root)
 	testutil.FailErr(t, "CreateWithRoot", err)
 	m.SetProjectRegistry(reg)
 	m.SetEffectiveCatalogDeps("", extpacks.Active(), surfaces)
@@ -164,8 +165,8 @@ func TestEffectiveSkillsShadowsStock(t *testing.T) {
 	m := newSkillsTestManager(t)
 	surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "cs.yaml"))
 	testutil.FailErr(t, "surfaces", err)
-	reg := project.NewMemoryRegistry()
-	p, err := project.CreateWithRoot(ctx, reg, root)
+	reg := projecttest.NewRegistry(t)
+	p, err := projecttest.CreateWithRoot(ctx, reg, root)
 	testutil.FailErr(t, "CreateWithRoot", err)
 	m.SetProjectRegistry(reg)
 	moduleRoot := filepath.Join("..", "..")
@@ -215,7 +216,7 @@ func TestEffectiveSkillsNoTaint(t *testing.T) {
 	surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "cs.yaml"))
 	testutil.FailErr(t, "surfaces", err)
 	reg := project.NewSQLRegistry(sessionFixture.DB())
-	p, err := project.CreateWithRoot(ctx, reg, root)
+	p, err := projecttest.CreateWithRoot(ctx, reg, root)
 	testutil.FailErr(t, "CreateWithRoot", err)
 	m.SetProjectRegistry(reg)
 	m.SetEffectiveCatalogDeps("", extpacks.Active(), surfaces)
@@ -225,7 +226,7 @@ func TestEffectiveSkillsNoTaint(t *testing.T) {
 		Projects: reg,
 	})
 
-	sess, err := sessionStore.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, p.ID)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
 
 	loaded, _ := m.Profiles.EffectiveSkills(ctx, p.ID, []string{root})
@@ -238,7 +239,7 @@ func TestEffectiveSkillsNoTaint(t *testing.T) {
 	if !found {
 		t.Fatal("expected project skill")
 	}
-	if sessionStore.SessionUntrustedContent(sess.ID) {
+	if sessionStore.Evidence.SessionUntrustedContent(sess.ID) {
 		t.Fatal("loading a project skill must not taint the session")
 	}
 }
@@ -329,7 +330,6 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 	ctx := t.Context()
 	projectDir := t.TempDir()
 
-	// 1. InRoots ordinary subject (sandbox_write_root_broker.go line 99)
 	resInRoots, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{
 		SessionID: "sess", ProjectDir: projectDir, ProposedWriteRoot: filepath.Join(projectDir, "sub"),
 	})
@@ -338,8 +338,7 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 		t.Fatalf("resInRoots = %+v, want authorized", resInRoots)
 	}
 
-	// 2. ApprovalsDisabled autoGrant (sandbox_write_root_broker.go line 154)
-	outsideRoot := filepath.Join(t.TempDir(), "outside")
+	outsideRoot := "/opt/paintedwolf-broker-test-nonexistent/outside"
 	resAuto, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{
 		SessionID: "sess", ProjectDir: projectDir, ProposedWriteRoot: outsideRoot,
 	})
@@ -348,7 +347,6 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 		t.Fatalf("resAuto = %+v, want authorized", resAuto)
 	}
 
-	// 3. Exact overlay match for non-ordinary subject (sandbox_write_root_broker.go line 102)
 	exactPath := filepath.Join(t.TempDir(), ".ssh", "id_ed25519")
 	runtime.GrantSessionWriteRoot("sess", exactPath)
 	resExact, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{
@@ -359,7 +357,6 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 		t.Fatalf("resExact = %+v, want authorized", resExact)
 	}
 
-	// 4. Rule deny (sandbox_write_root_broker.go line 110)
 	broker.ApprovalsDisabled = nil
 	broker.Rule = func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
 		return settings.ApprovalRule{Effect: settings.ApprovalEffectDeny}, true
@@ -372,7 +369,6 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 		t.Fatalf("resDeny = %+v, want denied", resDeny)
 	}
 
-	// 5. AuthorizeRead autoGrant (sandbox_read_path_broker.go line 69)
 	broker.Rule = nil
 	broker.ApprovalsDisabled = func(string) bool { return true }
 	readRes, err := broker.AuthorizeRead(ctx, command.SandboxReadPathAsk{

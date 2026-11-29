@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,8 +19,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -43,7 +47,7 @@ func outsideTemporaryWriteRoots(t *testing.T) string {
 	t.Helper()
 	account, err := user.LookupId(strconv.Itoa(os.Getuid()))
 	testutil.FailErr(t, "look up account home", err)
-	dir, err := os.MkdirTemp(account.HomeDir, ".paintedwolf-confine-test-") //nolint:usetesting // Probe must be outside the permitted temporary write roots.
+	dir, err := os.MkdirTemp(account.HomeDir, ".paintedwolf-confine-test-") //nolint:usetesting // Probe must be outside machine temp.
 	testutil.FailErr(t, "create outside-write-root fixture", err)
 	t.Cleanup(func() { testutil.FailErr(t, "remove outside-write-root fixture", os.RemoveAll(dir)) })
 	return dir
@@ -68,6 +72,9 @@ func confinedRun(t *testing.T, self string, c confine.Confinement, name string, 
 	cmd, cleanup, err := confine.Command(context.Background(), self, name, args, c)
 	testutil.FailErr(t, "confine.Command failed", err)
 	defer cleanup()
+	if scratch := c.Workspaces.SessionScratch; scratch != "" {
+		cmd.Env = append(cmd.Environ(), "TMPDIR="+scratch, "TMP="+scratch, "TEMP="+scratch)
+	}
 	out, _ := cmd.CombinedOutput()
 	return cmd.ProcessState.ExitCode(), string(out)
 }
@@ -124,7 +131,7 @@ func bindSocketFixture(t *testing.T, c confine.Confinement, args []string) (conf
 }
 
 func TestDefaultConfinementPolicy(t *testing.T) {
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	t.Setenv("LYCAON_SANDBOX_NETWORK", "")
 
@@ -153,8 +160,7 @@ func TestDefaultConfinementPolicy(t *testing.T) {
 		if !on || c == nil || c.Network != confine.NetworkProxyOnly {
 			t.Fatalf("default confinement should be proxy-only: on=%v c=%+v", on, c)
 		}
-		restore := confine.SetBrokerForTest(nil, egressproxy.Addrs{HTTP: "127.0.0.1:8080", SOCKS: "127.0.0.1:1080"})
-		defer restore()
+		confinetest.StartBroker(t)
 		lease, err := confine.BindAction(c, confine.EgressCommand{ToolCallID: "default-test"})
 		testutil.FailErr(t, "bind default egress", err)
 		defer lease.Close(t.Context())
@@ -195,6 +201,18 @@ func TestDefaultConfinementPolicy(t *testing.T) {
 	}
 }
 
+func TestBuildProfileDeniesPerActionSecretReads(t *testing.T) {
+	project := t.TempDir()
+	secret := filepath.Join(project, ".env.local")
+	testutil.FailErr(t, "create per-action secret fixture", os.WriteFile(secret, []byte("TOKEN=fixture\n"), 0o600))
+	c := confine.Confinement{ProjectID: "project", Roots: []string{project}, ReadDenyPaths: []string{secret}, Network: confine.NetworkDeny}
+	profile, err := confine.BuildSeatbeltProfile(c)
+	testutil.FailErr(t, "build per-action read-deny profile", err)
+	resolvedSecret := fspath.CanonicalPath(secret)
+	if !strings.Contains(profile, "(subpath \""+resolvedSecret+"\")") {
+		t.Fatalf("profile does not deny per-action secret read %q: %s", secret, profile)
+	}
+}
 func TestProxyEnvHTTPOnlyByDefault(t *testing.T) {
 	c := confine.Confinement{
 		Roots:          []string{"/p"},
@@ -308,6 +326,77 @@ func TestDenyProcessEnvironmentStripsEveryProxyRoute(t *testing.T) {
 	}
 }
 
+func TestProcessEnvironmentSetsDarwinXcrunDB(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Darwin-only xcrun_db environment placement")
+	}
+	envValue := func(entries []string, key string) (string, bool) {
+		for _, entry := range entries {
+			if k, v, ok := strings.Cut(entry, "="); ok && k == key {
+				return v, true
+			}
+		}
+		return "", false
+	}
+
+	scratch := t.TempDir()
+	gotScratch := confine.ProcessEnvironment([]string{"PATH=/bin"}, confine.Confinement{
+		Network:    confine.NetworkDeny,
+		Workspaces: confine.WorkspaceRoots{SessionScratch: scratch},
+	})
+	wantScratch := filepath.Join(fspath.CanonicalPath(scratch), "xcrun_db")
+	if got, ok := envValue(gotScratch, "xcrun_db"); !ok || got != wantScratch {
+		t.Fatalf("with SessionScratch: xcrun_db=%q (ok=%v), want %q", got, ok, wantScratch)
+	}
+
+	gotDefault := confine.ProcessEnvironment([]string{"PATH=/bin"}, confine.Confinement{Network: confine.NetworkDeny})
+	gotDB, ok := envValue(gotDefault, "xcrun_db")
+	if !ok || !filepath.IsAbs(gotDB) {
+		t.Fatalf("default confined xcrun_db=%q (ok=%v), want absolute path", gotDB, ok)
+	}
+	writeRoots, err := confine.WriteRootsForBoundary("", nil, nil, "")
+	testutil.FailErr(t, "resolve default write roots", err)
+	if !confine.PathWithinRoots(gotDB, writeRoots) {
+		t.Fatalf("default confined xcrun_db %q is not within default write roots %v", gotDB, writeRoots)
+	}
+	if tempOut, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output(); err == nil {
+		if userTemp := fspath.CanonicalPath(strings.TrimSpace(string(tempOut))); userTemp != "" && confine.PathAtOrUnder(gotDB, userTemp) {
+			t.Fatalf("default confined xcrun_db %q must not live under DARWIN_USER_TEMP_DIR %q", gotDB, userTemp)
+		}
+	}
+
+	gotRelative := confine.ProcessEnvironment([]string{"PATH=/bin"}, confine.Confinement{
+		Network:    confine.NetworkDeny,
+		Workspaces: confine.WorkspaceRoots{SessionScratch: "relative/scratch"},
+	})
+	if got, ok := envValue(gotRelative, "xcrun_db"); !ok || got != gotDB {
+		t.Fatalf("relative SessionScratch: xcrun_db=%q (ok=%v), want fallback %q", got, ok, gotDB)
+	}
+
+	loopDir := t.TempDir()
+	loopA := filepath.Join(loopDir, "a")
+	loopB := filepath.Join(loopDir, "b")
+	testutil.FailErr(t, "create symlink loop a->b", os.Symlink(loopB, loopA))
+	testutil.FailErr(t, "create symlink loop b->a", os.Symlink(loopA, loopB))
+	gotLoop := confine.ProcessEnvironment([]string{"PATH=/bin"}, confine.Confinement{
+		Network:    confine.NetworkDeny,
+		Workspaces: confine.WorkspaceRoots{SessionScratch: loopA},
+	})
+	if got, ok := envValue(gotLoop, "xcrun_db"); !ok || got != gotDB {
+		t.Fatalf("canonicalization-failing SessionScratch: xcrun_db=%q (ok=%v), want fallback %q", got, ok, gotDB)
+	}
+
+	gotExplicit := confine.ProcessEnvironment([]string{"PATH=/bin", "xcrun_db=/custom/xcrun_db"}, confine.Confinement{Network: confine.NetworkDeny})
+	if got, ok := envValue(gotExplicit, "xcrun_db"); !ok || got != "/custom/xcrun_db" {
+		t.Fatalf("explicit xcrun_db=%q (ok=%v), want /custom/xcrun_db", got, ok)
+	}
+
+	gotHost := confine.ProcessEnvironment([]string{"PATH=/bin"}, confine.Confinement{HostExecution: true})
+	if got, ok := envValue(gotHost, "xcrun_db"); ok {
+		t.Fatalf("host execution should not inject xcrun_db, got %q", got)
+	}
+}
+
 func TestGitSSHEnvRoutesThroughConnector(t *testing.T) {
 	c := confine.Confinement{
 		Network:        confine.NetworkProxyOnly,
@@ -341,7 +430,7 @@ func TestGitSSHEnvQuotesAppBundleExecutablePath(t *testing.T) {
 	}
 	env := confine.GitSSHEnv(c, "/Applications/Painted Wolf Code.app/Contents/MacOS/painted-wolf", "/tmp/known hosts")
 	joined := strings.Join(env, "\n")
-	if !strings.Contains(joined, "UserKnownHostsFile=/tmp/known hosts") {
+	if !strings.Contains(joined, `UserKnownHostsFile="/tmp/known hosts"`) {
 		t.Fatalf("known-hosts option missing: %s", joined)
 	}
 	sshCommand := strings.TrimPrefix(env[0], "GIT_SSH_COMMAND=")
@@ -355,7 +444,7 @@ func TestGitSSHEnvQuotesAppBundleExecutablePath(t *testing.T) {
 			continue
 		}
 		knownHostsArgs++
-		if !strings.HasPrefix(arg, "UserKnownHostsFile=/tmp/known hosts") {
+		if !strings.HasPrefix(arg, `UserKnownHostsFile="/tmp/known hosts"`) {
 			t.Fatalf("outer shell split known-hosts path: %q", args)
 		}
 	}
@@ -390,7 +479,8 @@ func TestBoundaryDraftWorkspaceVenvInterpreterExecutes(t *testing.T) {
 	testutil.FailErr(t, "project.DraftWorkspaceDir failed", err)
 	testutil.FailErr(t, "mkdir draft", os.MkdirAll(draft, 0o700))
 	venv := filepath.Join(draft, ".venv")
-	confinement := confine.Confinement{Roots: []string{draft}}
+	scratch := outsideTemporaryWriteRoots(t)
+	confinement := confine.Confinement{Roots: []string{draft}, Workspaces: confine.WorkspaceRoots{SessionScratch: scratch}}
 	code, out := confinedRun(t, self, confinement, python, "-m", "venv", venv)
 	if code != 0 {
 		t.Fatalf("create draft venv under confinement, exit=%d out=%s", code, out)
@@ -523,7 +613,7 @@ func TestBoundarySignalSameSandboxOnly(t *testing.T) {
 func TestBoundaryBrowserProfileEnforces(t *testing.T) {
 	self := requireLiveBoundary(t)
 	proj := t.TempDir()
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	built, ok := confine.BrowserConfinement(confine.Request{Roots: []string{proj}})
 	if !ok || built == nil {
 		t.Fatal("expected BrowserConfinement where confinement is available")
@@ -557,7 +647,7 @@ func TestBoundaryBrowserProfileEnforces(t *testing.T) {
 // Development build roots under ~/.config/paintedwolf-dev must apply cleanly.
 func TestBoundaryBrowserProfileUnderDevelopmentBuild(t *testing.T) {
 	self := requireLiveBoundary(t)
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	home, err := os.UserHomeDir()
 	testutil.FailErr(t, "user home dir", err)
 
@@ -666,7 +756,7 @@ func TestBoundaryFSBlastBoundary(t *testing.T) {
 // Mediated and direct sockets retain separate boundaries.
 func TestBoundaryEgress(t *testing.T) {
 	self := requireLiveBoundary(t)
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	t.Setenv("LYCAON_SANDBOX", "")
 	t.Setenv("LYCAON_SANDBOX_NETWORK", "")
@@ -676,7 +766,7 @@ func TestBoundaryEgress(t *testing.T) {
 	if !on || c == nil || c.Network != confine.NetworkProxyOnly {
 		t.Fatalf("DefaultConfinement must be proxy-only: on=%v c=%+v", on, c)
 	}
-	defer confine.SetBrokerForTest(nil, egressproxy.Addrs{HTTP: "127.0.0.1:8080", SOCKS: "127.0.0.1:1080"})()
+	confinetest.StartBroker(t)
 	lease, err := confine.BindAction(c, confine.EgressCommand{ToolCallID: "egress-boundary"})
 	testutil.FailErr(t, "bind egress", err)
 	defer lease.Close(t.Context())
@@ -724,11 +814,10 @@ func TestBoundaryEgress(t *testing.T) {
 	)
 	grantedPort := uint16(upstream.Listener.Addr().(*net.TCPAddr).Port)
 	p.SetLoopbackConnectAuthority(func(_ string, port uint16) bool { return port == grantedPort })
-	if _, err := p.Start(); err != nil {
-		testutil.FailErr(t, "p.Start failed", err)
-	}
+	addrs, err := p.Start()
+	testutil.FailErr(t, "start HTTP broker", err)
 	defer func() { _ = p.Close() }()
-	via := confine.Confinement{Roots: []string{proj}, Network: confine.NetworkProxyOnly, ProxyAddr: p.Addr()}
+	via := confine.Confinement{Roots: []string{proj}, Network: confine.NetworkProxyOnly, ProxyAddr: addrs.HTTP}
 	cmd, cleanup, err := confine.Command(context.Background(), self, "/usr/bin/curl",
 		[]string{"-sf", "--max-time", "5", upstream.URL}, via)
 	testutil.FailErr(t, "confine.Command failed", err)
@@ -754,15 +843,14 @@ func TestProxyOnlyRoutesThroughInAppProxy(t *testing.T) {
 			leasedPeer("cmd"), // attribution is covered in egressproxy's own tests
 		)
 		// Inject loopback dialing to isolate proxy policy.
-		p.SetDialEndpointForTest(func(ctx context.Context, ep egressproxy.Endpoint) (net.Conn, error) {
+		dialEndpoint := func(ctx context.Context, ep egressproxy.Endpoint) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", fmt.Sprintf("%s:%d", ep.Host, ep.Port))
-		})
-		if _, err := p.Start(); err != nil {
-			testutil.FailErr(t, "p.Start failed", err)
 		}
+		addrs, err := p.Start(egressproxy.Options{DialEndpoint: dialEndpoint})
+		testutil.FailErr(t, "start HTTP broker", err)
 		defer func() { _ = p.Close() }()
-		c := confine.Confinement{Roots: []string{dir}, Network: confine.NetworkProxyOnly, ProxyAddr: p.Addr()}
+		c := confine.Confinement{Roots: []string{dir}, Network: confine.NetworkProxyOnly, ProxyAddr: addrs.HTTP}
 		cmd, cleanup, err := confine.Command(context.Background(), self, "/usr/bin/curl",
 			[]string{"-sf", "--max-time", "5", upstream.URL}, c)
 		testutil.FailErr(t, "confine.Command failed", err)
@@ -808,7 +896,7 @@ func TestBrowserConfinementIsLoopbackOnly(t *testing.T) {
 	// An empty value selects the default network mode.
 	t.Setenv("LYCAON_SANDBOX_NETWORK", "")
 
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	if !confine.Available() {
 		if c, ok := confine.BrowserConfinement(confine.Request{Roots: []string{"/proj"}}); ok || c != nil {
 			t.Fatalf("expected nil when confinement is unavailable; got ok=%v c=%v", ok, c)
@@ -862,7 +950,7 @@ func TestBrowserConfinementIsLoopbackOnly(t *testing.T) {
 
 // Draft roots activate confinement.
 func TestDefaultConfinementEnabledForDraftScratchRoot(t *testing.T) {
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	t.Setenv("LYCAON_SANDBOX", "")
 	home := t.TempDir()
@@ -875,7 +963,7 @@ func TestDefaultConfinementEnabledForDraftScratchRoot(t *testing.T) {
 	if !on || c == nil {
 		t.Fatalf("draft scratch root should confine when available: on=%v c=%v", on, c)
 	}
-	defer confine.SetBrokerForTest(nil, egressproxy.Addrs{HTTP: "127.0.0.1:8080", SOCKS: "127.0.0.1:1080"})()
+	confinetest.StartBroker(t)
 	lease, err := confine.BindAction(c, confine.EgressCommand{ToolCallID: "draft-scratch-test"})
 	testutil.FailErr(t, "bind draft scratch egress", err)
 	defer lease.Close(t.Context())

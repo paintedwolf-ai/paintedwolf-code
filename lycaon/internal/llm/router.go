@@ -17,11 +17,11 @@ type StaticModelRouter struct {
 	scope        SettingsScope
 	projectDir   string
 	projectDirs  []string
-	localDefault func(context.Context) bool
+	localDefault func(context.Context) string
 }
 
 // WithLocalDefault enables bundled local-model fallback for unset coordinator and lite roles.
-func (r *StaticModelRouter) WithLocalDefault(localAvailable func(context.Context) bool) *StaticModelRouter {
+func (r *StaticModelRouter) WithLocalDefault(localAvailable func(context.Context) string) *StaticModelRouter {
 	cp := *r
 	cp.localDefault = localAvailable
 	return &cp
@@ -104,7 +104,11 @@ func (r *StaticModelRouter) effectivePolicy(ctx context.Context) (ModelPolicy, e
 	if err != nil {
 		return ModelPolicy{}, err
 	}
-	return ResolveModelPolicy(policy, r.localDefault != nil && r.localDefault(ctx)), nil
+	model := ""
+	if r.localDefault != nil {
+		model = r.localDefault(ctx)
+	}
+	return ResolveModelPolicy(policy, model), nil
 }
 
 // Coordinator returns the coordinator model selection.
@@ -131,16 +135,6 @@ func (r *StaticModelRouter) Lite(ctx context.Context) (*ModelSelection, error) {
 	}
 	ref := p.Lite
 	return selectionFromRef(ref, ModelRoleLite, false), nil
-}
-
-// SelectGroup picks n diverse models from the agent pool.
-func (r *StaticModelRouter) SelectGroup(ctx context.Context, n int) ([]ModelSelection, error) {
-	p, err := r.effectivePolicy(ctx)
-	if err != nil {
-		return nil, err
-	}
-	r.pool.UpdatePolicy(p)
-	return r.pool.SelectGroup(ctx, n)
 }
 
 // Select picks one model from the agent pool for subagent work.

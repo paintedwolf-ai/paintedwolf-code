@@ -102,7 +102,7 @@ func openWindowsParent(loc Location, create, write bool) (*windowsParent, error)
 			created = openErr == nil
 		}
 		if created {
-			if syncErr := flushHandle(handle); syncErr != nil {
+			if syncErr := windows.FlushFileBuffers(handle); syncErr != nil {
 				_ = windows.CloseHandle(next)
 				_ = windows.CloseHandle(handle)
 				return nil, syncErr
@@ -242,6 +242,9 @@ func OpenWrite(loc Location, appendMode bool, mode os.FileMode) (*os.File, error
 }
 
 func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, Result, error) {
+	if req.ExpectedParentIdentity != "" {
+		return nil, Result{}, ErrUnsupported
+	}
 	if req.Source == nil {
 		return nil, Result{}, fmt.Errorf("atomic filesystem effect request is incomplete")
 	}
@@ -330,7 +333,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageRenamed); err != nil {
 			return result, err
 		}
-		if err := flushHandle(parent.handle); err != nil {
+		if err := windows.FlushFileBuffers(parent.handle); err != nil {
 			return result, fmt.Errorf("sync replacement directory: %w", err)
 		}
 		result.Publication = PublicationDurable
@@ -494,16 +497,12 @@ func Remove(req RemoveRequest) error {
 	if err := windows.CloseHandle(handle); err != nil {
 		return err
 	}
-	return flushHandle(parent.handle)
+	return windows.FlushFileBuffers(parent.handle)
 }
 
 // Rename moves a target through held source and destination parent handles.
 func Rename(root, fromRel, toRel string) error {
 	return renameEntry(root, fromRel, toRel, true, "")
-}
-
-func RenameNoReplace(root, fromRel, toRel string) error {
-	return renameEntry(root, fromRel, toRel, false, "")
 }
 
 // RenameGuarded refuses replacement and checks the source through its held parent.
@@ -520,6 +519,14 @@ func RelocateGuarded(from, to Location, expected string) error {
 		return ErrPostcondition
 	}
 	return relocateEntry(from, to, false, expected)
+}
+
+// ReplaceByRelocateGuarded moves an identified entry over a destination.
+func ReplaceByRelocateGuarded(from, to Location, expected string) error {
+	if expected == "" {
+		return ErrPostcondition
+	}
+	return relocateEntry(from, to, true, expected)
 }
 
 func renameEntry(root, fromRel, toRel string, replace bool, expected string) error {
@@ -554,10 +561,10 @@ func relocateEntry(source, destination Location, replace bool, expected string) 
 	if err := renameWindowsEntry(handle, to.handle, to.name, replace); err != nil {
 		return err
 	}
-	if err := flushHandle(from.handle); err != nil {
+	if err := windows.FlushFileBuffers(from.handle); err != nil {
 		return err
 	}
-	return flushHandle(to.handle)
+	return windows.FlushFileBuffers(to.handle)
 }
 
 // UpdateMode applies a guarded permission transition without reparse traversal.

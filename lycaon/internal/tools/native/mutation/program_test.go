@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -76,14 +77,14 @@ func (h *harness) evaluate(program string) (commandprogram.ProgramOutcome, error
 // evaluateTo runs a program with its standard output bound to stdout.
 func (h *harness) evaluateTo(program string, stdout io.Writer) (commandprogram.ProgramOutcome, error) {
 	h.t.Helper()
-	parsed, err := commandsurface.ParseProgram([]byte(program), commandsurface.ParseOptions{SourceName: "program"})
+	parsed, err := commandsurfacetest.Admit(h.t, []byte(program), commandsurface.ParseOptions{SourceName: "program"})
 	testutil.FailErr(h.t, "parse", err)
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	testutil.FailErr(h.t, "memory limits", err)
 	memory, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(h.t, "memory", err)
 	publication := h.publication()
-	return commandprogram.Evaluate(h.t.Context(), parsed.Snapshot(), commandprogram.EvaluationPorts{Invocation: h.invocation(), Dispatch: programDispatch{h}, Binder: commandprogram.CatalogBinder{},
+	return commandprogram.Evaluate(h.t.Context(), parsed.View(h.t), commandprogram.EvaluationPorts{Invocation: h.invocation(), Dispatch: programDispatch{h}, Binder: commandprogram.CatalogBinder{},
 		Files: noGlobs{}, Publication: publication, Input: publication, Memory: memory, Streams: commandprogram.Streams{Output: stdout, Error: io.Discard}})
 }
 
@@ -127,29 +128,36 @@ func TestProgramRedirectConflictStopsLaterStatements(t *testing.T) {
 	}
 }
 
-func TestProgramOutsideWritesRefusedForRedirectAndMutationWhileTempAllowed(t *testing.T) {
+func TestProgramRedirectAndMutationUseSessionScratch(t *testing.T) {
 	h := newHarness(t, nil)
 	account, err := user.LookupId(strconv.Itoa(os.Getuid()))
 	testutil.FailErr(t, "look up account home", err)
-	outsideDir, err := os.MkdirTemp(account.HomeDir, ".paintedwolf-mutation-outside-") //nolint:usetesting // Must lie outside OS temporary write roots.
+	outsideDir, err := os.MkdirTemp(account.HomeDir, ".paintedwolf-mutation-outside-") //nolint:usetesting // Exercise a home path outside the attached roots.
 	testutil.FailErr(t, "create outside fixture dir", err)
 	t.Cleanup(func() { _ = os.RemoveAll(outsideDir) })
 
-	// The OS temporary directory in its own spelling, which on macOS runs
-	// through a linked parent (/tmp or /var).
-	tmpDir := t.TempDir()
+	tmpDir := h.tc.Host.SessionScratchDir
 
 	tmpFile := filepath.Join(tmpDir, "allowed.txt")
 	tmpSub := filepath.Join(tmpDir, "sub")
 	out, err := h.evaluate("echo temp-ok > " + tmpFile + "; mkdir " + tmpSub)
 	if err != nil || out.Stop != nil {
-		t.Fatalf("OS temp write refused below Strict: err=%v stop=%+v", err, out.Stop)
+		t.Fatalf("session scratch write refused: err=%v stop=%+v", err, out.Stop)
 	}
 	if data, readErr := os.ReadFile(tmpFile); readErr != nil || string(data) != "temp-ok\n" {
 		t.Fatalf("temp redirect write = %q, %v", data, readErr)
 	}
 	if info, statErr := os.Stat(tmpSub); statErr != nil || !info.IsDir() {
 		t.Fatalf("temp mkdir = %v, %v", info, statErr)
+	}
+
+	sharedFile := filepath.Join(t.TempDir(), "unapproved")
+	out, err = h.evaluate("echo nope > " + sharedFile)
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" || out.Stop == nil {
+		t.Fatalf("shared temp redirect: err=%v stop=%+v", err, out.Stop)
+	}
+	if _, err := os.Lstat(sharedFile); !os.IsNotExist(err) {
+		t.Fatalf("shared temp redirect created %s: %v", sharedFile, err)
 	}
 
 	redirectTarget := filepath.Join(outsideDir, "redirect.txt")

@@ -4,7 +4,7 @@ A workflow is a validated manifest that turns an open-ended session into explici
 
 **See also:** [Session](session.md) · [Coordination](coordination.md) · [Grounding](grounding.md) · [Extend](extend.md) · [Agent prompt template](agent-prompt-template.md)
 
-**Machine truth:** shipped manifests under `lycaon/config/packs/painted-wolf/*/workflows/<id>/workflow.yaml` · manifest shape and load-time validation in `lycaon/internal/workflow/definition/manifest_yaml_types.go` · the gate and `complete_when` vocabulary in `schemas/workflow_vocabulary.json`, generated from the shipped registries by `lycaon/internal/vocabulary/export.go` · overlay checks in `lycaon/internal/workflowvalidate/`
+**Machine truth:** shipped manifests under `lycaon/config/packs/painted-wolf/*/workflows/<id>/workflow.yaml` · manifest shape and load-time validation in `lycaon/internal/workflow/definition/manifest_yaml_types.go` · the gate and `complete_when` vocabulary in `schemas/workflow_vocabulary.json`, exported from the declarations in `lycaon/internal/vocabulary/` · overlay checks in `lycaon/internal/workflowvalidate/`
 
 ---
 
@@ -26,7 +26,7 @@ Workers run without a successful-cycle round ceiling; semantic attempt limits bo
 
 If a worker cannot emit a corrected grounded report, the host removes unobserved paths and URLs and binds a small sample from the evidence ledger. This settles the leg without treating model-authored citations as observed facts.
 
-Coordinator-planned fanout uses host-issued leg ids, and each leg names its `subject` for the report checklist. `fanout.max_attempts` bounds attempts per planned leg (default one; the security survey allows two). Queue admission rejects duplicate active legs and attempts beyond the allowance. The worker-cycle gate accounts for every planned leg, including ones never started: idleness or a successful final peer cannot clear an earlier partial result. Exhausted attempts settle execution; their remaining scope stays open unless the workflow declares an evidence-backed coverage review that accounts for it. Host workflow controls (plans, coverage, gates, human responses and approval, phase skips, reviewer rosters, review attempts, execution mode, and parameters) cannot be rewritten through `state_update`; model-authored artifact inputs remain writable. Plans are retained by execution phase, and replaying a recorded native `task` call returns its original receipt even after a phase change.
+Coordinator-planned fanout uses host-issued leg ids, and each leg names its `subject` for the report checklist. `fanout.max_attempts` bounds attempts per planned leg (default one; the security survey allows two). Queue admission rejects duplicate active legs and attempts beyond the allowance. The worker-cycle gate accounts for every planned leg, including ones never started: idleness or a successful final peer cannot clear an earlier partial result. Exhausted attempts settle execution; their remaining scope stays open unless the workflow declares an evidence-backed coverage review that accounts for it. Host workflow controls (plans, coverage, gates, human responses and approval, phase skips, reviewer rosters, review attempts, execution mode, and parameters) are host-owned; no agent tool writes them. Plans are retained by execution phase, and replaying a recorded native `task` call returns its original receipt even after a phase change.
 
 A review may declare `reconciles_phase` to name the earlier claim set it addresses. Reports retain every recorded claim, preserve subsequent dispositions, and label omitted reconciliation entries unresolved. Citations establish provenance, not the truth of the model's judgment.
 
@@ -154,8 +154,8 @@ The pause transaction retains a report snapshot: accepted verdicts, worker
 reports, bound scans, coverage facts, and the separately labeled unaccepted
 candidate. Its report says **Review incomplete**, assigns no success rating, and
 remains downloadable after cancellation. It does not pass the phase evidence
-gate. Repair episodes and snapshots are host-managed workflow variables; model
-`state_update` cannot alter them.
+gate. Repair episodes and snapshots are host-managed workflow variables that no
+agent tool writes.
 
 `review_loop.coverage_reviewers` selects a subset of `required_agents` to assess coverage independently. It requires a `coverage_review` verdict member and a `reconciles_phase` carrying candidate coverage. Dispatch records the subject before composing the worker prompt. `complete_leg.coverage_review` is validated against that recorded subject; verdict admission separately checks its applicability. Reviewer output cannot change its own assigned inputs. An unrelated or focused job with the same persona cannot replace a completed independent review.
 
@@ -199,9 +199,13 @@ Project workflows use one feature directory, and the same shape moves into an ex
 
 A project workflow is user-repo content. It may compose the public phase, gate, agent, prompt, and tool-surface vocabulary, but it cannot register a new host fact or bypass effect approval. Unknown gates fail closed rather than degrading to an always-open phase.
 
-The gate vocabulary is split, because not every leaf a bundled workflow evaluates is a fact a project can meaningfully assert. The **generic gate kit** (`gates_satisfied`, `orchestration_complete`, `child_run_complete`, `child_run_failed`, `choice_transition_required`, `human_approval`, plus the parameterized prefixes `var_equals:`, `var_truthy:`, `user_decision:`, `user_decision_received:`, `user_feedback_received:`, `hitl_consulted:`, `evidence_passed:`, `phase_is:`, `phase_skipped:`, `gate_passed:`, and the obligation prefix) is composable in a project overlay. **Domain leaves** such as `plan_stub_valid`, `topology_stage_complete`, `worker_cycle_ready`, or `delegation_closeout_complete` name state that bundled machinery owns and are refused in an overlay with diagnostic `domain_leaf_on_overlay`. Extension-pack workflows are trusted content and may use domain leaves.
+The `overlay` field in [the workflow vocabulary](../schemas/workflow_vocabulary.json) identifies the generic gate kit. Project workflows can use leaves such as `evidence_passed:verify` and `obligation_settled:scan`. The same restriction applies inside boolean expressions, named gate wrappers, child phases, transition conditions, and approval readiness. A bundled-only leaf such as `plan_stub_valid` produces `domain_leaf_on_overlay`.
 
-`IsGenericGateKitLeaf` in `internal/workflow/gate_kit.go` is the enforcing source. The rule to author against: if the leaf describes something the project itself declares (a variable, a human answer, a phase position, an evidence receipt) the overlay may use it; if it describes host orchestration internals, it belongs to a bundled or extension workflow.
+The catalog distinguishes evaluator-backed predicates, completion forms, host-only names, and reserved names. Each executable exact name or family binds to a Go evaluator. The catalog reserves `permission_denied`. Use `approval_denied` to test whether the host recorded a denied approval for the session.
+
+New project files published by the host declare `workflow_format: 2`. The host checks the predicates written in that file before resolving `extends`, so a project can inherit a bundled phase and override another phase with a generic gate. Session drafts retain both the authored YAML and the resolved definition. A failed publication leaves the draft available for correction. Unversioned project files and resolved-only drafts follow the released grammar.
+
+Each new root or child run stores its resolved definition in the same transaction that admits the run. Later edits to a workflow apply to future admissions. Runs created before snapshot storage resolve their recorded workflow ID and version through the catalog.
 
 Session composition is bounded to one-off sequencing. Reusable behavior belongs in a project or extension workflow where it can be validated and reviewed as content.
 

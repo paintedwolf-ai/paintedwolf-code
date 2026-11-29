@@ -9,26 +9,17 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
-
-// SSHKnownHostsPath returns the project's known_hosts scratch path. Keying it by
-// project keeps the value a command reads the same on every invocation; keys
-// accepted here are already inside the project's trust domain.
-func SSHKnownHostsPath(c Confinement) string {
-	project := strings.TrimSpace(c.ProjectID)
-	if project == "" {
-		return ""
-	}
-	return filepath.Join(os.TempDir(), "lycaon-ssh-known-"+project)
-}
 
 // EgressCommand attributes a broker connection to its command.
 type EgressCommand struct {
@@ -712,41 +703,8 @@ func egressVerdictKey(cmd EgressCommand, actionID string, ep egressproxy.Endpoin
 		cmd.SessionID, actionID, host, ep.Port, ep.Transport)
 }
 
-var (
-	egressDegradedMu sync.RWMutex
-	egressDegraded   *EgressDegraded
-)
-
-// EgressDegraded is the read-only app/session status fact when mediation cannot start.
 type EgressDegraded struct {
 	Reason string // stable machine reason; never includes tokens or socket paths
-}
-
-// EgressDegradedState reports whether mediation is unavailable and why.
-func EgressDegradedState() (EgressDegraded, bool) {
-	egressDegradedMu.RLock()
-	defer egressDegradedMu.RUnlock()
-	if egressDegraded == nil {
-		return EgressDegraded{}, false
-	}
-	return *egressDegraded, true
-}
-
-func recordEgressDegraded(reason string, err error) {
-	egressDegradedMu.Lock()
-	if egressDegraded == nil {
-		egressDegraded = &EgressDegraded{Reason: reason}
-		slogWarnBrokerFailure(reason, err)
-	}
-	egressDegradedMu.Unlock()
-}
-
-func slogWarnBrokerFailure(reason string, err error) {
-	msg := ""
-	if err != nil {
-		msg = err.Error()
-	}
-	logBrokerStartFailure(reason, msg)
 }
 
 // runtimeProxyOptIn enables proxy variables for runtimes that require it.
@@ -856,13 +814,61 @@ func OverlayEnv(base, overrides []string) []string {
 	return append(out, overrides...)
 }
 
-// ProcessEnvironment constructs the network-relevant child environment.
+// ProcessEnvironment constructs the confined child environment.
 func ProcessEnvironment(base []string, c Confinement) []string {
 	clean := WithoutProxyEnv(base)
-	if c.Network != NetworkProxyOnly {
-		return clean
+	if c.Network == NetworkProxyOnly {
+		clean = OverlayEnv(clean, ProxyEnv(c))
 	}
-	return OverlayEnv(clean, ProxyEnv(c))
+	return withDarwinXcrunCacheEnv(clean, c)
+}
+
+// withDarwinXcrunCacheEnv redirects Apple's xcrun lookup cache out of
+// DARWIN_USER_TEMP_DIR into a confined writable root so cold developer shims
+// do not attempt shared-temp cache writes under Seatbelt.
+func withDarwinXcrunCacheEnv(env []string, c Confinement) []string {
+	if runtime.GOOS != "darwin" {
+		return env
+	}
+	return applyDarwinXcrunCacheEnv(env, c, platformUserCache())
+}
+
+func applyDarwinXcrunCacheEnv(env []string, c Confinement, userCache string) []string {
+	if c.HostExecution {
+		return env
+	}
+	for _, entry := range env {
+		if key, val, ok := strings.Cut(entry, "="); ok && key == "xcrun_db" && strings.TrimSpace(val) != "" {
+			return env
+		}
+	}
+	dbPath := darwinXcrunDBPath(c, userCache)
+	if dbPath == "" {
+		return env
+	}
+	return OverlayEnv(env, []string{"xcrun_db=" + dbPath})
+}
+
+func canonicalAbsRoot(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !filepath.IsAbs(trimmed) {
+		return ""
+	}
+	resolved, ok := fspath.CanonicalPathOrMissing(trimmed)
+	if !ok || !filepath.IsAbs(resolved) {
+		return ""
+	}
+	return resolved
+}
+
+func darwinXcrunDBPath(c Confinement, userCache string) string {
+	if scratch := canonicalAbsRoot(c.Workspaces.SessionScratch); scratch != "" {
+		return filepath.Join(scratch, "xcrun_db")
+	}
+	if cache := canonicalAbsRoot(userCache); cache != "" {
+		return filepath.Join(cache, "paintedwolf-xcrun_db")
+	}
+	return ""
 }
 
 // EnvironmentBoundary supplies the broker addresses before a program expands
@@ -892,9 +898,9 @@ func GitSSHEnv(c Confinement, selfPath, knownHosts string) []string {
 	// Each shell layer receives its own quoting.
 	proxyCmd := shellQuote(selfPath) + " ssh-proxy-command %h %p"
 	// The host mirror supplies read-only key verification.
-	knownHostsFiles := knownHosts
+	knownHostsFiles := sshConfigPath(knownHosts)
 	if mirror := hostKnownHostsMirror(); mirror != "" {
-		knownHostsFiles = knownHosts + " " + mirror
+		knownHostsFiles += " " + sshConfigPath(mirror)
 	}
 	sshCmd := strings.Join([]string{
 		"ssh",

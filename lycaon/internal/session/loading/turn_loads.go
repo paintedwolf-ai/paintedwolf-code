@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -79,7 +80,11 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	if policy == nil {
 		return nil, nil, nil
 	}
-	metas := policy.ListForPrompt(ctx, sess, profileID)
+	listCtx := ctx
+	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
+		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
+	}
+	metas := policy.ListForPrompt(listCtx, sess, profileID)
 	byName := make(map[string]tools.ToolMeta, len(metas))
 	for _, meta := range metas {
 		byName[meta.Name] = meta
@@ -98,7 +103,11 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 		}
 		return floor, loadable, cards
 	}
-	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surfaceID}, rootCount)
+	profile := surface.TurnProfile{SurfaceID: surfaceID}
+	if sess != nil {
+		profile.SessionMode = sess.Mode
+	}
+	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
 		return nil, nil, nil
 	}
@@ -139,7 +148,11 @@ func (m *Service) Begin(
 	if !m.Decider().Available() {
 		availability = turnload.RankingUnavailable
 	}
-	request := m.ResolvedRequest(ctx, sess)
+	request, err := m.ResolvedRequest(ctx, sess)
+	if err != nil {
+		// The turn still decides for its own instruction or the history's newest one.
+		turnLoadLog.Warn("workflow request unreadable", "session_id", sessionID, "error", err)
+	}
 	openingMessageID, text, ok := m.Request(ctx, in, history, openingMessageID, request)
 	if !ok {
 		opening, _ := RequestOpening(history, request)
@@ -284,19 +297,19 @@ func (d *Decision) receipt() store.TurnLoadReceipt {
 // LatestDecision returns the session's latest turn-load receipt; found is
 // false before the chat's first receipt.
 func (m *Service) LatestDecision(ctx context.Context, sessionID string) (store.TurnLoadReceipt, bool, error) {
-	if m == nil || m.store == nil {
+	if m == nil || (m.sessionStore == nil || m.compactionStore == nil || m.turnStore == nil) {
 		return store.TurnLoadReceipt{}, false, nil
 	}
-	return m.store.LatestTurnLoadReceipt(ctx, sessionID)
+	return m.turnStore.LatestTurnLoadReceipt(ctx, sessionID)
 }
 
 // RecordedStanding returns the standing surface the session's latest
 // receipt recorded; found is false before the chat's first receipt.
 func (m *Service) RecordedStanding(ctx context.Context, sessionID string) (turnload.Standing, bool) {
-	if m == nil || m.store == nil {
+	if m == nil || (m.sessionStore == nil || m.compactionStore == nil || m.turnStore == nil) {
 		return turnload.Standing{}, false
 	}
-	receipt, ok, err := m.store.LatestTurnLoadReceipt(ctx, sessionID)
+	receipt, ok, err := m.turnStore.LatestTurnLoadReceipt(ctx, sessionID)
 	if err != nil {
 		turnLoadLog.Warn("recorded standing surface unreadable", "session_id", sessionID, "error", err)
 		return turnload.Standing{}, false

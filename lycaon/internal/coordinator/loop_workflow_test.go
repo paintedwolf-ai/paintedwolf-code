@@ -2,14 +2,15 @@ package coordinator_test
 
 import (
 	"context"
+	"testing"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"testing"
-	"time"
 )
 
 func TestLoopEvaluateDeniesWhenDisabled(t *testing.T) {
@@ -104,6 +105,9 @@ func TestLoopScheduleAndDrain(t *testing.T) {
 	if !engine.Admission.ConsumeBudget(ctx, "s1", "run-1", anchor.LegFinished) {
 		t.Fatal("expected budget consume on drain path")
 	}
+	// The release path may spawn an asynchronous drain once prompt execution
+	// ends; join it so the pending check observes the settled queue.
+	engine.Turns.WaitForAsyncTurns(t.Context())
 	engine.Nudges.DrainPending(ctx, "s1")
 	if _, ok := engine.Nudges.Pending("s1"); ok {
 		t.Fatal("pending should be cleared")

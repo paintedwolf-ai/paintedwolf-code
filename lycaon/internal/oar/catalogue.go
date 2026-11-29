@@ -1,7 +1,6 @@
 package oar
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 
@@ -53,6 +52,9 @@ var factDecls = []factDecl{
 	{"native_operation", oarcore.TypeString, FactTierHost, ""},
 	{"operation", oarcore.TypeString, FactTierHost, ""},
 	{"command_form", oarcore.TypeString, FactTierHost, ""},
+	{"command_operation_reachable", oarcore.TypeBool, FactTierHost, ""},
+	{"command_external_reachable", oarcore.TypeBool, FactTierHost, ""},
+	{"admitted_command_forms", oarcore.TypeListString, FactTierHost, ""},
 	{"syntax_override_commands", oarcore.TypeString, FactTierHost, ""},
 	{"command_surface", oarcore.TypeBool, FactTierHost, ""},
 	{"response_tools_callable", oarcore.TypeBool, FactTierHost, ""},
@@ -64,6 +66,8 @@ var factDecls = []factDecl{
 	{"last_assistant", oarcore.TypeString, FactTierHost, ""},
 	{"turn_tools", oarcore.TypeListString, FactTierHost, ""},
 	{"session_posture", oarcore.TypeString, FactTierHost, ""},
+	{"session_mode", oarcore.TypeString, FactTierHost, ""},
+	{"ask_worker_writes", oarcore.TypeBool, FactTierHost, ""},
 	{"surface", oarcore.TypeString, FactTierHost, ""},
 	{"session_role", oarcore.TypeString, FactTierHost, ""},
 	{"phase", oarcore.TypeString, FactTierHost, ""},
@@ -76,6 +80,7 @@ var factDecls = []factDecl{
 	{"batch_phase", oarcore.TypeString, FactTierHost, ""},
 	{"batch_closed", oarcore.TypeBool, FactTierHost, ""},
 	{"progress_open_items", oarcore.TypeInt, FactTierHost, ""},
+	{"progress_has_one_open_item", oarcore.TypeBool, FactTierHost, ""},
 	{"progress_has_open_steps", oarcore.TypeBool, FactTierHost, ""},
 	{"closeout_has_answer", oarcore.TypeBool, FactTierHost, ""},
 	{"closeout_only_repair_directives", oarcore.TypeBool, FactTierHost, ""},
@@ -105,10 +110,14 @@ var factDecls = []factDecl{
 	{"confine_signals", oarcore.TypeListString, FactTierHost, ""},
 	{"failed_stages", oarcore.TypeListString, FactTierHost, ""},
 	{"process_running", oarcore.TypeBool, FactTierHost, ""},
+	{"ordinary_write_paths", oarcore.TypeListString, FactTierHost, ""},
+	{"ordinary_write_grants", oarcore.TypeListString, FactTierHost, ""},
 	{"refused_write_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"refused_write_grants", oarcore.TypeListString, FactTierHost, ""},
 	{"refused_read_paths", oarcore.TypeListString, FactTierHost, ""},
+	{"optional_read_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"refused_read_grants", oarcore.TypeListString, FactTierHost, ""},
+	{"refused_multiple_read_grants", oarcore.TypeBool, FactTierHost, ""},
 	{"refused_credential_store_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"receiving_tool_summarize", oarcore.TypeBool, FactTierHost, ""},
 	{"refused_terminal_read_paths", oarcore.TypeListString, FactTierHost, ""},
@@ -170,7 +179,10 @@ var factDecls = []factDecl{
 	{"agent_is_scout", oarcore.TypeBool, FactTierHost, ""},
 	{"agent_is_implementer", oarcore.TypeBool, FactTierHost, ""},
 	{"profile_surveys_project_tree", oarcore.TypeBool, FactTierHost, ""},
-	{"profile_fetches_urls", oarcore.TypeBool, FactTierHost, ""},
+	{"ask_user_secret_allowed", oarcore.TypeBool, FactTierHost, ""},
+	{"ask_user_loadable_without_schema", oarcore.TypeBool, FactTierHost, ""},
+	{"task_callable", oarcore.TypeBool, FactTierHost, ""},
+	{"surface_snapshot_handles", oarcore.TypeListString, FactTierHost, ""},
 	{"repo_known_empty", oarcore.TypeBool, FactTierHost, ""},
 	{"last_audit_ungrounded", oarcore.TypeBool, FactTierHost, ""},
 	{"grounding_escalated", oarcore.TypeBool, FactTierHost, ""},
@@ -286,71 +298,7 @@ func BareFactName(published string) string {
 	return strings.TrimPrefix(published, oarcopy.HostFactNamespace+".")
 }
 
-// ValidateCatalogueTiers errors when a declaration is untiered, a locked core
-// name is absent from the live catalogue, or a claimed standard profile is only
-// partly provided.
-func ValidateCatalogueTiers() error {
-	facts := map[string]FactTier{}
-	for _, d := range factDecls {
-		switch d.tier {
-		case FactTierCore, FactTierStandard, FactTierHost:
-		default:
-			return fmt.Errorf("fact %q has no tier", d.name)
-		}
-		if (d.tier == FactTierStandard) != (d.profile != "") {
-			return fmt.Errorf("fact %q tier %q and profile %q disagree", d.name, d.tier, d.profile)
-		}
-		facts[d.name] = d.tier
-	}
-	fns := map[string]FactTier{}
-	for _, f := range observationFns {
-		switch f.tier {
-		case FactTierCore, FactTierStandard, FactTierHost:
-		default:
-			return fmt.Errorf("fact %q has no tier", f.name)
-		}
-		fns[f.name] = f.tier
-	}
-	for _, name := range requiredCoreFacts {
-		tier, ok := facts[name]
-		if !ok {
-			return fmt.Errorf("core fact %q is not in FactCatalogue()", name)
-		}
-		if tier != FactTierCore {
-			return fmt.Errorf("core fact %q is declared %q", name, tier)
-		}
-	}
-	for _, name := range requiredCoreFunctions {
-		tier, ok := fns[name]
-		if !ok {
-			return fmt.Errorf("core fact %q is not in FactCatalogue()", name)
-		}
-		if tier != FactTierCore {
-			return fmt.Errorf("core fact %q is declared %q", name, tier)
-		}
-	}
-	for profile, members := range standardProfileFacts {
-		for _, name := range members {
-			tier, ok := facts[name]
-			if !ok {
-				if _, isFn := fns[name]; isFn {
-					continue
-				}
-				return fmt.Errorf("standard profile %q member %q is not in FactCatalogue()", profile, name)
-			}
-			if tier != FactTierStandard {
-				return fmt.Errorf("standard profile %q member %q is declared %q", profile, name, tier)
-			}
-		}
-	}
-	return nil
-}
-
-var (
-	requiredCoreFacts     = oarcopy.RequiredCoreFacts()
-	requiredCoreFunctions = oarcopy.RequiredCoreFunctions()
-	standardProfileFacts  = oarcopy.StandardProfileFacts()
-)
+var standardProfileFacts = oarcopy.StandardProfileFacts()
 
 // StandardProfiles returns the profile names in stable order.
 func StandardProfiles() []string {
@@ -360,9 +308,4 @@ func StandardProfiles() []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// StandardProfileMembers returns a profile's frozen membership.
-func StandardProfileMembers(profile string) []string {
-	return append([]string(nil), standardProfileFacts[profile]...)
 }

@@ -3,10 +3,10 @@ package runstate
 import (
 	"context"
 	"database/sql"
-	"github.com/lycaon/lycaon/internal/reviewcoverage"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,6 +24,7 @@ type Repository struct {
 }
 
 type RunsRepository interface {
+	RunManifest(context.Context, string) (string, error)
 	Get(ctx context.Context, id string) (*api.WorkflowRun, error)
 	ActiveBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, error)
 	ActiveStateBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, map[string]any, error)
@@ -83,13 +84,18 @@ type TransactionsRepository interface {
 	MutationEventsOutboxed() bool
 	SetEventOutbox(*eventoutbox.Outbox)
 	SetWorkerRunnableNotifier(RunnableNotifier)
-	SetSessionMutations(SessionMutations)
+	SetSessionPersistence(Sessions, Transcript)
 	SetAuthzRecorder(authzledger.TransactionalRecorder)
 }
 
-type SessionMutations interface {
-	AppendMessagesTx(context.Context, *sql.Tx, string, ...api.Message) error
-	SetPostureTx(context.Context, *sql.Tx, string, api.SessionPosture) error
+type Sessions interface {
+	AdmitModeInTx(context.Context, *sql.Tx, string, *api.SessionMode, func(api.SessionMode) error) error
+	Get(ctx context.Context, id string) (*api.Session, error)
+	SetPostureTx(ctx context.Context, tx *sql.Tx, sessionID string, posture api.SessionPosture) error
+}
+
+type Transcript interface {
+	AppendMessagesTx(ctx context.Context, tx *sql.Tx, id string, msgs ...api.Message) error
 }
 
 type RunnableNotifier interface{ NotifyRunnable() }

@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -46,9 +46,17 @@ func enqueueSessionEventWithHostError(
 		}
 		pending = s.promptPending.PromptPendingAmong(sess.ID, unsettled)
 	}
+	var mode api.SessionMode
+	var started *bool
+	if action != api.SessionEventActionDeleted {
+		root, err := resolveEffectiveModeSQL(ctx, qtx, sess.ID)
+		if err == nil {
+			mode, started = root.Mode, &root.Started
+		}
+	}
 	return s.outbox.EnqueueTx(ctx, tx, api.EventTopicSession, key, api.SessionEvent{
 		ID: sess.ID, ProjectID: sess.ProjectID, Action: action, Title: sess.Title, Status: sess.Status, HostError: hostError,
-		CurrentTurn: int(turn), PromptPending: pending,
+		CurrentTurn: int(turn), PromptPending: pending, Mode: mode, Started: started,
 	})
 }
 
@@ -117,10 +125,11 @@ func hydrateWorkspacePath(ctx context.Context, s *sqlCore, sess *api.Session) er
 }
 
 // HasActiveProjectSessions reports whether a project has unarchived active sessions.
-func (s *SQL) HasActiveProjectSessions(ctx context.Context, projectID string, activeSince time.Time) (bool, error) {
-	if s == nil || s.sqlCore == nil || s.db == nil {
+func (r *sqlSessions) HasActiveProjectSessions(ctx context.Context, projectID string, activeSince time.Time) (bool, error) {
+	if r == nil || r.core == nil || r.core.db == nil {
 		return false, nil
 	}
+	s := r.core
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return false, nil
@@ -148,10 +157,11 @@ func (s *SQL) HasActiveProjectSessions(ctx context.Context, projectID string, ac
 }
 
 // ReassignSessionsWorkspaceRoot retargets sessions from one root.
-func (s *SQL) ReassignSessionsWorkspaceRoot(ctx context.Context, projectID, fromRootID, toRootID string) error {
-	if s == nil || s.sqlCore == nil || s.db == nil {
+func (r *sqlSessions) ReassignSessionsWorkspaceRoot(ctx context.Context, projectID, fromRootID, toRootID string) error {
+	if r == nil || r.core == nil || r.core.db == nil {
 		return nil
 	}
+	s := r.core
 	projectID = strings.TrimSpace(projectID)
 	fromRootID = strings.TrimSpace(fromRootID)
 	if projectID == "" || fromRootID == "" {

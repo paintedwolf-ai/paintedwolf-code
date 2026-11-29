@@ -48,8 +48,8 @@ func insertChild(t *testing.T, sqlDB db.Handle, id, parent, agent string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := sqlDB.ExecContext(t.Context(), `
-		INSERT INTO sessions (id, project_id, owner_person_id, posture, status, agent_type, parent_session_id, created_at, activity_at, updated_at)
-		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, ?, ?, ?, ?)
+		INSERT INTO sessions (id, project_id, owner_person_id, posture, status, agent_type, parent_session_id, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, ?, ?, ?, ?, COALESCE(?4, ?1), CASE WHEN ?4 IS NULL THEN 'agent' END)
 	`, id, projectID, agent, parent, now, now, now)
 	testutil.FailErr(t, "insert child session", err)
 }
@@ -292,7 +292,7 @@ func seedSourceChange(t *testing.T, sqlDB db.Handle, path, op string, at time.Ti
 	var rootID string
 	testutil.FailErr(t, "root lookup", sqlDB.QueryRowContext(t.Context(),
 		`SELECT id FROM project_roots WHERE project_id = ? LIMIT 1`, projectID).Scan(&rootID))
-	store := sourceledger.New(sqlDB, t.TempDir())
+	store := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	testutil.FailErr(t, "record source effect", store.Record(t.Context(), sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: path},
 		ProjectID:      projectID, Op: api.SourceChangeOp(op),

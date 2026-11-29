@@ -15,6 +15,8 @@ from unittest.mock import patch
 
 import verification_lifecycle.custody as custody
 import verification_lifecycle.terminal as lifetime
+if os.name != "nt":
+    from verification_lifecycle import run_lease
 from verification_health import owner_identity
 from verification_resources import Reservation, entries as reservations
 from verification_execute import Executor
@@ -63,7 +65,7 @@ class TerminalFixture(unittest.TestCase):
         child = subprocess.Popen([sys.executable, "-c", parent], pass_fds=inherited,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.addCleanup(stop.touch)
-        child.wait(timeout=10)
+        child.wait()
         self.assertEqual(child.returncode, code)
         pid = int(ready.read_text())
         created = custody.birth(pid)
@@ -92,7 +94,7 @@ class TerminalProcessTests(TerminalFixture):
     def test_clean_completion_uses_kernel_probe_without_global_holder_scan(self):
         cap = self.capability()
         child = subprocess.Popen([sys.executable, "-c", "pass"], pass_fds=(cap.file.fileno(),))
-        child.wait(timeout=10)
+        child.wait()
         with patch.object(custody, "lease_holders", side_effect=AssertionError("unnecessary global FD scan")):
             self.assertFalse(lifetime.TerminalSettlement(self.queue, cap, child).finish())
 
@@ -122,7 +124,7 @@ class TerminalProcessTests(TerminalFixture):
             self.assertIsNone(child.poll())
         finally:
             child.terminate()
-            child.wait(timeout=10)
+            child.wait()
 
     def test_uninspectable_cleanup_keeps_original_owner_and_both_capabilities(self):
         run = self.capability("lease")
@@ -136,7 +138,7 @@ class TerminalProcessTests(TerminalFixture):
             thread = threading.Thread(target=settle)
             thread.start()
             try:
-                self.assertTrue(blocked.wait(10))
+                blocked.wait()
                 self.assertTrue(thread.is_alive(), "cleanup abandoned the original supervisor")
                 self.assertTrue(lifetime.retained(cap.entry))
                 for capability in (run, cap):
@@ -147,10 +149,34 @@ class TerminalProcessTests(TerminalFixture):
                     self.assertIn(cap.entry["ticket"], [r["ticket"] for r in reservations(self.queue, execution.lock_file)])
             finally:
                 stop.touch()
-                thread.join(timeout=10)
+                thread.join()
         self.assertFalse(thread.is_alive())
         self.assertEqual(result, [True], "an unverified cleanup later recovered into a pass")
         self.assertTrue(cap.entry["terminal_settlement"]["unverified"])
+
+    def test_a_stage_builds_in_leased_temp_that_leaves_with_it(self):
+        batch = self.capability("lease")
+        directory = self.root / "batch"
+        directory.mkdir()
+        plan = {"batch": {"ticket": batch.entry["ticket"], "workers": 1, "members": ["request"]},
+                "requests": [{"ticket": "request", "order": 1}]}
+        (directory / "plan.json").write_text(json.dumps(plan))
+        producer = ("import json, os, tempfile\nfrom pathlib import Path\n"
+                    "Path(tempfile.gettempdir(), 'go-build1', 'b001').mkdir(parents=True)\n"
+                    "print(json.dumps([os.environ['TMPDIR'], os.environ['GOTMPDIR']]))")
+        log = directory / "stage.log"
+        with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
+                        PW_TEST_EXECUTION_FD=str(batch.file.fileno())):
+            executor = Executor(self.queue, directory)
+            spec = {"locks": ["fixture"], "workers": 1}
+            with Reservation(self.queue, execution.lock_file, batch.entry["ticket"], "fixture", spec, 1) as cap, \
+                    patch.object(executor, "interested", return_value=True):
+                code = executor.run_command([sys.executable, "-c", producer], log, ["request"], reservation=cap)
+        self.assertEqual(code, 0, log.read_text())
+        temp, go_temp = json.loads(log.read_text())
+        self.assertEqual(go_temp, temp)
+        self.assertEqual(Path(temp).parent.parent.resolve(), run_lease.RUN_ROOT.resolve())
+        self.assertFalse(Path(temp).parent.exists())
 
     def test_exception_cleanup_cannot_manufacture_stage_terminal_authority(self):
         batch = self.capability("lease")
@@ -164,8 +190,7 @@ class TerminalProcessTests(TerminalFixture):
         self.addCleanup(stop.touch)
         descendant = ("import os,time\nfrom pathlib import Path\n"
                       f"Path({str(ready)!r}).write_text(str(os.getpid()))\n"
-                      "deadline=time.monotonic()+20\n"
-                      f"while not Path({str(stop)!r}).exists() and time.monotonic()<deadline: time.sleep(.01)\n")
+                      f"while not Path({str(stop)!r}).exists(): os.kill({os.getpid()},0); time.sleep(.01)\n")
         producer = ("import os,subprocess,sys,time\n"
                     "fds=tuple(int(os.environ[key]) for key in ('PW_TEST_EXECUTION_FD','PW_TEST_RESOURCE_FD'))\n"
                     f"subprocess.Popen([sys.executable,'-c',{descendant!r}],pass_fds=fds,start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"

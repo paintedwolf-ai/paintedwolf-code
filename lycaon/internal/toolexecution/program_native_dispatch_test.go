@@ -15,8 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -27,7 +29,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type nativeProgressFixture struct{ store *progress.MemoryStore }
+type nativeProgressFixture struct{ store progress.Store }
 
 func (p nativeProgressFixture) ProgramProgressState(ctx context.Context, id string) (progress.PrerequisiteState, error) {
 	return progress.PrerequisiteState{SessionID: id, RootSessionID: id, Content: p.store.Get(ctx, id)}, nil
@@ -37,6 +39,9 @@ type nativeStartFunc func(context.Context, toolcontract.BoundOperation, string, 
 
 func (f nativeStartFunc) BeforeNativeOwner(ctx context.Context, b toolcontract.BoundOperation, call string, review toolcontract.ReviewedOperationInputs) error {
 	return f(ctx, b, call, review)
+}
+
+func (nativeStartFunc) BeforeNativeApprovalWait(context.Context, toolcontract.BoundOperation, string) {
 }
 
 func TestNativeEntryFreezesInputsUsesActualReadDoorAndRecordsInvokedNoMutation(t *testing.T) {
@@ -75,7 +80,7 @@ func nativeReadAdmissionFixture(t *testing.T, inputPath, modelTool string) {
 	child.Identity.ParentExecutionID = "parent"
 	bound, err := toolcontract.BindOperation(definition, child, "cat", definition.Facts().Commands[0].Effects[0].Mode, nil)
 	testutil.FailErr(t, "bind native read", err)
-	owner := progress.NewMemoryStore()
+	owner := progresstest.New(t, parent.SessionID)
 	testutil.FailErr(t, "set actual progress", owner.Set(parent.SessionID, "- [ ] Inspect"))
 	args := map[string]any{"path": inputPath}
 	prepared, invoked := false, false
@@ -178,7 +183,7 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 	testutil.FailErr(t, "configure quiet policy", store.PutGlobal(settings.ApprovalConfig{NeverAsk: &neverAsk}))
 	classes, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", CommandEffects: classes}})
-	gate := settings.NewRuleApprovalGate(store, settings.NoSources())
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), tools.NewDefaultRegistry(), "fixture")
 	definition := nativeDefinition(t, "read")
 	surface, err := executor.Metadata.FreezeProgramSurface(t.Context(), platform.ToolFilter{ProfileID: "fixture"}, []toolcontract.OperationDefinition{definition})
@@ -186,7 +191,7 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 	frame, err := FreezeProgramFrame(t.Context(), parent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "cat input"}}, stageMemory(t, 64<<20))
 	testutil.FailErr(t, "capture native frame", err)
 	t.Cleanup(frame.Close)
-	progressStore := progress.NewMemoryStore()
+	progressStore := progresstest.New(t, parent.SessionID)
 	testutil.FailErr(t, "set current progress", progressStore.Set(parent.SessionID, "- [ ] Inspect"))
 	for _, phase := range phases {
 		t.Run(phase, func(t *testing.T) {
@@ -297,6 +302,15 @@ func (m *nativeRecorderReviewManager) RequestCheckpoint(ctx context.Context, req
 	return m.invariantCheckpointMgr.RequestCheckpoint(ctx, req)
 }
 
+type nativeWaitObserver struct {
+	nativeStartFunc
+	onWait func(toolcontract.BoundOperation, string)
+}
+
+func (o nativeWaitObserver) BeforeNativeApprovalWait(_ context.Context, bound toolcontract.BoundOperation, checkpointID string) {
+	o.onWait(bound, checkpointID)
+}
+
 // Preparation can read source bytes before the final producer is invoked.
 // A human reply cannot preserve authority withdrawn during that wait.
 func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
@@ -327,7 +341,7 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create policy store", err)
 			testutil.FailErr(t, "require read review", store.PutProject(tc.ActiveRootPath(), settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectAsk}}}))
-			gate := settings.NewRuleApprovalGate(store, settings.NoSources())
+			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), tools.NewDefaultRegistry(), "fixture")
 			definition := nativeDefinition(t, "read")
 			surface, err := executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: "fixture"}, []toolcontract.OperationDefinition{definition})
@@ -341,7 +355,7 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 			bound, err := toolcontract.BindOperation(definition, child, "cat", definition.Facts().Commands[0].Effects[0].Mode, nil)
 			testutil.FailErr(t, "bind read", err)
 			var preparedBytes, output bytes.Buffer
-			asks, records, preparations := 0, 0, 0
+			asks, waits, records, preparations := 0, 0, 0, 0
 			manager := &nativeRecorderReviewManager{invariantCheckpointMgr: invariantCheckpointMgr{status: hitl.DecisionStatusApproved, result: &hitl.DecisionResult{Approved: true}}}
 			manager.onRequest = func(req hitl.CheckpointRequest) {
 				asks++
@@ -396,16 +410,25 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, err
 				}}, nil
 			}
-			owner := progress.NewMemoryStore()
+			owner := progresstest.New(t, parent.SessionID)
 			testutil.FailErr(t, "seed progress", owner.Set(parent.SessionID, "- [ ] Inspect"))
 			memory := stageMemory(t, 64<<20)
-			result, err := executor.InvokeNative(ctx, frame, surface, memory, nativeProgressFixture{owner}, nativeStartFunc(func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
-				records++
-				return nil
-			}), effect, tc)
+			observer := nativeWaitObserver{
+				nativeStartFunc: func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
+					records++
+					return nil
+				},
+				onWait: func(operation toolcontract.BoundOperation, checkpointID string) {
+					waits++
+					if operation.Invocation().Identity != child.Identity || checkpointID != "chk-invariant" || records != 0 {
+						t.Fatalf("unexpected approval wait: %s for %v, after %d owner starts", checkpointID, operation.Invocation().Identity, records)
+					}
+				},
+			}
+			result, err := executor.InvokeNative(ctx, frame, surface, memory, nativeProgressFixture{owner}, observer, effect, tc)
 			frame.Close()
-			if asks != wantAsks || memory.InUse().State != 0 || frameMemory.InUse().State != 0 {
-				t.Fatal("review or retention contract failed")
+			if asks != wantAsks || waits != 1 || memory.InUse().State != 0 || frameMemory.InUse().State != 0 {
+				t.Fatalf("review or retention contract failed: asks=%d waits=%d", asks, waits)
 			}
 			// The cwd door projects binding errors into its own repair code.
 			// Observe the live refusal at its owner rather than requiring a Go

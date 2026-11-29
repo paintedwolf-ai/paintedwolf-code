@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -16,9 +17,9 @@ import (
 func countedCatalog(t *testing.T, during func(call int32, root Root)) (*Catalog, Root, *atomic.Int32) {
 	t.Helper()
 	root := Root{ID: "root", Path: t.TempDir()}
-	t.Cleanup(repochange.ResetWatchersForTest)
-	repochange.MarkCoverageCompleteForTest(root.Path)
+	repochangetest.Acquire(t)
 	writeCatalogFile(t, root.Path, "a.txt")
+	repochangetest.Watch(t, root.Path)
 	catalog := New()
 	var walks atomic.Int32
 	catalog.build = func(ctx context.Context, roots []Root, policy walkPolicy) (Snapshot, error) {
@@ -44,8 +45,15 @@ func settledSnapshot(t *testing.T, catalog *Catalog, root Root) Snapshot {
 	snapshot, err := catalog.Observe(t.Context(), "p", []Root{root})
 	testutil.FailErr(t, "observe", err)
 	if snapshot.Moving {
-		snapshot, err = catalog.Snapshot(t.Context(), "p", []Root{root})
-		testutil.FailErr(t, "join reconciliation", err)
+		// The live watcher fixture delivers the change the hook already
+		// classified; when that event lands while a join pass is in flight the
+		// epoch advances again and settlement needs one more pass. Each pass
+		// consumes what the watcher published, so join until one settles.
+		testutil.WaitFor(t, "catalog generation settles", func() bool {
+			snapshot, err = catalog.Snapshot(t.Context(), "p", []Root{root})
+			testutil.FailErr(t, "join reconciliation", err)
+			return !snapshot.Moving
+		})
 	}
 	return snapshot
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/approvals"
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
@@ -34,15 +35,16 @@ import (
 
 // CheckpointDependencies defines inputs for wiring checkpoints and brokers.
 type CheckpointDependencies struct {
-	Database        *db.Store
-	Directory       string
-	Sessions        *store.SQL
-	EventsOutbox    *eventoutbox.Outbox
-	EventPublisher  *events.Publisher
-	Security        *security.Runtime
-	Execution       execution.Runtime
-	SettingsService *settings.Service
-	Resources       ResourceTracker
+	Database         *db.Store
+	Directory        string
+	Sessions         *store.Repositories
+	EventsOutbox     *eventoutbox.Outbox
+	EventPublisher   *events.Publisher
+	Security         *security.Runtime
+	Execution        execution.Runtime
+	SettingsService  *settings.Service
+	RegisterRecovery func(bootrecovery.Entry) error
+	Resources        ResourceTracker
 }
 
 type unlockRecorder struct{}
@@ -99,12 +101,12 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	}
 	wireCredentialObservations(r.Manager, deps.Security.Fingerprinter, deps.Security.Matcher, deps.Security.Harvest)
 	deps.Execution.Host.Executor.Secrets.SetSecretExposureSource(func(c context.Context, chatSessionID string) (bool, error) {
-		return deps.Sessions.SessionSecretExposure(c, chatSessionID)
+		return deps.Sessions.Evidence.SessionSecretExposure(c, chatSessionID)
 	})
 	deps.Execution.Host.Executor.Secrets.SetUntrustedIngestionSource(func(c context.Context, chatSessionID string) (bool, error) {
-		return deps.Sessions.SessionUntrustedContentResult(c, chatSessionID)
+		return deps.Sessions.Evidence.SessionUntrustedContentResult(c, chatSessionID)
 	})
-	deps.Execution.Host.Executor.Network.SetSessionHostLedger(deps.Sessions)
+	deps.Execution.Host.Executor.Network.SetSessionHostLedger(deps.Sessions.Evidence)
 
 	sensitiveDests, err := approvals.LoadMergedConsequenceBandPaths(deps.Directory)
 	if err != nil {
@@ -119,9 +121,10 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	if locErr != nil {
 		slog.WarnContext(ctx, "sensitive locations catalog unavailable", "error", locErr)
 	}
-	deps.Execution.Host.Commands.SetSandboxWriteRootGate(&session.WriteRootCheckpointBroker{
+	writeBroker := &session.WriteRootCheckpointBroker{
+		TempHistory:       checkpointStore.SharedTempHistory,
 		Checkpoints:       r.Checkpoints,
-		Store:             deps.Sessions,
+		Store:             deps.Sessions.Sessions,
 		Runtime:           writeRootRT,
 		ReadRuntime:       readPathRT,
 		Consequence:       deriver,
@@ -131,10 +134,12 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		Rule:              deps.Execution.Host.Authority.WriteRootRule,
 		Locations:         locations,
 		Authz:             authzRec,
-	})
+	}
+	deps.Execution.Host.Commands.SetSandboxWriteRootGate(writeBroker)
+	r.Manager.Profiles.SessionWriteRoots = writeBroker.SessionWriteRoots
 	deps.Execution.Host.Authority.SetSandboxListenGate(&session.ListenCheckpointBroker{
 		Checkpoints:       r.Checkpoints,
-		Store:             deps.Sessions,
+		Store:             deps.Sessions.Sessions,
 		Runtime:           listenRT,
 		Provenance:        loopbackProv,
 		Authority:         deps.Execution.Host.Authority.ApprovalGate(),
@@ -144,7 +149,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	})
 	deps.Execution.Host.Authority.SetSandboxLoopbackGate(&session.LoopbackCheckpointBroker{
 		Checkpoints:       r.Checkpoints,
-		Store:             deps.Sessions,
+		Store:             deps.Sessions.Sessions,
 		Runtime:           loopbackRT,
 		Provenance:        loopbackProv,
 		Authority:         deps.Execution.Host.Authority.ApprovalGate(),
@@ -154,7 +159,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	})
 	deps.Execution.Host.Authority.SetLocalNetworkGate(&session.LocalNetworkCheckpointBroker{
 		Checkpoints:       r.Checkpoints,
-		Store:             deps.Sessions,
+		Store:             deps.Sessions.Sessions,
 		Listen:            listenRT,
 		Loopback:          loopbackRT,
 		Provenance:        loopbackProv,
@@ -171,7 +176,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		sockets := deps.Security.Sockets
 		deps.Resources.Track("socket-capability-references", 26, func(context.Context) error { sockets.Close(); return nil })
 	}
-	if err := wireToolApprovalCheckpointHooks(ctx, checkpointMgr, toolApprovalRT); err != nil {
+	if err := wireToolApprovalCheckpointHooks(ctx, checkpointMgr, toolApprovalRT, r.Invocations, deps.RegisterRecovery); err != nil {
 		return err
 	}
 
@@ -191,7 +196,11 @@ func wireAskSpamGuards(r *Runtime, authority *toolhost.AuthorityServices) *appro
 	return toolApprovalRT
 }
 
-func wireToolApprovalCheckpointHooks(ctx context.Context, mgr *hitl.Checkpoints, toolApprovalRT *approvalstate.ToolApprovalCoalesce) error {
+type invocationTerminalChecker interface {
+	AllToolCallsEnded(ctx context.Context, sessionID string, toolCallIDs []string) (bool, error)
+}
+
+func wireToolApprovalCheckpointHooks(ctx context.Context, mgr *hitl.Checkpoints, toolApprovalRT *approvalstate.ToolApprovalCoalesce, invocations any, registerRecovery func(bootrecovery.Entry) error) error {
 	// Native approval authority restores against the host's aggregate state
 	// ledger, sized from the frozen command catalog.
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
@@ -203,6 +212,9 @@ func wireToolApprovalCheckpointHooks(ctx context.Context, mgr *hitl.Checkpoints,
 		return err
 	}
 	mgr.Authority.SetNativeAuthorityAdmission(hostState)
+	if checker, ok := invocations.(invocationTerminalChecker); ok && checker != nil {
+		mgr.SetInvocationTerminalCheck(checker.AllToolCallsEnded)
+	}
 	mgr.Authority.SetToolApprovalTerminalHook(func(chatSessionID, grantKey string, _ hitl.DecisionStatus) {
 		toolApprovalRT.ClearPending(chatSessionID, grantKey)
 	})
@@ -229,6 +241,18 @@ func wireToolApprovalCheckpointHooks(ctx context.Context, mgr *hitl.Checkpoints,
 		}
 		toolApprovalRT.RestorePending(chat, key, row.ID, joined, ids)
 	})
+	if registerRecovery != nil {
+		if err := registerRecovery(bootrecovery.Entry{
+			Name:  "pending-checkpoints",
+			Kind:  bootrecovery.KindReconcile,
+			Phase: bootrecovery.PhaseBuild,
+			After: []string{"tool-invocations"},
+			Run:   mgr.RestorePending,
+		}); err != nil {
+			return fmt.Errorf("register pending checkpoint recovery: %w", err)
+		}
+		return nil
+	}
 	if err := mgr.RestorePending(ctx); err != nil {
 		return fmt.Errorf("restore pending checkpoints: %w", err)
 	}

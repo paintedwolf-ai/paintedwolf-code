@@ -2,14 +2,15 @@ package promptloop
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,7 +19,7 @@ func TestAppendTurnCloseoutNudge(t *testing.T) {
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Closeout: CloseoutDeps{
 			CloseoutTrackingDeps: CloseoutTrackingDeps{
-				TurnCloseoutNudge: func(_ context.Context, _ *api.Session, _ string, cause TurnCloseoutCause) HostNudge {
+				TurnCloseoutNudge: func(_ context.Context, _ *api.Session, _ prompts.Reader, cause TurnCloseoutCause) HostNudge {
 					return HostNudge{
 						Content:  "This is your final turn — " + cause.Text() + ". Give the user a closing summary.",
 						SignalID: "turn.closeout",
@@ -57,7 +58,7 @@ func TestAppendTurnCloseoutNudgeDedupsVerbatim(t *testing.T) {
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Closeout: CloseoutDeps{
 			CloseoutTrackingDeps: CloseoutTrackingDeps{
-				TurnCloseoutNudge: func(_ context.Context, _ *api.Session, _ string, cause TurnCloseoutCause) HostNudge {
+				TurnCloseoutNudge: func(_ context.Context, _ *api.Session, _ prompts.Reader, cause TurnCloseoutCause) HostNudge {
 					return HostNudge{
 						Content:  "This is your final turn — " + cause.Text() + ". Give the user a closing summary.",
 						SignalID: "turn.closeout",
@@ -100,7 +101,7 @@ func TestAppendTurnCloseoutNudgeDedupsVerbatim(t *testing.T) {
 
 func TestEarlyWorkerCloseoutExecutesCompleteLeg(t *testing.T) {
 	sessionStore := storetest.New(t, "project-1")
-	sess, err := sessionStore.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "project-1")
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "project-1")
 	testutil.FailErr(t, "create worker", err)
 	sess.ParentSessionID = "parent-1"
 	sess.AgentType = "security-reviewer"
@@ -123,7 +124,7 @@ func TestEarlyWorkerCloseoutExecutesCompleteLeg(t *testing.T) {
 	deps.Model.LLM = client
 	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
-	deps.Closeout.TurnCloseoutNudge = func(context.Context, *api.Session, string, TurnCloseoutCause) HostNudge {
+	deps.Closeout.TurnCloseoutNudge = func(context.Context, *api.Session, prompts.Reader, TurnCloseoutCause) HostNudge {
 		return HostNudge{Content: "close out with complete_leg", SignalID: "turn.closeout"}
 	}
 	loop := NewPromptLoopForTest(deps)

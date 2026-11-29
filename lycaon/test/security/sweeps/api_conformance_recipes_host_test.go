@@ -808,14 +808,14 @@ func hostRecipeReplaceSlot(ctx context.Context, s *conformanceSweep, _ *conforma
 func hostRecipeDrainScans(ctx context.Context, s *conformanceSweep) error {
 	store := scan.NewSQLStore(s.host.DB)
 	for range 64 {
-		claimed, err := store.ClaimNext(ctx)
+		claimed, err := store.Runs.ClaimNext(ctx)
 		if errors.Is(err, scan.ErrNoPendingScans) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := store.MarkComplete(ctx, claimed, &scanoutput.Result{}); err != nil {
+		if _, err := store.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{}); err != nil {
 			return err
 		}
 	}
@@ -1123,7 +1123,9 @@ func hostRecipeGetProjectRemoval(ctx context.Context, s *conformanceSweep, _ *co
 		}); err != nil {
 			return "", err
 		}
-		s.host.Server.WaitForBackground(ctx)
+		if err := s.host.Server.WaitForBackground(ctx); err != nil {
+			return "", err
+		}
 		return projectID + "\x00" + in.fields["operation_id"].(string), nil
 	})
 	if err != nil {

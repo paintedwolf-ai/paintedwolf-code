@@ -3,9 +3,6 @@ package wiring
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/progress"
-	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,45 +11,65 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/lycaon/lycaon/internal/app"
 	"github.com/lycaon/lycaon/internal/app/configuration"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/cost"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-
+	bundleddriver "github.com/lycaon/lycaon/internal/scan/drivers/bundled"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/internal/session"
+	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workertopology"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Harness holds a production-wired ServeApp for E2E tests.
 type Harness struct {
 	*app.ServeApp
-	Recording *llm.RecordingClient
-	Store     session.Store
-	testDir   string
-	dbPath    string
+	Recording       *llmtest.RecordingClient
+	Store           *store.Repositories
+	testDir         string
+	dbPath          string
+	settlesTopology bool
+	startup         *ServeStartup
 }
 
 // BuildForTest assembles a host in a temporary directory.
 func BuildForTest(t *testing.T, opts ...Option) *Harness {
 	t.Helper()
-	return BuildForTestAt(t, t.TempDir(), opts...)
+	dir := t.TempDir()
+	CleanupBundledRuntime(t, filepath.Join(dir, "config"))
+	return BuildForTestAt(t, dir, opts...)
+}
+
+// CleanupBundledRuntime removes sealed engine directories before t.TempDir cleanup.
+// Register it for a test-owned config root before starting the scanner host.
+func CleanupBundledRuntime(t *testing.T, configDir string) {
+	t.Helper()
+	root := enginepaths.OpengrepRuntimeRootUnder(configDir)
+	t.Cleanup(func() {
+		testutil.FailErr(t, "clean bundled scanner runtime", bundleddriver.RemoveOfflineRuntimeTree(root))
+	})
 }
 
 // BuildForTestAt boots on a caller-owned directory, including an existing store.
@@ -73,7 +90,14 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	cfg := configuration.Config{TestChangeDebounce: o.changeDebounce, TestFileOperationHold: o.fileOperationHold, TestStoreCommitObserver: o.storeCommitObserver}
+	startup := NewServeStartup()
+	cfg := configuration.Config{
+		Startup:                 startup,
+		WebResearchExchange:     o.webResearchExchange,
+		TestChangeDebounce:      o.changeDebounce,
+		TestFileOperationHold:   o.fileOperationHold,
+		TestStoreCommitObserver: o.storeCommitObserver,
+	}
 	cfg.ConfigRoot = configlayout.FindModuleRoot()
 	if o.configRoot != nil {
 		cfg.ConfigRoot = *o.configRoot
@@ -96,7 +120,7 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	if o.mcpConnector != nil {
 		cfg.TestMCPConnector = o.mcpConnector
 	} else {
-		cfg.TestMCPConnector = &mcp.MockConnector{Tools: map[string][]*sdkmcp.Tool{
+		cfg.TestMCPConnector = &mcptest.Connector{Tools: map[string][]*sdkmcp.Tool{
 			"svca": {{Name: "do", Description: "do"}},
 		}}
 	}
@@ -131,7 +155,7 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	if o.autoCompleteLegs {
 		cfg.TestOrchestrator = autoCompleteOrchestrator
 	}
-	var recording *llm.RecordingClient
+	var recording *llmtest.RecordingClient
 	var sa *app.ServeApp
 	switch {
 	case o.llmClient != nil:
@@ -143,7 +167,7 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		if script == nil {
 			script = loadMockConfig(t)
 		}
-		recording = llm.NewRecordingClient(llm.NewMockProvider(script))
+		recording = llmtest.NewRecordingClient(llm.NewMockProvider(script))
 		cfg.TestLLMClient = &screenedClient{next: recording, registry: func() *llm.Registry {
 			return sa.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		}}
@@ -165,15 +189,17 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 
 	trackHost(t.Name(), sa)
 
-	harnessStore := store.NewSQL(sa.DB)
+	harnessStore := sa.Sessions.Store
 	// Seeded and runtime evidence share the same content directory.
 	harnessStore.SetDataDir(testDir)
 	h := &Harness{
-		ServeApp:  sa,
-		Recording: recording,
-		Store:     harnessStore,
-		testDir:   testDir,
-		dbPath:    dbPath,
+		ServeApp:        sa,
+		Recording:       recording,
+		Store:           harnessStore,
+		testDir:         testDir,
+		dbPath:          dbPath,
+		settlesTopology: o.autoCompleteLegs,
+		startup:         startup,
 	}
 	return h
 }
@@ -230,7 +256,7 @@ func (h *Harness) CreateHarnessSession(t *testing.T, req wire.CreateSessionReque
 	if strings.TrimSpace(req.ProjectID) == "" {
 		req.ProjectID = testdbseed.DefaultProjectID
 	}
-	return h.Store.Create(t.Context(), req, testdbseed.DefaultProjectID)
+	return h.Store.Sessions.Create(t.Context(), req, testdbseed.DefaultProjectID)
 }
 
 // OwnerCtx binds the harness host owner to ctx as the deciding caller.
@@ -266,15 +292,21 @@ func (h *Harness) CoordinatorToolContext(t *testing.T, ctx context.Context, sess
 	}
 }
 
-// SeedProgress supplies a pending checklist that survives turn bootstrap.
+// SeedProgress supplies a pending checklist that survives turn bootstrap. It binds
+// the session's workflow first, as a user request does before any plan write.
 func (h *Harness) SeedProgress(t *testing.T, ctx context.Context, sessionID string) {
 	t.Helper()
 	if h == nil || h.ToolRegistry == nil {
 		t.Fatal("harness tool registry missing")
 	}
+	if h.Workflows.Manager == nil {
+		t.Fatal("harness has no workflow manager; a plan needs a workflow run")
+	}
+	_, err := h.Workflows.Manager.Ambient.EnsureSessionWorkflow(ctx, sessionID)
+	testutil.FailErr(t, "bind session workflow", err)
 	args := map[string]any{"content": "## Progress\n- [ ] wiring test plan\n"}
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID}}
-	_, err := h.ToolRegistry.Run(ctx, "update_progress", args, tc)
+	_, err = h.ToolRegistry.Run(ctx, "update_progress", args, tc)
 	if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == "PROGRESS_REVISION_REQUIRED" {
 		// Workflow setup may already hold a checklist; replace it at its revision.
 		current, ok := reject.Data["snapshot"].(progress.Snapshot)
@@ -293,7 +325,7 @@ func (h *Harness) SeedProgress(t *testing.T, ctx context.Context, sessionID stri
 // keeping each existing row's identity and leaving added rows to the host.
 func (h *Harness) ProgressUpdateArgs(t *testing.T, ctx context.Context, sessionID, content string) map[string]any {
 	t.Helper()
-	current, err := progress.NewSQLStore(h.DB).Snapshot(ctx, sessionID)
+	current, err := progress.NewSQLStore(h.DB, store.NewSQL(h.DB)).Snapshot(ctx, sessionID)
 	testutil.FailErr(t, "read progress snapshot", err)
 	args := map[string]any{"content": content}
 	if current.Content == "" {
@@ -307,17 +339,6 @@ func (h *Harness) ProgressUpdateArgs(t *testing.T, ctx context.Context, sessionI
 	}
 	args["expected_revision"], args["item_ids"] = current.Revision, ids
 	return args
-}
-
-// StartBackgroundWorkers runs worker and scan pollers until cancellation.
-func (h *Harness) StartBackgroundWorkers(t *testing.T, ctx context.Context) context.CancelFunc {
-	t.Helper()
-	if h == nil || h.ServeApp == nil {
-		t.Fatal("harness serve app missing")
-	}
-	cancel, err := h.ServeApp.StartBackgroundWorkers(ctx)
-	testutil.FailErr(t, "start background workers", err)
-	return cancel
 }
 
 // MemoryHub returns the event hub when backed by MemoryHub, unwrapping publishers.
@@ -365,7 +386,8 @@ func (testCostPricer) EstimateCost(_, _ string, usage cost.TokenUsage) (cost.Cos
 
 // autoCompleteOrchestrator dispatches legs that complete immediately in mock workspaces.
 func autoCompleteOrchestrator(deps orchestration.OrchestratorDeps) orchestration.Orchestrator {
-	deps.Workers = &autoCompleteTopologyWorkers{TopologyWorkers: deps.Workers}
+	runtime := deps.Workers.(*workertopology.Runtime)
+	deps.Workers = &autoCompleteTopologyWorkers{TopologyWorkers: runtime, queue: runtime.Queue}
 	deps.Workspaces = &mockWorkspaceBinder{}
 	return orchestration.NewOrchestratorImpl(deps)
 }

@@ -16,11 +16,11 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
-	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
+	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
 )
 
@@ -29,7 +29,7 @@ type ConditionDependencies struct {
 	ModuleRoot              string
 	PlanCloseout            func(ctx context.Context, sessionID string) (bool, error)
 	PlanWorkIDs             func(ctx context.Context, sessionID string) ([]string, error)
-	ScanStore               *scan.SQLStore
+	ScanReads               *scan.ReadStore
 	ScanObligation          *scan.WorkflowObligation
 	Snapshots               *sourcesnapshot.Store
 	GatesCfg                scancfg.GatesConfig
@@ -64,7 +64,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 		PlanCloseout:            deps.PlanCloseout,
 		SourceVerifyPassed:      deps.SourceVerifyPassed,
 		DeliveryReported:        deps.DeliveryReported,
-		ScanLedger:              deps.ScanStore,
+		ScanLedger:              deps.ScanReads,
 		SourceSnapshots:         deps.Snapshots,
 		ScanProactiveCategories: proactiveCategories,
 		SecurityScannersEnabled: deps.SecurityScannersEnabled,
@@ -102,7 +102,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 	for _, cfg := range r.BundledRules {
 		ruleConfigs = append(ruleConfigs, cfg)
 	}
-	if diags := vocabulary.ValidateBundled(r.Conditions, r.Manifests, ruleConfigs); len(diags) > 0 {
+	if diags := workflowvalidation.ValidateBundled(r.Conditions, r.Manifests, ruleConfigs); len(diags) > 0 {
 		return fmt.Errorf("vocabulary validation: %s", workflowdiag.Summarize(diags))
 	}
 	r.Manager.SetConditionRegistry(r.Conditions)

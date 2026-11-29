@@ -19,10 +19,12 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/httpaction/httpactiontest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -49,7 +51,7 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	ctx := testdbseed.OwnerCaller(t, t.Context(), database)
 	store := hitl.NewSQLStore(database)
 	newManager := func() *hitl.Checkpoints {
-		return hitl.NewCheckpoints(store, &events.Publisher{Hub: events.NewMemoryHub()}, authzcontext.SQLRecorder(database))
+		return hitl.NewCheckpoints(store, &events.Publisher{Hub: events.NewMemoryHub()}, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}})
 	}
 	capture := func() (confine.SocketGrant, *socketref.Lease) {
 		owner, err := socketref.Capture(path)
@@ -97,7 +99,7 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	approvals, err := settings.NewApprovalStoreAt(filepath.Join(root, "approvals.yaml"))
 	testutil.FailErr(t, "restart approval store", err)
 	defer approvals.Close()
-	gate := settings.NewRuleApprovalGate(approvals, settings.NoSources())
+	gate := settings.NewRuleApprovalGate(approvals, settingstest.EmptySources())
 	runtime := approvalstate.NewSocketCapabilityRuntime()
 	defer runtime.Close()
 	installer := &Installation{Gate: gate, Sockets: runtime, authorityMu: &sync.Mutex{}}
@@ -115,7 +117,7 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	freshOwner.Close()
 	registry := tools.NewDefaultRegistry()
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"http_request": true}}})
-	testutil.FailErr(t, "register restarted native owner", httpaction.Register(registry, httpaction.Deps{Boundary: boundary}))
+	testutil.FailErr(t, "register restarted native owner", httpactiontest.Register(registry, httpaction.Deps{Boundary: boundary}))
 	operation, scope := socketref.WithScope(ctx)
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call", Agent: "implement"}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: workspace, IsPrimary: true}}, ActiveRootID: "root"}, Socket: tools.InvocationSocket{SocketGrants: []confine.SocketGrant{freshGrant}, SocketActionDigest: hitl.GrantKey(action), SocketCapabilityRuntime: runtime}}
 	_, err = registry.Run(operation, "http_request", action.Invocation.Args, tc)

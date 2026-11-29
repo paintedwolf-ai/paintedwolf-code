@@ -45,7 +45,7 @@ func (m *Service) readCanonicalTail(ctx context.Context, sessionID string, bound
 	needExchange := true
 	stopped, truncated := false, false
 	for !stopped && !truncated {
-		page, err := m.store.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
+		page, err := m.transcriptStore.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
 			BeforeOrd: beforeOrd,
 			Limit:     UncompactedLimit,
 		})
@@ -104,7 +104,7 @@ func (m *Service) readBoundedSuffix(ctx context.Context, sessionID string, after
 	for len(out) < bounds.maxRows {
 		remaining := bounds.maxRows - len(out)
 		pageLimit := min(UncompactedLimit, remaining) + 1
-		page, err := m.store.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
+		page, err := m.transcriptStore.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
 			After:    true,
 			AfterOrd: cursor,
 			Limit:    pageLimit,
@@ -153,7 +153,7 @@ func (m *Service) restoreCanonicalTail(ctx context.Context, sess *api.Session, v
 	if tail[0].Ord > view.Continuation.ThroughOrd {
 		return nil, false, nil
 	}
-	tail, err = withCurrentRequest(ctx, m.store, sess, tail)
+	tail, err = withCurrentRequest(ctx, m.sessionStore, m.transcriptStore, sess, tail)
 	if err != nil {
 		return nil, false, err
 	}
@@ -202,8 +202,9 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 	}
 	record := restoredCoverage(view.Continuation, tailStart)
 	record.Window = cfg.ModelContextWindow
+	record.RenderTokens = 0
 	record.Receiver = sess.Model
-	recall := m.recallAvailable != nil && m.recallAvailable(ctx, sess)
+	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText, err := compaction.RenderContinuation(ctx, record, recall, 0)
 	if err != nil {
 		return nil, false
@@ -239,11 +240,21 @@ func restoredCoverage(prior *messageview.Continuation, tailStart int64) *message
 		record.Reason = "references_only"
 	}
 	filtered := make([]messageview.ContinuationSource, 0, len(record.Sources))
+	known, kept := 0, 0
 	for _, src := range record.Sources {
+		recorded := src.HasRecordedDetail()
+		if recorded {
+			known++
+		}
 		if src.Ord <= 0 || src.Ord < tailStart {
 			filtered = append(filtered, src)
+			if recorded {
+				kept++
+			}
 		}
 	}
+	record.RecordedRowsClipped = prior.RecordedRows > known
+	record.RecordedRows = kept
 	record.Sources = filtered
 	return record
 }

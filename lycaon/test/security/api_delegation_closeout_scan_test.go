@@ -35,9 +35,7 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	testdbseed.InsertSession(t, sqlDB, "child-closeout", testdbseed.DefaultProjectID)
-	_, err := sqlDB.ExecContext(ctx, `UPDATE sessions SET parent_session_id = 'sess-closeout' WHERE id = 'child-closeout'`)
-	testutil.FailErr(t, "bind child-closeout parent", err)
+	testdbseed.InsertChildSession(t, sqlDB, "child-closeout", "sess-closeout")
 	records := workerrecords.New(sqlDB)
 	actor := workerrecords.Actor{SessionID: "sess-closeout", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-closeout"}
 	planned, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create-leg-1"}, workerrecords.WorkerSpec{
@@ -81,7 +79,7 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 	testutil.FailErr(t, "SetChange landed", err)
 
 	planDeps := plantest.Deps(records)
-	planDeps.Jobs = worker.NewSQLQueue(sqlDB, 1)
+	planDeps.Jobs = worker.NewSQLServices(sqlDB, 1).Queue
 	planDeps.Security = checker
 	planDeps.HostDataDir = func(context.Context, string) (string, error) { return projectDir, nil }
 	planSvc := plantest.New(t, planDeps)

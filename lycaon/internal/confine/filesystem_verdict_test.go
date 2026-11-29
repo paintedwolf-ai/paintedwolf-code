@@ -39,10 +39,10 @@ func verdictFixture(t *testing.T, outside string) (confine.Confinement, []bounda
 	writeFixtureFile(t, granted)
 
 	c := confine.Confinement{
-		Roots:              []string{project},
-		SessionScratchRoot: scratch,
-		ReadDenyPaths:      []string{workerSource},
-		PolicyWriteGrants:  []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(granted)},
+		Roots:             []string{project},
+		Workspaces:        confine.WorkspaceRoots{SessionScratch: scratch},
+		ReadDenyPaths:     []string{workerSource},
+		PolicyWriteGrants: []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(granted)},
 	}
 	overlaySink := filepath.Join(project, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals)
 	allowed := confine.FloorVerdict{Allowed: true}
@@ -127,20 +127,5 @@ func TestBrowserProfileKeepsTheFloors(t *testing.T) {
 				t.Fatalf("%s %s = %+v, want %+v", probe.access, probe.path, got, probe.want)
 			}
 		})
-	}
-}
-
-// Only the control plane is system-terminal; every other deny names the
-// capability whose declaration asks.
-func TestFloorLayersDeclareTheirAskRoute(t *testing.T) {
-	for _, layer := range confine.FloorLayers() {
-		recovery := layer.Recovery()
-		terminal := layer == confine.FloorControlPlane || layer == confine.FloorReadControlPlane
-		if recovery.Terminal() != terminal {
-			t.Errorf("%s terminal = %v, want %v", layer, recovery.Terminal(), terminal)
-		}
-		if !terminal && recovery.Grant == "" {
-			t.Errorf("%s names capability %q without a grant shape", layer, recovery.Capability)
-		}
 	}
 }

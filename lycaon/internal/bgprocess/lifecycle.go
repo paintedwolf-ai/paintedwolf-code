@@ -163,6 +163,12 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 		return
 	}
 	r.jobs.mu.Lock()
+	if proc.stopClosed != nil {
+		waitClosed := proc.stopClosed
+		r.jobs.mu.Unlock()
+		<-waitClosed
+		return
+	}
 	if !proc.running || proc.hasExit || proc.stopped {
 		r.jobs.mu.Unlock()
 		return
@@ -174,10 +180,24 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 	proc.stopped = true
 	proc.reason = reason
 	cancel := proc.cancel
+	cancelCause := proc.cancelCause
+	onStop := proc.onStop
+	proc.onStop = nil
+	var stopClosed chan struct{}
+	if onStop != nil {
+		stopClosed = make(chan struct{})
+		proc.stopClosed = stopClosed
+	}
 	async := proc.async
 	pty := proc.pty
 	screen := proc.screen
 	r.jobs.mu.Unlock()
+	if stopClosed != nil {
+		defer close(stopClosed)
+	}
+	if onStop != nil {
+		onStop(reason)
+	}
 	if async != nil {
 		async.Kill()
 	}
@@ -186,6 +206,9 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 	}
 	if screen != nil {
 		screen.Close()
+	}
+	if cancelCause != nil {
+		cancelCause(WithCauseReason(context.Canceled, reason))
 	}
 	if cancel != nil {
 		cancel()
@@ -348,8 +371,9 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 	endEv, emitEnd := r.jobs.finishProjectProcessLocked(proc)
 	publishProject := r.publishProject
 	completion := Completion{
-		IsCheck:        proc.isCheck,
-		SourceRevision: proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, Cwd: proc.cwd,
+		ExitObservation: proc.exitObservationLocked(),
+		IsCheck:         proc.isCheck,
+		SourceRevision:  proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, Cwd: proc.cwd,
 		Handle: proc.Handle, SessionID: proc.SessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, RunID: proc.runID,
 		Mode: proc.mode, StartedAt: proc.startedAt, FinishedAt: proc.finishedAt, PersonWait: proc.personWaitedLocked(proc.finishedAt),
@@ -357,6 +381,8 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 		Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
 	}
 	owned := proc.resources.take()
+	completion.ProgramStop = owned.programStop
+	completion.ReleaseNotices = owned.releaseNotices
 	completion.IndexWatch = owned.indexWatch
 	exitCode := proc.exitCode
 	confinement := proc.confinementLocked()

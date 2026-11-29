@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
@@ -59,26 +60,31 @@ func (r *SQLRegistry) Create(ctx context.Context, params CreateParams) (*Project
 	}); err != nil {
 		return nil, fmt.Errorf("insert project: %w", err)
 	}
-	p := &Project{
-		ID:           id,
-		Name:         name.String,
-		IsDraft:      params.Draft,
-		LastOpenedAt: now,
-		CreatedAt:    now,
+	if err := q.CreateProjectRoot(ctx, db.CreateProjectRootParams{
+		ID:        uuid.NewString(),
+		ProjectID: id,
+		Label:     projectroot.OutsideLabel,
+		AddedAt:   timelayout.Format(now),
+		Kind:      string(RootKindOutside),
+	}); err != nil {
+		return nil, fmt.Errorf("insert outside namespace: %w", err)
 	}
+	roots := make([]Root, 0, len(params.Roots))
 	for _, rootIn := range params.Roots {
-		if _, err := attachRootTx(ctx, q, p, rootIn, RootKindAttached); err != nil {
+		root, err := attachRootTx(ctx, q, id, roots, rootIn, RootKindAttached)
+		if err != nil {
 			return nil, err
 		}
+		roots = append(roots, root)
 	}
 	if params.Draft && len(params.Roots) == 0 {
 		if err := ensureDraftScratchRoot(ctx, id, func(in AttachRootParams) (Root, error) {
-			return attachRootTx(ctx, q, p, in, RootKindDraft)
+			return attachRootTx(ctx, q, id, nil, in, RootKindDraft)
 		}); err != nil {
 			return nil, err
 		}
 	}
-	p, err = loadProject(ctx, q, id)
+	p, err := loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +118,14 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		return nil, err
 	}
 	rootsByProject := projectRootsByProjectID(allRoots)
+	outsideRows, err := r.queries.ListProjectOutsideRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	outside := make(map[string]string, len(outsideRows))
+	for _, row := range outsideRows {
+		outside[row.ProjectID] = row.ID
+	}
 	promotionRows, err := r.queries.ListProjectPromotions(ctx)
 	if err != nil {
 		return nil, err
@@ -131,6 +145,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 			return nil, err
 		}
 		p.Promotion = promotions[p.ID]
+		p.Outside = outsideRoot(p.ID, outside[p.ID], p.CreatedAt)
 		if err := ValidateLifecycle(p); err != nil {
 			return nil, err
 		}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -62,18 +63,25 @@ func ActivateStockCatalog(t *testing.T) {
 	t.Helper()
 	eff := StockCatalog(t)
 	extpacks.SetActive(eff)
-	t.Cleanup(extpacks.ClearActive)
-	prompts.ResetPersonaContractCache()
+	t.Cleanup(func() { extpacks.SetActive(nil) })
 }
+
+var cachedStockCatalog = sync.OnceValues(func() (*extpacks.EffectiveCatalog, error) {
+	content, err := extpacks.DiscoverStockContent()
+	if err != nil {
+		return nil, err
+	}
+	return extpacks.Resolve(context.Background(), extpacks.ResolveInput{
+		Packs:   content,
+		Desired: extpacks.EmptyDesired(),
+	}), nil
+})
 
 func StockCatalog(t *testing.T) *extpacks.EffectiveCatalog {
 	t.Helper()
-	content, err := extpacks.DiscoverStockContent()
+	cat, err := cachedStockCatalog()
 	FailErr(t, "DiscoverStockContent", err)
-	return extpacks.Resolve(t.Context(), extpacks.ResolveInput{
-		Packs:   content,
-		Desired: extpacks.EmptyDesired(),
-	})
+	return cat
 }
 
 func DoJSON(t *testing.T, client *http.Client, method, url string, body any, wantStatus int, dest any) {

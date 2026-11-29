@@ -28,24 +28,27 @@ if [[ "${1:-}" == repository-tools ]]; then
       python3 "$ROOT/scripts/ci_policy/apt_origins.py" install --no-recommends -- \
         apt-utils aspell-en createrepo-c gnupg libarchive-tools lintian makepkg minisign pacman-package-manager rpm rpmlint
       ;;
-    Darwin) HOMEBREW_NO_AUTO_UPDATE=1 brew install minisign ;;
+    Darwin) HOMEBREW_NO_AUTO_UPDATE=1 brew install gnupg minisign ;;
     *) echo "error: repository tools require macOS or apt-based Linux" >&2; exit 2 ;;
   esac
   exit 0
 fi
-case "${1:-verification}" in
-  verification|analysis) ;;
+profile="${1:-verification}"
+case "$profile" in
+  verification|analysis|go-tests) ;;
   *) echo "error: unknown CI input profile: $1" >&2; exit 2 ;;
 esac
 [[ $# -le 1 ]] || { echo "error: expected one CI input profile" >&2; exit 2; }
 python3 "$ROOT/scripts/ci_policy/go_retry.py" "$ROOT/lycaon"
 python3 "$ROOT/scripts/ci_policy/go_retry.py" "$ROOT/scripts/commentlint"
 PYTHONPATH="$ROOT/scripts${PYTHONPATH:+:$PYTHONPATH}" python3 -m workflow_lint --provision
-[[ "${1:-verification}" != analysis ]] || exit 0
+[[ "$profile" != analysis ]] || exit 0
 # Lanes cannot reach the module proxy, so pinned tools are built here, not by `go run`.
 python3 "$ROOT/scripts/analysis_tools.py" ensure sqlc
-# Changed scripts coverage runs its suites under the pinned coverage.py.
-python3 "$ROOT/scripts/coverage_changes.py" python --provision
+# Only the full profile needs the isolated Python coverage environments.
+if [[ "$profile" == verification ]]; then
+  python3 "$ROOT/scripts/coverage_changes.py" python --provision
+fi
 for manifest in "$ROOT/lycaon/internal/documentcore/native/Cargo.toml" "$ROOT/lycaon/internal/decide/native/Cargo.toml"; do
   cargo fetch --locked --manifest-path "$manifest"
 done

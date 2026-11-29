@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
@@ -30,7 +31,7 @@ func TestBugbashManifestVocabularyRegistered(t *testing.T) {
 			if forbiddenStageComplete.MatchString(cw) {
 				t.Fatalf("phase %q uses forbidden stage_*_complete: %q", p.ID, cw)
 			}
-			if conditions.IsCatalogStub(cw) {
+			if vocabulary.IsCatalogOnly(cw) {
 				t.Fatalf("phase %q uses catalog-only id %q", p.ID, cw)
 			}
 		}
@@ -38,12 +39,8 @@ func TestBugbashManifestVocabularyRegistered(t *testing.T) {
 	orchCfg, err := rules.LoadRulesConfig(config.PostureRulesDir.Join("orchestrate.yaml"))
 	testutil.FailErr(t, "load rules config YAML", err)
 	for _, rule := range orchCfg.Rules {
-		whenStr, err := rules.CanonicalWhenString(rule.When)
-		if err != nil {
+		if err := rules.ValidateWhen(reg, rule.When); err != nil {
 			t.Fatalf("rule %q: %v", rule.ID, err)
-		}
-		if _, err := rules.MatchWhenExpr(reg, whenStr, rules.EvalContext{}); err != nil {
-			t.Fatalf("rule %q when %q: %v", rule.ID, whenStr, err)
 		}
 	}
 }

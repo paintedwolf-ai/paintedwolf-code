@@ -118,7 +118,9 @@ func TestWorkerPromptIncludesManifestTouchPaths(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(projectDir, "internal", "auth"), 0o755); err != nil {
 		testutil.FailErr(t, "create directory", err)
 	}
-	prompt, err := worker.BuildWorkerPrompt(ctx, renderer, "sess-inject-test", projectDir,
+	reader, err := prompts.DeclaredReader(nil, "implement")
+	testutil.FailErr(t, "DeclaredReader implement", err)
+	prompt, err := worker.BuildWorkerPrompt(ctx, renderer, reader, "sess-inject-test", projectDir,
 		[]string{"internal/**", "lycaon/**"},
 		&api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"internal/auth/**"}},
 		"Implement login fix",
@@ -162,13 +164,14 @@ func TestTaskAdmissionUsesTheExecutedIdentity(t *testing.T) {
 			testutil.FailErr(t, "resolve project root", h.DB.QueryRowContext(ctx, "SELECT id FROM project_roots WHERE project_id = ? AND path = ?", sess.ProjectID, dir).Scan(&call.Source.ActiveRootID))
 			call.Source.Roots[0].ID = call.Source.ActiveRootID
 			sess.WorkspaceRootID = call.Source.ActiveRootID
+			wiring.AttachDefaultAmbient(t, h, ctx, sess.ID)
 			_, err = h.ToolRegistry.Run(ctx, "update_progress", map[string]any{"content": "## Progress\n- [ ] Complete assigned work"}, call)
 			testutil.FailErr(t, "record progress", err)
 			scope := api.TaskScope{Mode: api.TaskScopeMode(tc.mode), Paths: []string{"src/**"}}
 			args := map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "paths": []any{"src/**"}}, "brief": map[string]any{"goal": "Continue assigned work", "done_when": []any{"Return grounded results"}}}
 			before, err := json.Marshal(args)
 			testutil.FailErr(t, "capture original arguments", err)
-			_, blocked, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(ctx, sess, nil, "", "task", args)
+			_, blocked, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(ctx, sess, nil, "task", args)
 			testutil.FailErr(t, "admit effective identity", err)
 			if blocked {
 				t.Fatal("task admission blocked")
@@ -203,7 +206,7 @@ func TestTaskAdmissionPreservesTypedResolutionFailure(t *testing.T) {
 		{"missing identity", map[string]any{}, "TOOL_ARGS_INVALID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(t.Context(), sess, nil, "", "task", tc.args)
+			_, _, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(t.Context(), sess, nil, "task", tc.args)
 			reject := toolrejection.AsToolReject(err)
 			if reject == nil || reject.Code != tc.code {
 				t.Fatalf("rejection = %v, want typed %s", err, tc.code)

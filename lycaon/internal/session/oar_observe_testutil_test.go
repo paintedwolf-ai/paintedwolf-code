@@ -118,7 +118,7 @@ func TestRunTurnPanicInBusyWindowSelfHeals(t *testing.T) {
 		t.Fatal("Prompt returned no error; want the panic surfaced as a turn error, not swallowed")
 	}
 
-	got, getErr := fix.Store.Get(ctx, fix.Sess.ID)
+	got, getErr := fix.Store.Sessions.Get(ctx, fix.Sess.ID)
 	testutil.FailErr(t, "Get", getErr)
 	if got.Status != api.SessionStatusIdle {
 		t.Fatalf("status = %s want idle; a panic in the busy window must not leave the session stuck busy", got.Status)
@@ -135,7 +135,19 @@ func renderWorkerLegBlock(t *testing.T, ctx inject.WorkerLegContext) string {
 	t.Helper()
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	renderer := prompts.NewInjectRenderer(engine)
-	block, err := inject.RenderWorkerLegInject(context.Background(), renderer, "sess-inject-test", ctx)
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		HasGit:    true,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: "implement",
+		Declared:  true,
+	})
+	testutil.FailErr(t, "NewReader implement", err)
+	block, err := inject.RenderWorkerLegInject(context.Background(), renderer, reader, "sess-inject-test", ctx)
 	testutil.FailErr(t, "inject.RenderWorkerLegInject failed", err)
 	return block
 }

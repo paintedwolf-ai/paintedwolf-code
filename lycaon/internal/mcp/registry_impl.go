@@ -61,7 +61,11 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 	oauthStore := opts.OAuthStore
 	if oauthStore == nil {
 		var err error
-		oauthStore, err = NewOAuthTokenStore()
+		slot, slotErr := DefaultSlot()
+		if slotErr != nil {
+			return nil, fmt.Errorf("mcp oauth credentials: %w", slotErr)
+		}
+		oauthStore, err = OpenOAuthTokenStore(slot)
 		if err != nil {
 			return nil, fmt.Errorf("mcp oauth credentials: %w", err)
 		}
@@ -478,7 +482,9 @@ func (r *ProviderCatalog) ToolLoadingModes(ctx context.Context, projectDir strin
 	view := r.projectView(ctx, projectDir)
 	out := make(map[string]bool, len(view.catalog))
 	for _, entry := range view.catalog {
-		out[entry.ID] = entry.AlwaysLoadsTools()
+		if entry.Enabled {
+			out[entry.ID] = entry.AlwaysLoadsTools()
+		}
 	}
 	return out
 }

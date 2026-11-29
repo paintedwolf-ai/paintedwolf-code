@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/policytest"
+
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/cost/costtest"
@@ -34,7 +36,7 @@ func TestCompleteStreamVoidsReceiptWhenProviderRejectsBeforeStreaming(t *testing
 	})
 	sess := &api.Session{ID: "s1", ProjectID: "project-1"}
 
-	_, _, err := loop.Model.completeStream(t.Context(), sess, sess.ID, []api.Message{{Role: api.MessageRoleUser, Content: "go"}}, "coordinator", "go", 0, 8, false, nil, nil)
+	_, _, err := loop.Model.completeStream(t.Context(), sess, sess.ID, []api.Message{{Role: api.MessageRoleUser, Content: "go"}}, "coordinator", 0, 8, false, nil, nil)
 	if !errors.Is(err, providerErr) {
 		t.Fatalf("completeStream error = %v want provider rejection", err)
 	}
@@ -63,7 +65,7 @@ func TestCompleteStreamDoesNotFailWhenAccountingIsUnavailable(t *testing.T) {
 	})
 	sess := &api.Session{ID: "s1", ProjectID: "project-1"}
 
-	completion, _, err := loop.Model.completeStream(t.Context(), sess, sess.ID, []api.Message{{Role: api.MessageRoleUser, Content: "go"}}, "coordinator", "go", 0, 8, false, nil, nil)
+	completion, _, err := loop.Model.completeStream(t.Context(), sess, sess.ID, []api.Message{{Role: api.MessageRoleUser, Content: "go"}}, "coordinator", 0, 8, false, nil, nil)
 	testutil.FailErr(t, "completeStream", err)
 	if completion == nil || completion.Content != "ok" {
 		t.Fatalf("completion = %+v want successful model output", completion)
@@ -99,7 +101,7 @@ func TestCompleteStreamRecordsUsage(t *testing.T) {
 		},
 	})
 	sess := &api.Session{ID: "s1", ProjectID: projectID, WorkspacePath: t.TempDir()}
-	if _, _, err := loop.Model.completeStream(context.Background(), sess, "s1", []api.Message{{Role: api.MessageRoleUser, Content: "go"}}, "coordinator", "go", 0, 8, false, nil, nil); err != nil {
+	if _, _, err := loop.Model.completeStream(context.Background(), sess, "s1", []api.Message{{Role: api.MessageRoleUser, Content: "go"}}, "coordinator", 0, 8, false, nil, nil); err != nil {
 		testutil.FailErr(t, "modelTurn{loop}.completeStream failed", err)
 	}
 	summary, err := tracker.Summary(context.Background(), api.CostScopeSession, "s1", "")
@@ -298,7 +300,7 @@ func TestResolveUsageMetaPrefersCompletionFields(t *testing.T) {
 
 func TestResolveUsageMetaUsesRouterSelection(t *testing.T) {
 	// Empty completion metadata uses the routed selection.
-	policy := llm.NewInMemoryPolicyStore(llm.ModelPolicy{
+	policy := policytest.New(t, llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "openai", Model: "gpt-4o"},
 	})
 	svc := &llm.Service{Registry: &llm.Registry{}, Router: llm.NewStaticModelRouter(policy)}

@@ -1,13 +1,14 @@
 package phases_test
 
 import (
-	workflow "github.com/lycaon/lycaon/internal/workflow"
-
 	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/vocabulary"
+	workflow "github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -41,7 +42,7 @@ func obligationTestManifest() workflowdef.Manifest {
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:           "ingest",
-				CompleteWhen: workflowdef.CompleteWhenGatesSatisfied,
+				CompleteWhen: vocabulary.CompleteWhenGatesSatisfied,
 				Gates:        []string{workflowdef.ObligationGateLeaf("scan")},
 				OnEnter: workflowdef.PhaseOnEnter{Obligations: []workflowdef.ObligationDef{{
 					Kind: "scan", Params: map[string]any{"categories": []any{"security"}},
@@ -56,7 +57,7 @@ func obligationTestManifest() workflowdef.Manifest {
 func wireTestObligation(t *testing.T, mgr *workflow.RunManager, obligation *stubWorkflowObligation) {
 	t.Helper()
 	mgr.Obligations.Register(obligation)
-	deps := conditions.TestRegistryDeps()
+	deps := conditionstest.Dependencies()
 	deps.ObligationResolvers = map[string]conditions.ObligationStatusReader{"scan": obligation}
 	reg, err := conditions.NewDefaultRegistry(deps)
 	testutil.FailErr(t, "conditions registry", err)

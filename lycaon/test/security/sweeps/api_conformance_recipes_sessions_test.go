@@ -15,13 +15,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blueprint"
-	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -140,8 +140,8 @@ func sessionInt(answer map[string]any, key string) int64 {
 	return int64(value)
 }
 
-func sessionSettle(ctx context.Context, s *conformanceSweep) {
-	s.host.Server.WaitForBackground(ctx)
+func sessionSettle(ctx context.Context, s *conformanceSweep) error {
+	return s.host.Server.WaitForBackground(ctx)
 }
 
 func sessionSuffix() string {
@@ -158,7 +158,9 @@ func sessionNewChat(ctx context.Context, s *conformanceSweep, projectID, posture
 	if id == "" {
 		return "", errors.New("createSession answered no id")
 	}
-	sessionSettle(ctx, s)
+	if err := sessionSettle(ctx, s); err != nil {
+		return "", err
+	}
 	return id, nil
 }
 
@@ -242,7 +244,9 @@ func sessionStartBody(ctx context.Context, s *conformanceSweep, chat string, fie
 }
 
 func sessionStartRun(ctx context.Context, s *conformanceSweep, chat string, fields map[string]any) (sessionRun, error) {
-	sessionSettle(ctx, s)
+	if err := sessionSettle(ctx, s); err != nil {
+		return sessionRun{}, err
+	}
 	body, err := sessionStartBody(ctx, s, chat, fields)
 	if err != nil {
 		return sessionRun{}, err
@@ -253,7 +257,9 @@ func sessionStartRun(ctx context.Context, s *conformanceSweep, chat string, fiel
 	}
 	run := sessionRun{id: sessionString(answer, "id"), session: chat}
 	// Start hooks may stamp the run after answering.
-	sessionSettle(ctx, s)
+	if err := sessionSettle(ctx, s); err != nil {
+		return sessionRun{}, err
+	}
 	run.revision, err = sessionRunRevision(ctx, s, run.id)
 	return run, err
 }
@@ -279,7 +285,9 @@ func sessionPrepareStartRun(ctx context.Context, s *conformanceSweep, _ *conform
 	if err != nil {
 		return successInputs{}, err
 	}
-	sessionSettle(ctx, s)
+	if err := sessionSettle(ctx, s); err != nil {
+		return successInputs{}, err
+	}
 	body, err := sessionStartBody(ctx, s, chat, map[string]any{
 		"workflow_id": "plan", "workflow_version": "1.0.1", "request": "Plan the fixture change",
 	})
@@ -312,7 +320,7 @@ func sessionPrepareRunReport(ctx context.Context, s *conformanceSweep, _ *confor
 		}); err != nil {
 			return "", err
 		}
-		if err := s.host.Sessions.Store.AppendMessages(ctx, run.session, wire.Message{
+		if err := s.host.Store.Transcript.AppendMessages(ctx, run.session, wire.Message{
 			ID: uuid.NewString(), Role: wire.MessageRoleAssistant, Origin: wire.MessageOriginModel,
 			Kind: wire.MessageKindCompletionReport, Content: "The fixture change is complete.",
 			CompletionReport: &wire.CompletionReportMeta{Scope: wire.CompletionReportScopeRun, Phase: "done", Headline: "Fixture change complete"},
@@ -493,7 +501,9 @@ func sessionPrepareApproveBlueprint(ctx context.Context, s *conformanceSweep, _ 
 func sessionDrivePlanToApproval(ctx context.Context, s *conformanceSweep, runID string) error {
 	workflows := s.host.Workflows.Manager
 	for range 8 {
-		sessionSettle(ctx, s)
+		if err := sessionSettle(ctx, s); err != nil {
+			return err
+		}
 		run, err := workflows.Store.Runs.Get(ctx, runID)
 		if err != nil {
 			return err
@@ -518,7 +528,7 @@ func sessionDrivePlanToApproval(ctx context.Context, s *conformanceSweep, runID 
 			if err != nil {
 				return err
 			}
-			if _, err := s.host.Workflows.Blueprints.Store.UpdateContent(ctx, run.ProjectID, run.BlueprintPath, conditions.TestPlanContentWithTasks, blueprint.ContentDigest(plan.Content)); err != nil {
+			if _, err := s.host.Workflows.Blueprints.Store.UpdateContent(ctx, run.ProjectID, run.BlueprintPath, conditionstest.PlanWithTasks, blueprint.ContentDigest(plan.Content)); err != nil {
 				return err
 			}
 		default:
@@ -664,12 +674,16 @@ func sessionPrepareDispatchLeg(ctx context.Context, s *conformanceSweep, _ *conf
 // sessionPrompt sends a prompt to chat and waits for its turn; the prompt's
 // operation id names its user message.
 func sessionPrompt(ctx context.Context, s *conformanceSweep, chat, text string) (string, error) {
-	sessionSettle(ctx, s)
+	if err := sessionSettle(ctx, s); err != nil {
+		return "", err
+	}
 	id := uuid.NewString()
 	if _, err := s.prerequisite(ctx, "sendPrompt", sessionJSON(map[string]string{"id": chat}, map[string]any{"operation_id": id, "text": text})); err != nil {
 		return "", err
 	}
-	sessionSettle(ctx, s)
+	if err := sessionSettle(ctx, s); err != nil {
+		return "", err
+	}
 	// A finished prompt may schedule a follow-up wake that takes the turn lock.
 	wiring.WaitForSessionIdleGate(s.fixture.t, s.host, ctx, chat)
 	return id, nil
@@ -714,7 +728,7 @@ type sessionAssistantMessage struct{ id, content string }
 func sessionReply(ctx context.Context, s *conformanceSweep) (sessionAssistantMessage, error) {
 	return sessionOnce(s, "assistant-reply", func() (sessionAssistantMessage, error) {
 		msg := sessionAssistantMessage{id: uuid.NewString(), content: "The fixture is described in README.md."}
-		err := s.host.Sessions.Store.AppendMessages(ctx, s.fixture.session.ID, wire.Message{
+		err := s.host.Store.Transcript.AppendMessages(ctx, s.fixture.session.ID, wire.Message{
 			ID: msg.id, Role: wire.MessageRoleAssistant, Origin: wire.MessageOriginModel,
 			Content: msg.content, Visibility: wire.MessageVisibilityTranscript,
 		})
@@ -909,7 +923,7 @@ func sessionPrepareStopProjectProcess(ctx context.Context, s *conformanceSweep, 
 func sessionPrepareRecording(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 	chat := s.fixture.session.ID
 	messageID, callID := uuid.NewString(), "conformance-call-"+sessionSuffix()
-	if err := s.host.Sessions.Store.AppendMessages(ctx, chat,
+	if err := s.host.Store.Transcript.AppendMessages(ctx, chat,
 		wire.Message{
 			ID: messageID, Role: wire.MessageRoleAssistant, Origin: wire.MessageOriginModel,
 			ToolCalls: []wire.ToolCall{{ID: callID, Name: "page_act", Args: map[string]any{}}},
@@ -1074,11 +1088,11 @@ func sessionPrepareWorkerHistory(ctx context.Context, s *conformanceSweep, _ *co
 // coordinator message, on the chat's roster, as a coordinator's spawn does,
 // and returns its name.
 func sessionRosterWorker(ctx context.Context, s *conformanceSweep, chat string) (string, error) {
-	parent, err := s.host.Sessions.Store.Get(ctx, chat)
+	parent, err := s.host.Store.Sessions.Get(ctx, chat)
 	if err != nil {
 		return "", err
 	}
-	child, err := s.host.Sessions.Store.CreateChild(ctx, parent, wire.SpawnChildRequest{AgentType: "implementer"})
+	child, err := s.host.Store.Sessions.CreateChild(ctx, parent, wire.SpawnChildRequest{AgentType: "implementer"})
 	if err != nil {
 		return "", err
 	}

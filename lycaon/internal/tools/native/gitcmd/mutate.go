@@ -76,9 +76,9 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 	case "git checkout":
 		return runCheckout(ctx, p, scopedTC, dir, repo, out, stderr)
 	case "git switch":
-		return runSwitch(ctx, p, scopedTC, repo, out, stderr)
+		return runSwitch(ctx, p, scopedTC, out, stderr)
 	case "git merge":
-		return runMerge(ctx, p, scopedTC, repo, out, stderr)
+		return runMerge(ctx, p, scopedTC, out, stderr)
 	case "git cherry-pick":
 		return runSequence(ctx, p, scopedTC, "cherry-pick", out, stderr)
 	case "git revert":
@@ -94,13 +94,13 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 	case "git worktree":
 		return runWorktree(ctx, p, tc, dir, repo, stderr)
 	case "git fetch":
-		return runNetwork(ctx, p, scopedTC, dir, repo, out, stderr, toolcontract.EffectCompleted)
+		return runNetwork(ctx, p, scopedTC, repo, out, stderr, toolcontract.EffectCompleted)
 	case "git push":
-		return runNetwork(ctx, p, scopedTC, dir, repo, out, stderr, toolcontract.EffectCompleted)
+		return runNetwork(ctx, p, scopedTC, repo, out, stderr, toolcontract.EffectCompleted)
 	case "git ls-remote":
-		return runNetwork(ctx, p, scopedTC, dir, repo, out, stderr, toolcontract.NoEffect)
+		return runNetwork(ctx, p, scopedTC, repo, out, stderr, toolcontract.NoEffect)
 	case "git pull":
-		return runPull(ctx, p, scopedTC, dir, repo, out, stderr)
+		return runPull(ctx, p, scopedTC, repo, out, stderr)
 	case "git bisect", "git bisect start", "git bisect skip", "git bisect run", "git bisect reset",
 		"git bisect log", "git bisect terms", "git bisect visualize", "git bisect view":
 		return runBisect(ctx, p, scopedTC, repo, out, stderr)
@@ -120,7 +120,7 @@ func runAdd(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, r
 	if err != nil {
 		return settleMutationError(err, toolcontract.NoEffect)
 	}
-	mut := native.GitMutations{Git: p.owners.Git, Boundary: p.owners.Boundary, PrivateGit: p.owners.PrivateGit}
+	mut := p.mutations()
 	result, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "add", Mode: mode, Paths: paths})
 	if err == nil {
 		recordStaged(p.owners, tc.ChatSessionID(), repo.Root, append(append([]string{}, result.Paths...), paths...))
@@ -138,7 +138,7 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 		}
 	}
 	msg := strings.Join(parts, "\n\n")
-	mut := native.GitMutations{Git: p.owners.Git, Boundary: p.owners.Boundary, PrivateGit: p.owners.PrivateGit}
+	mut := p.mutations()
 	if !has(p.Argv, "--amend") && len(p.Argv.Operands()) == 0 && !has(p.Argv, "-a") {
 		if _, err := os.Stat(filepath.Join(repo.GitDir, "MERGE_HEAD")); err == nil {
 			res, opErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: "merge", Action: "continue", Message: msg})
@@ -171,6 +171,9 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 	}
 	staged := sessionStaged(p.owners, tc.ChatSessionID(), repo.Root)
 	if has(p.Argv, "-a") {
+		if err := p.prepareWorktree(ctx); err != nil {
+			return settleMutationError(err, toolcontract.NoEffect)
+		}
 		if st, sErr := p.owners.Git.Status(ctx, repo.Root); sErr == nil {
 			for _, f := range st.Files {
 				if len(f.Status) >= 2 && f.Status[1] != ' ' && f.Status[1] != '?' && f.Status[1] != '!' {
@@ -220,7 +223,7 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	if len(paths) == 0 {
 		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
 	}
-	mut := native.GitMutations{Git: p.owners.Git, Boundary: p.owners.Boundary, PrivateGit: p.owners.PrivateGit}
+	mut := p.mutations()
 	restored, err := mut.Restore(ctx, tc, git.GitRestoreOpts{Paths: paths, Source: source, Staged: staged, Worktree: worktree})
 	if err != nil {
 		return settleRestoreError(err, stderr)
@@ -267,12 +270,12 @@ func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 	default:
 		return settleMutationError(operandInvalid(p.command.spec, before[1], "-- before PATH operands"), toolcontract.NoEffect)
 	}
-	mut := native.GitMutations{Git: p.owners.Git, Boundary: p.owners.Boundary, PrivateGit: p.owners.PrivateGit}
+	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, req)
 	return settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), err)
 }
 
-func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
+func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	ops := p.Argv.Operands().Values()
 	var req git.OperationRequest
 	switch {
@@ -288,12 +291,12 @@ func runSwitch(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitre
 	default:
 		req = git.OperationRequest{Kind: "checkout", Branch: ops[0]}
 	}
-	mut := native.GitMutations{Git: p.owners.Git, Boundary: p.owners.Boundary, PrivateGit: p.owners.PrivateGit}
+	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, req)
 	return settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), err)
 }
 
-func runMerge(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
+func runMerge(ctx context.Context, p Prepared, tc tools.ToolContext, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	action := ""
 	if has(p.Argv, "--continue") {
 		action = "continue"
@@ -311,7 +314,7 @@ func runMerge(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrep
 	}
 	msg, _ := optionValue(p.Argv, "-m")
 	req := git.OperationRequest{Kind: "merge", Action: action, Mode: mode, NoCommit: has(p.Argv, "--no-commit"), Message: msg, Ref: firstOrEmpty(p.Argv.Operands().Values())}
-	mut := native.GitMutations{Git: p.owners.Git, Boundary: p.owners.Boundary, PrivateGit: p.owners.PrivateGit}
+	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, req)
 	return settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), err)
 }

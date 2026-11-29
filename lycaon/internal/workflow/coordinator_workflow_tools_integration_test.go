@@ -6,18 +6,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
-	workflowstatetools "github.com/lycaon/lycaon/internal/workflow/statetools"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	workflowstatetools "github.com/lycaon/lycaon/internal/workflow/statetools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,7 +28,7 @@ func TestComposeProposalHumanStartAdvanceToolPath(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load hint config", err)
-	if err := workflowstatetools.RegisterStateTools(reg, workflowstatetools.StateToolDeps{Runs: mgr.Store.Runs, Vars: mgr.Phases.Vars, Journal: mgr.Phases.Journal, Resolver: &mgr.Resolver, Starts: mgr.Starts, Controls: mgr.Controls, Scaffold: mgr.Blueprints.Scaffold, Sessions: mgr.Policy.Sessions}); err != nil {
+	if err := workflowstatetools.RegisterStateTools(reg, workflowstatetools.StateToolDeps{Resolver: &mgr.Resolver, Starts: mgr.Starts, Scaffold: mgr.Blueprints.Scaffold, Sessions: mgr.Policy.Sessions}); err != nil {
 		testutil.FailErr(t, "RegisterStateTools failed", err)
 	}
 	if err := workflowphases.RegisterAdvanceTool(reg, mgr.Phases); err != nil {
@@ -71,7 +72,7 @@ func TestComposeProposalHumanStartAdvanceToolPath(t *testing.T) {
 func TestAdvanceToolMatchesHTTPGateShape(t *testing.T) {
 	mgr, _, _, projectDir := testManagerWithRegistry(t)
 	reg := tools.NewDefaultRegistry()
-	if err := workflowstatetools.RegisterStateTools(reg, workflowstatetools.StateToolDeps{Runs: mgr.Store.Runs, Vars: mgr.Phases.Vars, Journal: mgr.Phases.Journal, Resolver: &mgr.Resolver, Starts: mgr.Starts, Controls: mgr.Controls, Scaffold: mgr.Blueprints.Scaffold, Sessions: mgr.Policy.Sessions}); err != nil {
+	if err := workflowstatetools.RegisterStateTools(reg, workflowstatetools.StateToolDeps{Resolver: &mgr.Resolver, Starts: mgr.Starts, Scaffold: mgr.Blueprints.Scaffold, Sessions: mgr.Policy.Sessions}); err != nil {
 		testutil.FailErr(t, "RegisterStateTools failed", err)
 	}
 	if err := workflowphases.RegisterAdvanceTool(reg, mgr.Phases); err != nil {
@@ -83,7 +84,7 @@ func TestAdvanceToolMatchesHTTPGateShape(t *testing.T) {
 		Version: "1.0.0",
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "stub",
-			CompleteWhen:       workflowdef.CompleteWhenGatesSatisfied,
+			CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
 			Gates:              []string{"plan_stub_valid"},
 			Next:               "next",
 			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,

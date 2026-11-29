@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -53,9 +55,9 @@ func (r *recordingWorkflowView) ActiveCloseoutGateState(ctx context.Context, ses
 	return workflowfacts.WorkflowCloseoutGateState{}, nil
 }
 
-func (r *recordingWorkflowView) ResolvedRequest(ctx context.Context, sessionID string) workflowfacts.ResolvedWorkflowRequest {
+func (r *recordingWorkflowView) ResolvedRequest(ctx context.Context, sessionID string) (workflowfacts.ResolvedWorkflowRequest, error) {
 	r.record("ResolvedRequest")
-	return workflowfacts.ResolvedWorkflowRequest{}
+	return workflowfacts.ResolvedWorkflowRequest{}, nil
 }
 
 func (r *recordingWorkflowView) ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool {
@@ -197,7 +199,7 @@ func TestApplyPromptUserTurnPropagatesFeedbackFailure(t *testing.T) {
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	workflowFixture1 := &recordingWorkflowView{feedbackErr: wantErr}
 	mgr.SetWorkflowDomains(&WorkflowDomains{Runs: workflowFixture1, Policy: workflowFixture1, Ambient: workflowFixture1, Blueprints: workflowFixture1, Batch: workflowFixture1, Slash: workflowFixture1, Requests: workflowFixture1, Feedback: workflowFixture1, Transcript: workflowFixture1, Asks: workflowFixture1, Fanout: workflowFixture1, Phases: workflowFixture1, Reports: workflowFixture1, Recovery: workflowFixture1, Cleanup: workflowFixture1})
-	sess, err := st.Create(ctx, api.CreateSessionRequest{}, "project-1")
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, "project-1")
 	testutil.FailErr(t, "create session", err)
 
 	_, err = mgr.Runner.Instructions.Apply(ctx, sess.ID, promptinput.Input{Text: "answer"})
@@ -252,22 +254,49 @@ func (s *recordingWorkflowView) RecordReviewToolResult(context.Context, string, 
 func TestKickGateObligationsFollowTheRunArchive(t *testing.T) {
 	gateFeedback, err := feedback.LoadGateFeedbackCatalog()
 	testutil.FailErr(t, "load gate feedback", err)
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		HasGit:    true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		Declared:  true,
+	})
+	testutil.FailErr(t, "build coordinator reader", err)
+	readerVars, err := prompts.Vars(reader, nil)
+	testutil.FailErr(t, "build coordinator reader vars", err)
 	frame := inject.CoordinatorTurnFrame{}
 	frame.RunContext.FailedLeaves = []string{"evidence_passed:survey_challenged"}
 	satisfy := func(archive string) string {
 		mgr := NewHost(storetest.New(t, testdbseed.DefaultProjectID), Models{Limits: settings.DefaultSessionLimits()}, nil)
 		mgr.SetWorkflowHints(nil, gateFeedback)
 		mgr.SetWorkflowDomains(workflowDomainFixture(&recordingWorkflowView{archive: archive}))
-		rows := mgr.Coordinator.Guidance.GateObligations(t.Context(), "session", frame)
+		rows, err := mgr.Coordinator.Guidance.GateObligations(t.Context(), "session", frame, reader)
+		testutil.FailErr(t, "project gate obligations", err)
 		if len(rows) != 1 {
 			t.Fatalf("obligations = %+v", rows)
 		}
 		return strings.Join(rows[0].Satisfy, "\n")
 	}
 	sealed, live := satisfy("security-survey/1.0.0"), satisfy("")
-	want := gateFeedback.WithWorkflowArchive("security-survey/1.0.0").ProjectObligations(t.Context(), frame.RunContext.FailedLeaves, "", nil)
+	want := gateFeedback.WithWorkflowArchive("security-survey/1.0.0").ProjectObligations(t.Context(), frame.RunContext.FailedLeaves, "", feedback.WithReaderFacts(nil, readerVars))
 	if sealed == live || sealed != strings.Join(want[0].Satisfy, "\n") {
 		t.Fatalf("sealed run obligations = %q, live = %q", sealed, live)
+	}
+}
+
+func TestKickGateObligationsRejectsInvalidReader(t *testing.T) {
+	gateFeedback, err := feedback.LoadGateFeedbackCatalog()
+	testutil.FailErr(t, "load gate feedback", err)
+	mgr := NewHost(storetest.New(t, testdbseed.DefaultProjectID), Models{Limits: settings.DefaultSessionLimits()}, nil)
+	mgr.SetWorkflowHints(nil, gateFeedback)
+	frame := inject.CoordinatorTurnFrame{}
+	frame.RunContext.FailedLeaves = []string{"evidence_passed:survey_challenged"}
+	rows, err := mgr.Coordinator.Guidance.GateObligations(t.Context(), "session", frame, prompts.Reader{})
+	if err == nil {
+		t.Fatalf("expected error for invalid reader, got obligations = %+v", rows)
 	}
 }
 

@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 )
 
 // WhenLeaf is one condition a rule's when map names, carrying the polarity the
@@ -49,7 +49,7 @@ func CanonicalWhenLeaves(when map[string]any) ([]WhenLeaf, error) {
 				leaves = append(leaves, WhenLeaf{Name: key})
 			}
 		default:
-			if conditions.IsHostOnlyCondition(key) {
+			if vocabulary.IsHostOnlyCondition(key) {
 				return nil, fmt.Errorf("host-only when key %q", key)
 			}
 			leaves = append(leaves, WhenLeaf{Name: key, Negated: !truthy(raw)})
@@ -57,18 +57,4 @@ func CanonicalWhenLeaves(when map[string]any) ([]WhenLeaf, error) {
 	}
 	sort.Slice(leaves, func(i, j int) bool { return leaves[i].String() < leaves[j].String() })
 	return leaves, nil
-}
-
-// CanonicalWhenString renders a when map as boolean-expression source for
-// display, keying, and diagnostics. Evaluation uses CanonicalWhenLeaves.
-func CanonicalWhenString(when map[string]any) (string, error) {
-	leaves, err := CanonicalWhenLeaves(when)
-	if err != nil {
-		return "", err
-	}
-	parts := make([]string, 0, len(leaves))
-	for _, leaf := range leaves {
-		parts = append(parts, leaf.String())
-	}
-	return strings.Join(parts, " and "), nil
 }

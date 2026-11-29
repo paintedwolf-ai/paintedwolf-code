@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hitl"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -15,7 +16,7 @@ import (
 // root are writable and run without a card, a path outside every root is
 // refused by the profile and gated.
 func TestInvariantWriteRootSSOTSharedByGateAndConfine(t *testing.T) {
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	t.Setenv("LYCAON_SANDBOX", "")
 	t.Setenv("LYCAON_SANDBOX_NETWORK", "")
@@ -41,6 +42,8 @@ func TestInvariantWriteRootSSOTSharedByGateAndConfine(t *testing.T) {
 	for path, inside := range map[string]bool{
 		filepath.Join(granted, "out.txt"):      true,
 		filepath.Join(scratch, "out.txt"):      true,
+		"/tmp/scratch":                         false,
+		"/var/tmp/result":                      false,
 		"/etc/lycaon-write-root-probe/out.txt": false,
 	} {
 		if got := confine.PathWithinRoots(path, writeRoots); got != inside {
@@ -51,7 +54,7 @@ func TestInvariantWriteRootSSOTSharedByGateAndConfine(t *testing.T) {
 		}
 		res := evalBundled(t, hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{path}},
-			Scope:      hitl.ActionScope{ProjectDir: proj, SessionScratchRoot: scratch},
+			Scope:      hitl.ActionScope{ProjectDir: proj, SessionScratchRoot: scratch, GrantedWriteRoots: []string{granted}},
 			Execution:  hitl.ActionExecution{Contained: contained},
 		})
 		if res.AutoApproved() != inside {

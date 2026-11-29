@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -21,16 +22,19 @@ func TestLinuxScannerBoundaryKeepsSourceReadOnlyAndOutputWritable(t *testing.T) 
 		caps, _ := confine.LinuxCapabilities()
 		t.Fatalf("required Linux scanner boundary is unavailable: %+v", caps)
 	}
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "")
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	python, err := exec.LookPath("python3")
 	testutil.FailErr(t, "locate scanner fixture runtime", err)
-	project, output := t.TempDir(), t.TempDir()
+	workspace, err := confine.NewActionWorkspace()
+	testutil.FailErr(t, "create scanner workspace", err)
+	t.Cleanup(func() { _ = os.RemoveAll(workspace.Path()) })
+	project, output := t.TempDir(), workspace.Path()
 	input := filepath.Join(project, "input")
 	result := filepath.Join(output, "result")
 	testutil.FailErr(t, "write scanner input", os.WriteFile(input, []byte("source"), 0o600))
-	box, err := scan.BundledScannerConfinement(project, output)
+	box, err := scan.BundledScannerConfinement(project, workspace)
 	testutil.FailErr(t, "prepare scanner boundary", err)
 	if box == nil {
 		t.Fatal("required scanner boundary was omitted")

@@ -1,10 +1,12 @@
 // Package isolation defines the closed outcome vocabulary for agent isolation.
 package isolation
 
-// Disposition says who or what can move past an isolation stop.
+// Disposition distinguishes observations from isolation stop conditions.
 type Disposition string
 
 const (
+	// DispositionObservation reports an effect after a command has run.
+	DispositionObservation Disposition = "observation"
 	// DispositionRetry allows a corrected invocation to reach approval.
 	DispositionRetry Disposition = "retry"
 	// DispositionHumanDecision means the person declined the exact authority.
@@ -24,6 +26,18 @@ func (o Outcome) Retryable() bool {
 	return o.Disposition == DispositionRetry
 }
 
+// PathDenialCause classifies why a preflight refused path or local-network authority.
+type PathDenialCause string
+
+const (
+	PathDenialNone               PathDenialCause = ""
+	PathDenialUserDeclined       PathDenialCause = "user_declined"
+	PathDenialPriorUserDeclined  PathDenialCause = "prior_user_declined"
+	PathDenialNonHumanRejected   PathDenialCause = "nonhuman_rejected"
+	PathDenialApprovalRule       PathDenialCause = "approval_rule"
+	PathDenialControlPlanePolicy PathDenialCause = "control_plane_policy"
+)
+
 // Agent isolation outcome codes.
 const (
 	CodeExecutionBoundaryUnavailable       = "SANDBOX_EXECUTION_BOUNDARY_UNAVAILABLE"
@@ -42,6 +56,8 @@ const (
 	CodeLocalNetworkDenied                 = "SANDBOX_LOCAL_NETWORK_DENIED"
 	CodeLoopbackConnectDenied              = "SANDBOX_LOOPBACK_CONNECT_DENIED"
 	CodeLoopbackConnectRequestInvalid      = "SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID"
+	CodeSharedTempRefused                  = "SANDBOX_SHARED_TEMP_REFUSED"
+	CodeSharedTempTolerated                = "SANDBOX_SHARED_TEMP_TOLERATED"
 	CodeReadPathDenied                     = "SANDBOX_READ_PATH_DENIED"
 	CodeSocketPathDenied                   = "SANDBOX_SOCKET_PATH_DENIED"
 	CodeSocketPermitRequired               = "SANDBOX_SOCKET_PERMIT_REQUIRED"
@@ -85,6 +101,8 @@ var outcomes = [...]Outcome{
 	{CodeLocalNetworkDenied, DispositionHumanDecision},
 	{CodeLoopbackConnectDenied, DispositionHumanDecision},
 	{CodeLoopbackConnectRequestInvalid, DispositionRetry},
+	{CodeSharedTempRefused, DispositionObservation},
+	{CodeSharedTempTolerated, DispositionObservation},
 	{CodeReadPathDenied, DispositionHumanDecision},
 	{CodeSocketPathDenied, DispositionHumanDecision},
 	{CodeSocketPathChanged, DispositionRetry},
@@ -124,4 +142,13 @@ func Lookup(code string) (Outcome, bool) {
 		}
 	}
 	return Outcome{}, false
+}
+
+// LookupRejection excludes observations from failure and receipt classification.
+func LookupRejection(code string) (Outcome, bool) {
+	outcome, ok := Lookup(code)
+	if outcome.Disposition == DispositionObservation {
+		return Outcome{}, false
+	}
+	return outcome, ok
 }

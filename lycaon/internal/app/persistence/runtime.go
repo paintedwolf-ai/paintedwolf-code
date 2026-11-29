@@ -3,21 +3,23 @@ package persistence
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"log/slog"
 	"path/filepath"
 	"sync/atomic"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/backup"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"github.com/lycaon/lycaon/internal/version"
 	"github.com/lycaon/lycaon/internal/webindex"
 )
@@ -32,7 +34,7 @@ type Runtime struct {
 	Path         string
 	Directory    string
 	Claim        *hostlock.Claim
-	Sessions     *store.SQL
+	Sessions     *store.Repositories
 	Projects     *project.SQLRegistry
 	SourceLedger *sourceledger.Store
 	WebIndex     *webindex.Store
@@ -102,7 +104,7 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 	b.Projects = project.NewSQLRegistry(b.Database)
 	releasePolicyRoots := wireAgentPolicyRoots(ctx, b.Projects)
 	b.resources.Track("agent-policy-roots", 160, func(context.Context) error { releasePolicyRoots(); return nil })
-	b.SourceLedger = sourceledger.New(b.Database, filepath.Join(b.Directory, enginepaths.SourceContentDirName))
+	b.SourceLedger = sourceledger.New(b.Database, filepath.Join(b.Directory, enginepaths.SourceContentDirName), sourceledger.Timing{After: time.After})
 	b.SourceLedger.Content.SetGuard(b)
 	b.SourceLedger.SetContentWithheld(floorCatalogContent(db.New(b.Database)))
 	b.SourceLedger.Git.SetGitReader(gitStateReader{mgr: git.NewManager()})
@@ -114,11 +116,16 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 // credential-store floors protect, so history keeps their identity only.
 func floorCatalogContent(queries *db.Queries) func(context.Context, string, string, string) bool {
 	return func(ctx context.Context, projectID, rootID, rel string) bool {
-		root, err := queries.GetProjectRootByID(ctx, db.GetProjectRootByIDParams{ID: rootID, ProjectID: projectID})
-		if err != nil {
-			return false
+		var abs string
+		if outside, err := queries.GetProjectOutsideRootID(ctx, projectID); err == nil && outside == rootID {
+			abs = projectroot.OutsideAbs(rel)
+		} else {
+			root, err := queries.GetProjectRootByID(ctx, db.GetProjectRootByIDParams{ID: rootID, ProjectID: projectID})
+			if err != nil {
+				return false
+			}
+			abs = filepath.Join(root.Path, filepath.FromSlash(rel))
 		}
-		abs := filepath.Join(root.Path, filepath.FromSlash(rel))
 		return confine.ClassifyBlockedWrite(abs).Kind != confine.WriteSubjectOrdinary
 	}
 }

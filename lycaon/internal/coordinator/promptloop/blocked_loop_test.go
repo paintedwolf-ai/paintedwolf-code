@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,11 +13,13 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -64,7 +65,7 @@ func TestBlockedLoopClosesOutInsteadOfSpinning(t *testing.T) {
 	args := map[string]any{"path": "README.md"}
 	guard := loopguard.NewMemoryDoomLoopGuard()
 	msgStore := storetest.New(t, testdbseed.DefaultProjectID)
-	sess, err := msgStore.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := msgStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	// Put the guard past its threshold so every attempt is blocked from the start.
@@ -100,7 +101,7 @@ func TestBlockedLoopClosesOutInsteadOfSpinning(t *testing.T) {
 		return guidance.NewRefusal("DOOM_LOOP_REPEAT", block), nil
 	}
 	var closeout promptloop.TurnCloseoutCause
-	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ string, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
+	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
 		client.closeout = true
 		closeout = cause
 		return promptloop.HostNudge{Content: "final turn: " + cause.Text()}
@@ -122,7 +123,7 @@ func TestBlockedLoopClosesOutInsteadOfSpinning(t *testing.T) {
 	if closeout.Reason != promptloop.TurnCloseoutBlockedLoop || closeout.BlockedTool != "read" || closeout.BlockedCode != "DOOM_LOOP_REPEAT" || closeout.BlockedCount < promptloop.BlockedLoopRejectCap {
 		t.Fatalf("closeout cause = %+v", closeout)
 	}
-	if want := "`read` was refused " + strconv.Itoa(closeout.BlockedCount) + " times in a row (DOOM_LOOP_REPEAT)"; closeout.Text() != want {
+	if want := "the read call was refused " + strconv.Itoa(closeout.BlockedCount) + " times in a row (DOOM_LOOP_REPEAT)"; closeout.Text() != want {
 		t.Fatalf("closeout text = %q, want %q", closeout.Text(), want)
 	}
 
@@ -155,7 +156,7 @@ func TestBlockedLoopFinalTurnToolCallIsReportedAsTheModelsMiss(t *testing.T) {
 	args := map[string]any{"path": "a.go"}
 	guard := loopguard.NewMemoryDoomLoopGuard()
 	msgStore := storetest.New(t, testdbseed.DefaultProjectID)
-	sess, err := msgStore.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := msgStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	for i := 0; i < loopguard.DoomLoopMaxAttempts; i++ {
 		testutil.FailErr(t, "seed doom loop attempt", guard.RecordAttempt(ctx, sess.ID, uuid.NewString(), "read", args, nil, false))
@@ -179,7 +180,7 @@ func TestBlockedLoopFinalTurnToolCallIsReportedAsTheModelsMiss(t *testing.T) {
 		}
 		return guidance.NewRefusal("DOOM_LOOP_REPEAT", block), nil
 	}
-	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ string, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
+	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
 		return promptloop.HostNudge{Content: "final turn: " + cause.Text()}
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)
@@ -191,7 +192,7 @@ func TestBlockedLoopFinalTurnToolCallIsReportedAsTheModelsMiss(t *testing.T) {
 	if !errors.As(err, &miss) {
 		t.Fatalf("final-turn tool call reported as %v, want ProseTurnToolCallError", err)
 	}
-	if len(miss.Tools) != 1 || miss.Tools[0] != "read" || !strings.Contains(miss.CloseoutReason, "`read` was refused") {
+	if len(miss.Tools) != 1 || miss.Tools[0] != "read" || !strings.Contains(miss.CloseoutReason, "the read call was refused") {
 		t.Fatalf("miss = %+v", miss)
 	}
 	if _, empty := failure.AsProviderEmptyCompletion(err); empty {
@@ -205,7 +206,7 @@ func TestBlockedLoopEarlyCloseoutAssemblesWhenFinishBlocked(t *testing.T) {
 	args := map[string]any{"path": "README.md"}
 	guard := loopguard.NewMemoryDoomLoopGuard()
 	msgStore := storetest.New(t, testdbseed.DefaultProjectID)
-	sess, err := msgStore.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := msgStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	for i := 0; i < loopguard.DoomLoopMaxAttempts; i++ {
@@ -237,10 +238,10 @@ func TestBlockedLoopEarlyCloseoutAssemblesWhenFinishBlocked(t *testing.T) {
 		}
 		return guidance.NewRefusal("DOOM_LOOP_REPEAT", block), nil
 	}
-	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ string, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
+	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
 		return promptloop.HostNudge{Content: "final turn: " + cause.Text()}
 	}
-	deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
+	deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
 		return guidance.NewRefusal("PROGRESS_OPEN_BEFORE_CLOSEOUT", "Rejected: held\n\nCode: PROGRESS_OPEN_BEFORE_CLOSEOUT\n"), true
 	}
 	deps.Closeout.AssembleLedgerCloseout = func(_ context.Context, _, _ string, _ []string, drafted guidance.CloseoutDraft, _ int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
@@ -310,7 +311,7 @@ func TestBlockedLoopStreakResetsOnProgress(t *testing.T) {
 	}
 	ctx := context.Background()
 	msgStore := storetest.New(t, testdbseed.DefaultProjectID)
-	sess, err := msgStore.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := msgStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	// No doom-loop guard: every batch runs, so the streak never advances and the
@@ -351,7 +352,7 @@ func TestBlockedLoopStreakResetsOnProgress(t *testing.T) {
 func TestSchemaRejectsDoNotForceBlockedLoopCloseout(t *testing.T) {
 	ctx := context.Background()
 	msgStore := storetest.New(t, testdbseed.DefaultProjectID)
-	sess, err := msgStore.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := msgStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	reg := toolstest.NewRegistry()
@@ -370,7 +371,7 @@ func TestSchemaRejectsDoNotForceBlockedLoopCloseout(t *testing.T) {
 	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Context.LoadedTools = workersLoaded
-	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ string, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
+	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
 		return promptloop.HostNudge{Content: "forced closeout: " + cause.Text()}
 	}
 
@@ -442,7 +443,7 @@ func TestPreInvokeRejectAccruesCodeTotalAndEscalates(t *testing.T) {
 	ctx := context.Background()
 	guard := loopguard.NewMemoryDoomLoopGuard()
 	msgStore := storetest.New(t, testdbseed.DefaultProjectID)
-	sess, err := msgStore.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := msgStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	// Vary args every call — the way a model rewords a brief after each reject —
@@ -464,7 +465,7 @@ func TestPreInvokeRejectAccruesCodeTotalAndEscalates(t *testing.T) {
 			"PROGRESS_RECONCILIATION_REQUIRED": {Message: "reconcile the checklist"},
 		},
 	})
-	deps.Tools.BeforeToolRun = func(context.Context, *api.Session, []api.Message, string, string, map[string]any) (string, bool, error) {
+	deps.Tools.BeforeToolRun = func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
 		return "", false, guidance.NewRefusal("PROGRESS_RECONCILIATION_REQUIRED", "Rejected: reconcile the checklist first")
 	}
 	deps.Nudges.EscalateRepeatedCode = func(_ context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
@@ -475,7 +476,7 @@ func TestPreInvokeRejectAccruesCodeTotalAndEscalates(t *testing.T) {
 		escalateCalls++
 		return guidance.NewRefusal("DOOM_LOOP_CODE_REPEAT", "Escalated: this exact guidance keeps failing to land")
 	}
-	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ string, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
+	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
 		client.closeout = true
 		return promptloop.HostNudge{Content: "final turn: " + cause.Text()}
 	}
@@ -499,7 +500,7 @@ func TestPreInvokeRejectAccruesCodeTotalAndEscalates(t *testing.T) {
 	if escalateCalls == 0 {
 		t.Fatal("expected the per-Code escalation to fire for repeated pre-invoke rejects")
 	}
-	msgs, err := msgStore.GetMessages(ctx, sess.ID)
+	msgs, err := msgStore.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get messages", err)
 	sawEscalation := false
 	for _, m := range msgs {

@@ -60,14 +60,6 @@ type PipelineResult struct {
 	TimedOut bool
 }
 
-// ProcessEnvironment builds the sanitized base environment for a process launch
-// before OS-specific sandbox confinement variables (such as proxy or SSH
-// wrappers) are attached. Both the command program's native env builtin and
-// external child launches build their environment here.
-func ProcessEnvironment(opts ExecOpts) ([]string, error) {
-	return processEnvironment(opts, nil)
-}
-
 // FinalProcessEnvironment is the environment a launched program receives,
 // including its confinement's proxy and Git SSH entries.
 func FinalProcessEnvironment(opts ExecOpts, stageEnv map[string]string) ([]string, error) {
@@ -81,9 +73,13 @@ func FinalProcessEnvironment(opts ExecOpts, stageEnv map[string]string) ([]strin
 	}
 	env = confine.ProcessEnvironment(env, boundary)
 	env = withoutConfinedGitFsmonitor(env, boundary)
-	if boundary.Network != confine.NetworkDeny {
+	if boundary.Network == confine.NetworkProxyOnly {
 		if self, err := os.Executable(); err == nil {
-			env = overlayProcessEnv(env, confine.GitSSHEnv(boundary, self, confine.SSHKnownHostsPath(boundary)))
+			knownHosts, err := confine.PrepareSSHKnownHosts(boundary)
+			if err != nil {
+				return nil, fmt.Errorf("prepare SSH host keys: %w", err)
+			}
+			env = overlayProcessEnv(env, confine.GitSSHEnv(boundary, self, knownHosts))
 		}
 	}
 	return env, nil
@@ -527,6 +523,15 @@ func runPipeline(ctx context.Context, stages []Stage, opts ExecOpts, waitDelay t
 	run := newSequenceRun(stages, opts, call, stdinReader, waitDelay)
 	if err := run.start(runCtx); err != nil {
 		if !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			// A stage can emit output before launch confirmation finishes.
+			// start has reaped all started stages, so their streams are drained.
+			res := &PipelineResult{ExitCode: -1, Output: capture.Bytes()}
+			if opts.SeparateStderr {
+				res.Stderr = errCapture.Bytes()
+			}
+			if len(res.Output) != 0 || len(res.Stderr) != 0 {
+				return res, err
+			}
 			return nil, err
 		}
 		run.timeout = commandTimeout(runCtx, run.started)

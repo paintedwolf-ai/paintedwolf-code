@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -67,7 +68,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	mgr.Processes.ToolPolicy = newPostToolGuidanceManager(t).ToolPolicy
-	sess, err := sessionStore.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create waiting session", err)
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	reports := make(chan anchor.Envelope, 1)
@@ -83,7 +84,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost)
 	ctx := t.Context()
 	if offered != nil {
-		ctx = tools.WithCallReach(ctx, toolreach.Offered(offered))
+		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered))
 	}
 	mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
 		SessionID: sess.ID, Handle: "command-1", OriginTool: "command", Mode: bgprocess.JobModeBackground,
@@ -95,8 +96,19 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	select {
 	case env := <-reports:
 		assertRefusalDigest(t, env.CommandRefusalDigest)
+		profiles, err := sandbox.LoadToolProfiles()
+		testutil.FailErr(t, "LoadToolProfiles", err)
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  profiles,
+			RootCount: 1,
+			WebSearch: true,
+		}, prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID,
+			Declared:  true,
+		})
+		testutil.FailErr(t, "NewReader coordinator", err)
 		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-		text, err := engine.RenderKick(t.Context(), "coordinator-process-refused", map[string]any{"command_refusal": env.CommandRefusalDigest})
+		text, err := engine.RenderKick(t.Context(), reader, "coordinator-process-refused", map[string]any{"command_refusal": env.CommandRefusalDigest})
 		testutil.FailErr(t, "render process refusal wake", err)
 		for _, control := range []string{"command_output", "command_stop"} {
 			if strings.Contains(text, control) != tools.ToolOffered(ctx, control) {
@@ -179,7 +191,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if !running {
 					obs.FailedStages = []string{"fixture"}
 				}
-				ctx := tools.WithCallReach(t.Context(), toolreach.Offered(names))
+				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
 				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 				if !facts.HasCode(access.code) || facts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
 					t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)
@@ -205,11 +217,10 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 func TestCommandCompletionWakesWorkerProcessWait(t *testing.T) {
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	sess, err := sessionStore.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	parent, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+	sess, err := sessionStore.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "repo-researcher"})
 	testutil.FailErr(t, "create waiting worker session", err)
-	testutil.FailErr(t, "mark worker session", sessionStore.UpdateSession(t.Context(), sess.ID, func(s *api.Session) {
-		s.ParentSessionID = "parent"
-	}))
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	loop.Waits.EnterSleep(t.Context(), sess.ID, time.Time{}, "waiting for command completion",
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost)
@@ -298,7 +309,7 @@ func TestInterruptedToolProjectionRetainsIdentityAcrossRecoveryPaths(t *testing.
 			manager := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 			recorder := invocation.NewSQLRecorder(database)
 			manager.SetInvocationRecorder(recorder)
-			sess, err := st.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create interrupted session", err)
 			for _, tool := range []string{"read", "command", "http_request"} {
 				seedInterruptedTool(t, st, recorder, sess.ID, tool)
@@ -313,20 +324,20 @@ func TestInterruptedToolProjectionRetainsIdentityAcrossRecoveryPaths(t *testing.
 				}
 				testutil.FailErr(t, "recover tool projections", err)
 			}
-			messages, err := st.GetMessages(t.Context(), sess.ID)
+			messages, err := st.Transcript.GetMessages(t.Context(), sess.ID)
 			testutil.FailErr(t, "read recovered transcript", err)
 			assertRecoveredToolIdentities(t, messages)
 		})
 	}
 }
 
-func seedInterruptedTool(t *testing.T, st *store.SQL, recorder *invocation.SQLRecorder, sessionID, tool string) {
+func seedInterruptedTool(t *testing.T, st *store.Repositories, recorder *invocation.SQLRecorder, sessionID, tool string) {
 	t.Helper()
 	contract, ok := toolcontract.Lookup(tool)
 	if !ok {
 		t.Fatalf("missing tool contract %s", tool)
 	}
-	testutil.FailErr(t, "append tool request", st.AppendMessages(t.Context(), sessionID, api.Message{
+	testutil.FailErr(t, "append tool request", st.Transcript.AppendMessages(t.Context(), sessionID, api.Message{
 		ID: "assistant-" + tool, Role: api.MessageRoleAssistant,
 		ToolCalls: []api.ToolCall{{ID: "call-" + tool, Name: tool}},
 	}))

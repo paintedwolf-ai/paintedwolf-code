@@ -41,7 +41,7 @@ func TestCheckpointCreationReadParity(t *testing.T) {
 			}
 			for _, restart := range []bool{false, true} {
 				if restart {
-					mgr = hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, authzcontext.SQLRecorder(database))
+					mgr = hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}})
 					testutil.FailErr(t, "restore pending approvals", mgr.RestorePending(testdbseed.OwnerCaller(t, t.Context(), database)))
 				}
 				direct, err := mgr.ListPending(testdbseed.OwnerCaller(t, t.Context(), database), sid, nil)
@@ -64,9 +64,9 @@ func TestChildCheckpointAttention(t *testing.T) {
 		t.Run(parentStatus, func(t *testing.T) {
 			database, mgr, parent := newTestManager(t)
 			insertSession(t, database, parent)
-			testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
-			_, err := database.ExecContext(testdbseed.OwnerCaller(t, t.Context(), database), "UPDATE sessions SET parent_session_id = ?, status = 'busy' WHERE id = 'child'", parent)
-			testutil.FailErr(t, "bind child", err)
+			testdbseed.InsertChildSession(t, database, "child", parent)
+			_, err := database.ExecContext(testdbseed.OwnerCaller(t, t.Context(), database), "UPDATE sessions SET status = 'busy' WHERE id = 'child'")
+			testutil.FailErr(t, "set child state", err)
 			_, err = database.ExecContext(testdbseed.OwnerCaller(t, t.Context(), database), "UPDATE sessions SET status = ? WHERE id = ?", parentStatus, parent)
 			testutil.FailErr(t, "set parent state", err)
 			testutil.FailErr(t, "insert worker job", worker.NewSQLStore(database).InsertTask(testdbseed.OwnerCaller(t, t.Context(), database), api.WorkerTask{
@@ -87,7 +87,7 @@ func TestChildCheckpointAttention(t *testing.T) {
 			if len(combined) != 1 {
 				t.Fatalf("combined approvals = %d, want 1", len(combined))
 			}
-			source := attention.Source{Sessions: sessionstore.NewSQL(database), Checkpoints: mgr}
+			source := attention.Source{Sessions: sessionstore.NewSQL(database).Sessions, Checkpoints: mgr}
 			view, err := source.BuildView(testdbseed.OwnerCaller(t, t.Context(), database))
 			testutil.FailErr(t, "build attention view", err)
 			if len(view.Rows) != 1 || view.Rows[0].SessionID != parent || view.Rows[0].Class != api.AttentionClassNeedsYou {

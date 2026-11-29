@@ -3,10 +3,10 @@ package review_test
 import (
 	context "context"
 	json "encoding/json"
-	conditions "github.com/lycaon/lycaon/internal/conditions"
 	db "github.com/lycaon/lycaon/internal/db"
 	reviewcoverage "github.com/lycaon/lycaon/internal/reviewcoverage"
 	testutil "github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	toolrejection "github.com/lycaon/lycaon/internal/toolrejection"
 	tools "github.com/lycaon/lycaon/internal/tools"
 	workflow "github.com/lycaon/lycaon/internal/workflow"
@@ -34,10 +34,10 @@ func assertReviewApplicable(t *testing.T, mgr *workflow.RunManager, run *api.Wor
 	}
 }
 
-func reviewAssignmentDatabaseFixture(t *testing.T) (*workflow.RunManager, *api.WorkflowRun, workflowdef.Manifest, db.Handle) {
+func reviewAssignmentDatabaseFixture(t *testing.T, configure ...func(*workflowdef.Manifest)) (*workflow.RunManager, *api.WorkflowRun, workflowdef.Manifest, db.Handle) {
 	t.Helper()
 	mgr, blueprints, sqlDB := receiptManager(t)
-	setTestRegistry(t, mgr, blueprints, conditions.TestRegistryDeps())
+	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
 	manifest := reviewLoopTestManifest()
 	candidate := manifest.PhaseDefs[0]
 	candidate.ID = "candidate"
@@ -47,6 +47,9 @@ func reviewAssignmentDatabaseFixture(t *testing.T) (*workflow.RunManager, *api.W
 	judge := manifest.PhaseDefs[0]
 	judge.ReviewLoop = &workflowdef.ReviewLoopDef{EvidenceKey: "rl_key", ReconcilesPhase: "candidate", RequiredAgents: []string{"auditor"}, CoverageReviewers: []string{"auditor"}, VerdictSchema: map[string]string{"verdict": "SELECTED", "coverage": workflowdef.VerdictCoverageType}}
 	manifest.PhaseDefs = []workflowdef.PhaseDef{candidate, judge, manifest.PhaseDefs[1]}
+	for _, edit := range configure {
+		edit(&manifest)
+	}
 	manifest = workflowdef.FinalizeManifest(manifest)
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"rltest@1.0.0": manifest})
 	mgr.Coverage.Inventory = fakeInventory{}
@@ -57,7 +60,11 @@ func reviewAssignmentDatabaseFixture(t *testing.T) (*workflow.RunManager, *api.W
 	testutil.FailErr(t, "load candidate scope", err)
 	raw, err := json.Marshal(api.CoverageReview{Revision: facts.Revision, Assessments: []api.CoverageAssessment{}})
 	testutil.FailErr(t, "encode candidate", err)
-	out, err := mgr.Verdicts.RecordReviewLoopVerdict(t.Context(), "sess-1", map[string]string{"verdict": "SELECTED", "coverage": string(raw)}, nil, nil)
+	verdict := map[string]string{"verdict": "SELECTED", "coverage": string(raw)}
+	if _, ok := manifest.PhaseDefs[0].ReviewLoop.VerdictSchema["claims"]; ok {
+		verdict["claims"] = "[]"
+	}
+	out, err := mgr.Verdicts.RecordReviewLoopVerdict(t.Context(), "sess-1", verdict, nil, nil)
 	testutil.FailErr(t, "record candidate", err)
 	if !out.Terminal {
 		t.Fatalf("candidate did not settle: %+v", out)

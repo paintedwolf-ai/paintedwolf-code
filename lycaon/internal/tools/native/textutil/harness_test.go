@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -145,11 +146,11 @@ func newHarness(t *testing.T) *harness {
 	mutations.Admission = &spillQuota{maximum: 1 << 30}
 	paths, err := projectpaths.NewProgramPaths(t.Context(), boundary, tc, "")
 	testutil.FailErr(t, "program paths", err)
-	publication := &mutation.Publication{Owners: mutations, Program: mutation.Program{Paths: paths}, Tools: tc, Admission: func(context.Context, commandprogram.OutputDestination, string, string) (tools.CommandOutputWrite, error) {
+	publication := &mutation.Publication{Owners: mutations, Program: mutation.Program{Paths: paths}, Tools: tc, Admission: tools.CommandOutputAdmission{Begin: func(context.Context, commandprogram.OutputDestination, tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
 		return tools.CommandOutputWrite{Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
 			return apply(ctx, tc)
 		}, Abandon: func(context.Context, error) error { return nil }}, nil
-	}}
+	}}}
 	return &harness{t: t, root: root, tc: tc, owners: owners, pins: pins, memory: memory, spills: &Spills{}, quota: quota, publication: publication}
 }
 
@@ -198,9 +199,9 @@ func (h *harness) runWith(ports Ports, source, stdin string) run {
 // bind owns the actual parsed command and its expansion frame.
 func (h *harness) bind(source string) (commandprogram.OperationRequest, func()) {
 	h.t.Helper()
-	parsed, err := commandsurface.ParseProgram([]byte(source), commandsurface.ParseOptions{SourceName: "inline"})
+	parsed, err := commandsurfacetest.Admit(h.t, []byte(source), commandsurface.ParseOptions{SourceName: "inline"})
 	testutil.FailErr(h.t, "parse "+source, err)
-	statement := parsed.Snapshot().Statements[0]
+	statement := parsed.View(h.t).Statements[0]
 	command := statement.Command.(commandsurface.SimpleCommand)
 	frame, err := commandprogram.NewVariables(h.t.Context(), h.memory, "inline", h.env, nil)
 	testutil.FailErr(h.t, "frame", err)

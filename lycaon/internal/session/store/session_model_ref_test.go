@@ -16,7 +16,7 @@ import (
 
 func TestSessionStoreRequiresCompleteModelRef(t *testing.T) {
 	dir := t.TempDir()
-	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.core.db.db"))
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
 
 	sessionStore := NewSQL(sqlDB)
@@ -26,7 +26,7 @@ func TestSessionStoreRequiresCompleteModelRef(t *testing.T) {
 	}
 	for requestName, req := range requests {
 		t.Run(requestName, func(t *testing.T) {
-			_, err := sessionStore.Create(t.Context(), req, testdbseed.DefaultProjectID)
+			_, err := sessionStore.Sessions.Create(t.Context(), req, testdbseed.DefaultProjectID)
 			if !errors.Is(err, ErrSessionModelRefIncomplete) {
 				t.Fatalf("Create error = %v, want %v", err, ErrSessionModelRefIncomplete)
 			}
@@ -36,7 +36,7 @@ func TestSessionStoreRequiresCompleteModelRef(t *testing.T) {
 
 func TestSessionSchemaRequiresCompleteModelRef(t *testing.T) {
 	dir := t.TempDir()
-	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.core.db.db"))
 	testdbseed.InsertProject(t, sqlDB, testdbseed.DefaultProjectID)
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -50,8 +50,8 @@ func TestSessionSchemaRequiresCompleteModelRef(t *testing.T) {
 	for _, ref := range refs {
 		_, err := sqlDB.ExecContext(t.Context(), `
 			INSERT INTO sessions (
-				id, project_id, owner_person_id, posture, provider_id, model, status, created_at, activity_at, updated_at
-			) VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', ?, ?, 'idle', ?, ?, ?)
+				id, project_id, owner_person_id, posture, provider_id, model, status, created_at, activity_at, updated_at, root_session_id, mode
+			) VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', ?, ?, 'idle', ?, ?, ?, ?1, 'agent')
 		`, uuid.NewString(), testdbseed.DefaultProjectID, ref.providerID, ref.model, now, now, now)
 		if err == nil {
 			t.Fatal("incomplete model reference was inserted")

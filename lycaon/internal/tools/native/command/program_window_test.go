@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -28,8 +30,9 @@ const writeGen = `external -- /bin/sh -c 'echo generated > gen.txt'`
 // every window open counted.
 type windowFixture struct {
 	*programtest.Fixture
-	ledger *sourceledger.Store
-	opener *countingOpener
+	ledger             *sourceledger.Store
+	opener             *countingOpener
+	continuousCoverage atomic.Bool
 }
 
 // countingOpener counts opens around the real ledger. before, when set, runs
@@ -38,6 +41,7 @@ type countingOpener struct {
 	inner  sourceledger.CommandWindowOpener
 	opens  atomic.Int32
 	before func(context.Context) error
+	last   atomic.Pointer[sourceledger.OpenCommandWindow]
 }
 
 func (o *countingOpener) OpenCommandWindow(ctx context.Context, in sourceledger.CommandWindowInput) (*sourceledger.OpenCommandWindow, error) {
@@ -47,16 +51,18 @@ func (o *countingOpener) OpenCommandWindow(ctx context.Context, in sourceledger.
 			return nil, err
 		}
 	}
-	return o.inner.OpenCommandWindow(ctx, in)
+	win, err := o.inner.OpenCommandWindow(ctx, in)
+	if win != nil {
+		o.last.Store(win)
+	}
+	return win, err
 }
 
-func newWindowFixture(t *testing.T) *windowFixture {
+func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
 	t.Helper()
-	// Without watcher coverage a close settles before the program's result.
-	repochange.DisableWatchersForTest()
-	t.Cleanup(repochange.ResetWatchersForTest)
+	repochangetest.Acquire(t)
 	f := programtest.New(t, programtest.Options{})
-	ledger := f.AttachLedger(t)
+	ledger := f.AttachLedger(t, timing)
 	opener := &countingOpener{inner: ledger.Commands}
 	configure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
@@ -64,7 +70,14 @@ func newWindowFixture(t *testing.T) *windowFixture {
 		tc.Source.Commands = opener
 	}
 	f.Runtime.ParkThreshold = time.Hour
-	return &windowFixture{Fixture: f, ledger: ledger, opener: opener}
+	fixture := &windowFixture{Fixture: f, ledger: ledger, opener: opener}
+	// Retire each observed stream to exercise settlement without coverage.
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
+		if event.ProjectDir == f.Dir && event.Source == repochange.SourceWatcher && !fixture.continuousCoverage.Load() {
+			repochange.CloseRoot(f.Dir)
+		}
+	}))
+	return fixture
 }
 
 func (f *windowFixture) run(t *testing.T, source string) command.ProgramOutcome {
@@ -73,31 +86,43 @@ func (f *windowFixture) run(t *testing.T, source string) command.ProgramOutcome 
 	testutil.FailErr(t, "run program", err)
 	var running command.RunningProgramResult
 	if json.Unmarshal([]byte(out), &running) == nil && running.State == "running" && running.Handle != "" {
-		return f.continued(t, running.Handle)
+		return f.continued(t, running)
 	}
 	return decodeOutcome(t, out)
 }
 
-// continued follows a program that outlasted its call to the outcome its job
-// writes to stderr when it ends.
-func (f *windowFixture) continued(t *testing.T, handle string) command.ProgramOutcome {
+// continued follows a program that outlasted its call to its settled receipt.
+func (f *windowFixture) continued(t *testing.T, running command.RunningProgramResult) command.ProgramOutcome {
 	t.Helper()
-	testutil.WaitFor(t, "the continued program ends", func() bool {
-		_, running := f.Background.State(f.Session, handle)
-		return !running
-	})
-	snap, err := f.Background.Snapshot(t.Context(), f.Session, handle, 1<<20)
-	testutil.FailErr(t, "read continued program", err)
-	lines := strings.Split(snap.Output, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		body, ok := strings.CutPrefix(lines[i], "stderr: ")
-		var outcome command.ProgramOutcome
-		if ok && json.Unmarshal([]byte(body), &outcome) == nil && outcome.ProgramID != "" {
-			return outcome
+	_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+	testutil.FailErr(t, "wait for continued program", err)
+	raw, err := f.Runtime.ReceiptResult(t.Context(), f.Session, running.ProgramID)
+	testutil.FailErr(t, "read continued program receipt", err)
+	outcome := decodeOutcome(t, raw)
+	outcome.Stdout, outcome.Stderr = f.retainedStreams(t, running.Handle)
+	if win := f.opener.last.Load(); win != nil && outcome.SourceWindow == nil {
+		outcome.SourceWindow = &hostcmd.SourceWindow{ID: win.ID, Settled: win.IsSettled()}
+	}
+	return outcome
+}
+
+// retainedStreams reads a settled program's delivered streams the way an
+// agent's output read would; the receipt keeps the settlement separate from
+// them, so its outcome carries no stdout or stderr text.
+func (f *windowFixture) retainedStreams(t *testing.T, handle string) (string, string) {
+	t.Helper()
+	output, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, handle, 0)
+	testutil.FailErr(t, "read retained program output", err)
+	var stdout, stderr strings.Builder
+	for _, chunk := range output.Output.Chunks {
+		switch chunk.Stream {
+		case "stdout":
+			stdout.WriteString(chunk.Text)
+		case "stderr":
+			stderr.WriteString(chunk.Text)
 		}
 	}
-	t.Fatalf("continued program wrote no outcome:\n%s", snap.Output)
-	return command.ProgramOutcome{}
+	return stdout.String(), stderr.String()
 }
 
 // effects reads the session's recorded effects by path.
@@ -136,7 +161,7 @@ func (f *windowFixture) forcePass(t *testing.T, paths ...string) {
 }
 
 func TestProgramWindowACCW01UntrustedTokenSettlesBeforeTheResult(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	outcome := f.run(t, writeGen)
 	if outcome.Status != 0 || outcome.SourceWindow == nil || outcome.SourceWindow.ID == "" || !outcome.SourceWindow.Settled {
 		t.Fatalf("outcome = %+v, want a settled source window", outcome)
@@ -145,14 +170,24 @@ func TestProgramWindowACCW01UntrustedTokenSettlesBeforeTheResult(t *testing.T) {
 }
 
 func TestProgramWindowACCW02TrustedTokenSettlesAfterTheResult(t *testing.T) {
-	f := newWindowFixture(t)
-	repochange.MarkCoverageCompleteForTest(f.Dir)
-	t.Cleanup(func() { repochange.CloseRoot(f.Dir) })
 	gate := make(chan time.Time)
-	f.ledger.Commands.SetWindowSettleGateForTest(gate)
+	f := newWindowFixture(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return gate }})
+	out := &tools.ToolInvocationOut{}
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Effects.Out = out
+	}
+	f.continuousCoverage.Store(true)
+	repochangetest.Watch(t, f.Dir)
+	t.Cleanup(func() { repochange.CloseRoot(f.Dir) })
 	outcome := f.run(t, writeGen)
 	if outcome.SourceWindow == nil || outcome.SourceWindow.Settled {
 		t.Fatalf("outcome = %+v, want an unsettled source window", outcome)
+	}
+	if facts := out.CardFacts; len(facts) != 1 || facts[0].Kind != api.ActionFactSourceObservation ||
+		len(facts[0].SourceWindows) != 1 || facts[0].SourceWindows[0] != outcome.SourceWindow.ID {
+		t.Fatalf("tool result facts = %+v, want pending window %q", facts, outcome.SourceWindow.ID)
 	}
 	listed := f.ledger.Commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session)
 	if len(listed) != 1 || listed[0].ID != outcome.SourceWindow.ID || !listed[0].Closing {
@@ -169,7 +204,7 @@ func TestProgramWindowACCW02TrustedTokenSettlesAfterTheResult(t *testing.T) {
 
 // A job the program waits on is part of evaluation, however long it runs.
 func TestProgramWindowACCW03JobTheProgramWaitsOnIsObserved(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	done := make(chan callResult, 1)
 	go func() {
 		content, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo job > job.txt; until test -e release; do sleep 0.01; done; echo end > after.txt' &
@@ -200,7 +235,7 @@ wait`)
 
 // A detached job outliving evaluation is observed only until evaluation ends.
 func TestProgramWindowACCW03DetachedJobIsObservedUntilEvaluationEnds(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	outcome := f.run(t, `external -- /bin/sh -c 'echo job > job.txt; until test -e release; do sleep 0.01; done; echo end > job.txt; touch finished' &
 until [ -e job.txt ]; do sleep 0.01; done`)
 	if outcome.SourceWindow == nil || outcome.SourceWindow.ID == "" || !outcome.SourceWindow.Settled {
@@ -228,7 +263,7 @@ until [ -e job.txt ]; do sleep 0.01; done`)
 // One session's dev server costs no other session its attribution, and claims
 // nobody's edits.
 func TestDetachedJobLeavesOtherSessionsAttributionAndOutsideEditsAlone(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	outcome := f.run(t, `external -- /bin/sh -c 'echo server > server.txt; until test -e release; do sleep 0.01; done; touch finished' &
 until [ -e server.txt ]; do sleep 0.01; done`)
 	if outcome.SourceWindow == nil || !outcome.SourceWindow.Settled {
@@ -262,7 +297,7 @@ until [ -e server.txt ]; do sleep 0.01; done`)
 }
 
 func TestProgramWindowACCW04WorkerBranchOpensNone(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	configure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		configure(tc)
@@ -295,10 +330,10 @@ func (f *windowFixture) windowRows(t *testing.T) int {
 }
 
 func TestProgramWindowACCW05OpenFailureRunsUnobservedOnce(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	f.opener.before = func(context.Context) error { return errors.New("reconcile unavailable") }
 	outcome := f.run(t, writeGen+`; external -- /bin/sh -c 'echo second > second.txt'`)
-	if outcome.Status != 0 || outcome.SourceWindow == nil || outcome.SourceWindow.ID != "" || !outcome.SourceWindow.Unobserved {
+	if outcome.Status != 0 || outcome.SourceWindow == nil || outcome.SourceWindow.ID != "" || !everyFolderMissed(outcome.SourceWindow) {
 		t.Fatalf("outcome = %+v, want the program run with an unobserved fact and no window", outcome)
 	}
 	for _, name := range []string{"gen.txt", "second.txt"} {
@@ -317,7 +352,7 @@ func TestProgramWindowACCW09PipelineAndLoopShareOne(t *testing.T) {
 		"loop":     `for i in 1 2 3 4 5 6 7 8 9 10; do external -- /bin/sh -c "echo $i > f$i.txt"; done`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newWindowFixture(t)
+			f := newWindowFixture(t, sourceledger.Timing{})
 			outcome := f.run(t, source)
 			if outcome.Status != 0 || outcome.SourceWindow == nil {
 				t.Fatalf("outcome = %+v", outcome)
@@ -343,7 +378,7 @@ func TestProgramWindowACCW09PipelineAndLoopShareOne(t *testing.T) {
 }
 
 func TestProgramWindowIsNotOpenedForAProgramNotFound(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	outcome := f.run(t, `external -- paintedwolf-absent-generator`)
 	if opens := f.opener.opens.Load(); opens != 0 || outcome.Status != 127 || outcome.SourceWindow != nil {
 		t.Fatalf("window opens = %d, outcome = %+v", opens, outcome)
@@ -351,7 +386,7 @@ func TestProgramWindowIsNotOpenedForAProgramNotFound(t *testing.T) {
 }
 
 func TestProgramWindowCoversNestedCommands(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	outcome := f.run(t, `timeout 60 /bin/sh -c 'echo a > timed.txt'; nohup /bin/sh -c 'echo b > nohup.txt'`)
 	if outcome.Status != 0 || outcome.SourceWindow == nil {
 		t.Fatalf("outcome = %+v", outcome)
@@ -366,7 +401,7 @@ func TestProgramWindowCoversNestedCommands(t *testing.T) {
 // A stage that skipped the wait would create its output while the open is held
 // here. A slow host can only miss the mistake, never fail on correct code.
 func TestProgramWindowEveryStageWaitsForTheOpen(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	var startedEarly atomic.Bool
 	f.opener.before = func(context.Context) error {
 		for range 30 {
@@ -396,7 +431,7 @@ func TestProgramWindowEveryStageWaitsForTheOpen(t *testing.T) {
 
 // Drift to a file with a ledger head before the launch stays out of its window.
 func TestProgramWindowDoesNotClaimEarlierDriftToATrackedFile(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	seed := f.run(t, `external -- /bin/sh -c 'echo one > peer.txt'`)
 	if seed.SourceWindow == nil {
 		t.Fatalf("seed outcome = %+v", seed)
@@ -446,7 +481,7 @@ func (c durationClock) AfterFunc(d time.Duration, fire func()) func() bool {
 // so a slow open cannot report 124 for a process that never started. The open
 // carries on for later launches, and the result says what went unobserved.
 func TestTimeoutDoesNotReportExpiryForALaunchTheOpenDelayed(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	clock := durationClock{ManualClock: programtest.NewManualClock(), requested: make(chan time.Duration, 16)}
 	f.Runtime.Clock = clock
 	release := make(chan struct{})
@@ -477,7 +512,7 @@ func TestTimeoutDoesNotReportExpiryForALaunchTheOpenDelayed(t *testing.T) {
 	if !strings.Contains(outcome.Stdout, "status=0") {
 		t.Fatalf("stdout = %q, want the launch's own status", outcome.Stdout)
 	}
-	if outcome.SourceWindow == nil || outcome.SourceWindow.ID == "" || !outcome.SourceWindow.Unobserved {
+	if outcome.SourceWindow == nil || outcome.SourceWindow.ID == "" || !everyFolderMissed(outcome.SourceWindow) {
 		t.Fatalf("source window = %+v, want the later window and the unobserved launch", outcome.SourceWindow)
 	}
 	if opens := f.opener.opens.Load(); opens != 1 {
@@ -488,7 +523,7 @@ func TestTimeoutDoesNotReportExpiryForALaunchTheOpenDelayed(t *testing.T) {
 
 // A launch that ran with no window watching it says so.
 func TestProgramResultStatesWhenObservationNeverStarted(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	f.opener.before = func(context.Context) error { return errors.New("window open failed") }
 	raw, err := f.Call(t, t.Context(), writeGen)
 	testutil.FailErr(t, "run program", err)
@@ -496,8 +531,14 @@ func TestProgramResultStatesWhenObservationNeverStarted(t *testing.T) {
 		SourceWindow map[string]any `json:"source_window"`
 	}
 	testutil.FailErr(t, "decode result", json.Unmarshal([]byte(raw), &result))
-	if len(result.SourceWindow) != 1 || result.SourceWindow["unobserved"] != true {
-		t.Fatalf("source_window = %v, want only unobserved", result.SourceWindow)
+	folders, _ := result.SourceWindow["coverage"].([]any)
+	if len(result.SourceWindow) != 1 || len(folders) == 0 {
+		t.Fatalf("source_window = %v, want only coverage", result.SourceWindow)
+	}
+	for _, folder := range folders {
+		if entry, _ := folder.(map[string]any); entry["coverage"] != "not_observed" || entry["reason"] != "baseline_incomplete" {
+			t.Fatalf("source_window = %v, want every folder not observed", result.SourceWindow)
+		}
 	}
 }
 
@@ -516,11 +557,8 @@ func TestProgramWindowIsActiveWhileAnyLaunchIsLive(t *testing.T) {
 		"substitute": `echo "$(/bin/sh -c '` + waitForRelease + `')"`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newWindowFixture(t)
-			idled := make(chan string, 4)
 			gate := make(chan time.Time)
-			f.ledger.Commands.SetWindowSettleGateForTest(gate)
-			f.ledger.Commands.SetWindowIdledForTest(func(id string) { idled <- id })
+			f := newWindowFixture(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return gate }})
 			done := make(chan callResult, 1)
 			go func() {
 				content, err := f.Call(t, t.Context(), source+`; touch finished; until [ -e end ]; do sleep 0.01; done`)
@@ -540,7 +578,7 @@ func TestProgramWindowIsActiveWhileAnyLaunchIsLive(t *testing.T) {
 			f.wantWindowEffect(t, "during.txt", listed[0].ID)
 
 			testutil.FailErr(t, "end the launch", os.WriteFile(filepath.Join(f.Dir, "release"), nil, 0o600))
-			testutil.Receive(t, "the window goes idle", idled)
+			f.AwaitIdleWindow(t, f.ledger.Commands)
 			testutil.FailErr(t, "drift after the launch", os.WriteFile(filepath.Join(f.Dir, "after.txt"), []byte("gap"), 0o600))
 			f.forcePass(t, "after.txt")
 			after, ok := f.newestEffect(t, "after.txt")
@@ -557,7 +595,7 @@ func TestProgramWindowIsActiveWhileAnyLaunchIsLive(t *testing.T) {
 // A stop during the open reaches the waiting stage, and settlement abandons
 // the open rather than waiting out its budget.
 func TestProgramWindowStopDuringOpenAbandonsIt(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	entered := make(chan struct{})
 	f.opener.before = func(ctx context.Context) error {
 		close(entered)
@@ -583,7 +621,7 @@ func TestProgramWindowStopDuringOpenAbandonsIt(t *testing.T) {
 // A job launching after evaluation ended runs, opens nothing, and leaves the
 // result it could not have been part of unchanged.
 func TestLaunchAfterEvaluationEndedRunsUnobservedAndOpensNothing(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	outcome := f.run(t, `{ until [ -e go ]; do sleep 0.01; done; `+writeGen+`; touch finished; } &`)
 	if outcome.SourceWindow != nil {
 		t.Fatalf("outcome = %+v, want no window with no launch by the result", outcome)
@@ -606,7 +644,7 @@ func TestLaunchAfterEvaluationEndedRunsUnobservedAndOpensNothing(t *testing.T) {
 
 // A job the program waits on stays observed while the program is parked.
 func TestProgramWindowSpansAParkOverAJobItWaitsOn(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	parking := newRecordingParking()
 	f.Runtime.Parking, f.Runtime.ParkThreshold = parking, time.Nanosecond
 	raw, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo a > gen.txt; until test -e release; do sleep 0.01; done; echo b > late.txt' &
@@ -638,7 +676,7 @@ wait`)
 // A program that parks keeps its window across the park, and its final result
 // states it.
 func TestProgramWindowSpansAPark(t *testing.T) {
-	f := newWindowFixture(t)
+	f := newWindowFixture(t, sourceledger.Timing{})
 	parking := newRecordingParking()
 	f.Runtime.Parking, f.Runtime.ParkThreshold = parking, time.Nanosecond
 	raw, err := f.Call(t, t.Context(), writeGen+`; sleep 60`)
@@ -667,11 +705,8 @@ func TestProgramWindowSpansAPark(t *testing.T) {
 // A person's edit while a program is parked after its last external process is
 // no part of that program's window, whether the file had a ledger head or not.
 func TestOutsideEditDuringAParkIsNotAttributedToTheProgram(t *testing.T) {
-	f := newWindowFixture(t)
 	gate := make(chan time.Time)
-	f.ledger.Commands.SetWindowSettleGateForTest(gate)
-	idled := make(chan string, 2)
-	f.ledger.Commands.SetWindowIdledForTest(func(id string) { idled <- id })
+	f := newWindowFixture(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return gate }})
 	parking := newRecordingParking()
 	f.Runtime.Parking, f.Runtime.ParkThreshold = parking, time.Nanosecond
 	raw, err := f.Call(t, t.Context(), writeGen+`; sleep 60`)
@@ -681,7 +716,7 @@ func TestOutsideEditDuringAParkIsNotAttributedToTheProgram(t *testing.T) {
 	}
 	parked := testutil.Receive(t, "the program parks", parking.parked)
 	close(gate)
-	windowID := testutil.Receive(t, "the window goes idle after the generator", idled)
+	windowID := f.AwaitIdleWindow(t, f.ledger.Commands)
 	f.wantWindowEffect(t, "gen.txt", windowID)
 
 	for path, content := range map[string]string{"notes.md": "a person's note\n", "gen.txt": "a person's edit\n"} {
@@ -705,11 +740,8 @@ func TestOutsideEditDuringAParkIsNotAttributedToTheProgram(t *testing.T) {
 
 // A process that starts after a gap brings the window back without taking the gap.
 func TestLaunchAfterAGapDoesNotClaimTheGap(t *testing.T) {
-	f := newWindowFixture(t)
 	gate := make(chan time.Time)
-	f.ledger.Commands.SetWindowSettleGateForTest(gate)
-	idled := make(chan string, 2)
-	f.ledger.Commands.SetWindowIdledForTest(func(id string) { idled <- id })
+	f := newWindowFixture(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return gate }})
 	done := make(chan callResult, 1)
 	go func() {
 		content, err := f.Call(t, t.Context(), writeGen+`; until [ -e go ]; do sleep 0.01; done; external -- /bin/sh -c 'echo second > second.txt'`)
@@ -720,13 +752,13 @@ func TestLaunchAfterAGapDoesNotClaimTheGap(t *testing.T) {
 		return err == nil
 	})
 	close(gate)
-	windowID := testutil.Receive(t, "the window goes idle", idled)
+	windowID := f.AwaitIdleWindow(t, f.ledger.Commands)
 	testutil.FailErr(t, "write during the gap", os.WriteFile(filepath.Join(f.Dir, "gap.txt"), []byte("gap"), 0o600))
 	testutil.FailErr(t, "continue the program", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0o600))
 	result := testutil.Receive(t, "program result", done)
 	testutil.FailErr(t, "run program", result.err)
 	outcome := decodeOutcome(t, result.content)
-	if outcome.SourceWindow == nil || outcome.SourceWindow.ID != windowID || outcome.SourceWindow.Unobserved {
+	if outcome.SourceWindow == nil || outcome.SourceWindow.ID != windowID || anyFolderNotObserved(outcome.SourceWindow) {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 	f.wantWindowEffect(t, "second.txt", windowID)
@@ -736,4 +768,27 @@ func TestLaunchAfterAGapDoesNotClaimTheGap(t *testing.T) {
 	if opens := f.opener.opens.Load(); opens != 1 {
 		t.Fatalf("window opens = %d, want the one window re-anchored", opens)
 	}
+}
+
+// everyFolderMissed reports whether a fact states each folder it lists as not
+// observed for want of a baseline, as after a launch the window did not watch.
+func everyFolderMissed(fact *hostcmd.SourceWindow) bool {
+	if fact == nil || len(fact.Coverage) == 0 {
+		return false
+	}
+	for _, folder := range fact.Coverage {
+		if folder.Coverage != "not_observed" || folder.Reason != "baseline_incomplete" {
+			return false
+		}
+	}
+	return true
+}
+
+func anyFolderNotObserved(fact *hostcmd.SourceWindow) bool {
+	for _, folder := range fact.Coverage {
+		if folder.Coverage == "not_observed" {
+			return true
+		}
+	}
+	return false
 }

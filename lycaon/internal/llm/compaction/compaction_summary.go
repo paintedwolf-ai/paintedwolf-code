@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/messageview"
 	"io"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonfence"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -122,7 +122,6 @@ type CompactedSource struct {
 	Handles   []string
 	Tool      string
 	MessageID string
-	Execution *messageview.ContinuationExecution
 }
 
 func (s CompactedSource) templateVars() map[string]any {
@@ -130,17 +129,20 @@ func (s CompactedSource) templateVars() map[string]any {
 		"handles":    append([]string(nil), s.Handles...),
 		"tool":       s.Tool,
 		"message_id": s.MessageID,
-		"execution":  continuationExecutionJSON(s.Execution),
 	}
 }
 
-// renderContinuationRecord combines summary data with host-authored recall instructions.
-func renderContinuationRecord(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool) (string, error) {
+// renderContinuation renders the selected facts and their recovery addresses.
+func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, details []map[string]any, omitted int, clipped bool) (string, error) {
 	rows := make([]map[string]any, 0, len(sources))
 	for _, s := range sources {
 		rows = append(rows, s.templateVars())
 	}
-	out, err := guidance.RenderGuidance(ctx, guidance.CompactionContinuationRecordRef, map[string]any{
+	reach := toolreach.FromContext(ctx)
+	if !recallAvailable || !reach.Known() {
+		reach = toolreach.Offered(nil)
+	}
+	out, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.CompactionContinuationRecordRef, map[string]any{
 		"level":               summary.Level,
 		"summary_through_ord": summary.SummaryThroughOrd,
 		"through_ord":         summary.ThroughOrd,
@@ -151,7 +153,9 @@ func renderContinuationRecord(ctx context.Context, summary compactionSummary, so
 		"reacquire":           summary.Reacquire,
 		"constraints":         summary.Constraints,
 		"compacted_sources":   rows,
-		"recall_available":    recallAvailable,
+		"recorded_details":    details,
+		"recorded_omitted":    omitted,
+		"recorded_clipped":    clipped,
 	})
 	if err != nil {
 		return "", err
@@ -160,23 +164,6 @@ func renderContinuationRecord(ctx context.Context, summary compactionSummary, so
 		return "", fmt.Errorf("continuation record %q rendered empty", guidance.CompactionContinuationRecordRef)
 	}
 	return out, nil
-}
-
-func mockCompactionSummary(text string) (string, error) {
-	if strings.TrimSpace(text) == "" {
-		text = "Continue coordinator work from compacted context."
-	}
-	raw, err := json.Marshal(compactionSummary{
-		Facts:       []string{text},
-		Completed:   []string{},
-		Pending:     []string{},
-		Reacquire:   []string{},
-		Constraints: []string{},
-	})
-	if err != nil {
-		return "", fmt.Errorf("marshal mock compaction summary: %w", err)
-	}
-	return string(raw), nil
 }
 
 var (
@@ -199,12 +186,4 @@ var (
 // CompactionSummaryResponseFormat constrains durable continuation synthesis.
 func CompactionSummaryResponseFormat() *modelcall.ResponseFormat {
 	return modelcall.JSONSchemaFormat("compaction_summary", compactionSummarySchema)
-}
-
-func continuationExecutionJSON(execution *messageview.ContinuationExecution) string {
-	if execution == nil {
-		return ""
-	}
-	raw, _ := json.Marshal(execution) //nolint:errchkjson // Recorded fields contain no custom encoders.
-	return string(raw)
 }

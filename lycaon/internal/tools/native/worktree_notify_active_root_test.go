@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -17,8 +18,7 @@ import (
 // Catalog invalidation must follow the root a mutated path resolves against
 // under the session's active root, not the primary root.
 func TestWorktreeChangesFollowTheActiveRoot(t *testing.T) {
-	t.Cleanup(repochange.ResetObserversForTest)
-	t.Cleanup(func() { repochange.ResetDebouncerForTest(context.Background()) }) // t.Context() is already canceled during cleanup
+	repochangetest.Acquire(t)
 
 	base := t.TempDir()
 	primary, secondary := filepath.Join(base, "app"), filepath.Join(base, "den")
@@ -27,12 +27,12 @@ func TestWorktreeChangesFollowTheActiveRoot(t *testing.T) {
 		{ID: "active", Label: "den", Path: secondary},
 	}
 	events := make(chan repochange.Event, 8)
-	repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
 		if ev.Kind != repochange.WorktreeChanged || (ev.ProjectDir != primary && ev.ProjectDir != secondary) {
 			return
 		}
 		events <- ev
-	})
+	}))
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess"},
 		Source: tools.InvocationSource{Roots: roots, ActiveRootID: "active",
@@ -61,5 +61,42 @@ func TestWorktreeChangesFollowTheActiveRoot(t *testing.T) {
 	}
 	if paths := seen[primary]; len(paths) != 1 || paths[0] != "other.txt" {
 		t.Fatalf("labeled-root invalidation = %v", paths)
+	}
+}
+
+func TestWorktreeChangesExcludeExternalWrites(t *testing.T) {
+	repochangetest.Acquire(t)
+
+	root := filepath.Join(t.TempDir(), "workspace")
+	var events []repochange.Event
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if ev.Kind == repochange.WorktreeChanged && ev.ProjectDir == root {
+			events = append(events, ev)
+		}
+	}))
+	tctx := tools.ToolContext{Source: tools.InvocationSource{
+		Roots:               []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}},
+		SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+	}}
+	external := resolvedMutationLocation(projectpaths.Resolved{
+		Abs: filepath.Join(root+"-other", ".env"), DisplayPath: "approved/external", External: true,
+	})
+	start := repochange.CurrentEpoch(root)
+	notifyWorktreeChangedLocations(t.Context(), tctx, external)
+	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
+	if len(events) != 0 || repochange.CurrentEpoch(root) != start {
+		t.Fatalf("external write changed the workspace: %v", events)
+	}
+
+	inside := resolvedMutationLocation(projectpaths.Resolved{
+		Abs: filepath.Join(root, ".env"), DisplayPath: "approved/inside",
+	})
+	notifyWorktreeChangedLocations(t.Context(), tctx, external, inside)
+	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
+	if len(events) != 1 || len(events[0].Paths) != 1 || events[0].Paths[0] != ".env" {
+		t.Fatalf("events = %#v, want one relative .env change", events)
+	}
+	if epoch := repochange.CurrentEpoch(root); epoch.Value != start.Value+1 {
+		t.Fatalf("workspace epoch advanced from %v to %v", start, epoch)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/session/store"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -32,8 +33,12 @@ type TeardownRepository interface {
 }
 
 type Sessions interface {
-	Get(context.Context, string) (*api.Session, error)
-	LatestTurnProgress(context.Context, string) (time.Time, error)
+	ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
+	Get(ctx context.Context, id string) (*api.Session, error)
+}
+
+type Turns interface {
+	LatestTurnProgress(ctx context.Context, sessionID string) (time.Time, error)
 }
 
 type WorkerStop interface {

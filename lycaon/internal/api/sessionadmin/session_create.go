@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
-	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -107,7 +106,7 @@ func (s *Lifecycle) createPreparingSession(ctx context.Context, req wire.CreateS
 		}
 		req.WorkspaceRootID = rootID
 	}
-	sess, err := s.Store.CreateWithStatus(ctx, req, projectID, wire.SessionStatusPreparing)
+	sess, err := s.SessionStore.CreateWithStatus(ctx, req, projectID, wire.SessionStatusPreparing)
 	if err != nil {
 		return nil, err
 	}
@@ -142,8 +141,9 @@ func (s *Lifecycle) prepareCreatedSession(parent context.Context, req wire.Creat
 		}
 		perf.Mark("workspace")
 		if err == nil {
-			err = s.Projects.TouchLastOpened(ctx, sess.ProjectID)
-			if err == nil {
+			var moved bool
+			moved, err = s.Projects.TouchLastOpened(ctx, sess.ProjectID)
+			if err == nil && moved {
 				projectview.PublishTouch(s.Projects, s.Events, ctx, sess.ProjectID)
 			}
 		}
@@ -163,7 +163,7 @@ func (s *Lifecycle) prepareCreatedSession(parent context.Context, req wire.Creat
 			notice := wire.NewSessionHostError(wire.NoticeCodeSessionPreparationFailed)
 			hostError = &notice
 		}
-		updateErr := s.Store.SetSessionStatusEvent(ctx, sess.ID, status, hostError)
+		updateErr := s.SessionStore.SetSessionStatusEvent(ctx, sess.ID, status, hostError)
 		if updateErr != nil {
 			slog.ErrorContext(ctx, "finish session preparation", "session_id", sess.ID, "err", updateErr)
 			return
@@ -180,7 +180,7 @@ func (s *Lifecycle) publishSessionPrepared(ctx context.Context, sess *wire.Sessi
 	if s.Events == nil || sess == nil {
 		return
 	}
-	if sessionMutationEventsOutboxed(s.Store) {
+	if s.SessionStore.SessionEventsOutboxed() {
 		return
 	}
 	event := wire.SessionEvent{
@@ -220,12 +220,15 @@ func (s *Lifecycle) MaterializeSession(
 			return nil, err
 		}
 	}
-	if err := s.Projects.TouchLastOpened(ctx, projectID); err != nil {
+	moved, err := s.Projects.TouchLastOpened(ctx, projectID)
+	if err != nil {
 		return nil, err
 	}
-	projectview.PublishTouch(s.Projects, s.Events, ctx, projectID)
+	if moved {
+		projectview.PublishTouch(s.Projects, s.Events, ctx, projectID)
+	}
 
-	sess, err := s.Store.Create(ctx, req, projectID)
+	sess, err := s.SessionStore.Create(ctx, req, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +239,7 @@ func (s *Lifecycle) MaterializeSession(
 	}()
 	s.SessionView.HydrateSessionWorkspace(ctx, sess)
 	if path := strings.TrimSpace(sess.WorkspacePath); path != "" {
-		if err := s.Store.UpdateSession(ctx, sess.ID, func(st *wire.Session) {
+		if err := s.SessionStore.UpdateSession(ctx, sess.ID, func(st *wire.Session) {
 			st.WorkspacePath = path
 			st.WorkspaceRootID = strings.TrimSpace(sess.WorkspaceRootID)
 		}); err != nil {
@@ -248,7 +251,7 @@ func (s *Lifecycle) MaterializeSession(
 
 func (s *Lifecycle) DiscardMaterializedSession(ctx context.Context, sessionID string) {
 	cleanupCtx := context.WithoutCancel(ctx)
-	if err := s.Store.Delete(cleanupCtx, sessionID); err != nil {
+	if err := s.SessionStore.Delete(cleanupCtx, sessionID); err != nil {
 		slog.WarnContext(cleanupCtx, "discard incomplete session", "session_id", sessionID, "err", err)
 	}
 }
@@ -280,25 +283,29 @@ func (s *Lifecycle) PublishSessionCreated(ctx context.Context, sess *wire.Sessio
 	if s.Events == nil || sess == nil {
 		return
 	}
-	if sessionMutationEventsOutboxed(s.Store) {
+	if s.SessionStore.SessionEventsOutboxed() {
 		return
 	}
 	key := events.PublishKey{Project: strings.TrimSpace(sess.ProjectID), Session: sess.ID}
 	_ = s.Events.Publish(ctx, wire.EventTopicSession, key, wire.SessionEvent{
-		ID:        sess.ID,
-		ProjectID: sess.ProjectID,
-		Action:    wire.SessionEventActionCreated,
-		Title:     sess.Title,
-		Status:    sess.Status,
+		ID:               sess.ID,
+		ProjectID:        sess.ProjectID,
+		Action:           wire.SessionEventActionCreated,
+		Title:            sess.Title,
+		Status:           sess.Status,
+		Mode:             sess.Mode,
+		Started:          &sess.Started,
+		UntrustedContent: sess.UntrustedContent,
+		CurrentTurn:      sess.CurrentTurn,
+		UI:               sess.UI,
+		PromptPending:    sess.PromptPending,
 	})
-}
-
-func sessionMutationEventsOutboxed(store session.Store) bool {
-	return store != nil && store.MutationEventsOutboxed()
 }
 
 func (s *Lifecycle) WriteSessionCreationError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case requestscope.WriteSessionModeError(s.responses, w, err):
+		return
 	case errors.Is(err, project.ErrNotFound):
 		s.responses.Fail(w, wire.ApiErrorCodeProjectNotFound, "project not found")
 	case errors.Is(err, sessionstore.ErrWorkspaceRootNotFound):

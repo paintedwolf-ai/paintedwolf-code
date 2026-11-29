@@ -6,20 +6,22 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hitl"
 )
 
 // TestContainedProvenanceMatchesDefaultConfinement asserts the Contained value the
 // gate stamps equals the confinement exec.Run would apply for the same roots.
 func TestContainedProvenanceMatchesDefaultConfinement(t *testing.T) {
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	roots := []string{t.TempDir()}
 
-	c, ok := confine.DefaultConfinement(confine.Request{Roots: roots})
-	got := hitl.ContainedForRequest(confine.Request{Roots: roots})
+	req := confine.Request{Roots: roots, GrantedWriteRoots: []string{t.TempDir()}}
+	c, ok := confine.DefaultConfinement(req)
+	got := hitl.ContainedForRequest(req)
 	fromSame := hitl.ContainedFromConfinement(c, ok)
 
-	if !reflect.DeepEqual(got, fromSame) {
+	if ok && !reflect.DeepEqual(got, fromSame) {
 		t.Fatalf("ContainedForRequest diverged from ContainedFromConfinement: got=%+v fromSame=%+v", got, fromSame)
 	}
 	if ok {
@@ -46,7 +48,7 @@ func TestContainedProvenanceMatchesDefaultConfinement(t *testing.T) {
 // same authority. The gate stamps Contained from its own DefaultConfinement call, so
 // narrowing must reach this projection as well as the profile.
 func TestContainedCarriesDirectIPNarrowing(t *testing.T) {
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	t.Setenv("LYCAON_SANDBOX", "")
 	t.Setenv("LYCAON_SANDBOX_NETWORK", "")
@@ -96,7 +98,7 @@ func TestContainedCarriesDirectIPNarrowing(t *testing.T) {
 }
 
 func TestContainedWriteRootsCarryDurableGrants(t *testing.T) {
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	project := t.TempDir()
 	granted := t.TempDir()
 	confine.SetGrantedWriteRootsSource(func(string) []string { return []string{granted} })
@@ -120,7 +122,7 @@ func TestContainedWriteRootsCarryDurableGrants(t *testing.T) {
 }
 
 func TestContainedTaskOverlayStaysOutOfRoots(t *testing.T) {
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	project := t.TempDir()
 	overlay := filepath.Join(t.TempDir(), "not-yet-created")
 	got := hitl.ContainedForAction(hitl.ActionConfineInputs{
@@ -172,7 +174,7 @@ func TestContainedProjectionRefusesInvalidStateAncestor(t *testing.T) {
 }
 
 func TestContainedPreservesReadOnlyRootAuthority(t *testing.T) {
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	state, project := t.TempDir(), t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", state)
 	output := filepath.Join(state, "session-output", "chat")

@@ -12,8 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -23,7 +25,7 @@ import (
 
 func TestEnqueueRootsChangedKickExtendsPendingNoticeBeforeNextTurn(t *testing.T) {
 	ctx := t.Context()
-	reg := project.NewMemoryRegistry()
+	reg := projecttest.NewRegistry(t)
 	apiDir, webDir, docsDir := t.TempDir(), t.TempDir(), t.TempDir()
 	created, err := reg.Create(ctx, project.CreateParams{
 		Roots: []project.AttachRootParams{{Path: apiDir, Label: "api"}, {Path: webDir, Label: "web"}},
@@ -43,7 +45,7 @@ func TestEnqueueRootsChangedKickExtendsPendingNoticeBeforeNextTurn(t *testing.T)
 		{ID: "sess-1", ProjectID: created.ID, WorkspaceRootID: created.Roots[0].ID, Status: api.SessionStatusIdle},
 		{ID: "other", ProjectID: "other-project", Status: api.SessionStatusIdle},
 	}}
-	svc := New(sessions, nil, nil, nil, nil, nil, nil)
+	svc := New(sessions, nil, nil, nil, nil, nil, nil, nil)
 	svc.SetAnchors(bus)
 	svc.SetRootHistory(&history)
 
@@ -81,7 +83,7 @@ func TestEnqueueRootsChangedKickExtendsPendingNoticeBeforeNextTurn(t *testing.T)
 	if kickID != "coordinator-roots-changed" {
 		t.Fatalf("pending kick = %q want coordinator-roots-changed", kickID)
 	}
-	text, lease, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{})
+	text, lease, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{Reader: postureReader(t, false, false)})
 	testutil.FailErr(t, "render roots changed nudge", err)
 	if !ok {
 		t.Fatal("expected rendered roots changed nudge")
@@ -115,7 +117,7 @@ func TestEnqueueRootsChangedKickExtendsPendingNoticeBeforeNextTurn(t *testing.T)
 	if got := kicks.TakePendingKickIDUnless("sess-1", nil); got != "coordinator-roots-changed" {
 		t.Fatalf("next turn kick = %q", got)
 	}
-	text2, lease2, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{})
+	text2, lease2, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{Reader: postureReader(t, false, false)})
 	testutil.FailErr(t, "render second nudge", err)
 	if !ok || !strings.Contains(text2, "removed @extra") || strings.Contains(text2, "renamed @web") {
 		t.Fatalf("second turn notice = %q", text2)
@@ -149,7 +151,7 @@ func TestEnqueuePostureChangedKickCoalescesAndDropsNoOp(t *testing.T) {
 		{ID: "sess-1", ProjectID: "proj-1", Status: api.SessionStatusIdle},
 		{ID: "other", ProjectID: "proj-2", Status: api.SessionStatusIdle},
 	}}
-	svc := New(sessions, nil, nil, nil, nil, nil, nil)
+	svc := New(sessions, nil, nil, nil, nil, nil, nil, nil)
 	svc.SetAnchors(bus)
 
 	// Moving between light and balanced does not alter outside-folder write review.
@@ -170,9 +172,9 @@ func TestEnqueuePostureChangedKickCoalescesAndDropsNoOp(t *testing.T) {
 	if got := kicks.TakePendingKickIDUnless("sess-1", nil); got != "coordinator-posture-changed" {
 		t.Fatalf("pending kick = %q want coordinator-posture-changed", got)
 	}
-	text, lease, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{})
+	text, lease, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{Reader: postureReader(t, true, false)})
 	testutil.FailErr(t, "render strict posture nudge", err)
-	if !ok || strings.TrimSpace(text) != "The person now wants to approve writes outside the project, including temporary folders." {
+	if !ok || strings.TrimSpace(text) != "Declared writes outside the project and scratch now require review, including writes to standard caches." {
 		t.Fatalf("strict nudge = %q (ok=%v)", text, ok)
 	}
 	kicks.AckPendingNudge("sess-1", lease)
@@ -183,9 +185,9 @@ func TestEnqueuePostureChangedKickCoalescesAndDropsNoOp(t *testing.T) {
 	if got := kicks.TakePendingKickIDUnless("sess-1", nil); got != "coordinator-posture-changed" {
 		t.Fatalf("coalesced pending kick = %q want coordinator-posture-changed", got)
 	}
-	text2, lease2, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{})
+	text2, lease2, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{Reader: postureReader(t, false, false)})
 	testutil.FailErr(t, "render non-strict posture nudge", err)
-	if !ok || strings.TrimSpace(text2) != "The person now allows writes to temporary and cache folders without asking; other paths outside the project still ask first." {
+	if !ok || strings.TrimSpace(text2) != "Confined programs can now write standard caches and package stores without a separate review." {
 		t.Fatalf("non-strict nudge = %q (ok=%v)", text2, ok)
 	}
 	kicks.AckPendingNudge("sess-1", lease2)
@@ -203,7 +205,7 @@ func TestEnqueuePostureChangedKickCoalescesAndDropsNoOp(t *testing.T) {
 
 func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *testing.T) {
 	ctx := t.Context()
-	reg := project.NewMemoryRegistry()
+	reg := projecttest.NewRegistry(t)
 	projectDir := t.TempDir()
 	created, err := reg.Create(ctx, project.CreateParams{
 		Roots: []project.AttachRootParams{{Path: projectDir, Label: "app"}},
@@ -230,7 +232,7 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 		Status:          api.SessionStatusIdle,
 	}
 	sessions := &detachSessions{sessions: []*api.Session{sess}}
-	svc := New(sessions, nil, nil, nil, nil, nil, nil)
+	svc := New(sessions, nil, nil, nil, nil, nil, nil, nil)
 	svc.SetAnchors(bus)
 
 	workspace := sessionscope.New(nil)
@@ -244,10 +246,23 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	prof.SetCommandExternalHidden(func() bool { return externalHidden })
 
 	renderPrompt := func(surface prompts.AgentPromptSurface) string {
-		vars := prompts.AgentPromptSurfaceTemplateVars(surface)
-		vars["tool_profile"] = "implement"
-		vars["root_count"] = len(roots)
-		prompts.MergeWorkspaceRootsVars(vars, roots, created.Roots[0].ID)
+		profilesList, err := sandbox.LoadToolProfiles()
+		testutil.FailErr(t, "load tool profiles", err)
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:              profilesList,
+			RootCount:             len(roots),
+			ReviewsConfinedWrites: surface.Posture.ReviewsConfinedWrites(),
+			CommandExternalHidden: surface.CommandExternalHidden,
+			SharedTempLocations:   surface.SharedTempLocations,
+		}, prompts.TurnProjection{
+			ProfileID: "implement",
+			Declared:  true,
+		})
+		testutil.FailErr(t, "new reader", err)
+		occ := prompts.AgentPromptSurfaceTemplateVars(surface)
+		prompts.MergeWorkspaceRootsVars(occ, roots, created.Roots[0].ID)
+		vars, err := prompts.Vars(reader, occ)
+		testutil.FailErr(t, "vars", err)
 		out, err := engine.Render(ctx, "partials/command-surface.md", vars)
 		testutil.FailErr(t, "render command-surface", err)
 		return out
@@ -274,15 +289,15 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 		t.Fatalf("turn 2 posture = %q want strict", surface2.Posture)
 	}
 	prompt2 := renderPrompt(surface2)
-	if strings.Contains(prompt2, "except temporary and cache folders") {
+	if !strings.Contains(prompt2, "Declared writes outside these folders and scratch are reviewed.") {
 		t.Fatalf("turn 2 prompt kept non-strict copy:\n%s", prompt2)
 	}
 	if got := kicks.TakePendingKickIDUnless(sess.ID, nil); got != "coordinator-posture-changed" {
 		t.Fatalf("pending kick after overlay tightening = %q want coordinator-posture-changed", got)
 	}
-	notice, lease, ok, err := kicks.RenderPendingNudge(ctx, sess.ID, kick.CoordinatorKickRenderContext{})
+	notice, lease, ok, err := kicks.RenderPendingNudge(ctx, sess.ID, kick.CoordinatorKickRenderContext{Reader: postureReader(t, true, false)})
 	testutil.FailErr(t, "render overlay tightening notice", err)
-	if !ok || strings.TrimSpace(notice) != "The person now wants to approve writes outside the project, including temporary folders." {
+	if !ok || strings.TrimSpace(notice) != "Declared writes outside the project and scratch now require review, including writes to standard caches." {
 		t.Fatalf("overlay tightening notice = %q (ok=%v)", notice, ok)
 	}
 	kicks.AckPendingNudge(sess.ID, lease)
@@ -293,9 +308,9 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	if got := kicks.TakePendingKickIDUnless(sess.ID, nil); got != "coordinator-posture-changed" {
 		t.Fatalf("pending kick after external hidden = %q want coordinator-posture-changed", got)
 	}
-	extNotice, extLease, ok, err := kicks.RenderPendingNudge(ctx, sess.ID, kick.CoordinatorKickRenderContext{})
+	extNotice, extLease, ok, err := kicks.RenderPendingNudge(ctx, sess.ID, kick.CoordinatorKickRenderContext{Reader: postureReader(t, true, true)})
 	testutil.FailErr(t, "render external hidden notice", err)
-	if !ok {
+	if !ok || !strings.Contains(extNotice, "The `external` selector is now hidden on `command`.") {
 		t.Fatalf("external hidden notice = %q (ok=%v)", extNotice, ok)
 	}
 	kicks.AckPendingNudge(sess.ID, extLease)
@@ -326,7 +341,7 @@ func newRootsKickHarness(t *testing.T, projectID, rootID string) (*Service, *kic
 	sessions := &detachSessions{sessions: []*api.Session{
 		{ID: "sess-1", ProjectID: projectID, WorkspaceRootID: rootID, Status: api.SessionStatusIdle},
 	}}
-	svc := New(sessions, nil, nil, nil, nil, nil, nil)
+	svc := New(sessions, nil, nil, nil, nil, nil, nil, nil)
 	svc.SetAnchors(bus)
 	svc.SetRootHistory(&history)
 	return svc, kicks, &history
@@ -336,7 +351,7 @@ func newRootsKickHarness(t *testing.T, projectID, rootID string) (*Service, *kic
 // notifies nothing, because the model-visible (id, label) set is unchanged.
 func TestEnqueueRootsChangedKickSkipsPathOnlyMove(t *testing.T) {
 	ctx := t.Context()
-	reg := project.NewMemoryRegistry()
+	reg := projecttest.NewRegistry(t)
 	apiDir, webDir := t.TempDir(), t.TempDir()
 	created, err := reg.Create(ctx, project.CreateParams{
 		Roots: []project.AttachRootParams{{Path: apiDir, Label: "api"}, {Path: webDir, Label: "web"}},
@@ -368,7 +383,7 @@ func TestEnqueueRootsChangedKickSkipsPathOnlyMove(t *testing.T) {
 // session folder change, both label-only.
 func TestEnqueueRootsChangedKickNamesSessionFolderRename(t *testing.T) {
 	ctx := t.Context()
-	reg := project.NewMemoryRegistry()
+	reg := projecttest.NewRegistry(t)
 	apiDir, webDir := t.TempDir(), t.TempDir()
 	created, err := reg.Create(ctx, project.CreateParams{
 		Roots: []project.AttachRootParams{{Path: apiDir, Label: "api"}, {Path: webDir, Label: "web"}},
@@ -384,7 +399,7 @@ func TestEnqueueRootsChangedKickNamesSessionFolderRename(t *testing.T) {
 	if got := kicks.TakePendingKickIDUnless("sess-1", nil); got != "coordinator-roots-changed" {
 		t.Fatalf("rename pending kick = %q", got)
 	}
-	text, lease, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{})
+	text, lease, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{Reader: postureReader(t, false, false)})
 	testutil.FailErr(t, "render rename nudge", err)
 	if !ok {
 		t.Fatal("expected rendered rename nudge")
@@ -408,7 +423,7 @@ func TestEnqueueRootsChangedKickNamesSessionFolderRename(t *testing.T) {
 // primary fallback as the session folder.
 func TestEnqueueRootsChangedKickSessionFolderFallsBackAfterDetach(t *testing.T) {
 	ctx := t.Context()
-	reg := project.NewMemoryRegistry()
+	reg := projecttest.NewRegistry(t)
 	apiDir, webDir := t.TempDir(), t.TempDir()
 	created, err := reg.Create(ctx, project.CreateParams{
 		Roots: []project.AttachRootParams{{Path: apiDir, Label: "api"}, {Path: webDir, Label: "web"}},
@@ -423,7 +438,7 @@ func TestEnqueueRootsChangedKickSessionFolderFallsBackAfterDetach(t *testing.T) 
 	if got := kicks.TakePendingKickIDUnless("sess-1", nil); got != "coordinator-roots-changed" {
 		t.Fatalf("detach pending kick = %q", got)
 	}
-	text, lease, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{})
+	text, lease, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{Reader: postureReader(t, false, false)})
 	testutil.FailErr(t, "render detach nudge", err)
 	if !ok {
 		t.Fatal("expected rendered detach nudge")
@@ -442,7 +457,7 @@ func TestEnqueueRootsChangedKickSessionFolderFallsBackAfterDetach(t *testing.T) 
 func TestPromotionCommitEnqueuesRootsChangedKick(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	ctx := t.Context()
-	reg := project.NewMemoryRegistry()
+	reg := projecttest.NewRegistry(t)
 	created, err := reg.Create(ctx, project.CreateParams{Draft: true})
 	testutil.FailErr(t, "create draft", err)
 	svc, kicks, _ := newRootsKickHarness(t, created.ID, created.Roots[0].ID)
@@ -461,7 +476,7 @@ func TestPromotionCommitEnqueuesRootsChangedKick(t *testing.T) {
 	if got := kicks.TakePendingKickIDUnless("sess-1", nil); got != "coordinator-roots-changed" {
 		t.Fatalf("promotion pending kick = %q", got)
 	}
-	text, lease, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{})
+	text, lease, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{Reader: postureReader(t, false, false)})
 	testutil.FailErr(t, "render promotion nudge", err)
 	if !ok {
 		t.Fatal("expected rendered promotion nudge")
@@ -476,4 +491,15 @@ func TestPromotionCommitEnqueuesRootsChangedKick(t *testing.T) {
 			t.Fatalf("promotion notice missing %q:\n%s", want, text)
 		}
 	}
+}
+
+// postureReader is a declared coordinator request under the given posture facts.
+func postureReader(t *testing.T, reviewsConfinedWrites, externalHidden bool) prompts.Reader {
+	t.Helper()
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, ReviewsConfinedWrites: reviewsConfinedWrites, CommandExternalHidden: externalHidden},
+		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate", Declared: true})
+	testutil.FailErr(t, "reader", err)
+	return reader
 }

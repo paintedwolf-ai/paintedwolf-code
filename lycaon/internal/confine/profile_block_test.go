@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
 )
@@ -207,11 +208,12 @@ func escapeForeignTemporaryTree(t *testing.T) string {
 func TestBoundaryForeignTemporaryTreeWriteDenied(t *testing.T) {
 	self := requireLiveBoundary(t)
 	proj := t.TempDir()
-	c := confine.Confinement{Roots: []string{proj}}
+	scratch := outsideTemporaryWriteRoots(t)
+	c := confine.Confinement{Roots: []string{proj}, Workspaces: confine.WorkspaceRoots{SessionScratch: scratch}}
 
 	escapeAssertWriteRefused(t, self, c, filepath.Join(escapeForeignTemporaryTree(t), "escape.txt"))
 	escapeAssertWriteLands(t, self, c, filepath.Join(proj, "escape-suite-ok.txt"))
-	ownTmp := filepath.Join(os.TempDir(), "lycaon-escape-f6-own.txt")
+	ownTmp := filepath.Join(scratch, "lycaon-escape-f6-own.txt")
 	_ = os.Remove(ownTmp)
 	t.Cleanup(func() { _ = os.Remove(ownTmp) })
 	escapeAssertWriteLands(t, self, c, ownTmp)
@@ -226,7 +228,7 @@ func TestConfinedLaunchStaysOutOfEditorOnlyRoots(t *testing.T) {
 	for _, root := range facts.EditorOnly() {
 		params.Roots = append(params.Roots, project.AttachRootParams{Path: root.Path})
 	}
-	p, err := project.NewMemoryRegistry().Create(t.Context(), params)
+	p, err := projecttest.NewRegistry(t).Create(t.Context(), params)
 	testutil.FailErr(t, "create project", err)
 	c := confine.Confinement{Roots: project.RootPaths(p)}
 	escapeAssertWriteLands(t, self, c, filepath.Join(facts.Work, "agent-write.txt"))

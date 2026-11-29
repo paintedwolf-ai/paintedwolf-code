@@ -8,11 +8,66 @@ import (
 
 	"github.com/lycaon/lycaon/internal/attention"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func (s *sqlSessions) MarkSessionSeen(ctx context.Context, id string, seenAt time.Time) error {
+	core := s.core
+	unlock := core.lockMutation(id)
+	defer unlock()
+	tx, err := core.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := core.queries.WithTx(tx)
+	row, err := q.GetSession(ctx, id)
+	if db.IsNoRows(err) {
+		return ErrSessionNotFound
+	}
+	if err != nil {
+		return err
+	}
+	previous, err := db.TimePtrFromNull(row.SeenAt)
+	if err != nil {
+		return err
+	}
+	if previous != nil && !seenAt.After(*previous) {
+		return nil
+	}
+	stamp := db.NullTimePtr(&seenAt)
+	crossed, err := q.SessionSeenCrossesLatestFinish(ctx, db.SessionSeenCrossesLatestFinishParams{
+		SessionID: id, PreviousSeenAt: row.SeenAt, SeenAt: stamp,
+	})
+	if err != nil {
+		return err
+	}
+	if err := q.MarkSessionSeen(ctx, db.MarkSessionSeenParams{
+		ID: id, SeenAt: stamp, UpdatedAt: timelayout.Format(time.Now()),
+	}); err != nil {
+		return err
+	}
+	if crossed != 0 {
+		sess, err := sessionFromRow(row)
+		if err != nil {
+			return err
+		}
+		if err := enqueueSessionEvent(ctx, core, tx, sess, api.SessionEventActionUpdated); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if crossed != 0 {
+		core.outbox.Notify()
+	}
+	return nil
+}
+
 // ListAttentionCandidates selects unarchived root sessions with active, waiting, or unread work.
-func (s *sqlSessionViews) ListAttentionCandidates(ctx context.Context) ([]attention.Candidate, error) {
+func (s *sqlSessions) ListAttentionCandidates(ctx context.Context) ([]attention.Candidate, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -44,7 +99,7 @@ func (s *sqlSessionViews) ListAttentionCandidates(ctx context.Context) ([]attent
 
 // LatestFinishes returns each session's newest completed turn. Sessions that
 // have never completed one are absent.
-func (s *sqlSessionViews) LatestFinishes(ctx context.Context) (map[string]time.Time, error) {
+func (s *sqlSessions) LatestFinishes(ctx context.Context) (map[string]time.Time, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

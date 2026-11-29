@@ -20,12 +20,12 @@ func HintNextSteps(ctx context.Context, rules *oar.RuleSet, code string, data ma
 		return ""
 	}
 	gc := oar.NewGuardContext()
-	gc.Reach = CallReach(ctx)
+	RegisterRecoveryFacts(ctx, gc)
 	if tool, _ := data["tool"].(string); tool != "" {
 		gc.Invocation.Tool = tool
 	}
 	gc.ObservationData = data
-	return oar.ResolveNextSteps(rule, gc).Text
+	return oar.ResolveNextSteps(ctx, rule, gc).Text
 }
 
 // HintNextStepsResolver binds a RuleSet into the guidance resolver signature.

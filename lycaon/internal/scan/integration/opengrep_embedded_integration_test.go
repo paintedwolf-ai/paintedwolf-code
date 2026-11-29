@@ -11,7 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/bundled"
 	bundleddriver "github.com/lycaon/lycaon/internal/scan/drivers/bundled"
@@ -24,7 +24,7 @@ func TestOpenGrepEmbeddedSourceRecovery(t *testing.T) {
 	if testing.Short() {
 		t.Skip("embedded scanner integration skipped in -short")
 	}
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	manifest, err := bundled.LoadManifest()
 	testutil.FailErr(t, "load scanner manifest", err)
 	home, err := configdir.UserConfigDir()
@@ -81,7 +81,7 @@ func TestOpenGrepEmbeddedSourceRecovery(t *testing.T) {
 	for _, warning := range result.Warnings {
 		name := filepath.Base(warning.File)
 		warnings[name]++
-		if _, exists := sources[name]; !exists || strings.Contains(warning.Message, "paintedwolf-opengrep-") || strings.Contains(warning.Message, ".script-") {
+		if _, exists := sources[name]; !exists || strings.Contains(warning.Message, "action-work") || strings.Contains(warning.Message, "paintedwolf-opengrep-") || strings.Contains(warning.Message, ".script-") {
 			t.Errorf("unmapped warning=%+v", warning)
 		}
 		if name == "syntax.html" && (warning.StartLine != 3 || warning.StartColumn != 1) {

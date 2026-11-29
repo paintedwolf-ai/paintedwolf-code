@@ -54,13 +54,8 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 		), nil
 	}
 
-	// Bypass settings affect discretionary asks after enforcement.
-	if confine.BypassEnabled() {
-		return &hitl.ApprovalResult{}, nil
-	}
-
-	// NeverAsk disables discretionary prompts only.
-	if cfg.NeverAsk != nil && *cfg.NeverAsk {
+	promptsDisabled := confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk)
+	if promptsDisabled && !g.sharedTempWriteNeedsReview(action, cfg.Grants) {
 		return &hitl.ApprovalResult{}, nil
 	}
 	facts, citation, matchedRules := g.factsForAction(action, cfg, layers)
@@ -86,7 +81,7 @@ func deniedByRules(matches []ApprovalRule, primary ApprovalRule, command string)
 		matches = []ApprovalRule{primary}
 	}
 	return &hitl.ApprovalResult{
-		Denied: true, DenyCode: "APPROVAL_RULE_DENIED",
+		Denied: true, DenyCode: hitl.CodeApprovalRuleDenied,
 		MatchedRules: approvalRuleMatches(matches, command),
 	}
 }

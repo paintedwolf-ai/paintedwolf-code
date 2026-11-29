@@ -3,6 +3,7 @@ package policyfacts
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/people"
@@ -20,7 +21,8 @@ type Profiles interface {
 }
 type Service struct {
 	profiles                   Profiles
-	store                      Sessions
+	sessionStore               Sessions
+	evidenceStore              Evidence
 	workspace                  Workspace
 	feedback                   Feedback
 	loading                    ActiveTools
@@ -38,6 +40,7 @@ type Service struct {
 	credentialDecisions        credentialDecisions
 	authorship                 touchedpaths.AuthoredSource
 	candidateReader            candidateReader
+	optionalReads              optionalReadNotices
 }
 
 // observeSocketResources names the host resources whose local service each
@@ -65,10 +68,14 @@ func (m *Service) FillSessionFacts(ctx context.Context, gc *oar.GuardContext, se
 		gc.Session.ProjectID = sess.ProjectID
 		gc.Session.SessionID = sess.ID
 		gc.Session.SessionPosture = string(sess.Posture)
+		gc.Session.SessionMode = string(sess.Mode)
 		gc.Session.Principal = sess.OwnerPersonID
 		gc.Session.WorkerLeg = sess.IsWorkerChild()
-		if sess.ParentSessionID == "" {
+		if !gc.Session.WorkerLeg {
 			gc.Session.Role = "coordinator"
+			if gc.Session.Surface == "" && m.surface != nil && sess.ID != "" {
+				gc.Session.Surface = m.surface.PromptTurnSurfaceID(sess.ID)
+			}
 		}
 		gc.RegisterProvider("profile", func(gc *oar.GuardContext) error {
 			profile, err := m.profiles.PromptToolProfile(ctx, sess)
@@ -89,8 +96,11 @@ func (m *Service) FillSessionFacts(ctx context.Context, gc *oar.GuardContext, se
 }
 
 type Sessions interface {
-	Get(context.Context, string) (*api.Session, error)
-	touchedpaths.LedgerSource
+	Get(ctx context.Context, id string) (*api.Session, error)
+}
+
+type Evidence interface {
+	LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error)
 }
 type Workspace interface {
 	SettingsPath(context.Context, *api.Session) string
@@ -107,8 +117,8 @@ type MCPRuntimeView interface {
 	ToolLoadingModes(context.Context, string) map[string]bool
 }
 
-func (m *Service) SetSources(sessions Sessions, workspace Workspace, feedback Feedback, loading ActiveTools) {
-	m.store = sessions
+func (m *Service) SetSources(sessionStore Sessions, evidenceStore Evidence, workspace Workspace, feedback Feedback, loading ActiveTools) {
+	m.sessionStore, m.evidenceStore = sessionStore, evidenceStore
 	m.workspace = workspace
 	m.feedback = feedback
 	m.loading = loading

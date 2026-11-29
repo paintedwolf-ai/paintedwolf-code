@@ -49,7 +49,7 @@ type Dependencies struct {
 // Build creates the session manager, prompt engine, and crash recovery handlers.
 func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	if configdir.IsHarnessChannel() && deps.Providers.Service != nil {
-		preparation, err := harnessfixture.NewPreludeController(deps.Storage.Directory, deps.Storage.Sessions)
+		preparation, err := harnessfixture.NewPreludeController(deps.Storage.Directory, deps.Storage.Sessions.Transcript)
 		if err != nil {
 			return nil, err
 		}
@@ -107,7 +107,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 			return nil, err
 		}
 	}
-	mgr.SetSourceLedger(ledger, tools.SourceHistory{
+	mgr.SetSourceLedger(ledger, ledger, tools.SourceHistory{
 		Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk, Windows: ledger.Commands, Tree: session.OverlayTree{},
 	}, ledger.Commands, ledger.Git, ledger.Checkpoints, ledger.Inventory)
 	mgr.Profiles.SetAgentRegistry(deps.Agents.Registry)
@@ -133,7 +133,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	mgr.SetDoomLoopGuard(loopguard.NewMemoryDoomLoopGuard())
 	mgr.SetRejectFormatter(deps.Execution.Rejections)
 	mgr.Coordinator.Guards.SetRuntimeRules(loadProfileRuntimeRules())
-	if err := progress.InitProgressGatedTools(deps.Catalog.ModuleRoot); err != nil {
+	if err := progress.InitProgressGatedTools(); err != nil {
 		return nil, fmt.Errorf("init progress-gated tools: %w", err)
 	}
 	mgr.Coordinator.Guards.SetToolMetadata(deps.Execution.Host.Executor.Metadata)
@@ -205,21 +205,21 @@ func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResou
 			}
 			sess, _ := mgr.Chats.Get(ctx, tctx.Identity.SessionID)
 			loaded, _ := mgr.Profiles.EffectiveSkillsForProfile(ctx, sess, tctx.Identity.Agent, roots)
-			var held map[string]bool
-			if reader, err := skillToolReader(ctx, mgr, tctx); err == nil {
-				held = reader.Held()
+			reader := tctx.Turn.Reader
+			if !reader.Valid() {
+				return nil
 			}
 			reachable := make([]skills.Skill, 0, len(loaded))
 			for _, skill := range loaded {
-				if toolvocab.SkillToolsOffered(skill, held) {
+				if toolvocab.SkillToolsOfferedForReader(skill, reader) {
 					reachable = append(reachable, skill)
 				}
 			}
 			return reachable
 		})
 		host.Skills.SetSkillTemplateVars(func(ctx context.Context, tctx tools.ToolContext) map[string]any {
-			reader, err := skillToolReader(ctx, mgr, tctx)
-			if err != nil {
+			reader := tctx.Turn.Reader
+			if !reader.Valid() {
 				return spawn.PolicyTemplateVars()
 			}
 			vars, err := prompts.SkillVars(reader)

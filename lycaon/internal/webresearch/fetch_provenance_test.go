@@ -17,7 +17,9 @@ import (
 )
 
 // sourceAlways serves tests whose subject is not address provenance.
-func sourceAlways(string, string) confine.AddressOrigin { return confine.AddressSource }
+func sourceAlways(context.Context, string, string) confine.AddressOrigin {
+	return confine.AddressSource
+}
 
 // gateRecorder captures every dial the confinement hands to the approval gate.
 type gateRecorder struct {
@@ -67,7 +69,7 @@ func provenanceSite(t *testing.T) (page, redirector *httptest.Server) {
 // known is what each session's evidence says about an address.
 type known map[string]map[string]confine.AddressOrigin
 
-func (k known) origin(sessionID, rawURL string) confine.AddressOrigin {
+func (k known) origin(_ context.Context, sessionID, rawURL string) confine.AddressOrigin {
 	if origin, ok := k[sessionID][rawURL]; ok {
 		return origin
 	}
@@ -77,7 +79,7 @@ func (k known) origin(sessionID, rawURL string) confine.AddressOrigin {
 func fetchKnowing(t *testing.T, evidence known, tctx tools.ToolContext, rawURL string) error {
 	t.Helper()
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "RegisterToolsWithFactory", RegisterToolsWithFactory(reg, ToolDeps{AddressOrigin: evidence.origin}, nil))
+	testutil.FailErr(t, "RegisterToolsWithFactory", RegisterToolsWithFactory(reg, ToolDeps{Crawler: newTestCrawler(), Discovery: NewDiscovery(newTestCrawler()), FetchBudget: NewFetchBudget(DefaultFetchURLLimits()), AddressOrigin: evidence.origin}, nil))
 	_, err := reg.Run(context.Background(), "fetch_url", map[string]any{"url": rawURL}, tctx)
 	return err
 }
@@ -86,7 +88,6 @@ func provenanceEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
-	allowLoopbackFetch(t)
 }
 
 // A source stays with the reader's contract, and any other address reaches
@@ -139,7 +140,7 @@ func TestFetchURLWithoutEvidenceReaderIsAuthored(t *testing.T) {
 	page, _ := provenanceSite(t)
 	gate := recordGate(t, true)
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "RegisterToolsWithFactory", RegisterToolsWithFactory(reg, ToolDeps{}, nil))
+	testutil.FailErr(t, "RegisterToolsWithFactory", RegisterToolsWithFactory(reg, ToolDeps{Crawler: newTestCrawler(), Discovery: NewDiscovery(newTestCrawler()), FetchBudget: NewFetchBudget(DefaultFetchURLLimits())}, nil))
 	_, err := reg.Run(context.Background(), "fetch_url", map[string]any{"url": page.URL + "/unwired"},
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "call"}})
 	testutil.FailErr(t, "fetch_url", err)

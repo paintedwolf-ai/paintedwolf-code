@@ -269,7 +269,7 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
     if profile in {"fast", "integration"} and scope is not None:
         from ci_policy.impact import docs_only, fast_lanes, selected_lanes
         selected &= (fast_lanes if profile == "fast" else selected_lanes)(scope, values)
-        prose = profile == "fast" and docs_only(scope.get("paths", []))
+        prose = docs_only(scope.get("paths", []))
     result = []
     for name, lane in values.items():
         if name not in selected:
@@ -288,12 +288,14 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
                                       max_parallel(profile))
             count = len(shares)
         needs = provisioned(lane, profile)
+        ci_input_profile = "go-tests" if lane.get("phases") == "admission-tests" else "verification"
         for index in range(1, count + 1):
             result.append({"lane": name, "packages": shares[index - 1],
                            "timing_row": row_key(name, f"{index}/{count}" if count > 1 else ""),
                            "shard": f"{index}/{count}" if count > 1 else "",
                            "minutes": lane["minutes"], "step_minutes": lane["minutes"] + 1, "job_minutes": lane["minutes"] + 30,
                            "setup": lane["setup"],
+                           "ci_input_profile": ci_input_profile,
                            "runtime_engines": needs["runtime_engines"],
                            "notices": needs["notices"],
                            "containers": needs["containers"],

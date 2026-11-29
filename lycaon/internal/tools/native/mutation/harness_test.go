@@ -95,7 +95,7 @@ func newHarness(t testing.TB, files map[string]string) *harness {
 	testdbseed.InsertProject(t, sqlDB, "p1")
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at) VALUES ('r1', 'p1', ?, 'root', 1, ?)`, root, timelayout.Format(time.Now().UTC()))
 	testutil.FailErr(t, "insert root", err)
-	ledger := sourceledger.New(sqlDB, t.TempDir())
+	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	service := projectsource.NewSourceMutationService(ledger.LedgerDB(), ledger)
 	var h *harness
 	service.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
@@ -199,11 +199,11 @@ func (h *harness) absent(rel string) bool {
 }
 
 func (h *harness) publication() *Publication {
-	return &Publication{Owners: h.owners, Program: h.program, Tools: h.tc, Admission: func(context.Context, commandprogram.OutputDestination, string, string) (tools.CommandOutputWrite, error) {
+	return &Publication{Owners: h.owners, Program: h.program, Tools: h.tc, Admission: tools.CommandOutputAdmission{Begin: func(context.Context, commandprogram.OutputDestination, tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
 		return tools.CommandOutputWrite{Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
 			return apply(ctx, h.tc)
 		}, Abandon: func(context.Context, error) error { return nil }}, nil
-	}}
+	}}}
 }
 
 func (h *harness) destination(operator, target string) commandprogram.OutputDestination {

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -55,6 +56,12 @@ func newOutputDeliveryFixture(t *testing.T) *programtest.Fixture {
 	}).compose(f.Recorder)
 	testutil.FailErr(t, "compose program owners", err)
 	f.Runtime.Owners = owners
+	f.Configure = func(tc *tools.ToolContext) {
+		if tc.Turn.TurnOfferedToolNames == nil {
+			tc.Turn.TurnOfferedToolNames = []string{"command"}
+			tc.Turn.TurnOfferedToolSchemas = promptstest.ProjectedToolSchemas(t, "command")
+		}
+	}
 	return f
 }
 
@@ -417,7 +424,7 @@ func TestScreenedSecretsAreRedactedOnceAndMatchOutputCopy(t *testing.T) {
 	f := newOutputDeliveryFixture(t)
 	secret := "sk-live-super-secret-value-1234567890"
 	var harvestCalls atomic.Int32
-	m := secretmatch.NewInertMatcher()
+	m := &secretmatch.Matcher{}
 	m.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		harvestCalls.Add(1)
 		return []secretmatch.HarvestedValue{{
@@ -502,7 +509,7 @@ func TestScreeningExpansionKeepsFullCopyBeyondRawByteCount(t *testing.T) {
 	f := newOutputDeliveryFixture(t)
 	f.Context = func(_ string, tc *tools.ToolContext) { tc.Host.ModelContextWindow = 16000 }
 	secret := "tiny-key"
-	matcher := secretmatch.NewInertMatcher()
+	matcher := &secretmatch.Matcher{}
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{{Name: "token", Secret: secret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle, Source: secretmatch.SourceRememberedMatch, NonDisclosable: true}}
 	})
@@ -541,7 +548,7 @@ func TestScreeningExpansionKeepsFullCopyBeyondRawByteCount(t *testing.T) {
 
 func TestScreeningLimitKeepsExecutionOutcomeAndIncompleteReceipt(t *testing.T) {
 	f := newOutputDeliveryFixture(t)
-	matcher := secretmatch.NewInertMatcher()
+	matcher := &secretmatch.Matcher{}
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{{Name: "token", Secret: "tiny-key", RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle, Source: secretmatch.SourceRememberedMatch, NonDisclosable: true}}
 	})

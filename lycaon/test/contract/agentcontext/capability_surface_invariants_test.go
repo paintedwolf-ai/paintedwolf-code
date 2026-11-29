@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolscope"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -45,13 +46,16 @@ func TestI14ExcludedDisclosuresMatchPolicyProjection(t *testing.T) {
 				contractcheck.FailErr(t, "Resolve", err)
 				plan, err := prompts.CompileSurfacePlan(surfaceID, rootCount)
 				contractcheck.FailErr(t, "CompileSurfacePlan", err)
-				reader, err := prompts.NewReader(prompts.ReaderInput{
+				reader, err := prompts.NewReader(prompts.HostFacts{
+					Profiles:       profiles,
+					RootCount:      rootCount,
+					WebSearch:      true,
+					SpawnAllowlist: allowed,
+				}, prompts.TurnProjection{
 					ProfileID: prompts.CoordinatorProfileID,
 					SurfaceID: surfaceID,
 					Plan:      plan,
-					Profiles:  profiles,
-					RootCount: rootCount,
-					WebSearch: true,
+					Offered:   (plan).ImmediateNames(),
 				})
 				contractcheck.FailErr(t, "NewReader", err)
 				block, err := inject.RenderImplementSpawnInject(
@@ -86,16 +90,31 @@ func TestDisclosurePolicyCatalogCompleteness(t *testing.T) {
 			t.Fatalf("agent %q unresolved disclosure policy %q", id, p)
 		}
 	}
-	tools, err := capability.GateableCoordinatorTools()
-	contractcheck.FailErr(t, "GateableCoordinatorTools", err)
-	for _, name := range tools {
+	plans, err := surface.CompileToolPlans(1)
+	contractcheck.FailErr(t, "compile coordinator tool plans", err)
+	addressable := map[string]bool{}
+	for _, plan := range plans {
+		for _, name := range plan.AddressableNames() {
+			addressable[name] = true
+		}
+	}
+	allow, err := toolscope.NoFolderAllowlist()
+	contractcheck.FailErr(t, "load no-folder tools", err)
+	for _, name := range allow {
+		addressable[name] = true
+	}
+	for name := range addressable {
 		if reason, exempt := reg.ToolExempt[name]; exempt {
 			if strings.TrimSpace(reason) == "" {
 				t.Fatalf("tool exempt %q missing reason", name)
 			}
 			continue
 		}
-		if p := capability.ToolDisclosurePolicy(reg, name); p != capability.DisclosureShow && p != capability.DisclosureHide {
+		p, overridden := reg.ToolOverrides[name]
+		if !overridden {
+			p = reg.DefaultTools
+		}
+		if p != capability.DisclosureShow && p != capability.DisclosureHide {
 			t.Fatalf("tool %q unresolved disclosure policy %q", name, p)
 		}
 	}

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/gitengine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -16,7 +16,8 @@ import (
 // remote all complete, and the remote receives exactly what was pushed.
 func TestCommandProgramGitRunsUnderTheAgentLaunch(t *testing.T) {
 	p := newProgramHost(t)
-	gitengine.TestingEnableBundledBinary()
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
 	s := p.program(t, strings.Join([]string{
 		"git status --short",
 		"git add notes.txt",

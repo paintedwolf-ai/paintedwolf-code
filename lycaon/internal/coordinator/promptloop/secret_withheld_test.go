@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,11 +16,13 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,11 +54,11 @@ func (c *withholdingLLMClient) Stream(ctx context.Context, req modelcall.Complet
 	return ch, nil
 }
 
-func withheldNudgeDeps(st *store.SQL, client modelcall.LLMClient) promptloop.PromptLoopDeps {
+func withheldNudgeDeps(st *store.Repositories, client modelcall.LLMClient) promptloop.PromptLoopDeps {
 	deps := promptloop.StoreDeps(st)
 	deps.Model.LLM = client
 	deps.Context.Policy = &recordingToolPolicy{}
-	deps.Nudges.SecretWithheldNudge = func(_ context.Context, _ *api.Session, guidance string) promptloop.HostNudge {
+	deps.Nudges.SecretWithheldNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, guidance string) promptloop.HostNudge {
 		return promptloop.HostNudge{Content: "host: request not sent, user declined. guidance=" + guidance}
 	}
 	return deps
@@ -68,7 +69,7 @@ func TestSecretWithheldTurnTellsModelAndContinues(t *testing.T) {
 	client := &withholdingLLMClient{refusals: 1, reply: "carried on without the key"}
 	loop := promptloop.NewPromptLoopForTest(withheldNudgeDeps(st, client))
 	ctx := context.Background()
-	sess, err := st.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
 
 	result, err := loop.Run(ctx, promptloop.PromptRunInput{
@@ -93,7 +94,7 @@ func TestSecretWithheldTurnTellsModelAndContinues(t *testing.T) {
 		t.Fatalf("retry request carried no refusal notice: %+v", client.requests[1].Messages)
 	}
 
-	msgs, err := st.GetMessages(ctx, sess.ID)
+	msgs, err := st.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "store.GetMessages failed", err)
 	for _, msg := range msgs {
 		if strings.Contains(msg.Content, "user declined") && msg.Visibility != api.MessageVisibilityInternal {
@@ -108,7 +109,7 @@ func TestSecretWithheldRepeatedRefusalEndsRunWithoutError(t *testing.T) {
 	client := &withholdingLLMClient{refusals: 5, reply: "unreachable"}
 	loop := promptloop.NewPromptLoopForTest(withheldNudgeDeps(st, client))
 	ctx := context.Background()
-	sess, err := st.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
 
 	result, err := loop.Run(ctx, promptloop.PromptRunInput{
@@ -192,7 +193,7 @@ func TestLengthTruncatedToolCallRecoversOnceWithHostNotice(t *testing.T) {
 	loop := promptloop.NewPromptLoopForTest(deps)
 
 	ctx := context.Background()
-	sess, err := st.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	result, err := loop.Run(ctx, promptloop.PromptRunInput{
@@ -287,7 +288,7 @@ func TestSecondLengthTruncationEndsTurnWithTypedOutcomeAndVisibleNotice(t *testi
 	loop := promptloop.NewPromptLoopForTest(deps)
 
 	ctx := context.Background()
-	sess, err := st.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	result, err := loop.Run(ctx, promptloop.PromptRunInput{
@@ -318,7 +319,7 @@ func TestSecondLengthTruncationEndsTurnWithTypedOutcomeAndVisibleNotice(t *testi
 		t.Fatalf("visible terminal notice missing expected details: %q", result.LastAssistantContent)
 	}
 
-	msgs, err := st.GetMessages(ctx, sess.ID)
+	msgs, err := st.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "GetMessages", err)
 	var sawVisibleNotice bool
 	for _, msg := range msgs {
@@ -387,7 +388,7 @@ func TestOpenAICompatSSEStreamLengthTruncatedToolCallRecoversInPromptLoop(t *tes
 	loop := promptloop.NewPromptLoopForTest(deps)
 
 	ctx := context.Background()
-	sess, err := st.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	result, err := loop.Run(ctx, promptloop.PromptRunInput{

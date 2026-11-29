@@ -12,8 +12,12 @@ import (
 )
 
 func TestAuthorUpdateRevisionAdmitsOneConcurrentReplacement(t *testing.T) {
-	store := NewMemoryStore()
-	store.EnsureRun("session", "run", "Deliver change")
+	store := newProgressFixture(t, "session")
+	if _, err := store.Update(t.Context(), "session", func(Snapshot) (Document, error) {
+		return Document{RunID: "run-session", Content: "# Goal\n\n" + "Deliver change" + "\n\n## Progress\n"}, nil
+	}); err != nil {
+		t.Fatalf("seed progress run: %v", err)
+	}
 	initial, err := store.Snapshot(t.Context(), "session")
 	testutil.FailErr(t, "read initial progress", err)
 	var wait sync.WaitGroup
@@ -51,7 +55,7 @@ func TestAuthorUpdateRevisionAdmitsOneConcurrentReplacement(t *testing.T) {
 }
 
 func TestAuthorUpdateSeparatesDocumentAndDeliverableChanges(t *testing.T) {
-	store := NewMemoryStore()
+	store := newProgressFixture(t, "session")
 	apply := func(content string) AuthorUpdateResult {
 		t.Helper()
 		update, err := PrepareAuthorUpdate(content)
@@ -96,7 +100,7 @@ func TestSnapshotRevisionIncludesBoundRun(t *testing.T) {
 }
 
 func TestAuthorUpdateRejectsOversizeWithoutTruncatingState(t *testing.T) {
-	store := NewMemoryStore()
+	store := newProgressFixture(t, "session")
 	testutil.FailErr(t, "seed checklist", store.Set("session", "- [ ] Keep complete"))
 	_, err := PrepareAuthorUpdate("- [ ] " + strings.Repeat("x", ContentMaxChars))
 	var rejected *AuthorUpdateRejection

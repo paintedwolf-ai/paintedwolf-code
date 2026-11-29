@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,7 +21,7 @@ import (
 // Loopback grants cover local services without widening external egress.
 type LoopbackCheckpointBroker struct {
 	Checkpoints       hitl.CheckpointManager
-	Store             Store
+	Store             sessiontree.Reader
 	Runtime           *approvalstate.SandboxPortGrantRuntime
 	Provenance        LoopbackProvenanceResolver
 	Authority         hitl.ApprovalGate
@@ -89,6 +90,7 @@ func (b *LoopbackCheckpointBroker) raise(ctx context.Context, in tools.LoopbackC
 	}
 	return tools.LoopbackConnectResult{
 		Raised: resolved.Raised, Authorized: resolved.Authorized, Denied: resolved.Denied,
+		DenialCause: resolved.DenialCause, ApprovalResolvedBy: resolved.ResolvedBy,
 		SecretApproved: resolved.Authorized && in.SecretPermission != nil,
 		Ports:          ports, UserGuidance: resolved.UserGuidance,
 	}, nil

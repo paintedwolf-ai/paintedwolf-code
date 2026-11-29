@@ -16,6 +16,7 @@ type roundEndDrains struct {
 	mu        sync.Mutex
 	bySession map[string]*roundEndDrain
 	running   int
+	admitted  uint64
 	idle      []chan struct{}
 }
 
@@ -28,6 +29,7 @@ type roundEndDrain struct {
 func (d *roundEndDrains) start(parent context.Context, sessionID string) (context.Context, *roundEndDrain) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.admitted++
 	if work := d.bySession[sessionID]; work != nil {
 		work.rerun = true
 		return nil, nil
@@ -102,13 +104,25 @@ func (d *roundEndDrains) wait(ctx context.Context) {
 	<-done
 }
 
+func (d *roundEndDrains) epoch() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.admitted
+}
+
+func (d *roundEndDrains) busy() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.running > 0
+}
+
 // RoundEnd dispatches receipts the turn-end check left
 // queued because the round was still open.
 func (m *Service) RoundEnd(ctx context.Context, sessionID string) {
-	if m == nil || m.store == nil || m.Gate.InProgress(ctx, sessionID) {
+	if m == nil || (m.sessionStore == nil || m.submissionStore == nil) || m.Gate.InProgress(ctx, sessionID) {
 		return
 	}
-	queued, err := m.store.ListQueuedUserPromptSubmissions(ctx, sessionID)
+	queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
 	if err != nil {
 		slog.ErrorContext(ctx, "read queued prompts at round end", "session_id", sessionID, "error", err)
 		return

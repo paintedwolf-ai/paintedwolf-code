@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"slices"
 	"strings"
 	"testing"
@@ -14,10 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,17 +42,17 @@ func (c *repeatedProseClient) Stream(ctx context.Context, req modelcall.Completi
 
 func TestRepeatedProseRejectionEndsWithBoundedHandoff(t *testing.T) {
 	messages := storetest.New(t, testdbseed.DefaultProjectID)
-	sess, err := messages.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	sess, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	client := &repeatedProseClient{}
 	deps := promptloop.StoreDeps(messages)
 	deps.Model.LLM = client
 	deps.Context.Tools = toolstest.NewRegistry()
 	deps.Context.Policy = &recordingToolPolicy{}
-	deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
+	deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
 		return guidance.NewRefusal("SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", "Required check is unresolved."), true
 	}
-	deps.Closeout.TurnCloseoutNudge = func(context.Context, *api.Session, string, promptloop.TurnCloseoutCause) promptloop.HostNudge {
+	deps.Closeout.TurnCloseoutNudge = func(context.Context, *api.Session, prompts.Reader, promptloop.TurnCloseoutCause) promptloop.HostNudge {
 		return promptloop.HostNudge{Content: "Report delivered work and the unresolved check."}
 	}
 	deps.Closeout.AssembleLedgerCloseout = func(_ context.Context, _, _ string, _ []string, drafted guidance.CloseoutDraft, _ int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
@@ -77,7 +78,7 @@ func TestGatedCloseoutGetsOneActingRepairRound(t *testing.T) {
 		for _, repaired := range []bool{false, true} {
 			t.Run(fmt.Sprintf("barrier=%t/repaired=%t", barrier, repaired), func(t *testing.T) {
 				messages := storetest.New(t, testdbseed.DefaultProjectID)
-				sess, err := messages.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+				sess, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 				testutil.FailErr(t, "create session", err)
 				gateOpen := true
 				registry := toolstest.NewRegistry()
@@ -117,7 +118,7 @@ func TestGatedCloseoutGetsOneActingRepairRound(t *testing.T) {
 						return nil
 					}
 				} else {
-					deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, invoke bool) (*guidance.Refusal, bool) {
+					deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, invoke bool) (*guidance.Refusal, bool) {
 						if !gateOpen {
 							return nil, false
 						}
@@ -149,7 +150,7 @@ func TestGatedCloseoutGetsOneActingRepairRound(t *testing.T) {
 						!strings.Contains(result.CloseoutBlocked.Notice, "Workflow phase implement is waiting on open gate(s): test, build (WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT)") {
 						t.Fatalf("closeout_blocked=%+v", result.CloseoutBlocked)
 					}
-					stored, err := messages.GetMessages(t.Context(), sess.ID)
+					stored, err := messages.Transcript.GetMessages(t.Context(), sess.ID)
 					testutil.FailErr(t, "read transcript messages", err)
 					var foundNotice bool
 					for _, msg := range stored {
@@ -173,7 +174,7 @@ func TestGatedCloseoutPathsSettleAsCloseoutBlocked(t *testing.T) {
 	for _, path := range []string{"normal", "prose_finish", "completion_barrier"} {
 		t.Run(path, func(t *testing.T) {
 			messages := storetest.New(t, testdbseed.DefaultProjectID)
-			sess, err := messages.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			sess, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
 			registry := toolstest.NewRegistry()
 			testutil.FailErr(t, "register read", registry.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
@@ -214,7 +215,7 @@ func TestGatedCloseoutPathsSettleAsCloseoutBlocked(t *testing.T) {
 					return stoppedRefusal(rejections == 1)
 				}
 			} else {
-				deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, invoke bool) (*guidance.Refusal, bool) {
+				deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, invoke bool) (*guidance.Refusal, bool) {
 					rejections++
 					if invoke && rejections <= 2 {
 						return guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "Required workflow gate remains open").

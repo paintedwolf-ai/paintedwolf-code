@@ -41,6 +41,9 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 		if len(declared) == 0 {
 			declared = spawn.AmbientAllowedAgents()
 		}
+		if sess.Mode == api.SessionModeAsk {
+			declared = prompts.ReadOnlyAgents(declared)
+		}
 		resolved := inject.ResolveAgentRoster(profile.SurfaceID, declared, rootCount, false, webSearchEnabled)
 		roster = &resolved
 	}
@@ -51,7 +54,7 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 	}
 	transition := surface.ComputeModeTransition(previous, current, causes)
 
-	reader, err := e.turnReader(ctx, sess, frame, history, turn, rootCount)
+	reader, err := e.turnReader(ctx, sess, frame, history, turn)
 	if err != nil {
 		return "", err
 	}

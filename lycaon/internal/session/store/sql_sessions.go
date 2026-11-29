@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,7 +24,7 @@ func (s *sqlSessions) CreateWithStatus(ctx context.Context, req api.CreateSessio
 	if !api.IsInitialSessionStatus(status) {
 		return nil, &SessionStatusTransitionError{To: status}
 	}
-	owner, err := people.Acting(ctx, s.core)
+	owner, err := people.Acting(ctx, s.core.peopleStore)
 	if err != nil {
 		return nil, err
 	}
@@ -40,32 +40,23 @@ func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req 
 	if req.AgentType == "" {
 		return nil, fmt.Errorf("agent_type is required")
 	}
-	mode := ChildSessionPosture(parent.Posture, req.AgentType)
+	posture := ChildSessionPosture(parent.Posture, req.AgentType)
 	childReq := api.CreateSessionRequest{
 		ProjectID:       parent.ProjectID,
 		WorkspaceRootID: parent.WorkspaceRootID,
-		Posture:         mode,
+		Posture:         posture,
 	}
-	sess, err := createSession(ctx, s.core, parent.OwnerPersonID, childReq, parent.ProjectID, parent.ID, req.AgentType, api.SessionStatusIdle)
-	if err != nil {
-		return nil, err
-	}
+	var initialMessages []api.Message
 	if strings.TrimSpace(req.Prompt) != "" {
-		userMsg := api.Message{
-			ID:        uuid.NewString(),
-			Role:      api.MessageRoleUser,
-			Content:   req.Prompt,
-			WorkerID:  strings.TrimSpace(req.WorkerJobID),
-			CreatedAt: time.Now().UTC(),
-		}
-		if err := (&sqlTranscript{core: s.core}).AppendMessages(ctx, sess.ID, userMsg); err != nil {
-			return nil, err
-		}
+		initialMessages = append(initialMessages, api.Message{
+			ID: uuid.NewString(), Role: api.MessageRoleUser, Content: req.Prompt,
+			WorkerID: strings.TrimSpace(req.WorkerJobID), CreatedAt: time.Now().UTC(),
+		})
 	}
-	return sess, nil
+	return createSession(ctx, s.core, parent.OwnerPersonID, childReq, parent.ProjectID, parent.ID, req.AgentType, api.SessionStatusIdle, initialMessages...)
 }
 
-func createSession(ctx context.Context, s *sqlCore, ownerPersonID string, req api.CreateSessionRequest, projectID, parentID, agentType string, status api.SessionStatus) (*api.Session, error) {
+func createSession(ctx context.Context, s *sqlCore, ownerPersonID string, req api.CreateSessionRequest, projectID, parentID, agentType string, status api.SessionStatus, initialMessages ...api.Message) (*api.Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -112,6 +103,11 @@ func createSession(ctx context.Context, s *sqlCore, ownerPersonID string, req ap
 		ActivityAt:      now,
 		UpdatedAt:       now,
 	}
+
+	mode, err := initialSessionMode(req.Mode)
+	if err != nil {
+		return nil, err
+	}
 	rootNull := sql.NullString{}
 	if rootID != "" {
 		rootNull = sql.NullString{String: rootID, Valid: true}
@@ -122,6 +118,13 @@ func createSession(ctx context.Context, s *sqlCore, ownerPersonID string, req ap
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.queries.WithTx(tx)
+	if err := assignNewSessionMode(ctx, qtx, sess, mode); err != nil {
+		return nil, err
+	}
+	modeColumn := sql.NullString{}
+	if parentID == "" {
+		modeColumn = db.NullString(string(mode))
+	}
 	if err := qtx.InsertSession(ctx, db.InsertSessionParams{
 		ID:              sess.ID,
 		ProjectID:       projectID,
@@ -134,6 +137,8 @@ func createSession(ctx context.Context, s *sqlCore, ownerPersonID string, req ap
 		ProviderID:      db.NullString(sess.ProviderID),
 		Model:           db.NullString(sess.Model),
 		ParentSessionID: db.NullString(sess.ParentSessionID),
+		RootSessionID:   sess.RootSessionID,
+		Mode:            modeColumn,
 		Title:           db.NullString(sess.Title),
 		Status:          string(sess.Status),
 		CreatedAt:       timelayout.Format(sess.CreatedAt),
@@ -145,12 +150,30 @@ func createSession(ctx context.Context, s *sqlCore, ownerPersonID string, req ap
 	if err := enqueueSessionEvent(ctx, s, tx, sess, api.SessionEventActionCreated); err != nil {
 		return nil, err
 	}
+	if len(initialMessages) > 0 {
+		if err := appendMessagesTx(ctx, s, tx, sess.ID, initialMessages...); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit session create: %w", err)
 	}
 	s.outbox.Notify()
 	reconcileProjectSpills(ctx, s, sess.ProjectID)
 	return sess, nil
+}
+
+func assignNewSessionMode(ctx context.Context, q *db.Queries, sess *api.Session, mode api.SessionMode) error {
+	if sess.ParentSessionID == "" {
+		sess.RootSessionID, sess.Mode = sess.ID, mode
+		return nil
+	}
+	root, err := resolveEffectiveModeSQL(ctx, q, sess.ParentSessionID)
+	if err != nil {
+		return err
+	}
+	sess.RootSessionID, sess.Mode, sess.Started = root.RootSessionID, root.Mode, root.Started
+	return nil
 }
 
 // Get returns a session by ID (messages loaded separately via GetMessages).

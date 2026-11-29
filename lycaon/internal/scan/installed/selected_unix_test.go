@@ -13,7 +13,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/scan/bundled"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -56,6 +56,10 @@ func selectedFixture(t *testing.T) (*bundled.Manifest, string) {
 	testutil.FailErr(t, "fixture artifact directory", os.MkdirAll(directory, 0o700))
 	const executable = `#!/bin/sh
 while [ "$#" -gt 0 ]; do
+  if [ "$1" = --version ]; then
+    printf '%s\n' '1.30.0+paintedwolf.40'
+    exit 0
+  fi
   if [ "$1" = --output ]; then
     shift
     printf '%s' '{"results":[],"errors":[],"paths":{"scanned":[]}}' > "$1"
@@ -87,7 +91,7 @@ exit 2
 
 func TestSelectedScannerCannotQualifyAnEmptySuccessfulReport(t *testing.T) {
 	manifest, root := selectedFixture(t)
-	confine.TestingSetAutoConfine(t)
+	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "")
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	report, err := VerifyArtifact(t.Context(), root, manifest)

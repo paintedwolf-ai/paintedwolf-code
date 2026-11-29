@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"fmt"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
@@ -55,9 +56,12 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 	if r == nil {
 		return
 	}
+	if programs := r.programs(); programs != nil {
+		programs.SharedTemp = writeRoot
+	}
 	if r.paths != nil {
 		r.paths.SetSessionWriteRootOverlay(writeRoot.SessionWriteRoots)
-		r.paths.SetWriteRootPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, root string) (bool, bool, string, error) {
+		r.paths.SetWriteRootPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, root string) (toolexecution.PathPreflightResult, error) {
 			result, err := writeRoot.Authorize(ctx, command.SandboxWriteRootAsk{
 				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
@@ -65,10 +69,16 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
 			})
-			return result.Authorized, result.Denied, result.UserGuidance, err
+			return toolexecution.PathPreflightResult{
+				Authorized:         result.Authorized,
+				DenialCause:        result.DenialCause,
+				ApprovalResolvedBy: result.ApprovalResolvedBy,
+				DeniedRules:        result.DeniedRules,
+				UserGuidance:       result.UserGuidance,
+			}, err
 		})
 		r.paths.SetSessionReadPathOverlay(writeRoot.SessionReadPaths)
-		r.paths.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, path string) (bool, bool, string, error) {
+		r.paths.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, path string) (toolexecution.PathPreflightResult, error) {
 			result, err := writeRoot.AuthorizeRead(ctx, command.SandboxReadPathAsk{
 				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
@@ -77,7 +87,13 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
 			})
-			return result.Authorized, result.Denied, result.UserGuidance, err
+			return toolexecution.PathPreflightResult{
+				Authorized:         result.Authorized,
+				DenialCause:        result.DenialCause,
+				ApprovalResolvedBy: result.ApprovalResolvedBy,
+				DeniedRules:        result.DeniedRules,
+				UserGuidance:       result.UserGuidance,
+			}, err
 		})
 	}
 }
@@ -107,11 +123,13 @@ func (r *CommandServices) backgroundCommandLine(sessionID, handle string) string
 
 // ProgramServices are the host owners the command program entry composes.
 type ProgramServices struct {
-	Recorder  *invocation.SQLRecorder
-	Blobs     blobstore.Store
-	Projector *captureprojection.Projector
-	Progress  toolexecution.ProgramProgressFacts
-	Sessions  command.SessionOwners
+	Recorder       *invocation.SQLRecorder
+	Blobs          blobstore.Store
+	Projector      *captureprojection.Projector
+	Progress       toolexecution.ProgramProgressFacts
+	Sessions       command.SessionOwners
+	Provenance     command.ProgramProvenance
+	SourceObserver invocation.ProgramSourceObserver
 	// SourceRuns records the run evidence of a program that ended parked.
 	SourceRuns command.SourceRunRecorder
 	// ExternalHidden withdraws the explicit external selector.
@@ -135,6 +153,10 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	if programs == nil {
 		return nil
 	}
+	if services.Provenance == nil || services.SourceObserver == nil {
+		return fmt.Errorf("command program evidence services are not configured")
+	}
+	programs.Provenance, programs.SourceObserver = services.Provenance, services.SourceObserver
 	programs.Recorder, programs.Blobs, programs.Projector = services.Recorder, services.Blobs, services.Projector
 	programs.Progress, programs.Sessions, programs.SourceRuns = services.Progress, services.Sessions, services.SourceRuns
 	programs.Supervisor.Interrupter = services.Recorder
@@ -142,6 +164,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	programs.Clock = services.Clock
 	if programs.Executor != nil {
 		programs.Executor.Metadata.SetCommandExternalHidden(services.ExternalHidden)
+		r.owners.reviewRoot = programs.Executor.Boundary.ReviewRedirectRoot
 	}
 	owners, err := r.owners.compose(services.Recorder)
 	if err != nil {
@@ -176,12 +199,21 @@ func (r *CommandServices) ProgramReceiptResult(ctx context.Context, sessionID, p
 	return programs.ReceiptResult(ctx, sessionID, programID)
 }
 
+// RecoverProgramPublications reconciles staged output across a host restart.
+func (r *CommandServices) RecoverProgramPublications(ctx context.Context, outputDir func(context.Context, string) (string, error)) error {
+	if programs := r.programs(); programs != nil {
+		return programs.RecoverProgramPublications(ctx, outputDir)
+	}
+	return nil
+}
+
 // setProgramExecutor binds the executor that admits each native child.
 func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 	if programs := r.programs(); programs != nil {
 		programs.Executor = executor
 		executor.SetProgramEntry("command", command.CaptureInvocation)
 		executor.SetProgramEntry("verify", nil)
+		executor.SetProgramEntry("inspect_source", native.InspectsGitHead)
 		for _, tool := range formTools {
 			executor.SetProgramEntry(tool.name, nil)
 		}

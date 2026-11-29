@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -42,6 +43,9 @@ type programDoorStart struct{ starts int }
 func (p *programDoorStart) BeforeNativeOwner(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
 	p.starts++
 	return nil
+}
+
+func (*programDoorStart) BeforeNativeApprovalWait(context.Context, toolcontract.BoundOperation, string) {
 }
 
 // This binds the existing mutation door and source ledger through reached
@@ -86,7 +90,7 @@ func TestProgramAdmissionPreservesActualFirstCreationAndMissingProgress(t *testi
 	testutil.FailErr(t, "bind catalogued mutation", err)
 	surface, err := executor.Metadata.FreezeProgramSurface(t.Context(), platform.ToolFilter{ProfileID: "fixture"}, []toolcontract.OperationDefinition{definition})
 	testutil.FailErr(t, "capture actual profile", err)
-	owner := progress.NewMemoryStore()
+	owner := progresstest.New(t, "s1")
 	facts := programDoorProgress{owner}
 	marker := &programDoorStart{}
 	memory := programDoorMemory(t)

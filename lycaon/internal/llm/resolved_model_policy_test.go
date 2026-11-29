@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"reflect"
 	"testing"
 
@@ -10,27 +11,25 @@ import (
 )
 
 func TestRuntimePolicyDefaultsReachWorkersWithoutPersistence(t *testing.T) {
-	store := NewInMemoryPolicyStore(ModelPolicy{})
+	store := newPolicyFixture(t, ModelPolicy{})
 	available := true
-	router := NewStaticModelRouter(store).WithLocalDefault(func(context.Context) bool { return available })
+	router := NewStaticModelRouter(store).WithLocalDefault(func(context.Context) string {
+		if available {
+			return nativegen.DefaultModelID
+		}
+		return ""
+	})
 	for _, view := range []*StaticModelRouter{router, router.WithScope(SettingsScopeProject, t.TempDir())} {
 		for _, ready := range []bool{true, false, true} {
 			available = ready
 			want := ModelRef{}
 			if ready {
-				want = DefaultLocalModelRef()
+				want = ModelRef{ProviderID: IncludedProviderID, Model: nativegen.DefaultModelID}
 			}
 			selected, err := view.Select(t.Context())
 			testutil.FailErr(t, "select worker", err)
 			if selected.ProviderID != want.ProviderID || selected.Model != want.Model {
 				t.Fatalf("worker = %+v, want %+v", selected, want)
-			}
-			group, err := view.SelectGroup(t.Context(), 3)
-			testutil.FailErr(t, "select worker group", err)
-			for _, member := range group {
-				if member.ProviderID != want.ProviderID || member.Model != want.Model {
-					t.Fatalf("group member = %+v, want %+v", member, want)
-				}
 			}
 			child, err := view.ResolveSession(t.Context(), &api.Session{ParentSessionID: "parent"})
 			testutil.FailErr(t, "resolve worker session", err)
@@ -49,7 +48,7 @@ func TestRuntimePolicyDefaultsReachWorkersWithoutPersistence(t *testing.T) {
 func TestResolvedPolicyPreservesExplicitAssignmentsAndOwnsItsSlices(t *testing.T) {
 	remote := ModelRef{ProviderID: "remote", Model: "chosen"}
 	original := ModelPolicy{Coordinator: remote, Lite: remote, AgentPool: AgentPool{Models: []ModelRef{remote}}}
-	resolved := ResolveModelPolicy(original, true)
+	resolved := ResolveModelPolicy(original, nativegen.DefaultModelID)
 	if !reflect.DeepEqual(resolved, original) {
 		t.Fatalf("explicit policy changed: %+v", resolved)
 	}

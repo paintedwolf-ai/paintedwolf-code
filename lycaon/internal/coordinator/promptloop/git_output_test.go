@@ -2,10 +2,11 @@ package promptloop
 
 import (
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
@@ -87,7 +88,7 @@ func TestGitDiffSpillsOnlyScreenedHunks(t *testing.T) {
 	testutil.FailErr(t, "marshal sensitive diff", err)
 	projection := loop.Projection.projectToolResultForStorage(t.Context(), raw, nil)
 	sess := &api.Session{ID: "screened-git", ProjectID: testdbseed.DefaultProjectID}
-	got := loop.Tools.truncateToolResultForSession(t.Context(), "git_diff", "", projection, raw, 64000, 0, sess)
+	got := loop.Tools.truncateToolResultForSession(t.Context(), "git_diff", projection, raw, 64000, 0, sess)
 	if got.reject != nil {
 		t.Fatalf("screened diff rejected: %+v", got.reject)
 	}

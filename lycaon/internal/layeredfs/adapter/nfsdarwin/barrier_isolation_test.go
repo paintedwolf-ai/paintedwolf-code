@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/nfsserver"
+	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
 	nfs "github.com/willscott/go-nfs"
 )
 
@@ -91,25 +91,14 @@ func runBoundedFlushPublishPass(t *testing.T, tmp, trunkDir, label string) (file
 	if err := os.WriteFile(filepath.Join(prep.PrimaryWorkPath, "work.txt"), wantWork, 0o644); err != nil {
 		t.Fatalf("WriteFile work.txt: %v", err)
 	}
-	mf, err := os.OpenFile(filepath.Join(prep.PrimaryWorkPath, "mapped.txt"), os.O_RDWR, 0o644)
-	if err != nil {
-		t.Fatalf("OpenFile mapped.txt: %v", err)
-	}
-	defer func() { _ = mf.Close() }()
-	_, _ = mf.ReadAt(make([]byte, 17), 0)
-	mappedSlice, err := syscall.Mmap(int(mf.Fd()), 0, 17, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
-	if err != nil {
-		t.Fatalf("Mmap: %v", err)
-	}
-	defer func() { _ = syscall.Munmap(mappedSlice) }()
+	mapping := mappedfile.Map(t, filepath.Join(prep.PrimaryWorkPath, "mapped.txt"), 17)
 	wantMapped := []byte("mmap-bound-" + label[:5] + "\n")
-	copyToMapping(mappedSlice, wantMapped)
+	if err := mapping.Write(wantMapped); err != nil {
+		t.Fatalf("write mapping: %v", err)
+	}
 
 	if err := adp.SetBarrierHooks(viewID, nfsdarwin.NoopQuiesceHook, func(_ context.Context, _ string) error {
-		if err := msyncForTest(mappedSlice); err != nil {
-			return err
-		}
-		return fssync.Always(mf)
+		return mapping.Sync()
 	}); err != nil {
 		t.Fatalf("SetBarrierHooks: %v", err)
 	}
@@ -178,7 +167,11 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	verifySharedServerPerViewIsolation(t, tmp, trunkDir, adp, srv, viewA, uid, gid, writeEntered, releaseHeldWrite)
 
 	releaseHeldWrite = make(chan struct{})
-	connA, rootFHA := mountTestNFSConn(t, srv.Addr().String(), extraTestExport(t, srv, viewA), uid, gid)
+	exportPath := extraTestExport(t, srv, viewA)
+	connA, rootFHA := mountTestNFSConn(t, srv.Addr().String(), exportPath, uid, gid)
+	if handshake, ok := srv.LastMountHandshake(exportPath); !ok || !handshake.Mounted {
+		t.Fatalf("mounted export has no mounted handshake: %+v", handshake)
+	}
 	defer func() { _ = connA.Close() }()
 	fileFHA := lookupTestNFSFile(t, connA, rootFHA, "shared.txt", uid, gid)
 
@@ -202,11 +195,9 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	if st := <-writeDoneA; st != nfs.NFSStatusOk {
 		t.Fatalf("expected held write on viewA to complete after cancel, got %v", st)
 	}
-	if gated, inFlight, _ := srv.GateStateForTest(); gated != 0 || inFlight != 0 {
-		t.Fatalf("expected 0 gated/inFlight views after canceled barrier + write completion, got gated=%d inFlight=%d", gated, inFlight)
-	}
-
-	recRetry, relRetry, err := adp.CheckpointBarrier(t.Context(), viewA)
+	retryCtx, cancelRetry := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelRetry()
+	recRetry, relRetry, err := adp.CheckpointBarrier(retryCtx, viewA)
 	if err != nil || !recRetry.OperationsDrained {
 		t.Fatalf("expected retry CheckpointBarrier on viewA to succeed, got %v", err)
 	}
@@ -214,8 +205,11 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	if _, err := adp.Release(t.Context(), viewA); err != nil {
 		t.Fatalf("Release viewA: %v", err)
 	}
-	if gated, inFlight, handshakes := srv.GateStateForTest(); gated != 0 || inFlight != 0 || handshakes != 0 {
-		t.Fatalf("expected 0 retained gate state after server close, got (%d, %d, %d)", gated, inFlight, handshakes)
+	if srv.IsAlive() {
+		t.Fatal("server remained alive after releasing its last view")
+	}
+	if handshake, ok := srv.LastMountHandshake(exportPath); ok {
+		t.Fatalf("released export retained a handshake: %+v", handshake)
 	}
 }
 

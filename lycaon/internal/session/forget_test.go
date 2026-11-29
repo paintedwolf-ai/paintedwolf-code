@@ -1,6 +1,8 @@
 package session
 
 import (
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+
 	"context"
 	"fmt"
 	"os"
@@ -21,7 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -37,7 +39,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,7 +58,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	}))
 
 	const sid = "sess-1"
-	progressStore := progress.NewMemoryStore()
+	progressStore := progresstest.New(t, sid)
 	progressStore.Set(sid, "- [ ] task")
 	m.SetProgressStore(progressStore)
 	m.Coordinator.ProgressClosure.Arm(t.Context(), sid, "job-closure")
@@ -67,7 +68,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	checkpointSessions := storetest.New(t)
 	checkpointRoot := t.TempDir()
 	testdbseed.InsertSessionWithRoot(t, checkpointSessions.DB(), sid, testdbseed.DefaultProjectID, checkpointRoot)
-	checkpoints := sessioncheckpoint.New(t.TempDir(), checkpointRoot, checkpointSessions)
+	checkpoints := sessioncheckpoint.New(t.TempDir(), checkpointRoot, checkpointSessions.Rewind)
 	testutil.FailErr(t, "open checkpoint capture", m.Chats.Captures.Capture.Open(t.Context(), checkpoints, sid, "anchor"))
 	m.Promotion.SetMergeReconcilePaths(sid, []string{"a.go"})
 	calibrationSession := &api.Session{ID: sid}
@@ -175,11 +176,12 @@ func TestForgetJobClearsUnclaimedWakePayloads(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	releaseWatchers := repochangetest.Suite()
 	gittestsetup.Enable()
 	guidancetestsetup.Install()
 	anchortestsetup.Install()
 	testutil.VerifyNoLeaks(m, func() {
-		repochange.ResetWatchersForTest()
+		releaseWatchers()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		if err := sourcecatalog.Process().Drain(ctx); err != nil {
@@ -262,7 +264,7 @@ func TestHTTPRequestWebPageCardPointsAtFetchURL(t *testing.T) {
 			"content_type": "text/html; charset=utf-8",
 		}, &api.FeedbackSubject{Kind: "host", ID: "docs.example.test"})
 	}
-	reachable := tools.WithCallReach(context.Background(), toolreach.Offered([]string{"fetch_url"}))
+	reachable := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"fetch_url"}))
 
 	out, facts := mgr.ToolPolicy.AfterTool(reachable, sess, "http_request", args, `{"status":200}`, 1, raised())
 	for _, want := range []string{
@@ -279,7 +281,7 @@ func TestHTTPRequestWebPageCardPointsAtFetchURL(t *testing.T) {
 		t.Fatalf("facts = %#v, want the web page code", facts)
 	}
 
-	loadable := tools.WithCallReach(context.Background(), toolreach.Freeze([]string{"request_tools"}, toolsurface.Compile([]string{"request_tools"}, []string{"fetch_url"})))
+	loadable := toolreach.WithRequest(context.Background(), toolreach.Freeze([]string{"request_tools"}, toolsurface.Compile([]string{"request_tools"}, []string{"fetch_url"})))
 	deferred, _ := mgr.ToolPolicy.AfterTool(loadable, sess, "http_request", args, `{"status":200}`, 1, raised())
 	if !strings.Contains(deferred, "`request_tools(") {
 		t.Fatalf("deferred fetch_url card omits request_tools:\n%s", deferred)
