@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 // portablePythonHTTPBase is a minimal type-checked fixture matching the
@@ -96,16 +97,16 @@ func FetchEngineArtifact(ctx context.Context, url string) (*http.Response, error
 //   - renaming helper, relocating to another file in package, or aliasing import preserves verdict
 func TestPortablePythonGuestHTTPBridgeRule(t *testing.T) {
 	t.Parallel()
-	r := rule(t, forbiddencalls.Family, "portable-python-guest-http-uses-mediated-bridge")
+	r := invariantstest.Rule(t, forbiddencalls.Family, "portable-python-guest-http-uses-mediated-bridge")
 
 	t.Run("valid delegated call and unreachable staging fetch pass", func(t *testing.T) {
 		t.Parallel()
-		expect(t, invariants.Evaluate(fixture(t, portablePythonHTTPBase), r), passes, 0)
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, portablePythonHTTPBase), r), invariantstest.Passes, 0)
 	})
 
 	t.Run("direct raw http call in guest dispatch fires", func(t *testing.T) {
 		t.Parallel()
-		files := with(portablePythonHTTPBase, map[string]string{
+		files := invariantstest.With(portablePythonHTTPBase, map[string]string{
 			"lycaon/internal/portablepython/bridge.go": `package portablepython
 
 import (
@@ -130,13 +131,13 @@ func (f *httpBridgeFile) Read(p []byte) (int, error) { return 0, nil }
 func (f *httpBridgeFile) Seek(off int64, whence int) (int64, error) { return 0, nil }
 `,
 		})
-		expect(t, invariants.Evaluate(fixture(t, files), r), violates, 1)
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), r), invariantstest.Violates, 1)
 	})
 
 	t.Run("aliased helper call and relocate-rename-alias invariance", func(t *testing.T) {
 		t.Parallel()
 		// Variant 1: helper in same file with aliased import.
-		v1 := with(portablePythonHTTPBase, map[string]string{
+		v1 := invariantstest.With(portablePythonHTTPBase, map[string]string{
 			"lycaon/internal/portablepython/helper_a.go": `package portablepython
 
 import rawnet "net"
@@ -168,10 +169,10 @@ func (f *httpBridgeFile) Read(p []byte) (int, error) { return 0, nil }
 func (f *httpBridgeFile) Seek(off int64, whence int) (int64, error) { return 0, nil }
 `,
 		})
-		expect(t, invariants.Evaluate(fixture(t, v1), r), violates, 1)
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, v1), r), invariantstest.Violates, 1)
 
 		// Variant 2: renamed helper, relocated to a different file, different import alias -> identical verdict!
-		v2 := with(portablePythonHTTPBase, map[string]string{
+		v2 := invariantstest.With(portablePythonHTTPBase, map[string]string{
 			"lycaon/internal/portablepython/relocated_net_util.go": `package portablepython
 
 import sockpkg "net"
@@ -203,7 +204,7 @@ func (f *httpBridgeFile) Read(p []byte) (int, error) { return 0, nil }
 func (f *httpBridgeFile) Seek(off int64, whence int) (int64, error) { return 0, nil }
 `,
 		})
-		expect(t, invariants.Evaluate(fixture(t, v2), r), violates, 1)
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, v2), r), invariantstest.Violates, 1)
 	})
 
 	t.Run("disappearing single live root fails closed without silent shrink", func(t *testing.T) {
@@ -211,7 +212,7 @@ func (f *httpBridgeFile) Seek(off int64, whence int) (int64, error) { return 0, 
 		// Keep Service.ExecuteTool, GuestHTTPBridgeFS.OpenFile, httpBridgeFile.Read,
 		// and GuestHTTPAdapter.HandleJSON intact, but rename httpBridgeFile.Seek
 		// so one live root disappears while all others remain.
-		shrunkBridge := with(portablePythonHTTPBase, map[string]string{
+		shrunkBridge := invariantstest.With(portablePythonHTTPBase, map[string]string{
 			"lycaon/internal/portablepython/bridge.go": `package portablepython
 
 import (
@@ -247,7 +248,7 @@ func (f *httpBridgeFile) Read(p []byte) (int, error) {
 func (f *httpBridgeFile) Reposition(off int64, whence int) (int64, error) { return 0, nil }
 `,
 		})
-		expect(t, invariants.Evaluate(fixture(t, shrunkBridge), r), violates, 1)
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, shrunkBridge), r), invariantstest.Violates, 1)
 	})
 }
 
@@ -280,7 +281,7 @@ type FSConfig interface {
 	WithSysFSMount(fs expsys.FS, guestPath string) wazero.FSConfig
 }
 `,
-	"lycaon/go.mod": fixtureModule + "\nrequire github.com/tetratelabs/wazero v1.0.0\n\nreplace github.com/tetratelabs/wazero => ./wazerostub\n",
+	"lycaon/go.mod": invariantstest.FixtureModule + "\nrequire github.com/tetratelabs/wazero v1.0.0\n\nreplace github.com/tetratelabs/wazero => ./wazerostub\n",
 	"lycaon/internal/portablepython/placeholder.go": "package portablepython\n",
 	"lycaon/internal/pythonruntime/mounts.go": `package pythonruntime
 
@@ -342,17 +343,17 @@ func (r *NativeEngineRuntime) buildPreopens(stdlib, pkgs, scratch string) []nati
 //   - renaming helper, relocating file, or aliasing wazero import preserves verdict
 func TestPortablePythonWorkspaceMountsRule(t *testing.T) {
 	t.Parallel()
-	r := rule(t, forbiddencalls.Family, "portable-python-workspace-mounts-use-mediated-fs")
+	r := invariantstest.Rule(t, forbiddencalls.Family, "portable-python-workspace-mounts-use-mediated-fs")
 
 	t.Run("valid trusted mounts and mediated workspace pass on both backends", func(t *testing.T) {
 		t.Parallel()
-		expect(t, invariants.Evaluate(fixture(t, wazeroStub), r), passes, 0)
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, wazeroStub), r), invariantstest.Passes, 0)
 	})
 
 	t.Run("native-aot workspace binding through helper to raw adapter fires and survives rename-relocate", func(t *testing.T) {
 		t.Parallel()
 		// Variant 1: helper in helper_a.go returning interface expsys.FS.
-		v1 := with(wazeroStub, map[string]string{
+		v1 := invariantstest.With(wazeroStub, map[string]string{
 			"lycaon/internal/pythonruntime/helper_a.go": `package pythonruntime
 
 import expsys "github.com/tetratelabs/wazero/experimental/sys"
@@ -366,10 +367,10 @@ func (r *NativeEngineRuntime) badBind(dir string) nativePreopen {
 }
 `,
 		})
-		expect(t, invariants.Evaluate(fixture(t, v1), r), violates, 1)
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, v1), r), invariantstest.Violates, 1)
 
 		// Variant 2: renamed helper, relocated file, aliased import -> identical verdict!
-		v2 := with(wazeroStub, map[string]string{
+		v2 := invariantstest.With(wazeroStub, map[string]string{
 			"lycaon/internal/pythonruntime/relocated_fs_adapter.go": `package pythonruntime
 
 import sysalias "github.com/tetratelabs/wazero/experimental/sys"
@@ -384,12 +385,12 @@ func (r *NativeEngineRuntime) anotherBind(dir string) nativePreopen {
 }
 `,
 		})
-		expect(t, invariants.Evaluate(fixture(t, v2), r), violates, 1)
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, v2), r), invariantstest.Violates, 1)
 	})
 
 	t.Run("wazero raw WithDirMount on workspace fires even with aliased import", func(t *testing.T) {
 		t.Parallel()
-		files := with(wazeroStub, map[string]string{
+		files := invariantstest.With(wazeroStub, map[string]string{
 			"lycaon/internal/pythonruntime/bad_wazero.go": `package pythonruntime
 
 import wz "github.com/tetratelabs/wazero"
@@ -399,6 +400,6 @@ func badWazeroMount(wsDir string) wz.FSConfig {
 }
 `,
 		})
-		expect(t, invariants.Evaluate(fixture(t, files), r), violates, 1)
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), r), invariantstest.Violates, 1)
 	})
 }

@@ -280,18 +280,18 @@ func TestRuntimeEvidenceRecordClassification(t *testing.T) {
 // caught by command-environment-platform-code-lives-in-adapters.
 func TestPortablePythonPlatformAdapterBoundaryNegativeControl(t *testing.T) {
 	t.Parallel()
-	r := rule(t, forbiddencalls.Family, "command-environment-platform-code-lives-in-adapters")
+	r := invariantstest.Rule(t, forbiddencalls.Family, "command-environment-platform-code-lives-in-adapters")
 	cleanTree := map[string]string{
-		"lycaon/internal/commandsurface/surface.go": "package commandsurface\n",
-		"lycaon/internal/commandprogram/program.go": "package commandprogram\n",
-		"lycaon/internal/portablepython/service.go": "package portablepython\n",
-		"lycaon/internal/pythonruntime/runtime.go":  "package pythonruntime\n",
-		"lycaon/internal/tools/tool.go":             "package tools\n",
-		"lycaon/internal/toolhost/host.go":          "package toolhost\n",
+		"lycaon/internal/commandsurface/surface.go":    "package commandsurface\n",
+		"lycaon/internal/commandprogram/program.go":    "package commandprogram\n",
+		"lycaon/internal/portablepython/service.go":    "package portablepython\n",
+		"lycaon/internal/pythonruntime/runtime.go":     "package pythonruntime\n",
+		"lycaon/internal/tools/tool.go":                "package tools\n",
+		"lycaon/internal/toolhost/host.go":             "package toolhost\n",
 		"lycaon/internal/pythonnative/facts_darwin.go": "//go:build darwin\n\npackage pythonnative\n\nimport \"runtime\"\n\nfunc OS() string { return runtime.GOOS }\n",
 	}
 
-	expect(t, invariants.Evaluate(fixture(t, cleanTree), r), passes, 0)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, cleanTree), r), invariantstest.Passes, 0)
 
 	cases := map[string]map[string]string{
 		"runtime.GOOS in pythonruntime": {
@@ -319,8 +319,8 @@ func TestPortablePythonPlatformAdapterBoundaryNegativeControl(t *testing.T) {
 	for name, override := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			res := invariants.Evaluate(fixture(t, with(cleanTree, override)), r)
-			expect(t, res, violates, 1)
+			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(cleanTree, override)), r)
+			invariantstest.Expect(t, res, invariantstest.Violates, 1)
 		})
 	}
 }
