@@ -334,6 +334,10 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '413':
@@ -366,6 +370,8 @@ paths:
                 $ref: '#/components/schemas/HomeStart'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         default:
@@ -391,6 +397,10 @@ paths:
                 $ref: '#/components/schemas/HomeStart'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
         '429':
@@ -425,6 +435,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -16234,6 +16246,12 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Policy or confinement refuses the operation; `code` says which.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     NotFound:
       description: A resource the request addresses does not exist; `code` names the resource.
       content:
@@ -16279,12 +16297,6 @@ components:
             $ref: '#/components/schemas/Error'
     ServiceUnavailable:
       description: A subsystem the operation needs is not available yet; `code` names it.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-    Forbidden:
-      description: Policy or confinement refuses the operation; `code` says which.
       content:
         application/json:
           schema:
@@ -19921,6 +19933,7 @@ components:
       properties:
         section_id:
           type: string
+          pattern: ^\S+$
         stage:
           $ref: '#/components/schemas/BriefingFailureStage'
         kind:

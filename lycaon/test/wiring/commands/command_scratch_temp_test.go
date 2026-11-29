@@ -57,15 +57,22 @@ func TestApprovedSharedTempRecordsWhatWasTouched(t *testing.T) {
 	loose := filepath.Join(temp, "loose.txt")
 	folder := filepath.Join(temp, "build")
 	testutil.FailErr(t, "create the fixture subdirectory", os.Mkdir(folder, 0o700))
-	program := "printf 'x\\n' > '" + loose + "'; printf 'y\\n' > '" + folder + "/out.txt'; rm '" + loose + "'"
+	output := filepath.Join(folder, "out.txt")
+	program := "printf 'x\\n' > '" + loose + "'; printf 'y\\n' > '" + output + "'; rm '" + loose + "'"
 	args := map[string]any{
 		"command":            program,
-		"capability_request": map[string]any{"write_root": folder + "/"},
+		"capability_request": map[string]any{"write_root": []any{loose, output}},
 	}
 	s := newProgramHost(t, gate.PostureBalanced).programWithArgs(t, args, wire.CreateSessionRequest{}, "")
 	t.Setenv("TMPDIR", temp)
-	cards := runCommandWithApprovals(t, s, "recommended", "recommended")
-	if plan := cards[0].ToolApproval.Plan; plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet {
+	cards := runCommandWithApprovals(t, s, "recommended")
+	plan := cards[0].ToolApproval.Plan
+	var reviewed []string
+	for _, target := range plan.Subject.Targets {
+		reviewed = append(reviewed, target.Label)
+	}
+	slices.Sort(reviewed)
+	if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet || !slices.Equal(reviewed, []string{output, loose}) {
 		t.Fatalf("shared temp review = %+v", plan)
 	}
 	if outcome := s.outcome(t, "program-1"); outcome.Status != 0 {
