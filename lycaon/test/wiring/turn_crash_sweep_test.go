@@ -494,6 +494,7 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()), WithStoreCommitObserver(tracer.observe))
 	logCrashPhase("turn-build-host", started)
 	logCrashPath(t, dir, "turn")
+	recordCrashStoreTemplate(t, dir, killAt)
 	started = time.Now()
 	project := h.ProjectDir(t, "project")
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(project, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
