@@ -486,6 +486,9 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		return rules, err
 	}
 	closeViewStorage(&rules, c.View)
+	// An ordinary directory grant must not move a control-plane parent.
+	pins := controlPlaneAncestorPins(writeRoots, controlPlaneReadDenyRootsResolved())
+	rules.add(fsRule{op: opUnlink, matches: literalMatches(pins, FloorControlPlane)})
 	if err := rules.checkStringLengths(); err != nil {
 		return rules, err
 	}
