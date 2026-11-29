@@ -80,7 +80,7 @@ func (s *countingReplaySummarizer) Summarize(ctx context.Context, _, _ string, _
 		s.synthCalls.Add(1)
 		payload := map[string][]string{
 			"facts": {
-				"Root policy verified: repository guidance remains in user-role context before history across turns.",
+				"Root policy verified: repository guidance retains developer authority before history across turns.",
 				"Workspace layout inspected across root README, docs/notes.md, and nested sub/work.txt module.",
 				"Compaction view preserves typed continuation identity across generic background chunk passes.",
 				"Command completion disposition parks long-running verification work without polling dispatches.",
@@ -88,6 +88,14 @@ func (s *countingReplaySummarizer) Summarize(ctx context.Context, _, _ string, _
 				"Nested sub/AGENTS.md remains scoped to tail delivery when sub-directory paths enter active turn.",
 				"Session checklist state tracks pending verification across parked command settlement boundaries.",
 				"Canonical invocation and command program receipts remain persisted in SQLite session storage.",
+				"Workspace evidence preserves the source root identity, relative path, content fingerprint, observed revision, and capture timestamp through mount changes.",
+				"Prepared completions preserve the same standing prompt, tool metadata, profile version, and project guidance order whenever their effective inputs agree.",
+				"Settled program receipts preserve the parent invocation, terminal status, typed outcome, exact source run, and captured verification output.",
+				"Recovery distinguishes a pending provider request from a settled tool call and never sends a second model request while the original command is parked.",
+				"History checkpoints retain the compacted boundary, latest continuation generation, effective source coverage, and the first untouched transcript row.",
+				"Restored continuations carry exact source references so a later read resolves the observed file instead of a newer unrelated checkout revision.",
+				"Compiled prompt messages retain the original developer-authority policy while nested project guidance continues to follow the scoped workspace path.",
+				"Working directory, project attachment, and calling session determine which records can be recalled after the earlier prompt context is compacted.",
 			},
 			"completed": {
 				"Read root README.md and verified top-level workspace structure and package boundaries.",
@@ -115,7 +123,7 @@ func (s *countingReplaySummarizer) Summarize(ctx context.Context, _, _ string, _
 			},
 			"constraints": {
 				"Always run verification through ./task rather than raw tool invocations.",
-				"Keep repository guidance in non-system message roles so authority boundaries hold.",
+				"Keep project guidance in a system message with the project origin, developer authority, and trusted tier.",
 				"Preserve exact evidence handles and receipt identifiers across compaction cycles.",
 				"Update checklist items to completed before emitting final build-posture summary.",
 				"Avoid polling background processes when explicit completion disposition is available.",
