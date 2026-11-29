@@ -30,6 +30,13 @@ func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
 		t.Fatalf("the foreground did not return after starting its job: %+v", got)
 	}
 
+	jobs := s.h.Sessions.Processes.Background
+	active := jobs.ActiveJobs(s.session)
+	if len(active) != 1 {
+		t.Fatalf("the foreground must leave one job at the barrier: %+v", active)
+	}
+	handle := active[0].Handle
+
 	var writer int
 	testutil.WaitFor(t, "background command holds the barrier", func() bool {
 		var err error
@@ -44,14 +51,20 @@ func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
 	closeErr := unix.Close(writer)
 	testutil.FailErr(t, "release background command", errors.Join(writeErr, closeErr))
 
+	exit, stopped, err := jobs.Lifecycle.Wait(t.Context(), s.session, handle)
+	testutil.FailErr(t, "wait for background job settlement", err)
+	output, err := s.h.Sessions.Processes.GetBackgroundProcessOutput(t.Context(), s.session, handle)
+	testutil.FailErr(t, "read settled background output", err)
+	if exit == 0 || stopped {
+		t.Fatalf("background command must fail on its refused write: exit=%d stopped=%t output=%+v", exit, stopped, output)
+	}
+	witness := jobs.LedgerJobs(s.session)
+	if len(witness) != 1 || witness[0].Refusals == 0 {
+		t.Fatalf("background failure is missing a recorded sandbox refusal: ledger=%+v output=%+v", witness, output)
+	}
 	kind := wire.CheckpointKindToolApproval
-	var cards []wire.CheckpointEvent
-	testutil.WaitFor(t, "settled background command gets a future path review", func() bool {
-		var err error
-		cards, err = s.h.Sessions.Checkpoints.ListPending(t.Context(), s.session, &kind)
-		testutil.FailErr(t, "list path reviews", err)
-		return len(cards) > 0
-	})
+	cards, err := s.h.Sessions.Checkpoints.ListPending(t.Context(), s.session, &kind)
+	testutil.FailErr(t, "list path reviews after settlement", err)
 	if len(cards) != 1 || cards[0].ToolApproval == nil {
 		t.Fatalf("path reviews = %+v, want one card", cards)
 	}
