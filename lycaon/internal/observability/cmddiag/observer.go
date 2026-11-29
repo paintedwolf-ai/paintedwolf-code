@@ -100,6 +100,9 @@ func NewObserver(cfg Config) *Observer {
 
 // Submit enqueues an immutable observation without blocking.
 func (o *Observer) Submit(obs Observation) bool {
+	if o == nil || !o.enabled {
+		return false
+	}
 	return o.SubmitTask(Task{
 		SessionID:  obs.SessionID,
 		ProgramID:  obs.ProgramID,
