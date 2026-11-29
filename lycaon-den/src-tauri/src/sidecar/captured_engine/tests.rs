@@ -2,13 +2,19 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 
 fn fixture() -> (crate::test_support::TempDir, std::path::PathBuf) {
+    fixture_with_engine(|engine| std::fs::write(engine, b"installed engine image").unwrap())
+}
+
+fn fixture_with_engine(
+    build_engine: impl FnOnce(&Path),
+) -> (crate::test_support::TempDir, std::path::PathBuf) {
     let root = crate::test_support::TempDir::new("captured-proxy-engine");
     std::fs::create_dir(root.join("bin")).unwrap();
     let desktop = root.join("bin/painted-wolf-code");
     std::fs::write(&desktop, b"running desktop image").unwrap();
     std::fs::set_permissions(&desktop, std::fs::Permissions::from_mode(0o755)).unwrap();
     let pw = root.join("bin/pw");
-    std::fs::copy("/bin/echo", &pw).unwrap();
+    build_engine(&pw);
     std::fs::set_permissions(&pw, std::fs::Permissions::from_mode(0o755)).unwrap();
     let desktop_bytes = std::fs::read(&desktop).unwrap();
     let pw_bytes = std::fs::read(&pw).unwrap();
@@ -64,7 +70,7 @@ fn requires_sealed_format_2_and_refuses_other_manifest_versions() {
 
 #[tokio::test]
 async fn nix_layout_captures_its_running_generation_without_claiming_custody_authority() {
-    let (root, desktop) = fixture();
+    let (root, desktop) = fixture_with_engine(crate::test_support::build_descriptor_program);
     let mode = crate::installation_mode::InstallationMode::Nix {
         root: root.path().to_path_buf(),
         output: root.path().to_path_buf(),
@@ -79,7 +85,12 @@ async fn nix_layout_captures_its_running_generation_without_claiming_custody_aut
         .output()
         .await
         .unwrap();
-    assert!(output.status.success());
+    assert!(
+        output.status.success(),
+        "{}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(output.stdout, b"nix-generation\n");
     assert!(matches!(
         capture_installation(&crate::installation_mode::InstallationMode::Developer, &desktop),
@@ -89,7 +100,7 @@ async fn nix_layout_captures_its_running_generation_without_claiming_custody_aut
 
 #[tokio::test]
 async fn retained_engine_executes_after_its_installed_path_is_replaced() {
-    let (root, desktop) = fixture();
+    let (root, desktop) = fixture_with_engine(crate::test_support::build_descriptor_program);
     let captured = capture(&root, &desktop, false).unwrap();
     std::fs::rename(root.join("bin/pw"), root.join("old-engine")).unwrap();
     std::fs::write(root.join("bin/pw"), b"different installed generation").unwrap();
@@ -100,7 +111,12 @@ async fn retained_engine_executes_after_its_installed_path_is_replaced() {
         .output()
         .await
         .unwrap();
-    assert!(output.status.success());
+    assert!(
+        output.status.success(),
+        "{}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(output.stdout, b"retained-generation\n");
 }
 
