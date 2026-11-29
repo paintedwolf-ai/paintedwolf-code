@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,12 +19,8 @@ type WatchDeliveryRecorder interface {
 	HasActionableWatches(ctx context.Context, sess *api.Session) (bool, error)
 }
 
-// WatchDelivery holds one request's reserved watch match batch.
-type WatchDelivery struct {
-	DeliveryID string
-	RequestKey string
-	Block      string
-}
+// WatchDelivery holds one request’s reserved watch match batch.
+type WatchDelivery = inject.WatchDelivery
 
 func (e *turnContextAssembler) prepareWatchDelivery(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) error {
 	recorder := e.deps.Deliveries.Watches
