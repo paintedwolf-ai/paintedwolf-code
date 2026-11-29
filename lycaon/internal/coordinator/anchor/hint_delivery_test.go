@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -22,7 +23,7 @@ type stubTemplateEngine struct {
 	calls     []string
 }
 
-func (s *stubTemplateEngine) RenderKick(_ context.Context, name string, _ map[string]any) (string, error) {
+func (s *stubTemplateEngine) RenderKick(_ context.Context, _ prompts.Reader, name string, _ map[string]any) (string, error) {
 	s.calls = append(s.calls, name)
 	return s.templates[name], nil
 }
@@ -131,7 +132,12 @@ func TestWorkflowTemplateOverrideWithSameStemPreservesTemplateRendering(t *testi
 	if id := kicks.TakePendingKickIDUnless("sess-override", nil); id != "coordinator-compose-done" {
 		t.Fatalf("override kick id = %q", id)
 	}
-	text, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "sess-override", kick.CoordinatorKickRenderContext{})
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1},
+		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate", Declared: true})
+	testutil.FailErr(t, "make a validated reader", err)
+	text, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "sess-override", kick.CoordinatorKickRenderContext{Reader: reader})
 	testutil.FailErr(t, "render override", err)
 	if !ok || text != "Custom workflow v1.0.0 template copy." {
 		t.Fatalf("override rendered = (%q, %v), want custom template copy", text, ok)
