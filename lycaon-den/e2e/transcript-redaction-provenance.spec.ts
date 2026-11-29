@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import {
-  activateProject, apiCreateProjectWithRoot, apiJson, apiSeedSessionTranscript, E2E_FIXTURE_PROJECT,
-  e2eUniqueLabel, gotoShell, settledChatSessionId,
+  apiCreateProjectWithRoot, apiJson, apiSeedSessionTranscript, E2E_FIXTURE_PROJECT,
+  e2eUniqueLabel, gotoShell, seedAppState, settledChatSessionId,
   transcriptMessages, modelIndependentWebE2e,
 } from "./helpers.ts";
 
@@ -28,8 +28,8 @@ modelIndependentWebE2e("live and reloaded transcript preserve host-stamped spans
   const { id: session } = await apiJson<{ id: string }>(request, "POST", "/v1/sessions", {
     project_id: project.id, posture: "build",
   });
+  await seedAppState(page, { lastActiveProjectId: project.id });
   await gotoShell(page);
-  await activateProject(page, project.id);
   const row = page.locator(`[data-testid="focused-session-list"] [data-session-id="${session}"]`);
   await row.click();
   await expect.poll(() => settledChatSessionId(page)).toBe(session);
