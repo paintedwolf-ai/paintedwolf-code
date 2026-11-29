@@ -109,7 +109,7 @@ func atomRefs(atom string) []string {
 var commandFacts = []string{
 	"profile_command_mutation", "profile_command_external_exec", "profile_command_network_egress",
 	"can_command_verify", "can_request_command_verify", "can_command_external_selector",
-	"profile_has_terminal_capture", "can_git_read", "can_request_git_read", "can_git_commit",
+	"profile_has_terminal_capture", "can_git_read", "can_any_git_read", "can_request_git_read", "can_git_commit",
 }
 
 // isCommandFact reports whether the offered command and its admitted effects
@@ -263,7 +263,10 @@ func readerKnobs(facts []string) []casegen.Knob {
 		knobs = append(knobs, casegen.Knob{Name: "scratch", Facts: []string{"session_scratch_dir"}, Values: []any{"/tmp/pw-scratch", ""}, Labels: []string{"set", "none"}})
 	}
 	if slices.ContainsFunc(facts, func(f string) bool { return f == "has_git" || strings.Contains(f, "git_") }) {
-		knobs = append(knobs, casegen.Knob{Name: "git", Facts: []string{"has_git", "can_git_read", "can_request_git_read", "can_git_commit"}, Values: []any{true, false}})
+		knobs = append(knobs, casegen.Knob{
+			Name: "git", Facts: []string{"has_git", "has_any_git_root", "can_git_read", "can_any_git_read", "can_request_git_read", "can_git_commit"},
+			Values: []any{"primary", "none", "secondary"}, Labels: []string{"primary", "none", "secondary"},
+		})
 	}
 	return knobs
 }
@@ -274,11 +277,11 @@ type skillCase struct {
 	effects toolcontract.CommandEffects
 	roots   int
 	scratch string
-	git     bool
+	git     string
 }
 
 func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
-	c := skillCase{tools: map[string]int{}, effects: effectSets[0], roots: 1, scratch: "/tmp/pw-scratch", git: true}
+	c := skillCase{tools: map[string]int{}, effects: effectSets[0], roots: 1, scratch: "/tmp/pw-scratch", git: "primary"}
 	// A removed tool outranks a deferred one, which outranks a loaded one.
 	rank := map[int]int{toolHeld: 0, toolDeferred: 1, toolAbsent: 2}
 	set := func(tool string, v int) {
@@ -304,8 +307,11 @@ func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
 		case k.Name == "scratch":
 			c.scratch = v.(string)
 		case k.Name == "git":
-			c.git = v.(bool)
+			c.git = v.(string)
 		}
+	}
+	if c.git == "secondary" && c.roots == 1 {
+		c.roots = 2
 	}
 	return c
 }
@@ -319,7 +325,7 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 	}
 	host := prompts.HostFacts{
 		SessionMode: string(api.SessionModeAgent), Schemas: p.stock.Schemas, RootCount: c.roots,
-		HasGit: c.git && c.roots > 0, HasAnyGitRoot: c.git && c.roots > 0, WebSearch: true, SessionScratchDir: c.scratch,
+		HasGit: c.git == "primary" && c.roots > 0, HasAnyGitRoot: c.git != "none" && c.roots > 0, WebSearch: true, SessionScratchDir: c.scratch,
 	}
 	if recipient == interactions.RecipientCoordinator {
 		// CompileSurfacePlan keeps only the no-folder allowlist at zero roots.
@@ -532,7 +538,7 @@ func (p *skillCaseProducer) targets(l *interactions.ConditionLedger) ([]casegen.
 // Production invariants over skill guard atoms.
 const (
 	srcCoordinatorNoFolder = "internal/coordinator/promptloop/worker_tool_plan.go:filterToolPlanForRootCount and prompts/reader.go:CompileSurfacePlan " +
-		"keep only coordinator-surfaces.yaml no_folder_allowlist at zero roots, which omits command_output, render_view and skills_read"
+		"keep only coordinator-surfaces.yaml no_folder_allowlist at zero roots, which omits command, command_output, render_view and skills_read"
 	srcWorkerHostResources = "toolvocab.SkillToolsOfferedForReader admits a host_resources skill only with runner_host_resources_tools, the tools whose schema accepts " +
 		"capability_request.host_resources (command, terminal_open, verify); native-tools.yaml lists all three under requires_worker_branch, so the agent is " +
 		"mutation-capable and internal/worker/task_tool.go refuses its zero-root spawn (WORKER_WORKSPACE_REQUIRED)"
@@ -560,6 +566,13 @@ func (p *skillCaseProducer) skillDerived(site interactions.ConditionSite, recipi
 	var c independence.Constraints
 	has := func(a string) bool { return slices.Contains(site.Atoms, a) }
 	if recipient == interactions.RecipientWorker {
+		for _, a := range rootAtoms {
+			if has("profile_has_command") && has(a) {
+				c.Implications = append(c.Implications, independence.Implication{
+					If: "profile_has_command", Then: a, Source: srcWorkerWorkspace,
+				})
+			}
+		}
 		if sk, ok := p.skills[skillNameOf(site.ID)]; ok && strings.TrimSpace(sk.Metadata["host_resources"]) != "" {
 			for _, a := range rootAtoms {
 				if has(a) {
@@ -572,7 +585,7 @@ func (p *skillCaseProducer) skillDerived(site interactions.ConditionSite, recipi
 	if recipient != interactions.RecipientCoordinator {
 		return c
 	}
-	for _, tool := range []string{"profile_has_command_output", "profile_has_render_view", "profile_has_skills_read"} {
+	for _, tool := range []string{"profile_has_command", "profile_has_command_output", "profile_has_render_view", "profile_has_skills_read"} {
 		for _, root := range rootAtoms {
 			if has(tool) && has(root) {
 				c.Implications = append(c.Implications, independence.Implication{If: tool, Then: root, Source: srcCoordinatorNoFolder})

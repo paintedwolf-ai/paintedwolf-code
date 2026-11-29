@@ -100,6 +100,7 @@ var confineFacts = []string{
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
 	"paintedwolf.refused_read_grants", "paintedwolf.refused_multiple_read_grants",
+	"paintedwolf.git_transport_cause",
 }
 
 // ConfineFacts lists the facts ObserveConfine publishes only for a confined
@@ -583,6 +584,13 @@ func confineKnobs(sources []string) []casegen.Knob {
 		{Name: "confine.signals", Facts: []string{"paintedwolf.confine_signals"}, Values: signals},
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
 	}
+	if cases := literals("paintedwolf.git_transport_cause", sources...); len(cases) > 0 {
+		causes := []any{confine.GitTransportCauseNone}
+		for _, cause := range cases {
+			causes = append(causes, confine.GitTransportCause(cause))
+		}
+		knobs = append(knobs, casegen.Knob{Name: "confine.git_transport", Facts: []string{"paintedwolf.git_transport_cause"}, Values: causes})
+	}
 	for i, set := range generatedRefusalSets {
 		knobs = append(knobs, casegen.Knob{Name: fmt.Sprintf("refusal.%d", i), Facts: refusalFacts(set), Values: []any{false, true}})
 	}
@@ -676,6 +684,12 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.confine.Signals = v.([]string)
 		case name == "confine.denial":
 			o.confine.DenialSubject = v.(string)
+		case name == "confine.git_transport":
+			if cause := v.(confine.GitTransportCause); cause != confine.GitTransportCauseNone {
+				o.confine.GitTransports = []confine.GitTransportObservation{{
+					Command: "git fetch origin", ExitCode: 128, Cause: cause, Destination: "git.example:22",
+				}}
+			}
 		case strings.HasPrefix(name, "refusal."):
 			if v.(bool) {
 				i, _ := strconv.Atoi(strings.TrimPrefix(name, "refusal."))

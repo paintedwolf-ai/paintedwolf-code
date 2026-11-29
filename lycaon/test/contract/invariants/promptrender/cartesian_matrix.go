@@ -332,6 +332,8 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C732:if", hoststate.ExpectedZeroFalse, runnerReach)
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C320:if", hoststate.ExpectedZeroFalse,
 		"this grammar is shown for stock workspace runners, whose schemas accept a write root")
+	tracker.ExpectZeroTemplateBranch("shared/partials/coordinator-parallel-fanout-dispatch@L1:C418:if", hoststate.ExpectedZeroTrue,
+		"the stock implement_dispatch surface renders coordinator-mode-implement-dispatch; coordinator-surfaces.yaml exposes preview_overlay on the promotion floor only")
 	const stockLocalNetwork = "stock native process runners project local_listen and loopback_connect together"
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C492:if", hoststate.ExpectedZeroFalse, stockLocalNetwork)
 	for _, id := range []string{
@@ -340,8 +342,14 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C193:if",
 		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C307:if",
 		"skills/inspect-a-database/references/inspect_a_redis_instance.md@L7:C284:if",
+		"skills/emulate-aws-locally/SKILL.md@L3:C185:if",
+		"skills/inspect-a-kafka-topic/SKILL.md@L3:C224:if",
+		"skills/run-a-throwaway-service/SKILL.md@L10:C402:if",
+		"skills/run-browser-e2e-tests/SKILL.md@L10:C358:if",
+		"skills/run-browser-e2e-tests/SKILL.md@L10:C478:if",
 		"skills/verify-visual-change/references/page-evidence.md@L10:C153:if",
 		"skills/work-with-kubernetes/references/stand_up_a_local_cluster.md@L3:C232:if",
+		"skills/work-with-supabase/SKILL.md@L3:C241:if",
 	} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, stockLocalNetwork)
 	}
