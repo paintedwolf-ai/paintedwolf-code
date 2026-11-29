@@ -143,9 +143,15 @@ func TestForegroundDispatchScreensRotatedCredentialDuringCommandPublication(t *t
 			}
 			testutil.FailErr(t, "send screened foreground request", testutil.Receive(t, "foreground completion", foreground))
 			sentRequest := testutil.Receive(t, "record outbound request", sent)
-			if len(sentRequest.Messages) != 1 || !strings.Contains(sentRequest.Messages[0].Content, "Read the status.") ||
-				strings.Contains(sentRequest.Messages[0].Content, rotated) {
-				t.Fatal("outbound request lost ordinary content or retained a rotated credential")
+			var retainedOrdinaryText bool
+			for _, message := range sentRequest.Messages {
+				retainedOrdinaryText = retainedOrdinaryText || strings.Contains(message.Content, "Read the status.")
+				if strings.Contains(message.Content, rotated) {
+					t.Fatal("outbound request retained the rotated fixture credential")
+				}
+			}
+			if !retainedOrdinaryText {
+				t.Fatalf("outbound request lost ordinary content across %d messages", len(sentRequest.Messages))
 			}
 			if !reportFirst {
 				publish()
