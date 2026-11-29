@@ -1,0 +1,157 @@
+package editordoc
+
+import (
+	"archive/zip"
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/backup"
+	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestEditorRecoveryBackupLifecycle(t *testing.T) {
+	ctx := t.Context()
+	dir, root := t.TempDir(), t.TempDir()
+	path := filepath.Join(dir, "store.db")
+	database := testdbfixture.OpenPath(t, path)
+	projectID, rootID := testdbseed.DefaultProjectID, uuid.NewString()
+	testdbseed.InsertProjectRootWithID(t, database, projectID, rootID, root)
+	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
+	newService := func(database *db.Store) *Service {
+		history := sourceledger.New(database, filepath.Join(dir, enginepaths.SourceContentDirName), sourceledger.Timing{})
+		service := New(NewStore(database), history, history.History, fixedRoots{p: p})
+		closeServiceAtCleanup(t, service)
+		return service
+	}
+	service := newService(database)
+	testutil.FailErr(t, "init migration", db.MigrateRecoveryStorage(ctx, database, "editor-v1", service.store.SealLegacyRecovery))
+	const text = "Ordinary editor recovery document, spring edition."
+	const capability = "Separate harmless settings fixture."
+	_, err := credentialstore.LoadOrInit(credentialstore.Slot{Path: credentialstore.DefaultVaultPath(dir), Namespace: credentialstore.NamespaceManagedSecrets, Context: "fixture"}, "fixture", func(string) error { return nil }, func() (string, error) { return capability, nil }, nil)
+	testutil.FailErr(t, "seed separate capability", err)
+	file := filepath.Join(root, "example.txt")
+	testutil.FailErr(t, "write working file", os.WriteFile(file, []byte(text), 0600))
+	doc, err := service.Open(ctx, p, "example.txt", rootID, "", "", nil)
+	testutil.FailErr(t, "open working file", err)
+	if doc.Draft != text {
+		t.Fatal("initial draft differs")
+	}
+	checkOwners := func(database *db.Store) {
+		t.Helper()
+		var columns [4][]byte
+		err := database.QueryRowContext(ctx, "SELECT draft,base_content,published_checkpoint,checkpoint FROM editor_documents d JOIN editor_replica_heads h ON h.document_id=d.id WHERE d.id=?", doc.ID).Scan(&columns[0], &columns[1], &columns[2], &columns[3])
+		testutil.FailErr(t, "read four initial editor owners", err)
+		for i, value := range columns {
+			if !bytes.HasPrefix(value, []byte(sealedEditor)) || bytes.Contains(value, []byte(text)) || bytes.Contains(value, []byte(capability)) {
+				t.Fatalf("owner %d lacks expected protection", i)
+			}
+		}
+	}
+	checkOwners(database)
+	archive := filepath.Join(t.TempDir(), "editor.zip")
+	_, err = backup.Create(ctx, backup.CreateOpts{ConfigDir: dir, SQLDB: database, DBPath: path, AppVersion: "test", SchemaUserVersion: db.SchemaVersion}, archive)
+	testutil.FailErr(t, "create backup", err)
+	z, err := zip.OpenReader(archive)
+	testutil.FailErr(t, "read backup", err)
+	found := false
+	for _, entry := range z.File {
+		if entry.Name != "store.db" {
+			continue
+		}
+		r, err := entry.Open()
+		testutil.FailErr(t, "open archived database", err)
+		body, err := io.ReadAll(r)
+		testutil.FailErr(t, "read archived database", err)
+		testutil.FailErr(t, "close database entry", r.Close())
+		if bytes.Contains(body, []byte(text)) || bytes.Contains(body, []byte(capability)) {
+			t.Fatal("archived database contains fixture bytes")
+		}
+		found = true
+	}
+	testutil.FailErr(t, "close archive", z.Close())
+	if !found {
+		t.Fatal("missing archived database")
+	}
+	_, err = database.ExecContext(ctx, "DELETE FROM projects WHERE id=?", projectID)
+	testutil.FailErr(t, "remove project", err)
+	if _, err = service.store.Get(ctx, doc.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("removed document returned %v", err)
+	}
+	_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: dir, SQLDB: database, DBPath: path, ArchivePath: archive, SchemaVersion: db.SchemaVersion})
+	testutil.FailErr(t, "stage restore", err)
+	testutil.FailErr(t, "close original editor", service.Close(ctx))
+	testutil.FailErr(t, "close pre-restore database", database.Close())
+	testutil.FailErr(t, "apply restore", backup.ApplyPending(ctx, dir))
+	restored := testdbfixture.OpenPath(t, path)
+	checkOwners(restored)
+	if _, err := NewStoreAt(restored, t.TempDir()).Get(ctx, doc.ID); !errors.Is(err, ErrRecoveryUnavailable) {
+		t.Fatalf("foreign vault returned %v", err)
+	}
+	body, err := os.ReadFile(file)
+	testutil.FailErr(t, "independent working file", err)
+	if string(body) != text {
+		t.Fatal("working file changed")
+	}
+	service = newService(restored)
+	reopened, err := service.Open(ctx, p, "example.txt", rootID, "", "", nil)
+	testutil.FailErr(t, "reopen restored document", err)
+	if reopened.ID != doc.ID || reopened.Draft != text {
+		t.Fatal("restored draft differs")
+	}
+	testutil.FailErr(t, "remove test working file", os.Remove(file))
+	reopened, err = service.Open(ctx, p, "example.txt", rootID, "", "", nil)
+	testutil.FailErr(t, "reopen absent source", err)
+	if !reopened.Absent || reopened.Draft != text {
+		t.Fatal("absent working file lost draft")
+	}
+}
+
+func TestEditorRecoveryMigratesLegacyRows(t *testing.T) {
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{"example.txt": "Initial ordinary document."})
+	d := f.open(t, "example.txt")
+	database := f.store.db.(*db.Store)
+	// Populate the released row representations without running an older executable.
+	rawHead, err := f.store.replicaHead(ctx, d.ID)
+	testutil.FailErr(t, "read fixture head", err)
+	const legacy = "pw-editor-v1:ordinary legacy text with a marker-like prefix"
+	_, err = database.ExecContext(ctx, "UPDATE editor_documents SET draft=?,base_content=? WHERE id=?", legacy, legacy, d.ID)
+	testutil.FailErr(t, "seed legacy document", err)
+	_, err = database.ExecContext(ctx, "UPDATE editor_replica_heads SET checkpoint=?,published_checkpoint=? WHERE document_id=?", rawHead.Checkpoint, rawHead.PublishedCheckpoint, d.ID)
+	testutil.FailErr(t, "seed legacy checkpoints", err)
+	for i := 0; i < 2; i++ {
+		testutil.FailErr(t, "migrate legacy rows", db.MigrateRecoveryStorage(ctx, database, "editor-v1", f.store.SealLegacyRecovery))
+		doc, err := f.store.Get(ctx, d.ID)
+		testutil.FailErr(t, "recover migrated draft", err)
+		if doc.Draft != legacy || doc.BaseContent != legacy {
+			t.Fatal("migration changed draft or base")
+		}
+		head, err := f.store.replicaHead(ctx, d.ID)
+		testutil.FailErr(t, "recover migrated replica", err)
+		if !bytes.Equal(head.Checkpoint, rawHead.Checkpoint) || !bytes.Equal(head.PublishedCheckpoint, rawHead.PublishedCheckpoint) {
+			t.Fatal("migration changed replica")
+		}
+	}
+	for _, name := range []string{"store.db", "store.db-wal"} {
+		raw, err := os.ReadFile(filepath.Join(database.DataDir(), name))
+		if os.IsNotExist(err) && name == "store.db-wal" {
+			continue
+		}
+		testutil.FailErr(t, "read migrated database", err)
+		if bytes.Contains(raw, []byte(legacy)) {
+			t.Fatalf("%s retained legacy fixture text", name)
+		}
+	}
+}

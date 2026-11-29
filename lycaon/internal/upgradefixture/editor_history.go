@@ -39,7 +39,7 @@ func VerifyEditorHistory(ctx context.Context, database db.Handle, dataDir, proje
 	if err := editoroutbox.Validate(ctx, dataDir); err != nil {
 		return err
 	}
-	store := editordoc.NewStore(database)
+	store := editordoc.NewStoreAt(database, dataDir)
 	document, err := store.Get(ctx, evidence.DocumentID)
 	if err != nil {
 		return err
@@ -69,7 +69,7 @@ func VerifyEditorHistory(ctx context.Context, database db.Handle, dataDir, proje
 	if contributions == 0 {
 		return fmt.Errorf("retained editor authorship is missing")
 	}
-	return verifyEditorCore(ctx, database, dataDir, evidence)
+	return verifyEditorCore(ctx, store, dataDir, evidence)
 }
 
 type outboxRecord struct {
@@ -119,7 +119,7 @@ func preservedRecords(dataDir string, evidence EditorEvidence) ([]outboxRecord, 
 	return records, nil
 }
 
-func verifyEditorCore(ctx context.Context, database db.Handle, dataDir string, evidence EditorEvidence) error {
+func verifyEditorCore(ctx context.Context, store *editordoc.Store, dataDir string, evidence EditorEvidence) error {
 	records, err := preservedRecords(dataDir, evidence)
 	if err != nil {
 		return err
@@ -129,35 +129,22 @@ func verifyEditorCore(ctx context.Context, database db.Handle, dataDir string, e
 		return err
 	}
 	defer func() { _ = engine.Close(context.WithoutCancel(ctx)) }()
-	var checkpoint []byte
-	var revision, epoch int64
-	if err := database.QueryRowContext(ctx, `SELECT checkpoint,checkpoint_revision,epoch FROM editor_replica_heads WHERE document_id=?`, evidence.DocumentID).Scan(&checkpoint, &revision, &epoch); err != nil {
+	head, updates, err := store.RecoveryReplica(ctx, evidence.DocumentID)
+	if err != nil {
 		return err
 	}
-	if epoch != evidence.Epoch {
+	if head.Epoch != evidence.Epoch {
 		return fmt.Errorf("retained editor epoch changed")
 	}
-	accepted, err := engine.Call(ctx, documentcore.Request{Action: "open", Handle: 1, Client: 1, Update: checkpoint})
+	accepted, err := engine.Call(ctx, documentcore.Request{Action: "open", Handle: 1, Client: 1, Update: head.Checkpoint})
 	if err != nil {
 		return err
 	}
-	rows, err := database.QueryContext(ctx, `SELECT update_bytes FROM editor_replica_updates WHERE document_id=? AND revision>? ORDER BY revision`, evidence.DocumentID, revision)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var update []byte
-		if err := rows.Scan(&update); err != nil {
-			return err
-		}
+	for _, update := range updates {
 		accepted, err = engine.Call(ctx, documentcore.Request{Action: "apply", Handle: 1, Update: update})
 		if err != nil {
 			return err
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	if accepted.Text != evidence.AcceptedText {
 		return fmt.Errorf("host CRDT checkpoint changed")

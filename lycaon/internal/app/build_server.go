@@ -291,7 +291,11 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		deps.Source.FileOperations.HoldBeforeWorkForTest(hold)
 	}
 	b.sessions.Manager.ToolContext.SetSourceMutations(sourceMutations)
-	editorDocuments := editordoc.New(editordoc.NewStore(b.storage.Database), b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects)
+	editorStore := editordoc.NewStoreAt(b.storage.Database, b.storage.Directory)
+	if err := db.MigrateRecoveryStorage(b.startup.ctx, b.storage.Database, "editor-v1", editorStore.SealLegacyRecovery); err != nil {
+		return err
+	}
+	editorDocuments := editordoc.New(editorStore, b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects)
 	if b.worker.merge != nil {
 		b.worker.merge.Documents = editorDocuments
 	}

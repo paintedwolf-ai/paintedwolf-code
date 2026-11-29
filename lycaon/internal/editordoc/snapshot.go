@@ -53,7 +53,7 @@ func (c savePublisher) pinCurrent(ctx context.Context, d *Document, pin *savePin
 func (c savePublisher) pinnedDocument(ctx context.Context, current *Document, revision int64) (*Document, error) {
 	s := c.s
 	var payload []byte
-	err := s.store.db.QueryRowContext(ctx, `SELECT payload FROM editor_document_snapshots WHERE document_id=? AND revision=?`, current.ID, revision).Scan(&payload)
+	err := s.store.db.QueryRowContext(ctx, `SELECT payload FROM editor_document_snapshots WHERE document_id=? AND revision=?`, current.ID, revision).Scan(s.store.bytes(&current.ID, &revision, "snapshot_payload", &payload))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrRevisionConflict
 	}

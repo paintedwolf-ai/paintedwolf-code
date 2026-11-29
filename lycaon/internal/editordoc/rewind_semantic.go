@@ -159,12 +159,12 @@ func (w semanticRewinder) semanticRewindUndos(ctx context.Context, d *Document, 
 	rows, err := s.store.db.QueryContext(ctx, `WITH selected AS (
   SELECT session_id,turn FROM session_source_turns WHERE session_id=? AND opening_message_id IN (SELECT value FROM json_each(?))
  )
- SELECT DISTINCT COALESCE(h.epoch,0),COALESCE(h.undo_bytes,X''),COALESCE(h.reverted_by,''),COALESCE(h.revision,0)
+ SELECT DISTINCT COALESCE(h.revision,0),COALESCE(h.epoch,0),COALESCE(h.undo_bytes,X''),COALESCE(h.reverted_by,'')
  FROM source_effects e JOIN source_effect_authors a ON a.effect_id=e.id
  JOIN selected t ON t.session_id=a.session_id AND t.turn=a.turn
  LEFT JOIN source_text_contributions c ON c.id=a.contribution_id
  LEFT JOIN editor_document_changes h ON h.document_id=c.document_id AND h.operation_id=c.operation_id AND h.document_id=?
- WHERE e.project_id=? AND e.file_id=? AND a.origin='agent' ORDER BY 4 DESC`, sessionID, string(encoded), d.ID, d.ProjectID, d.FileID)
+ WHERE e.project_id=? AND e.file_id=? AND a.origin='agent' ORDER BY 1 DESC`, sessionID, string(encoded), d.ID, d.ProjectID, d.FileID)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func (w semanticRewinder) semanticRewindUndos(ctx context.Context, d *Document, 
 	for rows.Next() {
 		var u semanticRewindUndo
 		var revision int64
-		if err := rows.Scan(&u.epoch, &u.bytes, &u.reverted, &revision); err != nil {
+		if err := rows.Scan(&revision, &u.epoch, s.store.bytes(&d.ID, &revision, "undo_bytes", &u.bytes), &u.reverted); err != nil {
 			return nil, err
 		}
 		if revision == 0 || u.epoch != epoch || (u.reverted == "" && len(u.bytes) == 0) {
