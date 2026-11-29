@@ -1,6 +1,10 @@
 package tools
 
 import (
+	"context"
+	"path/filepath"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 )
@@ -44,4 +48,20 @@ func SupportsNativeControlPlaneRead(command string) bool {
 	default:
 		return false
 	}
+}
+
+// ExactControlPlaneReadPath resolves an explicit native operand. Qualified
+// spelling is rebound against the current attachment before the file opens.
+func (tc ToolContext) ExactControlPlaneReadPath(ctx context.Context, operand string) string {
+	if filepath.IsAbs(operand) && filepath.Clean(operand) == operand {
+		return operand
+	}
+	if tc.Files.ResolveProtectedAttachment == nil || !strings.HasPrefix(operand, "@") {
+		return ""
+	}
+	path, err := tc.Files.ResolveProtectedAttachment(ctx, operand)
+	if err != nil {
+		return ""
+	}
+	return path
 }

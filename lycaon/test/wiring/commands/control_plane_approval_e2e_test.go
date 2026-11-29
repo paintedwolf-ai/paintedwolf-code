@@ -12,6 +12,39 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+func TestCommandReviewsExactProtectedAttachmentFromScratch(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
+	state, err := configdir.Root()
+	testutil.FailErr(t, "resolve isolated host state", err)
+	dir := filepath.Join(state, "review-attachment")
+	testutil.FailErr(t, "create protected attachment", os.Mkdir(dir, 0o700))
+	target := filepath.Join(dir, "fixture")
+	testutil.FailErr(t, "seed protected fixture", os.WriteFile(target, []byte("reviewed text"), 0o600))
+	s := p.withClientAt(t, dir, programModel(nil), wire.CreateSessionRequest{}, "")
+	project, err := p.h.Server.Sources.Workspace.ProjectRegistry.Get(t.Context(), s.project)
+	testutil.FailErr(t, "load protected project", err)
+	roots := project.SourceRoots()
+	if len(roots) != 1 || roots[0].Label == "" {
+		t.Fatalf("expected one named attachment, got %+v", roots)
+	}
+	operand := "@" + roots[0].Label + "/fixture"
+	p.models.use(s.session, programModel(map[string]any{"command": "cat '" + operand + "'"}))
+	cards := runCommandWithApprovals(t, s, "recommended")
+	if len(cards) != 1 {
+		t.Fatalf("expected one exact attachment review, got %d", len(cards))
+	}
+	plan := cards[0].ToolApproval.Plan
+	if plan.Subject.Kind != wire.ApprovalSubjectKindReadPathSet || len(plan.Subject.Targets) != 1 ||
+		plan.Subject.Targets[0].Label != target || !strings.HasPrefix(plan.Subject.Targets[0].Kind, "control_plane_") ||
+		len(plan.Options) != 1 || plan.Options[0].Rung != wire.ApprovalOptionRungOnce {
+		t.Fatalf("unexpected attachment review: %+v", plan)
+	}
+	if outcome := s.outcome(t, "program-1"); outcome.Status != 0 || outcome.Stdout != "reviewed text" {
+		t.Fatalf("reviewed attachment outcome: %+v", outcome)
+	}
+}
+
 func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")

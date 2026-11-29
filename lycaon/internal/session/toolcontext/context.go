@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -52,6 +53,17 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		base, err := m.projects.Get(ctx, tctx.Identity.ProjectID)
 		if err != nil {
 			return tools.ToolContext{}, err
+		}
+		if len(base.SourceRoots()) > 0 {
+			projectID := tctx.Identity.ProjectID
+			tctx.Files.ResolveProtectedAttachment = func(ctx context.Context, name string) (string, error) {
+				current, err := m.projects.Get(ctx, projectID)
+				if err != nil {
+					return "", err
+				}
+				path, _, err := projectpaths.ResolveProtectedAttachmentPath(current.SourceRoots(), name, false)
+				return path, err
+			}
 		}
 		if outside, ok := base.OutsideRef(); ok {
 			tctx.Source.OutsideRoot = outside
