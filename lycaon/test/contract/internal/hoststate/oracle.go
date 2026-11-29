@@ -473,7 +473,7 @@ func FreezeTurnAuthorityWithResources(
 		if state.TurnProfile.SurfaceID != "" {
 			// ProjectTurnTools depends only on resolved SurfaceID, active-run presence
 			// (and PhaseCoordinatorSurface under Ask), root count, posture/mode/overlay,
-			// spawn allowlist, loaded tools, and live resource presence.
+			// spawn allowlist, loaded tools, project identity, and live resource presence.
 			hasRun := state.RunContext.RunID != "" || state.TurnProfile.WorkflowActive
 			askPhaseSurf := ""
 			if state.SessionMode == api.SessionModeAsk && hasRun {
@@ -486,16 +486,15 @@ func FreezeTurnAuthorityWithResources(
 				}
 			}
 			cacheKey = fmt.Sprintf(
-				"cs|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s|jobs=%t|held=%t",
+				"cs|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s",
 				overlay.Catalog.Revision, state.SessionMode, state.Posture,
 				state.WebSearch, state.CommandExternalHidden, state.MCPState, state.RootCount,
 				state.TurnProfile.SurfaceID, hasRun, askPhaseSurf,
 				strings.Join(state.SpawnAllowlist, ","), sortedBoolKeys(state.Loaded),
-				resources.CommandJobs, resources.HeldCalls,
 			)
 		} else {
 			cacheKey = fmt.Sprintf(
-				"c|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s|%s|%s|%t|%t|%s|%+v|%s|jobs=%t|held=%t",
+				"c|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s|%s|%s|%t|%t|%s|%+v|%s",
 				overlay.Catalog.Revision, state.SessionMode, state.Posture,
 				state.WebSearch, state.CommandExternalHidden, state.MCPState, state.RootCount,
 				state.TurnProfile.SurfaceID, state.TurnProfile.WorkflowActive,
@@ -503,10 +502,9 @@ func FreezeTurnAuthorityWithResources(
 				state.RunContext.RunID, state.RunContext.WorkflowID, state.RunContext.PhaseCoordinatorSurface,
 				state.RunContext.PhaseHostHeld, state.RunContext.HasComposeDraft,
 				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
-				resources.CommandJobs, resources.HeldCalls,
 			)
 		}
-		cacheKey += fmt.Sprintf("|project-chat=%t", state.ProjectChat)
+		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v", state.ProjectChat, resources)
 		fullKey = fmt.Sprintf(
 			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,

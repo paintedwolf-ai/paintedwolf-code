@@ -1,13 +1,13 @@
 import { fireEvent, render } from "@solidjs/testing-library";
-import type { ActivityEvent, Message } from "../../api/types.ts";
-import { wireProject } from "../../api/mocks/project-fixture.ts";
-import { ChatTabChromeProvider } from "../../chat/composer/chat-tab-chrome.tsx";
-import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
-import { createAppStore } from "../../store/app-state.ts";
-import { createRecentsStore } from "../../store/recents-store.ts";
-import { stubClient } from "../../test/client-fixture.ts";
-import { mockProjectsStore } from "../../test/projects-fixture.ts";
-import { ChatView } from "./ChatView.tsx";
+import type { ActivityEvent, Message } from "../../../api/types.ts";
+import { wireProject } from "../../../api/mocks/project-fixture.ts";
+import { ChatTabChromeProvider } from "../../../chat/composer/chat-tab-chrome.tsx";
+import { setLycaonClientForTest } from "../../../platform/connection/app-connection.ts";
+import { createAppStore } from "../../../store/app-state.ts";
+import { createRecentsStore } from "../../../store/recents-store.ts";
+import { stubClient } from "../../../test/client-fixture.ts";
+import { mockProjectsStore } from "../../../test/projects-fixture.ts";
+import { ChatView } from "../ChatView.tsx";
 
 export const INCIDENT_SESSION = "session-incident-34";
 export const INCIDENT_PROJECT = "project-incident-34";

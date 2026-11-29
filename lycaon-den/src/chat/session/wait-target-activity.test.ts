@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { ActivityEvent, Message } from "../../api/types.ts";
 import { resolveThinkingActivityLabel } from "./thinking-activity-label.ts";
 import {
-  TERMINAL_WAIT_DELIVERY_LABEL,
   terminalWaitDeliveryLabel,
   waitLeaseForCall,
   hasImmediateWaitTransition,
   isPendingWaitPart,
   resolveBlockingHostPhaseLabel,
 } from "./wait-target-activity.ts";
+
+const TERMINAL_WAIT_DELIVERY_LABEL = "Command finished · waiting for result delivery";
 
 describe("wait-target-activity", () => {
   it("uses host delivery phases for the exact call and session", () => {

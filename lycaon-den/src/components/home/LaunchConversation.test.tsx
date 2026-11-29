@@ -10,6 +10,7 @@ import { memoryHomeOutbox } from "../../home/launch/home-outbox.ts";
 import type { LaunchChip } from "../../home/launch/home-launch-model.ts";
 import type { HomeLaunchController } from "../shell/home-launch-controller.ts";
 import { LaunchConversation } from "./LaunchConversation.tsx";
+import { PendingLaunches } from "./PendingLaunches.tsx";
 
 function controller(): HomeLaunchController {
   return {
@@ -106,4 +107,51 @@ describe("LaunchConversation", () => {
     render(() => <LaunchConversation launchId={id} controller={controller()} onOpenProviders={vi.fn()} />);
     expect(screen.getByTestId("pending-send-bubble").textContent).toContain("Proposed wording");
   });
+});
+
+it("reopens pending ideas by their saved identity and shows each recovery state", () => {
+  const onOpen = vi.fn();
+  render(() => <PendingLaunches onOpen={onOpen} />);
+  expect(screen.queryByTestId("pending-launches")).toBeNull();
+
+  const first = launch();
+  expect(screen.getByText("1 idea is starting")).toBeTruthy();
+  const second = submitHomeLaunch({
+    text: "", mode: "ask", compositionId: "attachment-composition", compositionRevision: 1,
+    chips: [{ kind: "bytes", itemId: "notes", name: "notes.txt", mime: "text/plain", byteLength: 8, snapshot: "ready" }],
+  }, () => undefined);
+  const third = submitHomeLaunch({
+    text: "\n  Compare plans  \nNext line", mode: "ask", compositionId: "review-composition", compositionRevision: 1,
+    chips: [],
+  }, () => undefined);
+  expect(screen.getByText("3 ideas are starting")).toBeTruthy();
+
+  setLaunchRuntime(first, { blocker: { code: "engine_offline" } });
+  setLaunchRuntime(second, { blocker: { code: "stopped" } });
+  setLaunchRuntime(third, { blocker: { code: "provider", message: "Choose a model" } });
+
+  fireEvent.click(screen.getByRole("button", { name: "notes.txt — Stopped" }));
+  expect(onOpen).toHaveBeenCalledWith(second);
+  expect(screen.getByRole("button", { name: /tic tac game.*Waiting for the engine/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Compare plans — Needs attention" })).toBeTruthy();
+});
+
+it("keeps the right recovery action for a blocked or deleted chat", () => {
+  const id = launch();
+  const actions = controller();
+  render(() => <LaunchConversation launchId={id} controller={actions} onOpenProviders={vi.fn()} />);
+  setLaunchRuntime(id, { blocker: { code: "host_outdated" } });
+  expect(screen.getByTestId("launch-action-copy").textContent).toBe("Copy idea");
+  setLaunchRuntime(id, { blocker: { code: "host_failed", failure: "draft_workspace_occupied", resumable: false } });
+  fireEvent.click(screen.getByTestId("launch-action-start_again"));
+  expect(actions.startAgain).toHaveBeenCalledWith(id);
+  setLaunchRuntime(id, { blocker: { code: "host_failed", failure: "unknown", resumable: true } });
+  fireEvent.click(screen.getByTestId("launch-action-retry"));
+  expect(actions.retry).toHaveBeenCalledWith(id);
+  setLaunchRuntime(id, { blocker: { code: "chat_failed" } });
+  fireEvent.click(screen.getByTestId("launch-action-open_chat"));
+  expect(actions.openChat).toHaveBeenCalledWith(id);
+  setLaunchRuntime(id, { blocker: { code: "retired" } });
+  fireEvent.click(screen.getByTestId("launch-action-remove"));
+  expect(actions.discard).toHaveBeenCalledWith(id);
 });

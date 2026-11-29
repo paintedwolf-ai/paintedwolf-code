@@ -17,7 +17,6 @@ import {
   formatThinkingLabel,
   resolveThinkingActivityLabel,
   selectThinkingActivityCandidate,
-  waitConditionsLabel,
 } from "./thinking-activity-label.ts";
 
 function assistantWithTool(
@@ -99,7 +98,6 @@ describe("thinking-activity-label", () => {
   });
 
   it("labels the host's selected triggers and ignores unadmitted wait arguments", () => {
-    expect(waitConditionsLabel(["process_done"])).toBe("Waiting for a command to finish");
     const messages = [assistantWithTool("a1", "wait", {
       reason: "parallel scouts finishing survey",
       conditions: [{ kind: "process_done" }],
@@ -112,6 +110,13 @@ describe("thinking-activity-label", () => {
         tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["all_workers_idle"],
       }],
     })).toBe("Waiting for workers...");
+    expect(resolveThinkingActivityLabel({
+      messages,
+      activities: [{
+        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
+        tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["process_done"],
+      }],
+    })).toBe("Waiting for a command to finish...");
   });
 
   describe("cut marker vs thinking dots", () => {

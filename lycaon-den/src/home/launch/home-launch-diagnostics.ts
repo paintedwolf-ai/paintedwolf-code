@@ -1,7 +1,7 @@
 import { recordPerfDiagnostic } from "../../chat/stream/den-main-thread-perf.ts";
 
 /** Points on the way from Home submission to the chat's first turn. */
-export type LaunchMark = "submit" | "first_render" | "local_commit" | "binding" | "admission";
+type LaunchMark = "submit" | "first_render" | "local_commit" | "binding" | "admission";
 
 const marks = new Map<string, Map<LaunchMark, number>>();
 

@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestLookupKnownHostKeysAndHashedEntries(t *testing.T) {
+func TestObserveKnownHostKeySupportsOpenSSHMatching(t *testing.T) {
 	_, priv1, err := ed25519.GenerateKey(rand.Reader)
 	testutil.FailErr(t, "key1", err)
 	signer1, err := ssh.NewSignerFromKey(priv1)
@@ -30,6 +30,12 @@ func TestLookupKnownHostKeysAndHashedEntries(t *testing.T) {
 	testutil.FailErr(t, "signer2", err)
 	pub2B64 := base64.StdEncoding.EncodeToString(signer2.PublicKey().Marshal())
 
+	_, revokedPriv, err := ed25519.GenerateKey(rand.Reader)
+	testutil.FailErr(t, "revoked key", err)
+	revoked, err := ssh.NewSignerFromKey(revokedPriv)
+	testutil.FailErr(t, "revoked signer", err)
+	revokedB64 := base64.StdEncoding.EncodeToString(revoked.PublicKey().Marshal())
+
 	salt := []byte("0123456789abcdef0123")
 	mac := hmac.New(sha1.New, salt)
 	_, _ = mac.Write([]byte("[hashed.example]:2222"))
@@ -40,36 +46,37 @@ func TestLookupKnownHostKeysAndHashedEntries(t *testing.T) {
 		"# comment",
 		"git.example,[git.example]:22 ssh-ed25519 " + pub1B64,
 		"*.corp.example,!blocked.corp.example ssh-ed25519 " + pub1B64,
-		"@revoked revoked.example ssh-ed25519 " + pub1B64,
+		"@revoked revoked.example ssh-ed25519 " + revokedB64,
 		hashedToken + " ssh-ed25519 " + pub2B64,
 	}, "\n") + "\n"
 	testutil.FailErr(t, "write known_hosts", os.WriteFile(knownFile, []byte(content), 0o600))
 
-	entries := LookupKnownHostKeys([]string{knownFile}, "git.example", 22)
-	if len(entries) != 1 {
-		t.Fatalf("git.example entries = %d, want 1", len(entries))
-	}
-	matched, conflicted := MatchesKnownHostKey(entries, "ssh-ed25519", signer1.PublicKey().Marshal())
-	if !matched || conflicted {
-		t.Fatalf("matching key reported matched=%v conflicted=%v", matched, conflicted)
-	}
-	matched, conflicted = MatchesKnownHostKey(entries, "ssh-ed25519", signer2.PublicKey().Marshal())
-	if matched || !conflicted {
-		t.Fatalf("conflicting key reported matched=%v conflicted=%v", matched, conflicted)
-	}
-
-	if got := LookupKnownHostKeys([]string{knownFile}, "blocked.corp.example", 22); len(got) != 0 {
-		t.Fatalf("negated host matched: %+v", got)
-	}
-	if got := LookupKnownHostKeys([]string{knownFile}, "allowed.corp.example", 22); len(got) != 1 {
-		t.Fatalf("wildcard host missed: %+v", got)
-	}
-	if got := LookupKnownHostKeys([]string{knownFile}, "revoked.example", 22); len(got) != 0 {
-		t.Fatalf("revoked host matched: %+v", got)
-	}
-	hashedEntries := LookupKnownHostKeys([]string{knownFile}, "hashed.example", 2222)
-	if len(hashedEntries) != 1 {
-		t.Fatalf("hashed [host]:port missed: %+v", hashedEntries)
+	for _, tc := range []struct {
+		host      string
+		port      uint16
+		presented ssh.PublicKey
+		expected  ssh.PublicKey
+	}{
+		{"git.example", 22, signer1.PublicKey(), nil},
+		{"git.example", 22, signer2.PublicKey(), signer1.PublicKey()},
+		{"allowed.corp.example", 22, signer2.PublicKey(), signer1.PublicKey()},
+		{"blocked.corp.example", 22, signer2.PublicKey(), nil},
+		{"revoked.example", 22, revoked.PublicKey(), nil},
+		{"hashed.example", 2222, signer1.PublicKey(), signer2.PublicKey()},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			got := ObserveKnownHostKey([]string{knownFile}, tc.host, tc.port, tc.presented.Marshal())
+			if got.PresentedFingerprint != ssh.FingerprintSHA256(tc.presented) {
+				t.Fatalf("lost presented key: %+v", got)
+			}
+			if tc.expected == nil {
+				if got.KnownFingerprint != "" || got.KnownFile != "" {
+					t.Fatalf("unexpected key conflict: %+v", got)
+				}
+			} else if got.KnownFingerprint != ssh.FingerprintSHA256(tc.expected) || got.KnownFile != knownFile {
+				t.Fatalf("missing known key conflict: %+v", got)
+			}
+		})
 	}
 }
 

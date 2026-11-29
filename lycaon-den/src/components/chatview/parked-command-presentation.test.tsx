@@ -5,7 +5,6 @@ import * as toolResults from "../../chat/session/thinking-tool-result-index.ts";
 import * as transcriptRows from "../../chat/session/transcript-tool-call-rows.ts";
 import { COMPOSER_STATUS_HIDE_SETTLE_MS } from "../../chat/composer/composer-status-settle.ts";
 import { THINKING_LABEL_HOLD_MS } from "../../chat/session/thinking-label-hold.ts";
-import { TERMINAL_WAIT_DELIVERY_LABEL } from "../../chat/session/wait-target-activity.ts";
 import {
   applyBackgroundProcessEvent,
   applyBackgroundProcessOutputs,
@@ -27,7 +26,7 @@ import {
   waitAssistantMessage,
   waitRunningActivity,
   waitSettledResult,
-} from "./parked-command-fixtures.tsx";
+} from "./test/parked-command-fixtures.tsx";
 
 const call: Message = {
   id: "assistant", role: "assistant", origin: "model", authority: "none", trust_tier: "trusted",
@@ -85,6 +84,8 @@ afterEach(() => {
   setLycaonClientForTest(null);
   vi.useRealTimers();
 });
+
+const TERMINAL_WAIT_DELIVERY_LABEL = "Command finished · waiting for result delivery";
 
 describe("parked command presentation", () => {
   it("shows the host reason through the existing wait lane", () => {

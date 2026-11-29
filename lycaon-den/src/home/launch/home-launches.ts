@@ -102,7 +102,7 @@ export async function refreshHomeLaunches(): Promise<void> {
   adoptManifest(await outbox().read());
 }
 
-export type HomeSubmission = {
+type HomeSubmission = {
   text: string;
   mode: SessionMode;
   chips: LaunchChip[];

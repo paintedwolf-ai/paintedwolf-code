@@ -1,7 +1,7 @@
 import type { ActivityEvent, TurnLoadTrigger } from "../../api/types.ts";
 import type { ToolPartView } from "../tool/tool-part-model.ts";
 
-export const TERMINAL_WAIT_DELIVERY_LABEL = "Command finished · waiting for result delivery";
+const TERMINAL_WAIT_DELIVERY_LABEL = "Command finished · waiting for result delivery";
 
 const DECIDING_LABELS: Record<TurnLoadTrigger, string> = {
   turn: "Local AI is deciding what to load",
@@ -33,7 +33,7 @@ export function waitLeaseForCall(
   );
 }
 
-export function isDeliveringWait(activity: ActivityEvent | undefined): boolean {
+function isDeliveringWait(activity: ActivityEvent | undefined): boolean {
   return activity?.wait_delivery === "report_pending" || activity?.wait_delivery === "delivering";
 }
 

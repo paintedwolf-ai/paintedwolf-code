@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../../platform/runtime.ts";
 import { emptyManifest, reachableItemIds, type HomeOutboxManifest, type PathFingerprint } from "./home-launch-model.ts";
 
-export type CommitOutcome =
+type CommitOutcome =
   | { committed: true; manifest: HomeOutboxManifest }
   | { committed: false; manifest: HomeOutboxManifest };
 
@@ -20,7 +20,7 @@ export interface HomeOutbox {
   fingerprint(path: string): Promise<PathFingerprint | undefined>;
 }
 
-export class HomeOutboxFormatError extends Error {}
+class HomeOutboxFormatError extends Error {}
 
 function validManifest(value: unknown): HomeOutboxManifest {
   if (value == null) return emptyManifest();
@@ -177,8 +177,4 @@ export function homeOutbox(): HomeOutbox {
   if (isTauriRuntime()) return nativeOutbox;
   if (typeof indexedDB !== "undefined") return browserOutbox;
   return (override = memoryHomeOutbox());
-}
-
-export function setHomeOutboxForTest(outbox: HomeOutbox | undefined): void {
-  override = outbox;
 }

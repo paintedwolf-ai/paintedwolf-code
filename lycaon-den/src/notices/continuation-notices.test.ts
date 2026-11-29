@@ -1,6 +1,6 @@
 import type { ActionContinuation } from "../api/types.ts";
 import { afterEach, expect, it, vi } from "vitest";
-import { applyActionContinuation, applyContinuationNotice, currentContinuationId, noteContinuationHostBoot, resetContinuationNotices, restartedContinuation } from "./continuation-notices.ts";
+import { applyActionContinuation, applyContinuationNotice, currentContinuationId, noteContinuationHostBoot, resetContinuationNotices } from "./continuation-notices.ts";
 import { noticeAction, registerSessionPromptActions, resetNoticeActionSinksForTest } from "./notice-actions.ts";
 import { selectSessionNotices } from "./notice-select.ts";
 import { createNoticeStore, registerNoticePublisher } from "./notice-store.ts";
@@ -59,20 +59,20 @@ it("settles pending work exactly once when the same host reconnects with a new b
   expect(selectSessionNotices(store.index(), "s")).toHaveLength(0);
 
   noteContinuationHostBoot("install", "boot-two");
-  expect(restartedContinuation("s")).toMatchObject({
-    continuation_id: "old", state: "not_continued", reason: "host_restarted",
-  });
-  expect(restartedContinuation("other")).toBeUndefined();
+  expect(currentContinuationId("other")).toBeUndefined();
   expect(currentContinuationId("s")).toBe("old");
-  expect(selectSessionNotices(store.index(), "s")).toHaveLength(1);
-  const first = restartedContinuation("s")?.resolved_at;
-  expect(first).toBeTruthy();
+  const first = selectSessionNotices(store.index(), "s");
+  expect(first).toHaveLength(1);
+  expect(first[0]).toMatchObject({
+    code: "coordinator_not_continued",
+    message: "The host restarted before the coordinator could continue.",
+  });
 
   applyActionContinuation("p", action);
   applyActionContinuation("p", { ...action, boot_id: "boot-two", continuation_id: "new" });
   noteContinuationHostBoot("install", "boot-two");
-  expect(restartedContinuation("s")?.resolved_at).toBe(first);
-  expect(selectSessionNotices(store.index(), "s")).toHaveLength(1);
+  expect(currentContinuationId("s")).toBe("old");
+  expect(selectSessionNotices(store.index(), "s")).toEqual(first);
 
   applyActionContinuation("p", { ...action, boot_id: "boot-two", continuation_id: "new", state: "continued" });
   expect(selectSessionNotices(store.index(), "s")).toHaveLength(0);

@@ -1,5 +1,5 @@
-import { transcriptToolTarget, visibleTranscriptToolTarget } from "./activity-group-anchors.ts";
 // @vitest-environment jsdom
+import { measureActivityGroupMemberOffsetPx, transcriptToolTarget, visibleTranscriptToolTarget } from "./activity-group-anchors.ts";
 import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
@@ -313,3 +313,37 @@ describe("regrouped activity span anchors", () => {
   });
 });
 
+
+it("keeps the scroll anchor on a regrouped command or checkpoint", () => {
+  const root = document.createElement("div");
+  root.innerHTML = `
+    <div data-msg-id="activity-group:command">
+      <div data-testid="activity-group-card">
+        <section data-activity-group-section="activities">
+          <div data-activity-entry-key="first"></div>
+          <div data-activity-entry-key="second"></div>
+        </section>
+        <section data-activity-group-section="approvals">
+          <div data-checkpoint-id="review"></div>
+        </section>
+      </div>
+    </div>
+  `;
+  const tops = [
+    ["[data-msg-id]", 100],
+    ['[data-testid="activity-group-card"]', 110],
+    ['[data-activity-group-section="activities"]', 135],
+    ['[data-activity-entry-key="first"]', 150],
+    ['[data-activity-entry-key="second"]', 174],
+    ['[data-activity-group-section="approvals"]', 210],
+  ] as const;
+  for (const [selector, top] of tops) {
+    root.querySelector(selector)!.getBoundingClientRect = () => ({ top }) as DOMRect;
+  }
+  const key = "activity-group:command";
+  expect(measureActivityGroupMemberOffsetPx(root, key, "second", true, true, true)).toBe(59);
+  expect(measureActivityGroupMemberOffsetPx(root, key, "second", false, true, true)).toBe(35);
+  expect(measureActivityGroupMemberOffsetPx(root, key, "first", true, false, true)).toBe(50);
+  expect(measureActivityGroupMemberOffsetPx(root, key, "checkpoint:review", true, true, false)).toBe(100);
+  expect(measureActivityGroupMemberOffsetPx(root, key, "missing", true, true, false)).toBeUndefined();
+});

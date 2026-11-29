@@ -7,8 +7,8 @@ import { liveCommandProgram } from "./command-activity-live.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { ByteCache, retainedValueBytes } from "../../utils/byte-cache.ts";
 
-export const COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_ENTRIES = 32;
-export const COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_BYTES = 512 * 1024;
+const COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_ENTRIES = 32;
+const COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_BYTES = 512 * 1024;
 
 type ClientSnapshotCache = {
   inFlight: Map<string, Promise<CommandProgramReceipt>>;
