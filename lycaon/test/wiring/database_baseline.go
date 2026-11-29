@@ -37,6 +37,7 @@ func cloneDatabaseBaseline(t testing.TB, path string) {
 }
 
 func buildDatabaseBaseline() {
+	_, _ = os.Stderr.WriteString("TE02_OPERATION empty_schema\n")
 	dir, err := os.MkdirTemp("", "paintedwolf-test-db-baseline-")
 	if err != nil {
 		databaseBaselineErr = err

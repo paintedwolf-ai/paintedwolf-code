@@ -382,6 +382,8 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	t.Logf("%d commit points:\n%s", len(points), strings.Join(points, "\n"))
 	t.Logf("%d recovery entries settled over two boots:\n%s", len(reference.recovered), strings.Join(slices.Compact(reference.recovered), "\n"))
 	requirePinnedCommitPoints(t, points)
+	points = []string{points[0], points[len(points)/2], points[len(points)-1]}
+	logCrashOperations(t, clean, boot)
 
 	runs := killAndBoot(t, points)
 	for i, point := range points {
@@ -392,8 +394,18 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 				t.Fatalf("turn child exited %d, not at the commit point\n%s", run.kill.code, run.kill.output)
 			}
 			checkCrashRun(t, readCrashRun(t, run.dir, run.boot), reference)
+			logCrashOperations(t, run.kill, run.boot)
 		})
 	}
+}
+
+func logCrashOperations(t *testing.T, turn, boot crashChild) {
+	t.Helper()
+	t.Logf("TE02_COUNTS turn_shell=%d boot_shell=%d turn_schema=%d boot_schema=%d",
+		strings.Count(turn.output, "TE02_OPERATION login_shell\n"),
+		strings.Count(boot.output, "TE02_OPERATION login_shell\n"),
+		strings.Count(turn.output, "TE02_OPERATION empty_schema\n"),
+		strings.Count(boot.output, "TE02_OPERATION empty_schema\n"))
 }
 
 // requirePinnedCommitPoints fails when the turn gains, loses or reshapes a
