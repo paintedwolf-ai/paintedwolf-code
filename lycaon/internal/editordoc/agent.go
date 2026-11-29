@@ -129,10 +129,13 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 			_ = metaRows.Close()
 			return DirtyRootDrafts{}, err
 		}
+		if !s.store.memory {
+			docBytes = editorPlainBytes(docBytes)
+		}
 		overDocs := maxDocs > 0 && len(admittedIDs) >= maxDocs
 		overDocBytes := maxDocBytes > 0 && docBytes > maxDocBytes
 		overTotalBytes := maxTotalBytes > 0 && totalBytes+docBytes > maxTotalBytes
-		if overDocs || overDocBytes || overTotalBytes {
+		if docBytes < 0 || overDocs || overDocBytes || overTotalBytes {
 			out.OmittedPaths = append(out.OmittedPaths, rel)
 			continue
 		}
@@ -153,7 +156,7 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 		return DirtyRootDrafts{}, err
 	}
 	draftRows, err := tx.QueryContext(ctx,
-		`SELECT path, draft FROM editor_documents WHERE id IN (SELECT value FROM json_each(?)) ORDER BY path, id`,
+		`SELECT id, path, draft FROM editor_documents WHERE id IN (SELECT value FROM json_each(?)) ORDER BY path, id`,
 		string(ids),
 	)
 	if err != nil {
@@ -162,8 +165,13 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 	defer func() { _ = draftRows.Close() }()
 	out.Drafts = make([]DirtyRootDraft, 0, len(admittedIDs))
 	for draftRows.Next() {
+		var id string
 		var item DirtyRootDraft
-		if err := draftRows.Scan(&item.Path, &item.Draft); err != nil {
+		if err := draftRows.Scan(&id, &item.Path, s.store.text(&id, "draft", &item.Draft)); err != nil {
+			if errors.Is(err, ErrRecoveryUnavailable) {
+				out.OmittedPaths = append(out.OmittedPaths, item.Path)
+				continue
+			}
 			return DirtyRootDrafts{}, err
 		}
 		out.Drafts = append(out.Drafts, item)

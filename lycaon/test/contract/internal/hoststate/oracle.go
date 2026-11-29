@@ -506,6 +506,7 @@ func FreezeTurnAuthorityWithResources(
 				resources.CommandJobs, resources.HeldCalls,
 			)
 		}
+		cacheKey += fmt.Sprintf("|project-chat=%t", state.ProjectChat)
 		fullKey = fmt.Sprintf(
 			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
@@ -628,6 +629,7 @@ func buildCoordinatorTurnInputs(
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       bundle.exec.Metadata,
 		ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
+		ProjectChat:      func(context.Context, *api.Session) bool { return state.ProjectChat },
 	})
 	deps := promptloop.ContextDeps{
 		Tools:  bundle.reg,
