@@ -43,7 +43,7 @@ var groundingEscalation = []invariants.Invariant{{
 
 		calls := 0
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			ast.Inspect(f.AST, func(n ast.Node) bool {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok || invariants.CalleeName(call) != "IsEscalated" {
 					return true

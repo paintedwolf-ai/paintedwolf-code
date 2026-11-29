@@ -56,7 +56,7 @@ var citationSurfaces = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		calls := 0
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			f.Calls(f.AST, func(call *ast.CallExpr, pkg, name string) {
+			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
 				isEvidenceResolve := pkg == "github.com/lycaon/lycaon/internal/evidence" && (name == "Resolve" || name == "ResolveObservation")
 				isCitationParse := pkg == "github.com/lycaon/lycaon/internal/citationmd" && name == "Parse"
 				if !isEvidenceResolve && !isCitationParse {
