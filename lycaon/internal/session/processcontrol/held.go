@@ -38,6 +38,7 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 	if _, err := m.recordReport(context.Background(), sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
 		return
 	}
+	observeProcessReportDelivery(sessionID, fact.Handle, fact.OccurrenceID, "held:"+fact.Handle, publishedAt)
 	if m.watches != nil {
 		_, _ = m.watches.RecordProcessDone(context.Background(), sessionID, fact)
 	}
