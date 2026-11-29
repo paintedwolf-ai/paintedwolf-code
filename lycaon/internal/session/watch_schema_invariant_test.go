@@ -19,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -225,7 +227,11 @@ func TestWatchConditionOfferMatchesRegistrationAcrossProfiles(t *testing.T) {
 			allowed[profile.ID][kind] = true
 		}
 	}
-	testutil.FailErr(t, "register watch", watch.RegisterWatchTools(rt.Registry, watch.ToolDeps{ProfileConditions: allowed}))
+	database := testdbfixture.Open(t, "watch-schema-registration.db")
+	store := watch.NewStore(database, nil)
+	testutil.FailErr(t, "register watch", watch.RegisterWatchTools(rt.Registry, watch.ToolDeps{
+		Store: store, ProfileConditions: allowed,
+	}))
 	registration, ok := rt.Registry.Definition("watch")
 	if !ok {
 		t.Fatal("watch registration missing")
@@ -265,13 +271,15 @@ func TestWatchConditionOfferMatchesRegistrationAcrossProfiles(t *testing.T) {
 				}
 				kinds, _ := extractWatchSchemaFacts(t, offered)
 				invocation := tools.ToolContext{
-					Identity: tools.InvocationIdentity{Agent: profile.ID, ProjectID: "project", SessionID: "session"},
+					Identity: tools.InvocationIdentity{Agent: profile.ID, ProjectID: testdbseed.DefaultProjectID},
 					Source:   tools.InvocationSource{Roots: access.roots},
 					Local:    tools.InvocationLocal{LoopbackConnectGranted: true, LoopbackConnectPorts: []uint16{8080}},
 				}
 				allKinds := slices.Concat(vocabulary, kinds)
 				slices.Sort(allKinds)
 				for _, kind := range slices.Compact(allKinds) {
+					invocation.Identity.SessionID = profile.ID + ":" + access.name + ":" + kind
+					testdbseed.InsertSession(t, database, invocation.Identity.SessionID, testdbseed.DefaultProjectID)
 					args := map[string]any{"conditions": []any{watchConditionExample(kind)}}
 					_, err := registration.Handler(ctx, args, invocation)
 					if got, admitted := slices.Contains(kinds, kind), err == nil; got != admitted {
