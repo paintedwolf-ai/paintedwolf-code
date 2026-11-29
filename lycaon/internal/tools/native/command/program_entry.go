@@ -254,7 +254,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	outputs, scope, screening := run.capture.Outputs, run.capture.Scope, run.capture.Screening
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(), ToolContext: tc})
+	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{
+		Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(),
+		ToolContext: tc, reviewPathRefusals: r.PathRefusals,
+	})
 	if err != nil {
 		return "", err
 	}

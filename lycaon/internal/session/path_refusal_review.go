@@ -21,6 +21,15 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 		return
 	}
 	var reviews preparedPathReviews
+	var claims []string
+	published := false
+	defer func() {
+		if !published {
+			for _, key := range claims {
+				b.pathReviewClaims.Delete(key)
+			}
+		}
+	}()
 	type reviewKey struct {
 		recovery confine.RefusalRecovery
 		path     string
@@ -36,6 +45,7 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			continue
 		}
 		seen[key] = true
+		before := len(reviews)
 		switch refusal.Recovery {
 		case confine.RecoverReadPath:
 			_, _ = b.authorizeReadPath(ctx, command.SandboxReadPathAsk{
@@ -50,6 +60,15 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			ask.ProposedWriteRoot = path
 			_, _ = b.authorizeWriteRoot(ctx, ask, reviews.prepare)
 		}
+		if len(reviews) == before {
+			continue
+		}
+		claim := strings.Join([]string{in.SessionID, in.ToolCallID, string(refusal.Recovery), path}, "\x00")
+		if _, exists := b.pathReviewClaims.LoadOrStore(claim, struct{}{}); exists {
+			reviews = reviews[:before]
+			continue
+		}
+		claims = append(claims, claim)
 	}
 	if len(reviews) == 0 || ctx.Err() != nil {
 		return
@@ -69,7 +88,8 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	req.ProposedAction, req.ApprovalPlan, req.Decision = &action, plan, decision
 	req.ApprovalMatches = plan.Presentation.ApprovalRules
 	req.ReviewKeys = hitl.PreparedReviewKeys(reviews)
-	_, _ = b.Checkpoints.RequestCheckpoint(ctx, req)
+	_, err = b.Checkpoints.RequestCheckpoint(ctx, req)
+	published = err == nil
 }
 
 func reviewedRefusalPath(refusal confine.SandboxRefusal) string {
