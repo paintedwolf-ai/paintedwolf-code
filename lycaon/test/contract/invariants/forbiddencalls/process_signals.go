@@ -21,7 +21,7 @@ var processSignals = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		checkSignalLintConfig(r)
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd") {
-			f.Calls(f.AST, func(call *ast.CallExpr, pkg, name string) {
+			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
 				switch {
 				case pkg == "syscall" && name == "Kill",
 					pkg == "golang.org/x/sys/unix" && (name == "Kill" || name == "Killpg" || name == "PidfdSendSignal"),
