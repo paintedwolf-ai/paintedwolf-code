@@ -219,7 +219,7 @@ func TestNetworkAndProcessRefusalsRouteToTheirCapability(t *testing.T) {
 // refusal the profile makes goes unattributed; an unbound one carries none.
 func TestBoundProfileTagsEveryDenyRule(t *testing.T) {
 	_, project := projectRules(t)
-	c := Confinement{Roots: []string{project}, Network: NetworkDeny, refusalTag: testTag}
+	c := Confinement{Roots: []string{project}, Network: NetworkDeny, actionBinding: actionBinding{refusalTag: testTag}}
 	profile, err := BuildSeatbeltProfile(c)
 	testutil.FailErr(t, "build tagged profile", err)
 	tag := `(with message "` + refusalTagPrefix + testTag + `")`

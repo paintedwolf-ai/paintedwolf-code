@@ -135,6 +135,7 @@ func (b Boundary) DeniesDirectSockets() bool {
 
 // Confinement describes the box for one command.
 type Confinement struct {
+	actionBinding
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
@@ -157,8 +158,6 @@ type Confinement struct {
 	SocketGrants []SocketGrant
 	// HostServicePaths are host-served sockets admitted by exact path.
 	HostServicePaths []string
-	// socketEndpoints are compiled from retained action authority, never input.
-	socketEndpoints map[string]string
 	// DroppedSocketGrants records rejected socket grants.
 	DroppedSocketGrants []SocketGrantDrop
 	// ProtectedWriteGrants are approved protected-path write transactions.
@@ -182,13 +181,6 @@ type Confinement struct {
 	// LineageID names the descendants this action answers for. It attributes
 	// mediated connections and never appears in a child environment.
 	LineageID string
-	// lineage is the live descendant handle; BindAction opens it.
-	lineage *lineage.Lineage
-	// sessionSocketOwner binds a launch's private socket custody to the chat.
-	sessionSocketOwner sessionSocketOwner
-	// refusalTag names the bound action in every deny rule, so the kernel's
-	// refusal reports reach its lease. BindAction mints it.
-	refusalTag string
 	// SocksProxyEnv enables mediated non-HTTP TCP routing.
 	SocksProxyEnv bool
 	// DirectIPPermits narrows direct IP by transport and port.
@@ -206,6 +198,18 @@ type Confinement struct {
 	// Process sets resource limits and signal dispositions the target
 	// starts with; they narrow the process, never the boundary.
 	Process ProcessAttributes
+}
+
+type actionBinding struct {
+	// socketEndpoints are compiled from retained action authority, never input.
+	socketEndpoints map[string]string
+	// lineage is the live descendant handle; BindAction opens it.
+	lineage *lineage.Lineage
+	// sessionSocketOwner binds a launch's private socket custody to the chat.
+	sessionSocketOwner sessionSocketOwner
+	// refusalTag names the bound action in every deny rule, so the kernel's
+	// refusal reports reach its lease. BindAction mints it.
+	refusalTag string
 }
 
 type sessionSocketOwner struct {
