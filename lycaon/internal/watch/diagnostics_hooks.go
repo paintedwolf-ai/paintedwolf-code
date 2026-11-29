@@ -77,8 +77,21 @@ type deliveryBoundarySnapshot struct {
 // delivery ID, and historical stop fence) are captured inline, and any
 // cross-delivery/claim reads run on the observer's bounded background worker
 // using the observer-owned context.
+type diagnosticObserver interface {
+	Submit(watchdiag.Observation) bool
+	SubmitTask(watchdiag.Task) bool
+}
+
+func defaultDiagnostics() diagnosticObserver {
+	if observer := watchdiag.DefaultObserver(); observer != nil {
+		return observer
+	}
+	return nil
+}
+
 func observeCommittedDeliveryBoundary(
 	s *Store,
+	observer diagnosticObserver,
 	routedSessionID, routedWorkerJobID, deliveryID, deliveryKind string,
 	watchOriginatedTurn bool,
 	regOwners map[string]regOwnerFact,
@@ -86,9 +99,6 @@ func observeCommittedDeliveryBoundary(
 	batch CollectedBatch,
 	admittedAt time.Time,
 ) {
-	if !watchdiag.Enabled() || !s.Configured() {
-		return
-	}
 	snap := deliveryBoundarySnapshot{
 		routedSessionID:     strings.TrimSpace(routedSessionID),
 		routedWorkerJobID:   strings.TrimSpace(routedWorkerJobID),
@@ -109,7 +119,7 @@ func observeCommittedDeliveryBoundary(
 		firstWatch = snap.matches[0].WatchID
 		firstHandle = snap.matches[0].Handle
 	}
-	watchdiag.ObserveTask(watchdiag.Task{
+	observer.SubmitTask(watchdiag.Task{
 		SessionID: snap.routedSessionID,
 		WatchID:   firstWatch,
 		Handle:    firstHandle,

@@ -71,7 +71,7 @@ func TestDeduplicatesAndBoundsLocalReport(t *testing.T) {
 	}
 	obs.Close()
 
-	rep := obs.Report()
+	rep := obs.reportSnapshot()
 	if rep.Capacity != 3 {
 		t.Fatalf("report capacity = %d, want 3", rep.Capacity)
 	}
@@ -142,7 +142,7 @@ func TestBoundedQueueOverflowRecordsDropsWithoutBlocking(t *testing.T) {
 	closeGate()
 	obs.Close()
 
-	if stats := obs.Stats(); stats.Dropped != int64(dropped) {
+	if stats := obs.stats(); stats.Dropped != int64(dropped) {
 		t.Fatalf("stats.Dropped = %d, want %d", stats.Dropped, dropped)
 	}
 
@@ -217,7 +217,7 @@ func TestSubmitTaskOverflowPerformsZeroFetchesAndErrorsEmitObservationLoss(t *te
 	if overflowFetches.Load() != 0 {
 		t.Fatalf("expected 0 fetches for dropped tasks, got %d", overflowFetches.Load())
 	}
-	rep := obs.Report()
+	rep := obs.reportSnapshot()
 	sawLoss := false
 	for _, f := range rep.Findings {
 		if f.RuleID == RuleObservationLoss && f.Disposition == DispositionIncomplete && f.WatchID == "watch-err" {
@@ -321,7 +321,7 @@ func runSyntheticWatchWorkload(base time.Time, diagEnabled bool) (workloadCounts
 		Observe(snapshot)
 	}
 	obs.Close()
-	return counts, obs.Report()
+	return counts, obs.reportSnapshot()
 }
 
 func TestEnabledAndDisabledParityByCount(t *testing.T) {
@@ -335,5 +335,42 @@ func TestEnabledAndDisabledParityByCount(t *testing.T) {
 	}
 	if disabledReport.TotalFindings != 0 || enabledReport.TotalFindings != 0 {
 		t.Fatalf("expected 0 findings on clean parity workload, disabled=%+v enabled=%+v", disabledReport, enabledReport)
+	}
+}
+
+// Stats returns the current enqueued, dropped, emitted, deduplicated, and
+// evicted counts.
+func (o *Observer) stats() Stats {
+	if o == nil {
+		return Stats{}
+	}
+	return Stats{
+		Enqueued:     o.enqueued.Load(),
+		Dropped:      o.dropped.Load(),
+		Emitted:      o.emitted.Load(),
+		Deduplicated: o.deduplicated.Load(),
+		Evicted:      o.evicted.Load(),
+	}
+}
+
+// Report returns a bounded, deduplicated snapshot of retained local findings.
+func (o *Observer) reportSnapshot() LocalReport {
+	if o == nil || !o.enabled {
+		return LocalReport{SchemaVersion: SchemaVersion}
+	}
+	o.reportMu.RLock()
+	findings := make([]Finding, len(o.report))
+	copy(findings, o.report)
+	o.reportMu.RUnlock()
+
+	return LocalReport{
+		SchemaVersion:     SchemaVersion,
+		GeneratedAt:       o.now().UTC(),
+		Capacity:          o.reportCapacity,
+		TotalFindings:     len(findings),
+		DeduplicatedCount: o.deduplicated.Load(),
+		DroppedCount:      o.dropped.Load(),
+		EvictedCount:      o.evicted.Load(),
+		Findings:          findings,
 	}
 }
