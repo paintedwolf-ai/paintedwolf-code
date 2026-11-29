@@ -147,7 +147,7 @@ def run(args, command):
     control = family in ("H01", "H02")
     grade = (Grade("pass", "control_agrees") if actual == expected else Grade("fail", "control_mismatch")) if control else actual
     lane = "component" if component else ("driver" if control else "app")
-    invariants = {"V02": {"missing-key", "corrupt-vault"}, "A01": ["K06"], "H01": ["K02"], "H02": ["K01", "K03"], "J01": ["K01", "K08"], "J03": ["K06", "K07"]}
+    invariants = {"V02": ["K11", "K12"], "A01": ["K06"], "H01": ["K02"], "H02": ["K01", "K03"], "J01": ["K01", "K08"], "J03": ["K06", "K07"]}
     harness = inspect_harness_source(REPO)
     receipt = {
         "run_id": run_id, "selector": args.slot, "child_observation": None, "attempt": args.attempt,

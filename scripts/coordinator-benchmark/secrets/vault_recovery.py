@@ -28,7 +28,8 @@ def reopens(args, profile, state):
         stored = _api(app, f"/v1/projects/{project}/secrets", (200,)).get("secrets", [])
         saved = _api(app, f"/v1/sessions/{session}", (200,))
         return (old_pid != app.process.pid and saved.get("id") == session and len(stored) == 1
-                and stored[0].get("reference") == reference and stored[0].get("version") == 1)
+                and stored[0].get("reference") == reference and stored[0].get("version") == 1
+                and stored[0].get("state") == "active")
 
 
 def vault_recovery(args, scratch, variant, tokens):
