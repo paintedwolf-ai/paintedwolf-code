@@ -797,6 +797,13 @@ func TestEvaluateWEAHealthyControlsProduceZeroContradictions(t *testing.T) {
 }
 
 func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) {
+	outFile := filepath.Join(t.TempDir(), "wea-diagnostics.jsonl")
+	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS", "")
+	t.Setenv(debugpaths.FullDebugEnv, "")
+	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS_FILE", outFile)
+	Close()
+	t.Cleanup(Close)
+
 	// 1. Disabled existing Observer is O(1) and 0 allocs/op.
 	disabledObs := NewObserver(Config{Enabled: false})
 	sample := cleanWEAObservation()
@@ -822,8 +829,6 @@ func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) 
 	if fetchCalls.Load() != 0 {
 		t.Fatalf("disabled Observer.SubmitTask invoked Fetch %d times", fetchCalls.Load())
 	}
-	restore := SetObserver(disabledObs)
-	t.Cleanup(restore)
 	if ObserveWEA(sample) {
 		t.Fatal("disabled diagnostics admitted an observation")
 	}
@@ -875,13 +880,6 @@ func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) 
 
 	// 3. Default package ObserveWEA writes redacted JSONL via #2784 retention file when enabled,
 	//    and writes nothing when disabled.
-	outFile := filepath.Join(t.TempDir(), "wea-diagnostics.jsonl")
-	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS", "")
-	t.Setenv(debugpaths.FullDebugEnv, "")
-	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS_FILE", outFile)
-	Close()
-	t.Cleanup(Close)
-
 	if ObserveWEA(sample) {
 		t.Fatal("expected ObserveWEA to return false when disabled")
 	}

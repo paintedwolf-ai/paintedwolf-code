@@ -13,12 +13,6 @@ func TestCompiledCredentialClassifierMatchesScalarReferenceAndSegmentsOnce(t *te
 	if got := staticRuleSetCompilations.Load(); got != 2 {
 		t.Fatalf("static rule-set compilations = %d, want 2 (positive + template)", got)
 	}
-	if compiledCredentialFiles.Len() != len(credentialFileGlobs) || compiledCredentialTemplates.Len() != len(credentialTemplateGlobs) {
-		t.Fatalf("compiled rule counts = (%d, %d), want (%d, %d)",
-			compiledCredentialFiles.Len(), compiledCredentialTemplates.Len(),
-			len(credentialFileGlobs), len(credentialTemplateGlobs))
-	}
-
 	paths := []string{
 		"",
 		"   ",
@@ -90,6 +84,9 @@ func TestCompiledCredentialClassifierMatchesScalarReferenceAndSegmentsOnce(t *te
 			t.Fatalf("IsCredentialFile(%q) segmented %d times, want %d", p, delta, wantSegs)
 		}
 		candidate, ok := prepareCredentialCandidate(p)
+		if gotFile, wantFile := ok && compiledCredentialFiles.MatchCandidate(candidate), MatchPathGlobs(credentialFileGlobs, p); gotFile != wantFile {
+			t.Fatalf("compiled credential match for %q = %v, scalar = %v", p, gotFile, wantFile)
+		}
 		if gotTmpl, wantTmpl := ok && compiledCredentialTemplates.MatchCandidate(candidate), MatchPathGlobs(credentialTemplateGlobs, p); gotTmpl != wantTmpl {
 			t.Fatalf("compiled template match for %q = %v, scalar = %v", p, gotTmpl, wantTmpl)
 		}
