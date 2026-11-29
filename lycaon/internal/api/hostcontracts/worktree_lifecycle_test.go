@@ -2,17 +2,20 @@ package hostcontracts
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
@@ -168,6 +171,57 @@ func TestWorktreeLifecycleRemovalBlockersTargetedStaleCleanupAndExternalRecovery
 	verifyMissingManagedCleanupAndExternalDraftRecovery(
 		t, srv, docs, proj, rootID, repoID, primaryDir, staleAdminDir, externalRemovedDir, externalRecoveryID,
 	)
+}
+
+func TestWorktreeRemovalRefusesUnavailableBlockerEvidence(t *testing.T) {
+	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
+	sess, _, _ := contractfixture.CreateBoundSession(t, srv, projectID)
+	binding, bound, err := srv.Admin.SessionAdmin.Lifecycle.SessionStore.GetWorktreeBinding(t.Context(), sess.ID)
+	testutil.FailErr(t, "get binding", err)
+	if !bound {
+		t.Fatal("expected managed checkout")
+	}
+
+	database := srv.Admin.Git.Database
+	t.Cleanup(func() { srv.Admin.Git.Database = database })
+	for _, query := range []string{
+		"FROM source_worktrees",
+		"WITH RECURSIVE descendants",
+		"FROM source_worktree_usages",
+		"FROM session_worktrees",
+		"FROM editor_mutations",
+		"FROM editor_documents",
+	} {
+		t.Run(query, func(t *testing.T) {
+			srv.Admin.Git.Database = unavailableWorktreeLookup{Handle: database, query: query}
+			response := contractfixture.RemoveWorktree(t, srv, sess.ID)
+			if response.Code != http.StatusInternalServerError || contractfixture.DecodeErr(t, response).Code != wire.ApiErrorCodeInternalError {
+				t.Fatalf("removal status=%d body=%s", response.Code, response.Body.String())
+			}
+			if _, err := os.Stat(binding.WorktreePath); err != nil {
+				t.Fatalf("managed checkout disappeared after incomplete blocker lookup: %v", err)
+			}
+		})
+	}
+}
+
+type unavailableWorktreeLookup struct {
+	db.Handle
+	query string
+}
+
+func (s unavailableWorktreeLookup) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(query, s.query) {
+		return nil, errors.New("checkout blocker lookup unavailable")
+	}
+	return s.Handle.QueryContext(ctx, query, args...)
+}
+
+func (s unavailableWorktreeLookup) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if strings.Contains(query, s.query) {
+		return s.Handle.QueryRowContext(ctx, "SELECT id FROM unavailable_checkout_blocker")
+	}
+	return s.Handle.QueryRowContext(ctx, query, args...)
 }
 
 func verifyMissingManagedCleanupAndExternalDraftRecovery(

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -75,13 +76,21 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	checkoutIDs := collectBindingCheckoutIDs(r.Context(), s, scope.project.ID, b)
+	checkoutIDs, err := collectBindingCheckoutIDs(r.Context(), s, scope.project.ID, b)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	primaryCheckoutID := strings.TrimSpace(b.WorktreeID)
 	if primaryCheckoutID == "" && len(checkoutIDs) > 0 {
 		primaryCheckoutID = checkoutIDs[0]
 	}
 
-	releaseRelated, blockedActor, blockedReason := acquireRelatedCheckoutSessionLocks(r.Context(), s, sessionID, primaryCheckoutID, checkoutIDs)
+	releaseRelated, blockedActor, blockedReason, err := acquireRelatedCheckoutSessionLocks(r.Context(), s, sessionID, checkoutIDs)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	if blockedReason != "" {
 		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
 			"blocker":          "active_work",
@@ -93,7 +102,12 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseRelated()
 
-	if otherSessionID := findOtherBoundSession(r.Context(), s, sessionID, checkoutIDs); otherSessionID != "" {
+	otherSessionID, err := findOtherBoundSession(r.Context(), s.Database, sessionID, checkoutIDs)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	if otherSessionID != "" {
 		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
 			"blocker":          "bound_elsewhere",
 			"repo_id":          b.RepoID,
@@ -262,11 +276,8 @@ func failDirtyWorktree(
 func isManagedSessionWorktreePath(dataRoot, worktreePath string) bool {
 	dataRoot = strings.TrimSpace(dataRoot)
 	worktreePath = strings.TrimSpace(worktreePath)
-	if worktreePath == "" {
+	if worktreePath == "" || dataRoot == "" {
 		return false
-	}
-	if dataRoot == "" {
-		return true
 	}
 	managedRoot := enginepaths.SessionWorktreesRootUnder(dataRoot)
 	cleanRoot := filepath.Clean(managedRoot)
@@ -285,75 +296,64 @@ func isManagedSessionWorktreePath(dataRoot, worktreePath string) bool {
 	return false
 }
 
-func collectBindingCheckoutIDs(ctx context.Context, s *Handler, projectID string, b *store.WorktreeBinding) []string {
-	seen := make(map[string]struct{})
+func collectBindingCheckoutIDs(ctx context.Context, s *Handler, projectID string, b *store.WorktreeBinding) ([]string, error) {
+	if s.Database == nil {
+		return nil, errors.New("checkout removal requires a durable store")
+	}
 	var ids []string
 	add := func(id string) {
 		id = strings.TrimSpace(id)
-		if id == "" {
-			return
-		}
-		if _, dup := seen[id]; dup {
-			return
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	add(b.WorktreeID)
-	if s.Worktrees != nil {
-		if items, err := s.Worktrees.Refresh(ctx, worktrees.RepoSpec{
-			ProjectID: projectID,
-			RepoID:    b.RepoID,
-			Toplevel:  b.Toplevel,
-		}); err == nil {
-			targetCanon := gitrepo.CanonicalDir(b.WorktreePath)
-			targetClean := filepath.Clean(b.WorktreePath)
-			for _, item := range items {
-				if item.WorktreePath == targetClean || (targetCanon != "" && gitrepo.CanonicalDir(item.WorktreePath) == targetCanon) {
-					add(item.ID)
-				}
-			}
-		}
-	}
-	if s.Database != nil {
-		for _, id := range queryWorktreeIDsByPath(ctx, s.Database, projectID, b.RepoID, filepath.Clean(b.WorktreePath)) {
-			add(id)
-		}
-	}
-	return ids
-}
-
-func queryWorktreeIDsByPath(ctx context.Context, database db.Handle, projectID, repoID, cleanPath string) []string {
-	rows, err := database.QueryContext(ctx,
-		`SELECT id FROM source_worktrees WHERE project_id = ? AND repo_id = ? AND worktree_path = ?`,
-		projectID, repoID, cleanPath)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
+		if id != "" && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil
+	add(b.WorktreeID)
+	if s.Worktrees != nil {
+		items, err := s.Worktrees.Refresh(ctx, worktrees.RepoSpec{
+			ProjectID: projectID,
+			RepoID:    b.RepoID,
+			Toplevel:  b.Toplevel,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("refresh checkout registrations: %w", err)
+		}
+		targetCanon := gitrepo.CanonicalDir(b.WorktreePath)
+		targetClean := filepath.Clean(b.WorktreePath)
+		for _, item := range items {
+			if item.WorktreePath == targetClean || (targetCanon != "" && gitrepo.CanonicalDir(item.WorktreePath) == targetCanon) {
+				add(item.ID)
+			}
+		}
 	}
-	return ids
+	persisted, err := queryWorktreeRemovalIDs(ctx, s.Database,
+		`SELECT id FROM source_worktrees WHERE project_id = ? AND repo_id = ? AND worktree_path = ?`,
+		projectID, b.RepoID, filepath.Clean(b.WorktreePath))
+	if err != nil {
+		return nil, fmt.Errorf("list checkout registrations for removal: %w", err)
+	}
+	for _, id := range persisted {
+		add(id)
+	}
+	return ids, nil
 }
 
 func acquireRelatedCheckoutSessionLocks(
 	ctx context.Context,
 	s *Handler,
 	rootSessionID string,
-	primaryCheckoutID string,
 	checkoutIDs []string,
-) (func(), string, string) {
-	if s.Database == nil || s.Sessions == nil {
-		return func() {}, "", ""
+) (func(), string, string, error) {
+	descendants, err := queryWorktreeRemovalIDs(ctx, s.Database, `
+		WITH RECURSIVE descendants(id) AS (
+			SELECT id FROM sessions WHERE parent_session_id = ?
+			UNION ALL
+			SELECT child.id FROM sessions child JOIN descendants d ON child.parent_session_id = d.id
+		)
+		SELECT id FROM descendants`, rootSessionID)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("list checkout session descendants: %w", err)
 	}
+
 	seen := map[string]struct{}{rootSessionID: {}}
 	var related []string
 	add := func(id string) {
@@ -367,12 +367,16 @@ func acquireRelatedCheckoutSessionLocks(
 		seen[id] = struct{}{}
 		related = append(related, id)
 	}
-
-	for _, id := range querySessionDescendants(ctx, s.Database, rootSessionID) {
+	for _, id := range descendants {
 		add(id)
 	}
 	for _, wid := range checkoutIDs {
-		for _, id := range queryCheckoutUsageActors(ctx, s.Database, wid) {
+		actors, err := queryWorktreeRemovalIDs(ctx, s.Database,
+			`SELECT DISTINCT actor_session_id FROM source_worktree_usages WHERE worktree_id = ?`, wid)
+		if err != nil {
+			return nil, "", "", fmt.Errorf("list checkout usage actors: %w", err)
+		}
+		for _, id := range actors {
 			add(id)
 		}
 	}
@@ -388,77 +392,54 @@ func acquireRelatedCheckoutSessionLocks(
 		unlock, ok := s.Sessions.Runner.Execution.TryIdleMutation(id)
 		if !ok {
 			releaseAll()
-			return nil, id, "Active work is still running in this worktree — wait for it to finish or stop it first."
+			return nil, id, "Active work is still running in this worktree — wait for it to finish or stop it first.", nil
 		}
 		unlocks = append(unlocks, unlock)
 		if s.Sessions.Runner.Execution.HasRunningProcess(id) {
 			releaseAll()
-			_ = primaryCheckoutID
-			return nil, id, "A background process is still running in this worktree — stop it first."
+			return nil, id, "A background process is still running in this worktree — stop it first.", nil
 		}
 	}
-	return releaseAll, "", ""
+	return releaseAll, "", "", nil
 }
 
-func querySessionDescendants(ctx context.Context, database db.Handle, rootSessionID string) []string {
-	rows, err := database.QueryContext(ctx, `
-		WITH RECURSIVE descendants(id) AS (
-			SELECT id FROM sessions WHERE parent_session_id = ?
-			UNION ALL
-			SELECT child.id FROM sessions child JOIN descendants d ON child.parent_session_id = d.id
-		)
-		SELECT id FROM descendants`, rootSessionID)
+func queryWorktreeRemovalIDs(ctx context.Context, database db.Handle, query string, args ...any) ([]string, error) {
+	rows, err := database.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var ids []string
 	for rows.Next() {
 		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
 		}
+		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil
+		return nil, err
 	}
-	return ids
+	return ids, nil
 }
 
-func queryCheckoutUsageActors(ctx context.Context, database db.Handle, worktreeID string) []string {
-	rows, err := database.QueryContext(ctx,
-		`SELECT DISTINCT actor_session_id FROM source_worktree_usages WHERE worktree_id = ?`, worktreeID)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil
-	}
-	return ids
-}
-
-func findOtherBoundSession(ctx context.Context, s *Handler, currentSessionID string, checkoutIDs []string) string {
-	if s.Database == nil || len(checkoutIDs) == 0 {
-		return ""
-	}
+func findOtherBoundSession(ctx context.Context, database db.Handle, currentSessionID string, checkoutIDs []string) (string, error) {
 	for _, wid := range checkoutIDs {
 		var otherID string
-		err := s.Database.QueryRowContext(ctx,
+		err := database.QueryRowContext(ctx,
 			`SELECT session_id FROM session_worktrees WHERE worktree_id = ? AND session_id != ? LIMIT 1`,
 			wid, currentSessionID).Scan(&otherID)
-		if err == nil && strings.TrimSpace(otherID) != "" {
-			return strings.TrimSpace(otherID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("look up another bound checkout session: %w", err)
+		}
+		if id := strings.TrimSpace(otherID); id != "" {
+			return id, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func writeCheckoutEditorBlocker(
