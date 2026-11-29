@@ -204,7 +204,7 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 			// Canonical rows restore fields excluded from prompt projections.
 			msg = api.RehydrateTranscriptProjectionFields(msg, canonical)
 		}
-		if continuationText != "" && len(msg.ContentParts) == 1 && msg.ContentParts[0].Source == "compaction_summary" {
+		if continuationText != "" && messageview.IsCompactionSummary(msg.ContentParts) {
 			msg.Content = continuationText
 			msg.ContentParts = append([]api.MessageContentPart(nil), msg.ContentParts...)
 			msg.ContentParts[0].Content = continuationText

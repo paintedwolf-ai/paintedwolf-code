@@ -2,11 +2,12 @@ package history
 
 import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func isCompactionSummaryOrCheckpoint(row api.Message) bool {
-	return row.CompactionCheckpoint || len(row.ContentParts) == 1 && row.ContentParts[0].Source == "compaction_summary"
+	return row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts)
 }
 
 func isCompactionHeadRow(row api.Message, viewByID map[string]api.Message) bool {

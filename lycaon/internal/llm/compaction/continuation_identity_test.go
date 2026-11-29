@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,7 +72,7 @@ func TestTypedContinuationPreservedAcrossGenericChunkPasses(t *testing.T) {
 	if compacted != 1 {
 		t.Fatalf("compacted = %d, want 1", compacted)
 	}
-	if out[1].CompactedChunk != nil || !isContinuationSummary(out[1]) || out[1].Content != continuationText {
+	if out[1].CompactedChunk != nil || !messageview.IsCompactionSummary(out[1].ContentParts) || out[1].Content != continuationText {
 		t.Fatalf("typed continuation was modified: compactedChunk=%+v parts=%+v", out[1].CompactedChunk, out[1].ContentParts)
 	}
 	if out[2].CompactedChunk == nil || len(out[2].ContentParts) != 1 || out[2].ContentParts[0].Source != "compacted_chunk" {
@@ -87,7 +88,7 @@ func TestTypedContinuationPreservedAcrossGenericChunkPasses(t *testing.T) {
 	if compactedOnly != 0 {
 		t.Fatalf("compactedOnly = %d, want 0", compactedOnly)
 	}
-	if outOnly[1].CompactedChunk != nil || !isContinuationSummary(outOnly[1]) || outOnly[1].Content != continuationText {
+	if outOnly[1].CompactedChunk != nil || !messageview.IsCompactionSummary(outOnly[1].ContentParts) || outOnly[1].Content != continuationText {
 		t.Fatalf("continuation modified on continuation-only pass: %+v", outOnly[1])
 	}
 }

@@ -169,7 +169,7 @@ func hasDamagedContinuationProjection(projection compactionProjection) bool {
 	hasCheckpoint := false
 	hasCompactedChunk := false
 	for _, msg := range projection.Messages {
-		if len(msg.ContentParts) == 1 && msg.ContentParts[0].Source == "compaction_summary" {
+		if messageview.IsCompactionSummary(msg.ContentParts) {
 			return false
 		}
 		if msg.CompactionCheckpoint {
