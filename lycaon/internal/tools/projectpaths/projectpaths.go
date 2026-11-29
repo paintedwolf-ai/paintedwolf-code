@@ -47,10 +47,10 @@ func controlPlaneReject(tctx tools.ToolContext, modelPath string, op sandbox.Pat
 	if abs == "" || !filepath.IsAbs(abs) {
 		return nil
 	}
-	abs = filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(abs)))
 	if !confine.ControlPlanePathDenied(abs, op != sandbox.PathOpRead, tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir) {
 		return nil
 	}
+	abs = filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(abs)))
 	mode := "read"
 	if op != sandbox.PathOpRead {
 		mode = "write"
@@ -199,11 +199,11 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 	if op != sandbox.PathOpRead && strings.TrimSpace(tctx.Identity.WorkerJobID) != "" && strings.TrimSpace(tctx.Source.WorkerBranchRoot) == "" {
 		return Resolved{}, workerWriteWithoutBranchReject(modelPath)
 	}
-	// No root, branch, or grant may answer for the control plane.
-	if reject := controlPlaneReject(tctx, modelPath, op); reject != nil {
-		return Resolved{}, reject
-	}
 	if branch := strings.TrimSpace(tctx.Source.WorkerBranchRoot); branch != "" {
+		// Branch resolution can prepare the addressed path.
+		if reject := controlPlaneReject(tctx, modelPath, op); reject != nil {
+			return Resolved{}, reject
+		}
 		resolved, err := resolveUnderBranch(ctx, b, tctx, branch, modelPath, op)
 		if err == nil {
 			if reject := controlPlaneReject(tctx, resolved.Abs, op); reject != nil {
@@ -219,10 +219,16 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 		return Resolved{}, err
 	}
 	if len(tctx.Source.Roots) == 0 {
+		if reject := controlPlaneReject(tctx, modelPath, op); reject != nil {
+			return Resolved{}, reject
+		}
 		return Resolved{}, noRootsReject()
 	}
 	abs, root, err := projectroot.ResolveAbs(tctx.Source.Roots, tctx.Source.ActiveRootID, modelPath)
 	if err != nil {
+		if reject := controlPlaneReject(tctx, modelPath, op); reject != nil {
+			return Resolved{}, reject
+		}
 		if reject := declinedRootReject(tctx, modelPath, err); reject != nil {
 			return Resolved{}, reject
 		}

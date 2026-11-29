@@ -1,6 +1,0 @@
-{
-  "category": "source_files",
-  "artifact": "scripts/coordinator-benchmark/wait_watch/suite_ww05.py",
-  "cap": 956,
-  "reason": "The four sidecar slots share launch and watch evidence helpers. The restart slot consumes the same setup and evidence schema as the live slots."
-}

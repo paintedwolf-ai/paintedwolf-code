@@ -1,6 +1,0 @@
-{
-  "category": "source_files",
-  "artifact": "scripts/coordinator-benchmark/wait_watch/suite_ww06.py",
-  "cap": 1008,
-  "reason": "Cold restart, stop fencing, and budget recovery share the live sidecar harness and its teardown. The suite keeps verification of persisted evidence adjacent to the restart that produced it."
-}

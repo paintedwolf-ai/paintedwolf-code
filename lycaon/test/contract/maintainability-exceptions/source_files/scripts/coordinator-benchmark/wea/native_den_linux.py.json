@@ -1,6 +1,0 @@
-{
-  "category": "source_files",
-  "artifact": "scripts/coordinator-benchmark/wea/native_den_linux.py",
-  "cap": 1185,
-  "reason": "The Linux desktop probe drives an owned WebKitGTK window and gathers matching input, accessibility and display observations. Keep the page and controller modes under one entry point to preserve the process and window identity checks."
-}
