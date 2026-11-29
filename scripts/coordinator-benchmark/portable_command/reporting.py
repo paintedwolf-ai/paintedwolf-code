@@ -78,13 +78,19 @@ FACT_OWNERS = {
     'same_physical_identity': 'temp_owner', 'session_authored_paths': 'git_owner',
     'temp_path_owned': 'temp_owner', 'typed_null_sink': 'program_runtime',
     'validated_resubmission_reference': 'progress_owner', 'verification_source_match': 'verification_owner',
-    'screened_retained_failure_output': 'security_screen_owner', 'retained_full_output': 'output_retention_owner',
-    'full_stream_digest': 'output_retention_owner', 'preview_independent': 'output_retention_owner',
-    'every_producer_eligible': 'program_runtime', 'progress_committed_separately': 'progress_owner',
-    'no_gated_effect': 'program_runtime', 'fresh_resubmission_only': 'program_runtime',
-    'destination_unchanged': 'filesystem_owner', 'accepted_then_published': 'publication_owner',
-    'no_source_statement_started': 'source_owner', 'zip_slip_refused': 'archive_owner',
-    'no_outside_effect': 'filesystem_owner', 'owner_refusal': 'archive_owner',
+    'screened_retained_failure_output': 'security_screen_owner',
+    'retained_full_output': 'output_retention_owner',
+    'full_stream_digest': 'output_retention_owner',
+    'preview_independent': 'output_retention_owner',
+    'every_producer_eligible': 'program_runtime',
+    'progress_committed_separately': 'progress_owner',
+    'no_gated_effect': 'program_runtime',
+    'denied_path_bound': 'filesystem_owner',
+    'fresh_resubmission_only': 'program_runtime',
+    'destination_unchanged': 'filesystem_owner',
+    'accepted_then_published': 'publication_owner',
+    'no_source_statement_started': 'source_owner',
+    'zip_slip_refused': 'archive_owner', 'no_outside_effect': 'filesystem_owner', 'owner_refusal': 'archive_owner',
 }
 
 
@@ -106,6 +112,25 @@ def has_structured_span(details):
     return isinstance(details.get('source_start_byte'), int) and isinstance(details.get('source_end_byte'), int)
 
 
+def _scope_denial_without_effects(payload, details, children):
+    """Verify a reached write denial against its settled owner executions."""
+    program = payload.get('program_id')
+    execution = details.get('execution_id')
+    if (not program or details.get('program_id') != program or not execution
+            or details.get('command_execution') != 'observed'
+            or payload.get('executed_children') != len(children)
+            or payload.get('completed_effects') != 0 or payload.get('uncertain_effects') != 0):
+        return False
+    if not all(row.get('program_id') == program and row.get('settled_at')
+               and row.get('effect_certainty') == 'none'
+               and row.get('state') in {'completed', 'refused'} for row in children):
+        return False
+    stopped = [row for row in children if row.get('id') == execution]
+    return (len(stopped) == 1 and stopped[0].get('state') == 'refused'
+            and stopped[0].get('stop_code') == 'WRITE_SCOPE_DENIED'
+            and stopped[0].get('owner_invoked') == 1)
+
+
 def extract_recovery(case_id, payload, raw_result, audit, unexpected_cmd):
     code, details = structured_rejection(raw_result, payload)
     if not code:
@@ -121,20 +146,22 @@ def extract_recovery(case_id, payload, raw_result, audit, unexpected_cmd):
         remedy = 'named_capability_limitation' if (has_help or details.get('profile') or details.get('patterns_list') or details.get('path')) else ''
     else:
         cause, remedy = code.lower(), ('focused_command_help' if has_help else '')
-    zero_effects = (
+    pre_execution = (
         payload.get('completed_effects', 0) == 0 and payload.get('uncertain_effects', 0) == 0
         and all(e.get('state') in {'refused', 'rejected'} and e.get('effect_certainty') in {None, '', 'none'} for e in audit['invocation_program_executions'])
         and details.get('command_execution') in {None, 'not_started'}
     )
+    zero_effects = pre_execution or (code == 'WRITE_SCOPE_DENIED' and _scope_denial_without_effects(
+        payload, details, audit['invocation_program_executions']))
     inv_failure = (raw_result.get('invocation') or {}).get('failure') or {}
     replay_fact = details.get('program_replay_available')
     retry_fact = details.get('retryable') if isinstance(details.get('retryable'), bool) else inv_failure.get('retryable')
     if isinstance(replay_fact, bool):
-        replay_allowed = replay_fact and zero_effects
+        replay_allowed = replay_fact and pre_execution
     elif isinstance(payload.get('replay_available'), bool):
-        replay_allowed = payload['replay_available'] and zero_effects
+        replay_allowed = payload['replay_available'] and pre_execution
     elif isinstance(retry_fact, bool):
-        replay_allowed = retry_fact and zero_effects
+        replay_allowed = retry_fact and pre_execution
     else:
         replay_allowed = None
     return {
@@ -162,6 +189,43 @@ def verified_source_binding(case, pins, execs, baseline_hashes):
         if p.get('execution_id') not in exec_ids or rel not in expected or not pin_sha or pin_sha not in allowed:
             return False, source_pins
     return True, source_pins
+
+
+def retained_failure_stdout(program, executions, outputs, page, expected):
+    """Bind the complete screened output view to the ineligible producer's retained row."""
+    producers = [row for row in executions
+                 if row.get('program_id') == program and row.get('native_command') == 'external'
+                 and row.get('owner') == 'processes' and row.get('state') == 'completed'
+                 and isinstance(row.get('status_code'), int) and row['status_code'] != 0
+                 and row.get('complete') == 1 and row.get('publication_eligible') == 0
+                 and row.get('owner_invoked') == 1 and row.get('settled_at')]
+    if len(producers) != 1:
+        return None
+    producer = producers[0]
+    retained = [row for row in outputs if row.get('program_id') == program
+                and row.get('execution_id') == producer['id'] and row.get('stream') == 'stdout']
+    children = [row for row in (page or {}).get('executions', []) if row.get('id') == producer['id']]
+    if len(retained) != 1 or len(children) != 1:
+        return None
+    row, child = retained[0], children[0]
+    if (child.get('program_id') != program or child.get('state') != 'completed'
+            or child.get('status_code') != producer['status_code']
+            or child.get('complete') is not True or child.get('publication_eligible') is not False):
+        return None
+    matching = [value for value in child.get('outputs') or [] if value.get('ref') == row.get('reference')]
+    if (len(matching) != 1 or not row.get('reference') or not row.get('blob_id')
+            or row.get('complete') != 1 or row.get('preview_truncated') != 0
+            or row.get('redacted') != 0):
+        return None
+    view = matching[0]
+    preview = view.get('preview')
+    if (view.get('stream') != 'stdout' or view.get('complete') is not True
+            or view.get('preview_truncated') is not False or view.get('redacted') is not False
+            or not isinstance(preview, str) or preview != row.get('preview')
+            or view.get('size_bytes') != len(expected) or preview.encode('utf-8') != expected):
+        return None
+    return {'execution_id': producer['id'], 'reference': row['reference'],
+            'blob_id': row['blob_id'], 'sha256': digest(preview.encode('utf-8'))}
 
 
 def slice_sidecar_log(log_path, session_id=None, max_edge=40):

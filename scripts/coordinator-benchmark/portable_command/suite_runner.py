@@ -52,8 +52,6 @@ def probe_command_envelope(
     out_dir,
     *,
     program='printf ok > ./probe.txt',
-    progress_content='- [ ] Probe native envelope\n- [x] Setup',
-    all_checked_content='- [x] Probe native envelope',
     engine_bin=None,
     engine_manifest=None,
     app_factory=smoke.Application,
@@ -69,8 +67,12 @@ def probe_command_envelope(
     application = make_app_factory(engine_bin, app_factory)(app_dir)
     sse, session_id, offered_tools, command_schema = None, None, [], None
     call_id = tool_result = control_call_id = control_result = committed_rev = None
-    invocation_args = {'command': program, 'progress_update': {'content': progress_content}}
-    control_args = {'command': program, 'progress_update': {'content': all_checked_content}}
+    invocation_args = {'command': program, 'progress_update': {'replace': [
+        {'label': 'Probe native envelope'}, {'label': 'Setup', 'state': 'done'},
+    ]}}
+    control_args = {'command': program, 'progress_update': {'replace': [
+        {'label': 'Probe native envelope', 'state': 'done'},
+    ]}}
     try:
         application.ready()
         sse = sse_factory(application.url, application.token, raw_dir / 'events.jsonl')
@@ -101,8 +103,6 @@ def probe_command_envelope(
             })
             tool_result = wait_tool_result(application, session_id, call_id)
             committed_rev = _query_committed_revision(app_dir / 'store.db', session_id) or (1 if (tool_result or {}).get('outcome') == 'completed' else None)
-            if committed_rev is not None:
-                control_args = {'command': program, 'progress_update': {'content': all_checked_content, 'expected_revision': committed_rev}}
             req2 = application.wait_for(lambda: smoke_workers.pending(application, session_id), 'envelope all-checked control turn', session_id)
             control_call_id = str(uuid.uuid4())
             application.request('/harness/llm/respond', {

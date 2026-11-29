@@ -360,24 +360,35 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 
 func (c *TreeStores) evictTreeStores(keep string) {
 	limit := max(1, c.limit)
-	for len(c.trees) > limit {
-		oldest := ""
-		for key, s := range c.trees {
-			core := s.core()
-			core.mu.Lock()
-			eligible := key != keep && treeStoreEvictableLocked(s)
-			core.mu.Unlock()
-			if eligible && (oldest == "" || core.lastUsed.Before(c.trees[oldest].core().lastUsed)) {
-				oldest = key
-			}
+	if len(c.trees) <= limit {
+		return
+	}
+	candidates := make([]string, 0, len(c.trees)-1)
+	for key := range c.trees {
+		if key != keep {
+			candidates = append(candidates, key)
 		}
-		if oldest == "" {
-			return
-		}
-		if !retireTreeStore(c.trees[oldest]) {
+	}
+	// Last use is protected by the tree-store map lock.
+	sort.Slice(candidates, func(i, j int) bool {
+		return c.trees[candidates[i]].core().lastUsed.Before(c.trees[candidates[j]].core().lastUsed)
+	})
+	for _, key := range candidates {
+		store := c.trees[key]
+		core := store.core()
+		// Loading a store may perform disk I/O under its lock. Eviction must
+		// never hold up unrelated roots while that store is busy.
+		if !core.mu.TryLock() {
 			continue
 		}
-		delete(c.trees, oldest)
+		retired := retireTreeStoreLocked(store)
+		core.mu.Unlock()
+		if retired {
+			delete(c.trees, key)
+			if len(c.trees) <= limit {
+				return
+			}
+		}
 	}
 }
 

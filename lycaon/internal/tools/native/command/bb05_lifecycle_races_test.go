@@ -200,11 +200,8 @@ func TestBB05_M07_HoldAdmissionVsStopBothWinners(t *testing.T) {
 	})
 }
 
-// M07 + F04 (ST02 territory): Hold callback install before vs after Stop.
-// F04 belongs to the separate Stop prerequisite (../paintedwolf-portable-command-stop/STATUS.md)
-// and is not duplicated in BB09. This test preserves the controlled baseline handoff
-// and records the callback-count discrepancy; when ST02 lands, the regression must
-// assert exactly one callback invocation across both handoff winners.
+// M07 + ST02: Hold callback install before vs after Stop must deliver exactly
+// one callback invocation across both handoff winners.
 func TestBB05_M07_HoldCallbackInstallBeforeAndAfterStop(t *testing.T) {
 	t.Run("callback_before_stop", func(t *testing.T) {
 		sup := &command.ProgramSupervisor{}
@@ -259,13 +256,12 @@ func TestBB05_M07_HoldCallbackInstallBeforeAndAfterStop(t *testing.T) {
 		sup.Stop(root.SessionID)
 		setStop(func(bgprocess.TerminationReason) { cbCount.Add(1) })
 
-		// Baseline guarantees jobCtx cancellation and single terminal settlement.
-		// F04 (ST02 territory): supervisedJob lacks an ended latch so cbCount is 0
-		// on baseline; ST02 must latch ended state and assert cbCount == 1 here.
 		if !errors.Is(context.Cause(jobCtx), command.ErrProgramStopped) {
 			t.Fatalf("jobCtx cause = %v, want ErrProgramStopped", context.Cause(jobCtx))
 		}
-		t.Logf("baseline observation (F04 / ST02 territory): setStop after Stop -> cbCount=%d (ST02 target: 1)", cbCount.Load())
+		if cbCount.Load() != 1 {
+			t.Fatalf("callback after Stop invoked %d times, want 1 (ST02 latch)", cbCount.Load())
+		}
 
 		var settled atomic.Int32
 		var wasStopped atomic.Bool
