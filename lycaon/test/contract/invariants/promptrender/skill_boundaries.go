@@ -93,7 +93,7 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		schemaOverrides map[string]map[string]any,
 		onlySkills []skills.Skill,
 		rootCount int,
-		hasGit, onWorkerBranch, webSearch bool,
+		hasGit, hasAnyGitRoot, onWorkerBranch, webSearch bool,
 		scratchDir string,
 	) (skillBoundaryAuth, error) {
 		sortedOff := slices.Clone(offered)
@@ -128,6 +128,7 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 			Schemas:           stock.Schemas,
 			RootCount:         rootCount,
 			HasGit:            hasGit,
+			HasAnyGitRoot:     hasAnyGitRoot,
 			OnWorkerBranch:    onWorkerBranch,
 			WebSearch:         webSearch,
 			SessionScratchDir: scratchDir,
@@ -215,13 +216,21 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		{"deferred-runners", "implement", api.SessionPostureBuild, stock.Profiles, []string{"request_tools", "recall", "skills_read", "wait"}, []string{"command", "verify", "terminal_open", "render_view", "capture_page"}, nil, skillsByName("reach-a-network-service"), 1, true, false, false, ""},
 	}
 	for _, sp := range specs {
-		sb, bErr := makeAuth(sp.label, sp.profileID, sp.posture, sp.profiles, sp.offered, sp.deferred, sp.overrides, sp.onlySkills, sp.roots, sp.git, sp.workerBranch, sp.web, sp.scratch)
+		sb, bErr := makeAuth(sp.label, sp.profileID, sp.posture, sp.profiles, sp.offered, sp.deferred, sp.overrides, sp.onlySkills, sp.roots, sp.git, sp.git, sp.workerBranch, sp.web, sp.scratch)
 		if bErr != nil {
 			return nil, bErr
 		}
 		out = append(out, sb)
 	}
-	return out, nil
+	secondaryGit, err := makeAuth(
+		"secondary-git-without-command", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles,
+		[]string{"source_history", "read", "recall"}, nil, nil, skillsByName("investigate-code-history"),
+		2, false, true, false, false, "",
+	)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, secondaryGit), nil
 }
 
 // withoutFields copies schema without the named dotted property paths, as a
