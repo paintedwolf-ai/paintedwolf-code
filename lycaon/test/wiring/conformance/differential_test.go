@@ -89,6 +89,7 @@ func TestPortableCommandDifferentialConformance(t *testing.T) {
 	runner := newConformanceRunner(t, gate.PostureLight, true)
 	for _, c := range cases {
 		t.Run(c.ID, func(t *testing.T) {
+			t.Parallel()
 			refs, err := stored.For(c, runner.seed)
 			testutil.FailErr(t, "stored snapshots", err)
 			if status, ok := commandconformance.OwnerKindStatusOf(c); ok {

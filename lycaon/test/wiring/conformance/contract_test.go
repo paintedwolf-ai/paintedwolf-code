@@ -174,6 +174,7 @@ func TestCommandLanguageContracts(t *testing.T) {
 	runner := newConformanceRunner(t, gate.PostureLight, true)
 	for _, c := range contractCases {
 		t.Run(c.ID, func(t *testing.T) {
+			t.Parallel()
 			input := c.Case
 			if c.Prepare != nil {
 				input = c.Prepare(t, input)
