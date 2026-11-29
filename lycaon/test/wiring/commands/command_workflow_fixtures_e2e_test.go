@@ -163,15 +163,7 @@ func (f *commandWorkflowFixture) outcome(t *testing.T, callID string) command.Pr
 		}
 		_, _, err := messageview.RetainedContent(raw, "tool_output", callID)
 		testutil.FailErr(t, "retained content "+callID, err)
-		_, jsonBody, _, ok := hostmarker.SplitToolJSONBody(raw.ToolResult.Content)
-		if !ok {
-			t.Fatalf("call %s tool result has no json body: %q", callID, raw.ToolResult.Content)
-		}
-		var out command.ProgramOutcome
-		testutil.FailErr(t, "unmarshal outcome "+callID, json.Unmarshal([]byte(jsonBody), &out))
-		if out.ProgramID == "" {
-			t.Fatalf("call %s missing program_id in %s", callID, jsonBody)
-		}
+		out := f.h.SettledCommandOutcome(t, f.session, raw.ToolResult.Content)
 		if out.State == "parked" {
 			for _, wake := range msgs {
 				if wake.Kind != wire.MessageKindHostLoopWake {
