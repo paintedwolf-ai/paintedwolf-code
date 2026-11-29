@@ -969,7 +969,8 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         if not checks["durable_hourly_budget_survived_restart"]:
             errors.append(f"wake_admissions_json entries diverged across restart: before={admissions_before} after={admissions_after}")
 
-        # 5. After restart, confirm 9th is still rejected with WATCH_CAPACITY_REACHED, then cancel 1 and immediately reuse the slot.
+        # 5. After restart, confirm 9th is still rejected with WATCH_CAPACITY_REACHED, then cancel 1 and
+        # immediately reuse the slot.
         sub3 = str(uuid.uuid4())
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": sub3, "text": "WW06 C21 verify cap and reuse after restart."})
         driver2 = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_after_path)

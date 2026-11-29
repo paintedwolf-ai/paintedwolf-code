@@ -373,13 +373,13 @@ func TestCF06_S01_CodeLegDifferential(t *testing.T) {
 	t.Run("edges", func(t *testing.T) {
 		edgeRoot := t.TempDir()
 		edgeFiles := map[string][]byte{
-			"visible.txt":           []byte("alpha_edge\n"),
-			".hidden/secret.txt":    []byte("alpha_edge\n"),
-			"crlf.txt":              []byte("first\r\nalpha_edge\r\n"),
-			"utf8bom.txt":           append([]byte{0xEF, 0xBB, 0xBF}, []byte("alpha_edge\n")...),
-			"binary.bin":            {0x00, 0x01, 0x02, 'a', 'l', 'p', 'h', 'a', '_', 'e', 'd', 'g', 'e'},
-			"src/case_mix.txt":      []byte("Alpha_Edge\nalpha_edge\n"),
-			"src/whole_word.txt":    []byte("alpha_edge_suffix\nalpha_edge\n"),
+			"visible.txt":        []byte("alpha_edge\n"),
+			".hidden/secret.txt": []byte("alpha_edge\n"),
+			"crlf.txt":           []byte("first\r\nalpha_edge\r\n"),
+			"utf8bom.txt":        append([]byte{0xEF, 0xBB, 0xBF}, []byte("alpha_edge\n")...),
+			"binary.bin":         {0x00, 0x01, 0x02, 'a', 'l', 'p', 'h', 'a', '_', 'e', 'd', 'g', 'e'},
+			"src/case_mix.txt":   []byte("Alpha_Edge\nalpha_edge\n"),
+			"src/whole_word.txt": []byte("alpha_edge_suffix\nalpha_edge\n"),
 		}
 		for rel, content := range edgeFiles {
 			abs := filepath.Join(edgeRoot, filepath.FromSlash(rel))

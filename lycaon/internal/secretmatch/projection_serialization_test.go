@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/url"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestPublicNeighborsSurviveManagedSerialization(t *testing.T) {
@@ -15,9 +17,7 @@ func TestPublicNeighborsSurviveManagedSerialization(t *testing.T) {
 	jsonBody := func(s string) string {
 		t.Helper()
 		b, err := json.Marshal(s)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "json.Marshal failed", err)
 		return string(b[1 : len(b)-1])
 	}
 	for _, c := range []struct{ name, body string }{

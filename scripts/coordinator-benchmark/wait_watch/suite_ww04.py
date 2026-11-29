@@ -399,7 +399,8 @@ def run_slot_c08(
         )
         _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
 
-        # Release unselected job first; verify wait lease stays armed and unselected watch stays pending (not delivered to lease).
+        # Release unselected job first; verify wait lease stays armed and unselected watch stays pending (not
+        # delivered to lease).
         b_unsel.release()
         b_unsel.wait_child_exited(timeout_s=min(8.0, timeout_s))
         source_obs.record_event("unselected_released", handle=h_unsel)

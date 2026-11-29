@@ -6,34 +6,35 @@ import (
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 func TestSourceRecorderAssertionRule(t *testing.T) {
 	t.Parallel()
-	check := rule(t, forbiddencalls.Family, "source-recording-port-recovers-no-peer-capabilities")
+	check := invariantstest.Rule(t, forbiddencalls.Family, "source-recording-port-recovers-no-peer-capabilities")
 	for _, tc := range []struct {
 		name, body string
-		want       outcome
+		want       invariantstest.Outcome
 	}{
-		{"direct", "_ = tc.Source.SourceLedger.(History)", violates},
-		{"alias", "ledger := tc.Source.SourceLedger; reader := ledger; _ = reader.(History)", violates},
-		{"type switch", "switch tc.Source.SourceLedger.(type) { case History: }", violates},
-		{"explicit port", "_ = tc.Source.History.Files.(History)", passes},
-		{"unrelated recorder", "_ = events.Recorder.(Events)", passes},
+		{"direct", "_ = tc.Source.SourceLedger.(History)", invariantstest.Violates},
+		{"alias", "ledger := tc.Source.SourceLedger; reader := ledger; _ = reader.(History)", invariantstest.Violates},
+		{"type switch", "switch tc.Source.SourceLedger.(type) { case History: }", invariantstest.Violates},
+		{"explicit port", "_ = tc.Source.History.Files.(History)", invariantstest.Passes},
+		{"unrelated recorder", "_ = events.Recorder.(Events)", invariantstest.Passes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			files := map[string]string{
 				"lycaon/internal/fixture/source.go": "package fixture\nfunc check() { _ = tc.Source.SourceLedger; " + tc.body + " }",
 			}
-			expect(t, invariants.Evaluate(fixture(t, files), check), tc.want, 1)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), tc.want, 1)
 		})
 	}
 }
 
 func TestBoundedTimeoutClaimRule(t *testing.T) {
 	t.Parallel()
-	check := rule(t, forbiddencalls.Family, "bounded-timeout-claims-construct-a-deadline")
+	check := invariantstest.Rule(t, forbiddencalls.Family, "bounded-timeout-claims-construct-a-deadline")
 	files := map[string]string{
 		"lycaon/internal/project/project.go": `package project
 import deadline "context"
@@ -49,18 +50,18 @@ import "context"
 func fetchDiscoveredModels() { context.WithTimeout(nil, 0) }
 `,
 	}
-	expect(t, invariants.Evaluate(fixture(t, files), check), passes, 0)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/project/project.go": `package project; func gitRemoteHash() { other.WithTimeout(nil, 0) }`,
-	})), check), violates, 1)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	})), check), invariantstest.Violates, 1)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/project/project.go": `package project; func renamed() {}`,
-	})), check), missesAnchor, 0)
+	})), check), invariantstest.MissesAnchor, 0)
 }
 
 func TestCommandNativeImportRule(t *testing.T) {
 	t.Parallel()
-	check := rule(t, forbiddencalls.Family, "command-imports-only-declared-native-seams")
+	check := invariantstest.Rule(t, forbiddencalls.Family, "command-imports-only-declared-native-seams")
 	files := map[string]string{
 		"lycaon/internal/tools/native/command/command.go": `package command
 import (
@@ -73,8 +74,8 @@ import (
 import _ "github.com/lycaon/lycaon/internal/tools/native"
 `,
 	}
-	expect(t, invariants.Evaluate(fixture(t, files), check), passes, 0)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/tools/native/command/command_test.go": `package command_test
 import (
 	"strings"
@@ -83,12 +84,12 @@ import (
 	_ "github.com/lycaon/lycaon/internal/tools/native/survey"
 )
 `,
-	})), check), violates, 2)
+	})), check), invariantstest.Violates, 2)
 }
 
 func TestGitDoorChecksPackageInitializers(t *testing.T) {
 	t.Parallel()
-	check := rule(t, forbiddencalls.Family, "git-one-door")
+	check := invariantstest.Rule(t, forbiddencalls.Family, "git-one-door")
 	files := map[string]string{
 		"lycaon/internal/gitexec/git.go": "package gitexec",
 		"lycaon/internal/extpacks/git.go": `package extpacks
@@ -97,12 +98,12 @@ var cmd = exec.Command("git-lfs", "version")
 func clone() { exec.CommandContext(nil, "git", "version") }
 `,
 	}
-	expect(t, invariants.Evaluate(fixture(t, files), check), violates, 2)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Violates, 2)
 }
 
 func TestUtilityLaneRule(t *testing.T) {
 	t.Parallel()
-	check := rule(t, forbiddencalls.Family, "curation-stays-on-the-admitted-turn")
+	check := invariantstest.Rule(t, forbiddencalls.Family, "curation-stays-on-the-admitted-turn")
 	const (
 		review = "lycaon/internal/workflow/review/review.go"
 		turn   = "lycaon/internal/session/turnexecution/run.go"
@@ -130,7 +131,7 @@ func (r *RegistrySummarizer) streamLite() { r.beginLaneCall(); r.endLaneCall() }
 func (r *RegistrySummarizer) completeUtility() { r.beginLaneCall(); defer r.endLaneCall() }
 `,
 	}
-	expect(t, invariants.Evaluate(fixture(t, files), check), passes, 0)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 	for _, tc := range []struct{ name, file, before, after string }{
 		{"curation in review stamp", review, "StampEvidence() {}", "StampEvidence() { curator.Curate() }"},
 		{"wrong context", turn, "s.executePromptRun(ctx)", "s.executePromptRun(other)"},
@@ -143,14 +144,14 @@ func (r *RegistrySummarizer) completeUtility() { r.beginLaneCall(); defer r.endL
 			if changed == files[tc.file] {
 				t.Fatalf("fixture did not contain %q", tc.before)
 			}
-			expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{tc.file: changed})), check), violates, 1)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{tc.file: changed})), check), invariantstest.Violates, 1)
 		})
 	}
 }
 
 func TestRawSignalsRule(t *testing.T) {
 	t.Parallel()
-	check := bare(rule(t, forbiddencalls.Family, "raw-process-signals-stay-in-platform-adapters"))
+	check := bare(invariantstest.Rule(t, forbiddencalls.Family, "raw-process-signals-stay-in-platform-adapters"))
 	check.Exempt = []invariants.Exemption{
 		{Key: "internal/osprocess", Reason: "owns platform signaling"},
 	}
@@ -170,8 +171,8 @@ import "syscall"
 func Signal() { syscall.Kill(1, 0) }
 `,
 	}
-	expect(t, invariants.Evaluate(fixture(t, files), check), passes, 0)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/cmd/app/main_linux.go": `package main
 import (
 	sys "syscall"
@@ -185,11 +186,11 @@ func main() {
 	os.FindProcess(1)
 }
 `,
-	})), check), violates, 4)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	})), check), invariantstest.Violates, 4)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		config: strings.ReplaceAll(files[config], `- pattern: ^os\.FindProcess$`, `# - pattern: ^os\.FindProcess$`),
-	})), check), violates, 1)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	})), check), invariantstest.Violates, 1)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/osprocess/signal_linux.go": "package osprocess; func Signal() {}",
 	})), check), staleExemption, 0)
 }

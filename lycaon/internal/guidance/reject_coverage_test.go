@@ -313,7 +313,8 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 		}
 	})
 
-	// 2. Hidden command field (never echoes secret/value, and keeps recovery conditional on whether the command is a read-only inspection).
+	// 2. Hidden command field (never echoes secret/value, and keeps recovery conditional on whether the command
+	// is a read-only inspection).
 	t.Run("hidden_command_field", func(t *testing.T) {
 		const secretSentinel = "SUPER_SECRET_TOKEN_VALUE_12345"
 		rej := tools.AskModeCommandFieldReject("command", map[string]any{
@@ -444,7 +445,8 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 		}
 	})
 
-	// 8. Independent restriction: COMMAND_EFFECT_NOT_ALLOWED on worker_readonly in Agent mode is not misattributed to Ask mode.
+	// 8. Independent restriction: COMMAND_EFFECT_NOT_ALLOWED on worker_readonly in Agent mode is not
+	// misattributed to Ask mode.
 	t.Run("independent_worker_profile_restriction", func(t *testing.T) {
 		effRej := &toolrejection.ToolReject{
 			Code: "COMMAND_EFFECT_NOT_ALLOWED",
@@ -470,7 +472,8 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 			t.Fatalf("independent profile restriction missing validated read-only alternative:\n%s", rawEff)
 		}
 
-		// Mixed-permission profile (web_research) without a candidate: both fallback variants (with expected_form and without expected_form) use profile-neutral wording.
+		// Mixed-permission profile (web_research) without a candidate: both fallback variants (with
+		// expected_form and without expected_form) use profile-neutral wording.
 		mixedWithFormRej := &toolrejection.ToolReject{
 			Code: "COMMAND_EFFECT_NOT_ALLOWED",
 			Data: map[string]any{
@@ -509,7 +512,8 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 		}
 	})
 
-	// 9. Paired COMMAND_EFFECT_NOT_ALLOWED renders: Ask with alternative, Ask without alternative, delayed after upgrade, loadable command, absent command, and unknown reach.
+	// 9. Paired COMMAND_EFFECT_NOT_ALLOWED renders: Ask with alternative, Ask without alternative, delayed
+	// after upgrade, loadable command, absent command, and unknown reach.
 	t.Run("paired_command_effect_not_allowed_renders", func(t *testing.T) {
 		askAltRej := &toolrejection.ToolReject{
 			Code: "COMMAND_EFFECT_NOT_ALLOWED",
@@ -538,7 +542,8 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 			}
 		}
 
-		// Unknown reach (neither can_command nor tool_loadable+can_request_tools set, and no expected_form or code_instead) suppresses concrete run/load instruction and avoids unverified availability claims.
+		// Unknown reach (neither can_command nor tool_loadable+can_request_tools set, and no expected_form or
+		// code_instead) suppresses concrete run/load instruction and avoids unverified availability claims.
 		askUnknownRej := &toolrejection.ToolReject{
 			Code: "COMMAND_EFFECT_NOT_ALLOWED",
 			Data: map[string]any{
@@ -634,7 +639,8 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 		}
 	})
 
-	// 10. Delayed Ask refusal rendered after upgrade to Agent mode uses past-tense launch-time authority and does not direct the model to ask the user to upgrade again.
+	// 10. Delayed Ask refusal rendered after upgrade to Agent mode uses past-tense launch-time authority and
+	// does not direct the model to ask the user to upgrade again.
 	t.Run("delayed_refusal_after_upgrade_past_tense", func(t *testing.T) {
 		delayedRej := tools.AskModeReject("command")
 		delayedRej.Data["command"] = "pytest"

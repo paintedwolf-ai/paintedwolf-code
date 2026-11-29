@@ -691,7 +691,8 @@ func TestWW05_C16_GitLoosePackedWorktree(t *testing.T) {
 		t.Fatalf("unexpected worktree-local ref matches: %+v", wtEvs)
 	}
 	// wMain should NEVER have seen refs/worktree/local-mark, and should have 6 exact transitions:
-	// loose (oid1->oid2), packed (oid2->oid3), ephemeral create (->oid2), ephemeral delete (oid2->""), ephemeral recreate (->oid3), resync (oid3->oid4).
+	// loose (oid1->oid2), packed (oid2->oid3), ephemeral create (->oid2), ephemeral delete (oid2->""),
+	// ephemeral recreate (->oid3), resync (oid3->oid4).
 	if len(mainEvs) != 6 {
 		t.Fatalf("expected 6 mainrepo git_ref transitions, got %d: %+v", len(mainEvs), mainEvs)
 	}
@@ -819,7 +820,8 @@ func TestWW05_C17_TimersInProcess(t *testing.T) {
 	testutil.FailErr(t, "collect t2", err)
 	testutil.FailErr(t, "commit t2", CommitCollectBatch(t.Context(), store, owner.SessionID, b2.DeliveryID))
 
-	// Verify absolute `at` timer fires at exact base+30s AND clock jump across 3 ticks (+30s, +40s, +50s) + expiry tie at +60s.
+	// Verify absolute `at` timer fires at exact base+30s AND clock jump across 3 ticks (+30s, +40s, +50s) +
+	// expiry tie at +60s.
 	clk.Advance(10 * time.Second) // base + 30s
 	testutil.FailErr(t, "advance to 30s", store.AdvanceDue(t.Context()))
 	if vAt, _ := store.Inspect(t.Context(), owner, wAt.Handle); vAt.PendingMatches != 1 || vAt.State != StateTerminal {
@@ -829,7 +831,8 @@ func TestWW05_C17_TimersInProcess(t *testing.T) {
 	testutil.FailErr(t, "collect t3", err)
 	testutil.FailErr(t, "commit t3", CommitCollectBatch(t.Context(), store, owner.SessionID, b3.DeliveryID))
 
-	// Single clock jump of 35s (from +30s to +65s): ticks at +40s, +50s, +60s = 3 ticks (2 missed), AND wTie expires at +60s with 0 matches.
+	// Single clock jump of 35s (from +30s to +65s): ticks at +40s, +50s, +60s = 3 ticks (2 missed), AND wTie
+	// expires at +60s with 0 matches.
 	clk.Advance(35 * time.Second) // base + 65s
 	testutil.FailErr(t, "advance across clock jump", store.AdvanceDue(t.Context()))
 	if vTie, _ := store.Inspect(t.Context(), owner, wTie.Handle); vTie.State != StateTerminal || vTie.Outcome != OutcomeExpired || vTie.PendingMatches != 0 {
@@ -849,7 +852,8 @@ func TestWW05_C17_TimersInProcess(t *testing.T) {
 	testutil.FailErr(t, "collect jump", err)
 	testutil.FailErr(t, "commit jump", CommitCollectBatch(t.Context(), store, owner.SessionID, b4.DeliveryID))
 
-	// Missed ticks across restart (Recover): jump 45s from +65s to +110s (+70s, +80s, +90s, +100s, +110s = 5 ticks -> 4 missed).
+	// Missed ticks across restart (Recover): jump 45s from +65s to +110s (+70s, +80s, +90s, +100s, +110s = 5
+	// ticks -> 4 missed).
 	clk.Advance(45 * time.Second) // base + 110s
 	testutil.FailErr(t, "recover across missed ticks", store.Recover(t.Context()))
 	vRec, err := store.Inspect(t.Context(), owner, wRep.Handle)
@@ -890,7 +894,8 @@ func TestWW05_C18_SourceLossBudgetsAndRevocation(t *testing.T) {
 	base := time.Date(2026, 11, 27, 14, 40, 0, 0, time.UTC)
 	store, clk, _, owner := openWW05WatchStore(t, base)
 
-	// 1. Feed interruption & resync: >64 files uses persisted digest cursor; clearing in-memory manifest + external change emits outcome="resync".
+	// 1. Feed interruption & resync: >64 files uses persisted digest cursor; clearing in-memory manifest +
+	// external change emits outcome="resync".
 	resyncDir := t.TempDir()
 	for i := range 70 {
 		testutil.FailErr(t, "seed resync file", os.WriteFile(filepath.Join(resyncDir, fmt.Sprintf("f%03d.txt", i)), []byte("v1\n"), 0o644))
@@ -1105,7 +1110,8 @@ func TestWW05_C18_FileReconcileBudget(t *testing.T) {
 		t.Fatalf("expected gap=file_budget_exceeded, got %+v", initGapEv)
 	}
 
-	// 2. Growing past 4096 files during live reconciliation -> bounded work, coverage_exceeded, terminal source_lost, zero further reads.
+	// 2. Growing past 4096 files during live reconciliation -> bounded work, coverage_exceeded, terminal
+	// source_lost, zero further reads.
 	growDir := t.TempDir()
 	for i := range MaxReconcileFiles - 2 {
 		testutil.FailErr(t, "seed grow file", os.WriteFile(filepath.Join(growDir, fmt.Sprintf("g%05d.txt", i)), []byte("y"), 0o644))

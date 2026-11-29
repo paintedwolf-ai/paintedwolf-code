@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestDevelopmentIdentityDistinguishesLossFromCorruption(t *testing.T) {
@@ -18,7 +20,7 @@ func TestDevelopmentIdentityDistinguishesLossFromCorruption(t *testing.T) {
 		t.Fatalf("missing identity was replaced: %v", err)
 	}
 	if err := os.WriteFile(path, []byte("malformed fixture"), 0600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if _, err := provider.LoadOrCreate(true); !errors.Is(err, ErrVaultCorrupt) {
 		t.Fatalf("malformed identity with existing vault: %v", err)

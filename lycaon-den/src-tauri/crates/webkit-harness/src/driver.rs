@@ -181,7 +181,8 @@ impl Driver {
         let location = NSPoint::new(10.0, 10.0);
         let nil_ctx: *const AnyObject = std::ptr::null();
         for ev_type in [NS_EVENT_TYPE_KEY_DOWN, NS_EVENT_TYPE_KEY_UP] {
-            // SAFETY: AppKit +[NSEvent keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:]
+            // SAFETY: AppKit +[NSEvent
+            // keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:]
             let event: Option<Retained<NSEvent>> = unsafe {
                 msg_send![
                     ev_cls,
