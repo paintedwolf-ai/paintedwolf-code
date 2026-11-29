@@ -14,7 +14,7 @@ fields:
   local_listen: {type: object, additionalProperties: false, description: Listen ports., properties: {ports: {type: array, minItems: 1, maxItems: 8, uniqueItems: true, description: Ports., items: {type: integer, minimum: 1, maximum: 65535}}}}
   loopback_connect: {type: object, additionalProperties: false, description: Client ports., properties: {ports: {type: array, minItems: 1, maxItems: 8, uniqueItems: true, description: Ports., items: {type: integer, minimum: 1, maximum: 65535}}}}
   write_root:
-    description: One absolute path or a list of up to 32 paths needing write authority. Protected files need their exact paths.
+    description: One absolute path or a list of up to 32 paths needing write authority. End an absent folder path with / to request its creation. Protected files need their exact paths.
     oneOf:
       - {type: string, maxLength: 1024}
       - {type: array, minItems: 1, maxItems: 32, items: {type: string, maxLength: 1024}}

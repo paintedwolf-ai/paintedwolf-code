@@ -20,6 +20,7 @@ type SandboxWriteRootAsk struct {
 	ToolName          string
 	Command           string
 	ProposedWriteRoot string
+	DeclaredDirectory bool
 	// SessionScratchRoot is the invoking session's scratch folder, the same
 	// fact its confinement and control-plane verdict carry.
 	SessionScratchRoot string
