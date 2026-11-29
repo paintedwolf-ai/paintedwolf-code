@@ -6,10 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -17,20 +20,26 @@ import (
 )
 
 func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
+	testutil.FailErr(t, "require confined command execution", confine.RequireApplied(confine.Enforcing()))
 	host := newProgramHost(t, gate.PostureBalanced)
 	outside := fspath.CanonicalPath(outsideCommandFolder(t))
 	target := filepath.Join(outside, "writer-output")
-	line := `external -- /bin/sh -c 'read line < gate.fifo; printf attempted > "$1"' background-probe '` + target + "' &"
+	line := `external -- /bin/sh -c 'read line < gate.fifo; printf attempted > "$1"' background-probe '` + target + `' & printf 'background-started\n'`
 	s := host.program(t, line, "")
 	fifo := filepath.Join(s.dir, "gate.fifo")
 	testutil.FailErr(t, "create job barrier", unix.Mkfifo(fifo, 0o600))
 
 	runCommandWithApprovals(t, s)
-	if got := s.outcome(t, "program-1"); got.Status != 0 {
-		t.Fatalf("the foreground did not return after starting its job: %+v", got)
+	started := decodeProgramOutcomeFromToolResult(t, rawToolResult(t, s.h, s.session, "program-1"))
+	if started.ProgramID == "" || started.State != "running" || started.Status != 0 || started.Stdout != "background-started\n" {
+		t.Fatalf("the foreground did not return after starting its job: %+v", started)
 	}
 
-	jobs := s.h.Sessions.Processes.Background
+	processes := s.h.Sessions.Manager.Processes
+	jobs := processes.Background
 	active := jobs.ActiveJobs(s.session)
 	if len(active) != 1 {
 		t.Fatalf("the foreground must leave one job at the barrier: %+v", active)
@@ -53,20 +62,22 @@ func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
 
 	exit, stopped, err := jobs.Lifecycle.Wait(t.Context(), s.session, handle)
 	testutil.FailErr(t, "wait for background job settlement", err)
-	output, err := s.h.Sessions.Processes.GetBackgroundProcessOutput(t.Context(), s.session, handle)
+	settled, err := jobs.Output.ReadCommandOutput(t.Context(), s.session, handle, 0)
 	testutil.FailErr(t, "read settled background output", err)
-	if exit == 0 || stopped {
-		t.Fatalf("background command must fail on its refused write: exit=%d stopped=%t output=%+v", exit, stopped, output)
+	if exit == 0 || stopped || settled.Output.Running {
+		t.Fatalf("background command must fail on its refused write: exit=%d stopped=%t output=%+v", exit, stopped, settled.Output)
 	}
-	witness := jobs.LedgerJobs(s.session)
-	if len(witness) != 1 || witness[0].Refusals == 0 {
-		t.Fatalf("background failure is missing a recorded sandbox refusal: ledger=%+v output=%+v", witness, output)
+	witness := settled.Confinement.Refusals()
+	if !settled.Confinement.Boundary.Applied || !slices.ContainsFunc(witness.With(confine.RecoverWriteRoot), func(refusal confine.SandboxRefusal) bool {
+		return refusal.Target == target
+	}) {
+		t.Fatalf("background failure is missing a recorded write-root refusal for %s: witness=%+v output=%+v", target, witness, settled.Output)
 	}
 	kind := wire.CheckpointKindToolApproval
 	cards, err := s.h.Sessions.Checkpoints.ListPending(t.Context(), s.session, &kind)
 	testutil.FailErr(t, "list path reviews after settlement", err)
 	if len(cards) != 1 || cards[0].ToolApproval == nil {
-		t.Fatalf("path reviews = %+v, want one card", cards)
+		t.Fatalf("path reviews = %+v, want one card: witness=%+v output=%+v", cards, witness, settled.Output)
 	}
 	targets := cards[0].ToolApproval.Plan.Subject.Targets
 	if len(targets) != 1 || targets[0].Kind != "write_root" || targets[0].Label != outside {
