@@ -213,14 +213,13 @@ func (e ExecutionRevisions) Verify(ctx context.Context, tctx tools.ToolContext, 
 }
 
 func rejectReadOnlyDestination(resolved projectpaths.Resolved) error {
-	info, err := os.Lstat(resolved.Abs)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o200 != 0 {
-		return nil
+	if info, err := os.Lstat(resolved.Abs); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0 {
+		return errors.Join(
+			&projectpaths.PathError{Code: "COMMAND_OPERAND_INVALID", Operand: resolved.DisplayPath, Cause: errors.New("destination is read-only")},
+			toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"path": resolved.DisplayPath, "reason": "destination is read-only"}),
+		)
 	}
-	return errors.Join(
-		&projectpaths.PathError{Code: "COMMAND_OPERAND_INVALID", Operand: resolved.DisplayPath, Cause: errors.New("destination is read-only")},
-		toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"path": resolved.DisplayPath, "reason": "destination is read-only"}),
-	)
+	return nil
 }
 
 func captureDestinationRevision(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, toolcontract.ExecutionRevision, error) {
