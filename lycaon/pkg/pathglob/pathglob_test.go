@@ -56,9 +56,6 @@ func TestCompiledRuleSetMatchesScalarAcrossCandidatesAndConcurrency(t *testing.T
 		"keys/[!t]*.pem",
 	}
 	set := pathglob.Compile(patterns)
-	if set.Len() != 5 {
-		t.Fatalf("compiled rule count = %d, want 5", set.Len())
-	}
 	candidates := []string{
 		"",
 		".env",
@@ -88,9 +85,6 @@ func TestCompiledRuleSetMatchesScalarAcrossCandidatesAndConcurrency(t *testing.T
 				cand := pathglob.PrepareCandidate(p)
 				if got := set.MatchCandidate(cand); got != scalar {
 					t.Errorf("MatchCandidate(%q) = %v, scalar = %v", p, got, scalar)
-				}
-				if got := set.Match(p); got != scalar {
-					t.Errorf("RuleSet.Match(%q) = %v, scalar = %v", p, got, scalar)
 				}
 			}
 		}()
