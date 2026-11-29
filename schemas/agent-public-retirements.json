@@ -240,6 +240,10 @@
     "paintedwolf.command_json_programs": {
       "version": 1,
       "summary": "JSON extraction and validation run as jq or yq programs through command."
+    },
+    "paintedwolf.edit_follow_up_repeat": {
+      "version": 1,
+      "summary": "Count-only edit follow-up nudges are retired; consecutive turns with edits do not trigger an automatic debugging instruction."
     }
   },
   "vocabularies": {
@@ -1001,6 +1005,10 @@
       },
       "worker.iterations.low": {
         "content_contract": "paintedwolf.worker_round_without_ceiling",
+        "version": 1
+      },
+      "edit.follow_up.repeat": {
+        "content_contract": "paintedwolf.edit_follow_up_repeat",
         "version": 1
       }
     },
