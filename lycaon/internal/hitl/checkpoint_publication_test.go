@@ -153,9 +153,9 @@ func TestPatchPendingAIRationaleNoSSEAfterResolve(t *testing.T) {
 	if _, err := mgr.PatchPendingToolApprovalAIRationale(ctx, resp.CheckpointID, "Pushes the fix for "+marker+".", rationaleRecord); err != nil {
 		testutil.FailErr(t, "PatchPending while pending", err)
 	}
-	row, err := mgr.Store.Get(ctx, resp.CheckpointID)
+	pending, err := mgr.Store.Get(ctx, resp.CheckpointID)
 	testutil.FailErr(t, "load patched checkpoint", err)
-	if row.Payload["ai_rationale"] != expected {
+	if pending.Payload["ai_rationale"] != expected {
 		t.Fatal("stored rationale omitted the screened projection")
 	}
 
