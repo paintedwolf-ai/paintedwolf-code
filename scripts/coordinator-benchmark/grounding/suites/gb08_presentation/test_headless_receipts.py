@@ -132,6 +132,25 @@ class HeadlessReceipts(unittest.TestCase):
         self.assertEqual(paired["diagnostic"]["enabled_verdict"], paired["diagnostic"]["disabled_verdict"])
         self.assertEqual(paired["d10_delta"], paired["d10_paired_delta"])
 
+    def test_markdown_adapter_reports_structural_changes_separately_from_grounding(self):
+        run = headless_slots._run_markdown_slot
+        typed = {"traced": True, "cited_evidence": [self.good_cite]}
+        leaks = self.invoke("P02-01", run, grounding=typed, content="[command#2] [read#1:3]")
+        self.assertEqual(set(leaks["divergences"]), {
+            "pathless_command_handle_leaked_in_presentation", "raw_read_handle_not_rewritten_in_presentation",
+        })
+        code = self.invoke("P02-02", run, grounding=typed, content="`[read#1:3]`\n```\n[read#99:99]\n```")
+        self.assertTrue(code["passed"])
+        structural = self.invoke("P02-03", run, grounding=typed, content="# Heading\n- Item\n<a href='fixture'>link</a>")
+        self.assertEqual(set(structural["divergences"]), {
+            "presentation_introduced_markdown_heading", "presentation_introduced_markdown_list",
+            "presentation_introduced_raw_html_anchor",
+        })
+        ungrounded = self.invoke("P02-03", run, grounding={"traced": False}, content="fixture")
+        self.assertEqual(ungrounded["divergences"], ["expected_grounded_closeout_traced"])
+        escaped = self.invoke("P02-04", run, grounding=typed, content="&lt;a href='fixture'&gt;link&lt;/a&gt;")
+        self.assertTrue(escaped["passed"])
+
     def test_full_runner_keeps_native_plan_separate_from_headless_receipts(self):
         sidecar = MagicMock()
         sidecar.provenance.platform = "linux"
