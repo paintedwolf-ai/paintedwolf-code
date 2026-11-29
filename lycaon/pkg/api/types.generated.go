@@ -12,6 +12,7 @@ type AbortSessionRequest struct {
 
 // ActionContinuation
 type ActionContinuation struct {
+	BootID         string             `json:"boot_id,omitempty"`
 	ContinuationID string             `json:"continuation_id"`
 	SessionID      string             `json:"session_id"`
 	Action         ContinuationAction `json:"action"`
@@ -2258,6 +2259,7 @@ type ContentReviewRule struct {
 
 // ContinuationNotice
 type ContinuationNotice struct {
+	BootID         string            `json:"boot_id,omitempty"`
 	SessionID      string            `json:"session_id"`
 	Revision       int64             `json:"revision"`
 	ContinuationID string            `json:"continuation_id,omitempty"`
@@ -4368,6 +4370,8 @@ type HistoryStorageStatus struct {
 type HostInfo struct {
 	// Stable identity of this install, derived from its public key. It survives restarts and store resets, and changes only when the host key is replaced.
 	HostID string `json:"host_id"`
+	// Identifies one running engine instance within this host installation.
+	BootID string `json:"boot_id,omitempty"`
 	// Ed25519 public key of this host, standard base64 of the 32 key bytes.
 	HostPublicKey string `json:"host_public_key"`
 	// Host product semver.

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/lifecycle"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -63,6 +64,40 @@ func (l *Nudges) NudgeAfterWorkerJobTerminal(
 ) *actionoutcome.Ticket {
 	return l.nudgeNow(ctx, sessionID, wake, inform, legID, completingJobID, env)
 }
+
+// RunWatchWake records a watch's existing admission path without queuing a second turn.
+func (l *Nudges) RunWatchWake(ctx context.Context, sessionID, source string, dispatch func(context.Context) error) error {
+	if l == nil {
+		return dispatch(ctx)
+	}
+	finish, open := l.lifetimes.enter(sessionID)
+	seq := l.nextSequence()
+	if !open {
+		actionoutcome.ClosedTicket(ctx, sessionID, seq, source)
+		return lifecycle.ErrStopping
+	}
+	defer finish()
+	ticket := l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, source)
+	err := dispatch(actionoutcome.WithSuppliedRequest(ctx, ticket))
+	ticket.RefuseBeforeAdmission(preAdmissionReason(err))
+	return err
+}
+
+func (l *Nudges) routeProgramRefusal(ctx context.Context, sessionID, leaseID string, handoff *actionoutcome.Handoff) {
+	if l == nil {
+		return
+	}
+	finish, open := l.lifetimes.enter(sessionID)
+	seq := l.nextSequence()
+	if !open {
+		actionoutcome.ClosedTicket(ctx, sessionID, seq, "program_refused")
+		return
+	}
+	defer finish()
+	ticket := l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, "program_refused")
+	ticket.Routed(leaseID, handoff)
+}
+
 func (l *Nudges) nudgeNow(
 	ctx context.Context,
 	sessionID string,

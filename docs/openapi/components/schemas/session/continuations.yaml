@@ -6,6 +6,7 @@ components:
       additionalProperties: false
       required: [continuation_id, session_id, action, state, opened_at]
       properties:
+        boot_id: {type: string, format: uuid}
         continuation_id: {type: string, format: uuid}
         session_id: {type: string, format: uuid}
         action: {$ref: ../continuation-action.generated.yaml#/components/schemas/ContinuationAction}
@@ -25,6 +26,7 @@ components:
       required: [session_id, revision]
       additionalProperties: false
       properties:
+        boot_id: {type: string, format: uuid}
         session_id: {type: string, format: uuid}
         revision: {type: integer, format: int64}
         continuation_id: {type: string, format: uuid}

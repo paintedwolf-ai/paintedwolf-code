@@ -16198,6 +16198,10 @@ components:
           type: string
           format: uuid
           description: Stable identity of this install, derived from its public key. It survives restarts and store resets, and changes only when the host key is replaced.
+        boot_id:
+          type: string
+          format: uuid
+          description: Identifies one running engine instance within this host installation.
         host_public_key:
           type: string
           description: Ed25519 public key of this host, standard base64 of the 32 key bytes.
@@ -17121,6 +17125,7 @@ components:
         - admission_denied
         - user_interrupted
         - action_interrupted
+        - host_restarted
     HostContinuationFailure:
       type: string
       enum:
@@ -17134,6 +17139,9 @@ components:
         - revision
       additionalProperties: false
       properties:
+        boot_id:
+          type: string
+          format: uuid
         session_id:
           type: string
           format: uuid
@@ -17157,6 +17165,9 @@ components:
         - state
         - opened_at
       properties:
+        boot_id:
+          type: string
+          format: uuid
         continuation_id:
           type: string
           format: uuid

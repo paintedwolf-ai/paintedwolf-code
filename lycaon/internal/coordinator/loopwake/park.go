@@ -199,15 +199,22 @@ func (l *WaitSubscriptions) resolveLease(ctx context.Context, store *awaitstore.
 	if err != nil || !won {
 		return won, err
 	}
+	l.resumeResolvedLease(ctx, lease, winner)
+	return true, nil
+}
+
+func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
 	coordinator := strings.TrimSpace(lease.WorkerJobID) == ""
 	if coordinator {
-		l.Deliveries.rememberWaitWinner(lease.SessionID, lease.ID, winner)
+		delivery := l.Deliveries.rememberWaitWinner(lease.SessionID, lease.ID, winner)
+		if winner.Kind == string(WaitTriggerProgramDone) && winner.Outcome == "refused" && delivery != nil {
+			l.Nudges.routeProgramRefusal(ctx, lease.SessionID, lease.ID, &delivery.handoff)
+		}
 	}
 	l.Waits.breakSleep(ctx, lease.SessionID, winner.Kind, false)
 	if coordinator {
 		l.Deliveries.runWaitResumeAsync(ctx, lease.SessionID)
 	}
-	return true, nil
 }
 
 // SetLostProgramResult installs the program owner's account of a program the

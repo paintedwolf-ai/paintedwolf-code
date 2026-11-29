@@ -36,7 +36,7 @@ type Action struct {
 type actionKey struct{}
 
 func Capture(ctx context.Context, kind api.ContinuationAction) (context.Context, *Action) {
-	a := &Action{Order: actionSequence.Add(1), record: api.ActionContinuation{ContinuationID: uuid.NewString(), Action: kind, State: api.ContinuationStatePending, OpenedAt: time.Now().UTC()}}
+	a := &Action{Order: actionSequence.Add(1), record: api.ActionContinuation{BootID: BootID(), ContinuationID: uuid.NewString(), Action: kind, State: api.ContinuationStatePending, OpenedAt: time.Now().UTC()}}
 	return context.WithValue(ctx, actionKey{}, a), a
 }
 
