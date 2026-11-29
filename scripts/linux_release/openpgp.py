@@ -57,7 +57,8 @@ def selection(catalog_path: Path, rehearsal: bool = False) -> tuple[dict, Path]:
 
 @contextmanager
 def isolated_home():
-    with tempfile.TemporaryDirectory(prefix="paintedwolf-linux-key-") as directory:
+    # Leave room for GnuPG's agent socket names inside a leased temporary directory.
+    with tempfile.TemporaryDirectory(prefix="pgp-") as directory:
         home = Path(directory)
         home.chmod(0o700)
         try:

@@ -140,6 +140,7 @@ func TestFlowBlockingQuestionSuspendsUntilAnswered(t *testing.T) {
 	f.seed("main.go", "package main\n")
 
 	f.scripts.Push("implementer", asks("May I write the hosts fixture outside the project?", "sandbox"),
+		writes("main.go", "package main\n\nconst fixtureHost = \"localhost\"\n"),
 		delivers("complete", "Used a project-local fixture."))
 	f.start("fixture", "implementer", "Configure the host fixture.", "main.go")
 	f.drain()

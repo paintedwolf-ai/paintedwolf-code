@@ -106,15 +106,21 @@ func runLs(inv *invocation) error {
 	}
 	var dirs []dir
 	for _, operand := range operands {
-		bound, err := inv.paths.Bind(inv.ctx, operand, false)
+		var bound projectpaths.BoundPath
 		var st fseffect.EntryStat
-		if err == nil {
-			st, err = opts.stat(bound)
+		var err error
+		if opts.deref || opts.followArgs {
+			bound, err = inv.paths.Bind(inv.ctx, operand, false)
+			if err == nil {
+				st, err = opts.stat(bound)
+			}
 			if err == nil && opts.followArgs && typeLetter(st.Mode) == 'l' {
 				if target, targetErr := bound.Stat(true); targetErr == nil {
 					st = target
 				}
 			}
+		} else {
+			bound, st, err = inv.paths.BindEntry(inv.ctx, operand)
 		}
 		if err == nil && !opts.directory && !opts.long && !opts.classify && !opts.physical && typeLetter(st.Mode) == 'l' {
 			// A command-line link to a directory lists that directory unless

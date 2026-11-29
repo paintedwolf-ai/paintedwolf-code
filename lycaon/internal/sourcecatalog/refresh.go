@@ -46,11 +46,8 @@ const (
 func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root, policy rebuildPolicy) (Snapshot, error) {
 	key := rootKey(projectID, root)
 	for range maxRootBuildAttempts {
-		claim := c.claim(ctx, key, projectID, []Root{root})
-		if claim.build && policy == rebuildExceptMoving && claim.snapshot.Moving {
-			claim.building = false
-			claim.build = false
-		} else if claim.build {
+		claim := c.claim(ctx, key, projectID, []Root{root}, policy)
+		if claim.build {
 			go c.runRootBuild(claim.context, projectID, root, key, 0) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
 		}
 		if claim.building || claim.build {
@@ -126,7 +123,7 @@ func (c *Catalog) Current(ctx context.Context, projectID string, roots []Root) S
 
 func (c *Catalog) currentRoot(ctx context.Context, projectID string, root Root) Snapshot {
 	key := rootKey(projectID, root)
-	claim := c.claim(ctx, key, projectID, []Root{root})
+	claim := c.claim(ctx, key, projectID, []Root{root}, rebuildAlways)
 	if claim.build {
 		go c.runRootBuild(claim.context, projectID, root, key, detachedRefreshMaxWait) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
 	}
@@ -194,7 +191,7 @@ func (c *Catalog) observedEpoch(key string) repochange.Epoch {
 	return repochange.Epoch{}
 }
 
-func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root) claimResult {
+func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root, policy rebuildPolicy) claimResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
@@ -208,7 +205,8 @@ func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root
 		c.records[key] = rec
 	}
 	rec.lastUsed = now
-	if rec.building || (!rec.stale && rec.snapshot.State == StateReady) {
+	if rec.building || (!rec.stale && rec.snapshot.State == StateReady) ||
+		(policy == rebuildExceptMoving && rec.snapshot.Moving) {
 		return claimResult{snapshot: rec.snapshot, building: rec.building, done: rec.done}
 	}
 	rec.building = true
