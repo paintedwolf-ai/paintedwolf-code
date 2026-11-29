@@ -147,7 +147,7 @@ loop:
 				return nil, err
 			}
 		}
-		if modeUpgraded {
+		if shouldDeliverAgentEnabledNudge(sess, previous, authority, st) {
 			st.history, err = l.appendAgentEnabledNudge(ctx, sess, id, profileID, st)
 			if err != nil {
 				return nil, err
