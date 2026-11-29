@@ -1,6 +1,0 @@
-{
-  "category": "source_files",
-  "artifact": "scripts/coordinator-benchmark/wea/tb09_sidecar_runner.py",
-  "cap": 1608,
-  "reason": "The outbound screening and secret custody slots share fixture providers, canary observation, and receipt extraction. Preserve the driver that ties each screen decision to its captured product and fixture evidence."
-}

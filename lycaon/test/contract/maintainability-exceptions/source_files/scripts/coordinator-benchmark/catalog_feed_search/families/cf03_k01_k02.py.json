@@ -1,6 +1,0 @@
-{
-  "category": "source_files",
-  "artifact": "scripts/coordinator-benchmark/catalog_feed_search/families/cf03_k01_k02.py",
-  "cap": 943,
-  "reason": "Membership and coverage scenarios share fixture construction, delivered catalog observations, and control comparisons. Keep both cases in the shared fixture driver."
-}
