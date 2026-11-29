@@ -264,16 +264,11 @@ func (s *ModelSecretScreen) ScreenWithBasis(
 		basis := snapshotScreenBasis(ctx, s, destination, policyRev, original, projectID, rootSessionID, classification, classificationRev, values)
 		return out, basis, nil
 	case secretmatch.TrackAndReplace:
-		out, adoptErr := s.trackAndReplace(ctx, req, projectID, rootSessionID, sessionID, hits)
+		out, refreshed, adoptErr := s.trackAndReplace(ctx, req, projectID, rootSessionID, sessionID, hits, values)
 		if adoptErr != nil {
 			return modelcall.CompletionRequest{}, screenBasis{}, adoptErr
 		}
-		if s.evidence != nil && projectID != "" {
-			if updated, evErr := s.evidence(ctx, projectID, rootSessionID); evErr == nil {
-				values = updated
-			}
-		}
-		basis := snapshotScreenBasis(ctx, s, destination, policyRev, original, projectID, rootSessionID, classification, classificationRev, values)
+		basis := snapshotScreenBasis(ctx, s, destination, policyRev, original, projectID, rootSessionID, classification, classificationRev, refreshed)
 		return out, basis, nil
 	case secretmatch.Withhold:
 		// A refusal sends neither the original nor a redacted copy.
@@ -293,11 +288,13 @@ func (s *ModelSecretScreen) trackAndReplace(
 	req modelcall.CompletionRequest,
 	projectID, rootSessionID, sessionID string,
 	hits []locatedModelSecret,
-) (modelcall.CompletionRequest, error) {
+	existingValues []secretmatch.Remembered,
+) (modelcall.CompletionRequest, []secretmatch.Remembered, error) {
 	if s.adopter == nil {
-		return modelcall.CompletionRequest{}, &ModelRequestSecretScreenFaultError{Stage: secretmatch.FaultStageManagedSecretStore}
+		return modelcall.CompletionRequest{}, nil, &ModelRequestSecretScreenFaultError{Stage: secretmatch.FaultStageManagedSecretStore}
 	}
 	seen := map[string]struct{}{}
+	adopted := make([]secretmatch.Remembered, 0, len(hits))
 	for _, hit := range hits {
 		if hit.value == "" {
 			continue
@@ -307,22 +304,85 @@ func (s *ModelSecretScreen) trackAndReplace(
 		}
 		seen[hit.value] = struct{}{}
 		if hit.match.Fingerprint == "" {
-			return modelcall.CompletionRequest{}, &ModelRequestSecretScreenFaultError{
+			return modelcall.CompletionRequest{}, nil, &ModelRequestSecretScreenFaultError{
 				Stage: secretmatch.FaultStageManagedSecretStore,
 				Err:   fmt.Errorf("detected credential has no protected fingerprint"),
 			}
 		}
 		name := firstNonEmpty(hit.match.VarName, hit.label, hit.match.Title, "Detected credential")
-		_, err := s.adopter(ctx, ManagedSecretAdoptRequest{
+		ref, err := s.adopter(ctx, ManagedSecretAdoptRequest{
 			ProjectID: projectID, RootSessionID: rootSessionID, SessionID: sessionID,
 			OperationID: "detected:" + string(hit.match.Fingerprint),
 			Name:        name, Purpose: "Detected in an outbound " + string(hit.sourceKind), Value: hit.value,
 		})
 		if err != nil {
-			return modelcall.CompletionRequest{}, &ModelRequestSecretScreenFaultError{Stage: secretmatch.FaultStageManagedSecretStore, Err: err}
+			return modelcall.CompletionRequest{}, nil, &ModelRequestSecretScreenFaultError{Stage: secretmatch.FaultStageManagedSecretStore, Err: err}
+		}
+		ref = strings.TrimSpace(ref)
+		if ref == "" {
+			return modelcall.CompletionRequest{}, nil, &ModelRequestSecretScreenFaultError{
+				Stage: secretmatch.FaultStageManagedSecretStore,
+				Err:   fmt.Errorf("adopted credential returned no managed reference"),
+			}
+		}
+		adopted = append(adopted, secretmatch.Remembered{
+			Secret:         hit.value,
+			Name:           name,
+			Origin:         "managed secret",
+			RuleID:         secretmatch.ManagedRuleID,
+			Title:          "A managed secret",
+			Source:         secretmatch.SourceRememberedMatch,
+			Reference:      ref,
+			NonDisclosable: true,
+		})
+	}
+	values := existingValues
+	if s.evidence != nil && projectID != "" {
+		refreshed, err := s.evidence(ctx, projectID, rootSessionID)
+		if err != nil {
+			return modelcall.CompletionRequest{}, nil, &ModelRequestSecretScreenFaultError{
+				Stage: secretmatch.FaultStageManagedSecretStore,
+				Err:   err,
+			}
+		}
+		values = refreshed
+	}
+	ctx = secretmatch.WithScreeningValues(ctx, mergeAdoptedScreeningValues(values, adopted))
+	out := redactModelRequest(ctx, s.matcher, req, keepOnlyReferences)
+	if len(adopted) > 0 {
+		for _, rem := range inspectModelRequest(ctx, s.matcher, out) {
+			if _, protected := seen[rem.value]; protected {
+				return modelcall.CompletionRequest{}, nil, &ModelRequestSecretScreenFaultError{
+					Stage: secretmatch.FaultStageManagedSecretStore,
+					Err:   fmt.Errorf("protected credential remained unreplaced in outbound request"),
+				}
+			}
 		}
 	}
-	return redactModelRequest(ctx, s.matcher, req, keepOnlyReferences), nil
+	return out, values, nil
+}
+
+func mergeAdoptedScreeningValues(existing, adopted []secretmatch.Remembered) []secretmatch.Remembered {
+	if len(adopted) == 0 {
+		return existing
+	}
+	bySecret := make(map[string]int, len(existing)+len(adopted))
+	merged := make([]secretmatch.Remembered, 0, len(existing)+len(adopted))
+	for _, v := range existing {
+		bySecret[v.Secret] = len(merged)
+		merged = append(merged, v)
+	}
+	for _, v := range adopted {
+		if idx, ok := bySecret[v.Secret]; ok {
+			if strings.TrimSpace(merged[idx].Reference) == "" || !secretmatch.IsManagedRule(merged[idx].RuleID) {
+				merged[idx] = v
+			}
+			continue
+		}
+		bySecret[v.Secret] = len(merged)
+		merged = append(merged, v)
+	}
+	return merged
 }
 
 func containsNonDisclosable(hits []locatedModelSecret) bool {
