@@ -90,7 +90,8 @@ func Resolve(
 		if excerpt == "" {
 			out.Verdict = VerdictTraced
 		}
-		if hint := strings.TrimSpace(handleHint); hint != "" && hint != matchedHandle {
+		// A path-only observation cannot prove that a stale hint binds to a claim.
+		if hint := strings.TrimSpace(handleHint); (line > 0 || excerpt != "") && hint != "" && hint != matchedHandle {
 			out.Verdict = VerdictBound
 		}
 		return out
