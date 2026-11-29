@@ -61,6 +61,10 @@
       "code-rank partitions": {
         "start": "scripts/bialy/rerank",
         "pattern": "test_*.py"
+      },
+      "portable Python installed qualification": {
+        "start": "scripts/portable-python-qual/native-qual",
+        "pattern": "test_*.py"
       }
     }
   }

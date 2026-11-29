@@ -816,7 +816,7 @@ def main():
         }
         (out_dir / "native-reopen-summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(f"DONE [PY09 native macOS Tauri reopen]: status={summary['status']} windows={len(native_windows)} webview_projects={webview_hit_projects} wkwebview_dom_ok={wk_ok}")
-        if not wk_ok:
+        if summary["status"] != "PASS":
             raise SystemExit(1)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

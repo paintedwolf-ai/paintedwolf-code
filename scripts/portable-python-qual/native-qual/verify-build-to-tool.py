@@ -9,10 +9,8 @@ loopback provider, captures raw requests/responses/receipts, and
 independently verifies:
   1. Workbook readback (sheets, row count, freeze panes, split totals)
      using stdlib zipfile + ElementTree (independent of openpyxl).
-  2. Native engine identity (native-aot, pw-cpython-wasi-engine-v0.1.0,
-     c8dc215cbd465623592b996f56c394124053d3b2, ABI v1) and checked-hash
-     .pyc image identity from staged manifests, tool response, and
-     persisted executions.jsonl receipts.
+  2. Native engine and checked-hash image identity against the checkout's
+     bundle lock, staged manifests, tool response, and persisted receipts.
 """
 
 import argparse
@@ -34,11 +32,6 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
-
-EXPECTED_ENGINE_TAG = "pw-cpython-wasi-engine-v0.1.0"
-EXPECTED_SOURCE_COMMIT = "c8dc215cbd465623592b996f56c394124053d3b2"
-EXPECTED_ABI_VERSION = 1
-
 
 def sha256_file(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -322,18 +315,18 @@ def main():
         if not req_path.is_file():
             raise SystemExit(f"error: missing staged artifact {req_path}")
 
+    verifier_env = os.environ.copy()
+    verifier_env.pop("PW_PORTABLE_PYTHON_ENGINE_MANIFEST", None)
+    subprocess.run(
+        ["go", "run", "./cmd/portable-python-artifact", "-mode", "verify-bundle", "-root", str(engine_root)],
+        cwd=repo_root / "lycaon", env=verifier_env, check=True,
+    )
     engine_manifest = json.loads(engine_manifest_path.read_text(encoding="utf-8"))
     image_manifest = json.loads(image_manifest_path.read_text(encoding="utf-8"))
     actual_lib_sha = sha256_file(engine_lib_path)
-
-    if engine_manifest.get("engine_tag") != EXPECTED_ENGINE_TAG:
-        raise SystemExit(f"error: engine_tag={engine_manifest.get('engine_tag')} want {EXPECTED_ENGINE_TAG}")
-    if engine_manifest.get("source_commit") != EXPECTED_SOURCE_COMMIT:
-        raise SystemExit(f"error: source_commit={engine_manifest.get('source_commit')} want {EXPECTED_SOURCE_COMMIT}")
-    if engine_manifest.get("abi_version") != EXPECTED_ABI_VERSION:
-        raise SystemExit(f"error: abi_version={engine_manifest.get('abi_version')} want {EXPECTED_ABI_VERSION}")
-    if engine_manifest.get("library_sha256") != actual_lib_sha:
-        raise SystemExit(f"error: library sha mismatch: manifest={engine_manifest.get('library_sha256')} actual={actual_lib_sha}")
+    engine_tag = engine_manifest["engine_tag"]
+    if not engine_tag or not engine_manifest["source_commit"]:
+        raise SystemExit("error: verified native engine manifest omitted release provenance")
 
     image_id = image_manifest.get("image_id", "")
     if args.expected_image_id and image_id != args.expected_image_id:
@@ -542,8 +535,10 @@ def main():
         observed_engine_tag = str(tool_result_json.get("engine_tag") or "")
         if observed_backend != "native-aot":
             raise AssertionError(f"tool response backend={observed_backend!r} want 'native-aot'")
-        if observed_engine_tag != EXPECTED_ENGINE_TAG:
-            raise AssertionError(f"tool response engine_tag={observed_engine_tag!r} want {EXPECTED_ENGINE_TAG!r}")
+        if observed_engine_tag != engine_tag:
+            raise AssertionError(f"tool response engine_tag={observed_engine_tag!r} want {engine_tag!r}")
+        if tool_result_json.get("execution_id") != last_rec.get("execution_id"):
+            raise AssertionError("tool response and persisted receipt identify different executions")
         if tool_result_json.get("clean_completion") is not True or tool_result_json.get("exit_code") != 0:
             raise AssertionError(f"tool response did not complete cleanly: {tool_result_json}")
 
