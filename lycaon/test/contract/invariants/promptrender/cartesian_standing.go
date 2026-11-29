@@ -522,12 +522,13 @@ func runCoordinatorStandingBoundaryVariants(
 		sum.Violations = append(sum.Violations, viols...)
 	}
 
-	sum.markCase("investigate delegation without worker messaging")
+	sum.markCase("investigate delegation with read-only roster and without worker messaging")
 	offered := slices.DeleteFunc(slices.Clone(auth.Offered), func(name string) bool { return name == "instruct_worker" })
 	reader, err := auth.Reader.Restricted(offered)
 	if err != nil {
 		return err
 	}
+	sample.SpawnAllowlist = prompts.ReadOnlyAgents(sample.SpawnAllowlist)
 	vars, err := buildCoordinatorStandingVars(sample, reader, skillsList, prompts.ExecutionModePromptTransition{}, true)
 	if err != nil {
 		return err
@@ -537,6 +538,12 @@ func runCoordinatorStandingBoundaryVariants(
 		return err
 	}
 	sum.CoordinatorPromptCount++
+	if reads, _ := vars["spawn_read_agent_ids"].([]string); len(reads) == 0 {
+		sum.Violations = append(sum.Violations, "investigate delegation needs a read worker in the constrained roster")
+	}
+	if writes, _ := vars["spawn_write_agent_ids"].([]string); len(writes) != 0 {
+		sum.Violations = append(sum.Violations, "investigate delegation admitted write workers to a read-only roster")
+	}
 	if !strings.Contains(text, "Use `task()` for substantial research") ||
 		strings.Contains(text, "send related follow-up work to an idle worker") {
 		sum.Violations = append(sum.Violations, "investigate delegation did not preserve task guidance while omitting unavailable worker messaging")
