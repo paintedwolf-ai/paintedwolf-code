@@ -226,7 +226,7 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	}
 
 	sum.markCase("kicks and injects")
-	if err := runKicksAndInjectsMatrix(ctx, s, sum); err != nil {
+	if err := runKicksAndInjectsMatrix(ctx, s, tracker, sum); err != nil {
 		return nil, err
 	}
 	if err := runGuidanceCaseSweep(ctx, s, sum); err != nil {

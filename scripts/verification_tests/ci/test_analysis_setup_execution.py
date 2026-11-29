@@ -1,6 +1,4 @@
-"""Analysis preparation excludes runtime engines and native toolchains, and retries a failed pinned
-Go fetch without hiding its failure."""
-import copy
+"""Verification input profiles select dependencies and preserve Go download failures."""
 import os
 from pathlib import Path
 import shutil
@@ -10,13 +8,13 @@ import unittest
 from unittest.mock import patch
 
 from ci_policy import go_retry
-from ci_policy import hosted_plan
+from ci_policy import hosted_plan, ready_scope
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
 class AnalysisSetupTests(unittest.TestCase):
-    def test_analysis_prepares_source_tools_and_rejects_unknown_profiles(self):
+    def test_ci_input_profiles_prepare_only_their_requirements(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             scripts = root / "scripts/ci_policy"
@@ -25,25 +23,56 @@ class AnalysisSetupTests(unittest.TestCase):
             shutil.copyfile(ROOT / "scripts/ci_policy/go_retry.py", scripts / "go_retry.py")
             for name in ("lycaon", "scripts/commentlint", "tools"):
                 (root / name).mkdir(parents=True)
-            go = root / "tools/go"
-            go.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n')
-            go.chmod(0o755)
+            for tool in ("go", "cargo"):
+                program = root / "tools" / tool
+                program.write_text('#!/bin/sh\nprintf "%s %s\\n" "${0##*/}" "$*" >> "$CALLS"\n')
+                program.chmod(0o755)
             (root / "scripts/workflow_lint").mkdir()
             (root / "scripts/workflow_lint/__init__.py").write_text("")
             (root / "scripts/workflow_lint/__main__.py").write_text(
                 'import os,sys\nwith open(os.environ["CALLS"], "a") as calls: calls.write("workflow " + " ".join(sys.argv[1:]) + "\\n")\n')
+            for name in ("analysis_tools", "coverage_changes"):
+                (root / f"scripts/{name}.py").write_text(
+                    'import os, sys\n'
+                    'from pathlib import Path\n'
+                    'with open(os.environ["CALLS"], "a") as calls:\n'
+                    '    calls.write(Path(sys.argv[0]).stem + " " + " ".join(sys.argv[1:]) + "\\n")\n')
             calls = root / "calls"
             environment = {**os.environ, "PATH": str(root / "tools") + os.pathsep + os.environ["PATH"], "CALLS": str(calls)}
-            for args, code in [(["analysis"], 0), (["unknown"], 2), (["analysis", "extra"], 2)]:
-                result = subprocess.run(["bash", str(scripts / "provision.sh"), *args], env=environment,
-                                        capture_output=True, text=True)
-                self.assertEqual(result.returncode, code, result.stderr)
-            self.assertEqual(calls.read_text().splitlines(), ["mod download", "mod download", "workflow --provision"])
+            analysis = ["go mod download", "go mod download", "workflow --provision"]
+            sqlc = "analysis_tools ensure sqlc"
+            cargo = [f"cargo fetch --locked --manifest-path {root / 'lycaon' / 'internal' / crate / 'native/Cargo.toml'}"
+                     for crate in ("documentcore", "decide")]
+            verification = [*analysis, sqlc, "coverage_changes python --provision", *cargo]
+            cases = [([], 0, verification), (["verification"], 0, verification),
+                     (["go-tests"], 0, [*analysis, sqlc, *cargo]), (["analysis"], 0, analysis),
+                     (["unknown"], 2, []), (["analysis", "extra"], 2, [])]
+            for args, code, expected in cases:
+                with self.subTest(args=args):
+                    calls.write_text("")
+                    result = subprocess.run(["bash", str(scripts / "provision.sh"), *args], env=environment,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual(calls.read_text().splitlines(), expected)
 
     def test_catalog_selects_analysis_without_changing_checks_or_capacity(self):
         analysis = [row for row in hosted_plan.matrix("fast")["include"] if row["setup"] == "analysis"]
         self.assertTrue(analysis)
         self.assertNotIn("none", {row["analysis"] for row in analysis})
+
+    def test_go_admission_shards_leave_script_coverage_provisioned_for_ready(self):
+        for path in ("lycaon/internal/app/build.go", "scripts/ci_policy/provision.sh"):
+            with self.subTest(path=path):
+                scope = {"paths": [path], "full": False}
+                rows = hosted_plan.matrix("fast", scope=scope)["include"]
+                shards = [row for row in rows if row["lane"] == "ready-tests"]
+                self.assertEqual([row["ci_input_profile"] for row in shards], ["go-tests"] * 4)
+                ready = next(row for row in rows if row["lane"] == "ready")
+                self.assertEqual(ready["ci_input_profile"], "verification")
+                targets = hosted_plan.lanes()["ready"]["targets"]
+                phases = ready_scope.check_phases(targets, scope)
+                self.assertEqual(["./task", "scripts:coverage:changes"] in phases, path.startswith("scripts/"))
+
 
 class GoRetryTests(unittest.TestCase):
     def test_failed_download_retries_then_succeeds(self):
