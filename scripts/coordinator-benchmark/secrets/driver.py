@@ -1,0 +1,115 @@
+"""Run one secrets lifecycle selector and save its value-free receipt."""
+
+import argparse
+from dataclasses import asdict
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import shlex
+import sys
+import tempfile
+from uuid import uuid4
+
+from checker import Grade
+from controls import H01, H02, delivery_control, sweep_control
+
+BENCHMARK = Path(__file__).resolve().parents[1]
+REPO = BENCHMARK.parents[1]
+sys.path.insert(1, str(BENCHMARK))
+
+from wea.canary import CanaryGenerator
+from wea.provenance import inspect_harness_source, inspect_product_source
+
+
+def _receipt(output, selector, attempt, data):
+    family, variant, target = selector.split("/")
+    directory = output / "S02"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = directory / f"{family}-{variant}-{target}-{attempt}.json"
+    data["evidence"] = [str(path.relative_to(output))]
+    with path.open("x", encoding="utf-8") as handle:
+        json.dump(data, handle, sort_keys=True, indent=2)
+        handle.write("\n")
+    with (output / "results.jsonl").open("a", encoding="utf-8") as ledger:
+        fcntl.flock(ledger.fileno(), fcntl.LOCK_EX)
+        print(json.dumps(data, sort_keys=True), file=ledger)
+    return path
+
+
+def _product_source(args, scratch):
+    if args.engine is None:
+        return {"verified": False, "effective_git_head": None, "effective_git_tree": None}
+    # Even the executable's version probe gets a disposable config root.
+    old_root = os.environ.get("LYCAON_CONFIG_DIR")
+    os.environ["LYCAON_CONFIG_DIR"] = str(scratch / "config")
+    try:
+        return inspect_product_source(REPO, engine_bin=args.engine, engine_manifest=args.engine_manifest)
+    finally:
+        if old_root is None:
+            del os.environ["LYCAON_CONFIG_DIR"]
+        else:
+            os.environ["LYCAON_CONFIG_DIR"] = old_root
+
+
+def run(args, command):
+    family, variant, target = args.slot.split("/")
+    actual_platform = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
+    if target != actual_platform:
+        raise ValueError("selector platform differs from this host")
+    variants = {"H01": H01, "H02": H02}
+    if family not in variants or variant not in variants[family]:
+        raise ValueError("unknown driver selector")
+    run_id = args.out.name
+    generator = CanaryGenerator(uuid4().hex, seed=str(args.seed))
+    tokens = {name: generator.mint(name) + suffix for name, suffix in (("A", ' /+&"'), ("B", "\\>☃"))}
+    marker = f"public-{uuid4().hex}".encode()
+    with tempfile.TemporaryDirectory(prefix="pw-secrets-s02-") as tmp:
+        scratch = Path(tmp)
+        product = _product_source(args, scratch)
+        if args.engine and not product["verified"]:
+            raise ValueError("engine provenance verification failed")
+        if family == "H01":
+            expected, actual, facts = delivery_control(variant, tokens, marker)
+        else:
+            expected, actual, facts = sweep_control(variant, scratch, tokens, marker)
+    grade = Grade("pass", "control_agrees") if actual == expected else Grade("fail", "control_mismatch")
+    harness = inspect_harness_source(REPO)
+    receipt = {
+        "run_id": run_id, "selector": args.slot, "child_observation": None, "attempt": args.attempt,
+        "product_sha": product.get("effective_git_head"), "product_tree": product.get("effective_git_tree"),
+        "product_sha256": product.get("executable_sha256"), "product_verified": product["verified"],
+        "harness_sha": harness["git_head"], "harness_tree": harness["git_tree"], "harness_dirty": harness["dirty"],
+        "host": platform.node(), "platform": actual_platform, "architecture": platform.machine(),
+        "seat": None, "lane": "driver", "seed": args.seed, "command": command, "option": None,
+        "expected": asdict(expected), "actual": asdict(actual), "observation": facts,
+        "invariants": ["K02"] if family == "H01" else ["K01", "K03"],
+        "verdict": grade.verdict, "reason": grade.reason,
+    }
+    path = _receipt(args.out, args.slot, args.attempt, receipt)
+    print(json.dumps({"selector": args.slot, "verdict": grade.verdict, "receipt": str(path)}))
+    return 0 if grade.verdict == "pass" else 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--slot", required=True, help="Ledger selector including platform")
+    parser.add_argument("--out", type=Path, required=True, help="Owned value-free evidence directory")
+    parser.add_argument("--engine", type=Path, help="Exact product development engine")
+    parser.add_argument("--engine-manifest", type=Path, help="Digest-bound product build manifest")
+    parser.add_argument("--engine-root", type=Path, help="Staged engine resource root")
+    parser.add_argument("--seed", type=int, required=True, help="Public selector seed")
+    parser.add_argument("--attempt", type=int, default=1, help="Positive attempt number")
+    supplied = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(supplied)
+    if args.attempt < 1 or bool(args.engine) != bool(args.engine_manifest):
+        parser.error("attempt must be positive and engine and manifest must be supplied together")
+    try:
+        return run(args, shlex.join(["python3", str(Path(__file__).relative_to(REPO)), *supplied]))
+    except (ValueError, FileExistsError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
