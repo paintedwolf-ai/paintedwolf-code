@@ -45,12 +45,13 @@ func (m *Service) AgentProfile(ctx context.Context, sess *api.Session) (agentdef
 	return profile, true
 }
 
-// HostResourceReach is what the session's profile can do with host resources.
+// hostResourceReach is what the session's profile can do with host resources.
 // Ask mode starts no processes, so it reaches none.
-func (m *Service) HostResourceReach(
+func (m *Service) hostResourceReach(
 	ctx context.Context,
 	sess *api.Session,
 	profileID string,
+	routes confine.RouteSupport,
 ) hostresources.Reach {
 	if sess != nil && sess.Mode == api.SessionModeAsk {
 		return hostresources.Reach{}
@@ -63,7 +64,7 @@ func (m *Service) HostResourceReach(
 	if sess != nil && sess.IsWorkerChild() {
 		role = hostresources.RoleWorker
 	}
-	return ReachForToolProfile(profile, role, !confine.Available())
+	return ReachForToolProfile(profile, role, !routes.ProcessSandbox)
 }
 
 // ReachForToolProfile derives a profile's host-resource reach from the process

@@ -54,8 +54,8 @@ type AmbientInput struct {
 	MutationCapable bool
 }
 
-// Reach is what one prompt surface can do with host resources. Every field is
-// fixed for the life of the surface's stable prompt.
+// Reach captures what one prompt surface can do with the routes observed in its
+// discovery snapshot.
 type Reach struct {
 	Surfaces []ExecutionSurface
 	Role     AgentRole

@@ -1,7 +1,11 @@
 // Package hostresources discovers and describes host resources available to the agent.
 package hostresources
 
-import "time"
+import (
+	"time"
+
+	"github.com/lycaon/lycaon/internal/confine"
+)
 
 const (
 	CatalogVersion      = 1
@@ -135,12 +139,13 @@ type Diagnostic struct {
 
 // Snapshot is one coherent discovery result.
 type Snapshot struct {
-	Version         int          `json:"version"`
-	Resources       []State      `json:"resources"`
-	Diagnostics     []Diagnostic `json:"diagnostics"`
-	UserCatalogPath string       `json:"user_catalog_path"`
-	CheckedAt       time.Time    `json:"checked_at"`
-	Fingerprint     string       `json:"fingerprint"`
+	Routes          confine.RouteSupport `json:"-"`
+	Version         int                  `json:"version"`
+	Resources       []State              `json:"resources"`
+	Diagnostics     []Diagnostic         `json:"diagnostics"`
+	UserCatalogPath string               `json:"user_catalog_path"`
+	CheckedAt       time.Time            `json:"checked_at"`
+	Fingerprint     string               `json:"fingerprint"`
 }
 
 // ConnectionRequest is the concrete exceptional authority implied by host-resource ids.

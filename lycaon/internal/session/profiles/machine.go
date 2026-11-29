@@ -37,7 +37,7 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 	projectDir, _ := m.workspace.ActivePath(ctx, sess)
 	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
 	snapshot := m.hostResourceSnapshot(ctx, project, m.workspace.SettingsRoots(ctx, sess))
-	reach := m.HostResourceReach(ctx, sess, profileID)
+	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
 	loaded, _ := m.effectiveSkillsForReach(ctx, sess.ProjectID, roots, reach, snapshot)
 	loaded = m.SkillSelector(ctx, sess).Select(loaded)
 	return inject.Machine{
@@ -54,7 +54,7 @@ func (m *Service) hostResourceSnapshot(
 	overlayRoots []string,
 ) hostresources.Snapshot {
 	if m == nil || m.hostResources == nil {
-		return hostresources.Snapshot{}
+		return hostresources.Snapshot{Routes: confine.SupportedRoutes()}
 	}
 	return m.hostResources.SnapshotFor(ctx, false, project, overlayRoots)
 }
@@ -82,7 +82,7 @@ func (m *Service) EffectiveSkillsForProfile(
 		overlayRoots = m.workspace.SettingsRoots(ctx, sess)
 	}
 	snapshot := m.hostResourceSnapshot(ctx, project, overlayRoots)
-	reach := m.HostResourceReach(ctx, sess, profileID)
+	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
 	loaded, diags := m.effectiveSkillsForReach(ctx, projectID, roots, reach, snapshot)
 	return m.SkillSelector(ctx, sess).Select(loaded), diags
 }

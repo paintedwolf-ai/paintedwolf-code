@@ -29,18 +29,18 @@ const (
 )
 
 type Service struct {
-	mu                sync.Mutex
-	builtinDefs       []Definition
-	builtinGuidance   map[string]PromptMode
-	defs              []Definition
-	env               discoveryEnvironment
-	ttl               time.Duration
-	now               func() time.Time
-	cache             *catalogruntime.SnapshotCache[Snapshot]
-	diagnostics       []Diagnostic
-	userCatalogFile   string
-	policyBinder      PolicyBinder
-	connectionSupport connectionSupportSource
+	mu              sync.Mutex
+	builtinDefs     []Definition
+	builtinGuidance map[string]PromptMode
+	defs            []Definition
+	env             discoveryEnvironment
+	ttl             time.Duration
+	now             func() time.Time
+	cache           *catalogruntime.SnapshotCache[Snapshot]
+	diagnostics     []Diagnostic
+	userCatalogFile string
+	policyBinder    PolicyBinder
+	routeSupport    func() confine.RouteSupport
 }
 
 // PolicyDecision contains effective access and its exact editable setting.
@@ -63,9 +63,6 @@ type PolicyEvaluator func(id, family string) PolicyDecision
 // catalog compile per resource.
 type PolicyBinder func(context.Context, ProjectContext) PolicyEvaluator
 
-// connectionSupportSource reports supported routes for a platform.
-type connectionSupportSource func(platform string, connection Connection) bool
-
 func UserCatalogPath(configDir string) string {
 	return filepath.Join(configDir, "host-resources.yaml")
 }
@@ -80,37 +77,31 @@ func NewService(configDir string) (*Service, error) {
 		return nil, err
 	}
 	service := &Service{
-		builtinDefs:       append([]Definition(nil), builtin.Resources...),
-		builtinGuidance:   cloneGuidance(builtin.Guidance),
-		env:               defaultDiscoveryEnvironment(configDir),
-		ttl:               DefaultTTL,
-		now:               time.Now,
-		connectionSupport: defaultConnectionSupport,
-		userCatalogFile:   UserCatalogPath(configDir),
+		builtinDefs:     append([]Definition(nil), builtin.Resources...),
+		builtinGuidance: cloneGuidance(builtin.Guidance),
+		env:             defaultDiscoveryEnvironment(configDir),
+		ttl:             DefaultTTL,
+		now:             time.Now,
+		routeSupport:    confine.SupportedRoutes,
+		userCatalogFile: UserCatalogPath(configDir),
 	}
 	service.cache = catalogruntime.NewSnapshotCacheWithClock(service.ttl, cloneSnapshot, service.now)
 	service.reloadDefinitions()
 	return service, nil
 }
 
-func defaultConnectionSupport(platform string, connection Connection) bool {
+func defaultConnectionSupport(routes confine.RouteSupport, connection Connection) bool {
 	switch connection.Mode {
 	case ConnectionNone, ConnectionProxy, ConnectionSOCKS,
 		ConnectionBaselineLoopback, ConnectionDynamic, ConnectionCredentialStore:
 		return true
 	case ConnectionLocalService:
-		return confinesSockets(platform) && connection.Transport == LocalServiceUnixSocket
+		return routes.UnixSocketGrants && connection.Transport == LocalServiceUnixSocket
 	case ConnectionDirectIP:
-		return confinesSockets(platform)
+		return routes.DirectIP
 	default:
 		return false
 	}
-}
-
-// confinesSockets reports platforms whose confinement admits exact Unix socket
-// grants and direct IP; Windows builds have no subprocess confinement.
-func confinesSockets(platform string) bool {
-	return platform == "macos" || platform == "linux"
 }
 
 // SetPolicyBinder sets the effective access policy binder.
@@ -291,14 +282,18 @@ func (s *Service) discoverySnapshot(ctx context.Context, refresh bool) Snapshot 
 		return Snapshot{
 			Version: CatalogVersion, Resources: []State{}, Diagnostics: []Diagnostic{},
 			UserCatalogPath: configdir.Label() + "/host-resources.yaml", CheckedAt: now,
-			Fingerprint: snapshotFingerprint(Snapshot{}),
+			Fingerprint: snapshotFingerprint(Snapshot{}), Routes: confine.SupportedRoutes(),
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now().UTC()
 	cache := s.ensureCacheLocked()
-	if cached, present, fresh, _ := cache.Read(); !refresh && present && fresh {
+	var routes confine.RouteSupport
+	if s.routeSupport != nil {
+		routes = s.routeSupport()
+	}
+	if cached, present, fresh, _ := cache.Read(); !refresh && present && fresh && cached.Routes == routes {
 		return cached
 	}
 	if s.userCatalogFile != "" {
@@ -320,18 +315,18 @@ func (s *Service) discoverySnapshot(ctx context.Context, refresh bool) Snapshot 
 			case <-discoveryCtx.Done():
 				states[i] = stateFromVerdict(def, realization, verdict{
 					status: StatusUnknown, reason: "discovery_deadline",
-				}, s.env.platform, s.connectionSupport, now)
+				}, routes, now)
 				return
 			}
 			got, selected := discover(discoveryCtx, def, s.env)
-			states[i] = stateFromVerdict(def, selected, got, s.env.platform, s.connectionSupport, now)
+			states[i] = stateFromVerdict(def, selected, got, routes, now)
 		}()
 	}
 	wait.Wait()
 	snapshot := Snapshot{
 		Version: CatalogVersion, Resources: states,
 		Diagnostics:     append([]Diagnostic(nil), s.diagnostics...),
-		UserCatalogPath: s.userCatalogFile, CheckedAt: now,
+		UserCatalogPath: s.userCatalogFile, CheckedAt: now, Routes: routes,
 	}
 	_, _, _, generation := cache.Read()
 	cache.Store(snapshot, generation)
@@ -349,8 +344,7 @@ func stateFromVerdict(
 	def Definition,
 	realization *Realization,
 	got verdict,
-	platform string,
-	supportSource connectionSupportSource,
+	routes confine.RouteSupport,
 	checkedAt time.Time,
 ) State {
 	prompt := def.prompt
@@ -369,7 +363,7 @@ func stateFromVerdict(
 				target = got.captures[template.TargetFrom]
 			}
 			connection := Connection{Mode: template.Mode, Transport: template.Transport, Target: target}
-			if supportSource == nil || !supportSource(platform, connection) {
+			if !defaultConnectionSupport(routes, connection) {
 				hostSupport = HostUnsupported
 			}
 			if got.status == StatusAvailable {

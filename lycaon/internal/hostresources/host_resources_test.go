@@ -628,9 +628,8 @@ func TestCredentialStoreConnectionModeDoesNotExpandActionConnections(t *testing.
 			platform: "macos",
 			lookPath: func(string) (string, error) { return "/usr/local/bin/gh", nil },
 		},
-		ttl:               time.Minute,
-		now:               func() time.Time { return now },
-		connectionSupport: defaultConnectionSupport,
+		ttl: time.Minute,
+		now: func() time.Time { return now },
 	}
 	resolution, unmet := probeService.ResolveAction(
 		context.Background(),

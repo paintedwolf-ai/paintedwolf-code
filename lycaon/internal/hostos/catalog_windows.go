@@ -1,6 +1,6 @@
 //go:build windows
 
-package hostresources
+package hostos
 
 import (
 	"errors"
@@ -11,7 +11,10 @@ import (
 
 var waitNamedPipeW = windows.NewLazySystemDLL("kernel32.dll").NewProc("WaitNamedPipeW")
 
-func platformNamedPipeAvailable(name string) (bool, error) {
+const catalogPlatform = CatalogWindows
+
+// NamedPipeAvailable reports if this endpoint exists, including a busy pipe.
+func (Host) NamedPipeAvailable(name string) (bool, error) {
 	path, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return false, err

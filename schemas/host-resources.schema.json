@@ -101,7 +101,7 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 64 },
-        "label": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[^`{}\\x00-\\x1f]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[^`{}\\x00-\\x1f\\x7f]+$" },
         "roles": {
           "type": "array",
           "uniqueItems": true,
@@ -110,12 +110,15 @@
         "requires": {
           "type": "object",
           "additionalProperties": false,
-          "minProperties": 1,
+          "anyOf": [
+            { "required": ["capabilities"], "properties": { "capabilities": { "minItems": 1 } } },
+            { "required": ["any_resource"], "properties": { "any_resource": { "minItems": 1 } } }
+          ],
           "properties": {
             "capabilities": {
               "type": "array",
               "uniqueItems": true,
-              "items": { "enum": ["host_resources", "socket_paths", "direct_ip", "process_control", "credential_store", "host_execution", "local_listen", "loopback_connect", "write_root", "read_path"] }
+              "items": { "type": "string" }
             },
             "alone": { "type": "boolean" },
             "ports": {

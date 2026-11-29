@@ -7,31 +7,40 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestContainerDaemonsAreSupportedWhereConfinementReachesSockets(t *testing.T) {
+func TestCatalogRouteSupportTracksBoundary(t *testing.T) {
+	service := stockServiceWithDaemons(t)
+	service.builtinDefs = append(service.builtinDefs, Definition{
+		ID: "test-direct", Label: "Direct fixture", Surfaces: []ExecutionSurface{SurfaceProcessExec},
+		Realizations: []Realization{{
+			Discover:    Expression{Executable: &ExecutableProbe{Names: []string{"docker"}}},
+			Connections: []ConnectionTemplate{{Mode: ConnectionDirectIP, Target: "127.0.0.1"}},
+		}},
+	})
+	var routes confine.RouteSupport
+	service.routeSupport = func() confine.RouteSupport { return routes }
 	for _, tc := range []struct {
-		platform string
-		want     HostSupport
+		name    string
+		support confine.RouteSupport
+		want    HostSupport
 	}{
-		{"macos", HostSupported},
-		{"linux", HostSupported},
-		{"windows", HostUnsupported},
+		{"unavailable", confine.RouteSupport{}, HostUnsupported},
+		{"available", confine.RouteSupport{ProcessSandbox: true, UnixSocketGrants: true, DirectIP: true}, HostSupported},
+		{"unavailable again", confine.RouteSupport{}, HostUnsupported},
 	} {
-		t.Run(tc.platform, func(t *testing.T) {
-			snapshot := stockSnapshotWithDaemons(t, tc.platform)
-			for _, id := range []string{"docker", "podman"} {
-				state, ok := snapshotState(snapshot, id)
-				if !ok {
-					t.Fatalf("%s missing from the %s snapshot", id, tc.platform)
-				}
-				if id == "podman" && tc.platform == "windows" {
-					// The Windows podman realization is a dynamic client, not a socket route.
-					continue
-				}
-				if state.Status != StatusAvailable || state.HostSupport != tc.want {
-					t.Fatalf("%s on %s: status=%s support=%s, want available/%s", id, tc.platform, state.Status, state.HostSupport, tc.want)
+		t.Run(tc.name, func(t *testing.T) {
+			routes = tc.support
+			snapshot := service.Snapshot(t.Context(), false)
+			if snapshot.Routes != routes {
+				t.Fatalf("snapshot routes = %+v, want %+v", snapshot.Routes, routes)
+			}
+			for _, id := range []string{"docker", "podman", "test-direct"} {
+				state, found := snapshotState(snapshot, id)
+				if !found || state.Status != StatusAvailable || state.HostSupport != tc.want {
+					t.Fatalf("%s: found=%t status=%s support=%s, want available/%s", id, found, state.Status, state.HostSupport, tc.want)
 				}
 			}
 		})
@@ -43,6 +52,7 @@ func TestLinuxDockerActionResolvesItsDaemonSocket(t *testing.T) {
 	service, err := NewService(t.TempDir())
 	testutil.FailErr(t, "new service", err)
 	service.env.platform = "linux"
+	service.routeSupport = func() confine.RouteSupport { return confine.RouteSupport{UnixSocketGrants: true} }
 	service.env.homeDir = home
 	service.env.runtimeDir = ""
 	socket := filepath.Join(home, ".docker", "run", "docker.sock")
@@ -76,23 +86,13 @@ func TestLinuxDockerActionResolvesItsDaemonSocket(t *testing.T) {
 	}
 }
 
-func TestDirectIPRoutesAreSupportedWhereConfinementReachesSockets(t *testing.T) {
-	route := Connection{Mode: ConnectionDirectIP}
-	for platform, want := range map[string]bool{"macos": true, "linux": true, "windows": false} {
-		if got := defaultConnectionSupport(platform, route); got != want {
-			t.Fatalf("direct_ip on %s = %v, want %v", platform, got, want)
-		}
-	}
-}
-
-// stockSnapshotWithDaemons discovers the bundled catalog as if every container
-// client were installed and its daemon socket or pipe present.
-func stockSnapshotWithDaemons(t *testing.T, platform string) Snapshot {
+// stockServiceWithDaemons discovers the Linux catalog with client and socket fixtures.
+func stockServiceWithDaemons(t *testing.T) *Service {
 	t.Helper()
 	home := t.TempDir()
 	service, err := NewService(t.TempDir())
 	testutil.FailErr(t, "new service", err)
-	service.env.platform = platform
+	service.env.platform = "linux"
 	service.env.homeDir = home
 	service.env.runtimeDir = ""
 	service.env.lookPath = func(name string) (string, error) {
@@ -109,7 +109,7 @@ func stockSnapshotWithDaemons(t *testing.T, platform string) Snapshot {
 		return fakeFileInfo{FileInfo: info, mode: os.ModeSocket}, nil
 	}
 	service.env.namedPipeAvailable = func(string) (bool, error) { return true, nil }
-	return service.Snapshot(context.Background(), false)
+	return service
 }
 
 func snapshotState(snapshot Snapshot, id string) (State, bool) {

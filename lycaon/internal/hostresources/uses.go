@@ -51,7 +51,6 @@ func validateUses(id string, uses []Use) error {
 	if len(uses) > usesMax {
 		return fmt.Errorf("host resources catalog: %q has more than %d uses", id, usesMax)
 	}
-	fields := toolcontract.Contract{Capabilities: ^toolcontract.Capability(0)}.CapabilityRequestFields()
 	seen := map[string]struct{}{}
 	for _, use := range uses {
 		if !useIDPattern.MatchString(use.ID) || len(use.ID) > 64 {
@@ -64,12 +63,17 @@ func validateUses(id string, uses []Use) error {
 		if err := validateUseLabel(use.Label); err != nil {
 			return fmt.Errorf("host resources catalog: %q use %q: %w", id, use.ID, err)
 		}
+		roles := make(map[AgentRole]struct{}, len(use.Roles))
 		for _, role := range use.Roles {
 			if role != RoleCoordinator && role != RoleWorker {
 				return fmt.Errorf("host resources catalog: %q use %q has invalid role %q", id, use.ID, role)
 			}
+			if _, duplicate := roles[role]; duplicate {
+				return fmt.Errorf("host resources catalog: %q use %q repeats role %q", id, use.ID, role)
+			}
+			roles[role] = struct{}{}
 		}
-		if err := validateUseRequirement(use.Requires, fields); err != nil {
+		if err := validateUseRequirement(use.Requires); err != nil {
 			return fmt.Errorf("host resources catalog: %q use %q: %w", id, use.ID, err)
 		}
 	}
@@ -88,12 +92,12 @@ func validateUseLabel(label string) error {
 	return nil
 }
 
-func validateUseRequirement(req UseRequirement, fields []string) error {
+func validateUseRequirement(req UseRequirement) error {
 	if len(req.Capabilities) == 0 && len(req.AnyResource) == 0 {
 		return fmt.Errorf("requires capabilities or any_resource")
 	}
 	for _, capability := range req.Capabilities {
-		if !slices.Contains(fields, capability) {
+		if !toolcontract.IsCapabilityRequestField(capability) {
 			return fmt.Errorf("unknown capability_request field %q", capability)
 		}
 	}

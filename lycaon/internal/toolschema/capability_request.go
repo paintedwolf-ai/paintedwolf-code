@@ -17,25 +17,29 @@ type capabilityFieldCatalog struct {
 }
 
 var capabilityFields = sync.OnceValues(func() (map[string]map[string]any, error) {
-	data, err := config.Read(config.CapabilityRequestFields)
+	data, err := config.ReadEmbedded(config.CapabilityRequestFields)
 	if err != nil {
 		return nil, fmt.Errorf("read capability_request fields: %w", err)
 	}
+	return parseCapabilityFields(data)
+})
+
+func parseCapabilityFields(data []byte) (map[string]map[string]any, error) {
 	var catalog capabilityFieldCatalog
 	if err := config.DecodeYAML(data, &catalog); err != nil {
 		return nil, fmt.Errorf("parse capability_request fields: %w", err)
 	}
-	for _, field := range allCapabilityFields() {
-		if _, ok := catalog.Fields[field]; !ok {
+	for _, field := range toolcontract.CapabilityRequestFields() {
+		if len(catalog.Fields[field]) == 0 {
 			return nil, fmt.Errorf("capability_request fields: %q is not defined", field)
 		}
 	}
+	for field := range catalog.Fields {
+		if !toolcontract.IsCapabilityRequestField(field) {
+			return nil, fmt.Errorf("capability_request fields: %q has no execution contract field", field)
+		}
+	}
 	return catalog.Fields, nil
-})
-
-// allCapabilityFields is every capability_request field a contract can support.
-func allCapabilityFields() []string {
-	return toolcontract.Contract{Capabilities: ^toolcontract.Capability(0)}.CapabilityRequestFields()
 }
 
 // withCapabilityRequest fills a declared capability_request with the fields the
@@ -51,7 +55,10 @@ func (e Entry) withCapabilityRequest(name string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	contract, _ := toolcontract.Lookup(name)
+	contract, ok := toolcontract.Lookup(name)
+	if !ok {
+		return Entry{}, fmt.Errorf("%s: capability_request has no tool execution contract", name)
+	}
 	supported := contract.CapabilityRequestFields()
 	narrowed, _ := declared["properties"].(map[string]any)
 	for field := range narrowed {

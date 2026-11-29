@@ -48,6 +48,19 @@ type Host struct{}
 // Capabilities reports this platform's declared set.
 func (Host) Capabilities() Capabilities { return declared }
 
+// CatalogPlatform names a platform in stock host-resource catalogs.
+type CatalogPlatform string
+
+const (
+	CatalogUnsupported CatalogPlatform = ""
+	CatalogMacOS       CatalogPlatform = "macos"
+	CatalogLinux       CatalogPlatform = "linux"
+	CatalogWindows     CatalogPlatform = "windows"
+)
+
+// CatalogPlatform identifies the available platform realizations.
+func (Host) CatalogPlatform() CatalogPlatform { return catalogPlatform }
+
 // Processors reports the units Go schedules on: the CPU affinity set where
 // the platform has one, which is also the installed count elsewhere.
 func (Host) Processors(context.Context, bool) (int, error) { return runtime.NumCPU(), nil }

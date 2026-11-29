@@ -2,6 +2,7 @@ package toolschema_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -87,6 +88,14 @@ func TestDeclaringAFieldOutsideTheContractFails(t *testing.T) {
 	raw := []byte("description: wait\nschema:\n  type: object\n  properties:\n    capability_request:\n      properties:\n        host_execution: {description: x}\n")
 	if _, err := toolschema.ParseEntry("wait", raw); err == nil {
 		t.Fatal("wait accepted a host_execution field its execution contract lacks")
+	}
+}
+
+func TestCapabilityRequestWithoutExecutionContractFails(t *testing.T) {
+	raw := []byte("description: custom\nschema:\n  type: object\n  properties:\n    capability_request: {description: Extra access.}\n")
+	_, err := toolschema.ParseEntry("test_no_contract", raw)
+	if err == nil || !strings.Contains(err.Error(), "test_no_contract: capability_request has no tool execution contract") {
+		t.Fatalf("ParseEntry returned %v, want the missing tool contract", err)
 	}
 }
 
