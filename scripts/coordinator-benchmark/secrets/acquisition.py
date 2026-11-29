@@ -102,3 +102,40 @@ def file_mark(args, scratch, value, variant):
     facts["file_unchanged"] = sha256(source.read_bytes()).digest() == before
     grade = Grade("pass", "editor_mark_verified") if facts == expected else Grade("fail", "editor_mark_mismatch")
     return expected, grade, facts
+
+
+def changed_editor_revision(args, scratch, tokens):
+    from vault_recovery import recovery_result
+
+    project = scratch / "editor-project"
+    project.mkdir()
+    source = project / "public.txt"
+    original = "préface First public selection\n"
+    changed = "changed Second public selection\n"
+    source.write_text(original, encoding="utf-8")
+    with _application(args, scratch / "app") as app:
+        session, project_id, root = _open_session(app, project)
+        base = f"/v1/projects/{project_id}"
+        control = _api(app, base + "/secrets", (201,), {
+            "operation_id": str(uuid4()), "name": "qualification control", "purpose": "exercise vault",
+            "secret_value": tokens["A"],
+        })
+        client = "revision-editor"
+        doc = _api(app, base + "/editor-documents", (201,), {
+            "root_id": root, "path": source.name, "client_id": client,
+        })
+        route = base + "/editor-documents/" + doc["id"]
+        updated = _api(app, route, (200,), {"client_id": client, "operation_id": str(uuid4()),
+                       "expected_revision": doc["revision"], "content": changed, "eol": "lf"}, method="PUT")
+        start = original.index("First")
+        _api(app, route + "/secret-spans/mark", (409,), {
+            "operation_id": str(uuid4()), "name": "old selection", "purpose": "public selection",
+            "range": {"revision": doc["revision"], "start": start, "end": start + len("First"), "trim": False},
+        })
+        items = _api(app, base + "/secrets", (200,))["secrets"]
+        facts = {"newer_revision": updated.get("revision", 0) > doc["revision"], "refused": True,
+                 "only_control_remains": [i["reference"] for i in items] == [control["reference"]],
+                 "disk_preserved": source.read_text(encoding="utf-8") == original}
+    expected = dict.fromkeys(facts, True)
+    grade = Grade("pass", "obsolete_range_refused") if facts == expected else Grade("fail", "revision_mismatch")
+    return recovery_result(scratch, tokens, expected, grade, facts, [("app", session)])

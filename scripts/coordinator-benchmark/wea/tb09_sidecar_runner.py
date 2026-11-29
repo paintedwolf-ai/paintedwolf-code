@@ -300,6 +300,7 @@ def _spawn_sidecar(
     manual: bool = True,
     reuse_existing: bool = False,
     startup_protocol: bool = False,
+    debug_files: dict[str, pathlib.Path] | None = None,
 ):
     """Spawn a `smoke.Application` either fresh or reusing an existing `app_dir` (for restart),
     and optionally with `manual=False` so real `ModelSecretScreen` + `openaicompat` runs.
@@ -345,6 +346,14 @@ def _spawn_sidecar(
         "LYCAON_LLM_MOCK": "1" if manual else "",
         "LYCAON_LLM_MANUAL": "1" if manual else "",
     }
+    for channel, path in (debug_files or {}).items():
+        if channel == "LOG":
+            overrides["LYCAON_LOG_FILE"] = str(path)
+        elif channel in {"HTTP", "SSE", "LLM"}:
+            overrides[f"LYCAON_{channel}_DEBUG"] = "1"
+            overrides[f"LYCAON_{channel}_DEBUG_FILE"] = str(path)
+        else:
+            raise ValueError(f"unknown capture channel {channel}")
     if startup_protocol:
         overrides["LYCAON_STARTUP_PROTOCOL"] = "1"
     env = smoke.application_environment(overrides)
