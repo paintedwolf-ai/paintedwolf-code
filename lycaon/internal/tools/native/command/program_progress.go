@@ -19,7 +19,7 @@ import (
 // when a command call includes an optional progress_update payload.
 type ProgramProgressOwner interface {
 	ProgramProgressStore() progress.Store
-	ProgramProgressReconciler() progress.Reconciler
+	ProgramProgressReconciler() progress.TxReconciler
 }
 
 // ProgramProgressOutcome reports the independently settled progress_update
@@ -57,7 +57,7 @@ func prepareProgramProgress(
 	run *programRun,
 	parsed toolexecution.ValidatedProgramIdentity,
 	update *toolexecution.ProgramProgressUpdate,
-) (*toolexecution.PreparedProgramEnvelope, progress.Store, progress.Reconciler, error) {
+) (*toolexecution.PreparedProgramEnvelope, progress.Store, progress.TxReconciler, error) {
 	if update == nil {
 		return nil, nil, nil, nil
 	}
@@ -65,11 +65,12 @@ func prepareProgramProgress(
 	if !ok || owner == nil || owner.ProgramProgressStore() == nil {
 		return nil, nil, nil, fmt.Errorf("progress owner unavailable")
 	}
-	prepared, err := r.Executor.PrepareProgramEnvelope(ctx, run.frame, parsed, update, run.memory, run.tc)
+	store := owner.ProgramProgressStore()
+	prepared, err := r.Executor.PrepareProgramEnvelope(ctx, run.frame, parsed, update, store, r.Progress, run.memory, run.tc)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return prepared, owner.ProgramProgressStore(), owner.ProgramProgressReconciler(), nil
+	return prepared, store, owner.ProgramProgressReconciler(), nil
 }
 
 func applyProgramProgress(
@@ -78,7 +79,7 @@ func applyProgramProgress(
 	run *programRun,
 	prepared *toolexecution.PreparedProgramEnvelope,
 	store progress.Store,
-	reconciler progress.Reconciler,
+	reconciler progress.TxReconciler,
 ) (*ProgramProgressOutcome, error) {
 	if prepared == nil {
 		return nil, nil
