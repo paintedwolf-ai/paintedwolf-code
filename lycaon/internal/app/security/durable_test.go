@@ -42,7 +42,7 @@ func managedScreeningFixture(t *testing.T) (*Runtime, *secretmatch.Matcher, *ses
 	matcher.SetFingerprinter(fp)
 	b.InstallEvidence(t.Context(), matcher, fp)
 	b.Capabilities = secretcap.NewWithStore(database, values, func(root string, values []secretmatch.Remembered) { b.Harvest.Remember(root, values...) })
-	b.BindTranscript(matcher, nil, nil)
+	b.BindTranscript(matcher, nil)
 	t.Cleanup(b.ReleaseRedactors)
 	return b, matcher, sessionstore.NewSQL(database), values
 }
@@ -125,10 +125,8 @@ func TestMarkingAProjectSecretRescreensExistingTaskHistory(t *testing.T) {
 				b.Capabilities.AddScreeningInvalidationObserver(func(context.Context, string) { cancel() })
 			}
 			mgr := session.NewHost(store, session.Models{Client: nil, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
-			b.BindTranscript(matcher, func(redactor func(context.Context, wire.Message) (wire.Message, bool)) {
-				mgr.Runner.Transcript.SetRedactor(redactor)
-			}, mgr.Runner.Transcript.SweepSessionTree)
-			_, err := b.Capabilities.Put(requestCtx, secretcap.PutRequest{
+			b.BindTranscript(matcher, mgr.Runner.Transcript)
+			put, err := b.Capabilities.Put(requestCtx, secretcap.PutRequest{
 				ProjectID: testdbseed.DefaultProjectID, OperationID: "late-mark", Name: "Late token", Purpose: "screen earlier reads",
 				Scope: secretcap.ScopeProject, Origin: secretcap.OriginFileMarked, PersonID: testdbseed.OwnerID(t, store.DB()), Value: raw,
 			})
@@ -141,6 +139,9 @@ func TestMarkingAProjectSecretRescreensExistingTaskHistory(t *testing.T) {
 				testutil.FailErr(t, "read rescreened history", err)
 				if len(messages) == 1 && !strings.Contains(messages[0].Content, raw) {
 					assertManagedMessageScreened(t, messages[0], raw)
+					if messages[0].Content != "token="+put.Metadata.Reference {
+						t.Fatal("rescreened history lost the visible capability reference")
+					}
 					return
 				}
 				if t.Context().Err() != nil {
@@ -152,10 +153,47 @@ func TestMarkingAProjectSecretRescreensExistingTaskHistory(t *testing.T) {
 	}
 }
 
+func TestTranscriptSweepUsesTheCapabilityVisibleToItsTree(t *testing.T) {
+	b, matcher, store, _ := managedScreeningFixture(t)
+	const value = "orchard-scope-fixture"
+	testdbseed.InsertSession(t, store.DB(), "root-2", testdbseed.DefaultProjectID)
+	for _, root := range []string{"root-1", "root-2"} {
+		msg := wire.Message{ID: "prior-" + root, Role: wire.MessageRoleTool, Content: value}
+		testutil.FailErr(t, "append prior observation", store.Transcript.AppendMessages(t.Context(), root, msg))
+	}
+	put, err := b.Capabilities.Put(t.Context(), secretcap.PutRequest{
+		ProjectID: testdbseed.DefaultProjectID, ChatSessionID: "root-1", SessionID: "root-1",
+		OperationID: "chat-adoption", Name: "Fixture", Purpose: "check transcript references",
+		Scope: secretcap.ScopeChat, Origin: secretcap.OriginDetected, Value: value,
+	})
+	testutil.FailErr(t, "register chat capability", err)
+	mgr := session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	service := mgr.Runner.Transcript
+	service.SetRedactor(func(ctx context.Context, message wire.Message) (wire.Message, bool) {
+		return llm.RedactMessageForStorage(ctx, matcher, message)
+	})
+	service.SetSweepEvidence(b.Capabilities.ScreeningValues)
+	for _, root := range []string{"root-1", "root-2"} {
+		service.SweepSessionTree(t.Context(), root, 1)
+		message, err := store.Transcript.GetMessage(t.Context(), root, "prior-"+root)
+		testutil.FailErr(t, "read screened observation", err)
+		assertManagedMessageScreened(t, message, value)
+		hasReference := message.Content == put.Metadata.Reference
+		if hasReference != (root == "root-1") {
+			t.Fatalf("unexpected reference visibility for %s", root)
+		}
+		for _, span := range message.HostSecretRedaction.Spans {
+			if (span.Kind == wire.RedactionKindManagedReference) != hasReference {
+				t.Fatal("reference provenance disagrees with the stored representation")
+			}
+		}
+	}
+}
+
 func TestRuntimeRedactorRebindingRetainsManagedScreening(t *testing.T) {
 	b, matcher, store, _ := managedScreeningFixture(t)
 	b.InstallEvidence(t.Context(), matcher, b.Fingerprinter)
-	b.BindTranscript(matcher, nil, nil)
+	b.BindTranscript(matcher, nil)
 	raw := "orchard-rebound-secret-synthetic-only"
 	_, err := b.Capabilities.Put(t.Context(), secretcap.PutRequest{
 		ProjectID: testdbseed.DefaultProjectID, OperationID: "rebound-screen", Name: "Rebound token", Purpose: "owner replacement screening",
