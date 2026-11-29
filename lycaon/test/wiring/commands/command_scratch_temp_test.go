@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -19,7 +20,7 @@ func TestScratchWorkIsOneChatLocation(t *testing.T) {
 		t.Fatalf("scratch program = %+v", outcome)
 	}
 	anchors := s.chatAnchors(t)
-	if len(anchors) != 1 || !strings.HasSuffix(anchors[0], "/scratch/"+s.session) {
+	if want := outsideRel(t, s.scratchDir(t)); !slices.Equal(anchors, []string{want}) {
 		t.Fatalf("chat locations = %v, want the session's scratch alone", anchors)
 	}
 	if changed, _ := s.chatFileCounts(t); changed != 2 {
@@ -32,7 +33,7 @@ func TestProgramTempStaysOutOfHistory(t *testing.T) {
 	s := newProgramHost(t).program(t, program, "")
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 	outcome := s.outcome(t, "program-1")
-	if outcome.Status != 0 || !strings.HasSuffix(outcome.Stdout, "/scratch/"+s.session+"/.tmp") {
+	if outcome.Status != 0 || outcome.Stdout != enginepaths.ProgramTempUnder(s.scratchDir(t)) {
 		t.Fatalf("program temp run = %+v", outcome)
 	}
 	// The command window can settle after the result is delivered.
@@ -87,6 +88,18 @@ func TestSharedTempRootIsReportedNotCompared(t *testing.T) {
 		t.Fatalf("chat files changed = %d, want the whole temp root left uncompared", changed)
 	}
 	testutil.WaitFor(t, "the shared temp gap is recorded", func() bool { return s.windowGap(t, temp, wire.SourceWindowGapSharedTemp) })
+}
+
+func (s *commandProgramSession) scratchDir(t *testing.T) string {
+	t.Helper()
+	session, err := s.h.Store.Sessions.Get(t.Context(), s.session)
+	testutil.FailErr(t, "read session", err)
+	dirs, err := s.h.Sessions.Manager.Runner.Execution.SessionDirectories(t.Context(), session)
+	testutil.FailErr(t, "resolve session directories", err)
+	if dirs.Scratch == "" {
+		t.Fatal("missing session scratch directory")
+	}
+	return dirs.Scratch
 }
 
 func (s *commandProgramSession) chatAnchors(t *testing.T) []string {
