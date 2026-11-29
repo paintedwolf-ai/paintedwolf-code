@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
+	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -81,7 +82,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	s.sourceViews.InvalidateProjectSourceViews(id)
 	_ = s.sourceWatch.RebindProjectWatch(r.Context(), change.After)
 	if files := s.Sessions.ToolContext.CredentialFiles; files != nil {
-		if err := files.EnsureProject(r.Context(), id); err != nil {
+		if err := files.Await(r.Context(), tools.CredentialWait{ProjectID: id}); err != nil {
 			slog.WarnContext(r.Context(), "credential-file index update on root detach", "project_id", id, "err", err)
 		}
 	}
