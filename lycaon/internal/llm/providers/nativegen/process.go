@@ -33,6 +33,7 @@ type rpcProcess struct {
 	exited       bool
 	lease        *modelstore.Lease
 	reservations []*inference.Reservation
+	beforeLoad   func() error
 }
 
 func startProcess(ctx context.Context, spec processSpec, lease *modelstore.Lease, device *inference.Device, owner string, generation uint64) (*rpcProcess, error) {
@@ -134,6 +135,11 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 			return err
 		}
 		defer permit.Complete()
+	}
+	if request.Method == "load" && p.beforeLoad != nil {
+		if err := p.beforeLoad(); err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()

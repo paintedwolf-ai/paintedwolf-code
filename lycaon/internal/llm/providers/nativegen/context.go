@@ -48,9 +48,7 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess) (command,
 	if err := reserveLoaded(child, &p.config, selectedPlan); err != nil {
 		return command{}, err
 	}
-	if err := p.checkLiveMemory(selectedPlan); err != nil {
-		return command{}, err
-	}
+	child.beforeLoad = func() error { return p.checkLiveMemory(selectedPlan) }
 	selected.Method = "load"
 	selected.DeviceBudgetBytes, selected.HostBudgetBytes = selectedPlan.DeviceReservationBytes, selectedPlan.HostReservationBytes
 	return selected, nil
