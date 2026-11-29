@@ -23,7 +23,7 @@ export type WorkspaceOpening = {
 };
 
 /** A submitted Home idea shown as its chat before the host names one. */
-export type LaunchForeground = { launchId: string };
+type LaunchForeground = { launchId: string };
 
 export type ShellStoreState = {
   connection: SidecarConnectionStatus;

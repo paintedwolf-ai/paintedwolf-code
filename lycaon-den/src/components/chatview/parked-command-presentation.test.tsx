@@ -27,7 +27,7 @@ import {
   waitAssistantMessage,
   waitRunningActivity,
   waitSettledResult,
-} from "./parked-command-fixtures.tsx";
+} from "./test/parked-command-fixtures.tsx";
 
 const call: Message = {
   id: "assistant", role: "assistant", origin: "model", authority: "none", trust_tier: "trusted",
