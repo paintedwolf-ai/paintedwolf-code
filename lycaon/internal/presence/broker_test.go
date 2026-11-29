@@ -56,6 +56,11 @@ func TestBrokerRefusesAProofForAnotherPurposeOrPerson(t *testing.T) {
 	if _, err := broker.Complete(sign(privateKey, reveal, AuthenticatorMacOS), PurposeUnlock, "owner"); !errors.Is(err, ErrDenied) {
 		t.Fatalf("reveal proof answered a release: %v", err)
 	}
+	unlock, err := broker.Begin(Claim{Purpose: PurposeUnlock, PersonID: "owner", WindowLabel: "main", Key: "unlock"})
+	testutil.FailErr(t, "begin unlock", err)
+	if _, err := broker.Complete(sign(privateKey, unlock, AuthenticatorMacOS), PurposeReveal, "owner"); !errors.Is(err, ErrDenied) {
+		t.Fatalf("unlock proof answered a reveal: %v", err)
+	}
 	release, err := broker.Begin(Claim{Purpose: PurposeUnlock, PersonID: "owner", WindowLabel: "main", Key: "card"})
 	testutil.FailErr(t, "begin release", err)
 	if _, err := broker.Complete(sign(privateKey, release, AuthenticatorMacOS), PurposeUnlock, "someone-else"); !errors.Is(err, ErrDenied) {
