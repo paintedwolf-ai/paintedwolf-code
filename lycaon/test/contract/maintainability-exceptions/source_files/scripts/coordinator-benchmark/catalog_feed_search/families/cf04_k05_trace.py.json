@@ -1,6 +1,0 @@
-{
-  "category": "source_files",
-  "artifact": "scripts/coordinator-benchmark/catalog_feed_search/families/cf04_k05_trace.py",
-  "cap": 1184,
-  "reason": "The operation-trace harness couples observer lifecycle, per-platform normalization, and small-fixture controls to verify that each receipt uses the same operation evidence."
-}
