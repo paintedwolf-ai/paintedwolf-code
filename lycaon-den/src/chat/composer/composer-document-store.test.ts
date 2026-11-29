@@ -100,7 +100,8 @@ describe("shared composer mutation boundary", () => {
     } as const;
     await expect(protectComposerSelection(target, original, "original note", attachment))
       .rejects.toThrow("The selected draft changed");
-    if (changed === "local") await flushComposerDocumentsToDisk();
+    await flushComposerDocumentsToDisk();
+    expect(composerDraftForSession(target.sessionId)).toBe("new public note");
     expect(sharedComposerDocument(target)?.draft).toBe("new public note");
     expect(pendingAttachmentsForSession(target.sessionId)).toEqual([]);
   });
