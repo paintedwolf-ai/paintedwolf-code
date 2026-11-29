@@ -27,13 +27,17 @@ func cloneDatabaseBaseline(t testing.TB, path string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		testutil.FailErr(t, "create baseline destination", err)
 	}
+	testutil.FailErr(t, "clone database baseline", writeDatabaseBaseline(path, databaseBaselineData))
+}
+
+func writeDatabaseBaseline(path string, image []byte) error {
 	_, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.PathLocation(path),
-		Source:   bytes.NewReader(databaseBaselineData),
+		Source:   bytes.NewReader(image),
 		Mode:     0o600,
 		DirMode:  0o700,
 	})
-	testutil.FailErr(t, "clone database baseline", err)
+	return err
 }
 
 func buildDatabaseBaseline() {
