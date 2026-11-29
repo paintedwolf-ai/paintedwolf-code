@@ -321,7 +321,9 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-core@L5:C443:elif", hoststate.ExpectedZeroTrue, fmt.Sprintf(coordinatorFloorOnly, "command"))
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C142:if", hoststate.ExpectedZeroFalse,
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
-	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C664:elif", hoststate.ExpectedZeroTrue,
+	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C184:else", hoststate.ExpectedZeroTrue,
+		fmt.Sprintf(coordinatorFloorOnly, "command"))
+	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C667:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history"))
 	tracker.ExpectZeroTemplateBranch("guidance/source-changes@L7:C454:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history")+" (inject-source-changes.yaml selects surface: coordinator)")
@@ -344,7 +346,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"skills/inspect-a-database/references/inspect_a_redis_instance.md@L7:C284:if",
 		"skills/emulate-aws-locally/SKILL.md@L3:C185:if",
 		"skills/inspect-a-kafka-topic/SKILL.md@L3:C224:if",
-		"skills/run-a-throwaway-service/SKILL.md@L10:C402:if",
 		"skills/run-browser-e2e-tests/SKILL.md@L10:C358:if",
 		"skills/run-browser-e2e-tests/SKILL.md@L10:C478:if",
 		"skills/verify-visual-change/references/page-evidence.md@L10:C153:if",
@@ -361,6 +362,8 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	}
 	commandRoots := "command reaches no turn without workspace roots: coordinator-surfaces.yaml no_folder_allowlist omits it, and internal/worker/task_tool.go refuses a rootless worker whose profile surveys with command (WORKER_WORKSPACE_REQUIRED)"
 	tracker.ExpectZeroTemplateBranch("shared/partials/command-surface@L5:C4:if", hoststate.ExpectedZeroFalse, commandRoots)
+	tracker.ExpectZeroTemplateBranch("skills/run-a-throwaway-service/SKILL.md@L10:C402:if", hoststate.ExpectedZeroFalse,
+		"the stock recipients admit this host_resources skill with command offered and workspace roots; the shared process runner filter excludes a deferred-only command")
 	tracker.ExpectZeroTemplateBranch("skills/diagnose-performance/references/diagnose_resource_exhaustion.md@L17:C440:if", hoststate.ExpectedZeroFalse, commandRoots)
 
 	// Each step.when below is computed from the same toolreach.Request
