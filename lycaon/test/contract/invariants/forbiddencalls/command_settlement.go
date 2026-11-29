@@ -40,7 +40,7 @@ func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, met
 	refs := 0
 	for _, pkg := range r.TypedPackages(scopeDir) {
 		for _, f := range pkg.Files {
-			ast.Inspect(f.AST, func(n ast.Node) bool {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				sel, ok := n.(*ast.SelectorExpr)
 				if !ok || sel.Sel.Name != methodName {
 					return true
