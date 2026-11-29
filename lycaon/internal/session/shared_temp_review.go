@@ -54,7 +54,7 @@ func (b *WriteRootCheckpointBroker) ReviewSharedTemp(ctx context.Context, in com
 	}
 	defer end()
 	var held []string
-	var reviews sharedTempReviews
+	var reviews preparedPathReviews
 	for _, root := range roots {
 		if !isSharedTempRoot(root) {
 			continue
@@ -99,9 +99,9 @@ func (b *WriteRootCheckpointBroker) ReviewSharedTemp(ctx context.Context, in com
 	return result
 }
 
-type sharedTempReviews []*hitl.PreparedApproval
+type preparedPathReviews []*hitl.PreparedApproval
 
-func (reviews *sharedTempReviews) prepare(ctx context.Context, req sandboxAskRequest) (sandboxAskResolution, error) {
+func (reviews *preparedPathReviews) prepare(ctx context.Context, req sandboxAskRequest) (sandboxAskResolution, error) {
 	key := "sandbox:" + req.AskFamily + ":" + req.Key
 	declined, err := req.Checkpoints.ApprovalReviewSuppressed(ctx, req.InvokingSessionID, key)
 	if err != nil {
