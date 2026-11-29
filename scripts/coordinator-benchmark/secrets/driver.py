@@ -27,9 +27,12 @@ from wea.provenance import inspect_harness_source, inspect_product_source
 from lifecycle import confirmed_reset, unavailable_restore
 from vault_policy import permissions, unknown_entry
 from vault_recovery import vault_recovery
+from protected_answer import protected_answer
 from generated_origin import generated_origin
 from composer_export import composer_export
 from backup_restore import backup_restore
+from project_removal import project_removal
+from credential_discovery import file_discovery
 from acquisition import changed_editor_revision, file_mark, settings_enter
 from app_journeys import J01, run_protect
 from model import expect_presence_unavailable, expect_protect
@@ -113,15 +116,15 @@ def run(args, command):
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
     variants = {
-        "A01": {"generate-chat", "generate-project", "settings-enter", "file-mark", "already-protected", "composer-mark"},
-        "A03": {"stale-editor-range"},
-        "D01": {
-            "diagnostic-export", "events", "managed-log", "sarif-export", "training-capture",
-            "backup-restore", "transcript-export", "transcript-insert", "index", "search-export",
-        },
-        "L01": {"unavailable-restore"},
-        "V02": {"legacy-files", "permissions", "unknown-entry-shape", "missing-key", "corrupt-vault", "confirmed-reset"},
-        "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"},
+        'D01': {'backup-restore', 'diagnostic-export', 'events', 'index', 'managed-log', 'sarif-export', 'search-export', 'training-capture', 'transcript-export', 'transcript-insert'},
+        'L01': {'project-delete', 'unavailable-restore'},
+        'V02': {'confirmed-reset', 'corrupt-vault', 'legacy-files', 'missing-key', 'permissions', 'unknown-entry-shape'},
+        'A01': {'already-protected', 'composer-mark', 'file-mark', 'generate-chat', 'generate-project', 'protected-answer', 'settings-enter'},
+        'H01': H01,
+        'H02': H02,
+        'J01': J01,
+        'J03': {'presence-unavailable', 'restart-lock'},
+        'A03': {'file-change', 'file-removal', 'initial-attach', 'restart', 'stale-editor-range'},
     }
     if family not in variants or variant not in variants[family]:
         raise ValueError("unknown driver selector")
@@ -143,6 +146,10 @@ def run(args, command):
             expected, actual, facts = backup_restore(args, scratch, tokens)
         elif family == "D01" or (family, variant) == ("A01", "composer-mark"):
             expected, actual, facts = composer_export(args, scratch, tokens)
+        elif (family, variant) == ("L01", "project-delete"):
+            expected, actual, facts = project_removal(args, scratch, tokens)
+        elif family == "A03" and variant != "stale-editor-range":
+            expected, actual, facts = file_discovery(args, scratch, tokens, variant)
         elif family == "A03":
             expected, actual, facts = changed_editor_revision(args, scratch, tokens)
         elif family == "L01":
@@ -155,6 +162,8 @@ def run(args, command):
             expected, actual, facts = unknown_entry(args, scratch, tokens)
         elif family == "V02":
             expected, actual, facts = vault_recovery(args, scratch, variant, tokens)
+        elif (family, variant) == ("A01", "protected-answer"):
+            expected, actual, facts = protected_answer(args, scratch, tokens)
         elif family == "A01" and variant in ("generate-chat", "generate-project"):
             expected, actual, facts = generated_origin(args, scratch, variant.removeprefix("generate-"), tokens)
         elif family == "A01" and variant != "settings-enter":
