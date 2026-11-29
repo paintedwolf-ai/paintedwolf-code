@@ -641,10 +641,8 @@ class IsolatedSidecarProcess:
                 )
             try:
                 client.health()
-                client.disable_auto_llm()
-                client.probe_manual_boundary()
+                self.manual_boundary_verified = self._verify_model_boundary(client)
                 self._record_sidecar_tree()
-                self.manual_boundary_verified = True
                 return client
             except urllib.error.HTTPError as exc:
                 if exc.code in {408, 429, 500, 502, 503, 504}:
@@ -721,6 +719,11 @@ class IsolatedSidecarProcess:
             self._engine_identity = None
             self._companion_identities.clear()
             self.process = None
+
+    def _verify_model_boundary(self, client: SidecarSessionClient) -> bool:
+        client.disable_auto_llm()
+        client.probe_manual_boundary()
+        return True
 
     def __enter__(self) -> SidecarSessionClient:
         return self.start()

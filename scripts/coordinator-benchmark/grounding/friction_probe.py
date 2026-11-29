@@ -236,11 +236,13 @@ class WorkerReportRefusalSummary:
 def probe_worker_report_refusals(
     db_path: str | pathlib.Path,
     session_id: str,
+    *,
+    include_legacy_text: bool = True,
 ) -> WorkerReportRefusalSummary:
     """Count `complete_leg` report submissions refused with a typed grounding code in `store.db`.
 
-    Uses transcript structure (`tool_calls_json` / `tool_result_json`) and persisted structured
-    rejection `Code` only (never prose). Separate from `friction_units`, which stays 0 for worker
+    Counts persisted typed rejection data. Older receipts may opt into their framed code recovery.
+    Separate from `friction_units`, which stays 0 for worker
     children on D1 per Decision 040.
     """
     db_file = pathlib.Path(db_path)
@@ -304,7 +306,7 @@ def probe_worker_report_refusals(
                 continue
 
             # Extract typed rejection Code from structured fields only (never prose)
-            codes: set[str] = set()
+            codes = {code for code in (tr.get("codes") or ()) if isinstance(code, str)}
             codes |= _extract_codes_from_json(tr_raw)
             if "workflow_feedback_json" in cols:
                 codes |= _extract_codes_from_json(row["workflow_feedback_json"])
@@ -321,9 +323,10 @@ def probe_worker_report_refusals(
                             pcontent = str(part.get("content") or "")
                             if part.get("source") == "policy_feedback":
                                 codes |= _extract_codes_from_json(pcontent)
-                            for m in _STRUCTURED_CODE_LINE_RE.finditer(pcontent):
-                                codes.add(m.group(1))
-            if "content" in cols and row["content"]:
+                            if include_legacy_text:
+                                for m in _STRUCTURED_CODE_LINE_RE.finditer(pcontent):
+                                    codes.add(m.group(1))
+            if include_legacy_text and "content" in cols and row["content"]:
                 for m in _STRUCTURED_CODE_LINE_RE.finditer(str(row["content"])):
                     codes.add(m.group(1))
 
@@ -451,6 +454,7 @@ def probe_store_db(
     sse_events: Iterable[Mapping[str, Any]] = (),
     trace_log_path: str | pathlib.Path | None = None,
     root_id: str = "",
+    include_legacy_text: bool = True,
 ) -> FrictionSnapshot:
     """Extract all D1-observable D10 counters from `store.db`, SSE events, and optional Decision 012 trace.
 
@@ -512,7 +516,7 @@ def probe_store_db(
                     codes |= _extract_codes_from_json(row["workflow_feedback_json"])
                 if "host_signal_id" in cols and row["host_signal_id"]:
                     codes.add(str(row["host_signal_id"]).strip())
-                if "content" in cols and row["content"]:
+                if include_legacy_text and "content" in cols and row["content"]:
                     c_text = str(row["content"])
                     for known_code in VALID_MID_TURN_NOTE_CODES | BREAKER_ADVISORY_CODES:
                         if known_code in c_text:
