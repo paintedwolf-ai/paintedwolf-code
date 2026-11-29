@@ -157,7 +157,7 @@ func evalRuleWhen(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardCon
 	} else {
 		ok, err = evalCondition(holder, r.When, gc)
 	}
-	recorder := ruleBranchRecorder(ctx)
+	recorder := selectRuleRecorder(ctx, ActiveRuleBranchRecorder.Load())
 	switch {
 	case err == nil && strings.TrimSpace(r.When) != "":
 		recordRuleBranch(recorder, r.Qualified(), "when", -1, gc, ok)

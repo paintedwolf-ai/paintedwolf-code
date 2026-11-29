@@ -394,7 +394,8 @@ func ResolveNextSteps(ctx context.Context, r *Rule, gc *GuardContext) ResolvedSt
 	if r == nil || r.NextSteps == nil || gc == nil {
 		return out
 	}
-	observer := scopedNextStepObserver(ctx, gc)
+	installed := ActiveRuleBranchRecorder.Load()
+	observer := scopedNextStepObserver(ctx, installed, gc)
 	var resolutions *[]StepResolution
 	if observer != nil || hasActiveNextStepObserver(r, gc) {
 		resolutions = &out.Resolutions
@@ -402,7 +403,7 @@ func ResolveNextSteps(ctx context.Context, r *Rule, gc *GuardContext) ResolvedSt
 	failed := map[string]error{}
 	assembleNextStepFacts("steps", r.NextSteps.Steps, gc, failed)
 	facts := activation(gc)
-	resolver := stepResolver{rule: r, gc: gc, facts: facts, resolutions: resolutions, failed: failed, recorder: ruleBranchRecorder(ctx)}
+	resolver := stepResolver{rule: r, gc: gc, facts: facts, resolutions: resolutions, failed: failed, recorder: selectRuleRecorder(ctx, installed)}
 	var sentences []string
 	for i, step := range r.NextSteps.Steps {
 		text, calls := resolver.resolve(ctx, fmt.Sprintf("steps[%d]", i), i, step)

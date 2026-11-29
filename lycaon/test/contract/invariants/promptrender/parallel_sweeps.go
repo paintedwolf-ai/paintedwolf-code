@@ -11,41 +11,56 @@ import (
 
 type templateSweep func(context.Context, *CartesianSummary) error
 
-type templateSweepResult struct {
-	summary CartesianSummary
-	fork    *hoststate.CoverageTracker
-	err     error
+type sweepResult[T any] struct {
+	value T
+	err   error
 }
 
-// runTemplateSweeps merges each batch in input order so equal observations
-// keep the first case that would have produced them in a serial sweep.
-func runTemplateSweeps(ctx context.Context, tracker *hoststate.CoverageTracker, sweeps []templateSweep) ([]CartesianSummary, error) {
-	summaries := make([]CartesianSummary, 0, len(sweeps))
-	for batch := range slices.Chunk(sweeps, runtime.GOMAXPROCS(0)) {
-		results := make([]templateSweepResult, len(batch))
+// runOrderedSweeps joins each bounded batch in input order.
+func runOrderedSweeps[Job, Result any](jobs []Job, run func(Job) (Result, error), merge func(Result)) error {
+	for batch := range slices.Chunk(jobs, runtime.GOMAXPROCS(0)) {
+		results := make([]sweepResult[Result], len(batch))
 		var group sync.WaitGroup
-		for i, sweep := range batch {
+		for i, job := range batch {
 			group.Go(func() {
-				result := &results[i]
-				taskCtx, fork := tracker.ForkTemplateRecording(ctx)
-				result.fork = fork
-				result.summary.setCase = fork.SetCase
-				result.err = sweep(fork.RuleRecordingContext(taskCtx), &result.summary)
+				results[i].value, results[i].err = run(job)
 			})
 		}
 		group.Wait()
 		for i := range results {
 			result := &results[i]
 			if result.err != nil {
-				return nil, result.err
+				return result.err
 			}
-			tracker.MergeTemplateRecording(result.fork)
-			tracker.MergeRuleRecording(result.fork)
-			result.summary.setCase = nil
-			summaries = append(summaries, result.summary)
+			merge(result.value)
 		}
 	}
-	return summaries, nil
+	return nil
+}
+
+type recordedTemplateSweep struct {
+	summary CartesianSummary
+	fork    *hoststate.CoverageTracker
+}
+
+// runTemplateSweeps keeps the first case that produced each equal observation.
+func runTemplateSweeps(ctx context.Context, tracker *hoststate.CoverageTracker, sweeps []templateSweep) ([]CartesianSummary, error) {
+	summaries := make([]CartesianSummary, 0, len(sweeps))
+	err := runOrderedSweeps(sweeps, func(sweep templateSweep) (recordedTemplateSweep, error) {
+		taskCtx, fork := tracker.ForkTemplateRecording(ctx)
+		result := recordedTemplateSweep{
+			summary: CartesianSummary{setCase: fork.SetCase},
+			fork:    fork,
+		}
+		err := sweep(fork.RuleRecordingContext(taskCtx), &result.summary)
+		result.summary.setCase = nil
+		return result, err
+	}, func(result recordedTemplateSweep) {
+		tracker.MergeTemplateRecording(result.fork)
+		tracker.MergeRuleRecording(result.fork)
+		summaries = append(summaries, result.summary)
+	})
+	return summaries, err
 }
 
 func mergeInjectSummaries(dst *CartesianSummary, parts []CartesianSummary) {

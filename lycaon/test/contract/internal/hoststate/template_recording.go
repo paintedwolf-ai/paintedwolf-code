@@ -50,12 +50,25 @@ func WithScopedNextStepObserver(ctx context.Context, observer oar.NextStepObserv
 	return context.WithValue(ctx, nextStepObserverKey{}, observer), true
 }
 
+// TemplateRecordingContext records only the template renders reached from ctx.
+func (t *CoverageTracker) TemplateRecordingContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, templateRecorderKey{}, t.templateRec)
+}
+
+// ScopeTemplateRecording isolates the render when its caller has installed a dispatcher.
+func (t *CoverageTracker) ScopeTemplateRecording(ctx context.Context) (context.Context, func()) {
+	if scopedTemplateRecorder(ctx) != nil {
+		return t.TemplateRecordingContext(ctx), func() {}
+	}
+	return ctx, t.Install()
+}
+
 // ForkTemplateRecording captures one render sequence with the current case
 // label and without installing a process-wide recorder.
 func (t *CoverageTracker) ForkTemplateRecording(ctx context.Context) (context.Context, *CoverageTracker) {
 	fork := t.Fork()
 	fork.currentCase.Store(t.currentCase.Load())
-	return context.WithValue(ctx, templateRecorderKey{}, fork.templateRec), fork
+	return fork.TemplateRecordingContext(ctx), fork
 }
 
 // MergeTemplateRecording joins a completed fork in original render order.

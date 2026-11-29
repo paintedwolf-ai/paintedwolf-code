@@ -250,7 +250,7 @@ func (p *guidanceCaseProducer) Run(ctx context.Context, site, recipient, id stri
 	tracker.AttributeTemplateRefs(p.resolve)
 	tracker.ObserveConditions(renderRecipient, occurrenceRecipient)
 	tracker.SetCase(id)
-	restore := tracker.Install()
+	ctx, restore := tracker.ScopeTemplateRecording(ctx)
 	_, err := c.render(ctx, p.e, set)
 	restore()
 	p.runs++
@@ -278,17 +278,11 @@ func (p *guidanceCaseProducer) Run(ctx context.Context, site, recipient, id stri
 	return out, nil
 }
 
-// guidanceGeneration is what targeted guidance generation added to a ledger.
-type guidanceGeneration struct {
-	targets, found, runs int
-}
-
-// generateGuidanceCases searches the guidance gaps of first with the guidance
-// producers and joins what they observed, and why a search failed, into in.
-func generateGuidanceCases(ctx context.Context, s *Stock, first *interactions.ConditionLedger, in *interactions.LedgerInput) (guidanceGeneration, error) {
+// generateGuidanceCases searches gaps reachable through production guidance.
+func generateGuidanceCases(ctx context.Context, s *Stock, first *interactions.ConditionLedger) (witnessSearch, error) {
 	p, err := newGuidanceCaseProducer(ctx, s)
 	if err != nil {
-		return guidanceGeneration{}, err
+		return witnessSearch{}, err
 	}
 	byID := map[string]interactions.ConditionSite{}
 	for _, site := range first.Sites {
@@ -324,29 +318,12 @@ func generateGuidanceCases(ctx context.Context, s *Stock, first *interactions.Co
 	}
 	outcomes, err := casegen.Generate(ctx, p, targets, guidanceCaseBudget)
 	if err != nil {
-		return guidanceGeneration{}, err
+		return witnessSearch{}, err
 	}
-	in.Observed = interactions.MergeObservations(in.Observed, p.observed)
-	if in.Searches == nil {
-		in.Searches = map[string]string{}
-	}
-	maps.Copy(in.Searches, searchesOf(outcomes, gapRecipients))
-	g := guidanceGeneration{targets: len(targets), runs: p.runs}
-	for _, o := range outcomes {
-		if o.Found {
-			g.found++
-		}
-	}
-	return g, nil
+	return witnessSearch{p.observed, outcomes, gapRecipients, p.runs}, nil
 }
 
 var guidanceCaseBudget = casegen.Budget{PerTarget: 60, Total: 2000}
-
-func addGuidanceGeneration(sum *interactions.GenerationSummary, g guidanceGeneration) {
-	sum.Targets += g.targets
-	sum.Found += g.found
-	sum.Runs += g.runs
-}
 
 // coordinatorRepsBy keeps the first stock coordinator recipient of each
 // distinct key, in recipient order.

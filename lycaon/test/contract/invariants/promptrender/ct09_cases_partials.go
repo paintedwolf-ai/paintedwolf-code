@@ -270,7 +270,7 @@ func (p *standingCaseProducer) renderCoordinator(ctx context.Context, fork *host
 		return err
 	}
 	p.runs++
-	restore := fork.Install()
+	ctx, restore := fork.ScopeTemplateRecording(ctx)
 	defer restore()
 	if _, err := renderStandingFromVars(ctx, engine, unitCat, st.TurnProfile, auth.Reader.Selection(), vars); err != nil {
 		return err
@@ -306,7 +306,7 @@ func (p *standingCaseProducer) renderWorker(ctx context.Context, fork *hoststate
 	}
 	engine := engineForOverlay(p.s, ws.Overlay)
 	p.runs++
-	restore := fork.Install()
+	ctx, restore := fork.ScopeTemplateRecording(ctx)
 	defer restore()
 	if _, err := prompts.RenderPersona(ctx, engine, ws.AgentID, auth.Reader, workerPersonaOccurrence(auth.Reader, skillsList)); err != nil {
 		return err

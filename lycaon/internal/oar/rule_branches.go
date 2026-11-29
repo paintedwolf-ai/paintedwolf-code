@@ -70,8 +70,7 @@ type RuleConditionHit struct {
 // ActiveRuleBranchRecorder is the opt-in recorder consulted by rule and next-step evaluation.
 var ActiveRuleBranchRecorder atomic.Pointer[RuleBranchRecorder]
 
-func ruleBranchRecorder(ctx context.Context) *RuleBranchRecorder {
-	recorder := ActiveRuleBranchRecorder.Load()
+func selectRuleRecorder(ctx context.Context, recorder *RuleBranchRecorder) *RuleBranchRecorder {
 	if recorder != nil && recorder.SelectRecorder != nil && ctx != nil {
 		if scoped := recorder.SelectRecorder(ctx); scoped != nil {
 			return scoped
@@ -80,11 +79,11 @@ func ruleBranchRecorder(ctx context.Context) *RuleBranchRecorder {
 	return recorder
 }
 
-func scopedNextStepObserver(ctx context.Context, gc *GuardContext) NextStepObserver {
+func scopedNextStepObserver(ctx context.Context, recorder *RuleBranchRecorder, gc *GuardContext) NextStepObserver {
 	if gc != nil && gc.FromScenario {
 		return nil
 	}
-	if recorder := ActiveRuleBranchRecorder.Load(); recorder != nil && recorder.SelectNextSteps != nil && ctx != nil {
+	if recorder != nil && recorder.SelectNextSteps != nil && ctx != nil {
 		return recorder.SelectNextSteps(ctx)
 	}
 	return nil

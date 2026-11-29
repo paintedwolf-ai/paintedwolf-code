@@ -241,7 +241,7 @@ func (p *kickCaseProducer) Run(ctx context.Context, site, recipient, id string, 
 	p.runs++
 	fork := p.base.Fork()
 	fork.SetCase(id)
-	restore := fork.Install()
+	ctx, restore := fork.ScopeTemplateRecording(ctx)
 	_, err = p.s.Engine().RenderKick(ctx, reader, kick, data)
 	restore()
 	if err != nil {
