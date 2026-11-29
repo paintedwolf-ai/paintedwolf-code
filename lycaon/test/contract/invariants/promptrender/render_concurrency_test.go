@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
+	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
 var representativeKicks = []string{"coordinator-roots-changed", "session-agent-enabled"}
@@ -42,7 +44,7 @@ func TestRenderMachineryIsRaceFree(t *testing.T) {
 	fixture := concurrentRenderFixture{
 		stock: stock, coord: coord, worker: worker, skills: stockSkills,
 		engine: stock.Engine(), cache: hoststate.NewRenderCache(),
-		inputs: newRenderInputs(stock.Catalog), oar: oarBundle,
+		inputs: newRenderInputs(stock.Catalog),
 	}
 	for range 2 {
 		runConcurrentRenderBatch(t, tracker, fixture)
@@ -102,7 +104,6 @@ type concurrentRenderFixture struct {
 	engine *prompts.FileTemplateEngine
 	cache  *hoststate.RenderCache
 	inputs *renderInputs
-	oar    *oarNextStepsBundle
 }
 
 func runConcurrentRenderBatch(t *testing.T, tracker *hoststate.CoverageTracker, fixture concurrentRenderFixture) {
@@ -240,15 +241,18 @@ func (f concurrentRenderFixture) renderRecipientGuidance(ctx context.Context, co
 		return err
 	}
 	sum := &CartesianSummary{}
-	if err := runCoordinatorInjectRenders(ctx, f.stock, []coordRep{{state: f.coord, auth: coord}}, resolver, sum); err != nil {
+	coordinator := coordRep{state: f.coord, auth: coord}
+	renderer := prompts.NewInjectRenderer(f.engine)
+	now := time.Date(2026, 8, 1, 14, 0, 0, 0, time.UTC)
+	if err := renderRemainingCoordInjectsForRep(ctx, f.stock, renderer, coordinator, resolver.forCoordinatorState(f.coord), now, false, sum); err != nil {
 		return err
 	}
 	if err := runWorkerInjectRenders(ctx, f.stock, []workerRep{{ws: f.worker, auth: worker}}, sum); err != nil {
 		return err
 	}
 	env := &guidanceCaseEnv{
-		inj:   prompts.NewInjectRenderer(f.engine),
-		cReps: []coordRep{{state: f.coord, auth: coord}},
+		inj:   renderer,
+		cReps: []coordRep{coordinator},
 	}
 	cases, err := viewContextCases(ctx, env)
 	if err != nil {
@@ -263,11 +267,36 @@ func (f concurrentRenderFixture) renderRecipientGuidance(ctx context.Context, co
 			return fmt.Errorf("empty view guidance")
 		}
 	}
-	if err := runOARNextStepsMatrix(ctx, f.stock, f.oar, []hoststate.CoordinatorState{f.coord}, []hoststate.WorkerState{f.worker}, sum); err != nil {
+	if sum.InjectAndGuidanceCount == 0 || sum.WorkerArtifactCount == 0 {
+		return fmt.Errorf("missing representative injects: coordinator=%d worker=%d", sum.InjectAndGuidanceCount, sum.WorkerArtifactCount)
+	}
+	return f.renderOARNextSteps(ctx, coord, worker)
+}
+
+func (f concurrentRenderFixture) renderOARNextSteps(ctx context.Context, coord, worker hoststate.TurnAuthority) error {
+	harness, err := oarproducers.NewHarness(f.stock.Catalog, f.stock.Schemas, f.engine)
+	if err != nil {
 		return err
 	}
-	if sum.InjectAndGuidanceCount == 0 || sum.OARRuleEvalCount == 0 {
-		return fmt.Errorf("missing representative output: injects=%d OAR evaluations=%d", sum.InjectAndGuidanceCount, sum.OARRuleEvalCount)
+	cells := []oarproducers.AuthCell{
+		{
+			Label: f.coord.ID, Role: "coordinator", SurfaceID: f.coord.TurnProfile.SurfaceID,
+			ProfileID: prompts.CoordinatorProfileID, AgentType: prompts.CoordinatorProfileID,
+			Mode: f.coord.SessionMode, Posture: f.coord.Posture, Auth: coord, Reach: coord.Reach,
+		},
+		{
+			Label: f.worker.ID, Role: "worker", ProfileID: f.worker.ToolProfile, AgentType: f.worker.AgentID,
+			Mode: f.worker.ParentSessionMode, Posture: f.worker.Posture, Auth: worker, Reach: worker.Reach,
+		},
+	}
+	outcomes, err := harness.RunLifecycleHookProducers(ctx, cells)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(outcomes, func(outcome oarproducers.FiredOutcome) bool {
+		return outcome.HasResolvedSteps
+	}) {
+		return fmt.Errorf("representative lifecycle hooks resolved no OAR next steps")
 	}
 	return nil
 }
