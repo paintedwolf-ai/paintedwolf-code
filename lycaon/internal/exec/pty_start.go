@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"fmt"
+
 	"github.com/lycaon/lycaon/internal/confine"
 )
 
@@ -51,7 +52,7 @@ func StartPTY(ctx context.Context, name string, args []string, opts PTYOpts) (PT
 		err = record(cmd.Process.Pid)
 	}
 	if err == nil {
-		err = confine.ConfirmProcessLaunch(ctx, cmd)
+		err = opts.Launch.confirmStage(ctx, cmd, 0)
 	}
 	if err != nil {
 		_ = main.Close()
