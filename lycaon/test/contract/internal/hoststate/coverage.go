@@ -212,7 +212,11 @@ type CoverageTracker struct {
 // NewCoverageTracker creates a branch and cell coverage tracker ready to install.
 func NewCoverageTracker() *CoverageTracker {
 	return &CoverageTracker{
-		templateRec:       &pongoplain.BranchRecorder{Aliases: map[string]string{}, Hits: map[string]*pongoplain.BranchHit{}},
+		templateRec: &pongoplain.BranchRecorder{
+			Aliases:        map[string]string{},
+			Hits:           map[string]*pongoplain.BranchHit{},
+			SelectRecorder: scopedTemplateRecorder,
+		},
 		ruleRec:           &oar.RuleBranchRecorder{Hits: map[string]*oar.RuleBranchHit{}},
 		templateSpecs:     make(map[string][]pongoplain.BranchSpec),
 		inlineOwners:      make(map[string]string),
