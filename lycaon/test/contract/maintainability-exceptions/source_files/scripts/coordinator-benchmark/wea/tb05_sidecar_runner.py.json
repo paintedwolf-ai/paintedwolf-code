@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wea/tb05_sidecar_runner.py",
+  "cap": 1038,
+  "reason": "The 83 editing cases share live sidecar setup and revision evidence extraction. Keep the catalog beside the runner that checks each case and owns its isolated fixture."
+}

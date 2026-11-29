@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wait_watch/suite_ww03.py",
+  "cap": 1111,
+  "reason": "The process-wait scenarios share readiness, cold restart, process cleanup, and artifact collection. Keeping one suite preserves common fixture ownership across normal terminal and refusal cases."
+}
