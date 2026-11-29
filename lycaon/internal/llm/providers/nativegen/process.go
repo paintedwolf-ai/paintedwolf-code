@@ -16,11 +16,15 @@ import (
 	"github.com/lycaon/lycaon/internal/modelstore"
 )
 
-type processSpec struct{ binary, directory, artifact, metallib, pci string }
+type processSpec struct {
+	binary, directory, artifact, metallib, pci string
+	attempt                                    io.Closer
+}
 
 type rpcProcess struct {
 	cmd          *exec.Cmd
 	cleanup      func()
+	attempt      io.Closer
 	input        io.WriteCloser
 	output       io.ReadCloser
 	done         chan struct{}
@@ -76,13 +80,16 @@ func startProcess(ctx context.Context, spec processSpec, lease *modelstore.Lease
 		lease.Release()
 		return nil, err
 	}
-	child := &rpcProcess{cleanup: cleanup, cmd: cmd, input: input, output: output, done: make(chan struct{}), device: device, owner: owner, generation: generation, lease: lease}
+	child := &rpcProcess{cleanup: cleanup, attempt: spec.attempt, cmd: cmd, input: input, output: output, done: make(chan struct{}), device: device, owner: owner, generation: generation, lease: lease}
 	go child.reap()
 	return child, nil
 }
 
 func (p *rpcProcess) reap() {
 	_ = p.cmd.Wait()
+	if p.attempt != nil {
+		_ = p.attempt.Close()
+	}
 	p.cleanup()
 	_ = p.input.Close()
 	_ = p.output.Close()
