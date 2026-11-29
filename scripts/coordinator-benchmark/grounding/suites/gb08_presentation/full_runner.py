@@ -315,17 +315,18 @@ def build_native_den_plan(
         "native_slot_count": len(scenarios),
         "hosts": {
             "macos": {
-                "app": "Staged D1 Painted Wolf Code.app",
+                "app": "Campaign-owned Painted Wolf Code.app at the selected product commit",
                 "driver": "Scripted Accessibility keyboard probe + API readback + screenshot",
                 "seat_rule": "Claim serial macOS native seat in STATUS.md before launch and release promptly.",
             },
             "linux": {
-                "app": "D1 Den desktop window under Xvfb",
+                "app": "Den desktop at the selected product commit, under Xvfb",
                 "driver": "Desktop-target Playwright specs in Docker (docker-01..docker-03) or Pop!_OS",
                 "seat_rule": "Run under Xvfb; a browser page never satisfies a native Den slot (D15).",
             },
         },
         "scenarios": scenarios,
+        "additional_checks": ["GB08-DEN-empty-destination"] if include_den else [],
     }
 
 
