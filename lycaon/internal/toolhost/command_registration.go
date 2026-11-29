@@ -174,6 +174,7 @@ func buildPortablePythonRequest(
 	initiatingTool string,
 	readOnly bool,
 ) portablepython.ToolRequest {
+	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	allowedEffects := resolvePythonAllowedEffects(ctx, boundary, tc)
 	readOnly = readOnly || tc.Source.ReadOnly || tc.Source.AskMode || !allowedEffects.AllowMutation
 	if tc.Identity.WorkerJobID != "" && tc.Source.WorkerBranchRoot == "" {

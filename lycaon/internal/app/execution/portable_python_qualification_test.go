@@ -826,7 +826,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "load command profiles", err)
 	for i := range profiles {
 		if profiles[i].ID == "worker_readonly" {
-			profiles[i].ReadGlobs = []string{"source.txt", "blocked.txt", "alias.txt"}
+			profiles[i].ReadGlobs = []string{".", "source.txt", "blocked.txt", "alias.txt"}
 		}
 	}
 	rt.Host.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })

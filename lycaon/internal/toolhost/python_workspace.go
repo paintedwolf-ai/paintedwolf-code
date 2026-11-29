@@ -4,7 +4,6 @@ import (
 	"context"
 	"io/fs"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -61,6 +60,7 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 // in the same host boundary used by command.
 func newPythonPathGuard(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, root string) func(context.Context, string, bool, bool) error {
 	profile := tc.ProfileID()
+	canonicalRoot := fspath.CanonicalPath(root)
 	scopeRoot := root
 	scopePrefix := ""
 	if branchRoot := tc.Source.WorkerBranchRoot; branchRoot != "" {
@@ -87,13 +87,12 @@ func newPythonPathGuard(authorityCtx context.Context, boundary *sandbox.Boundary
 		}
 		abs := filepath.Join(root, filepath.FromSlash(rel))
 		canonical := fspath.CanonicalPath(abs)
-		rootRel, err := filepath.Rel(fspath.CanonicalPath(root), canonical)
-		if err != nil || !filepath.IsLocal(rootRel) {
+		rootRel, err := filepath.Rel(canonicalRoot, canonical)
+		if err != nil || !filepath.IsLocal(rootRel) || fspath.CanonicalPath(root) != canonicalRoot {
 			return fs.ErrPermission
 		}
-		local := filepath.ToSlash(rootRel)
 		for _, protected := range portablepython.DefaultProtectedPaths {
-			if local == protected || strings.HasPrefix(local, protected+"/") {
+			if confine.PathAtOrUnder(canonical, filepath.Join(canonicalRoot, filepath.FromSlash(protected))) {
 				return fs.ErrPermission
 			}
 		}
