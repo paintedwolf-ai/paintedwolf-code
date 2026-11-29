@@ -45,6 +45,10 @@ func (a jqEditorAdapter) RememberAgentRead(projectID, sessionID string, doc tool
 func (a jqEditorAdapter) RememberAgentReadSpans(projectID, sessionID string, doc tools.EditorDocumentText, spans []documentcore.LineSpan) {
 	a.service.RememberAgentReadSpans(projectID, sessionID, doc.ID, doc.Revision, spans)
 }
+
+func (a jqEditorAdapter) RememberAgentReadBytes(projectID, sessionID string, doc tools.EditorDocumentText, source documentcore.ReadSource, start, end int64) {
+	a.service.RememberAgentReadBytes(projectID, sessionID, doc.ID, doc.Revision, source, start, end)
+}
 func (a jqEditorAdapter) AdvanceAgentRead(projectID, sessionID string, frozen *tools.AgentReadBases, edit tools.EditorDocumentEdit, doc tools.EditorDocumentText) {
 	if doc.Text == strings.ReplaceAll(edit.Content, "\r\n", "\n") {
 		a.service.RememberAgentRead(projectID, sessionID, doc.ID, doc.Revision)

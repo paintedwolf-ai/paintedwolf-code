@@ -22,7 +22,7 @@ func TestBB10CommandDoorInvariants(t *testing.T) {
 
 	readRule := invariantstest.Rule(t, forbiddencalls.Family, "command-read-credit-through-delivery-bridge")
 	readClean := map[string]string{
-		"lycaon/internal/tools/editor_documents.go":        "package tools\n\ntype EditorDocuments interface {\n\tRememberAgentRead()\n\tRememberAgentReadSpans()\n}\n",
+		"lycaon/internal/tools/editor_documents.go":        "package tools\n\ntype EditorDocuments interface {\n\tRememberAgentRead()\n\tRememberAgentReadSpans()\n\tRememberAgentReadBytes()\n}\n",
 		"lycaon/internal/tools/command_source_delivery.go": "package tools\n\nfunc RememberCommandSourceDelivery(d EditorDocuments) { d.RememberAgentRead() }\n",
 		"lycaon/internal/commandprogram/eval.go":           "package commandprogram\n\nfunc Eval() {}\n",
 		"lycaon/internal/tools/native/command/delivery.go": "package command\n\nimport \"github.com/lycaon/lycaon/internal/tools\"\n\n" +
@@ -102,10 +102,10 @@ func TestBB10CommandDoorInvariants(t *testing.T) {
 			rule: readRule,
 			files: invariantstest.With(readClean, map[string]string{
 				"lycaon/internal/commandprogram/eval.go": "package commandprogram\n\nimport \"github.com/lycaon/lycaon/internal/tools\"\n\n" +
-					"func Eval(d tools.EditorDocuments) { d.RememberAgentReadSpans() }\n",
+					"func Eval(d tools.EditorDocuments) { d.RememberAgentReadSpans(); d.RememberAgentReadBytes() }\n",
 			}),
 			want:      invariantstest.Violates,
-			wantCount: 1,
+			wantCount: 2,
 		},
 		{
 			name: "i13_renamed_anchor_fails_closed",
