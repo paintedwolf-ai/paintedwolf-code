@@ -68,8 +68,19 @@ func TestRenderedStockCopyNeverNamesFullyRetiredTools(t *testing.T) {
 	plans, err := surface.CompileToolPlans(1)
 	contractcheck.FailErr(t, "compile tool plans", err)
 	_, profiles := promptNameCatalog(t)
-	for _, binding := range catalogfixture.LoadInformBindings(t).AllInform() {
+	bindings := catalogfixture.LoadInformBindings(t)
+	for _, binding := range bindings.AllInform() {
 		if binding == nil || !binding.IsInform() {
+			continue
+		}
+		if binding.HintCode != "" {
+			t.Run("hint/"+binding.Render, func(t *testing.T) {
+				text, found := bindings.RenderHint(binding.HintCode)
+				if !found {
+					t.Fatalf("missing hint %s", binding.HintCode)
+				}
+				checkBannedMention(t, retired, "hint "+binding.HintCode, text)
+			})
 			continue
 		}
 		if strings.HasPrefix(binding.Render, "worker-") {
