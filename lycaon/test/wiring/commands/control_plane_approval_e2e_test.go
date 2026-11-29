@@ -7,8 +7,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,6 +23,7 @@ func TestCommandReviewsExactProtectedAttachmentFromScratch(t *testing.T) {
 	testutil.FailErr(t, "resolve isolated host state", err)
 	dir := filepath.Join(state, "review-attachment")
 	testutil.FailErr(t, "create protected attachment", os.Mkdir(dir, 0o700))
+	dir = fspath.CanonicalPath(dir)
 	target := filepath.Join(dir, "fixture")
 	testutil.FailErr(t, "seed protected fixture", os.WriteFile(target, []byte("reviewed text"), 0o600))
 	s := p.withClientAt(t, dir, programModel(nil), wire.CreateSessionRequest{}, "")
@@ -29,6 +34,11 @@ func TestCommandReviewsExactProtectedAttachmentFromScratch(t *testing.T) {
 		t.Fatalf("expected one named attachment, got %+v", roots)
 	}
 	operand := "@" + roots[0].Label + "/fixture"
+	resolved, _, err := projectpaths.ResolveProtectedAttachmentPath(roots, operand, false)
+	testutil.FailErr(t, "resolve exact fixture under its attachment", err)
+	if resolved != target {
+		t.Fatalf("exact fixture resolves to %q, want %q", resolved, target)
+	}
 	p.models.use(s.session, programModel(map[string]any{"command": "cat '" + operand + "'"}))
 	cards := runCommandWithApprovals(t, s, "recommended")
 	if len(cards) != 1 {
@@ -46,6 +56,9 @@ func TestCommandReviewsExactProtectedAttachmentFromScratch(t *testing.T) {
 }
 
 func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	testutil.FailErr(t, "require confined command execution", confine.RequireApplied(confine.Enforcing()))
 	p := newProgramHost(t, gate.PostureBalanced)
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	state, err := configdir.Root()
