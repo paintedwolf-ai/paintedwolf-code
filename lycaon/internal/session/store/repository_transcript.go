@@ -31,6 +31,7 @@ type TranscriptRepository interface {
 	PatchMessageViewContext(ctx context.Context, sessionID, messageID string, view api.ViewContext) (api.Message, error)
 	ReadMessageWindow(ctx context.Context, id string, window messageview.MessageWindow) ([]api.Message, error)
 	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
+	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
 	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)

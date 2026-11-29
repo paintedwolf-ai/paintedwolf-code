@@ -84,6 +84,18 @@ func checkpointDatabase(
 	}, nil
 }
 
+// RequestWALTruncation retires older page images after a protected rewrite.
+func (s *Store) RequestWALTruncation() {
+	s.truncatePending.Store(true)
+	s.signalCheckpoint()
+}
+
+// TruncateWAL clears retired frames when no reader still pins them.
+func (s *Store) TruncateWAL(ctx context.Context) (bool, error) {
+	checkpoint, err := checkpointDatabase(ctx, s.writer, WALCheckpointTruncate)
+	return checkpoint.Complete(), err
+}
+
 // RunWALCheckpointer copies unpinned WAL frames until cancellation.
 func RunWALCheckpointer(ctx context.Context, store *Store, dbPath string) error {
 	if store == nil {
@@ -94,7 +106,7 @@ func RunWALCheckpointer(ctx context.Context, store *Store, dbPath string) error 
 	for {
 		select {
 		case <-ticker.C:
-			if store.audit.active() {
+			if store.audit.active() || store.truncatePending.Load() {
 				if err := checkpointOnce(ctx, store, dbPath); err != nil {
 					return err
 				}
@@ -117,6 +129,13 @@ func checkpointOnce(ctx context.Context, store *Store, dbPath string) error {
 			return err
 		}
 		store.audit.resourceLimit(limit)
+	}
+	if store.truncatePending.Swap(false) {
+		complete, err := store.TruncateWAL(ctx)
+		if err != nil || !complete {
+			store.truncatePending.Store(true)
+		}
+		return err
 	}
 	result, err := CheckpointWAL(ctx, store)
 	if err != nil {

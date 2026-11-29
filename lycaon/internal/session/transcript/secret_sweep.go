@@ -196,7 +196,7 @@ func (m *Service) rescreenStoredMessage(ctx context.Context, sessionID string, m
 	// Seq advances so a client holding the earlier row accepts the rewrite; ord
 	// and ts are creation-time.
 	screened.Seq = msg.Seq + 1
-	if _, err := m.transcriptStore.UpdateMessage(ctx, sessionID, msg.ID, screened); err != nil {
+	if _, err := m.transcriptStore.ReplaceScreenedMessage(ctx, sessionID, msg.ID, screened); err != nil {
 		return false, err
 	}
 	if err := m.transcriptStore.StampMessageScreenGeneration(ctx, sessionID, msg.ID, generation); err != nil {

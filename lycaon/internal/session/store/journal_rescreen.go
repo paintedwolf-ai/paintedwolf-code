@@ -17,8 +17,11 @@ type journalRow struct {
 
 // MigratePromptRecovery seals pre-envelope rows before recovery and API traffic.
 func MigratePromptRecovery(ctx context.Context, database *db.Store, dir string) error {
-	return db.MigrateRecoveryStorage(ctx, database, "prompt-inputs-v2", func(ctx context.Context, tx *sql.Tx) (bool, error) {
+	err := db.MigrateRecoveryStorage(ctx, database, "prompt-inputs-v2", func(ctx context.Context, tx *sql.Tx) (bool, error) {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO messages_fts(messages_fts,rank) VALUES('secure-delete',1)"); err != nil {
+			return false, err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO evidence_fts(evidence_fts,rank) VALUES('secure-delete',1)"); err != nil {
 			return false, err
 		}
 		var aead cipher.AEAD
@@ -64,6 +67,11 @@ func MigratePromptRecovery(ctx context.Context, database *db.Store, dir string) 
 		// Even an empty live table can have previously deleted recovery pages.
 		return true, nil
 	})
+	if err == nil {
+		// Resume cleanup after an interrupted transcript rewrite.
+		database.RequestWALTruncation()
+	}
+	return err
 }
 
 func readJournalPage(rows *sql.Rows) ([]journalRow, error) {
