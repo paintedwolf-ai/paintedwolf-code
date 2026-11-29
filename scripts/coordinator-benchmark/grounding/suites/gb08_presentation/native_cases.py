@@ -11,7 +11,7 @@ from grounding.delivery_log import GROUNDED_VERDICTS
 from grounding.sidecar_driver import IsolatedSidecarProcess, SidecarSessionClient
 
 from .catalog import SLOTS_BY_SELECTOR
-from .diagnostic import DEN_PRESENTATION_SCENARIOS
+from .catalog import DEN_PRESENTATION_SCENARIOS
 from .full_runner import (
     GB08_HEADLESS_EXECUTION_SPECS_BY_SELECTOR,
     GB08RunUnit,
