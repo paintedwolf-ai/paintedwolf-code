@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import sqlite3
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.parse
 
 from catalog_feed_search.checker import CatalogItem, ProductCatalogAnswer
 from catalog_feed_search.checker_types import CheckResult, Verdict
+from catalog_feed_search.driver_provenance import BinaryProvenance, RunProvenance
 from catalog_feed_search.driver_sidecar import SidecarDriver
-from catalog_feed_search.families.cf03_cli import build_parser
+from catalog_feed_search.families import cf03_cli
 from catalog_feed_search.families.cf03_common import (
     FamilyReport,
     pick_free_port,
@@ -298,10 +303,82 @@ class TestCF03Families(unittest.TestCase):
         sc = ManagedSidecar(Path("/tmp/nonexistent-bin"), Path("/tmp/nonexistent-cfg"), token="tok")
         sc.url = f"http://127.0.0.1:{port}"
         self.assertIsInstance(sc.driver(), SidecarDriver)
-        parser = build_parser()
+        parser = cf03_cli.build_parser()
         args = parser.parse_args(["--engine-bin", "/tmp/bin", "--out-dir", "/tmp/out", "--families", "K01,K02"])
-        self.assertEqual(args.families, "K01,K02")
+        self.assertEqual(args.families, ("K01", "K02"))
         self.assertEqual(args.seed, BASE_SEED_PRIMARY)
+
+    def test_cli_rejects_empty_unknown_and_repeated_families_before_writing_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "evidence"
+            for selection, message in (("", "unknown CF03 families"), ("K99", "unknown CF03 families"),
+                                       ("K01,K01", "must be selected once each")):
+                with self.subTest(selection=selection), redirect_stderr(io.StringIO()) as errors:
+                    with self.assertRaises(SystemExit) as result:
+                        cf03_cli.main(["--engine-bin", "lycaon-dev", "--out-dir", str(out), "--families", selection])
+                    self.assertEqual(result.exception.code, 2)
+                    self.assertIn(message, errors.getvalue())
+                    self.assertFalse(out.exists())
+
+    def test_cli_binds_families_incidents_and_replay_to_retained_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as scope:
+            root = Path(tmp)
+            out = root / "evidence"
+            binary = root / "lycaon-dev"
+            digest = "a" * 64
+            provenance = RunProvenance(
+                product=BinaryProvenance("product-commit", "product-tree", str(binary), digest,
+                                         "", "", "", ""),
+                harness_commit="harness-commit", harness_tree="harness-tree", rg_version="rg 15",
+                host="fixture", platform_system="Linux", platform_machine="x86_64",
+                filesystem="fixture", case_sensitive=True, clock_domain="monotonic",
+            )
+            sidecar = scope.enter_context(patch.object(cf03_cli, "ManagedSidecar"))
+            sidecar.return_value.__enter__.return_value = SimpleNamespace(
+                proc=SimpleNamespace(pid=17), started_utc="fixture-start", url="http://127.0.0.1:1234",
+                binary_path=binary, driver=lambda: self.driver,
+            )
+            scope.enter_context(patch.object(cf03_cli, "collect_run_provenance", return_value=provenance))
+            scope.enter_context(patch.object(cf03_cli, "load_repo_boundary_config", return_value=self.boundary_cfg))
+            scope.enter_context(redirect_stdout(io.StringIO()))
+
+            expected = cf03_cli.ALL_CF03_FAMILIES
+            incident = {"incident_id": "K02-INC-03", "verdict": "DEFECT"}
+            runners = {}
+            for family in expected:
+                report = FamilyReport(family, "sidecar", "recorded-seed", planned=1, edge_planned=0,
+                                      executed=1, passed=1)
+                runners[family] = scope.enter_context(patch.object(
+                    cf03_cli, f"run_{family.lower()}_sidecar", return_value=(report, [incident]) if family == "K02" else report,
+                ))
+
+            rc = cf03_cli.main([
+                "--engine-bin", str(binary), "--repo-root", str(root), "--out-dir", str(out),
+                "--d1-commit", "product-commit", "--d1-tree", "product-tree", "--seed", "recorded-seed",
+                "--families", "k01, K02,K03,K04,K07",
+            ])
+
+            self.assertEqual(rc, 1)
+            self.assertEqual([call.args[1].name for call in sidecar.call_args_list], [name.lower() for name in expected])
+            for family, runner in runners.items():
+                runner.assert_called_once()
+                self.assertEqual(runner.call_args.kwargs["base_seed"], "recorded-seed", family)
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            summary = json.loads((out / "cf03_sidecar_summary.json").read_text(encoding="utf-8"))
+            self.assertFalse(summary["all_passed"])
+            self.assertEqual(tuple(summary["families"]), expected)
+            self.assertEqual(summary["incidents"], [incident])
+            self.assertEqual(manifest["summary"], {"all_passed": False, "families": list(expected)})
+            self.assertEqual(manifest["launch_receipt"]["binary_sha256"], digest)
+            self.assertEqual(tuple(manifest["launch_receipt"]["per_family_receipts"]), expected)
+            self.assertIn(",".join(expected), manifest["replay_command"])
+            artifacts = manifest["artifacts"]
+            self.assertEqual(set(artifacts), {"cf03_sidecar_summary", "launch_receipt", "k02_incidents",
+                                             *(f"{name.lower()}_sidecar" for name in expected)})
+            for artifact in artifacts.values():
+                contents = (out / artifact["path"]).read_bytes()
+                self.assertEqual(hashlib.sha256(contents).hexdigest(), artifact["sha256"])
+            self.assertIn("  manifest.json\n", (out / "SHA256SUMS.txt").read_text(encoding="utf-8"))
 
     def test_k01_and_k02_runners_with_fake_sidecar(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

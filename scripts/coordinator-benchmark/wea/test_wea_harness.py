@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import copy
+import io
 import json
 import os
 import pathlib
@@ -12,6 +14,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import urllib.request
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -518,6 +521,29 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
             self.assertEqual(rc, 0)
             data = json.loads(out_file.read_text(encoding="utf-8"))
             self.assertTrue(data["qualified"])
+
+
+    def test_cli_runs_all_tracks_and_retains_any_failed_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output:
+            root = pathlib.Path(tmp)
+            engine, manifest, resources = root / "lycaon-dev", root / "engine.json", root / "resources"
+            out, export = root / "out", root / "export"
+            verdicts = {"workers": "pass", "edits": "fail", "authority": "pass"}
+            with patch.object(cli, "run_track_control", side_effect=[
+                {"checker": {"verdict": verdict}} for verdict in verdicts.values()
+            ]) as run_track:
+                status = cli.main([
+                    "--engine", str(engine), "--engine-manifest", str(manifest), "--engine-root", str(resources),
+                    "run", "--track", "all", "--out", str(out), "--export", str(export),
+                ])
+            self.assertEqual(status, 1)
+            self.assertEqual(len(run_track.call_args_list), len(verdicts))
+            for track, call in zip(verdicts, run_track.call_args_list, strict=True):
+                self.assertEqual(call.args, (track, out / track))
+                self.assertEqual(call.kwargs, {"engine_bin": engine, "engine_manifest": manifest,
+                                                "engine_root": resources, "export_dir": export / track})
+            self.assertEqual(json.loads(output.getvalue()),
+                             {track: {"verdict": verdict} for track, verdict in verdicts.items()})
 
 
 class TestSanitizedExportAndFreshProfileReplay(unittest.TestCase):

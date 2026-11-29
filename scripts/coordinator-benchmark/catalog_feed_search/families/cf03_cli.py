@@ -26,6 +26,16 @@ from .cf03_k03_k04_k07 import (
 ALL_CF03_FAMILIES = ("K01", "K02", "K03", "K04", "K07")
 
 
+def parse_families(value: str) -> tuple[str, ...]:
+    selected = tuple(family.strip().upper() for family in value.split(","))
+    unknown = set(selected).difference(ALL_CF03_FAMILIES)
+    if unknown:
+        raise argparse.ArgumentTypeError(f"unknown CF03 families: {', '.join(repr(name) for name in sorted(unknown))}")
+    if len(set(selected)) != len(selected):
+        raise argparse.ArgumentTypeError("CF03 families must be selected once each")
+    return selected
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cf03_cli", description="Run CF03 sidecar families against a verified D1 binary.")
     parser.add_argument("--engine-bin", required=True, help="Path to verified D1 lycaon-dev binary")
@@ -37,7 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rg-bin", default="rg", help="Path to ripgrep 15.x executable")
     parser.add_argument(
         "--families",
-        default=",".join(ALL_CF03_FAMILIES),
+        type=parse_families,
+        default=ALL_CF03_FAMILIES,
         help="Comma-separated subset of K01,K02,K03,K04,K07",
     )
     parser.add_argument("--k01-count", type=int, default=K01_SIDECAR_COUNT)
@@ -53,7 +64,7 @@ def run_cf03_cli(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     boundary_cfg = load_repo_boundary_config(repo_root)
-    selected = [f.strip().upper() for f in args.families.split(",") if f.strip()]
+    selected = args.families
 
     reports: dict[str, FamilyReport] = {}
     incidents: list[dict[str, object]] = []

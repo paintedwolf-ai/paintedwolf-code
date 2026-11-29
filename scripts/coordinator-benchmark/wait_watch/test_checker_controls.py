@@ -1,12 +1,15 @@
 """Unit tests qualifying the wait/watch deterministic checker over all 5 negative + 5 positive controls + unknown."""
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import copy
+import io
 import json
 import pathlib
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
@@ -95,6 +98,38 @@ class TestCheckerControls(unittest.TestCase):
             data = json.loads(report_path.read_text(encoding="utf-8"))
             self.assertTrue(data["all_passed"])
             self.assertEqual(data["control_count"], 14)
+
+
+    def test_cli_checks_retained_bundles_and_preserves_verdict(self) -> None:
+        controls = build_control_bundles()
+        with tempfile.TemporaryDirectory() as td, redirect_stdout(io.StringIO()):
+            directory = pathlib.Path(td)
+            for name, expected_status, verdict in (
+                ("healthy_coalescing", 0, "pass"),
+                ("missing_exit_code_in_rendered_input", 1, "unknown"),
+            ):
+                with self.subTest(control=name):
+                    exported = directory / (name + ".json")
+                    exported.write_text(json.dumps(controls[name]["bundle"]), encoding="utf-8")
+                    out = directory / name
+                    self.assertEqual(cli.main(["--check", str(exported), "--out", str(out)]), expected_status)
+                    data = json.loads((out / "checker-verdict.json").read_text(encoding="utf-8"))
+                    self.assertEqual(data["verdict"], verdict)
+
+    def test_cli_replays_on_requested_engine_and_exports_fresh_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as td, redirect_stdout(io.StringIO()) as output:
+            directory = pathlib.Path(td)
+            previous, engine = directory / "retained.json", directory / "lycaon-dev"
+            out, export = directory / "run", directory / "evidence" / "fresh.json"
+            replayed = {"run_id": "fresh-run", "checker_verdict": {"verdict": "fail"}}
+            with patch.object(cli, "replay_bundle", return_value=replayed) as replay:
+                status = cli.main(["--replay", str(previous), "--engine", str(engine),
+                                   "--out", str(out), "--export", str(export)])
+            self.assertEqual(status, 1)
+            replay.assert_called_once_with(previous, out, engine_bin=engine)
+            self.assertEqual(json.loads(export.read_text(encoding="utf-8")), replayed)
+            self.assertEqual(json.loads(output.getvalue()),
+                             {"run_id": "fresh-run", "replayed": True, "verdict": {"verdict": "fail"}})
 
 
 if __name__ == "__main__":
