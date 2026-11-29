@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -115,9 +116,7 @@ type terminalWaitHarness struct {
 	executor    *toolexecution.Executor
 	execReg     *tools.ExecutorRegistry
 	credGate    *gatedCredentialFiles
-	nowMu       sync.Mutex
-	now         time.Time
-	timerTicks  atomic.Int32
+	clock       *programtest.ManualClock
 	parkCalls   atomic.Int32
 	unsolicited atomic.Int32
 	resumeDone  chan awaitstore.Condition
@@ -146,7 +145,7 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 		sess:       sess,
 		waitStore:  &awaitstore.Store{DB: database},
 		credGate:   &gatedCredentialFiles{},
-		now:        time.Date(2026, 11, 23, 17, 0, 39, 0, time.UTC),
+		clock:      programtest.NewManualClock(),
 		resumeDone: make(chan awaitstore.Condition, 8),
 	}
 	completions := make(chan bgprocess.Completion, 16)
@@ -167,20 +166,9 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 	t.Cleanup(func() { h.loop.ForgetSession(context.Background(), sess.ID) })
 
 	reg := tools.NewDefaultRegistry()
-	clock := awaitstore.Clock{
-		NowFunc: func() time.Time {
-			h.nowMu.Lock()
-			defer h.nowMu.Unlock()
-			return h.now
-		},
-		NewTimerFunc: func(time.Duration) (<-chan time.Time, func()) {
-			h.timerTicks.Add(1)
-			return make(chan time.Time), func() {}
-		},
-	}
 	testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(reg, h.loop.Subscriptions, loopwake.WaitToolDeps{
 		Store:       h.waitStore,
-		Clock:       clock,
+		Clock:       h.clock,
 		WorkerKnown: func(context.Context, string, string) bool { return true },
 	}))
 	outTool := &command.CommandOutputTool{Registry: h.bg}
@@ -310,7 +298,7 @@ func (h *terminalWaitHarness) startAndSettleJob(sessionID, stdoutText, stderrTex
 		ToolCallID:        "cmd-34",
 		TerminationReason: bgprocess.TerminationExited,
 		ExitCode:          0,
-		FinishedAt:        h.now,
+		FinishedAt:        h.clock.Now(),
 		Tail:              snap.Tail,
 		ExitObservation:   obs,
 	}

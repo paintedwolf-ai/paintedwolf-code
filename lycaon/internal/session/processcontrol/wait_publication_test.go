@@ -28,12 +28,11 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 
 	var mu sync.Mutex
 	var phases []awaitstore.PhaseRecord
-	unsub := awaitstore.RegisterPhaseObserver(func(rec awaitstore.PhaseRecord) {
+	phaseCtx := awaitstore.WithPhaseObserver(t.Context(), func(rec awaitstore.PhaseRecord) {
 		mu.Lock()
 		phases = append(phases, rec)
 		mu.Unlock()
 	})
-	defer unsub()
 
 	const secretOutput = "private-stdout-payload-7711"
 	handle, err := service.Background.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
@@ -56,7 +55,7 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 	}
 
 	finishedAt := time.Now().UTC().Add(-10 * time.Millisecond)
-	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
+	service.HandleCommandCompletion(phaseCtx, bgprocess.Completion{
 		SessionID:         "session",
 		Handle:            handle,
 		OriginTool:        "command",

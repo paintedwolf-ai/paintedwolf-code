@@ -109,12 +109,11 @@ func TestCredentialFileAdmissionAllowsReadyIndexForBothEntries(t *testing.T) {
 func TestCredentialAdmissionEmitsValueFreeEnterAndExitPhases(t *testing.T) {
 	var mu sync.Mutex
 	var phases []awaitstore.PhaseRecord
-	unsub := awaitstore.RegisterPhaseObserver(func(rec awaitstore.PhaseRecord) {
+	phaseCtx := awaitstore.WithPhaseObserver(t.Context(), func(rec awaitstore.PhaseRecord) {
 		mu.Lock()
 		phases = append(phases, rec)
 		mu.Unlock()
 	})
-	defer unsub()
 
 	registry := tools.NewDefaultRegistry()
 	registerTestDefinition(t, registry, "probe", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
@@ -125,8 +124,7 @@ func TestCredentialAdmissionEmitsValueFreeEnterAndExitPhases(t *testing.T) {
 	tc.Identity.SessionID = "s-admit"
 	tc.Identity.ToolCallID = "call-admit"
 	tc.Identity.ProjectID = "project"
-	ctx := t.Context()
-	if _, err := executor.Invoke(ctx, "probe", map[string]any{}, tc); err != nil {
+	if _, err := executor.Invoke(phaseCtx, "probe", map[string]any{}, tc); err != nil {
 		t.Fatalf("invoke without credential index: %v", err)
 	}
 	mu.Lock()

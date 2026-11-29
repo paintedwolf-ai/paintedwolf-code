@@ -50,12 +50,13 @@ func monitorConditions(ctx context.Context, loop *WaitSubscriptions, store *awai
 		if !hasActiveCondition(lease.Conditions) {
 			delay = 30 * time.Second
 		}
-		timerCh, stopTimer := loop.clock().Timer(delay)
+		timerFired := make(chan struct{})
+		stopTimer := loop.clock().AfterFunc(delay, func() { close(timerFired) })
 		select {
 		case <-ctx.Done():
 			stopTimer()
 			return
-		case <-timerCh:
+		case <-timerFired:
 		}
 		if delay < conditionProbeMax {
 			delay *= 2
@@ -82,7 +83,7 @@ func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store
 	for _, condition := range lease.Conditions {
 		winner, terminal := conditionOutcome(ctx, lease, condition)
 		if condition.Kind == "process_done" && len(condition.Handles) > 0 {
-			winner, terminal = loop.processConditionOutcome(lease.SessionID, condition)
+			winner, terminal = loop.processConditionOutcome(ctx, lease.SessionID, condition)
 		}
 		if !terminal {
 			continue
