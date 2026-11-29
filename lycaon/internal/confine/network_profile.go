@@ -18,6 +18,9 @@ func writeNetworkRules(b *strings.Builder, c Confinement) error {
 		}
 		b.WriteString("(allow network-bind network-inbound (subpath " + sbplString(root) + "))\n")
 	}
+	for _, root := range reviewedSocketDirectories(c) {
+		b.WriteString("(allow network-bind network-inbound (subpath " + sbplString(root) + "))\n")
+	}
 	if c.Network == NetworkDirectIP || c.Browser {
 		writeLocalListenRules(b)
 	} else if c.LocalListen {

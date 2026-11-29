@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretspan"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -64,6 +65,7 @@ type Deps struct {
 	ScanCadence     *scancadence.Service
 	SecretSpans     *secretspan.Screener
 	SessionStore    *sessionstore.Repositories
+	ScratchFolders  *scratch.Folders
 	// SourceInventory tracks workspace drift; nil leaves inventory to callers.
 	SourceInventory InventoryService
 	SourceLedger    *sourceledger.Store
@@ -234,6 +236,7 @@ type Workspace struct {
 	ProjectRegistry project.Registry
 	SecretSpans     *secretspan.Screener
 	SessionQueries  requestscope.Sessions
+	ScratchFolders  *scratch.Folders
 	SourceLedger    *sourceledger.Store
 	Watch           *Watch
 	Workers         worker.WorkerQueue
@@ -284,7 +287,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	h.Trees = &Trees{ProjectRegistry: deps.ProjectRegistry, SourceLedger: deps.SourceLedger, background: background, responses: responses, sourceViews: sourceViews}
 	h.Views = &Views{Events: deps.Events, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, background: background, responses: responses, sourceReaders: sourceReaders, sourceViews: sourceViews}
 	h.Watch = &Watch{CatalogSnapshot: deps.CatalogSnapshot, EditorDocuments: deps.EditorDocuments, Git: deps.Git, ProjectRegistry: deps.ProjectRegistry, ScanCadence: deps.ScanCadence, SourceInventory: deps.SourceInventory, WatchNeedsSeed: deps.WatchNeedsSeed, StartCredentialIndex: deps.StartCredentialIndex, background: background, responses: responses, sourceWatchJobs: make(map[string]*sourceWatchJob)}
-	h.Workspace = &Workspace{Branches: deps.Branches, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, Workers: deps.Workers, responses: responses}
+	h.Workspace = &Workspace{Branches: deps.Branches, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, ScratchFolders: deps.ScratchFolders, SourceLedger: deps.SourceLedger, Workers: deps.Workers, responses: responses}
 	h.Analysis.Workspace = h.Workspace
 	h.ComparisonViews.Comparisons = h.Comparisons
 	h.ComparisonViews.Views = h.Views

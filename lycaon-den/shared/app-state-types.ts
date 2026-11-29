@@ -407,9 +407,6 @@ export type CachedProject = {
     label: string;
     added_at: string;
     kind: "draft" | "attached";
-    /** Absent in caches written before roots could be editor-only, when every root was admitted. */
-    admitted?: boolean;
-    admission_code?: "write_root_under_secret_store" | "write_root_contains_control_plane" | null;
   }>;
   /** Absent in caches written before projects named their outside namespace. */
   outside_root_id?: string;

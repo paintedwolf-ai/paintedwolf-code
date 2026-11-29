@@ -3,7 +3,6 @@
 package confine_test
 
 import (
-	"context"
 	"errors"
 	"net"
 	"os"
@@ -50,18 +49,8 @@ func TestSocketReferenceAliasCannotBeMutatedFromBroadWriteRoot(t *testing.T) {
 			case "rename-ancestor":
 				source = ancestor
 			}
-			unsafe := confine.Confinement{Roots: []string{broad}, Network: confine.NetworkDeny}
-			cmd, cleanup, err := confine.Command(context.Background(), self, "/bin/rm", []string{alias}, unsafe)
-			cleanup()
-			var refused *confine.WriteRootRefusalError
-			if cmd != nil || !errors.As(err, &refused) || refused.Code != confine.WriteRootCodeContainsState {
-				t.Fatalf("broad root entered control plane: cmd=%v, error=%v", cmd, err)
-			}
-			project := filepath.Join(broad, "project")
-			if err := os.Mkdir(project, 0700); err != nil {
-				testutil.FailErr(t, "create fixture directory", err)
-			}
-			c := confine.Confinement{Roots: []string{project}, Network: confine.NetworkDeny}
+			c := confine.Confinement{Roots: []string{broad}, Network: confine.NetworkDeny}
+			escapeAssertWriteLands(t, self, c, filepath.Join(broad, "ordinary.txt"))
 			var code int
 			var output string
 			if mutation == "unlink-alias" {
@@ -167,15 +156,17 @@ func TestRetainedNativeGrantCannotBecomeSeatbeltPathnameAuthority(t *testing.T) 
 
 func TestDarwinSessionScratchAllowsSocketBindWithIndependentConnectAuthority(t *testing.T) {
 	self := requireLiveBoundary(t)
-	own, other := shortTempDir(t), shortTempDir(t)
-	c := confine.Confinement{Workspaces: confine.WorkspaceRoots{SessionScratch: own}, GrantedWriteRoots: []string{other}, Network: confine.NetworkDeny}
+	own, reviewed, outside := shortTempDir(t), shortTempDir(t), shortTempDir(t)
+	c := confine.Confinement{Workspaces: confine.WorkspaceRoots{SessionScratch: own}, GrantedWriteRoots: []string{reviewed}, Network: confine.NetworkDeny}
 	const bind = `IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => $ARGV[0], Listen => 1) or die "bind: $!";`
 	const rejectedBind = `my $sock = IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => $ARGV[0], Listen => 1); exit(!$sock && ($!{EPERM} || $!{EACCES}) ? 0 : 1);`
 	const rejectedConnect = `my $sock = IO::Socket::UNIX->new(Type => SOCK_STREAM, Peer => $ARGV[0]); exit(!$sock && ($!{EPERM} || $!{EACCES}) ? 0 : 1);`
 	for _, test := range []struct{ name, program, path string }{
 		{"private bind", bind, filepath.Join(own, "published")},
-		{"shared write grant", rejectedBind, filepath.Join(other, "shared")},
+		{"reviewed write grant", bind, filepath.Join(reviewed, "published")},
+		{"unreviewed bind", rejectedBind, filepath.Join(outside, "published")},
 		{"scratch service connection", rejectedConnect, filepath.Join(own, "host")},
+		{"reviewed folder service connection", rejectedConnect, filepath.Join(reviewed, "host")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if test.program == rejectedConnect {

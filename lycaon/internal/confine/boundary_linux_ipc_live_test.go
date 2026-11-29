@@ -231,6 +231,15 @@ func TestLinuxIPCIsolatesHostAndSiblingActions(t *testing.T) {
 }
 
 func TestLinuxSessionSocketAcrossCommands(t *testing.T) {
+	testLinuxSessionSocketAcrossCommands(t, false)
+}
+
+func TestLinuxReviewedFolderSocketAcrossCommands(t *testing.T) {
+	testLinuxSessionSocketAcrossCommands(t, true)
+}
+
+func testLinuxSessionSocketAcrossCommands(t *testing.T, reviewed bool) {
+	t.Helper()
 	self := requireLinuxSandbox(t)
 	state, err := os.MkdirTemp("/tmp", "pw-uds-") //nolint:usetesting // Unix socket addresses have a fixed size.
 	testutil.FailErr(t, "create session fixture", err)
@@ -242,12 +251,26 @@ func TestLinuxSessionSocketAcrossCommands(t *testing.T) {
 		dirs, err := folders.Ensure(id)
 		testutil.FailErr(t, "prepare session", err)
 		c := denyConfinement(project)
+		c.ProjectID = "ipc-project"
 		c.Workspaces.SessionScratch = dirs.Scratch
 		return c
 	}
+	bind := func(c *confine.Confinement, chat string) *confine.ActionLease {
+		t.Helper()
+		lease, err := confine.BindAction(c, confine.EgressCommand{ProjectID: c.ProjectID, SessionID: chat, RootSessionID: chat})
+		testutil.FailErr(t, "bind fixture socket scope", err)
+		return lease
+	}
 	owner, worker := session("owner"), session("worker")
-	listenerPath := filepath.Join(owner.Workspaces.SessionScratch, "service.sock")
-	hostPath := filepath.Join(owner.Workspaces.SessionScratch, "external.sock")
+	directory := owner.Workspaces.SessionScratch
+	unreviewed := owner
+	if reviewed {
+		directory = shortTempDir(t)
+		owner.GrantedWriteRoots = []string{directory}
+		worker.GrantedWriteRoots = []string{directory}
+	}
+	listenerPath := filepath.Join(directory, "service.sock")
+	hostPath := filepath.Join(directory, "external.sock")
 	greeter(t, "unix", hostPath)
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -258,7 +281,10 @@ with socket.socket(socket.AF_UNIX) as server:
     print("listening", flush=True)
     with server.accept()[0] as peer: peer.sendall(b"session")
 `
-	server, release, err := confine.Command(ctx, helperBinary(t, self), "/usr/bin/python3", []string{"-I", "-c", listen, listenerPath}, owner)
+	boundOwner := owner
+	listener := bind(&boundOwner, "owner")
+	defer listener.Close(t.Context())
+	server, release, err := confine.Command(ctx, helperBinary(t, self), "/usr/bin/python3", []string{"-I", "-c", listen, listenerPath}, boundOwner)
 	testutil.FailErr(t, "prepare listener", err)
 	defer release()
 	stdout, err := server.StdoutPipe()
@@ -279,28 +305,40 @@ with socket.socket(socket.AF_UNIX) as client:
         print(client.recv(7).decode())
     except OSError as e: print("errno", e.errno)
 `
-	probe := func(c confine.Confinement, path, want string) {
+	probe := func(c confine.Confinement, chat, path, want string) {
 		t.Helper()
+		lease := bind(&c, chat)
+		defer lease.Close(t.Context())
 		status, out := linuxConfinedRun(t, self, c, nil, "/usr/bin/python3", "-I", "-c", dial, path)
 		if !status.Exited() || status.ExitStatus() != 0 || !strings.Contains(out, want+"\n") {
 			t.Fatalf("session %s accessing %s: status %v; output %q; want %q", c.Workspaces.SessionScratch, path, status, out, want)
 		}
 	}
-	probe(owner, hostPath, "errno 13")
+	probe(owner, "owner", hostPath, "errno 13")
+	probe(owner, "unrelated", listenerPath, "errno 13")
+	if reviewed {
+		probe(unreviewed, "owner", listenerPath, "errno 13")
+		probe(worker, "worker", listenerPath, "errno 13")
+	}
 	alias := filepath.Join(worker.Workspaces.SessionScratch, "other-session.sock")
 	testutil.FailErr(t, "link socket into other session", os.Link(listenerPath, alias))
-	probe(worker, alias, "errno 13")
-	moved := filepath.Join(owner.Workspaces.SessionScratch, "moved.sock")
+	probe(worker, "worker", alias, "errno 13")
+	moved := filepath.Join(directory, "moved.sock")
 	testutil.FailErr(t, "rename session socket", os.Rename(listenerPath, moved))
 	testutil.FailErr(t, "reuse original selector", os.Rename(hostPath, listenerPath))
-	probe(owner, listenerPath, "errno 13")
-	probe(owner, moved, "session")
+	probe(owner, "owner", listenerPath, "errno 13")
+	probe(owner, "owner", moved, "session")
+	if reviewed {
+		return
+	}
 
 	shared, err := os.MkdirTemp("/var/tmp", "pw-shared-") //nolint:usetesting // Exercise the machine-wide directory.
 	testutil.FailErr(t, "create shared directory fixture", err)
 	t.Cleanup(func() { _ = os.RemoveAll(shared) })
 	granted := owner
 	granted.GrantedWriteRoots = []string{"/var/tmp"}
+	grantedLease := bind(&granted, "owner")
+	defer grantedLease.Close(t.Context())
 	sharedProbe := `import pathlib, socket, sys
 root = pathlib.Path(sys.argv[1])
 (root / "file").write_text("approved")

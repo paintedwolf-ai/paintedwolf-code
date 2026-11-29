@@ -23,7 +23,7 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 	if err := m.deliverKicks(ctx, id); err != nil {
 		return "", err
 	}
-	if visibleContent == "" && len(in.ArtifactIDs) == 0 {
+	if visibleContent == "" && len(in.ArtifactIDs) == 0 && len(in.ContentParts) == 0 {
 		// A worker's first round runs on the assignment its session was
 		// created with; it still starts from a checkpoint.
 		if strings.TrimSpace(in.WorkerJobID) != "" {

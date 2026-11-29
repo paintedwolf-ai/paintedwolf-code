@@ -134,6 +134,23 @@ describe("home launch driver", () => {
     ]);
   });
 
+  it("sends after the bound chat becomes ready at the same Home revision", async () => {
+    const id = launch("Wait until the chat is ready");
+    host.reserved = true;
+    host.phase = "session_bound";
+    host.operation = id;
+    host.revision = 3;
+    host.sessionStatus = "preparing";
+    applyHostState(id, host.view(id));
+
+    host.sessionStatus = "idle";
+    applyHostState(id, host.view(id));
+    expect(homeLaunches.record(id)?.hostState).toMatchObject({ revision: 3, session_status: "idle" });
+    driveLaunch(id);
+    await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
+    expect(host.prompts).toHaveLength(1);
+  });
+
   it("recovers a lost prompt reply through the receipt instead of a second turn", async () => {
     host.loseNextPromptReply = true;
     const id = launch("Lost reply");

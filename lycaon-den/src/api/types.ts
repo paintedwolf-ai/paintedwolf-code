@@ -7088,13 +7088,6 @@ export interface components {
              * @enum {string}
              */
             kind: "draft" | "attached";
-            /** @description Whether agents work in this folder. The host derives it from the standing write-root check on current facts. A folder that is not admitted stays attached for the editor only; agents, tools, subprocesses and project policy never see it. */
-            admitted: boolean;
-            /**
-             * @description Why agents do not work in this folder; null when admitted. write_root_under_secret_store: the folder is inside the engine's state, key material or a credential store. write_root_contains_control_plane: the folder contains the engine's state.
-             * @enum {string|null}
-             */
-            admission_code: "write_root_under_secret_store" | "write_root_contains_control_plane" | null;
         };
         CreateProjectRootInput: {
             path: string;

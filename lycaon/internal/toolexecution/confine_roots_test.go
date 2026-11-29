@@ -214,7 +214,7 @@ func TestValidateRootsForActionPublishRegisteredCode(t *testing.T) {
 	}
 }
 
-func TestValidateAttachedRootsForActionStillRefusesProtectedAndControlPlaneRoots(t *testing.T) {
+func TestValidateAttachedRootsForActionAdmitsAncestorsAndRefusesProtectedRoots(t *testing.T) {
 	home := t.TempDir()
 	cfgDir := filepath.Join(home, ".config", "paintedwolf")
 	t.Setenv("HOME", home)
@@ -233,16 +233,12 @@ func TestValidateAttachedRootsForActionStillRefusesProtectedAndControlPlaneRoots
 		wantReason string
 	}{
 		{
-			name:       "home",
-			dir:        home,
-			wantCode:   "SANDBOX_CONTROL_PLANE_DENIED",
-			wantReason: confine.WriteRootCodeContainsState,
+			name: "home",
+			dir:  home,
 		},
 		{
-			name:       "dot-config",
-			dir:        filepath.Join(home, ".config"),
-			wantCode:   "SANDBOX_CONTROL_PLANE_DENIED",
-			wantReason: confine.WriteRootCodeContainsState,
+			name: "dot-config",
+			dir:  filepath.Join(home, ".config"),
 		},
 		{
 			name:       "dot-ssh",
@@ -265,10 +261,16 @@ func TestValidateAttachedRootsForActionStillRefusesProtectedAndControlPlaneRoots
 		if err != nil {
 			t.Fatalf("%s: project registration should succeed, got %v", tc.name, err)
 		}
+		reject := tools.ValidateAttachedRootsForAction([]string{tc.dir})
+		if tc.wantCode == "" {
+			if len(project.RootPaths(p)) != 1 || reject != nil {
+				t.Fatalf("%s: ancestor admission = %v, rejection = %+v", tc.name, project.RootPaths(p), reject)
+			}
+			continue
+		}
 		if paths := project.RootPaths(p); len(paths) != 0 {
 			t.Fatalf("%s: agent root paths = %v, want none for an editor-only root", tc.name, paths)
 		}
-		reject := tools.ValidateAttachedRootsForAction([]string{tc.dir})
 		if reject == nil {
 			t.Fatalf("%s: expected ValidateAttachedRootsForAction to refuse %q", tc.name, tc.dir)
 		}
@@ -280,8 +282,7 @@ func TestValidateAttachedRootsForActionStillRefusesProtectedAndControlPlaneRoots
 	if _, err := projecttest.CreateWithRoot(t.Context(), reg, string(filepath.Separator)); err != nil {
 		t.Fatalf("filesystem root project registration should succeed, got %v", err)
 	}
-	if reject := tools.ValidateAttachedRootsForAction([]string{string(filepath.Separator)}); reject == nil ||
-		reject.Code != "SANDBOX_CONTROL_PLANE_DENIED" || reject.Data["reason"] != confine.WriteRootCodeContainsState {
-		t.Fatalf("filesystem root reject = %+v, want code=%q reason=%q", reject, "SANDBOX_CONTROL_PLANE_DENIED", confine.WriteRootCodeContainsState)
+	if reject := tools.ValidateAttachedRootsForAction([]string{string(filepath.Separator)}); reject != nil {
+		t.Fatalf("filesystem root reject = %+v", reject)
 	}
 }

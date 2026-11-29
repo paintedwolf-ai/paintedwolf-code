@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -344,6 +345,26 @@ func TestSQLStoreCreateDraftProjectUsesScratchWorkspace(t *testing.T) {
 	testutil.FailErr(t, "get rootless session", err)
 	if !strings.HasPrefix(got.WorkspacePath, wantPrefix) {
 		t.Fatalf("hydrated WorkspacePath = %q, want prefix %q", got.WorkspacePath, wantPrefix)
+	}
+}
+
+func TestSQLStoreKeepsProtectedAttachmentIdentityAfterReload(t *testing.T) {
+	protected := rootfacts.Install(t).InsideState
+	sqlDB := testdbfixture.Open(t, "store.db")
+	projectID := testdbseed.DefaultProjectID
+	rootID := testdbseed.InsertProjectRoot(t, sqlDB, projectID, protected)
+	sessions := NewSQL(sqlDB).Sessions
+
+	created, err := sessions.Create(t.Context(), api.CreateSessionRequest{
+		ProjectID: projectID, WorkspaceRootID: rootID,
+	}, projectID)
+	testutil.FailErr(t, "create chat with attached root", err)
+	got, err := NewSQL(sqlDB).Sessions.Get(t.Context(), created.ID)
+	testutil.FailErr(t, "reload chat with attached root", err)
+	for _, session := range []*api.Session{created, got} {
+		if session.WorkspaceRootID != rootID || session.WorkspacePath != "" {
+			t.Fatalf("workspace = %q, %q; want attached identity and no automatic working directory", session.WorkspaceRootID, session.WorkspacePath)
+		}
 	}
 }
 

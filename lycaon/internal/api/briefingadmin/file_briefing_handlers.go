@@ -113,7 +113,7 @@ func (s *Handler) HandleGetFileBriefing(w http.ResponseWriter, r *http.Request) 
 }
 
 func projectRootPath(p *project.Project, rootID string) string {
-	for _, root := range project.AdmittedRoots(p) {
+	for _, root := range project.ObservationRoots(p) {
 		if root.ID == rootID {
 			return root.Path
 		}
