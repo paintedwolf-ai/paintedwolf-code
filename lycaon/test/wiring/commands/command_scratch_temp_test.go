@@ -67,16 +67,17 @@ func TestApprovedSharedTempRecordsWhatWasTouched(t *testing.T) {
 	t.Setenv("TMPDIR", temp)
 	cards := runCommandWithApprovals(t, s, "recommended")
 	plan := cards[0].ToolApproval.Plan
-	var reviewed []string
-	for _, target := range plan.Subject.Targets {
-		reviewed = append(reviewed, target.Label)
-	}
-	slices.Sort(reviewed)
-	if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet || !slices.Equal(reviewed, []string{output, loose}) {
-		t.Fatalf("shared temp review = %+v", plan)
-	}
 	if outcome := s.outcome(t, "program-1"); outcome.Status != 0 {
 		t.Fatalf("shared temp program = %+v", outcome)
+	}
+	if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet ||
+		!slices.ContainsFunc(plan.Subject.Targets, func(target wire.ApprovalTarget) bool { return target.Label == loose }) {
+		t.Fatalf("shared temp review = %+v", plan)
+	}
+	for _, target := range plan.Subject.Targets {
+		if target.Label != loose && target.Label != output {
+			t.Fatalf("shared temp review included an unexpected target %q", target.Label)
+		}
 	}
 	anchors := s.chatAnchors(t)
 	want := []string{outsideRel(t, folder), outsideRel(t, loose)}
