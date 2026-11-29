@@ -11,10 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/app/security"
-	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -220,14 +218,13 @@ func promoteReplayCommand(t *testing.T, ctx context.Context, h *terminalWaitHarn
 	}
 	tc.Invocation.ID = parent.ID
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = scratch, t.TempDir()
-	phaseCtx := awaitstore.WithDispatchTime(ctx, time.Now().UTC())
 	type callResult struct {
 		raw string
 		err error
 	}
 	done := make(chan callResult, 1)
 	go func() {
-		raw, err := rt.Registry.Run(phaseCtx, "command", args, tc)
+		raw, err := rt.Registry.Run(ctx, "command", args, tc)
 		done <- callResult{raw, err}
 	}()
 	select {
