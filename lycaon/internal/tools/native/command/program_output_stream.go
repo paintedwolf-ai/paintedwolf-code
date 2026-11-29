@@ -53,7 +53,7 @@ func (r *ProgramRuntime) newProgramStreams(ctx context.Context, run *programRun)
 }
 
 func (s *programStream) Write(p []byte) (int, error) {
-	n, _, err := s.writeLocatedWithOrigin(p, false)
+	n, _, err := s.WriteLocated(p)
 	return n, err
 }
 
@@ -62,7 +62,11 @@ func (s *programStream) WriteHost(p []byte) (int, error) {
 	return n, err
 }
 
-func (s *programStream) writeLocated(p []byte) (int, int64, error) {
+func (s *programStream) MappingAdmission() (context.Context, *toolcontract.ProgramMemory) {
+	return s.ctx, s.mappings.memory
+}
+
+func (s *programStream) WriteLocated(p []byte) (int, int64, error) {
 	return s.writeLocatedWithOrigin(p, false)
 }
 
