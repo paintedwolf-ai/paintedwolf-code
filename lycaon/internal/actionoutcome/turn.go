@@ -54,7 +54,7 @@ func BeginTurn(ctx context.Context, history *History[TurnRecord], sessionID, tur
 	}
 	handoff.Follow(path)
 	ctx = context.WithValue(ctx, leaseKey{}, leaseWitness{})
-	t := &Turn{fromWake: ticket != nil, handoff: handoff, id: turnID, history: history}
+	t := &Turn{fromWake: ticket != nil && !ticket.requestSupplied, handoff: handoff, id: turnID, history: history}
 	return context.WithValue(ctx, turnContextKey{}, t), t
 }
 

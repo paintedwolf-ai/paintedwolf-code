@@ -50,7 +50,7 @@ func (n *Notices) Observe(order uint64, a api.ActionContinuation, render func(st
 		n.mu.Unlock()
 		return
 	}
-	value := api.ContinuationNotice{SessionID: a.SessionID, Revision: n.current.Revision + 1, HostError: hostError}
+	value := api.ContinuationNotice{BootID: BootID(), SessionID: a.SessionID, Revision: n.current.Revision + 1, HostError: hostError}
 	if hostError != nil {
 		value.ContinuationID = a.ContinuationID
 	}
@@ -69,7 +69,7 @@ func (n *Notices) Recover(id string) {
 		n.mu.Unlock()
 		return
 	}
-	value := api.ContinuationNotice{SessionID: n.current.SessionID, Revision: n.current.Revision + 1}
+	value := api.ContinuationNotice{BootID: BootID(), SessionID: n.current.SessionID, Revision: n.current.Revision + 1}
 	n.current = value
 	publish := n.publish
 	n.publish = nil

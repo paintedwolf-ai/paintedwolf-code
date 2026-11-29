@@ -33,12 +33,13 @@ type WakeRecord struct {
 }
 
 type Ticket struct {
-	session *Session
-	seq     uint64
-	ack     *atomic.Bool
-	history *History[WakeRecord]
-	key     string
-	path    *Path
+	session         *Session
+	seq             uint64
+	ack             *atomic.Bool
+	history         *History[WakeRecord]
+	key             string
+	path            *Path
+	requestSupplied bool
 }
 
 func (s *Session) Receive(ctx context.Context, sessionID string, seq uint64, anchor string) *Ticket {
@@ -116,6 +117,16 @@ type ticketKey struct{}
 
 func WithTicket(ctx context.Context, t *Ticket) context.Context {
 	return context.WithValue(ctx, ticketKey{}, t)
+}
+
+// WithSuppliedRequest carries a producer's already-admitted host request.
+func WithSuppliedRequest(ctx context.Context, t *Ticket) context.Context {
+	if t == nil {
+		return ctx
+	}
+	ticket := *t
+	ticket.requestSupplied = true
+	return WithTicket(ctx, &ticket)
 }
 
 func (t *Ticket) RefuseBeforeAdmission(reason api.WakeReason) {

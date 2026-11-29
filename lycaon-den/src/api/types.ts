@@ -5864,6 +5864,11 @@ export interface components {
              * @description Stable identity of this install, derived from its public key. It survives restarts and store resets, and changes only when the host key is replaced.
              */
             host_id: string;
+            /**
+             * Format: uuid
+             * @description Identifies one running engine instance within this host installation.
+             */
+            boot_id?: string;
             /** @description Ed25519 public key of this host, standard base64 of the 32 key bytes. */
             host_public_key: string;
             /** @description Host product semver. */
@@ -6233,10 +6238,12 @@ export interface components {
         /** @enum {string} */
         ContinuationState: "pending" | "continued" | "held" | "finished" | "not_continued" | "failed";
         /** @enum {string} */
-        ContinuationReason: "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_paused" | "workflow_canceled" | "workflow_completed" | "no_open_request" | "turn_budget_reached" | "run_inactive" | "session_closed" | "admission_denied" | "user_interrupted" | "action_interrupted";
+        ContinuationReason: "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_paused" | "workflow_canceled" | "workflow_completed" | "no_open_request" | "turn_budget_reached" | "run_inactive" | "session_closed" | "admission_denied" | "user_interrupted" | "action_interrupted" | "host_restarted";
         /** @enum {string} */
         HostContinuationFailure: "host_lookup_failed" | "host_invariant_failed";
         ContinuationNotice: {
+            /** Format: uuid */
+            boot_id?: string;
             /** Format: uuid */
             session_id: string;
             /** Format: int64 */
@@ -6246,6 +6253,8 @@ export interface components {
             host_error?: components["schemas"]["SessionHostError"];
         };
         ActionContinuation: {
+            /** Format: uuid */
+            boot_id?: string;
             /** Format: uuid */
             continuation_id: string;
             /** Format: uuid */

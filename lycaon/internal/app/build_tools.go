@@ -179,8 +179,10 @@ func wireCoordinatorWatchDelivery(
 			SessionEligible: mgr.Submissions.AmbientWakeEligible,
 			WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
 			DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, onAdmitted func() error) error {
-				_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, onAdmitted)
-				return err
+				return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
+					_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, onAdmitted)
+					return err
+				})
 			},
 		})
 	}

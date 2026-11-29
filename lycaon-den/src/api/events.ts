@@ -1,4 +1,4 @@
-import { applyContinuationNotice, resetContinuationNotices } from "../notices/continuation-notices.ts";
+import { applyActionContinuation, applyContinuationNotice, resetContinuationNotices } from "../notices/continuation-notices.ts";
 import { applyCachedSessionMode } from "../chat/session/session-chat-cache.ts";
 import { rebaseSessionModeIntents } from "../chat/session/session-mode-state.ts";
 import { deliverSourceOperationCompletion } from "./source-operation-completion.ts";
@@ -271,6 +271,9 @@ function dispatchTopic(
       break;
     case "llm":
       storeActions.setLLMCallStatus(envelope.data);
+      break;
+    case "continuation":
+      if (envelope.scope.kind === "session") applyActionContinuation(envelope.scope.project_id, envelope.data);
       break;
     case "continuation_notice":
       if (envelope.scope.kind === "session") applyContinuationNotice(envelope.scope.project_id, envelope.data);

@@ -10,6 +10,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+var engineBootID = uuid.NewString()
+
+// BootID identifies the engine process that holds action continuation history.
+func BootID() string { return engineBootID }
+
 type Sessions struct {
 	mu       sync.Mutex
 	instance string
@@ -30,7 +35,7 @@ func (s *Sessions) For(sessionID string) *Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.byID == nil {
-		s.instance = uuid.NewString()
+		s.instance = BootID()
 		s.byID = make(map[string]*Session)
 	}
 	if session := s.byID[sessionID]; session != nil {

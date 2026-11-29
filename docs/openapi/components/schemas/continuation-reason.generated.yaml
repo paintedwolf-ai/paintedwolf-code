@@ -19,3 +19,4 @@ components:
         - admission_denied
         - user_interrupted
         - action_interrupted
+        - host_restarted

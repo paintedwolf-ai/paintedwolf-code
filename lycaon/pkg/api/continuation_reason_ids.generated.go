@@ -21,6 +21,7 @@ const (
 	ContinuationReasonAdmissionDenied       ContinuationReason = "admission_denied"
 	ContinuationReasonUserInterrupted       ContinuationReason = "user_interrupted"
 	ContinuationReasonActionInterrupted     ContinuationReason = "action_interrupted"
+	ContinuationReasonHostRestarted         ContinuationReason = "host_restarted"
 )
 
 var allContinuationReasonValues = []ContinuationReason{
@@ -38,6 +39,7 @@ var allContinuationReasonValues = []ContinuationReason{
 	ContinuationReasonAdmissionDenied,
 	ContinuationReasonUserInterrupted,
 	ContinuationReasonActionInterrupted,
+	ContinuationReasonHostRestarted,
 }
 
 // AllContinuationReasonValues returns every ContinuationReason in vocab order.
