@@ -2,10 +2,8 @@ package hostcontracts
 
 import (
 	"encoding/json"
-	"maps"
 	"net/http"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +28,15 @@ func TestManagedSecretResponsesKeepTheMetadataContract(t *testing.T) {
 		decoder := json.NewDecoder(strings.NewReader(body))
 		decoder.DisallowUnknownFields()
 		testutil.FailErr(t, "decode metadata contract", decoder.Decode(destination))
+		// A typed decode alone treats a missing count and an explicit zero alike.
+		canonical, err := json.Marshal(destination)
+		testutil.FailErr(t, "encode typed response", err)
+		var sent, typed map[string]any
+		testutil.FailErr(t, "read response fields", json.Unmarshal([]byte(body), &sent))
+		testutil.FailErr(t, "read typed fields", json.Unmarshal(canonical, &typed))
+		if !reflect.DeepEqual(sent, typed) {
+			t.Fatal("response field presence differs from the wire contract")
+		}
 	}
 	var created wire.ManagedSecret
 	decode(contractfixture.CallSecrets(t, srv, http.MethodPost, base, map[string]any{"name": "Registry", "purpose": "test fixture", "operation_id": uuid.NewString(), "secret_value": first}, http.StatusCreated), &created)
@@ -45,8 +52,7 @@ func TestManagedSecretResponsesKeepTheMetadataContract(t *testing.T) {
 		t.Fatal("unexpected creation metadata")
 	}
 	target := base + "/" + contractfixture.ReferenceID(t, created.Reference) + "/value"
-	var previous []string
-	for i, value := range []string{first, next} {
+	for _, value := range []string{first, next} {
 		body := contractfixture.CallSecrets(t, srv, http.MethodPut, target, map[string]any{"secret_value": value}, http.StatusOK)
 		var updated wire.ManagedSecret
 		decode(body, &updated)
@@ -61,13 +67,6 @@ func TestManagedSecretResponsesKeepTheMetadataContract(t *testing.T) {
 		if !reflect.DeepEqual(updated, expected) {
 			t.Fatal("unexpected rotation metadata")
 		}
-		var fields map[string]json.RawMessage
-		testutil.FailErr(t, "read field names", json.Unmarshal([]byte(body), &fields))
-		keys := slices.Sorted(maps.Keys(fields))
-		if i > 0 && !slices.Equal(previous, keys) {
-			t.Fatalf("rotation response fields changed: %v, %v", previous, keys)
-		}
-		previous = keys
 		var listed wire.ManagedSecretList
 		decode(contractfixture.CallSecrets(t, srv, http.MethodGet, base, nil, http.StatusOK), &listed)
 		if len(listed.Secrets) != 1 || !reflect.DeepEqual(listed.Secrets[0], expected) {
