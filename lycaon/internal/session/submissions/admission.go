@@ -27,7 +27,7 @@ func (m *Service) AdmitPrompt(ctx context.Context, sessionID, operationID string
 	if m == nil {
 		return nil, false, fmt.Errorf("prompt manager unavailable")
 	}
-	unlock := m.lockAdmission(sessionID)
+	unlock := m.LockAdmission(sessionID)
 	defer unlock()
 	return m.admitPrompt(ctx, sessionID, operationID, store.PromptSubmissionOriginUser, requestIdentity, in)
 }

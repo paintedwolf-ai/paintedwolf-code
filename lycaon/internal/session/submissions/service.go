@@ -68,15 +68,11 @@ func New(sessionStore Sessions, submissionStore Submissions, people People, q *q
 
 func (m *Service) SetProcessObserver(observe func(string, string)) { m.observeProcess = observe }
 
-func (m *Service) lockAdmission(sessionID string) func() {
+// LockAdmission serializes admission and operations that check the latest prompt.
+func (m *Service) LockAdmission(sessionID string) func() {
 	lock := m.admission.Acquire(sessionID)
 	lock.Lock()
 	return lock.Unlock
-}
-
-// HoldAdmission keeps new prompts out of the session until release.
-func (m *Service) HoldAdmission(sessionID string) func() {
-	return m.lockAdmission(sessionID)
 }
 
 // DispatchLock exposes the same ordering lane to deterministic contention probes.

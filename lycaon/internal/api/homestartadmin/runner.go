@@ -80,7 +80,7 @@ func (h *Handler) advance(ctx context.Context, launchID string) {
 			outcome = "settled"
 			return
 		}
-		actor, ok := h.actor(ctx, rec)
+		actor, ok := people.StoredActor(ctx, h.deps.People, rec.PersonID, "reserveHomeStart")
 		if !ok {
 			h.fail(ctx, rec, failureFor(rec.Progress), false)
 			return
@@ -142,15 +142,6 @@ func (h *Handler) createSession(ctx context.Context, rec homestart.Record) bool 
 		return false
 	}
 	return true
-}
-
-// actor is the start's person when that person may still act on this host.
-func (h *Handler) actor(ctx context.Context, rec homestart.Record) (people.Person, bool) {
-	owner, err := h.deps.People.HostOwner(ctx)
-	if err != nil || owner.ID != rec.PersonID {
-		return people.Person{}, false
-	}
-	return owner, true
 }
 
 func (h *Handler) fail(ctx context.Context, rec homestart.Record, code string, resumable bool) {

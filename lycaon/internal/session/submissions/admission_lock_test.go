@@ -4,7 +4,7 @@ import "testing"
 
 func TestAdmissionSerializesMatchingSessions(t *testing.T) {
 	s := &Service{}
-	unlock := s.lockAdmission("first")
+	unlock := s.LockAdmission("first")
 	matching := s.admission.Acquire("first")
 	if matching.TryLock() {
 		matching.Unlock()
