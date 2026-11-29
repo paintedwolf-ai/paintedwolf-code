@@ -108,8 +108,8 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	release := sync.OnceFunc(func() { close(resumeBuild) })
 	t.Cleanup(release)
 	var holdOnce sync.Once
-	files.index.onDir = func(_, relative string) {
-		if relative == "sub" {
+	files.index.onScan = func(_, relative string) {
+		if relative == "." {
 			holdOnce.Do(func() {
 				close(atDirectory)
 				<-resumeBuild

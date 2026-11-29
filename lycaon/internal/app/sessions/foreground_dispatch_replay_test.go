@@ -28,7 +28,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -104,7 +103,7 @@ func TestForegroundDispatchScreensRotatedCredentialDuringCommandPublication(t *t
 			const rotated = "fixture-rotated-credential-8833"
 			started, releaseEvidence := holdReplayCredentialRotation(t, files, root, rotated)
 			var withhold atomic.Bool
-			atAdmission := make(chan struct{}, 2)
+			atAdmission := make(chan struct{})
 			provider, sent := replayProvider(t, files, atAdmission, &withhold)
 			req := modelcall.CompletionRequest{
 				Model:    "replay-model",
@@ -117,7 +116,7 @@ func TestForegroundDispatchScreensRotatedCredentialDuringCommandPublication(t *t
 				foreground <- err
 			}()
 			testutil.AwaitClosed(t, "fresh credential scan reached its barrier", started)
-			testutil.Receive(t, "foreground waits for credential evidence", atAdmission)
+			testutil.AwaitClosed(t, "foreground waits for credential evidence", atAdmission)
 			assertReplayProviderIdle(t, sent)
 
 			publish := func() {
@@ -257,7 +256,7 @@ func holdReplayCredentialRotation(t *testing.T, files *credentialFiles, root, ro
 	var armed atomic.Bool
 	var once sync.Once
 	files.index.onScan = func(_, relative string) {
-		if armed.Load() && relative == ".env" {
+		if armed.Load() && (relative == ".env" || relative == ".") {
 			once.Do(func() { close(started); <-release })
 		}
 	}
@@ -293,8 +292,9 @@ func replayProvider(t *testing.T, files *credentialFiles, admission chan<- struc
 		return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
 	})
 	runtime := &security.Runtime{CredentialFiles: files}
+	signalAdmission := sync.OnceFunc(func() { close(admission) })
 	screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
-		admission <- struct{}{}
+		signalAdmission()
 		return runtime.ModelScreeningValues(ctx, projectID, rootSessionID)
 	})
 	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
