@@ -355,9 +355,12 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	if !strings.Contains(outPartial.Stdout, "alpha\nbeta\ngamma\n") {
 		t.Fatalf("partial program lost earlier stdout: %q", outPartial.Stdout)
 	}
+	if outPartial.ExecutedChildren != 1 || outPartial.CompletedEffects != 0 || outPartial.UncertainEffects != 0 {
+		t.Fatalf("partial program activity lost its observed-only classification: %+v", outPartial)
+	}
 	for _, want := range []string{
 		"Rejected: `find` (`-delete`) at 1:22 is unavailable in Ask mode.",
-		"State: Operations started: 1. Completed effects: 0. Uncertain effects: 0.",
+		"State: Operations started: 1.",
 		"Why: Earlier statements in this program remain authoritative (`observed`); do not replay completed work.",
 		"Fix: Run `find src -name '*.tmp'` to list the paths selected for deletion and report the affected files without deleting them.",
 	} {

@@ -699,7 +699,16 @@ func TestWW03C05HTTPPortReadiness(t *testing.T) {
 
 		// Missing grant refusal via wait tool.
 		loop, store, reg := ww03WaitFixture(t, nil, nil, nil)
-		loop.SetDeps(idleWaitLoopDeps())
+		deps := idleWaitLoopDeps()
+		var armed awaitstore.Lease
+		var found bool
+		var readErr error
+		deps.PublishWaitLease = func(ctx context.Context, sessionID string, lease WaitLease) {
+			if lease.Active && lease.Delivery == api.WaitDeliveryStateWaiting {
+				armed, found, readErr = store.ForSession(ctx, sessionID)
+			}
+		}
+		loop.SetDeps(deps)
 		_, err = reg.Run(t.Context(), "wait", map[string]any{
 			"conditions": []any{map[string]any{"kind": "port_ready", "host": "127.0.0.1", "port": int(port)}},
 		}, tools.ToolContext{
@@ -724,10 +733,9 @@ func TestWW03C05HTTPPortReadiness(t *testing.T) {
 		if res.Status != "parked" {
 			t.Fatalf("authorized port_ready status = %+v, want parked", res)
 		}
-		lease, found, err := store.ForSession(t.Context(), "s1")
-		testutil.FailErr(t, "read port_ready lease", err)
-		if !found || !reflect.DeepEqual(lease.LoopbackPorts, []uint16{port}) {
-			t.Fatalf("persisted LoopbackPorts = %v found=%v, want [%d]", lease.LoopbackPorts, found, port)
+		testutil.FailErr(t, "read lease when waiting is first published", readErr)
+		if !found || !reflect.DeepEqual(armed.LoopbackPorts, []uint16{port}) {
+			t.Fatalf("persisted LoopbackPorts = %v found=%v, want [%d]", armed.LoopbackPorts, found, port)
 		}
 	})
 
