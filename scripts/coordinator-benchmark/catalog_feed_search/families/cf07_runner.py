@@ -79,7 +79,7 @@ def run_cf07_sidecar_suite(
     family_reports: dict[str, dict[str, object]] = {}
     artifact_files: dict[str, Path] = {}
     last_provenance = None
-    last_launch_receipt: dict[str, object] = {}
+    launch_receipts: dict[str, dict[str, object]] = {}
 
     for fam in families:
         n = effective_counts[fam]
@@ -95,10 +95,7 @@ def run_cf07_sidecar_suite(
             ) as sidecar:
                 assert sidecar.provenance is not None
                 last_provenance = sidecar.provenance
-                last_launch_receipt = sidecar.launch_receipt
-                launch_path = out_dir / "launch_receipt.json"
-                launch_path.write_text(json.dumps(sidecar.launch_receipt, indent=2) + "\n", encoding="utf-8")
-                artifact_files["launch_receipt"] = launch_path
+                launch_receipts[fam] = dict(sidecar.launch_receipt)
 
                 if fam == "G01":
                     rep = run_g01_sidecar(sidecar, base_seed=base_seed, instances=n, boundary_config=boundary_cfg)
@@ -122,7 +119,20 @@ def run_cf07_sidecar_suite(
                 sys.stderr.flush()
 
     assert last_provenance is not None
+    launch_receipt = {**launch_receipts[families[-1]], "per_family_receipts": launch_receipts}
+    launch_path = out_dir / "launch_receipt.json"
+    launch_path.write_text(json.dumps(launch_receipt, indent=2) + "\n", encoding="utf-8")
+    artifact_files["launch_receipt"] = launch_path
+
+    passing_verdicts = ("PASS", "PASS_DECLARED_GAP")
+    all_passed = all(
+        rep["executed_instances"] == rep["planned_instances"]
+        and sum(rep["verdict_counts"].get(verdict, 0) for verdict in passing_verdicts) == rep["executed_instances"]
+        and all(edge["evaluation"]["verdict"] in passing_verdicts for edge in rep.get("edges", ()))
+        for rep in family_reports.values()
+    )
     summary = {
+        "all_passed": all_passed,
         "card": "CF07",
         "lane": "sidecar",
         "base_seed": base_seed,
@@ -160,14 +170,22 @@ def run_cf07_sidecar_suite(
         ",".join(families),
         "--rg-bin",
         rg_bin,
+        "--d1-commit",
+        d1_commit,
+        "--d1-tree",
+        d1_tree,
+        "--config-root",
+        str(cfg_root),
     ]
+    for family in families:
+        replay_cmd.extend([f"--{family.lower()}-count", str(effective_counts[family])])
     write_evidence_manifest(
         out_dir,
         last_provenance,
         artifact_files,
-        extra={"card": "CF07", "base_seed": base_seed, "families": list(families)},
+        extra={"card": "CF07", "base_seed": base_seed, "families": list(families), "all_passed": all_passed},
         replay_command=replay_cmd,
-        launch_receipt=last_launch_receipt,
+        launch_receipt=launch_receipt,
     )
     write_sha256sums(out_dir)
     return summary
@@ -190,26 +208,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config-root", default="")
     args = parser.parse_args(argv)
 
-    fams = tuple(f.strip().upper() for f in args.families.split(",") if f.strip())
+    fams = tuple(f.strip().upper() for f in args.families.split(","))
+    if len(set(fams)) != len(fams) or not all(f in DEFAULT_COUNTS for f in fams):
+        parser.error("--families must list distinct CF07 family IDs")
+    counts = {"G01": args.g01_count, "G02": args.g02_count, "G03": args.g03_count, "G04": args.g04_count}
+    if any(counts[family] <= 0 for family in fams):
+        parser.error("selected family instance counts must be positive")
     summary = run_cf07_sidecar_suite(
         binary_path=Path(args.binary),
         repo_root=Path(args.repo_root),
         out_dir=Path(args.out_dir),
         base_seed=args.seed,
         families=fams,
-        counts={
-            "G01": args.g01_count,
-            "G02": args.g02_count,
-            "G03": args.g03_count,
-            "G04": args.g04_count,
-        },
+        counts=counts,
         rg_bin=args.rg_bin,
         d1_commit=args.d1_commit,
         d1_tree=args.d1_tree,
         config_root=Path(args.config_root) if args.config_root else None,
     )
     print(json.dumps(summary, indent=2))
-    return 0
+    return 0 if summary["all_passed"] else 1
 
 
 if __name__ == "__main__":  # pragma: no cover

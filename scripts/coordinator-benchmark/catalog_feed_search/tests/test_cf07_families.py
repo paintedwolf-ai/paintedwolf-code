@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+from catalog_feed_search.families import cf07_runner
 from catalog_feed_search.families.cf07_g01 import evaluate_g01_observation
 from catalog_feed_search.families.cf07_g02 import evaluate_g02_pair, parse_survey_json
 from catalog_feed_search.families.cf07_g03 import evaluate_g03_refusal, inspect_model_facing_completeness
@@ -54,6 +60,63 @@ def _make_call(
 
 def _walk_entry(path: str, kind: str = "file", boundary: bool = False) -> WalkEntry:
     return WalkEntry(path=path, kind=kind, size=10 if kind == "file" else 0, sha256=None, hidden=False, boundary=boundary)
+
+
+class TestCF07RunnerReceipts(unittest.TestCase):
+    def test_cli_rejects_empty_unknown_duplicate_and_unexecuted_selection(self) -> None:
+        for options in (["--families", ""], ["--families", "G99"], ["--families", "G01,G01"],
+                        ["--families", "G01", "--g01-count", "0"]):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()):
+                out = Path(tmp) / "evidence"
+                with self.assertRaises(SystemExit) as error:
+                    cf07_runner.main(["--binary", "fixture-sidecar", "--out-dir", str(out), *options])
+                self.assertEqual(error.exception.code, 2)
+                self.assertFalse(out.exists())
+
+    def test_cli_preserves_every_launch_identity_and_failed_edge(self) -> None:
+        for failed_edge in (False, True):
+            with self.subTest(failed_edge=failed_edge), tempfile.TemporaryDirectory() as tmp, ExitStack() as scope:
+                root = Path(tmp)
+                out = root / "evidence"
+                family_counts = {"G01": 1, "G02": 2, "G03": 3, "G04": 4}
+                provenance = SimpleNamespace(to_dict=lambda: {"product": "fixture-build"})
+                sidecars = [SimpleNamespace(provenance=provenance, launch_receipt={"pid": number})
+                            for number in range(101, 105)]
+                process = scope.enter_context(patch.object(cf07_runner, "D1SidecarProcess"))
+                process.return_value.__enter__.side_effect = sidecars
+                scope.enter_context(redirect_stdout(io.StringIO()))
+                scope.enter_context(redirect_stderr(io.StringIO()))
+                runners = {}
+                for family, count in family_counts.items():
+                    edge_verdict = "DEFECT" if failed_edge and family == "G02" else "PASS"
+                    runners[family] = scope.enter_context(patch.object(
+                        cf07_runner, f"run_{family.lower()}_sidecar", return_value={
+                            "planned_instances": count, "executed_instances": count,
+                            "verdict_counts": {"PASS": count - 1, "PASS_DECLARED_GAP": 1},
+                            "declared_gap_counts": {"bounded": 1},
+                            "edges": [{"edge": "witness", "evaluation": {"verdict": edge_verdict}}],
+                        },
+                    ))
+                status = cf07_runner.main([
+                    "--binary", str(root / "fixture-sidecar"), "--repo-root", str(root), "--out-dir", str(out),
+                    "--d1-commit", "candidate-commit", "--d1-tree", "candidate-tree",
+                    "--g01-count", "1", "--g02-count", "2", "--g03-count", "3", "--g04-count", "4",
+                ])
+                self.assertEqual(status, int(failed_edge))
+                summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(summary["all_passed"], not failed_edge)
+                self.assertEqual(summary["families"]["G02"]["declared_gap_rate"], 0.5)
+                for family, runner in runners.items():
+                    runner.assert_called_once()
+                    self.assertEqual(runner.call_args.kwargs["instances"], family_counts[family])
+                manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+                self.assertEqual(manifest["launch_receipt"]["per_family_receipts"],
+                                 {name: sidecar.launch_receipt for name, sidecar in zip(family_counts, sidecars, strict=True)})
+                replay = dict(zip(manifest["replay_command"][3::2], manifest["replay_command"][4::2], strict=True))
+                self.assertEqual(replay["--d1-tree"], "candidate-tree")
+                self.assertEqual(replay["--g04-count"], "4")
+                for artifact in manifest["artifacts"].values():
+                    self.assertEqual(hashlib.sha256((out / artifact["path"]).read_bytes()).hexdigest(), artifact["sha256"])
 
 
 class TestCF07HarnessParsing(unittest.TestCase):
