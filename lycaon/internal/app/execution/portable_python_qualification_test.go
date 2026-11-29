@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -821,7 +822,27 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	rt, _ := buildInstalledExecutionRuntime(t)
 	fixture := bindInstalledCommandFixture(t, rt)
 	scratchDir := t.TempDir()
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load command profiles", err)
+	for i := range profiles {
+		if profiles[i].ID == "worker_readonly" {
+			profiles[i].ReadGlobs = []string{"source.txt", "blocked.txt", "alias.txt"}
+		}
+	}
+	rt.Host.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
+
 	testutil.FailErr(t, "write workspace source", os.WriteFile(filepath.Join(fixture.Dir, "source.txt"), []byte("PARITY_SOURCE"), 0o644))
+	testutil.FailErr(t, "write out-of-scope source", os.WriteFile(filepath.Join(fixture.Dir, "private.txt"), []byte("PRIVATE_SOURCE"), 0o644))
+	testutil.FailErr(t, "create alias to out-of-scope source", os.Symlink("private.txt", filepath.Join(fixture.Dir, "alias.txt")))
+	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC("parity-writer", "implement", "", fixture.Dir))
+	if !allowed.CleanCompletion {
+		t.Fatalf("allowed write did not finish: %+v", allowed)
+	}
+	contents, err := os.ReadFile(filepath.Join(fixture.Dir, "writable.txt"))
+	testutil.FailErr(t, "read allowed write", err)
+	if string(contents) != "allowed" {
+		t.Fatalf("allowed write = %q, want allowed", contents)
+	}
 	for _, entry := range []string{"python", "command"} {
 		t.Run(entry, func(t *testing.T) {
 			invoke := func(code string) string {
@@ -842,6 +863,11 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 			}
 			if out := invoke(`print(open("source.txt").read())`); !strings.Contains(out, "PARITY_SOURCE") {
 				t.Fatalf("read-only workspace read failed: %s", out)
+			}
+			for _, name := range []string{"private.txt", "alias.txt"} {
+				if out := invoke(`print(open("` + name + `").read())`); strings.Contains(out, "PRIVATE_SOURCE") {
+					t.Fatalf("denied path %s leaked its contents: %s", name, out)
+				}
 			}
 			if out := invoke(`open("blocked.txt", "w").write("blocked")`); !strings.Contains(out, string(pythonruntime.StopEffectNotAllowed)) {
 				t.Fatalf("read-only write returned no effect refusal: %s", out)
