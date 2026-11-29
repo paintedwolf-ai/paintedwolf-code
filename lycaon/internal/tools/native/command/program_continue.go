@@ -166,8 +166,14 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	if e.err != nil && status == 0 {
 		status = 1
 	}
+	state := outcome.State
+	if state == "rejected" {
+		state = "refused"
+	} else if state == "completed" && (e.err != nil || status != 0) {
+		state = "failed"
+	}
 	settled := bgprocess.ProgramJobResult{
-		ExitCode: status, FinishedAt: e.finishedAt, PersonWait: &e.personWait,
+		ExitCode: status, ActivityState: state, FinishedAt: e.finishedAt, PersonWait: &e.personWait,
 	}
 	if outcome.ProgramID != "" {
 		settled.ProgramReceipt = &bgprocess.ProgramReceipt{

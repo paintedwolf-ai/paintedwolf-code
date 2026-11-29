@@ -9,6 +9,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -118,6 +119,7 @@ func (m *Service) heldCallOutput(sessionID, handle string) (*api.BackgroundProce
 			code = 1
 		}
 		output.ExitCode = &code
+		output.Activity = heldcall.Activity(status.Settled.Outcome)
 	}
 	return output, true
 }

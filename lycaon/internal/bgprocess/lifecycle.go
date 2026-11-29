@@ -387,6 +387,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 	completion.ReleaseNotices = owned.releaseNotices
 	completion.IndexWatch = owned.indexWatch
 	exitCode := proc.exitCode
+	activity := proc.settledActivityLocked()
 	confinement := proc.confinementLocked()
 	shown := proc.refusalsShown
 	originTool := proc.originTool
@@ -427,6 +428,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 			EndOffset:         proc.buffer.NextCursor(),
 			Running:           false,
 			ExitCode:          &exitCode,
+			Activity:          activity,
 			TerminationReason: api.BackgroundProcessTerminationReason(completion.TerminationReason),
 		})
 	}

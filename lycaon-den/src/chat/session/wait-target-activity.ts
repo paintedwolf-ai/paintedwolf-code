@@ -1,13 +1,5 @@
-import type { ActivityEvent, BackgroundProcessTerminationReason, TurnLoadTrigger } from "../../api/types.ts";
-import type { CardAction } from "../action/action-merge.ts";
-import { formatActionRow } from "../action/action-format.ts";
-import {
-  getBackgroundProcessSnapshot,
-  getRecordedBackgroundTerminationReason,
-  hasHydratedBackgroundProcesses,
-} from "../tool/background-process-store.ts";
-import type { ToolPartStatus, ToolPartView } from "../tool/tool-part-model.ts";
-import { formatBackgroundTerminationReason } from "../../project/background-termination-reason.ts";
+import type { ActivityEvent, TurnLoadTrigger } from "../../api/types.ts";
+import type { ToolPartView } from "../tool/tool-part-model.ts";
 
 export const TERMINAL_WAIT_DELIVERY_LABEL = "Command finished · waiting for result delivery";
 
@@ -95,43 +87,4 @@ export function hasImmediateWaitTransition(
     ((activity.kind === "indexing_credentials" && !!activity.indexing) ||
       (activity.kind === "awaiting_wake" && !!activity.tool_call_id && !!activity.wait_delivery)),
   ) ?? false;
-}
-
-export function resolveLiveProcessCardPresentation(
-  sessionId: string | undefined,
-  jobHandle: string | undefined,
-  action: CardAction,
-  fallbackReason?: BackgroundProcessTerminationReason,
-): { status: ToolPartStatus; outcome: string } {
-  const baseStatus: ToolPartStatus = action.status === "done" ? "completed" : action.status;
-  const baseOutcome = formatActionRow(action);
-  const sid = sessionId?.trim();
-  const hid = jobHandle?.trim();
-  if (!sid || !hid || baseStatus === "error") {
-    return { status: baseStatus, outcome: baseOutcome };
-  }
-  const snapshot = getBackgroundProcessSnapshot(sid, hid);
-  if (snapshot) {
-    if (snapshot.running) return { status: "running", outcome: baseOutcome || "Running" };
-    const reason = snapshot.terminationReason;
-    if (reason && reason !== "exited") {
-      return {
-        status: reason === "timed_out" ? "error" : "completed",
-        outcome: formatBackgroundTerminationReason(reason),
-      };
-    }
-    const code = snapshot.exitCode;
-    if (code !== undefined && code !== 0) {
-      return { status: "error", outcome: `Failed · exit ${code}` };
-    }
-    return { status: "completed", outcome: code !== undefined ? `Completed · exit ${code}` : "Completed" };
-  }
-  const recorded = fallbackReason ?? getRecordedBackgroundTerminationReason(sid, hid);
-  if (recorded) {
-    return { status: "completed", outcome: formatBackgroundTerminationReason(recorded) };
-  }
-  if (hasHydratedBackgroundProcesses(sid)) {
-    return { status: "completed", outcome: "Finished" };
-  }
-  return { status: baseStatus, outcome: baseOutcome };
 }

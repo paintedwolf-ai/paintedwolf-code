@@ -48,6 +48,21 @@ type SessionJobs struct {
 	beforeSetStop func(handle string)
 }
 
+func jobActivityState(result toolcontract.ProducerResult, err error) string {
+	switch result.Terminal {
+	case toolcontract.ProducerInterrupted:
+		return "interrupted"
+	case toolcontract.ProducerRefused:
+		return "refused"
+	case toolcontract.ProducerFailed:
+		return "failed"
+	}
+	if err == nil && (result.Status == 0 || (result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication)) {
+		return "completed"
+	}
+	return "failed"
+}
+
 type jobWaiter struct{ unblock func() }
 
 // ProgramJobOrigin binds a job to the call that started its program.
@@ -211,7 +226,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 				status := j.signalStatus(handle)
 				result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}
 				j.record(handle, result, ctx.Err())
-				return bgprocess.ProgramJobResult{ExitCode: result.Status}, ctx.Err()
+				return bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: "interrupted"}, ctx.Err()
 			}
 			result, err := run(ctx, handle, commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr})
 			if ctx.Err() != nil && (result.Terminal == "" || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
@@ -223,7 +238,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 				result = toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: certainty}
 			}
 			j.record(handle, result, err)
-			settled := bgprocess.ProgramJobResult{ExitCode: result.Status}
+			settled := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: jobActivityState(result, err)}
 			return settled, err
 		},
 	})
