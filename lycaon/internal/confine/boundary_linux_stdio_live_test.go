@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -87,7 +88,7 @@ func holdStreamProbe() {
 func standardStreamCommand(t *testing.T, ctx context.Context, c confine.Confinement, mode string) (*exec.Cmd, func()) {
 	t.Helper()
 	self := requireLinuxSandbox(t)
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{"-test.run=^TestLinuxStandardStreamProbeProcess$"}, c)
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{"-test.run=^TestLinuxStandardStreamProbeProcess$"}, c)
 	testutil.FailErr(t, "prepare standard stream command", err)
 	cmd.Env = append(os.Environ(), streamProbeMode+"="+mode)
 	return cmd, cleanup
@@ -226,7 +227,7 @@ try:
 except OSError:
     print('not allocated')
 `
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), python, []string{"-c", probe}, denyConfinement(t.TempDir()))
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), python, []string{"-c", probe}, denyConfinement(t.TempDir()))
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	cmd.Stdin = slave

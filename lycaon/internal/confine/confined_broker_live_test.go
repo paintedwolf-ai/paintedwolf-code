@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -55,7 +56,7 @@ func TestConfinedCommandReachesTheBrokerByLineage(t *testing.T) {
 
 	// No -x: the process finds the front door the way any tool does, by reading
 	// its environment.
-	cmd, cleanup, err := confine.Command(context.Background(), self, "curl",
+	cmd, cleanup, err := confinetest.Command(context.Background(), self, "curl",
 		[]string{"-s", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", upstream.URL}, *c)
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()

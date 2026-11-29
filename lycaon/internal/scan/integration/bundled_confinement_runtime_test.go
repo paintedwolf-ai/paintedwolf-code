@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -96,7 +97,7 @@ assert_denied('write project tree', lambda: open(project_file, 'w').write('pwn')
 `
 	self, err := os.Executable()
 	testutil.FailErr(t, "scanner helper executable", err)
-	cmd, cleanup, err := confine.Command(
+	cmd, cleanup, err := confinetest.Command(
 		t.Context(), self, python,
 		[]string{"-I", "-c", script, projectFile, engineHelper, runtimeCache, unrelatedCache, workspace.Path()},
 		*box,

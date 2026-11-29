@@ -2,30 +2,11 @@ package llm
 
 import (
 	"context"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
-
-// NewEmptyRegistry constructs an unseeded registry for explicit provider registration.
-func NewEmptyRegistry() *Registry {
-	reg := &Registry{}
-	reg.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{}))
-	reg.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
-	return reg
-}
-
-// NewUtilityPlaneWithOverlayWait constructs a shared utility plane with an explicit overlay wait bound.
-func NewUtilityPlaneWithOverlayWait(overlayWait time.Duration) *UtilityPlane {
-	lanes := newUtilityLanes()
-	lanes.overlayWait = overlayWait
-	return &UtilityPlane{
-		health: newSlotHealth(),
-		lanes:  lanes,
-	}
-}
 
 // AcquireForeground claims the provider's foreground utility lane.
 func (p *UtilityPlane) AcquireForeground(ctx context.Context, provider modelcall.Provider) (func(), error) {

@@ -19,6 +19,7 @@ import (
 	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
@@ -207,7 +208,7 @@ func TestLinuxIPCIsolatesHostAndSiblingActions(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	owner, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{ipcTestFlag}, c)
+	owner, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{ipcTestFlag}, c)
 	testutil.FailErr(t, "build sibling owner command", err)
 	defer cleanup()
 	owner.Env = ipcEnv("owner", nil)
@@ -284,7 +285,7 @@ with socket.socket(socket.AF_UNIX) as server:
 	boundOwner := owner
 	listener := bind(&boundOwner, "owner")
 	defer listener.Close(t.Context())
-	server, release, err := confine.Command(ctx, helperBinary(t, self), "/usr/bin/python3", []string{"-I", "-c", listen, listenerPath}, boundOwner)
+	server, release, err := confinetest.Command(ctx, helperBinary(t, self), "/usr/bin/python3", []string{"-I", "-c", listen, listenerPath}, boundOwner)
 	testutil.FailErr(t, "prepare listener", err)
 	defer release()
 	stdout, err := server.StdoutPipe()
