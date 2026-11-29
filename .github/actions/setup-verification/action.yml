@@ -12,6 +12,9 @@ inputs:
       ripgrep, and document-core dependencies)
     default: verification
     required: false
+  ci-input-profile:
+    description: Pinned offline inputs for all verification or Go admission tests
+    default: verification
   runtime-engines:
     description: Provision Git and OCR engines used by host behavior checks
     default: 'true'
@@ -208,7 +211,9 @@ runs:
     - name: Provision pinned Go modules
       if: inputs.lookup-only != 'true' && (inputs.setup != 'frontend')
       shell: bash
-      run: ./task setup-dev -- --ci-inputs
+      env:
+        CI_INPUT_PROFILE: ${{ inputs.ci-input-profile }}
+      run: ./task setup-dev -- --ci-inputs "$CI_INPUT_PROFILE"
 
     - name: Set up maintained OpenGrep
       id: opengrep

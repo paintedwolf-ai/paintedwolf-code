@@ -1,3 +1,5 @@
+//go:build !race
+
 package promptrender_test
 
 import (
@@ -18,27 +20,9 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolvocab"
-	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
-)
-
-type outputReaderRoute string
-
-const (
-	routeCallable    outputReaderRoute = "callable"
-	routeLoadable    outputReaderRoute = "loadable"
-	routeUnavailable outputReaderRoute = "unavailable"
-)
-
-type jobOccKind string
-
-const (
-	occRunning    jobOccKind = "running"
-	occExitedOnly jobOccKind = "exited_only"
-	occNoJob      jobOccKind = "no_job"
 )
 
 type jobWaitAuthorityRep struct {
@@ -50,19 +34,6 @@ type jobWaitAuthorityRep struct {
 	route        outputReaderRoute
 	waitAdmitted bool
 }
-
-func classifyOutputReaderRoute(auth hoststate.TurnAuthority) outputReaderRoute {
-	if slices.Contains(auth.Offered, "command_output") {
-		return routeCallable
-	}
-	if slices.Contains(auth.Reader.Requestable(), "command_output") && slices.Contains(auth.Offered, "request_tools") {
-		return routeLoadable
-	}
-	return routeUnavailable
-}
-
-// jobClock is the fixed render time for job blocks the test renders directly.
-var jobClock = time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 
 func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAuthorityRep, jobs []bgprocess.JobSnapshot) []string {
 	t.Helper()
@@ -159,72 +130,11 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 	return newlyDeliveredHostInstructions(msgs, "")
 }
 
-// verifyJobGuidanceActions derives the expected job actions from the job
-// snapshots and the recipient's offered, requestable and projected schemas, and
-// compares them with the calls parsed from the delivered host blocks.
-func verifyJobGuidanceActions(
-	cat *toolvocab.Catalog,
-	hostBlocks []string,
-	jobs []bgprocess.JobSnapshot,
-	auth hoststate.TurnAuthority,
-) error {
-	hasRunning := false
-	for _, j := range jobs {
-		if !j.Exited {
-			hasRunning = true
-		}
-	}
-	route := classifyOutputReaderRoute(auth)
-	waitAdmitted := slices.Contains(auth.Offered, "wait") && inject.WaitSchemaAllowsProcessDone(auth.Schemas["wait"])
-
-	joined := strings.Join(hostBlocks, "\n")
-	directCalls := parsedCallsForTool(cat, hostBlocks, "command_output")
-	hasOutputLoader := slices.ContainsFunc(parsedCallsForTool(cat, hostBlocks, "request_tools"), func(ex toolvocabtest.CallExample) bool {
-		return fmt.Sprint(ex.Args["need"]) == "command_output"
-	})
-	hasWaitProcessDone := slices.ContainsFunc(parsedCallsForTool(cat, hostBlocks, "wait"), func(ex toolvocabtest.CallExample) bool {
-		return strings.Contains(ex.Raw, "process_done")
-	})
-
-	if len(jobs) == 0 {
-		if len(directCalls) > 0 || hasOutputLoader || hasWaitProcessDone {
-			return fmt.Errorf("no job, yet job actions delivered (direct=%d, loader=%t, wait=%t)", len(directCalls), hasOutputLoader, hasWaitProcessDone)
-		}
-		return nil
-	}
-	for _, j := range jobs {
-		if !strings.Contains(joined, j.Handle) {
-			return fmt.Errorf("job handle %s not delivered", j.Handle)
-		}
-	}
-	if hasRunning {
-		if (len(directCalls) > 0) != (route == routeCallable) {
-			return fmt.Errorf("running job command_output call=%t, route=%s", len(directCalls) > 0, route)
-		}
-		if hasOutputLoader != (route == routeLoadable) {
-			return fmt.Errorf("running job request_tools(need=\"command_output\")=%t, route=%s", hasOutputLoader, route)
-		}
-		if hasWaitProcessDone != waitAdmitted {
-			return fmt.Errorf("running job wait(process_done)=%t, wait admitted=%t", hasWaitProcessDone, waitAdmitted)
-		}
-		return nil
-	}
-	if hasWaitProcessDone {
-		return fmt.Errorf("exited job delivered wait(process_done)")
-	}
-	if len(directCalls) > 0 {
-		return fmt.Errorf("exited job delivered a live command_output call")
-	}
-	if hasOutputLoader != (route == routeLoadable) {
-		return fmt.Errorf("exited job request_tools(need=\"command_output\")=%t, route=%s", hasOutputLoader, route)
-	}
-	return nil
-}
-
 // Every job occurrence, on one representative recipient for each realizable
 // output-reader route and wait admission, delivers exactly the job actions the
 // recipient can take.
 func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
+	t.Cleanup(hoststate.HoldAuthorityMemos())
 	s := mustStock(t)
 	coordStates, err := hoststate.CoordinatorStates(t.Context())
 	if err != nil {

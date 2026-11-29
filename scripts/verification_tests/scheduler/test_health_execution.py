@@ -235,8 +235,9 @@ health.annotate(queue, {{"runs": [{self.entry!r}], "operations": []}})
                     with patch.object(health, "process_snapshot", return_value=snapshot), \
                             patch.object(health.time, "clock_gettime") as clock:
                         for step, now in enumerate(range(0, health.QUIET_SECONDS * 2 + 1, health.SAMPLE_SECONDS)):
-                            progress.write_text(f"step-{step}\n")
                             clock.return_value = now
+                            progress.write_text(f"step-{step}\n")
+                            os.utime(progress, (now, now))
                             observed = health.annotate(queue, queue.status())["runs"][0]["health"]
                             self.assertNotEqual(observed["state"], "suspected_stall")
                         self.assertEqual(observed["state"], "active")
@@ -290,8 +291,9 @@ health.annotate(queue, {{"runs": [{self.entry!r}], "operations": []}})
                     with patch.object(health, "process_snapshot", return_value=snapshot), \
                             patch.object(health.time, "clock_gettime") as clock:
                         for step, now in enumerate(range(0, health.QUIET_SECONDS + 1, health.SAMPLE_SECONDS)):
-                            fake_progress.write_text(f"ignored-{step}\n")
                             clock.return_value = now
+                            fake_progress.write_text(f"ignored-{step}\n")
+                            os.utime(fake_progress, (now, now))
                             observed = health.annotate(queue, queue.status())["runs"][0]["health"]
                         self.assertEqual(observed["state"], "suspected_stall")
                 finally:

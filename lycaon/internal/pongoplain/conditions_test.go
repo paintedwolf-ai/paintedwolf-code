@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/flosch/pongo2/v6"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -87,5 +88,26 @@ func TestObservedConditionsRecordEveryAtomPerArm(t *testing.T) {
 		if hit := rec.Hits[id]; hit.Template != ifHit.Template {
 			t.Fatalf("atom replay recorded a branch in %s", hit.Template)
 		}
+	}
+}
+
+func TestConditionReplayPreservesScopedFactsAndPartition(t *testing.T) {
+	arm := conditionArm{source: "amount|add:increment > ceiling and enabled"}
+	ctx := &pongo2.ExecutionContext{
+		Shared:  pongo2.Context{"amount": 2, "increment": 1, "ceiling": 10, "group": "worker"},
+		Public:  pongo2.Context{"increment": 3, "enabled": true},
+		Private: pongo2.Context{"ceiling": 4},
+	}
+
+	partition := func(scope map[string]any) string { return scope["group"].(string) }
+	observed := arm.observe(ctx, true, partition)
+	if !slices.Equal(observed.values, []Truth{True, True}) || !observed.recomposes || observed.partition != "worker" {
+		t.Fatalf("scoped observation = %+v, want two true atoms in worker partition", observed)
+	}
+
+	ctx.Private["invalid-key"] = true
+	observed = arm.observe(ctx, true, partition)
+	if !slices.Equal(observed.values, []Truth{Unknown, Unknown}) || observed.recomposes || observed.partition != "worker" {
+		t.Fatalf("invalid scope observation = %+v, want two unknown atoms in worker partition", observed)
 	}
 }
