@@ -411,7 +411,7 @@ func WrapWEAObservation(wea WEAObservation) Observation {
 // ObserveWEA submits a WEAObservation to the active cmddiag Observer when
 // opt-in diagnostics are enabled. When disabled, it is a zero-allocation no-op.
 func ObserveWEA(wea WEAObservation) bool {
-	target := activeObserver()
+	target := DefaultObserver()
 	if target == nil || !target.enabled {
 		return false
 	}

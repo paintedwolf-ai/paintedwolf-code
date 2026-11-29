@@ -40,7 +40,7 @@ func TestBB05HelperProcess(t *testing.T) {
 		if err != nil || syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX) != nil {
 			os.Exit(2)
 		}
-		if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		if err := bb05PublishPID(pidPath); err != nil {
 			os.Exit(3)
 		}
 		for {
@@ -63,7 +63,7 @@ func TestBB05HelperProcess(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if err := os.WriteFile(os.Getenv("PW_BB05_PARENT_PID"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		if err := bb05PublishPID(os.Getenv("PW_BB05_PARENT_PID")); err != nil {
 			os.Exit(6)
 		}
 		fmt.Println("parent-ready")
@@ -88,6 +88,15 @@ func TestBB05HelperProcess(t *testing.T) {
 		_, _ = desc.Process.Wait()
 		os.Exit(0)
 	}
+}
+
+// The PID file is also the readiness signal. Publish its complete contents at once.
+func bb05PublishPID(path string) error {
+	pending := path + ".tmp"
+	if err := os.WriteFile(pending, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(pending, path)
 }
 
 func bb05LockFree(t *testing.T, lockPath string) bool {
@@ -266,7 +275,19 @@ func TestBB05_M08_ProcessAndWaitReadRaces(t *testing.T) {
 		t.Fatalf("capacity did not return to baseline: active=%+v", activeAfter)
 	}
 
-	// 5. Race output read with a clean exit of a short-lived helper OS process.
+	bb05RaceCleanExit(t, f, exe)
+
+	// 6. Verify subsequent session reuse succeeds cleanly.
+	reusedRaw, err := f.call(t, t.Context(), "echo session-reused-ok")
+	testutil.FailErr(t, "reuse session after job stops", err)
+	reused := decodeOutcome(t, reusedRaw)
+	if reused.State != "completed" || reused.Status != 0 || reused.Stdout != "session-reused-ok\n" {
+		t.Fatalf("session reuse outcome = %+v", reused)
+	}
+}
+
+func bb05RaceCleanExit(t *testing.T, f *programFixture, exe string) {
+	t.Helper()
 	releaseFile := filepath.Join(f.Dir, "release-clean")
 	cleanLock := filepath.Join(f.Dir, "clean-desc.lock")
 	cleanParentPID := filepath.Join(f.Dir, "clean-parent.pid")
@@ -275,7 +296,7 @@ func TestBB05_M08_ProcessAndWaitReadRaces(t *testing.T) {
 		"PW_BB05_HELPER=parent PW_BB05_LOCK=%s PW_BB05_PARENT_PID=%s PW_BB05_DESC_PID=%s PW_BB05_RELEASE=%s external -- %s '-test.run=^TestBB05HelperProcess$' &",
 		strconv.Quote(cleanLock), strconv.Quote(cleanParentPID), strconv.Quote(cleanDescPID), strconv.Quote(releaseFile), strconv.Quote(exe),
 	)
-	_, err = f.call(t, t.Context(), cleanCmd)
+	_, err := f.call(t, t.Context(), cleanCmd)
 	testutil.FailErr(t, "start clean-exit helper", err)
 	testutil.WaitFor(t, "clean-exit helper ready", func() bool {
 		_, errP := os.Stat(cleanParentPID)
@@ -318,11 +339,4 @@ func TestBB05_M08_ProcessAndWaitReadRaces(t *testing.T) {
 		return bb05LockFree(t, cleanLock)
 	})
 
-	// 6. Verify subsequent session reuse succeeds cleanly.
-	reusedRaw, err := f.call(t, t.Context(), "echo session-reused-ok")
-	testutil.FailErr(t, "reuse session after job stops", err)
-	reused := decodeOutcome(t, reusedRaw)
-	if reused.State != "completed" || reused.Status != 0 || reused.Stdout != "session-reused-ok\n" {
-		t.Fatalf("session reuse outcome = %+v", reused)
-	}
 }

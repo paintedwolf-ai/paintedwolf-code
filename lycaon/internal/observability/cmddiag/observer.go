@@ -32,18 +32,13 @@ type Stats struct {
 	Deduplicated int64
 }
 
-type workItem struct {
-	obs  *Observation
-	task *Task
-}
-
 type dedupKey struct {
 	rule      RuleID
 	programID string
 }
 
 // Observer evaluates command-program observations asynchronously on a bounded
-// queue. Submit and SubmitTask never block callers and record drops explicitly.
+// queue. SubmitTask never blocks callers and records drops explicitly.
 type Observer struct {
 	enabled     bool
 	capacity    int
@@ -58,7 +53,7 @@ type Observer struct {
 
 	mu               sync.RWMutex
 	closed           bool
-	queue            chan workItem
+	queue            chan Task
 	wg               sync.WaitGroup
 	closeOnce        sync.Once
 	seen             map[dedupKey]int
@@ -71,7 +66,7 @@ type Observer struct {
 }
 
 // NewObserver creates a bounded async observer. When cfg.Enabled is false,
-// no background goroutine is started and Submit/SubmitTask are no-ops.
+// no background goroutine is started and SubmitTask is a no-op.
 func NewObserver(cfg Config) *Observer {
 	if !cfg.Enabled {
 		return &Observer{enabled: false}
@@ -102,7 +97,7 @@ func NewObserver(cfg Config) *Observer {
 		now:          nowFn,
 		workerCtx:    workerCtx,
 		workerCancel: workerCancel,
-		queue:        make(chan workItem, capacity),
+		queue:        make(chan Task, capacity),
 		seen:         make(map[dedupKey]int),
 		weaCache:     newWEACorrelator(),
 	}
@@ -111,13 +106,17 @@ func NewObserver(cfg Config) *Observer {
 	return obs
 }
 
-// Submit enqueues an immutable observation without blocking.
+// Submit queues an already captured immutable observation in the same worker lane.
 func (o *Observer) Submit(obs Observation) bool {
 	if o == nil || !o.enabled {
 		return false
 	}
-	copyObs := obs
-	return o.enqueue(workItem{obs: &copyObs})
+	return o.SubmitTask(Task{
+		SessionID:  obs.SessionID,
+		ProgramID:  obs.ProgramID,
+		ToolCallID: obs.ToolCallID,
+		Fetch:      func(context.Context) (Observation, error) { return obs, nil },
+	})
 }
 
 // SubmitTask enqueues a deferred fetch task without blocking. When the queue
@@ -126,21 +125,13 @@ func (o *Observer) SubmitTask(task Task) bool {
 	if o == nil || !o.enabled || task.Fetch == nil {
 		return false
 	}
-	copyTask := task
-	return o.enqueue(workItem{task: &copyTask})
-}
-
-func (o *Observer) enqueue(item workItem) bool {
-	if o == nil || !o.enabled {
-		return false
-	}
 	o.mu.RLock()
 	defer o.mu.RUnlock()
 	if o.closed {
 		return false
 	}
 	select {
-	case o.queue <- item:
+	case o.queue <- task:
 		o.enqueued.Add(1)
 		return true
 	default:
@@ -201,33 +192,27 @@ func (o *Observer) Close() {
 
 func (o *Observer) run() {
 	defer o.wg.Done()
-	for item := range o.queue {
+	for task := range o.queue {
 		o.emitOverflowIfNeeded()
-		var obs Observation
-		if item.task != nil {
-			taskCtx, cancel := context.WithTimeout(o.workerCtx, o.taskTimeout)
-			fetched, err := item.task.Fetch(taskCtx)
-			cancel()
-			if err != nil {
-				o.emitDedup(sanitizeFinding(Finding{
-					SchemaVersion: SchemaVersion,
-					Timestamp:     o.now().UTC(),
-					RuleID:        RuleObservationLoss,
-					Disposition:   DispositionIncomplete,
-					SessionID:     item.task.SessionID,
-					ProgramID:     item.task.ProgramID,
-					ToolCallID:    item.task.ToolCallID,
-					Expected:      map[string]any{"receipt_read_succeeded": true},
-					Observed:      map[string]any{"receipt_read_succeeded": false},
-					Reason:        "receipt_read_failed",
-				}))
-				continue
-			}
-			obs = fetched
-		} else if item.obs != nil {
-			obs = *item.obs
+		taskCtx, cancel := context.WithTimeout(o.workerCtx, o.taskTimeout)
+		obs, err := task.Fetch(taskCtx)
+		cancel()
+		if err != nil {
+			o.emitDedup(sanitizeFinding(Finding{
+				SchemaVersion: SchemaVersion,
+				Timestamp:     o.now().UTC(),
+				RuleID:        RuleObservationLoss,
+				Disposition:   DispositionIncomplete,
+				SessionID:     task.SessionID,
+				ProgramID:     task.ProgramID,
+				ToolCallID:    task.ToolCallID,
+				Expected:      map[string]any{"receipt_read_succeeded": true},
+				Observed:      map[string]any{"receipt_read_succeeded": false},
+				Reason:        "receipt_read_failed",
+			}))
+			continue
 		}
-		if obs.WEA != nil && o.weaCache != nil {
+		if obs.WEA != nil {
 			correlated := o.weaCache.correlate(*obs.WEA)
 			obs.WEA = &correlated
 		}

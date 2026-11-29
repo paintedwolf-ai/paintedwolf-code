@@ -4,50 +4,33 @@ import (
 	"encoding/json"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/debugretention"
 )
 
 var (
-	defaultMu       sync.Mutex
-	defaultObserver *Observer
-	overrideObs     *Observer
+	defaultMu        sync.Mutex
+	defaultObserver  *Observer
+	overrideObserver atomic.Pointer[Observer]
 )
 
 // Enabled reports whether opt-in dev command diagnostics are active.
 func Enabled() bool {
-	defaultMu.Lock()
-	override := overrideObs
-	defaultMu.Unlock()
-	if override != nil {
-		return override.enabled
+	if obs := overrideObserver.Load(); obs != nil {
+		return obs.enabled
 	}
 	return debugpaths.Enabled(debugpaths.KindCommandDiagnostics)
 }
 
-// Observe submits an immutable observation when enabled.
-func Observe(obs Observation) bool {
-	if target := activeObserver(); target != nil {
-		return target.Submit(obs)
-	}
-	return false
-}
-
-// ObserveTask submits a deferred bounded read task when enabled.
-func ObserveTask(task Task) bool {
-	if target := activeObserver(); target != nil {
-		return target.SubmitTask(task)
-	}
-	return false
-}
-
-func activeObserver() *Observer {
-	defaultMu.Lock()
-	override := overrideObs
-	defaultMu.Unlock()
-	if override != nil {
-		return override
+// DefaultObserver returns the process-wide observer when diagnostics are enabled.
+func DefaultObserver() *Observer {
+	if obs := overrideObserver.Load(); obs != nil {
+		if obs.enabled {
+			return obs
+		}
+		return nil
 	}
 	if !debugpaths.Enabled(debugpaths.KindCommandDiagnostics) {
 		return nil
@@ -55,17 +38,16 @@ func activeObserver() *Observer {
 	return ensureDefaultObserver()
 }
 
-// SetObserver installs a scoped observer override (intended for tests).
+// ObserveTask submits a deferred bounded read task when diagnostics are active.
+func ObserveTask(task Task) bool {
+	observer := DefaultObserver()
+	return observer != nil && observer.SubmitTask(task)
+}
+
+// SetObserver installs an observer override for a scoped verification.
 func SetObserver(obs *Observer) func() {
-	defaultMu.Lock()
-	prev := overrideObs
-	overrideObs = obs
-	defaultMu.Unlock()
-	return func() {
-		defaultMu.Lock()
-		overrideObs = prev
-		defaultMu.Unlock()
-	}
+	previous := overrideObserver.Swap(obs)
+	return func() { overrideObserver.Store(previous) }
 }
 
 // Close drains and closes the process-wide dev command diagnostics observer.

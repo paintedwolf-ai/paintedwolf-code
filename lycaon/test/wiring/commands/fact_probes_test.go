@@ -99,10 +99,17 @@ func probeProgram(t *testing.T, s *replaySession, probe programProbe, writeDir s
 	for name, body := range probe.seed {
 		testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644))
 	}
+	if probe.program == "edit" {
+		s.h.SeedDeliveredEditorReads(t, s.session, filepath.ToSlash(filepath.Join(writeDir, "edit-probe.txt")))
+	}
 	source := strings.ReplaceAll(probe.source, "{w}", filepath.ToSlash(writeDir))
 	result := s.call(t, "command", map[string]any{"command": source})
 	out, hasOutcome := probeOutcome(t, result)
+	if hasOutcome && out.State == "running" {
+		out = s.h.SettledCommandOutcome(t, s.session, result.Content)
+	}
 	typed := slices.ContainsFunc(result.Feedback, func(f wire.ToolFeedback) bool { return slices.Contains(profileRefusals, f.Code) }) ||
+		(hasOutcome && slices.Contains(profileRefusals, out.StopCode)) ||
 		(hasOutcome && out.Refusal != nil && slices.Contains(profileRefusals, out.Refusal.Code))
 	switch {
 	case typed:
