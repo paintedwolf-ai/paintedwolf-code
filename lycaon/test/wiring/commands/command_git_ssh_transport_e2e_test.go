@@ -20,7 +20,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -316,11 +315,9 @@ func grantSSHAuthority(t *testing.T, s *commandProgramSession, agentSock string,
 
 func promptApprovingRecommended(t *testing.T, s *commandProgramSession, text string) {
 	t.Helper()
-	promptCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.h.Sessions.Manager.Submissions.Prompt(promptCtx, s.session, text)
+		_, err := s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, text)
 		done <- err
 	}()
 	kind := wire.CheckpointKindToolApproval
@@ -659,20 +656,27 @@ func TestMediatedGitExpiredLeaseDirectIPLocalRetainedJobAndHandleCounts(t *testi
 	grantSSHAuthority(t, cancelSess, agentSock, sshFixture.port)
 
 	runAndCancelStalled := func(idx int) {
+		t.Helper()
 		runCtx, cancelRun := context.WithCancel(t.Context())
+		defer cancelRun()
 		done := make(chan error, 1)
 		go func() {
 			_, err := cancelSess.h.Sessions.Manager.Submissions.Prompt(runCtx, cancelSess.session, fmt.Sprintf("cancel-run-%d", idx))
 			done <- err
 		}()
-		select {
-		case <-sshFixture.stallEntered:
-		case <-time.After(10 * time.Second):
-			cancelRun()
-			t.Fatal("stalled SSH session never reached upstream")
-		}
+		testutil.WaitFor(t, "the stalled SSH session reaches upstream", func() bool {
+			select {
+			case <-sshFixture.stallEntered:
+				return true
+			case err := <-done:
+				t.Fatalf("SSH prompt ended before reaching upstream: %v", err)
+				return false
+			default:
+				return false
+			}
+		})
 		cancelRun()
-		<-done
+		_ = testutil.Receive(t, "the cancelled SSH prompt returns", done)
 	}
 
 	// Warm per-session output retention and socket relay handles before measuring.
