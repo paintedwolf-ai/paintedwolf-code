@@ -209,7 +209,10 @@ func (f concurrentRenderFixture) renderRecipientPrompts(ctx context.Context, coo
 		f.coord.SessionMode, f.coord.Posture, nil, f.cache, sum); err != nil {
 		return err
 	}
-	return f.renderOneSkill(ctx, coord.Reader)
+	if err := f.renderOneSkill(ctx, coord.Reader); err != nil {
+		return err
+	}
+	return f.renderOneSkill(ctx, worker.Reader)
 }
 
 func (f concurrentRenderFixture) renderOneSkill(ctx context.Context, reader prompts.Reader) error {
@@ -217,14 +220,14 @@ func (f concurrentRenderFixture) renderOneSkill(ctx context.Context, reader prom
 		if !toolvocab.SkillToolsOfferedForReader(skill, reader) {
 			continue
 		}
-		vars, err := prompts.Vars(reader, nil)
+		vars, err := prompts.SkillVars(reader)
 		if err != nil {
 			return err
 		}
 		_, err = renderSkillCached(ctx, f.cache, f.stock.Catalog.Revision, skill, vars)
 		return err
 	}
-	return fmt.Errorf("no skill is offered on the representative coordinator turn")
+	return fmt.Errorf("no skill is offered to the representative reader")
 }
 
 func (f concurrentRenderFixture) renderRecipientGuidance(ctx context.Context, coord, worker hoststate.TurnAuthority) error {
@@ -239,7 +242,10 @@ func (f concurrentRenderFixture) renderRecipientGuidance(ctx context.Context, co
 	if err := runWorkerInjectRenders(ctx, f.stock, []workerRep{{ws: f.worker, auth: worker}}, sum); err != nil {
 		return err
 	}
-	env := &guidanceCaseEnv{inj: prompts.NewInjectRenderer(f.engine)}
+	env := &guidanceCaseEnv{
+		inj:   prompts.NewInjectRenderer(f.engine),
+		cReps: []coordRep{{state: f.coord, auth: coord}},
+	}
 	cases, err := viewContextCases(ctx, env)
 	if err != nil {
 		return err
