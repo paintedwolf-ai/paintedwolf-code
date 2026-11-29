@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/observability/watchdiag"
 )
 
 // AmbientWakeGate evaluates session and workflow eligibility before admitting an ambient wake turn.
@@ -342,16 +341,16 @@ func commitAmbientWakeAdmission(ctx context.Context, s *Store, sessionID, delive
 		nowStr, deliveryID); err != nil {
 		return err
 	}
-	diagEnabled := watchdiag.Enabled()
+	observer := s.diagnostics()
 	var watchIDs []string
 	_ = json.Unmarshal([]byte(watchIDsJSON), &watchIDs)
 	var regOwners map[string]regOwnerFact
-	if diagEnabled {
+	if observer != nil {
 		regOwners = make(map[string]regOwnerFact, len(watchIDs))
 	}
 	for _, wID := range watchIDs {
 		if reg, err := loadRegistrationByIDTx(ctx, tx, wID); err == nil {
-			if diagEnabled {
+			if observer != nil {
 				regOwners[reg.WatchID] = regOwnerFact{
 					watchID:     reg.WatchID,
 					handle:      reg.Handle,
@@ -366,7 +365,7 @@ func commitAmbientWakeAdmission(ctx context.Context, s *Store, sessionID, delive
 	var rawStamps string
 	var stopFenceSeq int64
 	var stoppedAtRaw sql.NullString
-	if diagEnabled {
+	if observer != nil {
 		_ = tx.QueryRowContext(ctx,
 			`SELECT wake_admissions_json, stop_fence_seq, stopped_at FROM watch_session_state WHERE session_id = ?`, sessionID).
 			Scan(&rawStamps, &stopFenceSeq, &stoppedAtRaw)
@@ -393,9 +392,9 @@ func commitAmbientWakeAdmission(ctx context.Context, s *Store, sessionID, delive
 		for _, m := range batch.Matches {
 			_ = MarkPresentationAdmitted(ctx, s, SessionOwner(sessionID), m.OccurrenceID, deliveryID)
 		}
-		if diagEnabled {
+		if observer != nil {
 			historicalFence := parseHistoricalStopFence(sessionID, stopFenceSeq, stoppedAtRaw, diagClockDomain(s.clock))
-			observeCommittedDeliveryBoundary(s, sessionID, "", deliveryID, "ambient_wake", true, regOwners, historicalFence, batch, now.UTC())
+			observeCommittedDeliveryBoundary(s, observer, sessionID, "", deliveryID, "ambient_wake", true, regOwners, historicalFence, batch, now.UTC())
 		}
 	}
 	return nil

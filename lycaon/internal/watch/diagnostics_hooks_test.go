@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -17,16 +22,7 @@ import (
 func TestWatchDiagProductionHooksCleanCollectAndAmbientWake(t *testing.T) {
 	store, _, _, owner := openTestWatchStore(t)
 
-	obs := watchdiag.NewObserver(watchdiag.Config{
-		Enabled:        true,
-		QueueCapacity:  16,
-		ReportCapacity: 16,
-	})
-	restore := watchdiag.SetObserver(obs)
-	t.Cleanup(func() {
-		restore()
-		obs.Close()
-	})
+	obs := newWatchDiagFixture(t, store, 16)
 
 	// 1. Clean collect delivery boundary.
 	collectRec, err := store.Register(t.Context(), RegisterRequest{
@@ -82,11 +78,11 @@ func TestWatchDiagProductionHooksCleanCollectAndAmbientWake(t *testing.T) {
 	}
 
 	obs.Close()
-	if obs.Stats().Enqueued < 2 {
-		t.Fatalf("expected >= 2 production observations enqueued, got %d", obs.Stats().Enqueued)
+	if obs.enqueued.Load() < 2 {
+		t.Fatalf("expected >= 2 production observations enqueued, got %d", obs.enqueued.Load())
 	}
-	if rep := obs.Report(); rep.TotalFindings != 0 {
-		t.Fatalf("expected 0 contradictions on clean production paths, got %+v", rep.Findings)
+	if len(obs.findings) != 0 {
+		t.Fatalf("expected 0 contradictions on clean production paths, got %+v", obs.findings)
 	}
 }
 
@@ -95,12 +91,8 @@ func TestWatchDiagProductionHookWrongRecipientAtDeliveryBoundary(t *testing.T) {
 	wrongSess := "wrong-recipient-session-2"
 	testdbseed.InsertSession(t, database, wrongSess, testdbseed.DefaultProjectID)
 
-	obs := watchdiag.NewObserver(watchdiag.Config{Enabled: true, QueueCapacity: 16, ReportCapacity: 16})
-	restore := watchdiag.SetObserver(obs)
-	t.Cleanup(func() {
-		restore()
-		obs.Close()
-	})
+	capture := debugretentiontest.NewCapture[watchdiag.Finding](t, debugpaths.KindWatchDiagnostics, watchdiag.Close)
+	capture.Enable()
 
 	rec, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -128,29 +120,23 @@ func TestWatchDiagProductionHookWrongRecipientAtDeliveryBoundary(t *testing.T) {
 	testutil.FailErr(t, "insert misrouted delivery", err)
 
 	testutil.FailErr(t, "commit misrouted delivery", CommitCollectBatch(t.Context(), store, wrongSess, batch.DeliveryID))
-	obs.Close()
-
-	rep := obs.Report()
+	findings := capture.Read()
 	found := false
-	for _, f := range rep.Findings {
+	for _, f := range findings {
 		if f.RuleID == watchdiag.RuleWrongRecipient && f.Disposition == watchdiag.DispositionContradiction {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("expected wrong_recipient contradiction from delivery boundary, got %+v", rep.Findings)
+		t.Fatalf("expected wrong_recipient contradiction from delivery boundary, got %+v", findings)
 	}
 }
 
 func TestWatchDiagProductionHookDuplicateCommittedDeliverySeparateFromClaims(t *testing.T) {
 	store, _, database, owner := openTestWatchStore(t)
 
-	obs := watchdiag.NewObserver(watchdiag.Config{Enabled: true, QueueCapacity: 16, ReportCapacity: 16})
-	restore := watchdiag.SetObserver(obs)
-	t.Cleanup(func() {
-		restore()
-		obs.Close()
-	})
+	capture := debugretentiontest.NewCapture[watchdiag.Finding](t, debugpaths.KindWatchDiagnostics, watchdiag.Close)
+	capture.Enable()
 
 	rec, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -195,12 +181,10 @@ func TestWatchDiagProductionHookDuplicateCommittedDeliverySeparateFromClaims(t *
 	testutil.FailErr(t, "insert duplicate delivery", err)
 
 	testutil.FailErr(t, "commit duplicate delivery", CommitCollectBatch(t.Context(), store, owner.SessionID, secondBatch.DeliveryID))
-	obs.Close()
-
-	rep := obs.Report()
+	findings := capture.Read()
 	foundDupDelivery := false
 	foundDupClaim := false
-	for _, f := range rep.Findings {
+	for _, f := range findings {
 		if f.RuleID == watchdiag.RuleDuplicateCommittedDelivery && f.Disposition == watchdiag.DispositionContradiction {
 			foundDupDelivery = true
 		}
@@ -209,10 +193,10 @@ func TestWatchDiagProductionHookDuplicateCommittedDeliverySeparateFromClaims(t *
 		}
 	}
 	if !foundDupDelivery {
-		t.Fatalf("expected duplicate_committed_delivery contradiction from delivery boundary, got %+v", rep.Findings)
+		t.Fatalf("expected duplicate_committed_delivery contradiction from delivery boundary, got %+v", findings)
 	}
 	if foundDupClaim {
-		t.Fatalf("expected delivery-row duplicate to stay separate from presentation claims, got %+v", rep.Findings)
+		t.Fatalf("expected delivery-row duplicate to stay separate from presentation claims, got %+v", findings)
 	}
 }
 
@@ -226,13 +210,8 @@ func TestWatchDiagHistoricalStopFencePreservedAfterSessionResume(t *testing.T) {
 	closeGate := func() { closeGateOnce.Do(func() { close(gate) }) }
 	entered := make(chan struct{})
 
-	obs := watchdiag.NewObserver(watchdiag.Config{Enabled: true, QueueCapacity: 16, ReportCapacity: 16})
-	restore := watchdiag.SetObserver(obs)
-	t.Cleanup(func() {
-		closeGate()
-		restore()
-		obs.Close()
-	})
+	obs := newWatchDiagFixture(t, store, 16)
+	t.Cleanup(closeGate)
 
 	// Occupy the single observer worker until we clear stopped_at.
 	if !obs.SubmitTask(watchdiag.Task{
@@ -284,15 +263,15 @@ func TestWatchDiagHistoricalStopFencePreservedAfterSessionResume(t *testing.T) {
 	closeGate()
 	obs.Close()
 
-	rep := obs.Report()
+	findings := obs.findings
 	found := false
-	for _, f := range rep.Findings {
+	for _, f := range findings {
 		if f.RuleID == watchdiag.RuleWatchTurnPastStopFence && f.Disposition == watchdiag.DispositionContradiction {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("expected watch_turn_past_stop_fence contradiction preserved across resume, got %+v", rep.Findings)
+		t.Fatalf("expected watch_turn_past_stop_fence contradiction preserved across resume, got %+v", findings)
 	}
 }
 
@@ -304,17 +283,8 @@ func TestWatchDiagEnabledBackpressureDoesNotBlockDeliveryAndReportsOverflow(t *t
 	closeGate := func() { closeGateOnce.Do(func() { close(gate) }) }
 	entered := make(chan struct{})
 
-	obs := watchdiag.NewObserver(watchdiag.Config{
-		Enabled:        true,
-		QueueCapacity:  1,
-		ReportCapacity: 16,
-	})
-	restore := watchdiag.SetObserver(obs)
-	t.Cleanup(func() {
-		closeGate()
-		restore()
-		obs.Close()
-	})
+	obs := newWatchDiagFixture(t, store, 1)
+	t.Cleanup(closeGate)
 
 	// Hold the diagnostic reader goroutine on gate.
 	if !obs.SubmitTask(watchdiag.Task{
@@ -363,28 +333,31 @@ func TestWatchDiagEnabledBackpressureDoesNotBlockDeliveryAndReportsOverflow(t *t
 	closeGate()
 	obs.Close()
 
-	stats := obs.Stats()
-	if stats.Dropped == 0 {
-		t.Fatalf("expected bounded queue drops under held diagnostic reader, got stats=%+v", stats)
+	dropped := obs.dropped.Load()
+	if dropped == 0 {
+		t.Fatal("expected bounded queue drops under held diagnostic reader")
 	}
-	rep := obs.Report()
+	findings := obs.findings
 	sawOverflow := false
-	for _, f := range rep.Findings {
-		if f.RuleID == watchdiag.RuleCaptureOverflow && f.Disposition == watchdiag.DispositionOverflow && f.DroppedCount == stats.Dropped {
+	for _, f := range findings {
+		if f.RuleID == watchdiag.RuleCaptureOverflow && f.Disposition == watchdiag.DispositionOverflow && f.DroppedCount == dropped {
 			sawOverflow = true
 		}
 	}
 	if !sawOverflow {
-		t.Fatalf("expected capture_overflow finding with dropped_count=%d, got %+v", stats.Dropped, rep.Findings)
+		t.Fatalf("expected capture_overflow finding with dropped_count=%d, got %+v", dropped, findings)
 	}
 }
 
 func TestWatchDiagProductionHooksDisabledZeroOverhead(t *testing.T) {
 	store, _, _, owner := openTestWatchStore(t)
 
-	obs := watchdiag.NewObserver(watchdiag.Config{Enabled: false})
-	restore := watchdiag.SetObserver(obs)
-	t.Cleanup(restore)
+	t.Setenv(debugpaths.FullDebugEnv, "")
+	t.Setenv("LYCAON_DEV_WATCH_DIAGNOSTICS", "")
+	path := filepath.Join(t.TempDir(), "watch-diagnostics.jsonl")
+	t.Setenv("LYCAON_DEV_WATCH_DIAGNOSTICS_FILE", path)
+	watchdiag.Close()
+	t.Cleanup(watchdiag.Close)
 
 	rec, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -407,7 +380,36 @@ func TestWatchDiagProductionHooksDisabledZeroOverhead(t *testing.T) {
 	}
 	testutil.FailErr(t, "commit collect batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batch.DeliveryID))
 
-	if obs.Stats().Enqueued != 0 || obs.Report().TotalFindings != 0 {
-		t.Fatalf("expected zero activity when disabled, stats=%+v report=%+v", obs.Stats(), obs.Report())
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected no diagnostic file when disabled: %v", err)
 	}
+}
+
+type watchDiagFixture struct {
+	*watchdiag.Observer
+	enqueued atomic.Int64
+	dropped  atomic.Int64
+	findings []watchdiag.Finding
+}
+
+func newWatchDiagFixture(t *testing.T, store *Store, capacity int) *watchDiagFixture {
+	t.Helper()
+	fixture := &watchDiagFixture{}
+	fixture.Observer = watchdiag.NewObserver(watchdiag.Config{
+		Enabled:       true,
+		QueueCapacity: capacity,
+		Sink:          func(f watchdiag.Finding) { fixture.findings = append(fixture.findings, f) },
+	})
+	store.diagnostics = func() diagnosticObserver { return fixture }
+	t.Cleanup(fixture.Close)
+	return fixture
+}
+
+func (f *watchDiagFixture) SubmitTask(task watchdiag.Task) bool {
+	if f.Observer.SubmitTask(task) {
+		f.enqueued.Add(1)
+		return true
+	}
+	f.dropped.Add(1)
+	return false
 }

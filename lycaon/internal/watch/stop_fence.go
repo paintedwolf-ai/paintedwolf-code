@@ -50,11 +50,11 @@ func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if watchdiag.Enabled() {
+	if observer := s.diagnostics(); observer != nil {
 		clk := diagClockDomain(s.clock)
 		stoppedAt := s.clock.Now().UTC()
 		for _, id := range ids {
-			watchdiag.Observe(watchdiag.Observation{
+			observer.Submit(watchdiag.Observation{
 				SessionID:   id,
 				ClockDomain: clk,
 				StopFence: &watchdiag.StopFenceFact{

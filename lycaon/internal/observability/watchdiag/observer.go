@@ -165,43 +165,6 @@ func (o *Observer) enqueue(item workItem) bool {
 	}
 }
 
-// Stats returns the current enqueued, dropped, emitted, deduplicated, and
-// evicted counts.
-func (o *Observer) Stats() Stats {
-	if o == nil {
-		return Stats{}
-	}
-	return Stats{
-		Enqueued:     o.enqueued.Load(),
-		Dropped:      o.dropped.Load(),
-		Emitted:      o.emitted.Load(),
-		Deduplicated: o.deduplicated.Load(),
-		Evicted:      o.evicted.Load(),
-	}
-}
-
-// Report returns a bounded, deduplicated snapshot of retained local findings.
-func (o *Observer) Report() LocalReport {
-	if o == nil || !o.enabled {
-		return LocalReport{SchemaVersion: SchemaVersion}
-	}
-	o.reportMu.RLock()
-	findings := make([]Finding, len(o.report))
-	copy(findings, o.report)
-	o.reportMu.RUnlock()
-
-	return LocalReport{
-		SchemaVersion:     SchemaVersion,
-		GeneratedAt:       o.now().UTC(),
-		Capacity:          o.reportCapacity,
-		TotalFindings:     len(findings),
-		DeduplicatedCount: o.deduplicated.Load(),
-		DroppedCount:      o.dropped.Load(),
-		EvictedCount:      o.evicted.Load(),
-		Findings:          findings,
-	}
-}
-
 // Close stops accepting new work, cancels any in-flight fetch after the close
 // grace window, drains queued work, records unreported overflow drops, and
 // closes owned files.
