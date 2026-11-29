@@ -148,11 +148,13 @@ assert_static() {
 }
 
 VERSION_PKG="github.com/lycaon/lycaon/internal/version"
-PYTHON_ENGINE_IDENTITY="$(cd "${GO_DIR}" && go run ./cmd/portable-python-artifact -mode identity -target "${TARGET}" 2>/dev/null || true)"
-LDFLAGS="-s -w -X ${VERSION_PKG}.Version=${APP_VERSION} -X github.com/lycaon/lycaon/internal/scan/bundled.buildIdentityBase64=${OPENGREP_IDENTITY}"
-if [[ -n "${PYTHON_ENGINE_IDENTITY}" ]]; then
-  LDFLAGS="${LDFLAGS} -X github.com/lycaon/lycaon/internal/pythonruntime.engineBuildIdentityBase64=${PYTHON_ENGINE_IDENTITY}"
+PYTHON_ENGINE_IDENTITY="$(cd "${GO_DIR}" && go run ./cmd/portable-python-artifact -mode identity -target "${TARGET}")"
+if [[ -z "${PYTHON_ENGINE_IDENTITY}" ]]; then
+  echo "error: Portable Python produced no build identity for ${TARGET}" >&2
+  exit 1
 fi
+LDFLAGS="-s -w -X ${VERSION_PKG}.Version=${APP_VERSION} -X github.com/lycaon/lycaon/internal/scan/bundled.buildIdentityBase64=${OPENGREP_IDENTITY}"
+LDFLAGS+=" -X github.com/lycaon/lycaon/internal/pythonruntime.engineBuildIdentityBase64=${PYTHON_ENGINE_IDENTITY}"
 
 echo "stage-engine — building Go sidecar + logs sibling for ${TARGET} (version ${APP_VERSION}, mode ${MODE})" >&2
 (

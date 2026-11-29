@@ -15,6 +15,8 @@ GO_STUB = r"""#!{python}
 import json, os, pathlib, sys
 args = sys.argv[1:]
 if args[0] == "run":
+    if "./cmd/portable-python-artifact" in args and os.environ.get("STAGE_TEST_NO_PYTHON_IDENTITY"):
+        sys.exit(0)
     print("aWRlbnRpdHk=")
     sys.exit(0)
 assert args[0] == "build", args
@@ -79,8 +81,13 @@ class StageEngineFloorTests(unittest.TestCase):
             env = {key: value for key, value in os.environ.items()
                    if key not in {"MACOSX_DEPLOYMENT_TARGET", "CGO_ENABLED", "LYCAON_OPENGREP_CANDIDATE"}}
             env.update(HOME=str(home), PATH=str(tools) + os.pathsep + env["PATH"], STAGE_TEST_BUILDS=str(builds))
-            result = subprocess.run(["bash", str(fixture / "scripts" / "stage-engine.sh"), "--release"],
-                                    env=env, capture_output=True, text=True)
+            command = ["bash", str(fixture / "scripts" / "stage-engine.sh"), "--release"]
+            missing_identity = subprocess.run(command, env={**env, "STAGE_TEST_NO_PYTHON_IDENTITY": "1"},
+                                              capture_output=True, text=True)
+            self.assertNotEqual(missing_identity.returncode, 0)
+            self.assertIn("Portable Python produced no build identity", missing_identity.stderr)
+            self.assertFalse(builds.exists())
+            result = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             recorded = [json.loads(line) for line in builds.read_text().splitlines()]
             self.assertEqual([build["package"] for build in recorded], ["./cmd/lycaon", "./cmd/pw-logs"])
@@ -89,6 +96,8 @@ class StageEngineFloorTests(unittest.TestCase):
                     self.assertEqual(build["deployment_target"], "13.7")
                     self.assertEqual(build["cgo"], "1")
                     self.assertIn("-trimpath", build["args"])
+                    flags = next(arg for arg in build["args"] if arg.startswith("-ldflags="))
+                    self.assertIn("internal/pythonruntime.engineBuildIdentityBase64=aWRlbnRpdHk=", flags)
             self.assertFalse((home / ".config" / "paintedwolf").exists())
             self.assertTrue((home / ".config" / "paintedwolf-dev" / "browser-cache").is_dir())
             self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/browser/chrome-headless-shell").is_file())

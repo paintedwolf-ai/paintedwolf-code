@@ -372,10 +372,10 @@ func TestSecretScreeningBeforePersistence(t *testing.T) {
 		SessionID:       "sess-1",
 		Actor:           "worker-1",
 		View:            "branch-a",
-		SubmittedSource: `token = "ghp_1234567890abcdef123456"`,
+		SubmittedSource: `token = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"`,
 	}, nil, fixedClock())
 
-	if strings.Contains(ledger.Execution().SubmittedSource, "ghp_1234567890abcdef123456") {
+	if strings.Contains(ledger.Execution().SubmittedSource, "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") {
 		t.Fatalf("submitted source secret leaked")
 	}
 
@@ -437,7 +437,7 @@ func TestRetainedArtifactStoreBoundsAndAuthorization(t *testing.T) {
 		View:       "worktree-alpha",
 	}
 
-	raw := []byte("token=ghp_1234567890abcdef123456\n" + strings.Repeat("A", 64))
+	raw := []byte("token=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3\n" + strings.Repeat("A", 64))
 	sum, err := store.Put(ctx, PutRequest{
 		SessionID:         "sess-1",
 		CheckoutID:        "chk-1",
@@ -457,7 +457,7 @@ func TestRetainedArtifactStoreBoundsAndAuthorization(t *testing.T) {
 	// Authorized owner can read.
 	got, err := store.Get(ctx, ownerScope, sum.ArtifactID)
 	testutil.FailErr(t, "Get authorized owner", err)
-	if strings.Contains(string(got.Data), "ghp_1234567890abcdef123456") {
+	if strings.Contains(string(got.Data), "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") {
 		t.Fatalf("secret leaked into retained artifact data")
 	}
 
