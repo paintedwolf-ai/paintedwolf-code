@@ -15,7 +15,7 @@ type ClientSnapshotCache = {
   settled: ByteCache<string, CommandProgramReceipt>;
 };
 
-let clientCaches = new WeakMap<LycaonClient, ClientSnapshotCache>();
+const clientCaches = new WeakMap<LycaonClient, ClientSnapshotCache>();
 
 function cacheForClient(client: LycaonClient): ClientSnapshotCache {
   let cache = clientCaches.get(client);
@@ -30,10 +30,6 @@ function cacheForClient(client: LycaonClient): ClientSnapshotCache {
     clientCaches.set(client, cache);
   }
   return cache;
-}
-
-export function clearCommandActivitySnapshotCache(): void {
-  clientCaches = new WeakMap();
 }
 
 function summaryCacheKey(sessionId: string, programId: string, revision: number | undefined): string {
