@@ -425,8 +425,9 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
                 return {'status': 'failed', 'merge_status': '', 'child_session_id': 'c2', 'error': 'worker stopped'}
 
             with patch.object(smoke_workers, 'invoke', side_effect=fake_invoke), \
-                    patch.object(smoke_workers, 'respond', return_value=[{'job_id': 'j-ok'}, {'job_id': 'j-fail'}]), \
-                    patch.object(smoke_workers, 'job_id', side_effect=lambda r: r['job_id']), \
+                    patch.object(smoke_workers, 'respond', return_value=[
+                        {'dispatch': {'job_id': 'j-ok'}}, {'dispatch': {'job_id': 'j-fail'}},
+                    ]), \
                     patch.object(smoke_workers, 'settled', side_effect=fake_settled), \
                     patch.object(smoke_workers, 'outcome', return_value={'code': 'HARNESS_STAGE_FAIL'}):
                 observed, _ = smoke_workers.intended_dispatches(app, 'sess-1', project, dispatches, existing=True)
