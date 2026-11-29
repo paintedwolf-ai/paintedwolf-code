@@ -50,6 +50,7 @@ class NixFinalLayoutTests(unittest.TestCase):
                 executable = root / "bin/pw"
                 with executable.open("ab") as target:
                     target.write(b"final ELF fixup bytes")
+                (root / "pw-link").symlink_to("bin/pw")
                 manifest = self.seal(output, architecture)
                 self.assertEqual(manifest["format_version"], 2)
                 rows = manifest["executables"]
@@ -59,6 +60,14 @@ class NixFinalLayoutTests(unittest.TestCase):
                 payload_row = next(item for item in manifest["payload"] if item["path"] == "bin/pw")
                 self.assertEqual(payload_row["sha256"], row["sha256"])
                 self.assertEqual(payload_row["size"], row["size"])
+                self.assertIsNone(payload_row["target"])
+                directory = next(item for item in manifest["payload"] if item["path"] == "bin")
+                link = next(item for item in manifest["payload"] if item["path"] == "pw-link")
+                for item in (directory, link):
+                    self.assertIsNone(item["sha256"])
+                    self.assertIsNone(item["size"])
+                self.assertIsNone(directory["target"])
+                self.assertEqual(link["target"], "bin/pw")
                 receipt = json.loads((root / "nix-layout.json").read_text())
                 self.assertEqual(receipt, {"format_version": 1, "output": str(output),
                     "nix_store": "/selected-nix/bin/nix-store"})
