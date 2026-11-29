@@ -511,6 +511,23 @@ def verify_presentation_observation(obs: PresentationObservation) -> Presentatio
     )
 
 
+def native_slots(slots: list[str] | None) -> list[str]:
+    expected = [f"{surface}:{state}" for surface in SURFACES for state in COVERAGE_STATES]
+    if slots is None:
+        return expected
+    if not slots or len(set(slots)) != len(slots) or any(slot not in expected for slot in slots):
+        raise ValueError("select each requested CF09 surface:state slot once")
+    return slots
+
+
+def native_presentation_passed(report_path: Path, slots: list[str]) -> bool:
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    verdicts = report["verdicts"]
+    observed = {f"{item['surface']}:{item['state']}" for item in verdicts}
+    return (len(verdicts) == len(slots) and observed == set(slots)
+            and all(item["verdict"] == "PASS" for item in verdicts))
+
+
 def write_presentation_evidence(
     out_dir: Path,
     *,

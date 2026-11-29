@@ -10,6 +10,7 @@ incomplete), capturing live API payloads, DOM assertions, and screenshots.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -30,6 +31,8 @@ from .cf09_presentation import (
     SURFACES,
     build_coverage_fixture,
     classify_files_tree_notice,
+    native_presentation_passed,
+    native_slots,
     mutate_for_refreshing,
     populate_large_tree,
     verify_presentation_observation,
@@ -530,7 +533,8 @@ test("CF09 native Den coverage presentation across 4 surfaces x 4 states", async
   );
 });
 '''
-    spec_path.write_text(spec_source.lstrip(), encoding="utf-8")
+    with spec_path.open("x", encoding="utf-8") as spec:
+        spec.write(spec_source.lstrip())
 
 
 def run_linux_native(
@@ -542,6 +546,7 @@ def run_linux_native(
     warming_files: int = 30000,
     slots: list[str] | None = None,
 ) -> Path:
+    slots = native_slots(slots)
     out_dir.mkdir(parents=True, exist_ok=True)
     port = _free_port()
     api_url = f"http://127.0.0.1:{port}"
@@ -555,7 +560,11 @@ def run_linux_native(
     fixtures = []
     spec_path = den_repo / "lycaon-den" / "e2e" / "cf09-coverage.desktop.spec.ts"
 
-    with tempfile.TemporaryDirectory(prefix="cf09-linux-") as tmp_str:
+    if spec_path.exists():
+        raise FileExistsError(f"generated CF09 spec already exists: {spec_path}")
+    spec_written = False
+
+    with tempfile.TemporaryDirectory(prefix="cf09-linux-") as tmp_str, ExitStack() as logs:
         tmp = Path(tmp_str)
         cfg_dir = tmp / "config"
         cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -564,16 +573,8 @@ def run_linux_native(
         fx_dir.mkdir(parents=True, exist_ok=True)
 
         try:
-            needed_states = (
-                {s.split(":", 1)[1] for s in slots if ":" in s}
-                if slots
-                else set(COVERAGE_STATES)
-            )
-            needed_warming_surfaces = (
-                {s.split(":", 1)[0] for s in slots if s.endswith(":warming")}
-                if slots
-                else set(SURFACES)
-            )
+            needed_states = {slot.split(":", 1)[1] for slot in slots}
+            needed_warming_surfaces = {slot.split(":", 1)[0] for slot in slots if slot.endswith(":warming")}
             for st in COVERAGE_STATES:
                 if st not in needed_states:
                     continue
@@ -602,7 +603,7 @@ def run_linux_native(
                     "NO_PROXY": "127.0.0.1,localhost",
                 }
             )
-            sidecar_log = (out_dir / "sidecar_linux.log").open("wb")
+            sidecar_log = logs.enter_context((out_dir / "sidecar_linux.log").open("wb"))
             sidecar_proc = subprocess.Popen(
                 [str(engine_bin), "serve", "--db", str(cfg_dir / "store.db")],
                 cwd=str(den_repo),
@@ -663,7 +664,7 @@ def run_linux_native(
                     "NO_PROXY": "127.0.0.1,localhost",
                 }
             )
-            tauri_log = (out_dir / "tauri_linux.log").open("wb")
+            tauri_log = logs.enter_context((out_dir / "tauri_linux.log").open("wb"))
             tauri_proc = subprocess.Popen(
                 ["bun", "run", "tauri", "dev"],
                 cwd=str(den_repo / "lycaon-den"),
@@ -700,6 +701,7 @@ def run_linux_native(
                 encoding="utf-8",
             )
             _write_desktop_spec(spec_path)
+            spec_written = True
 
             pw_env = tauri_env.copy()
             pw_env.update(
@@ -771,7 +773,7 @@ def run_linux_native(
                 },
             )
         finally:
-            if spec_path.exists():
+            if spec_written:
                 spec_path.unlink()
             _stop_proc(tauri_proc)
             _stop_proc(sidecar_proc)
@@ -792,7 +794,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--warming-files", type=int, default=30000)
     parser.add_argument("--slots", default="", help="Optional comma-separated surface:state subset")
     args = parser.parse_args(argv)
-    slots = [s.strip() for s in args.slots.split(",") if s.strip()] if args.slots else None
+    try:
+        slots = native_slots([slot.strip() for slot in args.slots.split(",")] if args.slots else None)
+    except ValueError as exc:
+        parser.error(str(exc))
     report = run_linux_native(
         den_repo=args.den_repo,
         engine_bin=args.engine_bin,
@@ -802,7 +807,7 @@ def main(argv: list[str] | None = None) -> int:
         slots=slots,
     )
     print(f"CF09 Linux presentation report written to {report}")
-    return 0
+    return 0 if native_presentation_passed(report, slots) else 1
 
 
 if __name__ == "__main__":
