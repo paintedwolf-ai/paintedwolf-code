@@ -2,7 +2,6 @@ package toolexecution
 
 import (
 	"context"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -57,7 +56,7 @@ func (e *Metadata) invocationArgsSchema(ctx context.Context, sessionID, tool str
 		return schema
 	}
 	if tool == "command" && !e.ProfileCanPark(ctx, filter) {
-		return tools.PruneCommandParkSchema(schema)
+		return toolschema.PruneCommandParkSchema(schema)
 	}
 	return schema
 }
@@ -121,7 +120,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 			meta.ArgsSchema = tools.PruneCommandProgressSchema(meta.ArgsSchema)
 		}
 		if !e.ProfileCanPark(ctx, filter) {
-			meta.ArgsSchema = tools.PruneCommandParkSchema(meta.ArgsSchema)
+			meta.ArgsSchema = toolschema.PruneCommandParkSchema(meta.ArgsSchema)
 		}
 	}
 	return meta
@@ -133,8 +132,7 @@ func (e *Metadata) ProfileCanPark(ctx context.Context, filter platform.ToolFilte
 		return false
 	}
 	conditions, ok := e.policy.(interface{ WaitConditions(string) []string })
-	return ok && e.toolVisibleForFilter(ctx, filter, "wait") &&
-		slices.Contains(conditions.WaitConditions(filter.ProfileID), "process_done")
+	return ok && toolschema.CanParkCommand(filter.ProfileID, e.toolVisibleForFilter(ctx, filter, "wait"), conditions.WaitConditions(filter.ProfileID))
 }
 
 func pruneWatchSchema(schema map[string]any, allowed []string, profileID string, filter platform.ToolFilter) map[string]any {

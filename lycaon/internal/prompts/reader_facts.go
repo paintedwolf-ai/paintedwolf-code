@@ -296,6 +296,7 @@ func buildReaderFacts(
 		ProfileHasSummarize:           offeredSet["summarize"] || toolcontract.CommandLanguageReachable("summarize", reachHeld),
 		ProfileHasSurveyRepo:          offeredSet["survey_repo"] || toolcontract.CommandLanguageReachable("repo-map", reachHeld),
 		ProfileHasTerminalCapture:     command.externalExec,
+		ProfileCanParkCommand:         toolschema.SchemaAcceptsField(effectiveSchemas["command"], "until_complete"),
 		ProfileHasWriteTools:          len(writeTools) > 0 || command.mutation,
 		ProfileMutationCapable:        mutationCapable,
 		ProgressGatedTools:            progressGatedOfferedTools(offeredSet, command.mutation),

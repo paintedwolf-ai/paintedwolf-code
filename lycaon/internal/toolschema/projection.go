@@ -319,3 +319,16 @@ func projectRequiredProperties(schema map[string]any) []any {
 	}
 	return out
 }
+
+// CanParkCommand reports whether the profile can wait for its originating command.
+func CanParkCommand(profileID string, waitOffered bool, conditions []string) bool {
+	return profileID != "" && waitOffered && slices.Contains(conditions, "process_done")
+}
+
+// PruneCommandParkSchema removes until_complete when a profile cannot park.
+func PruneCommandParkSchema(schema map[string]any) map[string]any {
+	out := ProjectArgsSchema(schema)
+	props, _ := out["properties"].(map[string]any)
+	delete(props, "until_complete")
+	return out
+}
