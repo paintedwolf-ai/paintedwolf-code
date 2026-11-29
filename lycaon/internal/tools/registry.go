@@ -419,6 +419,8 @@ type InvocationEffects struct {
 	// branch found no repository. Program children have no Out and may run
 	// concurrently, so they share this.
 	GitNoRepository *atomic.Bool
+	// RetainGitTransport persists the transport check before its facts are shown.
+	RetainGitTransport func(context.Context, confine.GitTransportObservation) error
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter
