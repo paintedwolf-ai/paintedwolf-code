@@ -237,7 +237,7 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			required["loopback_connect"] = true
 		case "secret":
 			required["secret"] = true
-		case "write_root", "credential_file", "key_material", "shared_temp":
+		case "write_root", "credential_file", "key_material":
 			required["write_path"] = true
 		case "read_path":
 			required["read_path"] = true

@@ -75,7 +75,6 @@ type ProgramRuntime struct {
 	// Effects records the file edits a program makes after its call returns.
 	Effects        tools.ProgramEffectSink
 	PostTool       func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
-	SharedTemp     SharedTempReviewer
 	PathRefusals   PathRefusalReviewer
 	SourceRuns     SourceRunRecorder
 	FailureTracker *CommandFailureTracker

@@ -83,12 +83,7 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var shared []string
-			if tc.platformOS == "darwin" && len(tc.roots) > 1 {
-				shared = []string{"/private/tmp"}
-			}
 			vars := prompts.AgentPromptSurfaceTemplateVars(prompts.AgentPromptSurface{
-				SharedTempLocations:   shared,
 				SessionScratchDir:     "/scratch/sess-1",
 				Posture:               tc.posture,
 				CommandExternalHidden: tc.externalHidden,
@@ -107,7 +102,6 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 				ReviewsConfinedWrites: tc.posture.ReviewsConfinedWrites(),
 				CommandExternalHidden: tc.externalHidden,
 				SessionScratchDir:     "/scratch/sess-1",
-				SharedTempLocations:   shared,
 			}
 			turn := prompts.TurnProjection{ProfileID: tc.scopeID, Declared: true}
 			if tc.isCoordinator {
@@ -143,7 +137,6 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 
 			facts := prompts.ExtractCommandGuidanceFacts(vars)
 			for key, want := range map[string]bool{
-				"shared_temp_writable":     len(shared) > 0,
 				"profile_command_mutation": !tc.readOnly,
 				"command_external_hidden":  tc.externalHidden,
 				"command_external_shown":   !tc.externalHidden,

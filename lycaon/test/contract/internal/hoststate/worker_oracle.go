@@ -49,9 +49,9 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		state.WebSearch, state.CommandExternalHidden, sortedBoolKeys(state.Loaded),
 	)
 	fullKey := fmt.Sprintf(
-		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|temp=%+v|vision=%t",
+		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|vision=%t",
 		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
-		state.OnWorkerBranch, state.ApprovalPosture, state.SessionScratchDir, state.SharedTempLocations, state.Vision,
+		state.OnWorkerBranch, state.ApprovalPosture, state.SessionScratchDir, state.Vision,
 	)
 	store.frozenMu.RLock()
 	if cachedAuth, ok := store.frozenWorkers[fullKey]; ok {
@@ -183,7 +183,6 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
 		SessionScratchDir:     state.SessionScratchDir,
-		SharedTempLocations:   state.SharedTempLocations,
 		IsRepo:                func(path string) bool { return repos[path] },
 	}
 	if state.BranchView == BranchIsolatedWorker {

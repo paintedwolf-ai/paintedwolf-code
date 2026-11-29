@@ -78,11 +78,12 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 	}
 	if !outcome.Finished {
 		result, err := EncodeCommandRunning(tctx, outcome, WaitBudget(args))
-		t.Programs.reviewSharedTemp(ctx, tctx, "command", CanonicalCommandKey(tctx, args), true)
 		return result, err
 	}
 	StampBoundaryRefusal(tctx, res)
-	t.Programs.reviewSharedTemp(ctx, tctx, "command", CanonicalCommandKey(tctx, args), outcome.Terminal != nil && outcome.Terminal.TimedOut)
+	if out := tctx.Effects.Out; out != nil && (outcome.Terminal == nil || !outcome.Terminal.TimedOut) {
+		t.Programs.reviewPathRefusals(ctx, tctx, "command", CanonicalCommandKey(tctx, args), out.Facts.Confine)
+	}
 	StampIndexWatch(tctx, outcome.IndexWatch)
 	commandVerdict, _ := VerdictFor(res)
 	StampSourceRun(tctx, res, commandVerdict, outcome)

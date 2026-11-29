@@ -161,7 +161,7 @@ func TestSharedTempWriteRefusalNamesItsLocation(t *testing.T) {
 			target := fspath.CanonicalPath(file.Name())
 			refusals, out := refusalsOf(t, self, liveBoundaryRoots(project), "/bin/sh", "-c", `printf x > "$1"`, "sh", target)
 			for _, refused := range refusals.Refusals {
-				if refused.Target == target && refused.Layer == confine.FloorSharedTemp && refused.Recovery == confine.RecoverWriteRoot && refused.Grant == fspath.CanonicalPath(location) {
+				if refused.Target == target && refused.Layer == confine.FloorOutsideWriteRoots && refused.Recovery == confine.RecoverWriteRoot && refused.Grant == fspath.CanonicalPath(location) {
 					info, err := os.Stat(target)
 					testutil.FailErr(t, "inspect sentinel", err)
 					if info.Size() != 0 {

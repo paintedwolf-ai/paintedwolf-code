@@ -65,8 +65,6 @@ const (
 // Filesystem is the mount and Landlock expression of the filesystem rules.
 // Landlock grants are positive; mounts express the denials inside them.
 type Filesystem struct {
-	// SharedTemp names machine directories whose denied writes reach the action.
-	SharedTemp []string `json:"shared_temp,omitempty"`
 	// WriteRoots are directories the process may read and change.
 	WriteRoots []string `json:"write_roots"`
 	// WriteFiles are exact files the process may read and change.

@@ -80,7 +80,7 @@ func reviewedRefusalPath(refusal confine.SandboxRefusal) string {
 	case confine.FloorReadConfigured, confine.FloorReadKeyMaterial, confine.FloorProtected:
 		return refusal.Target
 	case confine.FloorOutsideWriteRoots, confine.FloorBaseline:
-		return filepath.Dir(refusal.Target)
+		return refusal.Layer.Recovery().GrantPath(refusal.Target)
 	default:
 		return ""
 	}
