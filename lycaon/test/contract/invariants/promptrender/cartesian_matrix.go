@@ -318,7 +318,11 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	// loadable tools (prompts.NewReader projectReach), so neither is ever
 	// requestable on a coordinator turn.
 	coordinatorFloorOnly := "coordinator-surfaces.yaml never lists %s as loadable; prompts.NewReader makes only the surface's loadable tools requestable"
-	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-core@L5:C473:elif", hoststate.ExpectedZeroTrue, fmt.Sprintf(coordinatorFloorOnly, "command"))
+	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-core@L5:C443:elif", hoststate.ExpectedZeroTrue, fmt.Sprintf(coordinatorFloorOnly, "command"))
+	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C142:if", hoststate.ExpectedZeroFalse,
+		fmt.Sprintf(coordinatorFloorOnly, "command"))
+	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C664:elif", hoststate.ExpectedZeroTrue,
+		fmt.Sprintf(coordinatorFloorOnly, "source_history"))
 	tracker.ExpectZeroTemplateBranch("guidance/source-changes@L7:C454:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history")+" (inject-source-changes.yaml selects surface: coordinator)")
 	tracker.ExpectZeroTemplateBranch("shared/partials/agent-tool-surface@L33:C4:if", hoststate.ExpectedZeroFalse,
@@ -326,6 +330,21 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	runnerReach := "native-tools.yaml: command and verify each accept capability_request.socket_paths, " +
 		"and no runner tool reaches a turn without workspace roots (no_folder_allowlist omits them; internal/worker/task_tool.go WORKER_WORKSPACE_REQUIRED)"
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C732:if", hoststate.ExpectedZeroFalse, runnerReach)
+	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C320:if", hoststate.ExpectedZeroFalse,
+		"this grammar is shown for stock workspace runners, whose schemas accept a write root")
+	const stockLocalNetwork = "stock native process runners project local_listen and loopback_connect together"
+	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C492:if", hoststate.ExpectedZeroFalse, stockLocalNetwork)
+	for _, id := range []string{
+		"agents/prompts/implementer@L5:C124:if", "agents/prompts/implementer@L5:C230:if",
+		"agents/prompts/implementer@L5:C321:if", "agents/prompts/implementer@L5:C430:if",
+		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C193:if",
+		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C307:if",
+		"skills/inspect-a-database/references/inspect_a_redis_instance.md@L7:C284:if",
+		"skills/verify-visual-change/references/page-evidence.md@L10:C153:if",
+		"skills/work-with-kubernetes/references/stand_up_a_local_cluster.md@L3:C232:if",
+	} {
+		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, stockLocalNetwork)
+	}
 	effectFlags := "prompts/reader_facts.go sets the profile_command_* effect flags only when command is offered, and native-edit-tool renders these lines " +
 		"and includes large-file-write-discipline only under profile_command_mutation"
 	for _, id := range []string{"shared/units/native-edit-tool@L5:C261:if", "shared/partials/large-file-write-discipline@L1:C64:if",
