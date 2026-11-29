@@ -43,6 +43,13 @@ func TestScreenedReplacementRetiresPreviousProjection(t *testing.T) {
 	_, err = st.Transcript.ReplaceScreenedMessage(ctx, sess.ID, msg.ID, msg)
 	testutil.FailErr(t, "replace protected projection", err)
 	checkOwners(false)
+	var events int
+	testutil.FailErr(t, "read screened events", database.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_outbox
+		WHERE topic=? AND session_id=? AND json_extract(data_json,'$.message.content')=? AND
+		json_extract(data_json,'$.seq')=json_extract(data_json,'$.message.seq')`, api.EventTopicMessage, sess.ID, msg.Content).Scan(&events))
+	if events != 2 {
+		t.Fatal("pending append and patch must retain their sequence and screened row")
+	}
 	complete, err := database.TruncateWAL(ctx)
 	testutil.FailErr(t, "retire earlier frames", err)
 	if !complete {
