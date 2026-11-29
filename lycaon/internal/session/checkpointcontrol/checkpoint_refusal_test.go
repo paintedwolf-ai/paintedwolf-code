@@ -98,6 +98,11 @@ func TestRewindPublishesLastTranscriptMessage(t *testing.T) {
 	testutil.FailErr(t, "subscribe to session changes", err)
 	defer unsubscribe()
 
+	rewinds.runtime.ResetWorkers = func(context.Context, *api.Session, string) {}
+	rewinds.runtime.ResetCoordinator = func(context.Context, string) {}
+	rewinds.runtime.ResetTurnLedgers = func(string, string) {}
+	rewinds.runtime.ResetProgress = func(string) {}
+	rewinds.runtime.ResetQueue = func(context.Context, string) {}
 	digest := controlPreviewDigest(t, rewinds, ctx, sessionID, anchor.ID)
 	_, err = rewinds.RewindToPrompt(ctx, uuid.NewString(), sessionID, anchor.ID, digest)
 	testutil.FailErr(t, "rewind prompt", err)
