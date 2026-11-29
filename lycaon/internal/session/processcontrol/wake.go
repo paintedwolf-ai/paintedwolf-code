@@ -54,6 +54,11 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if !completion.TerminationReason.DeliversToSession() {
 		return
 	}
+	if waits, ok := m.waits.(interface {
+		WaitReportPending(context.Context, string, string)
+	}); ok {
+		waits.WaitReportPending(ctx, completion.SessionID, completion.Handle)
+	}
 	sess, err := m.store.Get(ctx, completion.SessionID)
 	if err == nil && sess != nil && len(completion.Stages) > 0 &&
 		(completion.OriginTool == verification.ProducerVerify || completion.OriginTool == verification.ProducerCommand) {

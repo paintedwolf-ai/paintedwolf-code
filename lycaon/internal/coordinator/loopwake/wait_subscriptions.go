@@ -148,9 +148,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		return true
 	}
 	if matched {
-		l.Deliveries.rememberWaitWinner(sessionID, lease.ID, condition)
-		l.Waits.breakSleep(ctx, sessionID, string(wake), false)
-		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
+		l.resumeResolvedLease(ctx, lease, condition)
 		return true
 	}
 	return false
@@ -177,9 +175,7 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	if err != nil || !won {
 		return
 	}
-	l.Deliveries.rememberWaitWinner(sessionID, lease.ID, winner)
-	l.Waits.breakSleep(ctx, sessionID, string(anchor.WorkerTaskFinished), false)
-	l.Deliveries.runWaitResumeAsync(ctx, sessionID)
+	l.resumeResolvedLease(ctx, lease, winner)
 }
 func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, sessionID string, condition awaitstore.Condition) (awaitstore.Condition, bool) {
 	deps := l.loopDeps()
@@ -208,6 +204,7 @@ func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, session
 		if deps.ProcessReport != nil {
 			report, published := deps.ProcessReport(sessionID, handle)
 			if !published {
+				l.Waits.WaitReportPending(ctx, sessionID, handle)
 				awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 					SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
 					Outcome: "unpublished", RecordedAt: now,

@@ -31,7 +31,7 @@ import {
   formatDecidingActivity,
   formatIndexingCredentialsActivity,
   isWaitResultSettled,
-  resolveWaitTargetLabel,
+  terminalWaitDeliveryLabel,
 } from "./wait-target-activity.ts";
 import {
   workerBriefTitleLine,
@@ -185,27 +185,8 @@ export function formatThinkingLabel(label: string): string {
   return `${text.replace(/\.+$/u, "").trimEnd()}...`;
 }
 
-/** User-facing label for a running wait() call from structured args. */
-export function waitToolRunningLabel(
-  args?: Record<string, unknown>,
-): string {
-  const conditionsRaw = args?.conditions;
-  const conditions = Array.isArray(conditionsRaw)
-    ? conditionsRaw.flatMap((entry) => {
-        if (!entry || typeof entry !== "object") return [];
-        const kind = (entry as { kind?: unknown }).kind;
-        return typeof kind === "string" ? [kind] : [];
-      })
-    : [];
-  const subscribed = waitConditionsLabel(conditions);
-  if (subscribed) return subscribed;
-  const reason = typeof args?.reason === "string" ? args.reason.trim() : "";
-  if (reason) return reason;
-  return WAIT_CONDITION_LABELS.timer;
-}
-
-/** Tool arguments and host leases share the same trigger priority. */
-function waitConditionsLabel(triggers: readonly string[]): string | null {
+/** The host publishes the triggers the wait actually selected. */
+export function waitConditionsLabel(triggers: readonly string[]): string | null {
   for (const trigger of WAIT_CONDITION_PRIORITY) {
     if (triggers.includes(trigger)) {
       return WAIT_CONDITION_LABELS[trigger];
@@ -229,15 +210,8 @@ function toolRunningVerb(part: ToolPartView, hasObject: boolean): string {
   return hasObject ? verbs.withObject : verbs.alone;
 }
 
-function thinkingToolRunningLabel(
-  part: ToolPartView,
-  sessionId?: string,
-  messages: readonly Message[] = [],
-): string {
-  if (part.tool.toLowerCase() === "wait") {
-    const resolved = resolveWaitTargetLabel(part.args, sessionId, messages);
-    return resolved.state === "condition_default" ? waitToolRunningLabel(part.args) : resolved.label;
-  }
+function thinkingToolRunningLabel(part: ToolPartView): string {
+  if (part.tool.toLowerCase() === "wait") return WAIT_CONDITION_LABELS.timer;
   const object = part.title || resolveChickletTitle(part.tool, part.args);
   const verb = toolRunningVerb(part, !!object);
   if (!object) return verb;
@@ -343,7 +317,7 @@ function runningToolCandidate(
   if (!part) return undefined;
   const isWait = part.tool.toLowerCase() === "wait";
   return {
-    label: thinkingToolRunningLabel(part, sessionId, messages),
+    label: thinkingToolRunningLabel(part),
     weight: isWait ? ACTIVITY_LABEL_WEIGHTS.pendingWait : ACTIVITY_LABEL_WEIGHTS.runningTool,
     source: "running_tool",
   };
@@ -390,7 +364,6 @@ function singleHostActivityCandidate(
   activity: ActivityEvent,
   messages: readonly Message[],
   getResults: () => ToolResultIndex,
-  sessionId?: string,
 ): ActivityLabelCandidate | undefined {
   if (activity.kind === "preparing_context") {
     return { label: "Preparing context", weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
@@ -408,13 +381,11 @@ function singleHostActivityCandidate(
   if (activity.kind === "awaiting_wake") {
     // Only the host arms program_done; it is not a wait-tool condition.
     const command = activity.tool_name === "command" && activity.wait_triggers?.includes("program_done");
-    const part = toolPartForActivity(activity, messages, getResults);
-    if (!command && activity.tool_name?.trim().toLowerCase() === "wait" && part) {
-      const target = resolveWaitTargetLabel(part.args, sessionId, messages);
-      if (target.state !== "condition_default") {
-        return { label: target.label, weight: ACTIVITY_LABEL_WEIGHTS.pendingWait, source: "host_activity" };
-      }
+    const deliveryLabel = terminalWaitDeliveryLabel(activity);
+    if (deliveryLabel) {
+      return { label: deliveryLabel, weight: ACTIVITY_LABEL_WEIGHTS.pendingWait, source: "host_activity" };
     }
+    const part = command ? toolPartForActivity(activity, messages, getResults) : undefined;
     const reason = command && part?.completion?.state === "parked" ? part.completion.reason?.trim() : undefined;
     const named = command ? WAIT_CONDITION_LABELS.process_done : waitConditionsLabel(activity.wait_triggers ?? []);
     return {
@@ -440,7 +411,7 @@ function singleHostActivityCandidate(
     if (isWait && part && isWaitResultSettled(part)) return undefined;
     return {
       label: part
-        ? thinkingToolRunningLabel(part, sessionId, messages)
+        ? thinkingToolRunningLabel(part)
         : fallback
           ? toolRunningVerb({ id: activity.activity_id, toolCallId: activity.tool_call_id ?? "", assistantMessageId: "", messageId: "", tool: fallback, kind: classifyToolKind(fallback), status: "running" }, false)
           : THINKING_GENERIC_TOOL_LABEL,
@@ -469,7 +440,7 @@ function hostActivityCandidates(
   for (const item of active) {
     const key = item.kind === "running_tool" && item.tool_name?.trim().toLowerCase() === "wait" ? "running_wait" : item.kind;
     if (seenKinds.has(key)) continue;
-    const candidate = singleHostActivityCandidate(item, messages, getResults, sid);
+    const candidate = singleHostActivityCandidate(item, messages, getResults);
     if (candidate) {
       seenKinds.add(key);
       out.push(candidate);

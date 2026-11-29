@@ -1,4 +1,4 @@
-import type { ActivityEvent, BackgroundProcessTerminationReason, Message, TurnLoadTrigger } from "../../api/types.ts";
+import type { ActivityEvent, BackgroundProcessTerminationReason, TurnLoadTrigger } from "../../api/types.ts";
 import type { CardAction } from "../action/action-merge.ts";
 import { formatActionRow } from "../action/action-format.ts";
 import {
@@ -7,11 +7,9 @@ import {
   hasHydratedBackgroundProcesses,
 } from "../tool/background-process-store.ts";
 import type { ToolPartStatus, ToolPartView } from "../tool/tool-part-model.ts";
-import { findToolResult, isInternalTranscriptUserMessage } from "../transcript/projection/message-transcript.ts";
 import { formatBackgroundTerminationReason } from "../../project/background-termination-reason.ts";
 
 export const TERMINAL_WAIT_DELIVERY_LABEL = "Command finished · waiting for result delivery";
-export const RUNNING_COMMAND_WAIT_LABEL = "Waiting for a command to finish";
 
 const DECIDING_LABELS: Record<TurnLoadTrigger, string> = {
   turn: "Local AI is deciding what to load",
@@ -33,104 +31,27 @@ export function formatIndexingCredentialsActivity(activity: ActivityEvent): stri
   return `Checking credential files in ${root_label} · ${folders} · ${files}`;
 }
 
-export type WaitConditionSpec = {
-  triggers: string[];
-  processDoneHandles: string[];
-  hasUnscopedProcessDone: boolean;
-  otherTriggers: string[];
-};
-
-export function extractWaitConditionSpec(args?: Record<string, unknown>): WaitConditionSpec {
-  const raw = Array.isArray(args?.conditions) ? args.conditions : [];
-  const triggers: string[] = [];
-  const processDoneHandles: string[] = [];
-  let hasUnscopedProcessDone = false;
-  const otherTriggers: string[] = [];
-
-  for (const entry of raw) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const rec = entry as { kind?: unknown; handles?: unknown };
-    const kind = typeof rec.kind === "string" ? rec.kind.trim() : "";
-    if (!kind) continue;
-    triggers.push(kind);
-    if (kind === "process_done") {
-      const handles = Array.isArray(rec.handles)
-        ? rec.handles.flatMap((h) => (typeof h === "string" && h.trim() ? [h.trim()] : []))
-        : [];
-      if (handles.length === 0) hasUnscopedProcessDone = true;
-      else processDoneHandles.push(...handles);
-    } else {
-      otherTriggers.push(kind);
-    }
-  }
-  return { triggers, processDoneHandles: [...new Set(processDoneHandles)], hasUnscopedProcessDone, otherTriggers };
-}
-
-export type ObservedHandleState = "running" | "terminal" | "unknown";
-
-export function observeBackgroundHandleState(
-  sessionId: string | undefined,
-  handle: string,
-  messages: readonly Message[],
-): ObservedHandleState {
-  const sid = sessionId?.trim();
-  const hid = handle.trim();
-  if (!sid || !hid) return "unknown";
-
-  const snapshot = getBackgroundProcessSnapshot(sid, hid);
-  if (snapshot) return snapshot.running ? "running" : "terminal";
-
-  let matchedMessage = false;
-  let messageRunning = false;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const result = messages[i]?.tool_result;
-    if (!result) continue;
-    if (result.process?.handle?.trim() === hid) {
-      matchedMessage = true;
-      messageRunning = result.process.running === true;
-      break;
-    }
-    const activity = result.command_program?.activities?.find((item) => item.job_handle?.trim() === hid);
-    if (activity) {
-      matchedMessage = true;
-      messageRunning = activity.state === "running" || activity.state === "waiting";
-      break;
-    }
-  }
-  if (!matchedMessage) return "unknown";
-  if (getRecordedBackgroundTerminationReason(sid, hid) || hasHydratedBackgroundProcesses(sid)) {
-    return "terminal";
-  }
-  return messageRunning ? "running" : "terminal";
-}
-
-export type ResolvedWaitTarget = {
-  state: "running_target" | "pending_delivery" | "neutral" | "condition_default";
-  label: string;
-};
-
-export function resolveWaitTargetLabel(
-  args: Record<string, unknown> | undefined,
-  sessionId: string | undefined,
-  messages: readonly Message[],
-): ResolvedWaitTarget {
-  const spec = extractWaitConditionSpec(args);
-  if (spec.processDoneHandles.length === 0) {
-    return { state: "condition_default", label: "" };
-  }
-  const states = spec.processDoneHandles.map((handle) =>
-    observeBackgroundHandleState(sessionId, handle, messages),
+export function waitLeaseForCall(
+  activities: readonly ActivityEvent[] | undefined,
+  toolCallId: string,
+): ActivityEvent | undefined {
+  return activities?.find((activity) =>
+    activity.status === "active" && activity.kind === "awaiting_wake" &&
+    activity.tool_call_id === toolCallId,
   );
-  if (spec.otherTriggers.length === 0 && !spec.hasUnscopedProcessDone) {
-    if (states.every((state) => state === "terminal")) {
-      return { state: "pending_delivery", label: TERMINAL_WAIT_DELIVERY_LABEL };
-    }
-    if (states.every((state) => state === "running")) {
-      return { state: "running_target", label: RUNNING_COMMAND_WAIT_LABEL };
-    }
+}
+
+export function isDeliveringWait(activity: ActivityEvent | undefined): boolean {
+  return activity?.wait_delivery === "report_pending" || activity?.wait_delivery === "delivering";
+}
+
+export function terminalWaitDeliveryLabel(activity: ActivityEvent | undefined): string | undefined {
+  if (isDeliveringWait(activity) && activity?.wait_triggers?.some((trigger) =>
+    trigger === "process_done" || trigger === "program_done",
+  )) {
+    return TERMINAL_WAIT_DELIVERY_LABEL;
   }
-  const reason = typeof args?.reason === "string" ? args.reason.trim() : "";
-  return { state: "neutral", label: reason || "Waiting" };
+  return undefined;
 }
 
 export function isWaitResultSettled(part: Pick<ToolPartView, "status" | "completion">): boolean {
@@ -141,17 +62,10 @@ export function isPendingWaitPart(
   part: Pick<ToolPartView, "tool" | "toolCallId" | "status" | "completion">,
   activities?: readonly ActivityEvent[],
 ): boolean {
-  if (part.tool.trim().toLowerCase() !== "wait") return false;
-  if (part.status === "running") return true;
+  const tool = part.tool.trim().toLowerCase();
+  if (tool === "wait" && part.status === "running") return true;
   if (part.completion?.state !== "parked") return false;
-  const callId = part.toolCallId.trim();
-  return (activities ?? []).some(
-    (a) =>
-      a.status === "active" &&
-      a.kind === "awaiting_wake" &&
-      a.tool_name?.trim().toLowerCase() === "wait" &&
-      a.tool_call_id?.trim() === callId,
-  );
+  return (tool === "wait" || tool === "command") && !!waitLeaseForCall(activities, part.toolCallId);
 }
 
 /** Active host phase blocking a session handoff, ranked highest-priority first. */
@@ -174,40 +88,13 @@ export function resolveBlockingHostPhaseLabel(
 
 export function hasImmediateWaitTransition(
   sessionId: string | undefined,
-  messages: readonly Message[],
   activities: readonly ActivityEvent[] | undefined,
 ): boolean {
-  const sid = sessionId?.trim();
-  const scoped = (activities ?? []).filter(
-    (a) => a.status === "active" && (!sid || !a.session_id?.trim() || a.session_id.trim() === sid),
-  );
-  if (scoped.some((a) => a.kind === "indexing_credentials" && a.indexing !== undefined)) {
-    return true;
-  }
-  let turnStart = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.role === "user" && !isInternalTranscriptUserMessage(messages[i]!)) {
-      turnStart = i;
-      break;
-    }
-  }
-  for (let i = turnStart; i < messages.length; i++) {
-    const msg = messages[i];
-    if (msg?.role !== "assistant" || !msg.tool_calls?.length) continue;
-    for (const call of msg.tool_calls) {
-      if (call.name?.trim().toLowerCase() !== "wait") continue;
-      const result = findToolResult(messages, msg.id, call.id);
-      const parked = result?.tool_result?.completion?.state === "parked";
-      if (result && !parked) continue;
-      if (parked && !scoped.some((a) => a.kind === "awaiting_wake" && a.tool_call_id?.trim() === call.id.trim())) {
-        continue;
-      }
-      if (resolveBlockingHostPhaseLabel(scoped, sid)) return true;
-      const resolved = resolveWaitTargetLabel(call.args, sid, messages);
-      if (resolved.state === "pending_delivery") return true;
-    }
-  }
-  return false;
+  return activities?.some((activity) =>
+    activity.status === "active" && (!sessionId || !activity.session_id || activity.session_id === sessionId) &&
+    ((activity.kind === "indexing_credentials" && !!activity.indexing) ||
+      (activity.kind === "awaiting_wake" && isDeliveringWait(activity))),
+  ) ?? false;
 }
 
 export function resolveLiveProcessCardPresentation(

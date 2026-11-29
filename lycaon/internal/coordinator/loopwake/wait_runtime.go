@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -39,6 +40,7 @@ type sessionSleep struct {
 	// activityID is non-empty exactly while an awaiting_wake lease is open.
 	activityID        string
 	activityStartedAt time.Time
+	activityDelivery  api.WaitDeliveryState
 }
 type UserTurnContinuation uint8
 

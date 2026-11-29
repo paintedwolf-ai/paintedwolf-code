@@ -41,10 +41,25 @@ func (l *WaitDeliveries) loopDeps() WaitDeliveriesDeps {
 	return l.deps
 }
 func (l *WaitDeliveries) rememberWaitWinner(sessionID, leaseID string, winner awaitstore.Condition) {
-	if l != nil && strings.TrimSpace(sessionID) != "" && strings.TrimSpace(winner.Kind) != "" {
-		l.waitWinners.Store(sessionID, &waitWinner{LeaseID: strings.TrimSpace(leaseID), Condition: winner})
+	l.rememberWaitDelivery(context.Background(), sessionID, leaseID, winner, WaitLease{})
+}
+
+func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition, activity WaitLease) {
+	if l == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(winner.Kind) == "" {
+		return
+	}
+	entry := &waitWinner{LeaseID: strings.TrimSpace(leaseID), Condition: winner, activity: activity}
+	if old, loaded := l.waitWinners.Swap(sessionID, entry); loaded {
+		l.publishDeliveryActivity(ctx, old.(*waitWinner).activity)
 	}
 }
+
+func (l *WaitDeliveries) publishDeliveryActivity(ctx context.Context, activity WaitLease) {
+	if activity.ActivityID != "" && l.Subscriptions != nil {
+		l.Subscriptions.Waits.publishWaitLease(ctx, activity)
+	}
+}
+
 func (l *WaitDeliveries) waitWinner(sessionID string) (*waitWinner, bool) {
 	if l == nil {
 		return nil, false
@@ -62,7 +77,9 @@ func (l *WaitDeliveries) markWaitWinnerDelivered(ctx context.Context, sessionID 
 			return err
 		}
 	}
-	l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner)
+	if l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner) {
+		l.publishDeliveryActivity(ctx, winner.activity)
+	}
 	return nil
 }
 func (l *WaitDeliveries) runWaitResumeAsync(ctx context.Context, sessionID string) {
