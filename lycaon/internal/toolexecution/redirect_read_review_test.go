@@ -34,11 +34,11 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 	if !ok {
 		t.Fatal("command contract missing")
 	}
-	allow := func(context.Context, string, map[string]any, tools.ToolContext, string) (bool, bool, string, error) {
-		return true, false, "", nil
+	allow := func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
+		return PathPreflightResult{Authorized: true}, nil
 	}
-	decline := func(context.Context, string, map[string]any, tools.ToolContext, string) (bool, bool, string, error) {
-		return false, true, "", nil
+	decline := func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
+		return PathPreflightResult{Declined: true}, nil
 	}
 	ask := &gate.Decision{Primary: api.GateOutsideRootsRead}
 	cases := []struct {
