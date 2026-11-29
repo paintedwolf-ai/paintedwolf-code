@@ -390,7 +390,9 @@ function singleHostActivityCandidate(
     const named = command ? WAIT_CONDITION_LABELS.process_done : waitConditionsLabel(activity.wait_triggers ?? []);
     return {
       label: reason ? `Waiting · ${reason}` : named ?? WAIT_CONDITION_LABELS.timer,
-      weight: named ? ACTIVITY_LABEL_WEIGHTS.awaitingWake : ACTIVITY_LABEL_WEIGHTS.awaitingWakeUnnamed,
+      weight: named && activity.tool_name === "wait"
+        ? ACTIVITY_LABEL_WEIGHTS.pendingWait
+        : named ? ACTIVITY_LABEL_WEIGHTS.awaitingWake : ACTIVITY_LABEL_WEIGHTS.awaitingWakeUnnamed,
       source: "host_activity",
     };
   }

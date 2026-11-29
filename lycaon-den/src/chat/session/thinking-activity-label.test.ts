@@ -109,7 +109,7 @@ describe("thinking-activity-label", () => {
       messages,
       activities: [{
         activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
-        tool_name: "wait", wait_delivery: "waiting", wait_triggers: ["all_workers_idle"],
+        tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["all_workers_idle"],
       }],
     })).toBe("Waiting for workers...");
   });
@@ -926,12 +926,12 @@ describe("thinking-activity-label", () => {
         .toBe(false);
     });
 
-    it("wait keeps its structured reason and gains no object", () => {
+    it("an unadmitted wait uses the generic label without a structured object", () => {
       expect(
         resolveThinkingActivityLabel({
           messages: turn("wait", { conditions: [{ kind: "process_done" }] }),
         }),
-      ).toBe("Waiting for a command to finish...");
+      ).toBe("Waiting...");
     });
   });
 
