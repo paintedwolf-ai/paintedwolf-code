@@ -7,11 +7,12 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 func TestRenderImportRule(t *testing.T) {
 	t.Parallel()
-	check := rule(t, forbiddencalls.Family, "render-path-files-avoid-io-imports")
+	check := invariantstest.Rule(t, forbiddencalls.Family, "render-path-files-avoid-io-imports")
 	const helper = "lycaon/internal/guidance/helper_linux.go"
 	files := map[string]string{
 		"lycaon/internal/guidance/renderer.go": `package guidance
@@ -31,18 +32,18 @@ func (Service) Emit() {}
 func (Service) EmitEager() {}
 `,
 	}
-	expect(t, invariants.Evaluate(fixture(t, files), check), passes, 0)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		helper: `package guidance; import _ "net/http"; func local[T any](T) {}`,
-	})), check), violates, 1)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	})), check), invariantstest.Violates, 1)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/scan/output/parse.go": "package output; func Renamed() {}",
-	})), check), missesAnchor, 0)
+	})), check), invariantstest.MissesAnchor, 0)
 }
 
 func TestDiscoveryEnumFindsInferredConstants(t *testing.T) {
 	t.Parallel()
-	check := rule(t, enumclosure.Family, "provider-discovery-strategies-have-rationale")
+	check := invariantstest.Rule(t, enumclosure.Family, "provider-discovery-strategies-have-rationale")
 	rel := "lycaon/internal/llm/providerprofile/profile.go"
 	files := map[string]string{
 		rel: `package providerprofile
@@ -52,8 +53,8 @@ const Undocumented = DiscoveryStrategy("future")
 const Duplicate = Configured
 `,
 	}
-	result := invariants.Evaluate(fixture(t, files), check)
-	expect(t, result, violates, 0)
+	result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
+	invariantstest.Expect(t, result, invariantstest.Violates, 0)
 	for _, want := range []string{`missing future`, `duplicates Configured with value "configured"`, `unexpected none`} {
 		if !strings.Contains(result.String(), want) {
 			t.Errorf("missing evidence for %q in %s", want, result)
@@ -63,7 +64,7 @@ const Duplicate = Configured
 
 func TestSourceFeedDoorRule(t *testing.T) {
 	t.Parallel()
-	check := rule(t, enumclosure.Family, "source-feed-doors-have-emit-sites")
+	check := invariantstest.Rule(t, enumclosure.Family, "source-feed-doors-have-emit-sites")
 	const (
 		sourcefeed = "lycaon/internal/sourcefeed/doors.go"
 		editor     = "lycaon/internal/editordoc/commit.go"
@@ -100,14 +101,14 @@ func commitAgentMutationWithoutStore() { feed.Emit() }
 `,
 		"lycaon/internal/worker/promotion.go": "package worker" + importFeed + "type SQLStore struct{}; func (*SQLStore) CommitPromotion() { feed.EmitBatchTx() }",
 	}
-	expect(t, invariants.Evaluate(fixture(t, files), check), passes, 0)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		editor: strings.Replace(files[editor], "feed.EmitTx()", "_ = feed.EmitTx", 1),
-	})), check), violates, 1)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	})), check), invariantstest.Violates, 1)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		editor: strings.Replace(files[editor], "feed.EmitTx()", "_ = feed.EmitTx; feed := struct{ EmitTx func() }{}; feed.EmitTx()", 1),
-	})), check), violates, 1)
-	expect(t, invariants.Evaluate(fixture(t, with(files, map[string]string{
+	})), check), invariantstest.Violates, 1)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		sourcefeed: files[sourcefeed] + "\nconst Unregistered = EmitDoor(\"unnamed\")\n",
-	})), check), violates, 2)
+	})), check), invariantstest.Violates, 2)
 }
