@@ -4,10 +4,12 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 func TestControlPlaneAncestorPinsProtectEntriesOnly(t *testing.T) {
-	home := filepath.Join(t.TempDir(), "home")
+	home := filepath.Join(fspath.CanonicalPath(t.TempDir()), "home")
 	config := filepath.Join(home, ".config")
 	state := filepath.Join(config, "paintedwolf")
 	other := filepath.Join(config, "other-app")
