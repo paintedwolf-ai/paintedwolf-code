@@ -596,7 +596,12 @@ func evaluatedResult(outcome commandprogram.ProgramOutcome) toolcontract.Produce
 	if outcome.Stop != nil {
 		return outcome.Stop.Result
 	}
-	return toolcontract.ProducerResult{Status: outcome.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: outcome.Status == 0, EffectCertainty: toolcontract.EffectUnknown}
+	result := toolcontract.ProducerResult{Status: outcome.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: outcome.Status == 0, EffectCertainty: toolcontract.EffectUnknown}
+	if outcome.Comparison {
+		result.PublicationEligible = true
+		result.PublicationBasis = toolcontract.NativeComparisonPublication
+	}
+	return result
 }
 
 func (r *ProgramRuntime) sessionOutputs(ctx context.Context, sessionID string) (*invocation.ProgramOutputRetention, error) {

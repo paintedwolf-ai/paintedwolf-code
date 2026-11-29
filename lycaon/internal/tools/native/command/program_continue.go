@@ -169,7 +169,7 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	state := outcome.State
 	if state == "rejected" {
 		state = "refused"
-	} else if state == "completed" && (e.err != nil || status != 0) {
+	} else if state == "completed" && (e.err != nil || (status != 0 && !e.settlement.comparison)) {
 		state = "failed"
 	}
 	settled := bgprocess.ProgramJobResult{

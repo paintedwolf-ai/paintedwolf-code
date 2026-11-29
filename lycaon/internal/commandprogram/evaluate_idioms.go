@@ -348,15 +348,14 @@ func runExitTrap(ctx context.Context, f *frame, bodyErr error) error {
 		//nolint:nilerr // Trap bodies do not run when the program body already failed with a host or syntax error.
 		return nil
 	}
-	savedStatus := f.state.control.Status()
-	savedExited := f.state.control.Exited()
+	before := *f.state.control
 	f.state.control.ResumeForTrap()
 	_, err := f.statements(ctx, stmts)
 	if err != nil {
 		return err
 	}
 	if !f.state.control.Exited() {
-		f.state.control.RestoreAfterTrap(savedStatus, savedExited)
+		f.state.control.RestoreAfterTrap(before)
 	}
 	return nil
 }

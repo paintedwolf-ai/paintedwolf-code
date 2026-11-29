@@ -420,8 +420,8 @@ func dispatchStandingWatchRun(
 			return err
 		}
 		var runErr error
-		if runtime := b.sessions.Manager.Coordinator.Runtime; runtime != nil {
-			runErr = runtime.CoordinatorLoop().Nudges.RunWatchWake(turnCtx, sid, "standing_watch", dispatch)
+		if coordinator := b.sessions.Manager.Coordinator; coordinator != nil && coordinator.Runtime != nil {
+			runErr = coordinator.Runtime.CoordinatorLoop().Nudges.RunWatchWake(turnCtx, sid, "standing_watch", dispatch)
 		} else {
 			runErr = dispatch(turnCtx)
 		}
