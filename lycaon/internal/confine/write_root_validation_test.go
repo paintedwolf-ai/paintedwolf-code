@@ -45,7 +45,7 @@ func TestValidateAttachedWriteRootsAllowsSafeRoot(t *testing.T) {
 	}
 }
 
-// Store ancestors retain their exact-path floors; state ancestors cannot be roots.
+// Reviewed ancestors retain the exact-path floors for state and credentials.
 func TestValidateGrantedWriteRootsLane(t *testing.T) {
 	SetCredentialStorePathsSource(func() []string { return credentialStorePathFixture })
 	t.Cleanup(func() { SetCredentialStorePathsSource(nil) })
@@ -59,9 +59,13 @@ func TestValidateGrantedWriteRootsLane(t *testing.T) {
 	if err := ValidateAttachedWriteRoots([]string{dockerParent}); err != nil {
 		t.Fatalf("attached store ancestor refused: %v", err)
 	}
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "fixture-state"))
-	if err := ValidateGrantedWriteRoots([]string{home}); err == nil || err.Code != WriteRootCodeContainsState {
-		t.Fatalf("state ancestor grant admitted: %v", err)
+	state := filepath.Join(home, ".config", "fixture-state")
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	if err := ValidateGrantedWriteRoots([]string{home}); err != nil {
+		t.Fatalf("reviewed state ancestor refused: %v", err)
+	}
+	if err := ValidateGrantedWriteRoots([]string{state}); err == nil || err.Code != WriteRootCodeControlPlane {
+		t.Fatalf("state directory should require an exact file: %v", err)
 	}
 
 	link := filepath.Join(t.TempDir(), "store")
