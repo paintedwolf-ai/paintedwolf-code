@@ -30,23 +30,12 @@ import (
 )
 
 type stubProgressStore struct {
+	progress.Store
 	snap progress.Snapshot
 	err  error
 }
 
-func (s *stubProgressStore) Set(string, string) error {
-	return nil
-}
-
-func (s *stubProgressStore) Get(context.Context, string) string {
-	return s.snap.Content
-}
-
 func (s *stubProgressStore) Snapshot(context.Context, string) (progress.Snapshot, error) {
-	return s.snap, s.err
-}
-
-func (s *stubProgressStore) Update(context.Context, string, func(progress.Snapshot) (progress.Document, error)) (progress.Snapshot, error) {
 	return s.snap, s.err
 }
 
@@ -74,7 +63,11 @@ func TestContextBuildWiresCompletionCueCallbacks(t *testing.T) {
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
 	prog := &stubProgressStore{
 		snap: progress.Snapshot{
-			Content: "- [x] Done item\n- [ ] Pending one\n- [ ] Pending two\n",
+			Rows: []progress.Row{
+				{ID: "p1", Label: "Done item", State: progress.ProgressStateDone},
+				{ID: "p2", Label: "Pending one", State: progress.ProgressStatePending},
+				{ID: "p3", Label: "Pending two", State: progress.ProgressStatePending},
+			},
 		},
 	}
 
