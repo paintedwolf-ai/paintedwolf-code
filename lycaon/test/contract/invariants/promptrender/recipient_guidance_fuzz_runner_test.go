@@ -514,6 +514,17 @@ func runWorkerTwoTurnProperties(
 	return rep, nil
 }
 
+type jobOccKind string
+
+const (
+	occRunning    jobOccKind = "running"
+	occExitedOnly jobOccKind = "exited_only"
+	occNoJob      jobOccKind = "no_job"
+)
+
+// jobClock is the fixed render time for job blocks the test renders directly.
+var jobClock = time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+
 func fixedJobSnapshots(occ jobOccKind, now time.Time) []bgprocess.JobSnapshot {
 	switch occ {
 	case occRunning:

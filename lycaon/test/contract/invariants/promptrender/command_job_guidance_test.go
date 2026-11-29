@@ -1,3 +1,5 @@
+//go:build !race
+
 package promptrender_test
 
 import (
@@ -33,14 +35,6 @@ const (
 	routeUnavailable outputReaderRoute = "unavailable"
 )
 
-type jobOccKind string
-
-const (
-	occRunning    jobOccKind = "running"
-	occExitedOnly jobOccKind = "exited_only"
-	occNoJob      jobOccKind = "no_job"
-)
-
 type jobWaitAuthorityRep struct {
 	label        string
 	isWorker     bool
@@ -60,9 +54,6 @@ func classifyOutputReaderRoute(auth hoststate.TurnAuthority) outputReaderRoute {
 	}
 	return routeUnavailable
 }
-
-// jobClock is the fixed render time for job blocks the test renders directly.
-var jobClock = time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 
 func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAuthorityRep, jobs []bgprocess.JobSnapshot) []string {
 	t.Helper()

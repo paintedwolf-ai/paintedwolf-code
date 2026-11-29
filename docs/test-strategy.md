@@ -928,6 +928,13 @@ allocation before claiming an end-to-end speedup.
 | `./task perf:sidecar` | Sidecar service-level objectives and integrity invariants |
 | `./task perf:soak` | Steady-state resource growth, restart/replay recovery, and bounded work at realistic size |
 
+Exhaustive deterministic prompt-render and recipient-state sweeps run in ordinary
+builds, including `test:digest`, `test:full`, behavior lanes, and the ordinary
+nightly lanes. Their test files use `//go:build !race`. The focused concurrent
+render test runs in both builds and exercises shared rendering, evidence recording,
+and catalog and authority caches under the race detector.
+
+
 The [desktop self-upgrade gate](dev-tasks.md#desktop-self-upgrade-release-gate)
 runs after signed packaging and before immutable publication. Harness tests prove
 fixture verification, isolation, and failure evidence; an actual released-app
