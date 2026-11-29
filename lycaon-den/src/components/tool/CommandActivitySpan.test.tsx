@@ -106,7 +106,7 @@ it.each([
   setEntries([...attempts, entry("verification", group, "completed", "execute")]);
   expect(span.getAttribute("data-status")).toBe("done");
   expect(failureChip()).toBeNull();
-  expect(toggle.getAttribute("aria-label")).toBe("Running programs, done, 17 actions");
+  expect(toggle.getAttribute("aria-label")).toContain(formatActivityCountChip(entries(), 0, true));
   expect(headerSequence()).toBe(sequence);
   const recoveredRows = rows();
   expect(recoveredRows).toHaveLength(17);

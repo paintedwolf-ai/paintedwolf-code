@@ -332,7 +332,8 @@ describe("transcript-items", () => {
       { id: "u2", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "what happened next?", created_at: "t" },
     ];
 
-    const display = finalizeTranscriptItems(messagesToTranscriptItems(messages), { messages });
+    const orderedMessages = messages.map((message, index) => ({ ...message, ord: index + 1 }));
+    const display = finalizeTranscriptItems(messagesToTranscriptItems(orderedMessages), { messages: orderedMessages });
     const taskIdx = display.findIndex((i) => i.kind === "worker_group");
     const followUpIdx = display.findIndex(
       (i) => i.kind === "user" && i.text === "what happened next?",
