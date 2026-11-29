@@ -34,7 +34,7 @@ func TestDisabledByDefaultHasZeroSideEffects(t *testing.T) {
 	if Observe(obs) {
 		t.Fatal("expected Observe to return false when disabled")
 	}
-	if rep := Report(); rep.TotalFindings != 0 || len(rep.Findings) != 0 {
+	if rep := DefaultObserver().reportSnapshot(); rep.TotalFindings != 0 || len(rep.Findings) != 0 {
 		t.Fatalf("expected empty report when disabled, got %+v", rep)
 	}
 	if _, err := os.Stat(outFile); !os.IsNotExist(err) {
@@ -289,11 +289,7 @@ func runSyntheticWatchWorkload(base time.Time, diagEnabled bool) (workloadCounts
 		ReportCapacity: 16,
 		Now:            func() time.Time { return base },
 	})
-	restore := SetObserver(obs)
-	defer func() {
-		restore()
-		obs.Close()
-	}()
+	defer obs.Close()
 
 	var counts workloadCounts
 	const stopEpoch int64 = 3
@@ -318,7 +314,7 @@ func runSyntheticWatchWorkload(base time.Time, diagEnabled bool) (workloadCounts
 			snapshot.AdmittedTurns[0].StopEpoch = turnEpoch
 			snapshot.AdmittedTurns[0].Admitted = false
 		}
-		Observe(snapshot)
+		obs.Submit(snapshot)
 	}
 	obs.Close()
 	return counts, obs.reportSnapshot()

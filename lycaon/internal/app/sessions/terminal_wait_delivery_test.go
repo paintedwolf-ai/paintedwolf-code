@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/await/awaittest"
@@ -72,20 +73,33 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	h.credGate.mu.Unlock()
 
 	raceDone := make(chan []api.Message, 1)
+	raceCtx, cancelRace := context.WithTimeout(phaseCtx, 15*time.Second)
+	defer cancelRace()
 	go func() {
-		raceDone <- h.runAgentToolTurn(phaseCtx, api.ToolCall{
+		raceDone <- h.runAgentToolTurn(raceCtx, api.ToolCall{
 			ID:   "wait-held-admission-2",
 			Name: "wait",
 			Args: map[string]any{"until_complete": true, "conditions": []any{map[string]any{"kind": "process_done", "handles": []any{handle2}}}},
 		})
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case early := <-raceDone:
+		for _, message := range early {
+			if message.ToolResult != nil && message.ToolResult.ToolCallID == "wait-held-admission-2" {
+				t.Fatalf("held wait returned before credential admission: %s", message.Content)
+			}
+		}
+		t.Fatal("held wait ended before credential admission without a tool result")
+	case <-raceCtx.Done():
+		t.Fatal("second wait never entered credential admission")
+	}
 	h.procCtrl.HandleCommandCompletion(phaseCtx, comp2)
 	h.credGate.mu.Lock()
 	h.credGate.entered, h.credGate.release = nil, nil
 	h.credGate.mu.Unlock()
 	close(release)
-	raceMsgs := <-raceDone
+	raceMsgs := testutil.Receive(t, "collect wait result after releasing credential admission", raceDone)
 	if h.parkCalls.Load() != 0 {
 		t.Fatalf("admission-held wait parked %d times, want 0", h.parkCalls.Load())
 	}
@@ -103,8 +117,12 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	jobRelease := make(chan struct{})
 	runningHandle, err := h.bg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 		SessionID: h.sess.ID,
-		Run: func(_ context.Context, out, _ io.Writer) (bgprocess.ProgramJobResult, error) {
-			<-jobRelease
+		Run: func(ctx context.Context, out, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			select {
+			case <-jobRelease:
+			case <-ctx.Done():
+				return bgprocess.ProgramJobResult{}, ctx.Err()
+			}
 			_, _ = io.WriteString(out, "live-wake-output\n")
 			return bgprocess.ProgramJobResult{ExitCode: 0}, nil
 		},
@@ -128,7 +146,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 		TerminationReason: bgprocess.TerminationExited, FinishedAt: h.clock.Now(),
 		Tail: "live-wake-output", ExitObservation: &bgprocess.ExitObservation{},
 	})
-	resumedCond := <-h.resumeDone
+	resumedCond := testutil.Receive(t, "terminal wake for running job", h.resumeDone)
 	h.loop.Turns.WaitForAsyncTurns(t.Context())
 	if !strings.Contains(resumedCond.Report, "live-wake-output") || resumedCond.Outcome != "satisfied" {
 		t.Fatalf("event wake condition = %+v", resumedCond)
@@ -147,7 +165,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 		t.Fatalf("finished job with unpublished report did not arm lease: %+v", activeLeases)
 	}
 	h.procCtrl.HandleCommandCompletion(phaseCtx, comp4)
-	resumed4 := <-h.resumeDone
+	resumed4 := testutil.Receive(t, "terminal wake after report publication", h.resumeDone)
 	h.loop.Turns.WaitForAsyncTurns(t.Context())
 	if !strings.Contains(resumed4.Report, "unpublished-then-published") {
 		t.Fatalf("resumed4 = %+v", resumed4)
@@ -206,7 +224,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	restarted.Subscriptions.SetWaitStore(h.waitStore)
 	t.Cleanup(func() { restarted.ForgetSession(context.Background(), h.sess.ID) })
 	testutil.FailErr(t, "recover wait leases", loopwake.RecoverWaitLeases(t.Context(), restarted.Subscriptions, h.waitStore))
-	recovered := <-h.resumeDone
+	recovered := testutil.Receive(t, "terminal wake after lease recovery", h.resumeDone)
 	restarted.Turns.WaitForAsyncTurns(t.Context())
 	if !strings.Contains(recovered.Report, "recovered-after-restart") {
 		t.Fatalf("recovered report = %+v", recovered)
