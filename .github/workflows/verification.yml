@@ -154,7 +154,6 @@ jobs:
         if: matrix.lane == 'native' || matrix.lane == 'native-macos'
         id: prepared-bialy
         timeout-minutes: 3
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: scripts
