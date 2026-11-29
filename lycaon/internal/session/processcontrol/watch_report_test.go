@@ -24,13 +24,13 @@ func TestWatchIntegrationRecordsCommandAndHeldSettlements(t *testing.T) {
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
 
 	f := &completionFixture{waiting: true}
-	service := New(f, f, f, f)
+	service := New(database, f, f, f, f)
 	service.SetLoop(f, f)
 	clock := testutil.NewFakeClock(now)
 	ws := watch.NewStore(database, clock)
 	service.SetWatches(ws)
 
-	if _, ok := service.CompletedReport("session", "missing"); ok {
+	if _, ok, err := service.ProcessCompletion(t.Context(), "session", "missing"); ok || err != nil {
 		t.Fatal("expected missing handle to report false")
 	}
 
@@ -52,9 +52,10 @@ func TestWatchIntegrationRecordsCommandAndHeldSettlements(t *testing.T) {
 		Tail:       "exit 1",
 	})
 
-	fact, ok := service.CompletedReport("session", "handle")
+	fact, ok, err := service.ProcessCompletion(t.Context(), "session", "handle")
+	testutil.FailErr(t, "read durable process completion", err)
 	if !ok || fact.Handle != "handle" {
-		t.Fatalf("CompletedReport = (%+v, %v), want handle", fact, ok)
+		t.Fatalf("ProcessCompletion = (%+v, %v), want handle", fact, ok)
 	}
 	snap, err := ws.Inspect(t.Context(), owner, cmdWatch.Handle)
 	testutil.FailErr(t, "inspect command watch", err)

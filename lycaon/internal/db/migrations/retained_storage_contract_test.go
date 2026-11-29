@@ -78,7 +78,7 @@ func assertRetainedStorageFallback(t *testing.T, plan Plan) {
 }
 
 func retainedStorageContractPlan() Plan {
-	target := Baseline{Revision: 5, Shape: "7cffb725d223d38da77df5a8516478ed4c9c1fafb106ec90a273e4245962562c"}
+	target := Baseline{Revision: 5, Shape: "002a30b5d4033d0204000b71c8c08ff39f6c72032edfa3892e3655635a2d4102"}
 	step := Revision5(target)
 	return Plan{Source: step.From, Target: target, steps: []Step{step}}
 }

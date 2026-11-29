@@ -32,7 +32,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 	now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 	testdbseed.InsertSession(t, database, "sess-1", testdbseed.DefaultProjectID)
 
-	procs := processcontrol.New(noopSessionReader{}, nil, nil, nil)
+	procs := processcontrol.New(database, noopSessionReader{}, nil, nil, nil)
 	sessRuntime := &sessions.Runtime{
 		Manager: &session.Host{Processes: procs},
 	}

@@ -125,24 +125,25 @@ func newDerivedWatchProgramHarness(t *testing.T) (*programtest.Fixture, *watch.S
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	env := &derivedWatchTestEnv{}
-	procSvc := processcontrol.New(env, env, env, env)
+	var procSvc *processcontrol.Service
 
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
-		Complete: procSvc.HandleCommandCompletion,
-		Refused:  procSvc.HandleCommandRefusal,
+		Complete: func(ctx context.Context, completion bgprocess.Completion) {
+			procSvc.HandleCommandCompletion(ctx, completion)
+		},
+		Refused: func(ctx context.Context, notice bgprocess.RefusalNotice) {
+			procSvc.HandleCommandRefusal(ctx, notice)
+		},
 	})
 	registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
-	procSvc.Background = registry
-
 	f := programtest.New(t, programtest.Options{Background: registry})
+	procSvc = processcontrol.New(f.Database, env, env, env, env)
+	procSvc.Background = registry
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 23, 18, 0, 0, 0, time.UTC))
 	watchStore := watch.NewStore(f.Database, clock)
 	procSvc.SetWatches(watchStore)
-	watchStore.SetProcessLookup(func(_ context.Context, sessionID, handle string) (watch.ProcessCompletionFact, bool, error) {
-		fact, ok := procSvc.CompletedReport(sessionID, handle)
-		return fact, ok, nil
-	})
+	watchStore.SetProcessLookup(procSvc.ProcessCompletion)
 	f.Runtime.SetDerivedWatches(testDerivedAdapter{store: watchStore})
 	return f, watchStore, procSvc, env, clock
 }

@@ -216,6 +216,7 @@ type Completion struct {
 	Cwd              string
 	Handle           string
 	SessionID        string
+	RootSessionID    string
 	ProjectID        string
 	OriginTool       string
 	ToolCallID       string

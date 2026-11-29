@@ -158,7 +158,7 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 	t.Cleanup(func() { _ = h.bg.Lifecycle.Close(context.Background()) })
 
 	pol := &noopTurnPolicy{}
-	h.procCtrl = processcontrol.New(storage.Sessions, h, pol, h)
+	h.procCtrl = processcontrol.New(storage.DB(), storage.Sessions, h, pol, h)
 	h.procCtrl.Background = h.bg
 
 	h.loop = h.newLoopEngine()
