@@ -7148,6 +7148,15 @@ export interface components {
             receipt_id?: string;
             exit_code?: number;
         };
+        /** @enum {string} */
+        BriefingFailureStage: "queue" | "admission" | "evidence_reconciliation" | "screening" | "generation" | "parse";
+        /** @enum {string} */
+        BriefingFailureKind: "unavailable_generator" | "slot_busy" | "queue_expired" | "screening_failed" | "deadline_exceeded" | "canceled" | "provider_failed" | "empty_output" | "malformed_output";
+        BriefingSectionFailure: {
+            section_id: string;
+            stage: components["schemas"]["BriefingFailureStage"];
+            kind: components["schemas"]["BriefingFailureKind"];
+        };
         BriefingSnapshot: {
             /** @enum {string} */
             profile_id: "source_step" | "tool_activity" | "worker_result";
@@ -7176,6 +7185,8 @@ export interface components {
             result?: components["schemas"]["BriefingResult"];
             /** @description Sections an active attempt is still producing, in profile order. */
             pending_sections: string[];
+            /** @description Typed failures from the latest failed attempt, in profile order. */
+            section_failures: components["schemas"]["BriefingSectionFailure"][];
             /** @enum {string} */
             regenerate_outcome?: "inputs_unchanged" | "started";
             linked_intent?: components["schemas"]["BriefingLinkedIntent"];
@@ -12909,6 +12920,30 @@ export interface components {
             expected_revision: string;
             observed_revision: string;
         };
+        CommandExecutionTransportAttempt: {
+            ordinal: number;
+            destination?: string;
+            host?: string;
+            port?: number;
+            stage: string;
+            /** @enum {string} */
+            outcome: "established" | "setup_failed" | "lease_ended" | "endpoint_denied" | "dial_failed" | "invalid_request";
+            reply_code: number;
+            policy_reason?: string;
+            error_class?: string;
+        };
+        /** @description Host-evidenced transport mediation summary and verified per-attempt outcomes for a network Git execution. */
+        CommandExecutionTransport: {
+            /** @enum {string} */
+            cause: "established" | "setup_failed" | "lease_ended" | "endpoint_denied" | "dial_failed" | "invalid_request" | "unknown";
+            stage?: string;
+            destination?: string;
+            host?: string;
+            port?: number;
+            policy_reason?: string;
+            error_class?: string;
+            attempts?: components["schemas"]["CommandExecutionTransportAttempt"][];
+        };
         /** @description Host dynamic execution. It has no assistant message or model tool-call identity. */
         CommandExecutionReceipt: {
             /** Format: uuid */
@@ -12962,6 +12997,7 @@ export interface components {
             /** @description Latest retained stdout and stderr of this child, each with a bounded screened preview. Absent streams retained nothing. */
             outputs?: components["schemas"]["CommandExecutionOutput"][];
             revision_conflict?: components["schemas"]["CommandRevisionConflict"];
+            transport?: components["schemas"]["CommandExecutionTransport"];
         };
         CommandProgramNode: {
             /** @description Host syntax node identity within its program. */
@@ -32521,6 +32557,9 @@ export type BriefingSummarySection = components["schemas"]["BriefingSummarySecti
 export type BriefingResult = components["schemas"]["BriefingResult"];
 export type BriefingLinkedIntent = components["schemas"]["BriefingLinkedIntent"];
 export type BriefingOutcome = components["schemas"]["BriefingOutcome"];
+export type BriefingFailureStage = components["schemas"]["BriefingFailureStage"];
+export type BriefingFailureKind = components["schemas"]["BriefingFailureKind"];
+export type BriefingSectionFailure = components["schemas"]["BriefingSectionFailure"];
 export type BriefingSnapshot = components["schemas"]["BriefingSnapshot"];
 export type BriefingEvent = components["schemas"]["BriefingEvent"];
 export type BriefingRecordItem = components["schemas"]["BriefingRecordItem"];
@@ -33060,6 +33099,8 @@ export type ChatContentSearchPage = components["schemas"]["ChatContentSearchPage
 export type CommandProgramProgressReceipt = components["schemas"]["CommandProgramProgressReceipt"];
 export type CommandExecutionOutput = components["schemas"]["CommandExecutionOutput"];
 export type CommandRevisionConflict = components["schemas"]["CommandRevisionConflict"];
+export type CommandExecutionTransportAttempt = components["schemas"]["CommandExecutionTransportAttempt"];
+export type CommandExecutionTransport = components["schemas"]["CommandExecutionTransport"];
 export type CommandExecutionReceipt = components["schemas"]["CommandExecutionReceipt"];
 export type CommandProgramNode = components["schemas"]["CommandProgramNode"];
 export type CommandProgramReceiptPage = components["schemas"]["CommandProgramReceiptPage"];

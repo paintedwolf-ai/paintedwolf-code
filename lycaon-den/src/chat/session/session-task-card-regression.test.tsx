@@ -82,6 +82,7 @@ describe("session 4195f804 task card regression", () => {
         [task83Assistant, task83Tool],
         { verboseMode: true, layout: "chat" },
       ),
+      { verboseMode: true, layout: "chat", messages: [task83Assistant, task83Tool] },
     );
     const groups = items.filter((item) => item.kind === "worker_group");
     expect(groups).toHaveLength(1);

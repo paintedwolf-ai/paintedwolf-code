@@ -8,6 +8,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
@@ -43,7 +44,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 			<-ending.done
 			r.recordParkedRun(context.WithoutCancel(ctx), run)
 			r.recordDetachedEffects(context.WithoutCancel(ctx), run)
-			return ending.jobResult(), errors.Join(ending.err, attachErr)
+			return ending.jobResult(run), errors.Join(ending.err, attachErr)
 		},
 	})
 	if err != nil {
@@ -85,7 +86,34 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	return string(result), err
 }
 
-func (e *programEnding) jobResult() bgprocess.ProgramJobResult {
+func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertainty {
+	if outcome.UncertainEffects > 0 {
+		return toolcontract.EffectUnknown
+	}
+	var certainty toolcontract.EffectCertainty
+	if outcome.CompletedEffects > 0 {
+		certainty = toolcontract.EffectCompleted
+	}
+	for _, child := range outcome.NonzeroExecutions {
+		switch toolcontract.EffectCertainty(child.EffectCertainty) {
+		case toolcontract.EffectUnknown:
+			return toolcontract.EffectUnknown
+		case toolcontract.EffectAttempted:
+			certainty = toolcontract.EffectAttempted
+		case toolcontract.EffectCompleted:
+			if certainty != toolcontract.EffectAttempted {
+				certainty = toolcontract.EffectCompleted
+			}
+		case toolcontract.NoEffect:
+			if certainty == "" {
+				certainty = toolcontract.NoEffect
+			}
+		}
+	}
+	return certainty
+}
+
+func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	outcome := e.settlement.outcome
 	status := outcome.Status
 	if e.err != nil && status == 0 {
@@ -93,6 +121,23 @@ func (e *programEnding) jobResult() bgprocess.ProgramJobResult {
 	}
 	settled := bgprocess.ProgramJobResult{
 		ExitCode: status, FinishedAt: e.finishedAt, PersonWait: &e.personWait,
+	}
+	if outcome.ProgramID != "" {
+		settled.ProgramReceipt = &bgprocess.ProgramReceipt{
+			ProgramID:       outcome.ProgramID,
+			StdoutRef:       outcome.StdoutRef,
+			StderrRef:       outcome.StderrRef,
+			EffectCertainty: string(programReceiptCertainty(outcome)),
+		}
+	}
+	if run != nil && run.tc.Effects.Out != nil {
+		run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+			if out.Facts.Confine.Applied {
+				obs := out.Facts.Confine
+				obs.Running = false
+				settled.Observation = &obs
+			}
+		})
 	}
 	if e.settlement.releaseFeedback != nil {
 		settled.ReleaseNotices = e.releaseNotices

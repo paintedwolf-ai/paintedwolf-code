@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
 import type { Message } from "../../api/types.ts";
-import { noteTranscriptEntryBaseline } from "../../chat/transcript/presentation/transcript-entry.ts";
+import { markTranscriptSessionHydrated } from "../../chat/transcript/presentation/transcript-entry.ts";
 import { applyPreviewEvent } from "../../chat/visual/preview-store.ts";
 
 describe("SessionTranscript preview and bubbles", () => {
@@ -91,6 +91,15 @@ describe("SessionTranscript preview and bubbles", () => {
       />
     ));
 
+    const spanToggle = document.querySelector<HTMLElement>(
+      '[data-testid="activity-span-card"] > .den-transcript-disclosure-header',
+    );
+    spanToggle?.click();
+    const cardToggle = document.querySelector<HTMLElement>(
+      '[data-testid="action-card"] > .den-transcript-disclosure-header',
+    );
+    cardToggle?.click();
+
     const finalFrame = screen.getByTestId("live-preview-pane");
     const synthesis = screen.getByText("Synthesis after capture");
     expect(finalFrame.compareDocumentPosition(synthesis) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
@@ -116,7 +125,7 @@ describe("SessionTranscript preview and bubbles", () => {
   });
 
   it("renders hydrated user prompts without replaying entry fade", () => {
-    noteTranscriptEntryBaseline("s1", ["u1"]);
+    markTranscriptSessionHydrated("s1");
     const { container } = render(() => (
       <SessionTranscript
         layout="chat"
@@ -137,7 +146,7 @@ describe("SessionTranscript preview and bubbles", () => {
   });
 
   it("renders attachment chips from content_parts instead of raw fences", () => {
-    noteTranscriptEntryBaseline("s1", ["u1"]);
+    markTranscriptSessionHydrated("s1");
     const fence =
       '```attachment filename="browser_nested_link_clicks.js" mime="text/plain" truncated="false"\n' +
       "[User attached file: browser/actors/test/browser/browser_nested_link_clicks.js]\n```";

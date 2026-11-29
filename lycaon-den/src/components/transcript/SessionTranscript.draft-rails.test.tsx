@@ -9,7 +9,7 @@ import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
 import type { Message } from "../../api/types.ts";
 import { saveVerboseMode } from "../../settings/system/debug-prefs.ts";
-import { noteTranscriptEntryBaseline } from "../../chat/transcript/presentation/transcript-entry.ts";
+import { markTranscriptSessionHydrated } from "../../chat/transcript/presentation/transcript-entry.ts";
 
 describe("SessionTranscript draft rails", () => {
   afterEach(resetSessionTranscriptChatTest);
@@ -393,7 +393,7 @@ describe("SessionTranscript draft rails", () => {
   });
 
   it("renders no assistant bubble before first message SSE while llm turn active", () => {
-    noteTranscriptEntryBaseline("s1", ["u1"]);
+    markTranscriptSessionHydrated("s1");
     const { container } = render(() => (
       <SessionTranscript
         layout="chat"

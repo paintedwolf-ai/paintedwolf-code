@@ -7,13 +7,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/db"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Target is a target's stored state.
 type Target struct {
 	ProfileID        string
 	TargetKey        string
-	TargetKind       string
+	TargetKind       briefing.TargetKind
 	TargetJSON       string
 	ScopeFingerprint string
 	Sections         []TargetSection
@@ -47,14 +48,15 @@ type TargetSection struct {
 
 // AttemptView is a target's latest attempt.
 type AttemptView struct {
-	ID         string
-	Trigger    string
-	Class      string
-	Status     string
-	StartedAt  time.Time
-	ErrorCode  string
-	Error      string
-	Regenerate briefing.RegenerateOutcome
+	ID              string
+	Trigger         string
+	Class           string
+	Status          string
+	StartedAt       time.Time
+	ErrorCode       string
+	Error           string
+	SectionFailures []wire.BriefingSectionFailure
+	Regenerate      briefing.RegenerateOutcome
 }
 
 func (s *Targets) GetTarget(ctx context.Context, projectID, profileID, targetKey string) (Target, error) {
@@ -86,7 +88,7 @@ func (s *Targets) ListTargets(ctx context.Context, projectID, profileID string, 
 
 func targetFromRow(row db.BriefingTargets) (Target, error) {
 	target := Target{
-		ProfileID: row.ProfileID, TargetKey: row.TargetKey, TargetKind: row.TargetKind, TargetJSON: row.TargetJson,
+		ProfileID: row.ProfileID, TargetKey: row.TargetKey, TargetKind: briefing.TargetKind(row.TargetKind), TargetJSON: row.TargetJson,
 		ScopeFingerprint: row.ScopeFingerprint, RecordID: row.RecordID.String, Epoch: row.CacheEpoch, Revision: row.Revision,
 		Attempt: AttemptView{ID: row.AttemptID, Trigger: row.AttemptTrigger, Class: row.InvocationClass, Status: row.AttemptStatus,
 			ErrorCode: row.ErrorCode, Error: row.ErrorMessage, Regenerate: briefing.RegenerateOutcome(row.RegenerateOutcome)},
@@ -96,6 +98,9 @@ func targetFromRow(row db.BriefingTargets) (Target, error) {
 		return Target{}, err
 	}
 	for _, section := range sections {
+		if row.AttemptStatus == "failed" && section.Failure != nil {
+			target.Attempt.SectionFailures = append(target.Attempt.SectionFailures, *section.Failure)
+		}
 		target.Sections = append(target.Sections, TargetSection{SectionHash: briefing.SectionHash{SectionID: section.SectionID, ManifestHash: section.ManifestHash}, Resolved: section.Resolved})
 	}
 	if err := json.Unmarshal([]byte(row.OutcomeJson), &target.Facts.Outcome); err != nil {

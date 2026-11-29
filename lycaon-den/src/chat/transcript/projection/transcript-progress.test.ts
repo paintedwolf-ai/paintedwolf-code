@@ -186,7 +186,10 @@ describe("transcript-items", () => {
         changes: [{ kind: "done", label: "Ship auth", state: "done" }],
       },
       { kind: "user", key: "u1", text: "next" },
-    ]);
+    ], { messages: ["pu1", "pu2", "u1"].map((id, index) => ({
+      id, ord: index + 1, role: "user", origin: "user", authority: "user",
+      trust_tier: "trusted", content: "", created_at: "t",
+    })) });
     expect(items.map((item) => item.key)).toEqual(["pu1", "pu2", "u1"]);
   });
 

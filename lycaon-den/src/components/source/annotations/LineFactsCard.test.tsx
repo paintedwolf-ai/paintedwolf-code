@@ -159,7 +159,7 @@ describe("line facts card", () => {
       requestBriefing: async (_projectId, req) => ({
         profile_id: "source_step", profile_version: "1", target_key: String((req.target_ref as { target_key: string }).target_key),
         scope_fingerprint: "f", target: {}, cache_epoch: "1", revision: "1", status: "idle", pending_sections: [],
-        outcome: { state: "unknown" }, error_code: "", error_message: "",
+        outcome: { state: "unknown" }, section_failures: [], error_code: "", error_message: "",
         result: {
           summary: [{
             section_id: "change", text: summaryText, manifest_hash: "a".repeat(64),

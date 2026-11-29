@@ -28,6 +28,7 @@ const networkEgressTool = "network"
 
 // Invoke runs policy checks then delegates to the tool registry.
 func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[string]any, tc tools.ToolContext) (out string, err error) {
+	ctx = withAuthorityExecutionWitness(ctx)
 	ctx, socketScope := socketref.WithScope(ctx)
 	defer socketScope.Close()
 	args = capabilityrequest.CanonicalArguments(args)
@@ -148,6 +149,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		// Subsystem-owner output survives this failure.
 		return out, e.Rejections.renderReject(tr)
 	}
+	observePostExecutionAuthorityEffectWEA(ctx, tc)
 	return out, nil
 }
 
@@ -162,7 +164,8 @@ func (e *Executor) validateInvocation(
 			return reject
 		}
 	}
-	if reject := tools.ValidateCallArguments(qualifiedName, args, e.Metadata.argsSchemaFor(ctx, tc.Identity.SessionID, qualifiedName), *tc); reject != nil {
+	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess}
+	if reject := tools.ValidateCallArguments(qualifiedName, args, e.Metadata.invocationArgsSchema(ctx, tc.Identity.SessionID, qualifiedName, filter), *tc); reject != nil {
 		return reject
 	}
 	if reject := toolcommand.ArgvShapeReject(qualifiedName, args); reject != nil {
@@ -212,14 +215,14 @@ func hasCommandCaptureFlag(args map[string]any, key string) bool {
 
 func validateCommandCaptureArgs(args map[string]any) *toolrejection.ToolReject {
 	if hasCommandCaptureFlag(args, "terminal_capture") {
-		for _, key := range []string{"snapshot_capture", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
+		for _, key := range []string{"snapshot_capture", "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
 			if hasCommandCaptureFlag(args, key) {
 				return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "terminal_capture_incompatible", "field": key})
 			}
 		}
 	}
 	if hasCommandCaptureFlag(args, "snapshot_capture") {
-		for _, key := range []string{"terminal_capture", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
+		for _, key := range []string{"terminal_capture", "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
 			if hasCommandCaptureFlag(args, key) {
 				return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "snapshot_capture_incompatible", "field": key})
 			}
@@ -280,7 +283,8 @@ func (e *Executor) ensureWorkerBranchIfNeeded(ctx context.Context, tool string, 
 // entry. The entry validates the whole program before any effect; each reached
 // child then passes the full per-operation boundary through InvokeNative.
 func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID string, args map[string]any, tc tools.ToolContext) (string, error) {
-	if reject := tools.ValidateCallArguments(tool, args, e.Metadata.argsSchemaFor(ctx, tc.Identity.SessionID, tool), tc); reject != nil {
+	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess}
+	if reject := tools.ValidateCallArguments(tool, args, e.Metadata.invocationArgsSchema(ctx, tc.Identity.SessionID, tool, filter), tc); reject != nil {
 		ctx = toolreach.WithRequest(ctx, tools.TurnReach(tc))
 		return "", e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	}

@@ -2129,6 +2129,39 @@ type SourceWorktrees struct {
 	CreatedAt    string `json:"created_at"`
 }
 
+type StandingWatchChatProvenance struct {
+	SessionID string `json:"session_id"`
+	ProjectID string `json:"project_id"`
+	WatchID   string `json:"watch_id"`
+	WatchName string `json:"watch_name"`
+	RunID     string `json:"run_id"`
+	CreatedAt string `json:"created_at"`
+}
+
+type StandingWatchSettings struct {
+	WatchID             string         `json:"watch_id"`
+	ProjectID           string         `json:"project_id"`
+	Name                string         `json:"name"`
+	NameFolded          string         `json:"name_folded"`
+	Prompt              string         `json:"prompt"`
+	GateJson            sql.NullString `json:"gate_json"`
+	GateBaselineJson    sql.NullString `json:"gate_baseline_json"`
+	MinGapMinutes       int64          `json:"min_gap_minutes"`
+	TargetJson          string         `json:"target_json"`
+	WorkflowID          string         `json:"workflow_id"`
+	ModelID             string         `json:"model_id"`
+	RunSpendLimitUsd    float64        `json:"run_spend_limit_usd"`
+	AllowUnpriced       int64          `json:"allow_unpriced"`
+	DailyRunCap         int64          `json:"daily_run_cap"`
+	TimeZone            string         `json:"time_zone"`
+	IntervalAnchor      string         `json:"interval_anchor"`
+	ConsecutiveFailures int64          `json:"consecutive_failures"`
+	KeptFromSessionID   sql.NullString `json:"kept_from_session_id"`
+	KeptFromHandle      sql.NullString `json:"kept_from_handle"`
+	LastOutcome         sql.NullString `json:"last_outcome"`
+	LastStartedAt       sql.NullString `json:"last_started_at"`
+}
+
 type StoreMeta struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
@@ -2235,6 +2268,116 @@ type WaitLeases struct {
 	UpdatedAt         string         `json:"updated_at"`
 	ResolvedAt        sql.NullString `json:"resolved_at"`
 	ResumeDeliveredAt sql.NullString `json:"resume_delivered_at"`
+}
+
+type WatchDeliveries struct {
+	DeliveryID      string         `json:"delivery_id"`
+	SessionID       string         `json:"session_id"`
+	WorkerJobID     sql.NullString `json:"worker_job_id"`
+	DestinationKind string         `json:"destination_kind"`
+	DestinationID   string         `json:"destination_id"`
+	MatchIdsJson    string         `json:"match_ids_json"`
+	WatchIdsJson    string         `json:"watch_ids_json"`
+	PayloadJson     string         `json:"payload_json"`
+	State           string         `json:"state"`
+	CreatedAt       string         `json:"created_at"`
+	CommittedAt     sql.NullString `json:"committed_at"`
+}
+
+type WatchMatches struct {
+	MatchID            string         `json:"match_id"`
+	WatchID            string         `json:"watch_id"`
+	Seq                int64          `json:"seq"`
+	SourceKind         string         `json:"source_kind"`
+	SourceOccurrenceID string         `json:"source_occurrence_id"`
+	Outcome            string         `json:"outcome"`
+	EvidenceJson       string         `json:"evidence_json"`
+	RetainedRef        sql.NullString `json:"retained_ref"`
+	Restricted         int64          `json:"restricted"`
+	ReservationState   string         `json:"reservation_state"`
+	DeliveryID         sql.NullString `json:"delivery_id"`
+	CreatedAt          string         `json:"created_at"`
+}
+
+type WatchPresentationClaims struct {
+	ClaimID              string         `json:"claim_id"`
+	SessionID            string         `json:"session_id"`
+	WorkerJobID          sql.NullString `json:"worker_job_id"`
+	DestinationScope     string         `json:"destination_scope"`
+	ProducerOccurrenceID string         `json:"producer_occurrence_id"`
+	ClaimKind            string         `json:"claim_kind"`
+	State                string         `json:"state"`
+	ReceiptID            string         `json:"receipt_id"`
+	CreatedAt            string         `json:"created_at"`
+}
+
+type WatchRegistrations struct {
+	WatchID              string         `json:"watch_id"`
+	ProjectID            string         `json:"project_id"`
+	OwnerKind            string         `json:"owner_kind"`
+	SessionID            sql.NullString `json:"session_id"`
+	WorkerJobID          sql.NullString `json:"worker_job_id"`
+	OwnerPersonID        sql.NullString `json:"owner_person_id"`
+	Handle               string         `json:"handle"`
+	Seq                  int64          `json:"seq"`
+	DerivedCommandHandle sql.NullString `json:"derived_command_handle"`
+	CreatingInvocationID sql.NullString `json:"creating_invocation_id"`
+	StandingDraft        sql.NullString `json:"standing_draft"`
+	ConditionsJson       string         `json:"conditions_json"`
+	AuthorityJson        string         `json:"authority_json"`
+	CursorsJson          string         `json:"cursors_json"`
+	Delivery             string         `json:"delivery"`
+	Repeat               int64          `json:"repeat"`
+	ExpiresAt            sql.NullString `json:"expires_at"`
+	State                string         `json:"state"`
+	StateReason          sql.NullString `json:"state_reason"`
+	TerminalOutcome      sql.NullString `json:"terminal_outcome"`
+	SlotReleased         int64          `json:"slot_released"`
+	MatchSeq             int64          `json:"match_seq"`
+	OverflowCount        int64          `json:"overflow_count"`
+	OverflowSummaryJson  sql.NullString `json:"overflow_summary_json"`
+	FinalReceiptID       sql.NullString `json:"final_receipt_id"`
+	FinalReceiptJson     sql.NullString `json:"final_receipt_json"`
+	Revision             int64          `json:"revision"`
+	CreatedAt            string         `json:"created_at"`
+	UpdatedAt            string         `json:"updated_at"`
+	EndedAt              sql.NullString `json:"ended_at"`
+}
+
+type WatchRuns struct {
+	RunID               string         `json:"run_id"`
+	WatchID             string         `json:"watch_id"`
+	ProjectID           string         `json:"project_id"`
+	RunKey              string         `json:"run_key"`
+	Status              string         `json:"status"`
+	ScheduledFor        string         `json:"scheduled_for"`
+	SessionID           sql.NullString `json:"session_id"`
+	MissedCount         int64          `json:"missed_count"`
+	ConditionDetailJson string         `json:"condition_detail_json"`
+	GateSnapshotJson    sql.NullString `json:"gate_snapshot_json"`
+	PromptSnapshot      string         `json:"prompt_snapshot"`
+	SpendLimitUsd       float64        `json:"spend_limit_usd"`
+	AllowUnpriced       int64          `json:"allow_unpriced"`
+	CreatedAt           string         `json:"created_at"`
+	StartedAt           sql.NullString `json:"started_at"`
+	EndedAt             sql.NullString `json:"ended_at"`
+}
+
+type WatchSessionState struct {
+	SessionID          string         `json:"session_id"`
+	NextSeq            int64          `json:"next_seq"`
+	StopFenceSeq       int64          `json:"stop_fence_seq"`
+	StoppedAt          sql.NullString `json:"stopped_at"`
+	WakeAdmissionsJson string         `json:"wake_admissions_json"`
+	WakeRetryDueAt     sql.NullString `json:"wake_retry_due_at"`
+	QueuedWakeBatchID  sql.NullString `json:"queued_wake_batch_id"`
+}
+
+type WatchWaitSelections struct {
+	LeaseID   string         `json:"lease_id"`
+	WatchID   string         `json:"watch_id"`
+	Handle    string         `json:"handle"`
+	ExpiresAt sql.NullString `json:"expires_at"`
 }
 
 type WorkerAttempts struct {

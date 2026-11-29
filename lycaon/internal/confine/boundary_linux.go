@@ -65,6 +65,12 @@ func (c *capabilityCache) get() linuxsandbox.Capabilities {
 // is present and one helper run applied and attested a boundary.
 func Available() bool { return linuxHost.get().Available() }
 
+// SupportedRoutes captures the routes admitted by the current platform boundary.
+func SupportedRoutes() RouteSupport {
+	available := linuxHost.get().Available()
+	return RouteSupport{ProcessSandbox: available, UnixSocketGrants: available, UnixDatagrams: available, DirectIP: available}
+}
+
 // LinuxCapabilities reports the facts behind Available, so the host can say
 // why confinement is unavailable.
 func LinuxCapabilities() (linuxsandbox.Capabilities, bool) { return linuxHost.get(), true }

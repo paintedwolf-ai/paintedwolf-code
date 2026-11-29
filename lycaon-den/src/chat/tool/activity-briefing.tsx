@@ -1,6 +1,5 @@
 import { Show, createEffect, createMemo, createSignal, type Accessor } from "solid-js";
 import { ActivitySummary, type ActivitySummaryState, type ActivitySummaryText } from "../../briefing/ActivitySummary.tsx";
-import { BriefingEvidenceLink } from "../../briefing/BriefingSummary.tsx";
 import { retryBriefing, useBriefing, type BriefingTarget, type BriefingView } from "../../briefing/briefing-live.ts";
 import { fileSummariesEnabled, fileSummariesSettingKnown } from "../../settings/editor/file-summary-settings.ts";
 import type { ToolBriefingSlots } from "../../components/tool/tool-briefing-slots.ts";
@@ -53,10 +52,15 @@ function activitySummaryState(view: BriefingView, heldPurpose: ActivitySummaryTe
   // A settled answer with no summary text counts as not arrived.
   const ended = view.stalled || snapshot?.status === "failed" || snapshot?.status === "complete";
   const recordId = snapshot?.result?.evidence_ref.record_id;
+  const failures = snapshot?.status === "failed" ? snapshot.section_failures : [];
+  const errors = {
+    purposeError: failures.find(failure => failure.section_id === "purpose"),
+    changeError: failures.find(failure => failure.section_id === "change"),
+  };
   if ((purpose || change) && recordId && !summaryPending(view)) {
-    return { kind: "ready", purpose: purpose ?? heldPurpose, change, recordId };
+    return { kind: "ready", purpose: purpose ?? heldPurpose, change, ...errors, recordId };
   }
-  return ended ? { kind: "missing", purpose: heldPurpose } : { kind: "pending", purpose: heldPurpose };
+  return ended ? { kind: "missing", purpose: heldPurpose, ...errors } : { kind: "pending", purpose: heldPurpose };
 }
 
 type Args = {
@@ -93,13 +97,12 @@ export function useActivityBriefingSlots(args: Args): ToolBriefingSlots {
   };
   const reference = () => (state().kind === "ready" ? view().snapshot?.result?.evidence_ref : undefined);
   const summaryElement = <Show when={target()}><ActivitySummary state={state()} running={running()} onRetry={retry} /></Show>;
-  const evidenceElement = <Show when={reference()} keyed>{(ref) => <BriefingEvidenceLink reference={ref} />}</Show>;
   return {
     get summary() {
       return target() ? summaryElement : undefined;
     },
     get evidence() {
-      return reference() ? evidenceElement : undefined;
+      return reference();
     },
   };
 }

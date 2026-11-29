@@ -62,6 +62,7 @@
   /* Collapsed transcript cards share one row height and inset. */
   --den-transcript-card-row-h: calc(var(--text-den-label) * 1.5 + 15px);
   --den-transcript-card-inset-x: 12px;
+  --transcript-visual-inline-max: 520px;
 
   /* A link disclosure rests one label line tall, padded only by its hover chip. */
   --den-msg-actions-h: calc(1.5rem + 4px);

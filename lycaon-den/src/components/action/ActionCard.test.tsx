@@ -12,6 +12,7 @@ import type { CardAction } from "../../chat/action/action-merge.ts";
 import { NetworkActionContext } from "../../chat/network-action-context.ts";
 import { invalidateSourceQueries } from "../../files/source/source-invalidation.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { briefingRecordLinks } from "../../briefing/briefing-evidence.ts";
 import { ActionCard } from "./ActionCard.tsx";
 
 function part(): ToolPartView {
@@ -107,7 +108,7 @@ describe("ActionCard", () => {
 
   it("opens to what ran, the summary, facts, preview and records, in that order and nothing else", () => {
     const summary = <div data-testid="supplied-summary">supplied summary</div>;
-    const evidence = <button type="button" data-testid="supplied-evidence">supplied evidence</button>;
+    const evidence = { project_id: "project", record_id: "record" };
     const { container } = render(() => <ActionCard part={part()} action={descriptor} layout="chat" slots={{ summary, evidence }} />);
     open(container);
     const body = container.querySelector('[data-testid="action-card-body"]')!;
@@ -118,7 +119,21 @@ describe("ActionCard", () => {
     expect(facts.map((row) => row.querySelector("dd")?.textContent)).toEqual(descriptor.facts.map(formatFact));
     expect(facts.at(-1)?.getAttribute("data-tone")).toBe("danger");
     const links = [...body.querySelectorAll('[data-testid="action-links"] > *')].map((node) => node.getAttribute("data-testid") ?? node.querySelector("[data-testid]")?.getAttribute("data-testid"));
-    expect(links).toEqual(["action-link-input", "action-link-output", "supplied-evidence", "action-opener"]);
+    expect(links).toEqual(["action-link-input", "action-link-output", "briefing-evidence-link", "action-opener"]);
+  });
+
+  it("hands the evidence page the documents its own links open, and only those that exist", () => {
+    const withOutput = render(() => <ActionCard part={part()} action={descriptor} layout="chat" projectId="project" slots={{ evidence: { project_id: "project", record_id: "with-output" } }} />);
+    open(withOutput.container);
+    fireEvent.click(withOutput.getByTestId("briefing-evidence-link"));
+    expect(briefingRecordLinks("with-output").map((link) => [link.label, link.document.pane])).toEqual([["Input", "action:row:input"], ["Output", "action:row:output"]]);
+    withOutput.unmount();
+
+    const silent = { ...part(), output: undefined };
+    const withoutOutput = render(() => <ActionCard part={silent} action={descriptor} layout="chat" projectId="project" slots={{ evidence: { project_id: "project", record_id: "without-output" } }} />);
+    open(withoutOutput.container);
+    fireEvent.click(withoutOutput.getByTestId("briefing-evidence-link"));
+    expect(briefingRecordLinks("without-output").map((link) => link.label)).toEqual(["Input"]);
   });
 
   it("shows nothing in its body that the descriptor and slots did not supply", () => {
@@ -332,6 +347,70 @@ describe("ActionCard", () => {
       cursor: undefined,
       activity_id: "act-1",
     });
+  });
+
+  it("caches settled receipt output by program revision and renders fresh bytes on a later revision or unversioned remount", async () => {
+    const receiptPage = (revision: number, text: string) => ({
+      program: { id: "prog-cache", state: "completed", activity_revision: revision },
+      executions: [
+        {
+          execution_id: `exec-${revision}`,
+          state: "completed",
+          status_code: 0,
+          outputs: [
+            { stream: "stdout", ref: `ref-${revision}`, size_bytes: text.length, complete: true, redacted: false, preview: text, preview_truncated: false, line_count: 1 },
+          ],
+        },
+      ],
+    });
+    const getCommandProgramReceipt = vi.fn()
+      .mockResolvedValueOnce(receiptPage(1, "output-v1\n"))
+      .mockResolvedValueOnce(receiptPage(2, "output-v2\n"))
+      .mockResolvedValueOnce(receiptPage(3, "unversioned-1\n"))
+      .mockResolvedValueOnce(receiptPage(4, "unversioned-2\n"));
+    const client = stubClient({ getCommandProgramReceipt });
+    const settledAction: CardAction = {
+      ...descriptor,
+      status: "done",
+      preview: { kind: "output", receipts: [{ program_id: "prog-cache", activity_id: "act-1" }] },
+    };
+    const partAtRev = (rev: number): ToolPartView => ({
+      ...part(),
+      commandProgram: { id: "prog-cache", state: "completed", activity_revision: rev } as NonNullable<ToolPartView["commandProgram"]>,
+    });
+
+    const first = render(() => <ActionCard part={partAtRev(1)} action={settledAction} layout="chat" sessionId="sess-1" client={client} />);
+    open(first.container);
+    await waitFor(() => expect(first.container.querySelector('[data-testid="action-preview"]')?.textContent).toContain("output-v1"));
+    expect(getCommandProgramReceipt).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    // Remounting at the same settled revision hits the cache.
+    const sameRev = render(() => <ActionCard part={partAtRev(1)} action={settledAction} layout="chat" sessionId="sess-1" client={client} />);
+    open(sameRev.container);
+    await waitFor(() => expect(sameRev.container.querySelector('[data-testid="action-preview"]')?.textContent).toContain("output-v1"));
+    expect(getCommandProgramReceipt).toHaveBeenCalledTimes(1);
+    sameRev.unmount();
+
+    // Remounting at a later revision bypasses the older entry and renders fresh bytes.
+    const nextRev = render(() => <ActionCard part={partAtRev(2)} action={settledAction} layout="chat" sessionId="sess-1" client={client} />);
+    open(nextRev.container);
+    await waitFor(() => expect(nextRev.container.querySelector('[data-testid="action-preview"]')?.textContent).toContain("output-v2"));
+    expect(getCommandProgramReceipt).toHaveBeenCalledTimes(2);
+    nextRev.unmount();
+
+    // Without an authoritative revision token, remounting always fetches fresh output.
+    const unversioned1 = render(() => <ActionCard part={part()} action={settledAction} layout="chat" sessionId="sess-1" client={client} />);
+    open(unversioned1.container);
+    await waitFor(() => expect(unversioned1.container.querySelector('[data-testid="action-preview"]')?.textContent).toContain("unversioned-1"));
+    expect(getCommandProgramReceipt).toHaveBeenCalledTimes(3);
+    unversioned1.unmount();
+
+    const unversioned2 = render(() => <ActionCard part={part()} action={settledAction} layout="chat" sessionId="sess-1" client={client} />);
+    open(unversioned2.container);
+    await waitFor(() => expect(unversioned2.container.querySelector('[data-testid="action-preview"]')?.textContent).toContain("unversioned-2"));
+    expect(getCommandProgramReceipt).toHaveBeenCalledTimes(4);
+    unversioned2.unmount();
   });
 
   it("indexes and searches folded tool part members", async () => {

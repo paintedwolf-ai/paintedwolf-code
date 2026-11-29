@@ -20,7 +20,7 @@ func reasoningRequest(excerpt string) briefing.Request {
 			reasoning.Item,
 		}}.Sealed()
 	plan := briefing.SectionPlan{ID: "purpose", Mode: briefing.Generated, Manifest: manifest, Prompt: briefing.Prompt{System: "s", User: reasoning.Text, MaxTokens: 60}, Quality: reasoning.Quality}
-	return briefing.Request{ProjectID: project, ProfileID: "tool_activity", Version: "1", TargetKey: "card", TargetKind: "activity",
+	return briefing.Request{ProjectID: project, ProfileID: "tool_activity", Version: "1", TargetKey: "card", TargetKind: briefing.TargetActivity,
 		ScopeFingerprint: "scope-card", Policy: briefing.QueuedPolicy, Sections: []briefing.SectionPlan{plan}}
 }
 

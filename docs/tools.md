@@ -1102,6 +1102,8 @@ their terminal setup.
 
 ### Command job lifecycle
 
+When offered, `command(until_complete=true)` parks the originating call if its program outlives the inline budget, then resumes that call with the terminal result. Use `wait(until_complete=true, conditions=...)` to follow handles you already have.
+
 A bounded foreground command may settle with captured output. A long-running command becomes a durable job reference with process-local control: spawn under the compiled confinement profile; record the handle and `owner_ref`; expose bounded output reads and an explicit stop action; settle on exit, stop, session teardown, or interruption. The host stops only processes it launched; process discovery by command-line or binary name is never authority.
 
 `command_stop` reports `stop_requested` separately from `running`. Request stop once, then wait or read the handle until it settles; a kill request is not proof of exit.

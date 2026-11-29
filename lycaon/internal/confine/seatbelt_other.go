@@ -7,6 +7,11 @@ import "fmt"
 // Available reports whether per-command confinement is enforced.
 func Available() bool { return false }
 
+// SupportedRoutes captures the routes admitted by the current platform boundary.
+func SupportedRoutes() RouteSupport {
+	return RouteSupport{}
+}
+
 func renderProfile(Confinement) (string, error) {
 	return "", fmt.Errorf("per-command sandbox not implemented on this platform")
 }

@@ -939,6 +939,12 @@ components:
       $ref: components/schemas/project/briefings.yaml#/components/schemas/BriefingLinkedIntent
     BriefingOutcome:
       $ref: components/schemas/project/briefings.yaml#/components/schemas/BriefingOutcome
+    BriefingFailureStage:
+      $ref: components/schemas/briefing-failure-stage.generated.yaml#/components/schemas/BriefingFailureStage
+    BriefingFailureKind:
+      $ref: components/schemas/briefing-failure-kind.generated.yaml#/components/schemas/BriefingFailureKind
+    BriefingSectionFailure:
+      $ref: components/schemas/project/briefings.yaml#/components/schemas/BriefingSectionFailure
     BriefingSnapshot:
       $ref: components/schemas/project/briefings.yaml#/components/schemas/BriefingSnapshot
     BriefingEvent:

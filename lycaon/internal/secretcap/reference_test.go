@@ -100,3 +100,41 @@ func TestResolveFailsClosedForCompleteUnknownReferences(t *testing.T) {
 		t.Fatalf("unknown reference = %#v, %v", out, err)
 	}
 }
+
+func TestResolveKeepsChatReferencesWithinTheirOwningStore(t *testing.T) {
+	owner, _, _ := testService(t)
+	neighbor, _, _ := testService(t)
+	chat := ResolveContext{ProjectID: testdbseed.DefaultProjectID, ChatSessionID: "root-1"}
+	capability, err := owner.Generate(t.Context(), GenerateRequest{
+		ProjectID: chat.ProjectID, ChatSessionID: chat.ChatSessionID, SessionID: chat.ChatSessionID,
+		OperationID: "isolation", Name: "fixture", Scope: ScopeChat,
+	})
+	testutil.FailErr(t, "generate isolated chat capability", err)
+	input := map[string]any{"value": capability.Reference}
+	eligible, err := owner.Resolve(t.Context(), input, chat)
+	testutil.FailErr(t, "resolve in the owning chat", err)
+	if eligible == nil || !eligible.Binds("/value") {
+		t.Fatal("the permitted reference did not bind its argument")
+	}
+	eligible.Finish(t.Context())
+
+	for _, tc := range []struct {
+		name    string
+		service *Service
+		access  ResolveContext
+		args    map[string]any
+		want    error
+	}{
+		{"sibling-chat", owner, ResolveContext{ProjectID: chat.ProjectID, ChatSessionID: "root-2"}, input, ErrNotVisible},
+		{"other-project", owner, ResolveContext{ProjectID: "another-project", ChatSessionID: chat.ChatSessionID}, input, ErrNotVisible},
+		{"other-host", neighbor, chat, input, ErrNotFound},
+		{"mixed-references", owner, chat, map[string]any{"values": []any{capability.Reference, secretmatch.ReferenceToken(referenceTestID)}}, ErrNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved, err := tc.service.Resolve(t.Context(), tc.args, tc.access)
+			if resolved != nil || !errors.Is(err, tc.want) {
+				t.Fatalf("resolution available: %t, error %v, want %v", resolved != nil, err, tc.want)
+			}
+		})
+	}
+}
