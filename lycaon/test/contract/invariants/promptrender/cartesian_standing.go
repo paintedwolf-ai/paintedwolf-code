@@ -54,6 +54,9 @@ func runCoordinatorPromptAndProcedureMatrix(
 	for idx, cp := range pairs {
 		st, auth := cp.state, cp.auth
 		sum.markCase("coordinator:" + st.ID)
+		if st.PackOverlayID == "stock" {
+			checkPythonFloor("coordinator:"+st.ID, auth, sum)
+		}
 		if st.SessionMode == api.SessionModeAgent && st.RootCount == 0 && st.WorkflowState == hoststate.WorkflowWorkersInFlight {
 			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["pack_board"] {
 				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q pack_board=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["pack_board"]))
@@ -567,6 +570,9 @@ func runWorkerPersonaAndInjectMatrix(
 	for idx, wp := range pairs {
 		ws, auth := wp.ws, wp.auth
 		sum.markCase("worker:" + ws.ID)
+		if ws.Overlay.ID == "stock" {
+			checkPythonFloor("worker:"+ws.ID, auth, sum)
+		}
 		mutInAsk := ws.ParentSessionMode == api.SessionModeAsk && ws.MutationCapable
 		wEngine := engineForOverlay(s, ws.Overlay)
 		wRev := s.Catalog.Revision
