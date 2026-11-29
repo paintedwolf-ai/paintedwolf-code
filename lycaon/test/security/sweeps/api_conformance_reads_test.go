@@ -141,7 +141,10 @@ func (s *conformanceSweep) observedRead(ctx context.Context, req conformanceRequ
 			return s.send(ctx, req), nil
 		}
 	}
-	finishRequest := s.effects.measure.begin("observedReadRequest")
+	finishRequest := func() {}
+	if effects, ok := s.effects.(*hostEffects); ok {
+		finishRequest = effects.measure.begin("observedReadRequest")
+	}
 	ex := s.send(ctx, req)
 	finishRequest()
 	changes, err := s.effects.since(ctx, mark)
