@@ -368,6 +368,11 @@ func TestEvidenceSuppliedFieldsNeverWeakenToGroundedInvariant(t *testing.T) {
 			if bound.Verdict != evidence.VerdictBound || bound.Handle != "read#1" {
 				t.Errorf("case %d stale hint got %+v, want bound on read#1", i, bound)
 			}
+			pathOnly := evidence.Resolve(roots, evidence.Triple{Path: path}, evUnique, "read#99")
+			if pathOnly.Verdict != evidence.VerdictTraced || pathOnly.Handle != "read#1" {
+				t.Errorf("case %d stale hint with path-only input got %+v, want traced on read#1", i, pathOnly)
+			}
+
 			// Exact matching hint => VerdictMatched.
 			exact := evidence.Resolve(roots, triple, evUnique, "read#1")
 			if exact.Verdict != evidence.VerdictMatched || exact.Handle != "read#1" {
