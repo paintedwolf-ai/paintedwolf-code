@@ -47,6 +47,14 @@ var conditionConstraints = []interactions.AtomConstraint{
 		Source: "test/contract/invariants/promptrender/condition_ledger.go:renderRecipient partitions renders by is_coordinator"},
 	{Atom: "is_coordinator", Recipient: interactions.RecipientWorker, Fixed: true, Value: independence.False,
 		Source: "test/contract/invariants/promptrender/condition_ledger.go:renderRecipient partitions renders by is_coordinator"},
+	{Atom: "profile_can_request.task", Implies: "profile_has_request_tools", Recipient: interactions.RecipientCoordinator,
+		Source: "prompts/requestable_tools.go:requestableToolSet admits deferred tools only when request_tools is offered"},
+	{Atom: "profile_command_external_exec", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
+	{Atom: "profile_command_external_exec", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
+	{Atom: "profile_command_mutation", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
+	{Atom: "profile_command_mutation", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
+	{Atom: "profile_command_network_egress", Implies: "profile_has_command", Recipient: interactions.RecipientCoordinator, Source: srcCommandEffects},
+	{Atom: "profile_command_network_egress", Implies: "profile_has_command", Recipient: interactions.RecipientWorker, Source: srcCommandEffects},
 	{Atom: "has_git", Implies: "has_any_git_root", Recipient: interactions.RecipientCoordinator, Source: srcGitFacts},
 	{Atom: "has_git", Implies: "has_any_git_root", Recipient: interactions.RecipientWorker, Source: srcGitFacts},
 	{Atom: "paintedwolf.command_loadable_without_schema", Implies: admittedProcessFieldsEmpty, Recipient: interactions.RecipientCoordinator, Source: srcLoaderOnly},
@@ -87,6 +95,8 @@ const (
 	admittedProcessFieldsEmpty = "size(paintedwolf.admitted_process_capability_fields) == 0"
 	srcLoaderOnly              = "internal/tools/recovery_form_facts.go:registerCommandFormRecoveryFacts admits capability fields only when command accepts its command field, which a loader-only command without a schema does not"
 )
+
+const srcCommandEffects = "internal/prompts/reader_facts.go calls commandEffectFlags with offeredSet[command], which is required for every command effect"
 
 const srcGitFacts = "internal/session/readerfacts/resolver.go:gitFacts starts hasAnyGit at hasGit, so the any-root fact includes the primary root"
 
@@ -376,6 +386,13 @@ func (g *oarCaseGenerator) derived(site interactions.ConditionSite, recipient st
 	switch g.producer.Anchor(site.ID) {
 	case oar.AnchorToolPost:
 		c.Joints = append(c.Joints, casegen.ZeroUnless(site.Atoms, logic, "paintedwolf.confine_applied", oarproducers.ConfineFacts(), srcConfine)...)
+		identityCause, socketPresent := `paintedwolf.ssh_failure_cause == "agent_identities_requested"`, `paintedwolf.ssh_agent_socket != ""`
+		if slices.Contains(site.Atoms, identityCause) && slices.Contains(site.Atoms, socketPresent) {
+			c.Implications = append(c.Implications, independence.Implication{
+				If: identityCause, Then: socketPresent,
+				Source: "gitcmd/ssh_recovery.go:evaluateMediatedGitSSH publishes agent_identities_requested only with a nonempty requestedAgent",
+			})
+		}
 
 	}
 	c.Fixed = append(c.Fixed, g.producer.SelectorFixed(site.ID, site.Atoms)...)

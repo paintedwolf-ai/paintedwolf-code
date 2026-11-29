@@ -173,12 +173,16 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 	for _, oar := range []string{"block:APPROVAL_RULE_DENIED", "warn:SANDBOX_TRY_READ_PATH", "nudge:AMBIENT_GROUNDING_ESCALATED"} {
 		labels = append(labels, "oar:"+oar)
 	}
-	knobs := []casegen.Knob{indexKnob("source", []string{casegen.AnyFact}, labels)}
+	knobs := []casegen.Knob{
+		indexKnob("rep", []string{casegen.AnyFact}, labels),
+		{Name: "command_state", Facts: []string{"execution", "execution.not_started", "execution.active", "execution.observed"}, Values: []any{"", "not_started", "active", "observed"}},
+		{Name: "command_effects", Facts: []string{"execution.has_effects"}, Values: []any{1, 0}},
+	}
 	formatter := guidance.NewStaticRejectFormatter(hints)
 	return []guidanceCase{{
 		unit: "guidance/reject/_reject.md", recipient: unscopedRecipient, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
-			label := labels[knobValue[int](knobs, set, "source")]
+			label := labels[knobValue[int](knobs, set, "rep")]
 			if code, ok := strings.CutPrefix(label, "hint:"); ok {
 				text, err := formatter.Format(code, map[string]any{})
 				if err != nil {
@@ -187,7 +191,18 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 				return guidanceRender{text: text, recipientless: true}, nil
 			}
 			effect, code, _ := strings.Cut(strings.TrimPrefix(label, "oar:"), ":")
-			text, err := guidance.RenderPolicyCopy(ctx, code, effect, map[string]string{"what": "The call was refused.", "cause": "A rule matched.", "fix": "Adjust the call."}, nil)
+			var details map[string]any
+			if state := knobValue[string](knobs, set, "command_state"); state != "" {
+				started, completed := 1, knobValue[int](knobs, set, "command_effects")
+				if state == "not_started" {
+					started, completed = 0, 0
+				}
+				details = map[string]any{
+					"tool": "command", "command_execution": state, "program_executed_children": started,
+					"program_completed_effects": completed, "program_uncertain_effects": 0,
+				}
+			}
+			text, err := guidance.RenderPolicyCopy(ctx, code, effect, map[string]string{"what": "The call was refused.", "cause": "A rule matched.", "fix": "Adjust the call."}, details)
 			if err != nil {
 				return guidanceRender{}, err
 			}
@@ -346,7 +361,8 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	seen := map[string]bool{}
 	for _, wr := range e.wReps {
 		key := offers(wr.auth, "wait", "command_output", "command_stop", "held_result", "held_stop")
-		if wr.ws.Overlay.ID == "stock" && slices.Contains(wr.auth.Offered, "command") && !seen[key] {
+		commandReachable := slices.Contains(wr.auth.Offered, "command") || slices.Contains(wr.auth.Reader.Requestable(), "command")
+		if commandReachable && !seen[key] {
 			seen[key] = true
 			workers = append(workers, wr)
 		}

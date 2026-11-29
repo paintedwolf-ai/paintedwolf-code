@@ -79,7 +79,9 @@ func (p *profileCaseProducer) Knobs(site, recipient string) []casegen.Knob {
 		return nil
 	}
 	knobs := readerKnobs(p.siteFacts(site))
-	if !slices.ContainsFunc(knobs, func(k casegen.Knob) bool { return strings.HasPrefix(k.Name, "tool:") }) {
+	if !slices.ContainsFunc(knobs, func(k casegen.Knob) bool {
+		return strings.HasPrefix(k.Name, "tool:") || strings.HasPrefix(k.Name, "schema:")
+	}) {
 		return nil
 	}
 	return knobs
@@ -88,7 +90,9 @@ func (p *profileCaseProducer) Knobs(site, recipient string) []casegen.Knob {
 // Run renders the recipient's standing text for the case once and returns the
 // evaluations of site.
 func (p *profileCaseProducer) Run(ctx context.Context, site, recipient, id string, knobs []casegen.Knob, s casegen.Setting) ([]casegen.Vector, error) {
-	key := recipient + "|" + standingTemplates(site) + "|" + casegen.Label(knobs, s)
+	facts := p.siteFacts(site)
+	slices.Sort(facts)
+	key := recipient + "|" + standingTemplates(site) + "|" + strings.Join(facts, ",") + "|" + casegen.Label(knobs, s)
 	conds, done := p.rendered[key]
 	if !done {
 		var err error
