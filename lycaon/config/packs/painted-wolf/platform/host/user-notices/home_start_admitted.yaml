@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+title: The first prompt was already sent
+message: This submission already sent its first prompt.
+suggested_action: Open the chat to follow its progress.
+scenarios:
+  - id: default
+    vars: {}

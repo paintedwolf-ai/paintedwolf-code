@@ -145,8 +145,12 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := h.deps.Store.Get(r.Context(), chi.URLParam(r, "launch_id"), caller.ID)
+	if errors.Is(err, homestart.ErrNotFound) {
+		h.responses.Fail(w, wire.ApiErrorCodeHomeStartNotFound, "no Home start under this launch id")
+		return
+	}
 	if err != nil {
-		h.writeError(w, r, err)
+		h.responses.InternalError(w, r, err)
 		return
 	}
 	h.writeRecord(w, r, http.StatusOK, rec)

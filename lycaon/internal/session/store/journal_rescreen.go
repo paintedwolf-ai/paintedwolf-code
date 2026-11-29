@@ -18,10 +18,11 @@ type journalRow struct {
 // MigratePromptRecovery seals pre-envelope rows before recovery and API traffic.
 func MigratePromptRecovery(ctx context.Context, database *db.Store, dir string) error {
 	err := db.MigrateRecoveryStorage(ctx, database, "prompt-inputs-v2", func(ctx context.Context, tx *sql.Tx) (bool, error) {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO messages_fts(messages_fts,rank) VALUES('secure-delete',1)"); err != nil {
+		queries := db.New(tx)
+		if err := queries.EnableMessagesFTSSecureDelete(ctx); err != nil {
 			return false, err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO evidence_fts(evidence_fts,rank) VALUES('secure-delete',1)"); err != nil {
+		if err := queries.EnableEvidenceFTSSecureDelete(ctx); err != nil {
 			return false, err
 		}
 		var aead cipher.AEAD

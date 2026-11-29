@@ -103,7 +103,7 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 		out.Authorized, out.permit = true, permit
 		return out, nil
 	}
-	out.sandboxAskResolution, err = review(ctx, sandboxAskRequest{
+	answer, err := review(ctx, sandboxAskRequest{
 		Gate: runtime, Checkpoints: b.Checkpoints, Authz: b.Authz,
 		InvokingSessionID: in.identity.SessionID, ProjectID: in.identity.ProjectID, ToolCallID: in.identity.ToolCallID,
 		Key: "control-plane/" + digest, Tool: capability,
@@ -112,7 +112,8 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 			return buildControlPlaneCard(in, action, binding, digest)
 		},
 	})
-	if err != nil || !out.Authorized {
+	out.sandboxAskResolution = answer
+	if err != nil || !answer.Authorized {
 		return out, err
 	}
 	permit := runtime.ControlPlaneAccess(in.identity, binding, digest)
