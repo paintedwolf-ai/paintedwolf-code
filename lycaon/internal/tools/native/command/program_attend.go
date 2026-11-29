@@ -206,22 +206,14 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	e.call.detach()
 	settleCtx := context.WithoutCancel(callCtx)
+	settlement := &parkedSettlement{parked: parked}
 	go func() {
 		<-ending.done
-		r.recordParkedRun(settleCtx, run)
-		r.recordDetachedEffects(settleCtx, run)
-		content, err := ending.content()
-		if err == nil && r.PostTool != nil && run.tc.Effects.Out != nil {
-			if sess, sessErr := r.Sessions.Get(settleCtx, run.tc.Identity.SessionID); sessErr == nil && sess != nil {
-				var facts guidance.ToolResultFacts
-				run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-					facts = out.Facts
-				})
-				content, _ = r.PostTool(settleCtx, sess, run.tool, run.envelope, content, 0, facts)
-			}
+		if settlement.claim() {
+			r.settleParked(settleCtx, run, ending, parked)
 		}
-		parked.Settle(settleCtx, content, err)
 	}()
+	e.stages.onHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, settlement) })
 	if out := e.callTC.Effects.Out; out != nil {
 		out.MergeChild(run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
 		if receipt, err := r.Recorder.ActivitySummary(callCtx, run.tc.Identity.SessionID, programID); err == nil {

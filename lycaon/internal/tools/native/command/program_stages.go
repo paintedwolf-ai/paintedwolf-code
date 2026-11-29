@@ -20,6 +20,8 @@ type stageTracker struct {
 	attach  func(bgprocess.ProgramStage) stageSettler
 	held    []*heldStage
 	history bgprocess.ProgramHistory
+	// refused runs once when a held stage reports a refusal.
+	refused func()
 }
 
 type heldStage struct {
@@ -46,13 +48,68 @@ func attachProgramStage(ctx context.Context, stage bgprocess.ProgramStage) stage
 		return func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation) {}
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.attach != nil {
+		defer t.mu.Unlock()
 		return t.attach(stage)
 	}
 	held := &heldStage{stage: stage}
 	t.held = append(t.held, held)
+	t.mu.Unlock()
+	if lease := stage.Lease; lease != nil {
+		lease.OnRefusal(func() {
+			if actionable(lease.Refusals()) {
+				t.heldRefused()
+			}
+		})
+		if actionable(lease.Refusals()) {
+			t.heldRefused()
+		}
+	}
 	return t.settleHeld(held)
+}
+
+// actionable reports a refusal some capability request opens. A floor no
+// approval opens gives a parked program nothing to recover with.
+func actionable(refusals confine.SandboxRefusals) bool {
+	for _, refusal := range refusals.Refusals {
+		if refusal.Recovery != "" && refusal.Recovery != confine.RecoverNone {
+			return true
+		}
+	}
+	return false
+}
+
+// onHeldRefusal runs fn once, on its own goroutine, when a stage held for a
+// job that does not exist yet reports an actionable refusal, including one
+// already reported.
+func (t *stageTracker) onHeldRefusal(fn func()) {
+	t.mu.Lock()
+	if t.attach != nil {
+		t.mu.Unlock()
+		return
+	}
+	t.refused = fn
+	refused := false
+	for _, held := range t.held {
+		refused = refused || (held.stage.Lease != nil && actionable(held.stage.Lease.Refusals()))
+	}
+	t.mu.Unlock()
+	if refused {
+		t.heldRefused()
+	}
+}
+
+func (t *stageTracker) heldRefused() {
+	t.mu.Lock()
+	fn := t.refused
+	if t.attach != nil {
+		fn = nil
+	}
+	t.refused = nil
+	t.mu.Unlock()
+	if fn != nil {
+		go fn()
+	}
 }
 
 func (t *stageTracker) settleHeld(held *heldStage) stageSettler {
