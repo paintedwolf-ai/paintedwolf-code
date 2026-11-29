@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -48,6 +49,17 @@ func (e *Metadata) argsSchemaFor(ctx context.Context, sessionID, tool string) ma
 		}
 	}
 	return nil
+}
+
+func (e *Metadata) invocationArgsSchema(ctx context.Context, sessionID, tool string, filter platform.ToolFilter) map[string]any {
+	schema := e.argsSchemaFor(ctx, sessionID, tool)
+	if schema == nil {
+		return schema
+	}
+	if tool == "command" && !e.ProfileCanPark(ctx, filter) {
+		return tools.PruneCommandParkSchema(schema)
+	}
+	return schema
 }
 
 // List returns tools from the underlying registry filtered by profile when set.
@@ -108,8 +120,21 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
 			meta.ArgsSchema = tools.PruneCommandProgressSchema(meta.ArgsSchema)
 		}
+		if !e.ProfileCanPark(ctx, filter) {
+			meta.ArgsSchema = tools.PruneCommandParkSchema(meta.ArgsSchema)
+		}
 	}
 	return meta
+}
+
+// ProfileCanPark reports whether the request can wait on its originating command.
+func (e *Metadata) ProfileCanPark(ctx context.Context, filter platform.ToolFilter) bool {
+	if e == nil || e.policy == nil || filter.ProfileID == "" {
+		return false
+	}
+	conditions, ok := e.policy.(interface{ WaitConditions(string) []string })
+	return ok && e.toolVisibleForFilter(ctx, filter, "wait") &&
+		slices.Contains(conditions.WaitConditions(filter.ProfileID), "process_done")
 }
 
 func pruneWatchSchema(schema map[string]any, allowed []string, profileID string, filter platform.ToolFilter) map[string]any {
