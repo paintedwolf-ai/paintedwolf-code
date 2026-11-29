@@ -17,6 +17,7 @@ import (
 type Store struct {
 	db      storedb.Handle
 	dataDir string
+	memory  bool
 	keyMu   sync.Mutex
 	key     cipher.AEAD
 	people  *peoplestore.Store
@@ -27,7 +28,8 @@ func NewStore(database storedb.Handle) *Store {
 }
 
 func NewStoreAt(database storedb.Handle, dataDir string) *Store {
-	return &Store{db: database, dataDir: dataDir, people: peoplestore.New(database)}
+	located, ok := database.(interface{ DataDir() string })
+	return &Store{db: database, dataDir: dataDir, memory: ok && located.DataDir() == "" && dataDir == "", people: peoplestore.New(database)}
 }
 
 func (s *Store) get(ctx context.Context, query string, args ...any) (*Document, error) {
