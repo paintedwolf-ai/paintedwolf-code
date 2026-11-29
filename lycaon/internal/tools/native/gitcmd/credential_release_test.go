@@ -144,8 +144,16 @@ func TestEvaluateGitSSHRecoveryRequiresSigningWitness(t *testing.T) {
 				}},
 			},
 		}
-		if obs, refusals, suppress := evaluateGitSSHRecovery(t.Context(), launch); obs != nil || refusals != nil || !suppress {
-			t.Fatalf("%s: recovery=%+v refusals=%+v suppress=%v without a signing witness", cause, obs, refusals, suppress)
+		obs, refusals, suppress := evaluateGitSSHRecovery(t.Context(), launch)
+		if refusals != nil || !suppress {
+			t.Fatalf("%s: refusals=%+v suppress=%v without a signing witness", cause, refusals, suppress)
+		}
+		if cause == confine.GitTransportCauseEstablished {
+			if obs == nil || obs.Cause != confine.SSHFailureRemoteOperation || obs.AgentSocket != "" {
+				t.Fatalf("established transport: want generic remote failure without an agent hint, got %+v", obs)
+			}
+		} else if obs != nil {
+			t.Fatalf("%s: pre-authentication failure yielded SSH recovery %+v", cause, obs)
 		}
 	}
 }
@@ -203,6 +211,7 @@ func TestALaunchRefusalSettlesTheNetworkCommandAsFailed(t *testing.T) {
 	h := newHarness(t)
 	origin := h.bareRemote(t, "origin.git")
 	h.git("remote", "add", "origin", origin)
+	h.approveLocalPaths(false, origin)
 	h.owners.Launch = func(context.Context, tools.ToolContext, string, string, []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
 		return exec.LaunchPlan{}, nil, errors.New("launch refused")
 	}
