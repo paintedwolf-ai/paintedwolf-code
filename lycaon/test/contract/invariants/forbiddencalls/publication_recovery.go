@@ -61,7 +61,7 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 	seen := map[*types.Func]bool{}
 
 	for _, f := range pkg.Files {
-		for _, decl := range f.AST.Decls {
+		for _, decl := range f.Syntax().Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
 				continue

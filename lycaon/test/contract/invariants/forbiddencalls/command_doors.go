@@ -41,7 +41,7 @@ var commandDoors = []invariants.Invariant{{
 					r.Report("%s dot-imports %s: external process starts must route through ExternalStages.Launch", f.Rel, pkg)
 				}
 			}
-			f.Selectors(f.AST, func(sel *ast.SelectorExpr, pkg, name string) {
+			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
 				if !slices.Contains(commandExternalStartRefs[pkg], name) {
 					return
 				}
@@ -64,7 +64,7 @@ var commandDoors = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, pkg := range r.TypedPackages("internal/commandprogram", "internal/tools/native/command") {
 			for _, f := range pkg.Files {
-				ast.Inspect(f.AST, func(n ast.Node) bool {
+				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 					sel, ok := n.(*ast.SelectorExpr)
 					if !ok {
 						return true
