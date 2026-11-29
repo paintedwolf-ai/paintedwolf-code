@@ -2,7 +2,6 @@ package capabilityrequest
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -13,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // Direct-IP declaration bounds.
@@ -44,6 +44,9 @@ const MaxLocalListenPorts = 8
 // MaxReadPaths bounds the exact protected paths in one capability request.
 const MaxReadPaths = 32
 
+// MaxWriteRoots bounds the write roots in one capability request.
+const MaxWriteRoots = 32
+
 // MaxLoopbackConnectPorts bounds capability_request.loopback_connect.ports.
 const MaxLoopbackConnectPorts = 8
 
@@ -60,8 +63,8 @@ type CapabilityRequest struct {
 	LocalListen *LocalListenRequest
 	// LoopbackConnect is non-nil when the model asked to connect to a local service (including {}).
 	LoopbackConnect *LoopbackConnectRequest
-	// WriteRoot is an explicit absolute root requested before the process starts.
-	WriteRoot string
+	// WriteRoots lists absolute write roots requested before the process starts.
+	WriteRoots []string
 	// ReadPaths lists exact protected paths this invocation must read.
 	ReadPaths []string
 }
@@ -155,20 +158,20 @@ func ParseCapabilityRequest(args map[string]any) (*CapabilityRequest, *toolrejec
 		out.LoopbackConnect = connect
 	}
 	if rootRaw, ok := obj["write_root"]; ok {
-		root, reject := parseWriteRoot(rootRaw)
+		roots, reject := parsePathSet(rootRaw, "write_root", MaxWriteRoots, "write_root must name between one and 32 absolute paths")
 		if reject != nil {
 			return nil, reject
 		}
-		out.WriteRoot = root
+		out.WriteRoots = roots
 	}
 	if pathRaw, ok := obj["read_path"]; ok {
-		paths, reject := parseReadPaths(pathRaw)
+		paths, reject := parsePathSet(pathRaw, "read_path", MaxReadPaths, "read_path must name between one and 32 exact protected paths")
 		if reject != nil {
 			return nil, reject
 		}
 		out.ReadPaths = paths
 	}
-	if !out.ProcessControl && !out.CredentialStore && !out.HostExecution && len(out.HostResources) == 0 && len(out.SocketPaths) == 0 && out.DirectIP == nil && out.LocalListen == nil && out.LoopbackConnect == nil && out.WriteRoot == "" && len(out.ReadPaths) == 0 {
+	if !out.ProcessControl && !out.CredentialStore && !out.HostExecution && len(out.HostResources) == 0 && len(out.SocketPaths) == 0 && out.DirectIP == nil && out.LocalListen == nil && out.LoopbackConnect == nil && len(out.WriteRoots) == 0 && len(out.ReadPaths) == 0 {
 		return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
 			"reason": "capability_request requires at least one declared capability",
 		})
@@ -201,23 +204,19 @@ func CanonicalArguments(args map[string]any) map[string]any {
 	return out
 }
 
-func parseWriteRoot(raw any) (string, *toolrejection.ToolReject) {
-	return parseCapabilityPath(raw, "write_root")
-}
-
-func parseReadPaths(raw any) ([]string, *toolrejection.ToolReject) {
+func parsePathSet(raw any, capability string, limit int, limitError string) ([]string, *toolrejection.ToolReject) {
 	values, isList := raw.([]any)
 	if !isList {
 		values = []any{raw}
 	}
-	if len(values) == 0 || len(values) > MaxReadPaths {
+	if len(values) == 0 || len(values) > limit {
 		return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
-			"reason": "read_path must name between one and 32 exact protected paths", "capability": "read_path",
+			"reason": limitError, "capability": capability,
 		})
 	}
 	paths := make([]string, 0, len(values))
 	for _, value := range values {
-		path, reject := parseCapabilityPath(value, "read_path")
+		path, reject := parseCapabilityPath(value, capability)
 		if reject != nil {
 			return nil, reject
 		}

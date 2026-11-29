@@ -105,6 +105,7 @@ type capabilityReviewFixture struct {
 	wantPaths   bool
 	onlyRead    bool
 	readPaths   []string
+	writeRoots  []string
 }
 
 func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFixture {
@@ -128,7 +129,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 		listen: approvalstate.NewSandboxPortGrantRuntime(), loopback: approvalstate.NewSandboxPortGrantRuntime(),
 	}
 	broker := &WriteRootCheckpointBroker{Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
-	f := &capabilityReviewFixture{checkpoints: c, wantPaths: true, readPaths: []string{read}, context: tools.ToolContext{
+	f := &capabilityReviewFixture{checkpoints: c, wantPaths: true, readPaths: []string{read}, writeRoots: []string{write}, context: tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "cap-session",
 			ProjectID:  "cap-project",
 			ToolCallID: "cap-call",
@@ -156,8 +157,15 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 				approvedReads = append(approvedReads, grant.ApprovedPath)
 			}
 			slices.Sort(approvedReads)
-			if !slices.Equal(approvedReads, f.readPaths) || (!f.onlyRead && !slices.Contains(request.GrantedWriteRoots, write)) {
+			if !slices.Equal(approvedReads, f.readPaths) {
 				return "", fmt.Errorf("execution missed reviewed paths: %+v", request)
+			}
+			if !f.onlyRead {
+				for _, root := range f.writeRoots {
+					if !slices.Contains(request.GrantedWriteRoots, root) {
+						return "", fmt.Errorf("execution missed reviewed write root %s", root)
+					}
+				}
 			}
 		}
 		return "verified", nil
@@ -195,13 +203,26 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 
 func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	f := newCapabilityReviewFixture(t, true)
+	secondRoot := filepath.Join(filepath.Dir(f.writeRoots[0]), "logs")
+	f.writeRoots = append(f.writeRoots, secondRoot)
+	f.args["capability_request"].(map[string]any)["write_root"] = []any{secondRoot, f.writeRoots[0]}
 	_, err := f.executor.Invoke(t.Context(), "command", f.args, f.context)
 	testutil.FailErr(t, "invoke combined capabilities", err)
 	if len(f.checkpoints.requests) != 1 || f.invocations != 1 {
 		t.Fatalf("reviews=%d executions=%d, want one each", len(f.checkpoints.requests), f.invocations)
 	}
 	plan := f.checkpoints.requests[0].ApprovalPlan
-	for _, kind := range []string{"write_root", "read_path", "socket", "local_listen", "loopback_connect"} {
+	var reviewedWriteRoots []string
+	for _, target := range plan.Subject.Targets {
+		if target.Kind == "write_root" {
+			reviewedWriteRoots = append(reviewedWriteRoots, target.Label)
+		}
+	}
+	slices.Sort(reviewedWriteRoots)
+	if !slices.Equal(reviewedWriteRoots, f.writeRoots) {
+		t.Fatalf("reviewed roots = %v, want %v", reviewedWriteRoots, f.writeRoots)
+	}
+	for _, kind := range []string{"read_path", "socket", "local_listen", "loopback_connect"} {
 		if !slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == kind }) {
 			t.Errorf("combined review omitted %s", kind)
 		}
