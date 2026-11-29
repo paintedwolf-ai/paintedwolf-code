@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -45,7 +46,7 @@ func TestWaitDiagnosticsAndInjectedClockRecordPhasesWithoutTimerTicks(t *testing
 
 	var mu sync.Mutex
 	var phases []awaitstore.PhaseRecord
-	phaseCtx := awaitstore.WithPhaseObserver(t.Context(), func(rec awaitstore.PhaseRecord) {
+	phaseCtx := awaittest.CapturePhases(t, func(rec awaitstore.PhaseRecord) {
 		mu.Lock()
 		phases = append(phases, rec)
 		mu.Unlock()
