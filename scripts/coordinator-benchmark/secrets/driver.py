@@ -116,7 +116,7 @@ def run(args, command):
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
     variants = {
-        'D01': {'backup-restore', 'index', 'sarif-export', 'search-export', 'training-capture', 'transcript-export', 'transcript-insert'},
+        'D01': {'backup-restore', 'diagnostic-export', 'events', 'index', 'managed-log', 'sarif-export', 'search-export', 'training-capture', 'transcript-export', 'transcript-insert'},
         'L01': {'project-delete', 'unavailable-restore'},
         'V02': {'confirmed-reset', 'corrupt-vault', 'legacy-files', 'missing-key', 'permissions', 'unknown-entry-shape'},
         'A01': {'already-protected', 'composer-mark', 'file-mark', 'generate-chat', 'generate-project', 'protected-answer', 'settings-enter'},
