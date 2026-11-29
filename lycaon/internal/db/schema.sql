@@ -709,6 +709,9 @@ CREATE TABLE IF NOT EXISTS sessions (
         upgraded_from_ask IN (0, 1, 2) AND
         (upgraded_from_ask = 0 OR (parent_session_id IS NULL AND id = root_session_id AND mode = 'agent' AND started = 1))
     ),
+    scratch_name TEXT NOT NULL DEFAULT '' CHECK (
+        scratch_name = '' OR (length(scratch_name) = 10 AND scratch_name NOT GLOB '*[^a-z2-7]*')
+    ),
     CHECK (
         (provider_id IS NULL AND model IS NULL) OR
         (provider_id IS NOT NULL AND model IS NOT NULL AND
@@ -733,6 +736,7 @@ BEGIN
     SELECT RAISE(ABORT, 'session ownership is immutable');
 END;
 CREATE INDEX IF NOT EXISTS idx_sessions_root_session ON sessions(root_session_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_scratch_name ON sessions(scratch_name) WHERE scratch_name != '';
 
 CREATE TRIGGER IF NOT EXISTS sessions_child_shares_root
 BEFORE INSERT ON sessions

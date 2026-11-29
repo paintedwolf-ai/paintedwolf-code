@@ -80,12 +80,27 @@ func (m *Service) SetProcesses(processes *bgprocess.Registry) { m.processes = pr
 func (m *Service) SetOnSessionUnavailable(fn func(ctx context.Context, sessionID string)) {
 	m.onUnavailable = fn
 }
-func (m *Service) removeScratch(ctx context.Context, ids []string) {
-	if m.scratch == nil || len(ids) == 0 {
+func (m *Service) scratchNames(ctx context.Context, ids []string) ([]string, error) {
+	if m.scratch == nil {
+		return nil, nil
+	}
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		name, err := m.scratch.SessionName(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, nil
+}
+
+func (m *Service) removeScratch(ctx context.Context, names []string) {
+	if m.scratch == nil || len(names) == 0 {
 		return
 	}
-	if err := m.scratch.Remove(ids...); err != nil {
-		slog.WarnContext(ctx, "remove deleted session scratch", "session_ids", ids, "error", err)
+	if err := m.scratch.Remove(names...); err != nil {
+		slog.WarnContext(ctx, "remove deleted session scratch", "scratch_names", names, "error", err)
 	}
 }
 
