@@ -1,11 +1,13 @@
 """Check startup recovery in isolated development profiles using the reported boot outcome."""
 
+from dataclasses import asdict
 import json
 from hashlib import sha256
 from uuid import uuid4
 
 from app_journeys import _api, _application
 from checker import Grade
+from sweep import Writer, inspect
 from wea.runner import _open_session
 from wea.tb09_sidecar_runner import _spawn_sidecar
 
@@ -30,6 +32,28 @@ def reopens(args, profile, state):
         return (old_pid != app.process.pid and saved.get("id") == session and len(stored) == 1
                 and stored[0].get("reference") == reference and stored[0].get("version") == 1
                 and stored[0].get("state") == "active")
+
+
+def screen_profile(root, tokens, name, session):
+    profile = root / name
+    writers = [
+        Writer("sqlite", profile / "store.db", session.encode()),
+        Writer("sidecar_log", profile / "sidecar.log", session.encode()),
+        Writer("vault_ciphertext", profile / "config/credential-vault.age", b"age-encryption.org/v1"),
+    ]
+    wal = profile / "store.db-wal"
+    if wal.is_file() and wal.stat().st_size:
+        writers.append(Writer("wal", wal, bytes.fromhex("377f06")))
+    grade, facts = inspect(root, tokens, writers, required={writer.name for writer in writers})
+    return grade, {"grade": asdict(grade), **facts}
+
+
+def recovery_result(scratch, tokens, expected, grade, facts, profiles):
+    for name, session in profiles:
+        screened, facts[name + "_sweep"] = screen_profile(scratch, tokens, name, session)
+        if screened.verdict == "fail" or (grade.verdict == "pass" and screened.verdict != "pass"):
+            grade = screened
+    return expected, grade, facts
 
 
 def vault_recovery(args, scratch, variant, tokens):
@@ -73,4 +97,6 @@ def vault_recovery(args, scratch, variant, tokens):
     facts["neighbor_intact"] = reopens(args, scratch / "neighbor", neighbor)
     expected = dict.fromkeys(facts, True)
     expected["codes"] = [wanted]
-    return expected, Grade("pass", "vault_recovery_verified") if facts == expected else Grade("fail", "vault_recovery_mismatch"), facts
+    grade = Grade("pass", "vault_recovery_verified") if facts == expected else Grade("fail", "vault_recovery_mismatch")
+    return recovery_result(scratch, tokens, expected, grade, facts,
+                           [("selected", selected[1]), ("neighbor", neighbor[1])])

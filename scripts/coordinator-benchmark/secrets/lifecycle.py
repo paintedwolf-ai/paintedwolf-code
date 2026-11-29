@@ -7,11 +7,11 @@ from uuid import UUID
 
 from app_journeys import _api, _application
 from checker import Grade
-from vault_recovery import populate, reopens
+from vault_recovery import populate, recovery_result, reopens
 
 
 def unavailable_restore(args, scratch, tokens):
-    project, _, reference, _ = populate(args, scratch, "selected", tokens["A"])
+    project, session, reference, _ = populate(args, scratch, "selected", tokens["A"])
     profile = scratch / "selected"
     (profile / "config/credential-vault.age").rename(scratch / "original-vault")
     route = f"/v1/projects/{project}/secrets"
@@ -37,7 +37,7 @@ def unavailable_restore(args, scratch, tokens):
                 "response": active, "after_restart": active}
     facts = {"before": before, "response": changed, "after_restart": after}
     grade = Grade("pass", "replacement_restored") if facts == expected else Grade("fail", "restore_mismatch")
-    return expected, grade, facts
+    return recovery_result(scratch, tokens, expected, grade, facts, [("selected", session)])
 
 
 def confirmed_reset(args, scratch, tokens):
@@ -65,4 +65,5 @@ def confirmed_reset(args, scratch, tokens):
     facts["neighbor_intact"] = reopens(args, scratch / "neighbor", neighbor)
     expected = dict.fromkeys(facts, True)
     grade = Grade("pass", "confirmed_reset_verified") if facts == expected else Grade("fail", "confirmed_reset_mismatch")
-    return expected, grade, facts
+    return recovery_result(scratch, tokens, expected, grade, facts,
+                           [("selected", session), ("neighbor", neighbor[1])])
