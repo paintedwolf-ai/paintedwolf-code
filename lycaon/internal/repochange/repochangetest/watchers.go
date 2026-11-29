@@ -55,7 +55,8 @@ func Watch(t testing.TB, root string) {
 	if err != nil {
 		t.Fatalf("enumerate watcher fixture: %v", err)
 	}
-	repochange.SeedWatch(t.Context(), root, directories)
+	repochange.EnsureRoot(t.Context(), root)
+	repochange.SeedExistingWatch(t.Context(), root, directories)
 	t.Cleanup(func() { repochange.CloseRoot(root) })
 	testutil.WaitFor(t, "watcher fixture coverage is complete", func() bool { return repochange.Coverage(root).Complete })
 	if coverage := repochange.Coverage(root); !coverage.Complete {
