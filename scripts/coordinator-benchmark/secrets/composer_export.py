@@ -35,10 +35,17 @@ def scan_export(app, scratch, tokens, project, marker, reference):
     root = str((scratch / "project").resolve())
     summary = json.dumps({"id": scan_id, "canonical_path": root, "status": "complete"})
     with sqlite3.connect(database, uri=True) as store:
+        store.execute("PRAGMA foreign_keys=ON")
+        store.execute("""INSERT INTO security_assessments (id, canonical_path, source_snapshot_id,
+            required_scanners_json, target_kind, trigger, is_complete, created_at)
+            VALUES (?, ?, ?, '["qualification"]', 'full', 'manual', 1, CURRENT_TIMESTAMP)""", (scan_id, root, scan_id))
         store.execute("""INSERT INTO code_scans
             (id, canonical_path, categories_json, status, created_at, completed_at, reuse_key, ingest_json)
             VALUES (?, ?, '["sast"]', 'complete', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?)""",
                       (scan_id, root, scan_id, json.dumps({"findings": [finding]})))
+        store.execute("""INSERT INTO scan_run_facts (scan_id, assessment_id, target_kind, execution_manifest_json,
+            execution_fingerprint, fingerprint_scheme) VALUES (?, ?, 'full', '{}', ?, 'qualification')""",
+                      (scan_id, scan_id, scan_id))
         store.execute("INSERT INTO scan_summaries (scan_id, summary_json, list_json) VALUES (?, ?, ?)",
                       (scan_id, summary, summary))
     report = _api(app, f"/v1/projects/{project}/scans/{scan_id}/sarif", (200,))
