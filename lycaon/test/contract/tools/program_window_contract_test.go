@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -71,10 +72,13 @@ func TestProgramWindowACCW08NativeProgramOpensNone(t *testing.T) {
 // Host utilities that run a command operand dispatch it through the program's
 // own launch door, so nesting never opens a second window.
 func TestProgramWindowNestedDispatchOpensOne(t *testing.T) {
+	start := time.Now()
 	f, opener := windowProgramRepo(t)
 	tc := gitProgramContext(f.Seed.Dir)
 	tc.Identity.Agent = ""
 	tc.Source.Commands = opener
+	fixtureElapsed := time.Since(start)
+	start = time.Now()
 	out, err := f.Invoke(t, `printf 'x\ny\n' | xargs -n1 /bin/sh -c 'echo $0 > $0.txt'
 env MARK=1 /bin/sh -c 'echo c > c.txt'
 git bisect start HEAD HEAD~2 && git bisect run /bin/sh -c 'exit 0'
@@ -91,6 +95,7 @@ git bisect reset`, tc)
 			t.Fatalf("nested command did not run: %v (%+v)", err, out)
 		}
 	}
+	t.Logf("TE05 fixture=%s nested dispatch and verify=%s", fixtureElapsed, time.Since(start))
 }
 
 // A program's window has settled by the time the overview reads, so its effects
@@ -153,7 +158,7 @@ func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
 // A bisect check is one of the program's external processes, so the window is
 // active while it runs.
 func TestGitBisectRunHoldsTheWindowWhileItsCheckRuns(t *testing.T) {
-
+	start := time.Now()
 	repochangetest.Acquire(t)
 	f := toolfixture.NewProgramFixture(t)
 	ledger := f.Seed.AttachLedger(t, sourceledger.Timing{})
@@ -167,6 +172,8 @@ func TestGitBisectRunHoldsTheWindowWhileItsCheckRuns(t *testing.T) {
 	tc.Identity.Agent = ""
 	tc.Source.Commands = ledger.Commands
 	done := make(chan error, 1)
+	fixtureElapsed := time.Since(start)
+	start = time.Now()
 	go func() {
 		defer close(done)
 		out, err := f.Invoke(t, `git bisect start HEAD HEAD~2 && git bisect run /bin/sh -c ': > started || exit 1; until test -e release; do sleep 0.01; done' && git bisect reset`, tc)
@@ -185,6 +192,8 @@ func TestGitBisectRunHoldsTheWindowWhileItsCheckRuns(t *testing.T) {
 		_, err := os.Stat(filepath.Join(dir, "started"))
 		return err == nil
 	})
+	untilCheck := time.Since(start)
+	start = time.Now()
 	contractcheck.FailErr(t, "drift during the check", os.WriteFile(filepath.Join(dir, "during.txt"), []byte("live"), 0o644))
 	contractcheck.FailErr(t, "pass during the check", ledger.Inventory.EnsureInventory(t.Context(), sourceledger.InventoryRequest{
 		ProjectID: testdbseed.DefaultProjectID, Roots: []sourceledger.RootSpec{{ID: "r1", Path: dir}}, Force: true, Wait: true,
@@ -200,6 +209,9 @@ func TestGitBisectRunHoldsTheWindowWhileItsCheckRuns(t *testing.T) {
 	if !attributed {
 		t.Fatalf("drift during the check not attributed: %+v", walk.Files)
 	}
+	inWindowElapsed := time.Since(start)
+	start = time.Now()
 	contractcheck.FailErr(t, "release the check", os.WriteFile(filepath.Join(dir, "release"), nil, 0o644))
 	contractcheck.FailErr(t, "run bisect", testutil.Receive(t, "bisect result", done))
+	t.Logf("TE05 fixture=%s bisect to check=%s in-window observation=%s release and result=%s", fixtureElapsed, untilCheck, inWindowElapsed, time.Since(start))
 }
