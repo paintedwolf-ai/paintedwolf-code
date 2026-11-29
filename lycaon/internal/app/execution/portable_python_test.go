@@ -14,9 +14,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/execution"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -30,33 +30,20 @@ import (
 )
 
 // TestAppExecutionBuildAutoDiscoversPortablePythonImage verifies:
-//  1. With PW_PORTABLE_PYTHON_IMAGE_DIR UNSET, staging the verified image into
-//     configlayout.EngineRoot()/portable-python/image (the exact path
-//     scripts/stage-engine.sh populates) lets execution.Build discover and
-//     initialize portablepython.Service automatically.
+//  1. With no image or native engine override, execution.Build discovers the
+//     installed pair under LYCAON_ENGINE_ROOT and starts portablepython.Service.
 //  2. The composed Service uses Painted Wolf's real *pythonevidence.HostSecretScreener
 //     (secretmatch.Matcher) and disk-backed blobstore RetainedArtifactStore.
 //  3. Installed-session HTTP policy (confine.DecideAttributedHTTPRequest) permits
 //     an authorized outbound POST and refuses a denied outbound POST with 0 hits.
 func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
-	sourceImageDir := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
-	if sourceImageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping app composition root auto-discovery test")
+	engineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
+	if engineRoot == "" {
+		t.Skip("a staged LYCAON_ENGINE_ROOT is required for the installed discovery test")
 	}
-
-	// Stage the verified image into an isolated LYCAON_ENGINE_ROOT/portable-python/image
-	// and explicitly UNSET PW_PORTABLE_PYTHON_IMAGE_DIR so discovery MUST use
-	// the installed engine-root path.
-	cfgDir := t.TempDir()
-	engineRoot := t.TempDir()
-	stagedParent := filepath.Join(engineRoot, "portable-python")
-	testutil.FailErr(t, "mkdir staged engine-root parent", os.MkdirAll(stagedParent, 0o755))
-	stagedImage := filepath.Join(stagedParent, "image")
-	testutil.FailErr(t, "symlink verified image into engine-root", os.Symlink(sourceImageDir, stagedImage))
-
-	t.Setenv(configdir.EnvConfigDir, cfgDir)
-	t.Setenv(configlayout.EnvEngineRoot, engineRoot)
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	t.Setenv(portablepython.EnvImageDir, "")
+	t.Setenv(pythonruntime.EnvEngineDir, "")
 
 	discovered, err := portablepython.DiscoverImageDir()
 	testutil.FailErr(t, "discover staged image from engine-root without env var", err)
