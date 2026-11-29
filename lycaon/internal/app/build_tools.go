@@ -55,8 +55,12 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	subscriptions := b.server.Coordinator.CoordinatorLoop().Waits.Subscriptions
 	watchStore := newCoordinatorWatchStore(b.storage.Database, b.sessions, subscriptions, b.workerRuntime)
 	wireCoordinatorWatchDelivery(watchStore, b.storage.Database, b.sessions, b.server.Coordinator.CoordinatorLoop())
-	if watchStore != nil && b.execution.Host != nil && b.execution.Host.Commands != nil {
-		b.execution.Host.Commands.SetDerivedWatches(derivedCommandWatchAdapter{store: watchStore})
+	if watchStore != nil {
+		if b.execution.Host != nil && b.execution.Host.Commands != nil {
+			b.execution.Host.Commands.SetDerivedWatches(derivedCommandWatchAdapter{store: watchStore})
+		}
+		wireWatchProducers(b, watchStore)
+		wireStandingWatchHost(b, watchStore)
 	}
 	workerKnownFn := waitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Queue)
 	if err := loopwake.RegisterWaitTool(b.execution.Host.Registry, subscriptions, loopwake.WaitToolDeps{
@@ -73,12 +77,28 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		WorkerKnown: func(sessionID, handle string) bool {
 			return workerKnownFn == nil || workerKnownFn(b.startup.ctx, sessionID, handle)
 		},
+		ProcessKnown: func(sessionID, handle string) bool {
+			if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Processes == nil || b.sessions.Manager.Processes.Background == nil {
+				return true
+			}
+			known, _ := b.sessions.Manager.Processes.Background.State(sessionID, handle)
+			return known
+		},
 		ProjectChat: func(ctx context.Context, projectID string) bool {
 			if b.storage.Projects == nil || projectID == "" {
 				return false
 			}
 			p, err := b.storage.Projects.Get(ctx, projectID)
 			return err == nil && p != nil && !p.IsDraft
+		},
+		StandingWatchExists: func(projectID, watchID string) bool {
+			return watchStore != nil && watchStore.Standing().Exists(b.startup.ctx, projectID, watchID)
+		},
+		OverlappingStanding: func(ctx context.Context, projectID string, conditions []awaitstore.Condition) []watch.OverlappingStandingWatch {
+			if watchStore == nil {
+				return []watch.OverlappingStandingWatch{}
+			}
+			return watchStore.Standing().Overlapping(ctx, projectID, conditions)
 		},
 	}); err != nil {
 		return fmt.Errorf("watch tools: %w", err)

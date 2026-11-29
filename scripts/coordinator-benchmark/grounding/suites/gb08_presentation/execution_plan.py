@@ -13,7 +13,7 @@ from .catalog import (
     GB08SlotSpec,
     validate_gb08_catalog,
 )
-from .diagnostic import DEN_PRESENTATION_SCENARIOS, DenPresentationScenario
+from .catalog import DEN_PRESENTATION_SCENARIOS, DenPresentationScenario
 
 
 @dataclass(frozen=True)

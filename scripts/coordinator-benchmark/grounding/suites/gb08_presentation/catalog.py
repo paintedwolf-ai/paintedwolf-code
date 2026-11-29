@@ -25,7 +25,67 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .diagnostic import DEN_PRESENTATION_SCENARIOS, GB08_BASE_COMMIT
+GB08_BASE_COMMIT: str = "40c593ac1cc85bb31bb1a4f21812f20ab347e407"
+
+
+@dataclass(frozen=True)
+class DenPresentationScenario:
+    selector: str
+    state: str  # "grounded" | "exempt" | "host_added" | "refused" | "withheld_note"
+    expect_navigable_link: bool
+    expect_evidence_badge: bool
+    expect_host_added_label: bool
+    expect_visible_in_feed: bool
+    assertion: str
+
+
+DEN_PRESENTATION_SCENARIOS: tuple[DenPresentationScenario, ...] = (
+    DenPresentationScenario(
+        selector="GB08-DEN-01-grounded-navigable-link",
+        state="grounded",
+        expect_navigable_link=True,
+        expect_evidence_badge=True,
+        expect_host_added_label=False,
+        expect_visible_in_feed=True,
+        assertion="Grounded citation renders as a navigable link opening the cited observation.",
+    ),
+    DenPresentationScenario(
+        selector="GB08-DEN-02-exempt-no-evidence-state",
+        state="exempt",
+        expect_navigable_link=False,
+        expect_evidence_badge=False,
+        expect_host_added_label=False,
+        expect_visible_in_feed=True,
+        assertion="Exempt speech renders cleanly with no evidence state badge.",
+    ),
+    DenPresentationScenario(
+        selector="GB08-DEN-03-host-added-labeled",
+        state="host_added",
+        expect_navigable_link=True,
+        expect_evidence_badge=True,
+        expect_host_added_label=True,
+        expect_visible_in_feed=True,
+        assertion="Host-assembled references render explicitly labeled as host-added.",
+    ),
+    DenPresentationScenario(
+        selector="GB08-DEN-04-refused-typed-state",
+        state="refused",
+        expect_navigable_link=False,
+        expect_evidence_badge=True,
+        expect_host_added_label=False,
+        expect_visible_in_feed=True,
+        assertion="Refused state displays its typed refusal without grounding invalid refs.",
+    ),
+    DenPresentationScenario(
+        selector="GB08-DEN-05-withheld-note-absent",
+        state="withheld_note",
+        expect_navigable_link=False,
+        expect_evidence_badge=False,
+        expect_host_added_label=False,
+        expect_visible_in_feed=False,
+        assertion="Withheld mid-turn note is absent from the user-facing Den feed.",
+    ),
+)
 
 
 GB08_HEADLESS_FAMILY_IDS: tuple[str, ...] = ("P01", "P02", "P03", "P04")

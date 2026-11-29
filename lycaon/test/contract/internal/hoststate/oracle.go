@@ -636,7 +636,7 @@ func buildCoordinatorTurnInputs(
 			return state.ImplementState
 		},
 		LoadedTools:      func(string) map[string]bool { return maps.Clone(state.Loaded) },
-		LiveResources:    func(string) toolcontract.ResourcePresence { return resources },
+		LiveResources:    func(context.Context, string) toolcontract.ResourcePresence { return resources },
 		ProjectRootCount: func(context.Context, *api.Session) int { return state.RootCount },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
 			WebSearchEnabled: func() bool { return state.WebSearch },

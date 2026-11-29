@@ -354,7 +354,10 @@ def _run_worker_slot(
 
     # Decision 045: ALWAYS probe and report worker_report_refusals side by side with friction_units (NEVER summed!)
     refusals: WorkerReportRefusalSummary = probe_worker_report_refusals(sidecar.store_db_path, child_sid)
-    verdict_trs = _query_tool_results(sidecar.store_db_path, child_sid, "submit_verdict") if selector == "W02-09-verdict-refused-non-reviewer-role" else []
+    verdict_trs = (
+        _query_tool_results(sidecar.store_db_path, child_sid, "submit_verdict", typed_only=True)
+        if selector == "W02-09-verdict-refused-non-reviewer-role" else []
+    )
     observed_codes = sorted(set(refusals.refusal_codes) | {c for tr in verdict_trs for c in tr["codes"]})
 
     divergences: list[str] = []
@@ -364,6 +367,12 @@ def _run_worker_slot(
     if selector == "W02-09-verdict-refused-non-reviewer-role":
         if any(tr["outcome"].lower() == "completed" for tr in verdict_trs):
             divergences.append("non_reviewer_worker_submit_verdict_accepted")
+        elif not any(
+            tr["outcome"].lower() == "rejected"
+            and set(tr["codes"]).intersection(unit.exec_spec.expected_codes)
+            for tr in verdict_trs
+        ):
+            divergences.append("non_reviewer_worker_verdict_refusal_not_observed")
     elif selector == "W03-09-worker-retry-exhaustion-keeps-supported-only":
         if refusals.worker_report_refusals < 1:
             divergences.append("retry_exhaustion_had_zero_refusals")
@@ -397,6 +406,10 @@ def _run_worker_slot(
         # Decision 045: side-by-side worker_report_refusals, NEVER summed with friction_units
         "worker_report_refusals": refusals.to_dict(),
         "observed_codes": observed_codes,
+        "verdict_receipts": [
+            {"tool_call_id": row.get("tool_call_id"), "outcome": row["outcome"], "codes": row["codes"]}
+            for row in verdict_trs
+        ],
         "deprecated_compat_code": unit.exec_spec.deprecated_compat_code or None,
         "stored_findings_count": len(_query_stored_findings(sidecar.store_db_path, root_sid)),
     }

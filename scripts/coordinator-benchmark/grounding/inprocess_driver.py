@@ -304,24 +304,21 @@ def run_inprocess_plan(
                 with path.open("xb") as staged:
                     staged_paths.append(path)
                     staged.write(body)
-        except BaseException:
+            proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
+            receipt, events = _retain_managed_receipt(out_dir, proc)
+            if receipt.get("source_commit"):
+                source = receipt["source_commit"]
+                changed = _git(root, "diff", "--name-only", "-z", verified["commit"], source)
+                if set(changed.rstrip("\0").split("\0") if changed else ()) != fixtures.keys():
+                    raise RuntimeError("Managed source captured changes outside the staged fixture set")
+                for path, digest in fixtures.items():
+                    captured = subprocess.check_output(["git", "-C", str(root), "show", f"{source}:{path}"])
+                    if hashlib.sha256(captured).hexdigest() != digest:
+                        raise RuntimeError(f"Managed source captured different fixture bytes: {path}")
+            executed = _retain_execution_count(out_dir, events, expected_count, results_path)
+        finally:
             for path in staged_paths:
-                path.unlink()
-            raise
-        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
-        receipt, events = _retain_managed_receipt(out_dir, proc)
-        if receipt.get("source_commit"):
-            source = receipt["source_commit"]
-            changed = _git(root, "diff", "--name-only", "-z", verified["commit"], source)
-            if set(changed.rstrip("\0").split("\0") if changed else ()) != fixtures.keys():
-                raise RuntimeError("Managed source captured changes outside the staged fixture set")
-            for path, digest in fixtures.items():
-                captured = subprocess.check_output(["git", "-C", str(root), "show", f"{source}:{path}"])
-                if hashlib.sha256(captured).hexdigest() != digest:
-                    raise RuntimeError(f"Managed source captured different fixture bytes: {path}")
-        executed = _retain_execution_count(out_dir, events, expected_count, results_path)
-        for path in staged_paths:
-            path.unlink()
+                path.unlink(missing_ok=True)
     return {**result, "returncode": proc.returncode or int(not executed), "stdout": events,
             "stderr": proc.stderr + (proc.stdout if proc.returncode else ""),
             "evidence_dir": str(out_dir)}

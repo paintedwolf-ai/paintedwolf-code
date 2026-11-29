@@ -23,7 +23,7 @@ var typedProofNotFSShape = []invariants.Invariant{{
 			"internal/workflow/gates",
 		)
 		for _, f := range files {
-			f.Calls(f.AST, func(call *ast.CallExpr, pkg, name string) {
+			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
 				forbidden := (pkg == "os" && name == "ReadDir") ||
 					(pkg == "path/filepath" && (name == "Walk" || name == "WalkDir")) ||
 					(pkg == "io/fs" && name == "WalkDir") ||
