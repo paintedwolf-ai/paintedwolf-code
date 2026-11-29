@@ -1,4 +1,4 @@
-"""Normal settings acquisition with a disposable sidecar and a closed-store readback."""
+"""Settings and editor acquisition through disposable sidecars."""
 
 from dataclasses import asdict
 from hashlib import sha256
