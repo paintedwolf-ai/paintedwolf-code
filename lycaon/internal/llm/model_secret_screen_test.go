@@ -453,8 +453,8 @@ func TestModelSecretScreenAsksAboutASecretOnlyInReplayedReasoning(t *testing.T) 
 	if asks != 1 {
 		t.Fatalf("asks = %d, want one card for a credential bound for the provider", asks)
 	}
-	if len(got.Messages) != 2 {
-		t.Fatalf("screen returned %d messages, want 2", len(got.Messages))
+	if len(got.Messages) != 3 || got.Messages[2].Role != api.MessageRoleSystem {
+		t.Fatal("expected both assistant messages followed by the host redaction notice")
 	}
 	// A matching secret removes the complete signed trace.
 	if got.Messages[0].ModelReasoning != nil {
