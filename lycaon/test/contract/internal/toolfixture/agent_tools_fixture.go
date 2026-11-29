@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -31,13 +33,19 @@ func ContractToolRuntime(t *testing.T) *toolhost.Runtime {
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: configRoot, Catalog: contractcheck.StockCatalog(t)})
 	contractcheck.FailErr(t, "toolhost.NewRuntime failed", err)
 	applyStockToolSchemas(t, rt)
+	bootStart := time.Now()
+	bootStatements := db.ProcessWork().Statements
 	wireContractProgramServices(t, rt, testdbfixture.Open(t, "exec-boot.db"))
+	t.Logf("TE05 boot program services=%s", time.Since(bootStart))
+	t.Logf("TE05_BOOT program_open_calls=1 wrapped_statements=%d", db.ProcessWork().Statements-bootStatements)
 	hints, err := guidance.LoadHintConfigStock()
 	contractcheck.FailErr(t, "load hint registry", err)
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	rt.Authority.ApplyGuidanceRejects(guidance.NewStaticRejectFormatter(hints))
 	WireContractBlockPlane(t, rt, guidance.NewStaticRejectFormatter(hints))
+	catalogStart := time.Now()
 	registerCatalogToolsOnto(t, rt.Registry)
+	t.Logf("TE05 catalog fixture registration=%s", time.Since(catalogStart))
 	return rt
 }
 
