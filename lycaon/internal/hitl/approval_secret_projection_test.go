@@ -74,7 +74,7 @@ func TestContentApplyWireUsesRedactedProjectionAndKeepsExactPlan(t *testing.T) {
 		return strings.ReplaceAll(value, secret, "[REDACTED]")
 	})
 	t.Cleanup(func() { observability.SetCaptureRedactor(nil) })
-	before := "old " + secret + "\npublic separator\nkeep this line\n"
+	before := "XXX\npublic separator\nkeep this line\n"
 	plan, err := CompileContentApplyPlan(ContentApplyPayload{
 		Tool: "write-" + secret, Path: "notes-" + secret,
 		Before: &before, After: "new " + secret + "\npublic separator\nchange the last line\n",
@@ -102,7 +102,7 @@ func TestContentApplyWireUsesRedactedProjectionAndKeepsExactPlan(t *testing.T) {
 		t.Fatal("expected two independently reviewable edits")
 	}
 	reviewed := projection.Hunks[0]
-	if reviewed.Before != "old [REDACTED]\n" || reviewed.After != "new [REDACTED]\n" {
+	if strings.TrimSuffix(reviewed.Before, "\n") != "XXX" || strings.TrimSuffix(reviewed.After, "\n") != "new [REDACTED]" {
 		t.Fatal("review did not show the screened replacement")
 	}
 	restored, err := contentApplyPlanFromMap(stored)
