@@ -11,6 +11,8 @@ import (
 
 // SandboxWriteRootAsk is the structured pre-spawn input for write authority.
 type SandboxWriteRootAsk struct {
+	// ReviewExecutionID separates reached redirects within one model call.
+	ReviewExecutionID string
 	// AfterRefusal requires an explicit review for a future attempt.
 	AfterRefusal    bool
 	SessionID       string

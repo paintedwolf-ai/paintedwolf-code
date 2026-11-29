@@ -45,12 +45,21 @@ func (e *Boundary) preflightWriteRootPath(ctx context.Context, tool string, args
 	return e.reviewWriteRoot(ctx, tool, args, tc, root)
 }
 
+type redirectReviewExecutionKey struct{}
+
+// RedirectReviewExecution identifies the reached output effect for this review.
+func RedirectReviewExecution(ctx context.Context) string {
+	execution, _ := ctx.Value(redirectReviewExecutionKey{}).(string)
+	return execution
+}
+
 // ReviewRedirectRoot reviews the destination before its producer starts.
-func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext, operator, path, root string) (tools.ToolContext, error) {
+func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext, executionID, operator, path, root string) (tools.ToolContext, error) {
 	tc.Files.GrantedWriteRoots = e.actionConfineRequest(ctx, tc).GrantedWriteRoots
 	if confine.PathWithinRoots(path, tc.Files.GrantedWriteRoots) {
 		return tc, nil
 	}
+	ctx = context.WithValue(ctx, redirectReviewExecutionKey{}, executionID)
 	args := map[string]any{"command": operator + " " + path}
 	if err := e.reviewWriteRoot(ctx, "command", args, &tc, root); err != nil {
 		return tc, err
