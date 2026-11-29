@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"encoding/json"
-	"github.com/lycaon/lycaon/pkg/api/apitest"
 	"reflect"
 	"testing"
 	"time"
@@ -103,7 +102,7 @@ func drawMessageRole(t *rapid.T) wire.MessageRole {
 }
 
 func drawMessageKind(t *rapid.T) wire.MessageKind {
-	kinds := append([]wire.MessageKind{""}, apitest.AllMessageKinds()...)
+	kinds := append([]wire.MessageKind{""}, wire.AllMessageKindValues()...)
 	return rapid.SampledFrom(kinds).Draw(t, "kind")
 }
 
