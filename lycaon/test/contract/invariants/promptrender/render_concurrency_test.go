@@ -70,6 +70,7 @@ func TestRenderMachineryIsRaceFree(t *testing.T) {
 
 func representativeRenderStates(t *testing.T) (hoststate.CoordinatorState, hoststate.WorkerState) {
 	t.Helper()
+	defer hoststate.HoldAuthorityMemos()()
 	domains, err := hoststate.DefaultSeedDomains()
 	contractcheck.FailErr(t, "load seed domains", err)
 	stock := slices.IndexFunc(domains.Overlays, func(overlay hoststate.PackOverlay) bool { return overlay.ID == "stock" })
