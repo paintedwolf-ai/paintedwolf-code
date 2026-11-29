@@ -44,8 +44,6 @@ type CartesianSummary struct {
 	SkillClaims KickFamily
 	// setCase names the case the following renders belong to.
 	setCase                func(string)
-	CacheHits              int
-	CacheMisses            int
 	FolderlessParkVerified bool
 }
 
@@ -207,7 +205,6 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	restore := tracker.Install()
 	defer restore()
 
-	cache := hoststate.NewRenderCache()
 	sum := &CartesianSummary{setCase: tracker.SetCase}
 
 	coordStates, err := hoststate.CoordinatorStates(ctx)
@@ -236,26 +233,24 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	if err := runOARNextStepsMatrix(ctx, s, oarBundle, coordStates, workerStates, sum); err != nil {
 		return nil, err
 	}
-	if err := runCoordinatorPromptAndProcedureMatrix(ctx, s, coordStates, cache, sum); err != nil {
+	if err := runCoordinatorPromptAndProcedureMatrix(ctx, s, coordStates, hoststate.NewRenderCache(), sum); err != nil {
 		return nil, err
 	}
-	if err := runWorkerPersonaAndInjectMatrix(ctx, s, cache, sum); err != nil {
+	if err := runWorkerPersonaAndInjectMatrix(ctx, s, hoststate.NewRenderCache(), sum); err != nil {
 		return nil, err
 	}
 	sum.markCase("skill audit")
-	skillAudit, err := AuditStockSkillSurfaces(ctx, s, cache)
+	skillCache := hoststate.NewRenderCache()
+	skillAudit, err := AuditStockSkillSurfaces(ctx, s, skillCache)
 	if err != nil {
 		return nil, err
 	}
 	sum.Violations = append(sum.Violations, skillAudit.Violations...)
-	checkSkillRenderClaims(s, skillAudit.Renders, cache, sum)
+	checkSkillRenderClaims(s, skillAudit.Renders, skillCache, sum)
 	sum.SkillTexts = skillTexts(skillAudit.Renders)
 	skillAudit.Renders = nil
 	sum.SkillAudit = skillAudit
 
-	hits, misses, _ := cache.Stats()
-	sum.CacheHits = hits
-	sum.CacheMisses = misses
 	sum.Coverage = tracker.Report()
 	sum.Conditions = tracker.Conditions()
 	// The stock summary outlives the recorder.
