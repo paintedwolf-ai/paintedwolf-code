@@ -7,7 +7,7 @@ import { snapshotEditable, type EditableSnapshot } from "../../platform/interact
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { createComposerSecretForMark, revokeComposerSecret } from "./composer-secret-mark.ts";
 import { protectComposerSelection } from "../../chat/composer/composer-document-store.ts";
-import type { ChatDestination } from "../../chat/composer/shared-composer-document.ts";
+import { sharedComposerDocument, type ChatDestination } from "../../chat/composer/shared-composer-document.ts";
 import type { SecretMarkPreview } from "../../api/types.ts";
 
 type ComposerEditMenuOptions = {
@@ -93,6 +93,7 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
         if (!client) throw new Error("The app backend is unavailable.");
         const originalDraft = text();
         const target = destination();
+        const sharedDraft = sharedComposerDocument(target)?.draft;
         const shape = previewSecretSelection(selection, trim).shape;
         const captured = captureSelection(selection, trim);
         if (!captured.value) throw new Error("Select at least one character.");
@@ -109,7 +110,7 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
         );
         const nextDraft = originalDraft.slice(0, captured.start) + originalDraft.slice(captured.end);
         try {
-          await protectComposerSelection(target, originalDraft, nextDraft, {
+          await protectComposerSelection(target, { draft: originalDraft, sharedDraft }, nextDraft, {
             id: crypto.randomUUID(),
             kind: "secret",
             name: metadata.name,
