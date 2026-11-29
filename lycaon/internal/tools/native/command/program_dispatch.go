@@ -454,7 +454,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
-	prepared.Review.PathTargets = absolutePathTargets(d.paths.Cwd().Abs, d.run.tc.Host.SessionScratchDir, prepared.Review.PathTargets)
+	prepared.Review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, prepared.Review.PathTargets)
 	if err := d.checkPreparedPolicy(ctx, d.run.tc, spec, mode, request, d.paths.Cwd(), prepared.Review); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
@@ -483,7 +483,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
-	review.PathTargets = absolutePathTargets(d.paths.Cwd().Abs, d.run.tc.Host.SessionScratchDir, review.PathTargets)
+	review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, review.PathTargets)
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker
@@ -520,7 +520,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				actual.Review.OperationID = operationDef.Facts().Identity
-				actual.Review.PathTargets = absolutePathTargets(frame.Cwd().Abs, admitted.Host.SessionScratchDir, actual.Review.PathTargets)
+				actual.Review.PathTargets = nativeReviewPathTargets(ctx, admitted, spec.Name, frame.Cwd().Abs, actual.Review.PathTargets)
 			}
 			actualMode := actual.Mode
 			if actualMode == "" {
@@ -802,6 +802,21 @@ func (d *ProgramDispatcher) validateCandidateInFrame(ctx context.Context, paths 
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
 	return bound, review, true
+}
+
+func nativeReviewPathTargets(ctx context.Context, tc tools.ToolContext, command, cwd string, targets []commandprogram.PathTarget) []commandprogram.PathTarget {
+	resolved := absolutePathTargets(cwd, tc.Host.SessionScratchDir, targets)
+	if !tools.SupportsNativeControlPlaneRead(command) {
+		return resolved
+	}
+	for i, target := range targets {
+		if !target.Write {
+			if path := tc.ExactControlPlaneReadPath(ctx, target.Path); path != "" {
+				resolved[i].Path = path
+			}
+		}
+	}
+	return resolved
 }
 
 func absolutePathTargets(cwd, scratch string, targets []commandprogram.PathTarget) []commandprogram.PathTarget {

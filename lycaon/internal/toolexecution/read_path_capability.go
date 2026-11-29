@@ -2,15 +2,14 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/settings"
-	"path/filepath"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -137,11 +136,20 @@ func (e *Boundary) preflightNativeControlPlaneReads(ctx context.Context, tool st
 	if !tc.NativeControlPlaneReadIdentity().NativeRead || len(tc.Invocation.NativeStages) != 1 {
 		return nil
 	}
+	argv := tc.Invocation.NativeStages[0].Argv
+	if len(argv) < 2 {
+		return nil
+	}
+	named := map[string]bool{}
+	for _, operand := range argv[1:] {
+		if path := tc.ExactControlPlaneReadPath(ctx, operand); path != "" {
+			named[path] = true
+		}
+	}
 	seen := map[string]bool{}
 	for _, target := range nativePathTargetsFromArgs(args) {
 		path := target.Path
-		if target.Write || seen[path] || !filepath.IsAbs(path) || filepath.Clean(path) != path ||
-			!slices.Contains(tc.Invocation.NativeStages[0].Argv[1:], path) ||
+		if target.Write || seen[path] || !named[path] ||
 			!confine.ControlPlanePathDenied(path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
 			continue
 		}

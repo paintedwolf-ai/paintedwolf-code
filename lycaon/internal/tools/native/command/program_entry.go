@@ -328,6 +328,11 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, args map[string]any, catalogDigest string) (*projectpaths.ProgramPaths, error) {
 	tc := run.tc
 	cwd, _ := args["cwd"].(string)
+	scratchOnly := tc.Files.ResolveProtectedAttachment != nil && len(tc.Source.Roots) == 0 &&
+		tc.Source.WorkerBranchRoot == "" && tc.Host.SessionScratchDir != ""
+	if scratchOnly && cwd == "" {
+		cwd = "@scratch"
+	}
 	paths, err := projectpaths.NewProgramPaths(ctx, r.Boundary, tc, cwd)
 	if err != nil {
 		return nil, err
@@ -348,6 +353,10 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 		ActorID: session.OwnerPersonID, SessionID: tc.Identity.SessionID,
 		Scope:        toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: tc.Identity.ProjectID, RootID: tc.Source.ActiveRootID, BranchID: branch.String(), Directory: cwd},
 		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
+	}
+	if scratchOnly {
+		root.Scope.RootID, root.Scope.BranchID = "", ""
+		root.Scope.Directory = paths.Cwd().Abs
 	}
 	submitted := tc.Effects.RequestedArgs
 	if submitted == nil {

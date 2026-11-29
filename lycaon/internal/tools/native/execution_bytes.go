@@ -205,7 +205,11 @@ func (e ExecutionRevisions) openWalkedStream(ctx context.Context, tctx tools.Too
 // stage permit. Its bytes keep the ordinary verifier and output admission.
 func (e ExecutionRevisions) OpenReviewedNativeStream(ctx context.Context, tc tools.ToolContext, path string, maxBytes int64) (ExecutionStream, bool, error) {
 	identity := tc.NativeControlPlaneReadIdentity()
-	if !identity.NativeRead || path == "" {
+	if !identity.NativeRead {
+		return ExecutionStream{}, false, nil
+	}
+	path = tc.ExactControlPlaneReadPath(ctx, path)
+	if path == "" {
 		return ExecutionStream{}, false, nil
 	}
 	for _, permit := range tc.Files.ControlPlanePermits {
