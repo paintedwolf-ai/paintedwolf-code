@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -19,6 +20,9 @@ func (s *Submission) grantPromptReferences(ctx context.Context, sessionID, opera
 	var installed []string
 	for _, part := range parts {
 		if part.ReferenceKind != wire.MessageReferenceKindExternalFile && part.ReferenceKind != wire.MessageReferenceKindExternalFolder {
+			continue
+		}
+		if confine.ControlPlanePathDenied(part.Path, true, "", "") {
 			continue
 		}
 		if s.GrantedPaths == nil {
