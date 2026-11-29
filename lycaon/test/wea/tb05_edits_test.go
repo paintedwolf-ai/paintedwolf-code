@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -114,7 +115,7 @@ func newTB05Harness(t *testing.T, files map[string][]byte) *tb05Harness {
 			{ID: rootID, ProjectID: projectID, Path: rootDir, IsPrimary: true},
 		},
 	}
-	store := editordoc.NewStore(sqlDB)
+	store := editordoctest.NewStore(sqlDB)
 	ledger := sourceledger.New(sqlDB, blobDir, sourceledger.Timing{})
 	svc := editordoc.New(store, ledger, ledger.History, tb05FixedRoots{p: p})
 
@@ -944,7 +945,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 
 		baseLedger1 := sourceledger.New(sqlDB1, blobDir, sourceledger.Timing{})
 		failLedger := &tb05FailingLedger{Store: baseLedger1}
-		store1 := editordoc.NewStore(sqlDB1)
+		store1 := editordoctest.NewStore(sqlDB1)
 		svc1 := editordoc.New(store1, failLedger, baseLedger1.History, tb05FixedRoots{p: p})
 
 		doc, err := svc1.Open(ctx, p, "durable.txt", rootID, "", "window-1", nil)
@@ -972,7 +973,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 		// Boot fresh DB + fresh ledger + fresh editordoc.Service and run Recover().
 		sqlDB2 := testdbfixture.OpenPath(t, dbPath)
 		ledger2 := sourceledger.New(sqlDB2, blobDir, sourceledger.Timing{})
-		store2 := editordoc.NewStore(sqlDB2)
+		store2 := editordoctest.NewStore(sqlDB2)
 		svc2 := editordoc.New(store2, ledger2, ledger2.History, tb05FixedRoots{p: p})
 		defer svc2.Close(context.Background())
 

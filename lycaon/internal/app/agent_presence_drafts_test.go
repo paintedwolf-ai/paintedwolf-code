@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -42,7 +43,7 @@ func newDraftFixture(t *testing.T, primary, branch map[string][]byte) draftFixtu
 	testdbseed.InsertProjectRootWithID(t, sqlDB, f.projectID, f.rootID, f.primary)
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	f.projects = project.NewSQLRegistry(sqlDB)
-	f.documents = editordoc.New(editordoc.NewStore(sqlDB), ledger, ledger.History, f.projects)
+	f.documents = editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, f.projects)
 	for path, content := range primary {
 		writeFixtureFile(t, f.primary, path, string(content))
 		writeFixtureFile(t, f.branch, path, string(content))

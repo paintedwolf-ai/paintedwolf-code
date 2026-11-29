@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	_ "github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -300,7 +301,7 @@ func runWiredProductWorkflow(t *testing.T, obs *cmddiag.Observer, injectContradi
 	testutil.FailErr(t, "seed app.go", os.WriteFile(filepath.Join(editRoot, "app.go"), []byte("line1\nline2\n"), 0o644))
 	proj := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: editRoot, IsPrimary: true}}}
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	editSvc := editordoc.New(editordoc.NewStore(sqlDB), ledger, ledger.History, fixedProjectRoots{p: proj})
+	editSvc := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, fixedProjectRoots{p: proj})
 	t.Cleanup(func() { _ = editSvc.Close(context.Background()) })
 
 	doc, ok, err := editSvc.OpenText(ctx, projectID, sourcebranch.Trunk, rootID, "app.go")
