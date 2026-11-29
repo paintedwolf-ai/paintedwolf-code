@@ -369,12 +369,12 @@ func TestWW06C19RestartBoundaries(t *testing.T) {
 				Injects:    inj,
 				Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 				Deliveries: assembly.Deliveries{Watches: adapter},
-				AgentsMDPolicies: func(context.Context, *api.Session, []api.Message) ([]api.Message, error) {
+				AgentsMD: assembly.AgentsMD{Policies: func(context.Context, *api.Session, []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 					if *fail {
-						return nil, errors.New("injected render failure")
+						return assembly.AgentsMDPolicyDelivery{}, errors.New("injected render failure")
 					}
-					return nil, nil
-				},
+					return assembly.AgentsMDPolicyDelivery{}, nil
+				}},
 			})
 			return eng
 		}
@@ -1330,10 +1330,10 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 				Handles:   []string{w.Handle},
 				AllowPark: op.AllowPark,
 				ParkLease: awaitstore.Lease{
-					SessionID: sid,
-					ProjectID: owner.ProjectID,
+					SessionID:  sid,
+					ProjectID:  owner.ProjectID,
 					ToolCallID: fmt.Sprintf("wait-%d-%d", seed, step),
-					Deadline:  clock.Now().Add(5 * time.Minute),
+					Deadline:   clock.Now().Add(5 * time.Minute),
 				},
 			})
 			if err != nil {
@@ -1510,9 +1510,9 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 				}
 				if view.State != w.State || view.Outcome != w.Outcome || view.PendingMatches != len(w.PendingOccs) {
 					return &ww06Divergence{
-						Seed:   seed,
-						Step:   step,
-						Reason: fmt.Sprintf("parity mismatch on %s/%s: got(state=%s outcome=%s pending=%d) want(state=%s outcome=%s pending=%d)", id, w.Handle, view.State, view.Outcome, view.PendingMatches, w.State, w.Outcome, len(w.PendingOccs)),
+						Seed:    seed,
+						Step:    step,
+						Reason:  fmt.Sprintf("parity mismatch on %s/%s: got(state=%s outcome=%s pending=%d) want(state=%s outcome=%s pending=%d)", id, w.Handle, view.State, view.Outcome, view.PendingMatches, w.State, w.Outcome, len(w.PendingOccs)),
 						Choices: ops,
 						SourceFacts: map[string]any{
 							"session":      id,

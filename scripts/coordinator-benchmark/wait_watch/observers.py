@@ -216,16 +216,15 @@ def parse_rfc3339_ns(val: Any) -> int | None:
         return val
     if not isinstance(val, str) or not val.strip():
         return None
-    text = val.strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
+    match = re.fullmatch(r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})?", val.strip())
+    if not match:
+        return None
+    whole, fraction, offset = match.groups()
     try:
-        dt = datetime.fromisoformat(text)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return int(dt.timestamp() * 1_000_000_000)
+        stamp = datetime.fromisoformat(whole + ("+00:00" if offset in (None, "Z") else offset))
     except ValueError:
         return None
+    return int(stamp.timestamp()) * 1_000_000_000 + int((fraction or "").ljust(9, "0"))
 
 
 def _session_id_matches(observed: str, expected: str) -> bool:

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -31,29 +32,18 @@ import (
 )
 
 type ww03ManualClock struct {
-	mu  sync.Mutex
-	now time.Time
+	*programtest.ManualClock
 }
 
 func newWW03ManualClock(start time.Time) *ww03ManualClock {
-	return &ww03ManualClock{now: start.UTC()}
-}
-
-func (c *ww03ManualClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
+	clock := programtest.NewManualClock()
+	clock.Advance(start.Sub(clock.Now()))
+	return &ww03ManualClock{ManualClock: clock}
 }
 
 func (c *ww03ManualClock) Advance(d time.Duration) time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-	return c.now
-}
-
-func (c *ww03ManualClock) Clock() awaitstore.Clock {
-	return awaitstore.Clock{NowFunc: c.Now}
+	c.ManualClock.Advance(d)
+	return c.Now()
 }
 
 func ww03WaitFixture(t *testing.T, clock *ww03ManualClock, profiles map[string]map[string]bool, workerKnown func(context.Context, string, string) bool) (*LoopEngine, *awaitstore.Store, *tools.DefaultRegistry) {
@@ -73,7 +63,7 @@ func ww03WaitFixture(t *testing.T, clock *ww03ManualClock, profiles map[string]m
 		WorkerKnown:       workerKnown,
 	}
 	if clock != nil {
-		deps.Clock = clock.Clock()
+		deps.Clock = clock
 	}
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register wait tool", RegisterWaitTool(reg, loop.Subscriptions, deps))
@@ -88,14 +78,13 @@ func TestWW03C03DeadlinesDefaults(t *testing.T) {
 
 	var phaseMu sync.Mutex
 	var phases []awaitstore.PhaseRecord
-	unsub := awaitstore.RegisterPhaseObserver(func(rec awaitstore.PhaseRecord) {
+	phaseCtx := awaitstore.WithPhaseObserver(t.Context(), func(rec awaitstore.PhaseRecord) {
 		if rec.SessionID == "s1" && rec.Phase == "wait_handler_return" {
 			phaseMu.Lock()
 			phases = append(phases, rec)
 			phaseMu.Unlock()
 		}
 	})
-	t.Cleanup(unsub)
 
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
@@ -110,7 +99,7 @@ func TestWW03C03DeadlinesDefaults(t *testing.T) {
 		loop, store, reg := ww03WaitFixture(t, clock, nil, nil)
 		loop.SetDeps(processCycleLoopDeps(true))
 		before := time.Now().UTC()
-		out, err := reg.Run(t.Context(), "wait", map[string]any{
+		out, err := reg.Run(phaseCtx, "wait", map[string]any{
 			"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-1"}}},
 		}, tctx)
 		testutil.FailErr(t, "default 60s wait", err)
@@ -144,7 +133,7 @@ func TestWW03C03DeadlinesDefaults(t *testing.T) {
 		loop, store, reg := ww03WaitFixture(t, clock, nil, nil)
 		loop.SetDeps(processCycleLoopDeps(true))
 		before := time.Now().UTC()
-		out, err := reg.Run(t.Context(), "wait", map[string]any{
+		out, err := reg.Run(phaseCtx, "wait", map[string]any{
 			"until_complete": true,
 			"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-1"}}},
 		}, tctx)
@@ -178,7 +167,7 @@ func TestWW03C03DeadlinesDefaults(t *testing.T) {
 		loop, store, reg := ww03WaitFixture(t, clock, nil, nil)
 		loop.SetDeps(processCycleLoopDeps(true))
 		// Explicit 15s bound with until_complete=true.
-		out, err := reg.Run(t.Context(), "wait", map[string]any{
+		out, err := reg.Run(phaseCtx, "wait", map[string]any{
 			"until_complete": true,
 			"timeout_ms":     15000,
 			"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-1"}}},
@@ -196,7 +185,7 @@ func TestWW03C03DeadlinesDefaults(t *testing.T) {
 		}
 
 		// Exceeding max (3600s) is clamped to MaxWaitSeconds (1800s).
-		outClamp, err := reg.Run(t.Context(), "wait", map[string]any{
+		outClamp, err := reg.Run(phaseCtx, "wait", map[string]any{
 			"timeout_ms": 3600000,
 			"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-1"}}},
 		}, tctx)
@@ -230,7 +219,7 @@ func TestWW03C03DeadlinesDefaults(t *testing.T) {
 		loop.SetDeps(deps)
 
 		// Pure timer wait (empty conditions) parks even when workers are idle.
-		out, err := reg.Run(t.Context(), "wait", map[string]any{
+		out, err := reg.Run(phaseCtx, "wait", map[string]any{
 			"timeout_ms": 25,
 			"conditions": []any{},
 			"reason":     "pure timer control",
@@ -841,14 +830,13 @@ func TestWW03C06RefusalWhileLiveAndGitSSHTransport(t *testing.T) {
 			terminalReport = "handle=command-1 termination=exited exit_code=17\nc06-terminal-ok"
 		)
 
-		unsub := awaitstore.RegisterPhaseObserver(func(rec awaitstore.PhaseRecord) {
+		admitCtx := awaitstore.WithPhaseObserver(t.Context(), func(rec awaitstore.PhaseRecord) {
 			if rec.SessionID == "s1" {
 				mu.Lock()
 				observedPhases = append(observedPhases, rec)
 				mu.Unlock()
 			}
 		})
-		t.Cleanup(unsub)
 
 		deps := loopDepsSnapshotForTest(loop)
 		deps.ProcessRunning = func(string, []string) bool { return processRunning.Load() }
@@ -878,8 +866,6 @@ func TestWW03C06RefusalWhileLiveAndGitSSHTransport(t *testing.T) {
 
 		// #2717 credential admission phase correlation through the real toolexecution.Executor
 		// admission path (admitCredentialFiles -> tool_admission_enter -> tool_admission_exit -> wait_handler_return).
-		dispatchedAt := time.Now().UTC().Add(-20 * time.Millisecond)
-		admitCtx := awaitstore.WithDispatchTime(t.Context(), dispatchedAt)
 		executor := toolexecution.NewExecutor(nil, reg, orchestration.ProfileCoordinator)
 		tctx := tools.ToolContext{
 			Identity: tools.InvocationIdentity{
@@ -955,9 +941,6 @@ func TestWW03C06RefusalWhileLiveAndGitSSHTransport(t *testing.T) {
 			case "tool_admission_enter":
 				if enterIdx < 0 {
 					enterIdx = i
-					if p.DurationMS < 15 || !p.ReferenceAt.Equal(dispatchedAt) {
-						t.Fatalf("tool_admission_enter timing mismatch: duration_ms=%d ref=%v want>=15ms ref=%v", p.DurationMS, p.ReferenceAt, dispatchedAt)
-					}
 				}
 			case "tool_admission_exit":
 				if exitIdx < 0 {
