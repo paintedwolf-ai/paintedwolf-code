@@ -3,6 +3,7 @@ package property
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -36,6 +37,9 @@ type ordMachine struct {
 	// high is the largest ord ever minted in the session.
 	high int64
 	seq  map[string]int64
+
+	lastAction  string
+	recordPhase func(string, time.Time)
 }
 
 func (m *ordMachine) draft(t *rapid.T, label string) api.Message {
@@ -180,7 +184,9 @@ func (m *ordMachine) read(t *rapid.T) []api.Message {
 }
 
 func (m *ordMachine) Check(t *rapid.T) {
+	started := time.Now()
 	stored := m.read(t)
+	m.recordPhase("check-read/"+m.lastAction, started)
 	if len(stored) != len(m.entries) {
 		t.Fatalf("transcript holds %d messages, model %d", len(stored), len(m.entries))
 	}
@@ -216,14 +222,45 @@ func (m *ordMachine) Check(t *rapid.T) {
 }
 
 func TestTranscriptOrdIsMintedOnceAndNeverReused(t *testing.T) {
+	type phase struct {
+		count   int
+		elapsed time.Duration
+	}
+	phases := map[string]phase{}
+	record := func(name string, started time.Time) {
+		measured := phases[name]
+		measured.count++
+		measured.elapsed += time.Since(started)
+		phases[name] = measured
+	}
 	ctx := context.Background()
+	setupStarted := time.Now()
 	sqlDB := testdbfixture.Open(t, "ord-machine.db")
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
 	sqlStore := store.NewSQL(sqlDB)
+	record("project-fixture", setupStarted)
 	rapid.Check(t, func(t *rapid.T) {
+		sessionStarted := time.Now()
 		sess, err := sqlStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 		failErr(t, "create session", err)
-		machine := &ordMachine{ctx: ctx, store: sqlStore, session: sess.ID, seq: map[string]int64{}}
-		t.Repeat(rapid.StateMachineActions(machine))
+		record("session-isolation", sessionStarted)
+		machine := &ordMachine{ctx: ctx, store: sqlStore, session: sess.ID, seq: map[string]int64{}, lastAction: "initial", recordPhase: record}
+		actions := rapid.StateMachineActions(machine)
+		for name, action := range actions {
+			if name == "" {
+				continue
+			}
+			actions[name] = func(t *rapid.T) {
+				started := time.Now()
+				action(t)
+				record("action/"+name, started)
+				machine.lastAction = name
+			}
+		}
+		t.Repeat(actions)
 	})
+	for _, name := range slices.Sorted(maps.Keys(phases)) {
+		measured := phases[name]
+		t.Logf("TE05 X12 phase=%s count=%d elapsed=%s", name, measured.count, measured.elapsed)
+	}
 }
