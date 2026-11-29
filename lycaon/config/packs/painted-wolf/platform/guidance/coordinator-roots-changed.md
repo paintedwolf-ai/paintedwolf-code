@@ -4,7 +4,7 @@ No folder is attached now. File and command tools stay off until one is attached
 {% else %}
 Current folders:
 {% for r in after %}
-{% if r.requires_exact_approval %}  • {{ r.label }} — {{ r.path }} (use an absolute path to the specific item and request approval)
+{% if r.requires_exact_approval %}  • @{{ r.label }} (exact item access requires approval)
 {% else %}  • @{{ r.label }}{% if r.is_active %}  (session folder){% endif %}
 {% endif %}{% endfor %}
 {% if after_omitted_count > 0 %}

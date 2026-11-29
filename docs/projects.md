@@ -105,7 +105,7 @@ Each root has a stable id, canonical filesystem location, display label, and pos
 
 ### Protected paths in attached folders
 
-A person can attach any existing folder and use Files there. An ordinary ancestor such as home or the filesystem root retains its project scope. Inside it, protected paths remain outside automatic observation and standing permissions. A directly attached protected folder retains its identity in Files, the chat, and the agent’s folder list. The agent uses an absolute path to request a specific protected operation, and the host evaluates that operation’s approval.
+A person can attach any existing folder and use Files there. An ordinary ancestor such as home or the filesystem root retains its project scope. Inside it, protected paths remain outside automatic observation and standing permissions. A directly attached protected folder retains its identity in Files, the chat, and the agent’s folder list. The agent uses `@label/<path>` to request a specific protected operation, and the host evaluates that operation’s approval.
 
 Background inventory, trust scans, briefings, directory watchers, and automatic instructions, overlays, and skills skip protected content. A protected session folder never supplies an automatic working directory. Files observes such a folder when the person opens it.
 

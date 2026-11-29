@@ -116,7 +116,6 @@ func rootsKickRows(roots []projectroot.RootRef, activeID string) []map[string]an
 		}
 		if confine.PathObservationRestricted(r.Path) {
 			row["requires_exact_approval"] = true
-			row["path"] = r.Path
 		}
 		out = append(out, row)
 	}
