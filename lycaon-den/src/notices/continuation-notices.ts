@@ -75,7 +75,3 @@ function clearRestartNotice(sessionId: string): void {
   restarted.delete(sessionId);
   withdrawNotice("coordinator_not_continued", { kind: "session", projectId: expired.project, sessionId });
 }
-
-export function restartedContinuation(sessionId: string): ActionContinuation | undefined {
-  return restarted.get(sessionId)?.action;
-}
