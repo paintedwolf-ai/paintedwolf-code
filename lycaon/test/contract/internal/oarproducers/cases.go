@@ -60,7 +60,6 @@ type caseEntry struct {
 var caseEntries = map[string]caseEntry{
 	oar.AnchorToolRejected:             {entryRejected, []string{RecipientCoordinator, RecipientWorker, RecipientUnscoped}, "command"},
 	oar.AnchorToolPost:                 {entryAfterTool, []string{RecipientCoordinator, RecipientUnscoped}, "command"},
-	oar.AnchorSharedTemp:               {entryAfterTool, []string{RecipientCoordinator, RecipientUnscoped}, "command"},
 	oar.AnchorCredentialAssignment:     {entryCredential, []string{RecipientCoordinator, RecipientUnscoped}, "write"},
 	oar.AnchorSessionPreInvoke:         {entryBlock, []string{RecipientCoordinator, RecipientUnscoped}, "task"},
 	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "verify"},
@@ -377,7 +376,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 		}
 	case entryAfterTool:
 		knobs = append(knobs, confineKnobs(sources)...)
-		knobs = append(knobs, sharedTempKnob(),
+		knobs = append(knobs,
 			casegen.Knob{Name: "count", Facts: []string{"paintedwolf.repeat_count", casegen.AnyFact}, Values: []any{1, 4, 9}},
 			casegen.Knob{
 				Name: "worktree", Facts: []string{"paintedwolf.worktree_stale_paths", "paintedwolf.worktree_leftover_paths", "paintedwolf.worktree_conflict_paths"},
@@ -616,21 +615,6 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 	return out
 }
 
-func sharedTempKnob() casegen.Knob {
-	refused := []string{"/tmp/shared-x"}
-	return casegen.Knob{
-		Name:  "shared_temp",
-		Facts: []string{"paintedwolf.refused_shared_temp", "paintedwolf.shared_temp_tolerated", "paintedwolf.shared_temp_allowed", "paintedwolf.shared_temp_declined", "paintedwolf.shared_temp_unanswered", "paintedwolf.session_scratch_available"},
-		Values: []any{
-			(*guidance.SharedTempSettlement)(nil),
-			&guidance.SharedTempSettlement{Refused: refused},
-			&guidance.SharedTempSettlement{Refused: refused, Tolerated: true},
-			&guidance.SharedTempSettlement{Refused: refused, Running: true, ScratchAvailable: true},
-		},
-		Labels: []string{"none", "refused", "tolerated", "running"},
-	}
-}
-
 // occurrence is one generated case's producer inputs.
 type occurrence struct {
 	rule      *oar.Rule
@@ -646,7 +630,6 @@ type occurrence struct {
 	doomCount int
 	doomCode  string
 	noSession bool
-	shared    *guidance.SharedTempSettlement
 	args      map[string]any
 	worktree  string
 	count     int
@@ -704,8 +687,7 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.doomCode = v.(string)
 		case name == "session":
 			o.noSession = !v.(bool)
-		case name == "shared_temp":
-			o.shared = v.(*guidance.SharedTempSettlement)
+
 		case name == "count":
 			o.count = v.(int)
 		case name == "args":
@@ -847,7 +829,7 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			return nil
 		})
 	case entryAfterTool:
-		facts := guidance.ToolResultFacts{Confine: o.confine, SharedTemp: o.shared}
+		facts := guidance.ToolResultFacts{Confine: o.confine}
 		if o.worktree != "" {
 			snap, cleanup, err := p.worktree.snapshot(ctx, o.worktree)
 			defer cleanup()

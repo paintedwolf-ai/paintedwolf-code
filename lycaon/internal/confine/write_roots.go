@@ -160,11 +160,6 @@ func NativeFilesystemRootForPath(projectID string, roots, granted []string, sess
 	if err != nil {
 		return "", err
 	}
-	if !write {
-		if temp := SharedTempLocation(path); temp != "" && !defaultRootContainsStateFolder(temp) {
-			allowed = append(allowed, temp)
-		}
-	}
 	abs := fspath.CanonicalPath(path)
 	var best string
 	for _, root := range allowed {
@@ -178,7 +173,6 @@ func NativeFilesystemRootForPath(projectID string, roots, granted []string, sess
 
 // UnrecordedRoots are the host folders whose changes source history never
 // records outside a project: caches, tool data and the host's own state.
-// Shared temp is recorded, since writing there takes an approval.
 func UnrecordedRoots() []string {
 	roots := controlPlaneReadDenyRootsResolved()
 	for _, root := range osDefaultWriteRoots() {

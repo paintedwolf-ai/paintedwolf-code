@@ -170,7 +170,9 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
 	}
-	r.reviewSharedTemp(callCtx, e.callTC, e.run.tool, e.run.source, false)
+	if out := e.callTC.Effects.Out; out != nil {
+		r.reviewPathRefusals(callCtx, e.callTC, e.run.tool, e.run.source, out.Facts.Confine)
+	}
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
 	stateGrepStops(e)

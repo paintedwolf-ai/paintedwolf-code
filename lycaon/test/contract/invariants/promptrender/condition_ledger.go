@@ -376,19 +376,11 @@ func (g *oarCaseGenerator) derived(site interactions.ConditionSite, recipient st
 	switch g.producer.Anchor(site.ID) {
 	case oar.AnchorToolPost:
 		c.Joints = append(c.Joints, casegen.ZeroUnless(site.Atoms, logic, "paintedwolf.confine_applied", oarproducers.ConfineFacts(), srcConfine)...)
-	case oar.AnchorSharedTemp:
-		if slices.Contains(site.Atoms, sharedTempRefusedAtom) {
-			c.Fixed = append(c.Fixed, independence.Fixed{Atom: sharedTempRefusedAtom, Value: independence.True, Source: srcSharedTemp})
-		}
+
 	}
 	c.Fixed = append(c.Fixed, g.producer.SelectorFixed(site.ID, site.Atoms)...)
 	return c
 }
-
-const (
-	sharedTempRefusedAtom = "size(paintedwolf.refused_shared_temp) > 0"
-	srcSharedTemp         = "internal/session/policyfacts/oar_block.go:AfterTool evaluates sandbox.shared_temp only when the settlement refused a shared temp root"
-)
 
 // targets turns each OAR gap into generation targets: a guard nobody
 // evaluated is searched on every recipient its producer reaches.

@@ -101,7 +101,7 @@ func fuzzSeeds(tb testing.TB, d *hoststate.SeedDomains) [][]byte {
 		encodeCoordinatorFuzzBytes(
 			tb, d, "stock", api.SessionPostureBuild, api.SessionModeAgent, "implement_investigate",
 			hoststate.RootsSingleGit, hoststate.LoadingAllLoaded, hoststate.WorkflowActivePhase,
-			gate.PostureBalanced, hoststate.TempScratchAndShared, hoststate.MCPNone,
+			gate.PostureBalanced, hoststate.TempScratchOnly, hoststate.MCPNone,
 			0, 0, 0, 0, 0, 0, 0,
 		),
 		// Reachable worker persona + live-job check.
@@ -198,7 +198,7 @@ func TestRecipientGuidanceOnOffMatrixCoordinatorState(t *testing.T) {
 		Vision:                true,
 		CommandExternalHidden: true,
 		ApprovalPosture:       gate.PostureStrict,
-		TempState:             hoststate.TempScratchAndShared,
+		TempState:             hoststate.TempScratchOnly,
 		MCPState:              hoststate.MCPReadOnlyHint,
 	})
 	if err != nil || st.Excluded {

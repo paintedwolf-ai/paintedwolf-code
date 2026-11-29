@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -503,7 +504,7 @@ func TestDarwinTempAndCacheWithOverriddenTMPDIR(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	roots, err := WriteRootsForBoundary("", nil, nil, "")
 	testutil.FailErr(t, "admit write roots", err)
-	if temp := platformUserTemp(); temp == "" || SharedTempLocation(temp) == "" || PathWithinRoots(temp, roots) {
+	if temp := platformUserTemp(); temp == "" || !slices.Contains(HostTemporaryLocations(), fspath.CanonicalPath(temp)) || PathWithinRoots(temp, roots) {
 		t.Fatalf("shared temp %q in boundary %v", temp, roots)
 	}
 	if cache := platformUserCache(); cache == "" || !PathWithinRoots(cache, roots) {
@@ -511,7 +512,7 @@ func TestDarwinTempAndCacheWithOverriddenTMPDIR(t *testing.T) {
 	}
 }
 
-func TestSharedTempGrantNamesTheLocationAtEveryDepth(t *testing.T) {
+func TestTemporaryWriteRefusalUsesContainingDirectory(t *testing.T) {
 	location := t.TempDir()
 	t.Setenv("TMPDIR", location)
 	root := fspath.CanonicalPath(location)
@@ -521,7 +522,7 @@ func TestSharedTempGrantNamesTheLocationAtEveryDepth(t *testing.T) {
 	for depth := 1; depth <= 6; depth++ {
 		path = filepath.Join(path, "build")
 		verdict := rules.Verdict(AccessWrite, path)
-		if verdict.Layer != FloorSharedTemp || verdict.Layer.Recovery().GrantPath(path) != root {
+		if verdict.Layer != FloorOutsideWriteRoots || verdict.Layer.Recovery().GrantPath(path) != filepath.Dir(path) {
 			t.Fatalf("depth %d: %+v", depth, verdict)
 		}
 	}

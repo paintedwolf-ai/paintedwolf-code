@@ -35,3 +35,12 @@ func (r *ProgramRuntime) reviewPathRefusals(ctx context.Context, tc tools.ToolCo
 		Observation:   obs,
 	})
 }
+
+func (e *programEvaluation) observeRunningConfinement() {
+	if out := e.callTC.Effects.Out; out != nil {
+		e.run.tc.Effects.Out.WithLock(func(child *tools.ToolInvocationOut) {
+			out.Facts.Confine = child.Facts.Confine
+			out.Facts.Confine.Running = true
+		})
+	}
+}

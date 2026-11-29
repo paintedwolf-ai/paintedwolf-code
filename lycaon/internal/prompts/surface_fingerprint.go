@@ -20,7 +20,6 @@ func (surface AgentPromptSurface) CacheFingerprint() string {
 		HostResourcesOmitted  int
 		HostUnconfined        bool
 		SessionScratchDir     string
-		SharedTempLocations   []string
 		ReviewsConfinedWrites bool
 		CommandExternalHidden bool
 	}{
@@ -31,7 +30,6 @@ func (surface AgentPromptSurface) CacheFingerprint() string {
 		surface.HostResourcesOmitted,
 		surface.HostUnconfined,
 		surface.SessionScratchDir,
-		surface.SharedTempLocations,
 		surface.Posture.ReviewsConfinedWrites(),
 		surface.CommandExternalHidden,
 	})

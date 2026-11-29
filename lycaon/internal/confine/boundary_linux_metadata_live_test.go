@@ -286,7 +286,7 @@ with open(p,"rb") as f:
 		refusals, out := refusalsOf(t, self, liveBoundaryRoots(project), "/usr/bin/python3", "-I", "-c", probe, target)
 		got := map[string]bool{}
 		for _, r := range refusals.Refusals {
-			if r.Target == target && r.Layer == confine.FloorSharedTemp && r.Recovery == confine.RecoverWriteRoot && r.Grant == root {
+			if r.Target == target && r.Layer == confine.FloorOutsideWriteRoots && r.Recovery == confine.RecoverWriteRoot && r.Grant == root {
 				got[r.Operation] = true
 			}
 		}

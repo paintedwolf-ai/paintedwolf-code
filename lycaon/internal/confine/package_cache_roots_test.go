@@ -61,7 +61,7 @@ func TestSharedTempCacheOverlap(t *testing.T) {
 	rules, err := filesystemRules(Confinement{Roots: []string{attached}})
 	testutil.FailErr(t, "compile cache rules", err)
 	for _, path := range []string{filepath.Join(temp, "out"), filepath.Join(nestedCache, ".cargo", "registry", "index")} {
-		if got := rules.Verdict(AccessWrite, path); got.Layer != FloorSharedTemp {
+		if got := rules.Verdict(AccessWrite, path); got.Layer != FloorOutsideWriteRoots {
 			t.Fatalf("cache overlap at %s: %+v", path, got)
 		}
 	}
