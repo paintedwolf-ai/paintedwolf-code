@@ -12,7 +12,10 @@ import (
 )
 
 func approvedWriteRootCreation(path string) (*hitl.ApprovedWriteRootCreation, error) {
-	_, err := os.Lstat(path)
+	info, err := os.Lstat(path)
+	if err == nil && !info.IsDir() {
+		return nil, fmt.Errorf("requested write root is not a directory")
+	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
@@ -20,7 +23,7 @@ func approvedWriteRootCreation(path string) (*hitl.ApprovedWriteRootCreation, er
 	if err != nil {
 		return nil, fmt.Errorf("locate parent of requested write root: %w", err)
 	}
-	info, err := os.Lstat(parent)
+	info, err = os.Lstat(parent)
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("requested write root needs an existing parent directory")
 	}
