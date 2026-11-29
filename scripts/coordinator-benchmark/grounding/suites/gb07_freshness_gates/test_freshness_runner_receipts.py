@@ -136,3 +136,31 @@ class FreshnessRunnerReceipts(unittest.TestCase):
         self.assertEqual([tool["name"] for tool in actions], ["request_tools", "update_progress", "task", "wait", "wait"])
         self.assertEqual(actions[2]["args"]["scope"], {"mode": "read", "paths": ["gate.go"]})
         self.assertEqual(actions[-1]["args"]["conditions"], [{"kind": "next_worker_done"}])
+
+    def test_persisted_gate_receipt_is_joined_to_its_session_and_operation(self):
+        database = self.root / "scope.db"
+        with closing(sqlite3.connect(database)) as db, db:
+            db.executescript("""
+                CREATE TABLE messages (
+                    id TEXT, session_id TEXT, role TEXT, ord INTEGER, tool_calls_json TEXT, tool_result_json TEXT,
+                    content TEXT, workflow_feedback_json TEXT
+                );
+                CREATE TABLE findings (id TEXT, session_id TEXT, agent TEXT, summary TEXT, ref TEXT, body TEXT);
+            """)
+            db.executemany("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+                ("start", "root", "assistant", 1, '[{"name":"workflow_advance","id":"root-call"}]', "", "", ""),
+                ("gate", "root", "tool", 2, "", '{"outcome":"rejected","tool_call_id":"root-call"}',
+                 '{"error":"phase_gate_unmet","failed_leaves":["evidence_passed:verify"]}',
+                 '{"feedback":[{"code":"WORKFLOW_GATES_OPEN"}]}'),
+                ("other-tool", "root", "tool", 3, "", '{"tool":"command","tool_call_id":"unrelated"}', "", ""),
+                ("foreign", "other", "tool", 1, "", '{"tool":"workflow_advance","outcome":"completed"}', '{}', ""),
+                ("malformed", "root", "tool", 4, "", "[", "", ""),
+            ])
+            db.execute("INSERT INTO findings VALUES ('owned','root','fixture','summary','read#1','body')")
+            db.execute("INSERT INTO findings VALUES ('foreign','other','fixture','summary','read#2','body')")
+        replies = sidecar_support._query_tool_results(database, "root", "workflow_advance")
+        self.assertEqual([(item["tool_call_id"], item["outcome"]) for item in replies], [("root-call", "rejected")])
+        self.assertEqual(replies[0]["codes"], ["WORKFLOW_GATES_OPEN"])
+        self.assertEqual(sidecar_support._parse_workflow_advance_result(replies),
+                         {"error": "phase_gate_unmet", "failed_leaves": ["evidence_passed:verify"]})
+        self.assertEqual([entry["id"] for entry in sidecar_support._query_stored_findings(database, "root")], ["owned"])
