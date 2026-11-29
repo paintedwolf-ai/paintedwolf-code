@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/configuration"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/cost"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -57,6 +58,7 @@ type Harness struct {
 // BuildForTest assembles a host in a temporary directory.
 func BuildForTest(t *testing.T, opts ...Option) *Harness {
 	t.Helper()
+	defer fixtureHostCost(t).phase("BuildForTest")()
 	dir := t.TempDir()
 	CleanupBundledRuntime(t, filepath.Join(dir, "config"))
 	return BuildForTestAt(t, dir, opts...)
@@ -75,6 +77,8 @@ func CleanupBundledRuntime(t *testing.T, configDir string) {
 // BuildForTestAt boots on a caller-owned directory, including an existing store.
 func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	t.Helper()
+	measure := fixtureHostCost(t)
+	defer measure.phase("BuildForTestAt")()
 	requirePreparedHostProcess(t)
 	configDir := filepath.Join(dir, "config")
 	testutil.FailErr(t, "create device configuration", os.MkdirAll(configDir, 0o700))
@@ -90,13 +94,21 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	for _, opt := range opts {
 		opt(&o)
 	}
+	measure.optionGroup(o)
 	startup := NewServeStartup()
+	startup.measurePhase = measure.storePhase()
 	cfg := configuration.Config{
 		Startup:                 startup,
 		WebResearchExchange:     o.webResearchExchange,
 		TestChangeDebounce:      o.changeDebounce,
 		TestFileOperationHold:   o.fileOperationHold,
 		TestStoreCommitObserver: o.storeCommitObserver,
+	}
+	cfg.TestStoreCommitObserver = func(writes []db.TableWrite) {
+		measure.recordWrites(writes)
+		if o.storeCommitObserver != nil {
+			o.storeCommitObserver(writes)
+		}
 	}
 	cfg.ConfigRoot = configlayout.FindModuleRoot()
 	if o.configRoot != nil {
@@ -109,7 +121,9 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	t.Cleanup(func() { restoreTreePermissions(filepath.Join(testDir, "source-snapshots")) })
 	dbPath := filepath.Join(testDir, "wiring-test.db")
 	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
+		finishClone := measure.phase("CloneStoreFixture")
 		cloneDatabaseBaseline(t, dbPath)
+		finishClone()
 	} else {
 		testutil.FailErr(t, "inspect store", err)
 	}
@@ -176,7 +190,9 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	}
 
 	var err error
+	finishBuild := measure.phase("AppBuild")
 	sa, err = app.Build(t.Context(), cfg)
+	finishBuild()
 	testutil.FailErr(t, "build app", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close test app", sa.Close()) })
 
@@ -252,10 +268,14 @@ func (h *Harness) CreateHarnessSession(t *testing.T, req wire.CreateSessionReque
 	if h == nil || h.Store == nil || h.DB == nil {
 		t.Fatal("harness store missing")
 	}
+	measure := fixtureHostCost(t)
+	finishProject := measure.phase("FixtureProject")
 	testdbseed.InsertProjectRoot(t, h.DB, testdbseed.DefaultProjectID, dir)
+	finishProject()
 	if strings.TrimSpace(req.ProjectID) == "" {
 		req.ProjectID = testdbseed.DefaultProjectID
 	}
+	defer measure.phase("FixtureSession")()
 	return h.Store.Sessions.Create(t.Context(), req, testdbseed.DefaultProjectID)
 }
 
@@ -296,6 +316,7 @@ func (h *Harness) CoordinatorToolContext(t *testing.T, ctx context.Context, sess
 // the session's workflow first, as a user request does before any plan write.
 func (h *Harness) SeedProgress(t *testing.T, ctx context.Context, sessionID string) {
 	t.Helper()
+	defer fixtureHostCost(t).phase("SeedProgress")()
 	if h == nil || h.ToolRegistry == nil {
 		t.Fatal("harness tool registry missing")
 	}

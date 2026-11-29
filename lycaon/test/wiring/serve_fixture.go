@@ -12,15 +12,21 @@ import (
 
 // ServeStartup observes when an application can accept HTTP requests.
 type ServeStartup struct {
-	ready chan struct{}
+	ready        chan struct{}
+	measurePhase func(startupprotocol.Phase)
 }
 
 func NewServeStartup() *ServeStartup {
 	return &ServeStartup{ready: make(chan struct{})}
 }
 
-func (*ServeStartup) Phase(startupprotocol.Phase) error { return nil }
-func (*ServeStartup) Failed(string) error               { return nil }
+func (s *ServeStartup) Phase(phase startupprotocol.Phase) error {
+	if s.measurePhase != nil {
+		s.measurePhase(phase)
+	}
+	return nil
+}
+func (*ServeStartup) Failed(string) error { return nil }
 func (s *ServeStartup) Ready(int) error {
 	close(s.ready)
 	return nil
