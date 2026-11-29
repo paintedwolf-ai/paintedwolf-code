@@ -551,7 +551,9 @@ func settleProjectWatch(t *testing.T, project string, ensureWatch func()) {
 // runBootChild boots the host left on dir twice, as the engine's next two
 // starts would, and writes the store after each and the prompt after the second.
 func runBootChild(t *testing.T, dir string) {
-	writeCrashJSON(t, filepath.Join(dir, crashKilled), dumpStore(t, filepath.Join(dir, crashStore)))
+	crashed := dumpStore(t, filepath.Join(dir, crashStore))
+	writeCrashJSON(t, filepath.Join(dir, crashKilled), crashed)
+	staging := crashed["source_manifest_staging"]
 	// Settled recovery entries are logged at debug.
 	t.Setenv("LYCAON_LOG_LEVEL", "debug")
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
@@ -559,9 +561,19 @@ func runBootChild(t *testing.T, dir string) {
 	t.Setenv("LYCAON_STORE_RETENTION", "0")
 	boot := func(name, dump string) {
 		t.Run(name, func(t *testing.T) {
-			h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()))
+			opts := []Option{WithLLMClient(crashTurnScript())}
+			var stagingDeletes chan struct{}
+			if dump == crashBoot1 && len(staging) > 0 {
+				// The crashed turn's staging belongs to the background snapshot sweep.
+				stagingDeletes = make(chan struct{}, 1)
+				opts = append(opts, observeCrashStagingDeletes(stagingDeletes))
+			}
+			h := BuildForTestAt(t, dir, opts...)
 			h.Start(t)
 			waitForOutboxDrained(t, h)
+			if stagingDeletes != nil {
+				waitForCrashStaging(t, h, staging, stagingDeletes)
+			}
 			if dump == crashBoot2 {
 				writeCrashJSON(t, filepath.Join(dir, crashPrompt), assembledPrompt(t, h, dir))
 			}
