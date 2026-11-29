@@ -44,7 +44,7 @@ func TestPrintedRecordsMapToTheirCaptures(t *testing.T) {
 	}{
 		{[]string{"grep", "-n", "alpha", "a.txt"}, [][2]int{{4, 14}, {30, 40}}},
 		{[]string{"grep", "-o", "alpha", "a.txt"}, [][2]int{{8, 13}, {34, 39}}},
-		{[]string{"grep", "-B", "1", "six", "a.txt"}, [][2]int{{25, 30}, {30, 40}}},
+		{[]string{"grep", "-B", "1", "six", "a.txt"}, [][2]int{{25, 40}}},
 		{[]string{"rg", "-r", "X", "alpha", "a.txt"}, nil},
 	} {
 		out, mappings := h.execMapped(c.argv...)
