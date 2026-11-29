@@ -13,7 +13,8 @@ import (
 type PreparedDelivery struct {
 	once       sync.Once
 	resolution *Resolution
-	included   func(string) bool
+	ids        map[string]bool
+	localOnly  bool
 	unlockID   string
 }
 
@@ -31,9 +32,12 @@ func (r *Resolution) prepareDelivery(ctx context.Context, included func(string) 
 	if r == nil {
 		return nil, nil
 	}
+	return r.prepareIDs(ctx, r.selectedIDs(included), recordRefusal, false)
+}
+
+func (r *Resolution) prepareIDs(ctx context.Context, selected map[string]bool, recordRefusal, localOnly bool) (*PreparedDelivery, error) {
 	r.mu.Lock()
-	selected := r.selectedIDs(included)
-	unreleased, held := r.heldWithoutRelease(included)
+	unreleased, held := r.heldWithoutRelease(selected, localOnly)
 	var activeIDs []string
 	for id := range selected {
 		if !r.delivery[id].redacted {
@@ -43,7 +47,7 @@ func (r *Resolution) prepareDelivery(ctx context.Context, included func(string) 
 	r.mu.Unlock()
 	if len(unreleased) > 0 {
 		if recordRefusal {
-			r.recordDelivery(ctx, DeliveryWithheld, included, "")
+			r.recordIDs(ctx, DeliveryWithheld, selected, "", false)
 		}
 		return nil, &HeldUnreleasedError{Names: unreleased}
 	}
@@ -52,18 +56,18 @@ func (r *Resolution) prepareDelivery(ctx context.Context, included func(string) 
 		for _, id := range activeIDs {
 			if err := r.service.checkCapabilityActive(ctx, id, r.access); err != nil {
 				if recordRefusal {
-					r.recordDelivery(ctx, DeliveryWithheld, included, "")
+					r.recordIDs(ctx, DeliveryWithheld, selected, "", false)
 				}
 				return nil, err
 			}
 		}
 	}
-	delivery := &PreparedDelivery{resolution: r, included: included}
+	delivery := &PreparedDelivery{resolution: r, ids: selected, localOnly: localOnly}
 	if held {
 		unlock, open := r.unlocks.Active(r.access.ChatSessionID)
 		if !open {
 			if recordRefusal {
-				r.recordDelivery(ctx, DeliveryWithheld, included, "")
+				r.recordIDs(ctx, DeliveryWithheld, selected, "", false)
 			}
 			return nil, ErrVaultLocked
 		}
@@ -105,10 +109,12 @@ func (d *PreparedDelivery) Commit(ctx context.Context) {
 		return
 	}
 	d.once.Do(func() {
-		if d.unlockID != "" {
+		d.resolution.mu.Lock()
+		_, held := d.resolution.heldWithoutRelease(d.ids, d.localOnly)
+		d.resolution.mu.Unlock()
+		if held && d.unlockID != "" {
 			d.resolution.unlocks.UseIfCurrent(d.resolution.access.ChatSessionID, d.unlockID)
 		}
-		d.resolution.recordDelivery(ctx, DeliveryHandedOff, d.included, d.unlockID)
-
+		d.resolution.recordIDs(ctx, DeliveryHandedOff, d.ids, d.unlockID, d.localOnly)
 	})
 }

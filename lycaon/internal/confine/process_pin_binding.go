@@ -170,6 +170,12 @@ func ValidateProcessInputs(ctx context.Context, cmd *exec.Cmd) error {
 // actual process/tree. It releases immutable inputs once; failure stays with that
 // owner's native kill/reap and terminal settlement rather than replaying a launch.
 func ConfirmProcessLaunch(ctx context.Context, cmd *exec.Cmd) error {
+	return ConfirmProcessLaunchWithDelivery(ctx, cmd, nil)
+}
+
+// ConfirmProcessLaunchWithDelivery prepares a delivery immediately before releasing
+// the native helper and acknowledges it only after the target exec succeeds.
+func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepare func() (func(), error)) error {
 	value, ok := processHandoffs.Load(cmd)
 	if !ok {
 		return fmt.Errorf("prepared launch handoff is absent")
@@ -201,6 +207,13 @@ func ConfirmProcessLaunch(ctx context.Context, cmd *exec.Cmd) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	var acknowledge func()
+	if prepare != nil {
+		acknowledge, err = prepare()
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := state.releaseWrite.Write([]byte{1}); err != nil {
 		return err
 	}
@@ -214,6 +227,9 @@ func ConfirmProcessLaunch(ctx context.Context, cmd *exec.Cmd) error {
 	}
 	if len(record) != 0 {
 		return fmt.Errorf("invalid native exec handoff record")
+	}
+	if acknowledge != nil {
+		acknowledge()
 	}
 	return nil // CLOEXEC only, never a claim of completed output or effects.
 }

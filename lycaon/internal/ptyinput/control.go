@@ -12,12 +12,20 @@ import (
 // are written as {Name} (e.g. {Enter}, {Ctrl-C}) and may mix with literal text.
 // controlTokenBytes holds the accepted set.
 func ExpandControlInput(input string) ([]byte, error) {
+	return ExpandObserved(input, nil)
+}
+
+// ExpandObserved reports the source and output coordinates of each rendered token.
+func ExpandObserved(input string, observe func(start, end, output int)) ([]byte, error) {
 	if input == "" {
 		return nil, fmt.Errorf("input is required")
 	}
 	var out []byte
 	for i := 0; i < len(input); {
 		if input[i] != '{' {
+			if observe != nil {
+				observe(i, i+1, len(out))
+			}
 			out = append(out, input[i])
 			i++
 			continue
@@ -30,6 +38,9 @@ func ExpandControlInput(input string) ([]byte, error) {
 		seq, ok := controlTokenBytes(token)
 		if !ok {
 			return nil, fmt.Errorf("unknown control token {%s}", token)
+		}
+		if observe != nil {
+			observe(i, i+end+1, len(out))
 		}
 		out = append(out, seq...)
 		i += end + 1

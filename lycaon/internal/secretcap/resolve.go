@@ -248,7 +248,9 @@ func (s *Service) resolveString(ctx context.Context, value string, access Resolv
 		r.bindings = append(r.bindings, binding{path: path, id: id})
 		resolved.WriteString(value[end:match[0]])
 		if path == "/input" && quotesTerminalInput(access.ToolName) {
+			start := resolved.Len()
 			resolved.WriteString(ptyinput.QuoteLiteral(secret.value))
+			r.terminalSpans = append(r.terminalSpans, terminalSpan{id: id, start: start, end: resolved.Len()})
 		} else {
 			resolved.WriteString(secret.value)
 		}

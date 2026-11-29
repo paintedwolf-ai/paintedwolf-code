@@ -39,15 +39,18 @@ func quotesTerminalInput(tool string) bool {
 
 // Resolution owns one invocation's immutable version snapshot and private provenance.
 type Resolution struct {
-	Arguments   map[string]any `json:"-"`
-	values      map[string]resolvedValue
-	bindings    []binding
-	sources     map[string]string
-	service     *Service
-	access      ResolveContext
-	mu          sync.Mutex
-	delivery    map[string]deliveryState
-	permissions []Release
+	Arguments       map[string]any `json:"-"`
+	values          map[string]resolvedValue
+	bindings        []binding
+	sources         map[string]string
+	service         *Service
+	access          ResolveContext
+	mu              sync.Mutex
+	delivery        map[string]deliveryState
+	pendingLaunches int
+	finishRequested bool
+	terminalSpans   []terminalSpan
+	permissions     []Release
 	// unlocks is the registry whose chat unlock a held value's handoff needs.
 	unlocks           *presence.Unlocks
 	localConnectPorts []uint16

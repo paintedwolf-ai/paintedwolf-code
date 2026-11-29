@@ -141,6 +141,10 @@ func ResolvePlan(args map[string]any, substitute func(string) (string, error)) (
 	for i := range plan.Stages {
 		stage := &plan.Stages[i]
 		stage.Canonical = stage.CommandLine()
+		stage.CanonicalInputs = append([]string{stage.Name}, stage.Args...)
+		for _, value := range stage.Env {
+			stage.CanonicalInputs = append(stage.CanonicalInputs, value)
+		}
 		stage.Name, err = substitute(stage.Name)
 		if err != nil {
 			return Plan{}, err
