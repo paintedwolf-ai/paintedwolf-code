@@ -17,25 +17,25 @@ func (p *Runtime) Repair(ctx context.Context) (err error) {
 	if err := p.validate(); err != nil {
 		return err
 	}
-	p.publishReadiness("repairing", "none")
-	defer func() { p.settleReadiness(err) }()
-	p.unload()
 	selection, err := p.config.ModelStore.Selection()
 	if err != nil {
 		return err
-	}
-	if selection.Model == "" {
-		return errors.New("select a local model to repair")
 	}
 	interrupted, err := p.interruptedMLXRuntime(selection.Model)
 	if err != nil {
 		return err
 	}
+	if !interrupted && p.config.SeedDirectory == "" {
+		return errors.New("native generation: packaged model seed is unavailable")
+	}
+	if selection.Model == "" {
+		return errors.New("select a local model to repair")
+	}
+	p.publishReadiness("repairing", "none")
+	defer func() { p.settleReadiness(err) }()
+	p.unload()
 	if interrupted {
 		return p.ensureLoadedWithRecovery(ctx, selection.Model, true)
-	}
-	if p.config.SeedDirectory == "" {
-		return errors.New("native generation: packaged model seed is unavailable")
 	}
 	target := modelstore.Slot{Model: selection.Model, Device: p.config.Backend}
 	if err := p.config.ModelStore.RepairBundle(ctx, p.config.SeedDirectory, target); err != nil {
@@ -45,7 +45,7 @@ func (p *Runtime) Repair(ctx context.Context) (err error) {
 }
 
 func (p *Runtime) interruptedMLXRuntime(model string) (bool, error) {
-	if p.config.Backend != "mlx" {
+	if p.config.Backend != "mlx" || p.loaded != nil || model == "" {
 		return false, nil
 	}
 	active, err := p.config.ModelStore.Active()
