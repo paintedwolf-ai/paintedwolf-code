@@ -246,7 +246,7 @@ func assertI18FilteredTraversalCharge(t *testing.T) {
 func assertI18CancellationReleasesCharge(t *testing.T) {
 	t.Helper()
 	f := programtest.New(t, programtest.Options{})
-	limits := toolcontract.ProgramMemoryLimits{Working: 8192, State: 8192}
+	limits := toolcontract.ProgramMemoryLimits{Working: 8192, State: 16384}
 	var activeMemory *toolcontract.ProgramMemory
 	started := make(chan struct{})
 	blocking := true
@@ -280,6 +280,9 @@ func assertI18CancellationReleasesCharge(t *testing.T) {
 	}()
 	select {
 	case <-started:
+		if inUse := activeMemory.InUse(); inUse.Working == 0 && inUse.State == 0 {
+			t.Fatal("the held stage has no live memory charge to release")
+		}
 		cancel()
 	case finished := <-done:
 		t.Fatalf("command ended before the held stage: result=%s err=%v", finished.raw, finished.err)
