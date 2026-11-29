@@ -9,7 +9,7 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
-	if sqlite3.SQLITE_SOURCE_ID != sourceID || p.Target != (Baseline{Revision: 5, Shape: "16a84cf618f8a79c463a703418068a284f9455e8d14d9b90d1f634bc5da5f6d5"}) {
+	if sqlite3.SQLITE_SOURCE_ID != sourceID || p.Target != (Baseline{Revision: 5, Shape: "eb6d9ff930660658511b8a2f472be93d30fe23768c61e55ff1e818970957698e"}) {
 		return false
 	}
 	if p.Source != manifestLayoutSource || p.CopyPlan() == nil || len(p.steps) != 1 {
@@ -21,7 +21,7 @@ func (p Plan) reviewedRetainedRoute() bool {
 	// write estimates. Briefing and publication indexes start empty.
 	// Dropping live_model_outputs and replacing the version reclaim trigger
 	// do not rewrite rows. Workflow manifest storage adds an empty table
-	// and a constant-default column.
+	// and a constant-default column. Watch storage starts empty.
 	return p.steps[0].ID == "source-manifests-and-command-records" &&
-		p.steps[0].Checksum == "975a289c2ead3db716cea465c7c185ca9754e12dafb7dc1e5c73f7ec34f9fa1a"
+		p.steps[0].Checksum == "0ba27ed488ef13b0e1d652754be88023a08e6a8806d8e30e7c21d09f3a8f83d5"
 }
