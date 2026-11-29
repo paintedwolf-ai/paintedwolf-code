@@ -272,7 +272,23 @@ curl -fsS --retry 5 --retry-all-errors --retry-delay 1 "${AUTH_HDR[@]}" \
 # same-device replay. Materialized corpora deliberately carry no device vault.
 mkdir -p "${STAGE_DIR}/project-root"
 cp -a "${SEED_PROJECT_ROOT}/." "${STAGE_DIR}/project-root/"
-editor_sealed="$(sqlite3 "${CONFIG_DIR}/store.db" "SELECT EXISTS(SELECT 1 FROM store_meta WHERE key='recovery-storage/editor-v1' AND value='complete');")"
+editor_sealed="$(python3 - "${CONFIG_DIR}/store.db" "${STAGE_DIR}/MANIFEST.json" <<'PYCODE'
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+evidence = json.loads(Path(sys.argv[2]).read_text())["editor_history"]
+with sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True) as database:
+    row = database.execute("SELECT draft FROM editor_documents WHERE id=?", (evidence["document_id"],)).fetchone()
+if row and row[0] == evidence["accepted_text"]:
+    print(0)
+elif row and isinstance(row[0], str) and row[0].startswith("pw-editor-v1:"):
+    print(1)
+else:
+    raise SystemExit("unrecognized stored representation for the seeded editor draft")
+PYCODE
+)"
 if [[ "${editor_sealed}" == 1 ]]; then
   "${SIDECAR}" diagnostics upgrade-fixture-verify "${CONFIG_DIR}" "${STAGE_DIR}/MANIFEST.json"
   node "${ROOT}/scripts/upgrade-editor-fixture.mjs" verify "${BASE}" "${CONFIG_DIR}" "${STAGE_DIR}/MANIFEST.json"
