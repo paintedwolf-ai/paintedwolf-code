@@ -284,17 +284,40 @@ func TestCodeRewriteConversationalAdmissionControls(t *testing.T) {
 		}
 	})
 
-	t.Run("native_command_code_rewrite_stays_execution_pinned", func(t *testing.T) {
-		pinnedPath := filepath.Join(f.Dir, "pinned.go")
-		testutil.FailErr(t, "seed pinned.go", os.WriteFile(pinnedPath, []byte(initial), 0o644))
-		docs.addOpen(rootID, "pinned.go", pinnedPath, "doc-pinned", initial)
-		outcome := callComposedProgram(t, f, `code-rewrite --path pinned.go --pattern 'wrap($A)' --rewrite 'unwrap($A)'`)
-		if outcome.Refusal != nil || outcome.State != "completed" || outcome.Status != 0 {
-			t.Fatalf("command code-rewrite: outcome=%+v refusal=%+v", outcome, outcome.Refusal)
+	t.Run("native_command_code_rewrite_requires_whole_read", func(t *testing.T) {
+		path := filepath.Join(f.Dir, "native.go")
+		testutil.FailErr(t, "seed native.go", os.WriteFile(path, []byte(initial), 0o644))
+		docs.addOpen(rootID, "native.go", path, "doc-native", initial)
+		const command = `code-rewrite --path native.go --pattern 'wrap($A)' --rewrite 'unwrap($A)'`
+		rejected := callComposedProgram(t, f, command)
+		if rejected.Refusal == nil || rejected.Refusal.Code != "EDITOR_DOCUMENT_READ_REQUIRED" || rejected.CompletedEffects != 0 {
+			t.Fatalf("native rewrite without a read: outcome=%+v refusal=%+v", rejected, rejected.Refusal)
 		}
-		gotDoc := docs.docByPath(rootID, "pinned.go")
-		if gotDoc.Revision != 2 || !strings.Contains(gotDoc.Text, `unwrap("alpha")`) {
-			t.Fatalf("pinned.go doc = rev %d text=%q", gotDoc.Revision, gotDoc.Text)
+		if doc := docs.docByPath(rootID, "native.go"); doc.Revision != 1 || doc.Text != initial {
+			t.Fatalf("refused rewrite changed the document: revision=%d text=%q", doc.Revision, doc.Text)
+		}
+		disk, err := os.ReadFile(path)
+		testutil.FailErr(t, "read refused rewrite", err)
+		if string(disk) != initial {
+			t.Fatalf("refused rewrite changed disk: %q", disk)
+		}
+
+		read := callComposedProgram(t, f, `cat native.go`)
+		if read.Status != 0 || read.Stdout != initial {
+			t.Fatalf("whole native read: %+v", read)
+		}
+		done := callComposedProgram(t, f, command)
+		if done.Refusal != nil || done.State != "completed" || done.Status != 0 || done.CompletedEffects != 1 {
+			t.Fatalf("native rewrite after a whole read: outcome=%+v refusal=%+v", done, done.Refusal)
+		}
+		doc := docs.docByPath(rootID, "native.go")
+		if doc.Revision != 2 || !strings.Contains(doc.Text, `unwrap("alpha")`) {
+			t.Fatalf("native rewrite document: revision=%d text=%q", doc.Revision, doc.Text)
+		}
+		disk, err = os.ReadFile(path)
+		testutil.FailErr(t, "read applied rewrite", err)
+		if string(disk) != doc.Text {
+			t.Fatalf("applied rewrite disk=%q, want %q", disk, doc.Text)
 		}
 	})
 }

@@ -205,9 +205,7 @@ type InvocationSource struct {
 	ModelSourceContext *api.SourceContext
 	// EditorReadBases freezes reads known before this response; accepted writes advance it.
 	EditorReadBases *AgentReadBases
-	// StructuredFormTool marks an invocation from a top-level structured form tool.
-	StructuredFormTool bool
-	Roots              []projectroot.RootRef
+	Roots           []projectroot.RootRef
 	// OutsideRoot is the project's namespace for files beyond every root.
 	OutsideRoot projectroot.RootRef
 	// RootHistory is the project's attachment generation when Roots was
