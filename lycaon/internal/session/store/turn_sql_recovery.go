@@ -52,7 +52,7 @@ func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, st
 	if err != nil {
 		return Turn{}, err
 	}
-	committed, err := turnFromDB(committedRow)
+	committed, err := s.turnFromDB(committedRow)
 	if err != nil {
 		return Turn{}, err
 	}
@@ -106,7 +106,7 @@ func recoverTurnsSQL(ctx context.Context, s *sqlCore) ([]Turn, error) {
 	}
 	var out []Turn
 	for _, row := range rows {
-		turn, convertErr := turnFromDB(row)
+		turn, convertErr := s.turnFromDB(row)
 		if convertErr != nil {
 			return nil, convertErr
 		}
@@ -167,7 +167,7 @@ func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string
 	}
 	var out []Turn
 	for _, row := range rows {
-		turn, convertErr := turnFromDB(row)
+		turn, convertErr := s.turnFromDB(row)
 		if convertErr != nil {
 			return nil, convertErr
 		}
@@ -179,14 +179,17 @@ func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string
 	return out, nil
 }
 
-func turnFromDB(row db.Turns) (Turn, error) {
+func (s *sqlCore) turnFromDB(row db.Turns) (Turn, error) {
+	opened, err := s.openJournal("turn", row.ID, row.ProjectID, row.SessionID, row.InputJson)
+	if err != nil {
+		return Turn{}, err
+	}
 	out := Turn{
 		ID: row.ID, SessionID: row.SessionID, ProjectID: row.ProjectID,
-		Origin: TurnOrigin(row.Origin), InputJSON: row.InputJson, Status: TurnStatus(row.Status),
+		Origin: TurnOrigin(row.Origin), InputJSON: opened, Status: TurnStatus(row.Status),
 		Revision: row.Revision, ActiveAttemptID: row.ActiveAttemptID.String,
 		FinalOutputID: row.FinalOutputID.String, ResultJSON: row.ResultJson.String, Error: row.Error,
 	}
-	var err error
 	out.CreatedAt, err = db.ParseTime(row.CreatedAt)
 	if err != nil {
 		return Turn{}, err

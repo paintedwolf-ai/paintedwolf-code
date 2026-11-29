@@ -119,7 +119,7 @@ func (m *Service) updateQueuedSubmissionText(ctx context.Context, submissionID, 
 		return fmt.Errorf("read queued prompt receipt for inline edit: %w", err)
 	}
 	var in promptinput.Input
-	if err := json.Unmarshal([]byte(row.InputJSON), &in); err != nil {
+	if err := in.ReadJournal(row.InputJSON); err != nil {
 		return fmt.Errorf("decode queued prompt receipt input: %w", err)
 	}
 	in.Text = text
