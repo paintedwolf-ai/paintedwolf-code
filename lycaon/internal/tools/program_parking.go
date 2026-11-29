@@ -41,6 +41,16 @@ type ParkedProgram interface {
 	// Settle delivers the program's end: its result, or the host error that
 	// kept one from being produced.
 	Settle(ctx context.Context, result string, err error)
+	// Promote binds a job while the same lease still owns completion and interruption.
+	Promote(ctx context.Context, start func() (PromotedProgram, error)) error
+}
+
+// PromotedProgram is the running result delivered when a refusal ends a park.
+type PromotedProgram struct {
+	Handle string
+	Result string
+	// Delivery lets the job release its terminal result after the lease chooses its winner.
+	Delivery func(bool)
 }
 
 type ProgramEffects struct {

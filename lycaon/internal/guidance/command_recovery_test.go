@@ -48,3 +48,25 @@ func TestCommandRecoveryRejectsContradictoryOrUnknownCounts(t *testing.T) {
 		t.Fatalf("missing observation became nonexecution: %#v", view)
 	}
 }
+
+func TestCommandRecoveryOnlyRendersEffectCountsForEffectOperations(t *testing.T) {
+	SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	hints, err := LoadHintConfigStock()
+	testutil.FailErr(t, "load hints", err)
+	data := map[string]any{
+		"tool": "command", "command_execution": "observed", "program_executed_children": 2,
+		"program_completed_effects": 0, "program_uncertain_effects": 0,
+	}
+	for _, effectOperations := range []bool{false, true} {
+		data["program_has_effect_operations"] = effectOperations
+		view := commandRecoveryView(data)
+		if view["has_effects"] != effectOperations {
+			t.Fatalf("effect operations fact %v, view = %+v", effectOperations, view)
+		}
+		rendered, err := RenderUnifiedRejectBlock(t.Context(), "COMMAND_SYNTAX_INVALID", hints.HintCodes["COMMAND_SYNTAX_INVALID"], data)
+		testutil.FailErr(t, "render failure", err)
+		if strings.Contains(rendered, "Completed effects:") != effectOperations {
+			t.Fatalf("effect operations fact %v, result = %q", effectOperations, rendered)
+		}
+	}
+}

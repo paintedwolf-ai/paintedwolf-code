@@ -313,3 +313,95 @@ func TestProgramParkingArmsNothingForAnEndedWait(t *testing.T) {
 		t.Fatal("a later wait could not park")
 	}
 }
+
+func TestParkedRefusalPromotionResolvesTheOriginalLease(t *testing.T) {
+	f := newParkFixture(t)
+	call := f.park(t, "program", "")
+	delivered := false
+	err := call.parked.Promote(t.Context(), func() (tools.PromotedProgram, error) {
+		return tools.PromotedProgram{
+			Handle: "job", Result: "refused command result",
+			Delivery: func(won bool) { delivered = won },
+		}, nil
+	})
+	testutil.FailErr(t, "promote", err)
+	status, winner := f.lease(t, call.parked.LeaseID())
+	if status != "resolved" || winner.Kind != "program_done" || winner.Outcome != "refused" ||
+		winner.Handle != "job" || winner.ProgramID != "program" || winner.Report != "refused command result" || !delivered {
+		t.Fatalf("promotion status %q winner %+v, delivered %v", status, winner, delivered)
+	}
+	call.parked.Settle(t.Context(), "later end", nil)
+	if _, retained := f.loop.Subscriptions.parkedPrograms.Load(parkSession); retained {
+		t.Fatal("resolved park still owns its slot")
+	}
+}
+
+func TestParkedPromotionSerializesAnInterruptionOrProgramEnd(t *testing.T) {
+	for _, event := range []string{"interrupt", "end", "none"} {
+		for _, job := range []string{"starts", "fails"} {
+			if event == "none" && job == "starts" {
+				continue
+			}
+			t.Run(event+"/"+job, func(t *testing.T) {
+				f := newParkFixture(t)
+				call := f.park(t, "first", "interrupted result")
+				entered, release := make(chan struct{}), make(chan struct{})
+				finished := make(chan error, 1)
+				delivered := make(chan bool, 1)
+				go func() {
+					finished <- call.parked.Promote(t.Context(), func() (tools.PromotedProgram, error) {
+						close(entered)
+						<-release
+						if job == "fails" {
+							return tools.PromotedProgram{}, errors.New("start failed")
+						}
+						return tools.PromotedProgram{Handle: "job", Result: "promotion", Delivery: func(won bool) { delivered <- won }}, nil
+					})
+				}()
+				<-entered
+				switch event {
+				case "interrupt":
+					if !f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true) {
+						t.Fatal("interruption did not recognize the parked program")
+					}
+				case "end":
+					call.parked.Settle(t.Context(), "complete result", nil)
+				}
+				f.loop.Subscriptions.InterruptSession(t.Context(), parkSession)
+				status, winner := f.lease(t, call.parked.LeaseID())
+				close(release)
+				err := <-finished
+				if (err != nil) != (job == "fails") {
+					t.Fatalf("promotion error = %v", err)
+				}
+				if status != "armed" || winner.Kind != "" {
+					t.Fatalf("promotion prematurely released its lease: %q %+v", status, winner)
+				}
+				if job == "starts" && <-delivered {
+					t.Fatal("job reported the promotion result after a competing event won")
+				}
+				status, winner = f.lease(t, call.parked.LeaseID())
+				switch event {
+				case "interrupt":
+					if status != "interrupted" || winner.Outcome != "interrupted" || winner.Report != "interrupted result" ||
+						len(call.interrupted) != 1 || len(f.loop.Deliveries.TakeEndedWaits(parkSession)) != 1 {
+						t.Fatalf("interruption status %q winner %+v, calls %d", status, winner, len(call.interrupted))
+					}
+				case "end":
+					if status != "resolved" || winner.Outcome != "completed" || winner.Report != "complete result" || len(call.interrupted) != 0 {
+						t.Fatalf("end status %q winner %+v, interrupts %d", status, winner, len(call.interrupted))
+					}
+				case "none":
+					if status != "armed" || winner.Kind != "" {
+						t.Fatalf("failed job lost its armed park: %q %+v", status, winner)
+					}
+					return
+				}
+				if _, retained := f.loop.Subscriptions.parkedPrograms.Load(parkSession); retained {
+					t.Fatal("finished park still owns its slot")
+				}
+				f.park(t, "second", "")
+			})
+		}
+	}
+}

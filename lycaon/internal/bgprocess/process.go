@@ -43,21 +43,23 @@ type Process struct {
 }
 
 type processRuntimeState struct {
-	stopped           bool
-	exitCode          int
-	hasExit           bool
-	startedAt         time.Time
-	finishedAt        time.Time
-	timeout           time.Duration
-	reason            TerminationReason
-	terminalPublished bool
-	discarded         bool
-	done              chan struct{}
-	cancel            context.CancelFunc
-	cancelCause       context.CancelCauseFunc
-	onStop            func(TerminationReason)
-	stopClosed        chan struct{}
-	async             *exec.AsyncPipeline
+	stopped                 bool
+	exitCode                int
+	hasExit                 bool
+	startedAt               time.Time
+	finishedAt              time.Time
+	timeout                 time.Duration
+	reason                  TerminationReason
+	terminalPublished       bool
+	terminalUnshownRefusals *int
+	stopResultReported      bool
+	discarded               bool
+	done                    chan struct{}
+	cancel                  context.CancelFunc
+	cancelCause             context.CancelCauseFunc
+	onStop                  func(TerminationReason)
+	stopClosed              chan struct{}
+	async                   *exec.AsyncPipeline
 	// personWaits counts open waits on a person; personWaited sums the closed ones.
 	personWaits         int
 	personWaitSince     time.Time
