@@ -25,11 +25,13 @@ def file_discovery(args, scratch, tokens, variant):
     marker = "public-file-survey-" + uuid4().hex
     facts = {}
 
-    def observe(app, directory):
+    def observe(app, directory, name="public.txt"):
+        if name != "public.txt":
+            (directory / name).write_text(sample)
         project = _api(app, "/v1/projects", (200, 201), {"roots": [{"path": str(directory)}]})
         prefix = f"/v1/projects/{project['id']}/editor-documents"
         doc = _api(app, prefix, (200, 201), {"root_id": project["roots"][0]["id"],
-                   "path": "public.txt", "client_id": "discovery"})
+                   "path": name, "client_id": "discovery"})
         return prefix + "/" + doc["id"] + "/observe"
 
     def states(app, route):
@@ -62,7 +64,8 @@ def file_discovery(args, scratch, tokens, variant):
             facts["first"] = probe(app, route, [True, False])
             if variant == "file-change":
                 file.write_text("TOKEN=" + second + "\n")
-                facts["changed"] = probe(app, route, [True, True])
+                _deliver(app, sid, providers, marker, 0, protect=False)
+                facts["changed"] = probe(app, observe(app, root, "after-change.txt"), [True, True])
             if variant in ("file-removal", "restart"):
                 file.rename(scratch / "unattached-source")
             if variant == "file-removal":
@@ -71,7 +74,8 @@ def file_discovery(args, scratch, tokens, variant):
                 facts["sibling"] = probe(app, observe(app, sibling), [False, False])
         if variant == "restart":
             with _application(args, profile, reopen=True) as app:
-                facts["restored"] = probe(app, observe(app, root), [True, False])
+                _deliver(app, sid, providers, marker, 0, protect=False)
+                facts["restored"] = probe(app, observe(app, root, "after-restart.txt"), [True, False])
                 facts["removed_source"] = not file.exists()
     expected = {"provider_control": True, "first": [True, False]}
     if variant == "file-change":
