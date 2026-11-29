@@ -17,6 +17,6 @@ schema:
       minProperties: 1
       description: Extra access this terminal needs; omit for ordinary programs. A server binding a named port needs local_listen; network destinations run under command.
       properties:
-        write_root: {description: "One absolute path or a list of up to 32 paths needing write authority. Protected files need their exact paths. Instruction and settings files need command."}
+        write_root: {description: "One absolute path or a list of up to 32 paths needing write authority. End an absent folder path with / to request its creation. Protected files need their exact paths. Instruction and settings files need command."}
   required: [command]
   additionalProperties: false
