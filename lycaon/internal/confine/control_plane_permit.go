@@ -14,20 +14,28 @@ type ControlPlanePermit struct {
 
 // ControlPlaneInvocation follows the host's requesting tool call.
 type ControlPlaneInvocation struct {
-	ProjectID  string
-	SessionID  string
-	ToolCallID string
+	ProjectID   string
+	SessionID   string
+	ToolCallID  string
+	ExecutionID string
 }
 
 // NewControlPlaneReadPermit binds a completed exact read review to one call.
-func NewControlPlaneReadPermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation, scope ControlPlaneAccessScope) (*ControlPlanePermit, error) {
-	if binding.Access != AccessRead || identity.SessionID == "" || identity.ToolCallID == "" {
+func NewControlPlaneReadPermit(binding ControlPlaneAccessBinding, identity ControlPlaneInvocation) (*ControlPlanePermit, error) {
+	if !binding.ReadReviewComplete() || identity.SessionID == "" || identity.ToolCallID == "" {
 		return nil, errors.New("control-plane read requires a reviewed invocation")
 	}
-	if err := binding.Validate(scope); err != nil {
-		return nil, err
-	}
 	return &ControlPlanePermit{binding: binding, identity: identity}, nil
+}
+
+// Revoke prevents a pending permit from being applied at launch.
+func (p *ControlPlanePermit) Revoke() { p.consumed.Store(true) }
+
+func (p *ControlPlanePermit) covers(identity ControlPlaneInvocation) bool {
+	if p.identity.ExecutionID == "" {
+		identity.ExecutionID = ""
+	}
+	return p.identity == identity
 }
 
 func (c *Confinement) bindControlPlaneAccess(command EgressCommand) error {
@@ -38,9 +46,11 @@ func (c *Confinement) bindControlPlaneAccess(command EgressCommand) error {
 		return errors.New("control-plane access requires one confined launch")
 	}
 	scope := c.controlPlaneAccessScope()
-	identity := ControlPlaneInvocation{ProjectID: command.ProjectID, SessionID: command.SessionID, ToolCallID: command.ToolCallID}
+	identity := ControlPlaneInvocation{
+		ProjectID: command.ProjectID, SessionID: command.SessionID, ToolCallID: command.ToolCallID, ExecutionID: command.ActionID,
+	}
 	for _, permit := range c.ControlPlanePermits {
-		if permit == nil || permit.identity != identity || permit.consumed.Load() {
+		if permit == nil || !permit.covers(identity) || permit.consumed.Load() {
 			return errors.New("control-plane review does not cover this launch")
 		}
 		if err := permit.binding.Validate(scope); err != nil {

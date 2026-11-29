@@ -101,6 +101,16 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 				s.Sockets.RevokePermit(delta.PermitIdentity(), delta.ActionDigest, grant)
 			}
 		}, nil
+	case hitl.AuthorityControlPlaneReadPermit:
+		if s.ReadPaths == nil || delta.ControlPlaneRead == nil {
+			return nil, fmt.Errorf("control-plane read authority is not configured")
+		}
+		identity := controlPlaneReadIdentity(delta)
+		created, err := s.ReadPaths.InstallControlPlaneRead(identity, delta.ControlPlaneRead.Binding, delta.ActionDigest, checkpointID)
+		if err != nil || !created {
+			return nil, err
+		}
+		return func() { s.ReadPaths.RevokeControlPlaneRead(identity, delta.ActionDigest, checkpointID) }, nil
 	case hitl.AuthorityDirectIPPermit:
 		if s.DirectIP == nil || delta.DirectIPLease == nil {
 			return nil, fmt.Errorf("direct-IP approval authority is not configured")
@@ -194,6 +204,10 @@ func (s *Installation) RollbackApprovalOption(ctx context.Context, checkpointID 
 			if s.Sockets != nil && delta.Grant != nil {
 				_, _ = s.Sockets.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
 			}
+		case hitl.AuthorityControlPlaneReadPermit:
+			if s.ReadPaths != nil && delta.ControlPlaneRead != nil {
+				s.ReadPaths.RevokeControlPlaneRead(controlPlaneReadIdentity(delta), delta.ActionDigest, checkpointID)
+			}
 		case hitl.AuthorityDirectIPPermit:
 			if s.DirectIP != nil && delta.DirectIPLease != nil {
 				s.DirectIP.RevokePermit(delta.PermitIdentity(), delta.DirectIPLease.ActionDigest)
@@ -244,4 +258,11 @@ func firstSocketChat(delta hitl.ApprovalAuthorityDelta) string {
 		return delta.ChatSession()
 	}
 	return delta.SessionID
+}
+
+func controlPlaneReadIdentity(delta hitl.ApprovalAuthorityDelta) confine.ControlPlaneInvocation {
+	return confine.ControlPlaneInvocation{
+		ProjectID: delta.ControlPlaneRead.ProjectID,
+		SessionID: delta.SessionID, ToolCallID: delta.ToolCallID, ExecutionID: delta.ExecutionID,
+	}
 }

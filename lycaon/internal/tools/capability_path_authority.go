@@ -16,6 +16,10 @@ func ValidateCapabilityPathAuthority(args map[string]any, scratch, output string
 	}
 	for _, path := range request.ReadPaths {
 		if confine.ControlPlanePathDenied(path, false, scratch, output) {
+			scope := confine.ControlPlaneAccessScope{SessionScratch: scratch, SessionOutput: output}
+			if _, err := confine.CaptureControlPlaneAccess(path, confine.AccessRead, scope); err == nil {
+				continue
+			}
 			return &toolrejection.ToolReject{Code: isolation.CodeControlPlaneDenied, Data: map[string]any{"path": path, "capability": "read_path"}}
 		}
 	}

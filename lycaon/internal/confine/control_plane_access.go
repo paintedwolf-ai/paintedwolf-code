@@ -76,6 +76,14 @@ func CaptureControlPlaneAccess(path string, access FilesystemAccess, scope Contr
 	}, nil
 }
 
+// ReadReviewComplete checks the durable shape of a reviewed read. The live
+// entry and its classification are rechecked when the action starts.
+func (b ControlPlaneAccessBinding) ReadReviewComplete() bool {
+	return b.Access == AccessRead && b.Subject != "" && b.ParentIdentity != "" && b.EntryIdentity != "" &&
+		protectedPathSyntaxReason(b.Path) == "" && filepath.Clean(b.Path) == b.Path &&
+		protectedPathSyntaxReason(b.ResolvedPath) == "" && filepath.Clean(b.ResolvedPath) == b.ResolvedPath
+}
+
 // Validate detects a changed subject, symlink, parent, or entry. An absent file
 // becoming present also changes the reviewed identity.
 func (b ControlPlaneAccessBinding) Validate(scope ControlPlaneAccessScope) error {
