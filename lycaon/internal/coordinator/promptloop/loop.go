@@ -6,8 +6,6 @@ import (
 	"math"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolreach"
-
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
