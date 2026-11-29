@@ -40,9 +40,8 @@ func deliveryTagSession(t *testing.T, script *CitableScriptLLM) (*Harness, strin
 	return h, sess.ID
 }
 
-// One read makes one tag stating what the host delivered, for numbered output and a
-// plain section alike. A pipeline maps nothing and keeps its command handle. A citation
-// copied from a tag resolves. A coordinate with no excerpt is traced either way.
+// Numbered output, plain sections and byte-preserving pipelines identify the source
+// spans they delivered. The pipeline also keeps its command handle.
 func TestDeliveryTagsStateCoverageThroughTheRealPath(t *testing.T) {
 	var numbered, section, piped, copied string
 	script := &CitableScriptLLM{Steps: []CitableStep{
@@ -78,8 +77,10 @@ func TestDeliveryTagsStateCoverageThroughTheRealPath(t *testing.T) {
 	if len(tags) != 1 || tags[0][2] != "lines.txt:2-3" {
 		t.Fatalf("sed -n tags = %q in %s", tags, section)
 	}
-	if deliveryTagRE.MatchString(piped) || !strings.Contains(piped, "command#") || !strings.Contains(piped, "     2\tbravo") {
-		t.Fatalf("a pipeline reported coverage or lost its handle: %s", piped)
+	tags = deliveryTagRE.FindAllStringSubmatch(piped, -1)
+	if len(tags) != 1 || tags[0][2] != "lines.txt:2-3" || !strings.Contains(piped, "command#") ||
+		!strings.Contains(piped, "     2\tbravo") {
+		t.Fatalf("pipeline did not deliver its source tag and command handle: %s", piped)
 	}
 
 	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), session)
@@ -195,7 +196,7 @@ func lastAnswerGrounding(t *testing.T, h *Harness, session string) *wire.Citatio
 	return last.Grounding
 }
 
-// Pipeline output has a command handle, while file coordinates require source delivery.
+// Transformed output still has a command handle. File coordinates need a mapped source span.
 func TestPipelineCoordinateRepairsThroughACommandExcerpt(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -211,7 +212,7 @@ func TestPipelineCoordinateRepairsThroughACommandExcerpt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var delivered string
 			script := &CitableScriptLLM{Steps: []CitableStep{
-				{Command: "cat -n lines.txt body.txt | sed -n '2,6p'"},
+				{Command: "cat -n lines.txt body.txt | sed -n '2,6p' | tr '[:upper:]' '[:lower:]'"},
 				{Text: func(req modelcall.CompletionRequest) string {
 					delivered = newestToolContent(req)
 					return "The pipeline printed [lines.txt:2]."
