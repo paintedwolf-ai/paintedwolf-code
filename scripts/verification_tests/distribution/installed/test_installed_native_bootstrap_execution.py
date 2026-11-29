@@ -1,10 +1,12 @@
 """Package-only preparation observes before removal and never claims first launch."""
 from contextlib import nullcontext
+import ctypes
 import hashlib
 import json
 import os
 import signal
 from pathlib import Path
+import subprocess
 import tempfile
 import sys
 from types import SimpleNamespace
@@ -14,6 +16,30 @@ from unittest.mock import patch
 from linux_release.installed_cases import native_bootstrap as owner
 from linux_release.hosted import bootstrap as supervisor
 from linux_release.installed_cases.records import retain
+
+
+def fixture_waitid(directory):
+    if sys.platform != "darwin" or hasattr(os, "waitid"):
+        return os.waitid
+
+    # Python exposes Darwin's waitid starting in 3.13.
+    source = Path(__file__).with_name("testdata") / "waitid.c"
+    library = directory / "waitid.dylib"
+    subprocess.run(["cc", "-dynamiclib", str(source), "-o", str(library)], check=True)
+    wait = ctypes.CDLL(str(library), use_errno=True).fixture_waitid
+    wait.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                     ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
+    wait.restype = ctypes.c_int
+
+    def waitid(idtype, pid, options):
+        code, status = ctypes.c_int(), ctypes.c_int()
+        result = wait(idtype, pid, options, ctypes.byref(code), ctypes.byref(status))
+        if result < 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+        return SimpleNamespace(si_code=code.value, si_status=status.value) if result else None
+
+    return waitid
 
 
 class NativeBootstrapTests(unittest.TestCase):
@@ -86,25 +112,39 @@ class NativeBootstrapTests(unittest.TestCase):
 
     def test_supervisor_captures_real_exit_and_bounds_output(self):
         kill = os.killpg
+        options = os.WEXITED | os.WNOHANG | os.WNOWAIT
         signals = []
+
         def fixture_group(pid, number):
-            exited = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-            signals.append((number, exited is not None))
-            if exited is None:
+            waitable = waitid(os.P_PID, pid, options) is not None
+            signals.append((pid, number, waitable))
+            if not waitable:
                 return kill(pid, number)
             # These children never fork; a waitable leader has no live group members.
             self.assertEqual(number, signal.SIGKILL)
+
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            with patch.object(supervisor.os, 'killpg', side_effect=fixture_group):
-                self.assertEqual(supervisor.captured_child([sys.executable, '-c', 'print("observed");raise SystemExit(7)'], root, root), 7)
-            self.assertEqual(signals, [(signal.SIGKILL, True)])
-            self.assertEqual((root / 'bootstrap-supervision.stdout').read_bytes(), b'observed\n')
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            with patch.object(supervisor.os, 'killpg', side_effect=fixture_group), self.assertRaises(ValueError):
-                supervisor.captured_child([sys.executable, '-c', 'import sys;sys.stdout.write("x"*100000)'], root, root)
-            self.assertEqual((root / 'bootstrap-supervision.stdout').stat().st_size, 65536)
+            directory = Path(temporary)
+            waitid = fixture_waitid(directory)
+            observed, bounded = directory / "observed", directory / "bounded"
+            observed.mkdir()
+            bounded.mkdir()
+            with patch.object(supervisor.os, 'waitid', new=waitid, create=True), \
+                    patch.object(supervisor.os, 'killpg', side_effect=fixture_group):
+                command = [sys.executable, '-c', 'print("observed");raise SystemExit(7)']
+                self.assertEqual(supervisor.captured_child(command, observed, observed), 7)
+                self.assertEqual([(number, waitable) for _, number, waitable in signals], [(signal.SIGKILL, True)])
+                with self.assertRaises(ChildProcessError):
+                    waitid(os.P_PID, signals[0][0], options)
+                self.assertEqual((observed / 'bootstrap-supervision.stdout').read_bytes(), b'observed\n')
+
+                signals.clear()
+                with self.assertRaisesRegex(ValueError, 'output exceeded fixed bound'):
+                    command = [sys.executable, '-c', 'import sys;sys.stdout.write("x"*100000)']
+                    supervisor.captured_child(command, bounded, bounded)
+                with self.assertRaises(ChildProcessError):
+                    waitid(os.P_PID, signals[-1][0], options)
+                self.assertEqual((bounded / 'bootstrap-supervision.stdout').stat().st_size, 65536)
 
     def test_supervision_refuses_nonroot_before_child_or_state(self):
         with patch.object(supervisor.os, 'getuid', return_value=1000), \
