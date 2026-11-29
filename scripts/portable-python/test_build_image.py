@@ -1,0 +1,200 @@
+"""Build a reproducible small image from real archive and WASM inputs."""
+
+import contextlib
+import hashlib
+import io
+import json
+from pathlib import Path
+import runpy
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+
+BUILDER = Path(__file__).with_name("build-image.py")
+WASM_HEADER = b"\x00asm\x01\0\0\0"
+
+
+def tar_fixture(path, members):
+    mode = "w:bz2" if path.suffix == ".bz2" else "w:gz"
+    with tarfile.open(path, mode) as archive:
+        for name, data in members.items():
+            entry = tarfile.TarInfo(name)
+            if data is None:
+                entry.type = tarfile.DIRTYPE
+                archive.addfile(entry)
+            else:
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+    return path
+
+
+def wheel_fixture(path, members):
+    with zipfile.ZipFile(path, "w") as wheel:
+        for name, data in members.items():
+            wheel.writestr(name, data)
+    return path
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def source_spec(path):
+    return {"filename": path.name, "source_url": path.as_uri(), "source_sha256": sha(path)}
+
+
+def package_spec(name, kind, **source):
+    return {
+        "name": name, "normalized_name": name.lower(), "version": "1.0",
+        "source_kind": kind, "public": True, "imports": [], "backend": "pure-python",
+        "features": {}, "console_scripts": {}, "has_package_data": False, "license": "MIT",
+        **source,
+    }
+
+
+def load_builder():
+    return runpy.run_path(str(BUILDER))
+
+
+def archive_imports():
+    def uleb(n):
+        data = bytearray()
+        while n > 127:
+            data.append((n & 127) | 128)
+            n >>= 7
+        data.append(n)
+        return bytes(data)
+
+    def name(s):
+        value = s.encode()
+        return uleb(len(value)) + value
+
+    entries = []
+    for mod, exported, kind, spec in [
+        ("wasi_snapshot_preview1", "fd_write", 0, b"\0"),
+        ("wasi_snapshot_preview1", "path_open", 0, b"\0"),
+        ("wasi_snapshot_preview1", "sock_accept", 0, b"\0"),
+        ("external", "tab", 1, b"\x70\x01\x01\x02"),
+        ("external", "memory", 2, b"\x01\x01\x02"),
+        ("external", "global", 3, b"\x7f\0"),
+    ]:
+        entries.append(name(mod) + name(exported) + bytes([kind]) + spec)
+    body = uleb(len(entries)) + b"".join(entries)
+    return WASM_HEADER + b"\0\x01\0" + b"\x02" + uleb(len(body)) + body
+
+
+class BuildImageTests(unittest.TestCase):
+    def test_builder_produces_reproducible_manifest_and_artifact(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            interpreter = tar_fixture(root / "interpreter.tar.gz", {
+                "bin/": None, "bin/python.wasm": archive_imports(),
+                "usr/local/lib/python3.12/os.py": b"NAME = 'fixture'\n",
+                "lib/python3.12/__pycache__/skip.pyc": b"skip",
+            })
+            wheel = wheel_fixture(root / "icalendar.whl", {
+                "icalendar/": "", "icalendar/__init__.py": "from icalendar.cal import Calendar\n",
+                "icalendar-1.0.dist-info/METADATA": "Name: icalendar\nVersion: 1.0\n",
+                "icalendar-1.0.dist-info/RECORD": "icalendar/__init__.py,fixture,0\n",
+                "icalendar-1.0.data/bin/skip-me": "skip",
+            })
+            numpy = tar_fixture(root / "numpy.tar.gz", {
+                "numpy-1.0/": None,
+                "numpy-1.0/PKG-INFO": b"Name: numpy\nVersion: 1.0\n",
+                "numpy-1.0/LICENSE.txt": b"Fixture license\n",
+                "numpy-1.0/numpy/__init__.py": b"VERSION = 'fixture'\n",
+                "numpy-1.0/numpy/tests/test_skip.py": b"skip",
+                "numpy-1.0/numpy/meson.build": b"skip",
+                "numpy-1.0/numpy/native.so": b"skip",
+            })
+            pandas = tar_fixture(root / "pandas.tar.gz", {
+                "pandas-1.0/PKG-INFO": b"Name: pandas\nVersion: 1.0\n",
+                "pandas-1.0/_version_meson.py": b"VERSION = 'fixture'\n",
+                "pandas-1.0/pandas/__init__.py": b"VERSION = 'fixture'\n",
+                "pandas-1.0/pandas/core/interchange/from_dataframe.py": b"\nimport ctypes\n",
+                "pandas-1.0/pandas/io/common.py": b"\nimport mmap\n",
+            })
+            fonts = tar_fixture(root / "fonts.tar.bz2", {
+                "font/": None, "font/Fixture.ttf": b"font bytes",
+                "font/LICENSE": b"fixture font license",
+            })
+            lock = {
+                "interpreter": {
+                    **source_spec(interpreter), "name": "cpython", "version": "3.12.0",
+                    "target": "wasm32-wasi", "release_tag": "fixture", "wasi_sdk": "fixture",
+                },
+                "distributions": [
+                    package_spec("icalendar", "wheel", **source_spec(wheel)),
+                    package_spec("numpy", "sdist_pure_python", **source_spec(numpy)),
+                    package_spec("pandas", "sdist_pure_python", **source_spec(pandas)),
+                    package_spec("rpds-py", "wasi_pure_python", source_url="urn:fixture:rpds"),
+                ],
+                "bundled_fonts": [{
+                    **source_spec(fonts), "license": "Fixture-OFL", "license_member": "font/LICENSE",
+                    "license_dest": "Fixture-LICENSE.txt",
+                    "files": [{"archive_member": "font/Fixture.ttf", "dest_name": "Fixture.ttf",
+                               "family": "Fixture", "style": "Regular"}],
+                }],
+            }
+            lock_path = root / "lock.json"
+            lock_path.write_text(json.dumps(lock))
+            out = root / "out"
+            cache = root / "cache"
+            command = [
+                str(BUILDER), "--lock", str(lock_path), "--cache-dir", str(cache),
+                "--out-dir", str(out), "--metered-wasm-sha256", "a" * 64,
+            ]
+            with (patch.object(sys, "argv", command), patch.dict("os.environ", {"SOURCE_DATE_EPOCH": "1"}),
+                  contextlib.redirect_stdout(io.StringIO())):
+                runpy.run_path(str(BUILDER), run_name="__main__")
+                initial_tar = (out / "portable-python-image.tar.gz").read_bytes()
+                runpy.run_path(str(BUILDER), run_name="__main__")
+            self.assertEqual(initial_tar, (out / "portable-python-image.tar.gz").read_bytes())
+            image = out / "image"
+            manifest = json.loads((image / "image-manifest.json").read_text())
+            self.assertEqual(manifest["built_at"], "1970-01-01T00:00:01Z")
+            self.assertEqual(manifest["interpreter"]["metered_wasm_sha256"], "a" * 64)
+            self.assertEqual([entry["disposition"] for entry in manifest["wasm_imports"]],
+                             ["allowed", "mediated", "mediated", "denied", "denied", "denied"])
+            self.assertEqual([entry["kind"] for entry in manifest["wasm_imports"][-3:]], ["table", "memory", "global"])
+            self.assertEqual({d["name"] for d in manifest["distributions"]}, {"icalendar", "numpy", "pandas", "rpds-py"})
+            self.assertTrue((image / "packages/numpy/__config__.py").is_file())
+            self.assertTrue((image / "packages/pandas/_version_meson.py").is_file())
+            self.assertFalse((image / "packages/numpy/tests").exists())
+            self.assertFalse((image / "packages/numpy/native.so").exists())
+            self.assertFalse((image / "packages/icalendar-1.0.data").exists())
+            self.assertFalse((image / "lib/python3.12/__pycache__").exists())
+            self.assertEqual(manifest["bundled_fonts"][0]["sha256"], sha(image / "packages/fonts/Fixture.ttf"))
+            self.assertIn("Fixture Regular", (image / "THIRD_PARTY_NOTICES.txt").read_text())
+            self.assertIn("dateutil.tz", (image / "packages/icalendar/__init__.py").read_text())
+            self.assertIn("sha256=", (image / "packages/icalendar-1.0.dist-info/RECORD").read_text())
+            self.assertIn(sha(out / "portable-python-image.tar.gz"), (out / "SHA256SUMS").read_text())
+
+    def test_builder_rejects_unverified_or_unsuitable_inputs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            builder = load_builder()
+            original = root / "input"
+            original.write_bytes(b"contents")
+            dest = root / "cached"
+            dest.write_bytes(b"stale")
+            self.assertEqual(builder["download_verified"](original.as_uri(), dest, sha(original)), dest)
+            self.assertEqual(dest.read_bytes(), b"contents")
+            with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                builder["download_verified"](original.as_uri(), dest, "a" * 64)
+            self.assertFalse(dest.exists())
+            with self.assertRaisesRegex(ValueError, "valid WebAssembly"):
+                builder["parse_wasm_imports"](original)
+            wheel = wheel_fixture(root / "invalid.whl", {"alone.py": "pass"})
+            with self.assertRaisesRegex(RuntimeError, r"missing .dist-info"):
+                builder["install_wheel"](wheel, root / "packages")
+            sdist = tar_fixture(root / "invalid.tar.gz", {"numpy-1.0/numpy/__init__.py": b"pass\n"})
+            with self.assertRaisesRegex(RuntimeError, "missing PKG-INFO"):
+                builder["install_sdist_pure_python"](sdist, {"name": "numpy", "version": "1.0"}, root / "packages")
+            (root / "packages/native.so").write_bytes(b"native")
+            with self.assertRaisesRegex(RuntimeError, "Forbidden native/source files"):
+                builder["assert_no_host_binaries"](root / "packages")
