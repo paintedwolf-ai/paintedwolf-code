@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,13 +91,12 @@ func TestManagedCapabilityReopensLockedWithRetiredScreening(t *testing.T) {
 	if _, err := resolution.PrepareDelivery(ctx, func(string) bool { return true }); !errors.Is(err, secretcap.ErrVaultLocked) {
 		t.Fatal("reopened handoff did not require a fresh unlock")
 	}
-	if path := os.Getenv("PAINTEDWOLF_TEST_RESTART_RECEIPT"); path != "" {
-		report, err := json.Marshal(map[string]any{
-			"child_pid": os.Getpid(), "parent_pid": os.Getppid(), "locked": true,
-			"handoff_code": "vault_locked", "version": meta.Version,
-			"reference_unchanged": true, "retired_redaction": true,
-		})
-		testutil.FailErr(t, "encode restart observations", err)
-		testutil.FailErr(t, "save restart observations", os.WriteFile(path, report, 0o600))
-	}
+	report, err := json.Marshal(map[string]any{
+		"child_pid": os.Getpid(), "parent_pid": os.Getppid(), "locked": true,
+		"handoff_code": "vault_locked", "version": meta.Version,
+		"reference_unchanged": true, "retired_redaction": true,
+	})
+	testutil.FailErr(t, "encode restart observations", err)
+	_, err = fmt.Fprintln(os.Stdout, "restart-observation", string(report))
+	testutil.FailErr(t, "report restart observations", err)
 }
