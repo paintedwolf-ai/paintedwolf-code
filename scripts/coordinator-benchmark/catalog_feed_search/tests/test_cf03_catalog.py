@@ -23,6 +23,7 @@ from catalog_feed_search.driver_sidecar import SidecarDriver
 from catalog_feed_search.families import cf03_cli
 from catalog_feed_search.families.cf03_common import (
     FamilyReport,
+    ManagedSidecar,
     pick_free_port,
     shrink_catalog_failure,
     write_sha256sums,
@@ -296,8 +297,6 @@ class TestCF03Families(unittest.TestCase):
         self.driver = SidecarDriver(self.transport)
 
     def test_pick_free_port_and_cli_parser(self) -> None:
-        from catalog_feed_search.families.cf03_common import ManagedSidecar
-
         port = pick_free_port()
         self.assertGreater(port, 0)
         sc = ManagedSidecar(Path("/tmp/nonexistent-bin"), Path("/tmp/nonexistent-cfg"), token="tok")
@@ -307,6 +306,26 @@ class TestCF03Families(unittest.TestCase):
         args = parser.parse_args(["--engine-bin", "/tmp/bin", "--out-dir", "/tmp/out", "--families", "K01,K02"])
         self.assertEqual(args.families, ("K01", "K02"))
         self.assertEqual(args.seed, BASE_SEED_PRIMARY)
+
+    def test_sidecar_start_failure_never_leaves_the_log_or_child_owned_by_the_fixture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for early_exit in (False, True):
+                with self.subTest(early_exit=early_exit):
+                    binary = root / ("fixture-exit" if early_exit else "does-not-exist")
+                    if early_exit:
+                        binary.write_text("#!/bin/sh\nprintf 'fixture startup error'\nexit 7\n", encoding="utf-8")
+                        binary.chmod(0o755)
+                    sidecar = ManagedSidecar(binary, root / binary.name.replace("fixture-", "config-"), repo_root=root)
+                    expected = RuntimeError if early_exit else FileNotFoundError
+                    with self.assertRaises(expected):
+                        with sidecar:
+                            self.fail("failed startup unexpectedly admitted the sidecar")
+                    self.assertIsNone(sidecar.proc)
+                    self.assertIsNone(sidecar._log_file)
+                    if early_exit:
+                        self.assertEqual((sidecar.config_dir / "sidecar.log").read_text(encoding="utf-8"),
+                                         "fixture startup error")
 
     def test_cli_rejects_empty_unknown_and_repeated_families_before_writing_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

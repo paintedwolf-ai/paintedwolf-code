@@ -86,16 +86,20 @@ class ManagedSidecar:
             run_cwd = None
         log_path = self.config_dir / "sidecar.log"
         self._log_file = open(log_path, "ab")
-        self.proc = subprocess.Popen(
-            [str(self.binary_path), "serve", "--db", str(self.config_dir / "store.db")],
-            cwd=run_cwd,
-            env=env,
-            stdout=self._log_file,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        self.started_utc = datetime.now(timezone.utc).isoformat()
-        self._wait_healthy()
+        try:
+            self.proc = subprocess.Popen(
+                [str(self.binary_path), "serve", "--db", str(self.config_dir / "store.db")],
+                cwd=run_cwd,
+                env=env,
+                stdout=self._log_file,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            self.started_utc = datetime.now(timezone.utc).isoformat()
+            self._wait_healthy()
+        except BaseException:
+            self.stop()
+            raise
         return {
             "utc_started": self.started_utc,
             "pid": self.proc.pid,
