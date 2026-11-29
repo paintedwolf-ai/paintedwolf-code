@@ -163,7 +163,7 @@ type Confinement struct {
 	// DroppedProtectedReadGrants records rejected read grants.
 	DroppedProtectedReadGrants []ProtectedPathDrop
 	ControlPlanePermits        []*ControlPlanePermit
-	controlPlaneReads          []ControlPlaneAccessBinding
+	controlPlaneAccess         []ControlPlaneAccessBinding
 	sessionOutputRoot          string
 	// Network is the egress policy.
 	Network NetworkMode
@@ -287,9 +287,9 @@ func validateProfileInputs(c Confinement) (Confinement, error) {
 	if c.HostExecution {
 		return c, fmt.Errorf("host execution has no sandbox profile")
 	}
-	if len(c.controlPlaneReads) > 0 {
+	if len(c.controlPlaneAccess) > 0 {
 		scope := c.controlPlaneAccessScope()
-		for _, grant := range c.controlPlaneReads {
+		for _, grant := range c.controlPlaneAccess {
 			if err := grant.Validate(scope); err != nil {
 				return c, err
 			}
@@ -495,7 +495,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		return rules, err
 	}
 	closeViewStorage(&rules, c.View)
-	addControlPlaneReads(&rules, c)
+	addControlPlaneAccess(&rules, c)
 	// An ordinary directory grant must not move a control-plane parent.
 	pins := controlPlaneAncestorPins(writeRoots, controlPlaneReadDenyRootsResolved())
 	rules.add(fsRule{op: opUnlink, matches: literalMatches(pins, FloorControlPlane)})
