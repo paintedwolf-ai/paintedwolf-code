@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 from pathlib import Path
 import tempfile
+from threading import Thread
 import unittest
 import urllib.error
 
@@ -14,6 +18,7 @@ from catalog_feed_search.driver_sidecar import SidecarDriver
 from catalog_feed_search.families.cf06_cli import (
     LEDGER_SIDECAR_COUNTS,
     build_parser,
+    main,
     run_cf06_sidecar_suite,
 )
 from catalog_feed_search.families.cf06_types import (
@@ -92,6 +97,46 @@ class _FakeTransport:
         return b"", {"x-export-truncated": "false"}
 
 
+class _CrossProjectTransport(_FakeTransport):
+    def request(self, path: str, payload: dict[str, object] | None = None, *, method: str = "POST") -> dict[str, object]:
+        result = super().request(path, payload, method=method)
+        query = str((payload or {}).get("query") or "")
+        if path == "/v1/search" and "s08postok_" in query and not result.get("hits"):
+            result["hits"] = [{"project_id": "other-project", "hit_kind": "message", "snippet": query.split()[-1]}]
+        return result
+
+
+def _loopback_handler(transport: _FakeTransport, token: str):
+    class Handler(BaseHTTPRequestHandler):
+        def _request(self) -> None:
+            if self.headers.get("Authorization") != f"Bearer {token}":
+                self.send_error(401)
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length)) if length else None
+            try:
+                result = transport.request(self.path, payload, method=self.command)
+            except urllib.error.HTTPError as exc:
+                try:
+                    self.send_error(exc.code)
+                finally:
+                    exc.close()
+                return
+            body = json.dumps(result).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = do_DELETE = _request
+
+        def log_message(self, *_):
+            pass
+
+    return Handler
+
+
 class TestCF06TypesAndCLI(unittest.TestCase):
     def test_family_summary_accounting_and_gap_rate(self) -> None:
         s = FamilySummary(family_id="S01", lane="sidecar", planned=4, edges_planned=2)
@@ -134,6 +179,56 @@ class TestCF06TypesAndCLI(unittest.TestCase):
         self.assertEqual(args.seed, "20261127")
         self.assertEqual(args.scale, 1.0)
         self.assertIn("S01", args.families)
+
+    def test_cli_rejects_invalid_selection_and_scale_before_writing_evidence(self) -> None:
+        for options in (["--families", ""], ["--families", "S99"], ["--families", "S08,S08"],
+                        ["--scale", "nan"], ["--scale", "0"]):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()):
+                output = Path(tmp) / "evidence"
+                with self.assertRaises(SystemExit) as result:
+                    main(["--url", "http://127.0.0.1", "--token", "fixture", "--out-dir", str(output), *options])
+                self.assertEqual(result.exception.code, 2)
+                self.assertFalse(output.exists())
+
+    def test_cli_records_search_isolation_over_http_and_replays_retained_artifacts(self) -> None:
+        token = "fixture-cf06-token"
+        for transport, expected_status in ((_FakeTransport(), 0), (_CrossProjectTransport(), 1)):
+            with self.subTest(expected_status=expected_status), tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+                root = Path(tmp)
+                out = root / "evidence"
+                supplied_receipt = root / "launcher.json"
+                supplied_receipt.write_text(json.dumps({"binary_sha256": "a" * 64, "pid": 17}), encoding="utf-8")
+                with HTTPServer(("127.0.0.1", 0), _loopback_handler(transport, token)) as server:
+                    worker = Thread(target=server.serve_forever)
+                    worker.start()
+                    try:
+                        status = main(["--url", f"http://127.0.0.1:{server.server_port}", "--token", token,
+                                       "--out-dir", str(out), "--repo-root", str(root), "--families", "s08",
+                                       "--d1-commit", "product-commit", "--d1-tree", "product-tree",
+                                       "--launch-receipt", str(supplied_receipt), "--scale", "0.02"])
+                    finally:
+                        server.shutdown()
+                        worker.join()
+                self.assertEqual(status, expected_status)
+                report = json.loads((out / "cf06_sidecar_summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["all_passed"], expected_status == 0)
+                self.assertEqual(report["totals"]["planned"], 1)
+                self.assertEqual(report["totals"]["executed"], 1)
+                self.assertEqual(report["totals"]["failed"], expected_status)
+                self.assertEqual(report["totals"]["edges_passed"], 4)
+                manifest_text = (out / "manifest.json").read_text(encoding="utf-8")
+                self.assertNotIn(token, manifest_text)
+                manifest = json.loads(manifest_text)
+                self.assertEqual(manifest["launch_receipt"], json.loads(supplied_receipt.read_text(encoding="utf-8")))
+                self.assertEqual(manifest["summary"]["all_passed"], expected_status == 0)
+                replay = dict(zip(manifest["replay_command"][3::2], manifest["replay_command"][4::2], strict=True))
+                self.assertEqual(replay["--scale"], "0.02")
+                self.assertEqual(replay["--d1-tree"], "product-tree")
+                self.assertEqual(replay["--launch-receipt"], "launch_receipt.json")
+                for artifact in manifest["artifacts"].values():
+                    retained = out / artifact["path"]
+                    self.assertTrue(retained.is_relative_to(out))
+                    self.assertEqual(hashlib.sha256(retained.read_bytes()).hexdigest(), artifact["sha256"])
 
     def test_run_s06_and_s08_against_fake_transport(self) -> None:
         driver = SidecarDriver(_FakeTransport())

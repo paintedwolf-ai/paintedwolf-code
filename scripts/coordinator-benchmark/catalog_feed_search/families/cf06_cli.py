@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -91,11 +92,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    fams = tuple(f.strip().upper() for f in args.families.split(","))
+    if len(set(fams)) != len(fams) or not all(f in LEDGER_SIDECAR_COUNTS for f in fams):
+        parser.error("--families must list distinct CF06 family IDs")
+    if not math.isfinite(args.scale) or args.scale <= 0:
+        parser.error("--scale must be positive and finite")
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     repo_root = Path(args.repo_root).resolve() if args.repo_root else Path(__file__).resolve().parents[4]
-    fams = tuple(f.strip().upper() for f in args.families.split(",") if f.strip())
     counts = {f: max(1, int(round(LEDGER_SIDECAR_COUNTS[f] * args.scale))) for f in fams}
     s03_searches = 20 if args.scale >= 1.0 else max(2, int(round(20 * args.scale)))
 
@@ -105,9 +111,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     launch_receipt: dict[str, object] | None = None
     extra_artifacts: dict[str, Path] = {}
     if args.launch_receipt:
-        lr_path = Path(args.launch_receipt).resolve()
-        launch_receipt = json.loads(lr_path.read_text(encoding="utf-8"))
-        extra_artifacts["launch_receipt"] = lr_path
+        launch_bytes = Path(args.launch_receipt).read_bytes()
+        launch_receipt = json.loads(launch_bytes)
+        retained_launch_path = out_dir / "launch_receipt.json"
+        retained_launch_path.write_bytes(launch_bytes)
+        extra_artifacts["launch_receipt"] = retained_launch_path
 
     replay_cmd = [
         "python3",
@@ -121,6 +129,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.engine_bin,
         "--d1-commit",
         args.d1_commit,
+        "--d1-tree",
+        args.d1_tree,
+        "--repo-root",
+        str(repo_root),
+        "--scale",
+        str(args.scale),
         "--seed",
         args.seed,
         "--families",
@@ -130,6 +144,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--rg-bin",
         args.rg_bin,
     ]
+    if launch_receipt is not None:
+        replay_cmd.extend(["--launch-receipt", "launch_receipt.json"])
 
     with tempfile.TemporaryDirectory() as tmp:
         work_root = Path(tmp) / "cf06_work"
@@ -154,8 +170,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             shrink_dir=shrink_dir,
         )
 
+    all_passed = all(s.passed == s.planned and s.executed == s.planned and s.edges_passed == s.edges_planned
+                     and not (s.failed or s.blocked or s.inconclusive or s.edges_failed) for s in summaries)
     payload = {
         "card": "CF06",
+        "all_passed": all_passed,
         "lane": "sidecar",
         "base_seed": args.seed,
         "provenance": prov.to_dict(),
@@ -183,12 +202,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         out_dir,
         prov,
         extra_artifacts,
-        extra=payload["totals"],
+        extra={**payload["totals"], "all_passed": all_passed},
         replay_command=replay_cmd,
         launch_receipt=launch_receipt,
     )
     print(json.dumps(payload["totals"], indent=2, sort_keys=True))
-    return 0
+    return 0 if all_passed else 1
 
 
 if __name__ == "__main__":  # pragma: no cover
