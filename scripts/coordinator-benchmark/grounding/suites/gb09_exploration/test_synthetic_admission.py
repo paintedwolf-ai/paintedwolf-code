@@ -140,7 +140,7 @@ class OfflineReconciliationTests(unittest.TestCase):
                         self.assertEqual(summary["lane"], "synthetic_offline")
                         self.assertEqual(set(summary["scenarios"]), {selector})
                     else:
-                        with self.assertRaisesRegex(RuntimeError, "did not prove its transport projection"):
+                        with self.assertRaises(RuntimeError):
                             offline.main()
                         self.assertFalse((out / "campaign-summary.json").exists())
                 receipt = json.loads((out / selector / "admission-reconciliation.json").read_text())

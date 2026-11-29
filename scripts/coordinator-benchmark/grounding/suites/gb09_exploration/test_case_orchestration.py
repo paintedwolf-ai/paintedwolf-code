@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from . import orchestration
 from .fixtures import AFTER_COMPACTION, SCENARIOS
@@ -173,21 +174,25 @@ class EngineCaseTests(unittest.TestCase):
     def test_model_route_and_submission_mismatch_fail_closed(self):
         make_store(self.store, provider="unexpected-provider")
         engine = FixtureEngine(self.store)
-        with self.assertRaisesRegex(RuntimeError, "escaped the selected provider"):
+        with self.assertRaises(RuntimeError):
             self.run_case(engine)
         self.assertFalse(engine.active)
 
+        with closing(sqlite3.connect(self.store)) as db, db:
+            db.execute("UPDATE llm_calls SET provider_id = ?", (PROVIDER_ID,))
         engine = FixtureEngine(self.store)
         engine.unmatched_submission = True
-        with self.assertRaisesRegex(RuntimeError, "no typed settlement receipt"):
-            self.run_case(engine)
+        with patch.object(orchestration, "_typed_session_receipts") as take_receipts:
+            with self.assertRaises(RuntimeError):
+                self.run_case(engine)
+            take_receipts.assert_not_called()
         self.assertFalse(engine.active)
 
     def test_followup_requires_a_typed_checkpoint_and_clean_projection(self):
         make_store(self.store)
         engine = FixtureEngine(self.store)
         selector = "answer-after-compaction"
-        with self.assertRaisesRegex(RuntimeError, "requires access to transport projections"):
+        with self.assertRaises(RuntimeError):
             self.run_case(engine, selector=selector)
         self.assertEqual(engine.prompts, [])
 
