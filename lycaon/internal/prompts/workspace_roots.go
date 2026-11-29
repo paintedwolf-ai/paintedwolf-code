@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -18,12 +19,16 @@ func WorkspaceRootRows(roots []projectroot.RootRef, activeRootID string) ([]map[
 	}
 	rows := make([]map[string]any, 0, limit)
 	for _, r := range roots[:limit] {
-		rows = append(rows, map[string]any{
+		row := map[string]any{
 			"label":      r.Label,
 			"path":       r.Path,
 			"is_primary": r.IsPrimary,
 			"is_active":  active.ID != "" && r.ID == active.ID,
-		})
+		}
+		if confine.PathObservationRestricted(r.Path) {
+			row["requires_exact_approval"] = true
+		}
+		rows = append(rows, row)
 	}
 	return rows, len(roots) - len(rows)
 }
@@ -49,7 +54,7 @@ func MergeWorkspaceRootsVars(vars map[string]any, roots []projectroot.RootRef, a
 	rows, omitted := WorkspaceRootRows(roots, activeRootID)
 	vars["workspace_roots"] = rows
 	vars["workspace_roots_omitted_count"] = omitted
-	if active, ok := activeWorkspaceRoot(roots, activeRootID); ok && active.Path != "" {
+	if active, ok := activeWorkspaceRoot(roots, activeRootID); ok && active.Path != "" && !confine.PathObservationRestricted(active.Path) {
 		vars["project_dir"] = active.Path
 	}
 }

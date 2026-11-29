@@ -3,8 +3,9 @@ No folder is attached. File and shell tools stay off until the user attaches one
 {% else %}
 Workspace folders:
 {% for r in workspace_roots %}
-  • @{{ r.label }}{% if r.is_active %}        (session folder){% endif %}
-{% endfor %}
+{% if r.requires_exact_approval %}  • {{ r.label }} — {{ r.path }} (use an absolute path to the specific item and request approval)
+{% else %}  • @{{ r.label }}{% if r.is_active %}        (session folder){% endif %}
+{% endif %}{% endfor %}
 {% if workspace_roots_omitted_count > 0 %}
 {{ workspace_roots_omitted_count }} additional folders are omitted from this prompt view; use the workspace tools for the complete set.
 {% endif %}

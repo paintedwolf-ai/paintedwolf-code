@@ -1,5 +1,4 @@
-// Package rootfacts installs a fixture home with one folder of each root
-// admission class, so tests exercise the real standing write-root check.
+// Package rootfacts installs a fixture home with one folder in each protected path class.
 package rootfacts
 
 import (
@@ -76,13 +75,12 @@ func Install(t testing.TB) Facts {
 	return facts
 }
 
-// EditorOnly lists one folder of each editor-only class with the code the
-// standing write-root check returns for it.
-func (f Facts) EditorOnly() []Root {
+// Protected lists one folder in each protected path class.
+func (f Facts) Protected() []Root {
 	return []Root{
-		{Name: "inside state", Path: f.InsideState, Code: confine.WriteRootCodeSecretStore},
-		{Name: "key material", Path: f.KeyMaterial, Code: confine.WriteRootCodeSecretStore},
-		{Name: "credential store", Path: f.CredentialStore, Code: confine.WriteRootCodeSecretStore},
+		{Name: "inside state", Path: f.InsideState},
+		{Name: "key material", Path: f.KeyMaterial},
+		{Name: "credential store", Path: f.CredentialStore},
 	}
 }
 
@@ -90,5 +88,4 @@ func (f Facts) EditorOnly() []Root {
 type Root struct {
 	Name string
 	Path string
-	Code string
 }
