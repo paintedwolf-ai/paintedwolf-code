@@ -4607,7 +4607,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Registered worktree checkouts for one project repository */
+        /**
+         * Registered worktree checkouts for one project repository
+         * @description Refreshes the inventory from Git so the returned checkout identities are available for subsequent operations.
+         */
         get: operations["listGitWorktrees"];
         put?: never;
         post?: never;
@@ -11502,6 +11505,7 @@ export interface components {
             min_gap_minutes: number;
             target: components["schemas"]["StandingWatchTarget"];
             workflow_id: string;
+            /** @description Model override. An empty value uses the project model when the watch runs. */
             model_id: string;
             /** Format: int64 */
             run_spend_limit_nano_usd: number;
@@ -11568,7 +11572,7 @@ export interface components {
             time_zone?: string;
         };
         UpdateStandingWatchRequest: {
-            revision?: number;
+            revision: number;
             name?: string;
             prompt?: string;
             conditions?: components["schemas"]["WatchCondition"][];
@@ -11591,7 +11595,7 @@ export interface components {
         };
         UpdateWatchDeliveryRequest: {
             /** @enum {string} */
-            delivery?: "collect" | "wake";
+            delivery: "collect" | "wake";
         };
         KeepWatchRequest: {
             name?: string;

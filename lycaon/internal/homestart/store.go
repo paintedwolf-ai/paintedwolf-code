@@ -50,6 +50,8 @@ var (
 	// ErrConflict reports a launch id reused with other choices or by another
 	// person, or a replacement against a stale revision or operation.
 	ErrConflict = errors.New("home start conflict")
+	// ErrReissueReplayConflict reports a retired operation replayed with a different replacement.
+	ErrReissueReplayConflict = fmt.Errorf("%w: first prompt replacement changed", ErrConflict)
 	// ErrClosed reports a stopped or retired start.
 	ErrClosed = errors.New("home start is closed")
 	// ErrAdmitted reports a first prompt that was already admitted.
@@ -88,16 +90,9 @@ func NewStore(database db.Handle) *Store {
 	return &Store{db: database, queries: db.New(database), now: func() time.Time { return time.Now().UTC() }}
 }
 
-const storeIDMetaKey = "home_start_store_id"
-
-// StoreID returns this store's durable identity, minting it on first use.
+// StoreID reads the durable identity initialized when the store opened.
 func (s *Store) StoreID(ctx context.Context) (string, error) {
-	if err := s.queries.InsertStoreMetaIfAbsent(ctx, db.InsertStoreMetaIfAbsentParams{
-		Key: storeIDMetaKey, Value: uuid.NewString(),
-	}); err != nil {
-		return "", err
-	}
-	return s.queries.GetStoreMetaValue(ctx, storeIDMetaKey)
+	return db.HomeStartStoreID(ctx, s.db)
 }
 
 // Reserve records a launch and its project, chat and first-prompt IDs, or
@@ -283,7 +278,7 @@ func (s *Store) ReissueFirstPrompt(ctx context.Context, launchID, personID strin
 		if old.ReplacedBy == replacement {
 			return rec, nil
 		}
-		return Record{}, ErrConflict
+		return Record{}, ErrReissueReplayConflict
 	}
 	if rec.Disposition != DispositionActive {
 		return Record{}, ErrClosed

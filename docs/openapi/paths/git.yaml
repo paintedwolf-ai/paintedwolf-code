@@ -86,7 +86,9 @@ paths:
       tags:
       - git
       operationId: listGitWorktrees
+      x-read-starts-work: worktree_inventory
       summary: Registered worktree checkouts for one project repository
+      description: Refreshes the inventory from Git so the returned checkout identities are available for subsequent operations.
       parameters:
       - name: id
         in: path

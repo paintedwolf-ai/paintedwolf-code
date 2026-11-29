@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/api/sessionadmin"
@@ -103,12 +104,18 @@ func (h *Handler) HandlePut(w http.ResponseWriter, r *http.Request) {
 		h.responses.Fail(w, wire.ApiErrorCodeForbidden, "no authenticated person")
 		return
 	}
-	var req wire.ReserveHomeStartRequest
+	var req struct {
+		Choices *wire.HomeStartChoices `json:"choices"`
+	}
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		h.responses.DecodeError(w, r, err)
 		return
 	}
-	choices := homestart.NormalizeChoices(req.Choices)
+	if req.Choices == nil {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "choices is required")
+		return
+	}
+	choices := homestart.NormalizeChoices(*req.Choices)
 	if !h.validChoices(w, r, choices) {
 		return
 	}
@@ -185,6 +192,14 @@ func (h *Handler) HandleReissueFirstPrompt(w http.ResponseWriter, r *http.Reques
 		h.responses.DecodeError(w, r, err)
 		return
 	}
+	if req.ExpectedRevision < 1 {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "expected_revision must be positive")
+		return
+	}
+	if uuid.Validate(strings.TrimSpace(req.OperationID)) != nil || uuid.Validate(strings.TrimSpace(req.ReplacementOperationID)) != nil {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "operation_id and replacement_operation_id must be UUIDs")
+		return
+	}
 	unlock := h.deps.FirstTurns.LockOperation(strings.TrimSpace(req.OperationID))
 	rec, err := h.deps.Store.ReissueFirstPrompt(r.Context(), chi.URLParam(r, "launch_id"), caller.ID,
 		req.ExpectedRevision, req.OperationID, req.ReplacementOperationID)
@@ -237,6 +252,8 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	switch {
 	case errors.Is(err, homestart.ErrNotFound):
 		h.responses.Fail(w, wire.ApiErrorCodeHomeStartNotFound, "no Home start under this launch id")
+	case errors.Is(err, homestart.ErrReissueReplayConflict):
+		h.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "this first prompt operation already has a different replacement")
 	case errors.Is(err, homestart.ErrConflict):
 		h.responses.Fail(w, wire.ApiErrorCodeHomeStartConflict, "this launch id does not match the request")
 	case errors.Is(err, homestart.ErrClosed):
