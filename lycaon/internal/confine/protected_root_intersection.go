@@ -54,7 +54,11 @@ func defaultRootAbovePlacementOnly(path string) bool {
 	return false
 }
 
-// writeRootContainsStateTree prevents an ancestor rename from moving host state.
+// WriteRootContainsControlPlane reports whether a root covers host state.
+func WriteRootContainsControlPlane(path string) bool {
+	return writeRootContainsStateTree(fspath.CanonicalPath(path))
+}
+
 func writeRootContainsStateTree(path string) bool {
 	for _, state := range controlPlaneReadDenyRootsResolved() {
 		if PathAtOrUnder(state, path) {
