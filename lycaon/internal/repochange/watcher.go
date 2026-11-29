@@ -458,6 +458,11 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 		return
 	}
 	if ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+		// A recursive stream can replay a rename from before this binding.
+		// Keep the registration if the root still has its captured identity.
+		if ev.Name == w.root && w.recursive && w.verifyRootHealth() {
+			return
+		}
 		w.forgetRemovedTree(ev.Name)
 		if ev.Name == w.root && !w.verifyRootHealth() {
 			return
