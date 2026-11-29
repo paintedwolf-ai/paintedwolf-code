@@ -782,9 +782,10 @@ undeclared operation reserves exclusive access. Go favors package fanout within
 that reservation and assigns unused package slots to `GOMAXPROCS` for small
 scopes. A managed race stage defaults to the admitted workers divided by its
 selected package count, rounded down with a minimum default of two. The
-reservation still limits each Go process, and explicit settings keep their
-existing worker clamp. Parallel tests per package obey the same per-process
-share; Vitest uses at most four workers.
+reservation limits each Go process, including explicit settings. The smallest
+selected package's declared `race_worker_cap` in
+[`resources.json`](../scripts/ci_policy/resources.json) also limits Go runtime
+workers and parallel tests for the race stage. Vitest uses at most four workers.
 Fuzzing and Rust builds share the same budget. Runners use the worker limits
 assigned at admission. Hosted CI sets
 `PW_TEST_HOST=dedicated`: one lane owns the runner, so the budget is every CPU

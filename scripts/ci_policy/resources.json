@@ -1,5 +1,10 @@
 {
   "default": {"rss_mib": 3584},
   "race_scale": 2.5,
-  "packages": {}
+  "packages": {
+    "github.com/lycaon/lycaon/test/contract/invariants/promptrender": {
+      "rss_mib": 3584,
+      "race_worker_cap": 4
+    }
+  }
 }

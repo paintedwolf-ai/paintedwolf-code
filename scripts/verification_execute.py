@@ -552,7 +552,7 @@ class Executor:
         try:
             if first["kind"] == "go":
                 race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
-                env = go_stage_environment(env, reservation.entry["workers"], len(packages), race)
+                env = go_stage_environment(env, reservation.entry["workers"], packages, race)
             future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation)
         except BaseException:
             reservation.__exit__(None, None, None)
