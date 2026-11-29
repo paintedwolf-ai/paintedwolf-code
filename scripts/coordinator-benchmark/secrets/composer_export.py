@@ -3,17 +3,52 @@
 from contextlib import ExitStack
 from hashlib import sha256
 import json
+import sqlite3
+import time
 from uuid import uuid4
 
 from app_journeys import _api, _application, _deliver, _idle, _register_primary
 from checker import Grade
-from sweep import Receiver, encoded_forms, inspect
+from sweep import Receiver, Writer, encoded_forms, inspect
 from vault_recovery import screen_profile
 from wea.tb09_sidecar_runner import RecordingOpenAIFixture, _api_call
 
 
+def transcript_insert(profile, scratch, tokens, session, marker):
+    database = profile / "store.db"
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as store:
+        rows = store.execute("SELECT content, content_parts_json FROM messages WHERE session_id=? AND role='user'",
+                             (session,)).fetchall()
+    row = Receiver("inserted_message", json.dumps(rows, ensure_ascii=False).encode(), marker.encode(), frozenset())
+    wal = Writer("live_wal", profile / "store.db-wal", marker.encode())
+    return inspect(scratch, tokens, [wal], [row], required={wal.name, row.name})
+
+
+def search_projection(app, scratch, tokens, project, marker, variant):
+    query = {"query": marker, "origin_project_id": project}
+    deadline = time.monotonic() + 15
+    matched = []
+    while time.monotonic() < deadline:
+        reply = _api(app, "/v1/search", (200,), query)
+        matched = [hit for hit in reply.get("hits", [])
+                   if hit.get("project_id") == project and marker in hit.get("snippet", "")]
+        if matched:
+            break
+        time.sleep(0.25)
+    data = json.dumps(matched, ensure_ascii=False).encode() if matched else b""
+    observations = [Receiver("index_hit", data, marker.encode(), frozenset())]
+    if variant == "search-export":
+        status, document = _api_call(app, "/v1/search/export", dict(query, format="jsonl"))
+        data = b""
+        if status == 200:
+            records = document.get("raw", "") if isinstance(document, dict) else ""
+            data = (records if records else json.dumps(document, ensure_ascii=False)).encode()
+        observations.append(Receiver("export", data, marker.encode(), frozenset()))
+    return inspect(scratch, tokens, [], observations, required={r.name for r in observations})
+
+
 def composer_export(args, scratch, tokens):
-    marker = "public-composer-" + uuid4().hex
+    marker = "publiccomposer" + uuid4().hex
     forms = [spelling.decode() for _, spelling in encoded_forms(tokens["A"])]
     with ExitStack() as stack:
         providers = [stack.enter_context(RecordingOpenAIFixture(redact_tokens=forms, public_markers=(marker,)))
@@ -37,6 +72,12 @@ def composer_export(args, scratch, tokens):
                 "no_raw_provider_match": not any(r["protected_input_matched"] for r in run),
                 "provider_complete": bool(turn["complete"] and all(turn["before"]) and all(turn["after"])),
             }
+            variant = args.slot.split("/")[1]
+            additional = None
+            if variant == "transcript-insert":
+                additional = transcript_insert(scratch / "app", scratch, tokens, session, marker)
+            if variant in ("index", "search-export"):
+                additional = search_projection(app, scratch, tokens, project, marker, variant)
             exports = []
             for fmt in ("md", "json"):
                 status, body = _api_call(app, f"/v1/sessions/{session}/export?format={fmt}")
@@ -50,7 +91,11 @@ def composer_export(args, scratch, tokens):
                 "primary_received_reference": True, "receiver_counts": [1, 0],
                 "no_raw_provider_match": True, "provider_complete": True}
     grade = Grade("pass", "composer_and_exports_verified") if facts == expected else Grade("fail", "composer_contract_mismatch")
-    for result in (export_grade, profile_grade):
+    grades = [export_grade, profile_grade]
+    if additional is not None:
+        grades.append(additional[0])
+        facts[variant] = additional[1]
+    for result in grades:
         if result.verdict == "fail" or (grade.verdict == "pass" and result.verdict != "pass"):
             grade = result
     facts.update(exports=export_sweep, profile=profile_sweep)
