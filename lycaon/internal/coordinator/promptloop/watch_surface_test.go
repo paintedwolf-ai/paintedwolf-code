@@ -203,11 +203,11 @@ func TestWorkerProfilesWatchPruningAndIneligibleProfile(t *testing.T) {
 
 	for _, profileID := range []string{"implement", "explore_readonly", "worker_readonly"} {
 		activeWatches = false
-		idleMetas, _, _, err := loop.Context.coordinatorToolsForTurn(t.Context(), workerSess, profileID, nil, 0, 10, inject.CoordinatorTurnFrame{}, nil)
+		idleTurn, err := loop.Context.coordinatorToolsForTurn(t.Context(), workerSess, profileID, nil, 0, 10, inject.CoordinatorTurnFrame{}, nil)
 		testutil.FailErr(t, "worker tools idle "+profileID, err)
 
 		var watchSchema map[string]any
-		for _, m := range idleMetas {
+		for _, m := range idleTurn.Metas {
 			if m.Name == "watch" {
 				watchSchema = m.ArgsSchema
 			}
@@ -228,10 +228,10 @@ func TestWorkerProfilesWatchPruningAndIneligibleProfile(t *testing.T) {
 		}
 
 		activeWatches = true
-		liveMetas, _, _, err := loop.Context.coordinatorToolsForTurn(t.Context(), workerSess, profileID, nil, 0, 10, inject.CoordinatorTurnFrame{}, nil)
+		liveTurn, err := loop.Context.coordinatorToolsForTurn(t.Context(), workerSess, profileID, nil, 0, 10, inject.CoordinatorTurnFrame{}, nil)
 		testutil.FailErr(t, "worker tools live "+profileID, err)
 		var controlSchema map[string]any
-		for _, m := range liveMetas {
+		for _, m := range liveTurn.Metas {
 			if m.Name == "watch_control" {
 				controlSchema = m.ArgsSchema
 			}
@@ -248,9 +248,9 @@ func TestWorkerProfilesWatchPruningAndIneligibleProfile(t *testing.T) {
 
 	// An unknown/ineligible profile without watch or watch_control never exposes them even with active watches.
 	activeWatches = true
-	ineligibleMetas, _, _, err := loop.Context.coordinatorToolsForTurn(t.Context(), workerSess, "ineligible_worker_no_watches", nil, 0, 10, inject.CoordinatorTurnFrame{}, nil)
+	ineligibleTurn, err := loop.Context.coordinatorToolsForTurn(t.Context(), workerSess, "ineligible_worker_no_watches", nil, 0, 10, inject.CoordinatorTurnFrame{}, nil)
 	testutil.FailErr(t, "ineligible worker tools", err)
-	for _, m := range ineligibleMetas {
+	for _, m := range ineligibleTurn.Metas {
 		if m.Name == "watch" || m.Name == "watch_control" {
 			t.Fatalf("ineligible worker offered %s", m.Name)
 		}
