@@ -79,8 +79,6 @@ var declaredReaderFactScalarNames = []string{
 	"runner_write_root_tools",
 	"session_mode",
 	"session_scratch_dir",
-	"shared_temp_locations",
-	"shared_temp_writable",
 	"surface_card_label",
 	"surface_card_rule",
 	"surface_id",
@@ -172,8 +170,6 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"runner_write_root_tools":            {Name: "runner_write_root_tools", Type: "[]string", States: "Offered host-runner tools that can write inside workspace roots."},
 	"session_mode":                       {Name: "session_mode", Type: "string", States: "Active session mode (agent or ask)."},
 	"session_scratch_dir":                {Name: "session_scratch_dir", Type: "string", States: "Session-private scratch directory path when allocated."},
-	"shared_temp_locations":              {Name: "shared_temp_locations", Type: "[]string", States: "Shared temporary directory paths writable without review."},
-	"shared_temp_writable":               {Name: "shared_temp_writable", Type: "bool", States: "At least one shared temporary directory is writable without review."},
 	"surface_card_label":                 {Name: "surface_card_label", Type: "string", States: "Human-readable label for the active coordinator surface card."},
 	"surface_card_rule":                  {Name: "surface_card_rule", Type: "string", States: "Operating rule summary for the active coordinator surface card."},
 	"surface_id":                         {Name: "surface_id", Type: "string", States: "Active coordinator surface identifier."},
@@ -289,8 +285,6 @@ type ReaderFacts struct {
 	RunnerWriteRootTools           []string
 	SessionMode                    string
 	SessionScratchDir              string
-	SharedTempLocations            []string
-	SharedTempWritable             bool
 	SurfaceCardLabel               string
 	SurfaceCardRule                string
 	SurfaceID                      string
@@ -318,7 +312,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 96+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 94+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -450,12 +444,6 @@ func (f ReaderFacts) Map() map[string]any {
 	}
 	out["session_mode"] = f.SessionMode
 	out["session_scratch_dir"] = f.SessionScratchDir
-	if f.SharedTempLocations != nil {
-		out["shared_temp_locations"] = append([]string(nil), f.SharedTempLocations...)
-	} else {
-		out["shared_temp_locations"] = []string(nil)
-	}
-	out["shared_temp_writable"] = f.SharedTempWritable
 	out["surface_card_label"] = f.SurfaceCardLabel
 	out["surface_card_rule"] = f.SurfaceCardRule
 	out["surface_id"] = f.SurfaceID

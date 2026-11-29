@@ -60,7 +60,7 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 		return
 	}
 	if programs := r.programs(); programs != nil {
-		programs.SharedTemp = writeRoot
+		programs.PathRefusals = writeRoot
 	}
 	if r.paths != nil {
 		r.paths.SetSessionWriteRootOverlay(writeRoot.SessionWriteRoots)

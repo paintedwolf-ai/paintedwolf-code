@@ -61,7 +61,7 @@ func TestOutsideWriteRootsAreTheProfilesGrantsACFL19(t *testing.T) {
 func TestSharedTempLocationIsNeverComparedWhole(t *testing.T) {
 	whole := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("TMPDIR", whole)
-	if confine.SharedTempLocation(filepath.Join(whole, "x")) != whole {
+	if !slices.Contains(confine.HostTemporaryLocations(), whole) {
 		t.Fatalf("%s is not a shared temp location", whole)
 	}
 	narrow := filepath.Join(whole, "build")

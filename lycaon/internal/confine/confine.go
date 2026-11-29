@@ -394,8 +394,7 @@ func writeFilesystemRules(b *strings.Builder, c Confinement, deny string) error 
 // Later rules override earlier decisions.
 func filesystemRules(c Confinement) (FilesystemRules, error) {
 	rules := FilesystemRules{
-		roots:      slices.Clone(c.Roots),
-		sharedTemp: SharedTempLocations(),
+		roots: slices.Clone(c.Roots),
 	}
 	writeRoots, err := c.writeRoots()
 	if err != nil {
@@ -455,7 +454,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		fsMatch{regex: "^/dev/ttys"},
 	)
 	rules.add(fsRule{op: opWrite, allow: true, matches: sinks})
-	rules.closeSharedTempInCaches(c, writeRoots)
+	rules.closeTemporaryCacheOverlap(c, writeRoots)
 
 	specs, err := HardDenyWriteSpecs(c)
 	if err != nil {

@@ -89,7 +89,7 @@ func leading[T comparable](values []T, first T) []any {
 var (
 	rootFacts = []string{"has_workspace_roots", "multi_root", "root_count", "has_git", "has_any_git_root", "has_file_tools"}
 	webFacts  = []string{"web_search_enabled", "profile_has_web_search", "profile_has_fetch_url", "can_spawn_web_research"}
-	tempFacts = []string{"session_scratch_dir", "shared_temp_writable", "shared_temp_locations"}
+	tempFacts = []string{"session_scratch_dir"}
 	extFacts  = []string{"command_external_hidden", "command_external_shown", "can_command_external_selector"}
 	any1      = []string{casegen.AnyFact}
 	bools     = []any{false, true}

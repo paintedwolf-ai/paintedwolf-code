@@ -42,8 +42,6 @@ func CommandGuidanceFactKeys() []string {
 		"runner_socket_tools",
 		"runner_write_root_tools",
 		"session_scratch_dir",
-		"shared_temp_writable",
-		"shared_temp_locations",
 		"tool_profile",
 		"workspace_roots",
 	}
@@ -67,7 +65,6 @@ type CommandGuidanceSnapshotInput struct {
 	AgentType             string
 	ProjectDir            string
 	SessionScratchDir     string
-	SharedTempLocations   []string
 	Posture               gate.Posture
 	CommandExternalHidden bool
 }
@@ -84,7 +81,6 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 	vars := AgentPromptSurfaceTemplateVars(AgentPromptSurface{
 		SessionScratchDir:     strings.TrimSpace(in.SessionScratchDir),
 		Posture:               in.Posture,
-		SharedTempLocations:   in.SharedTempLocations,
 		CommandExternalHidden: in.CommandExternalHidden,
 	})
 	vars["platform_os"] = runtime.GOOS

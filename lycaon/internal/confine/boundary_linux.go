@@ -164,7 +164,6 @@ func renderProfile(c Confinement) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fs.SharedTemp = SharedTempLocations()
 	plan := linuxsandbox.Plan{
 		Version:        linuxsandbox.PlanVersion,
 		ProcessControl: c.ProcessControl,

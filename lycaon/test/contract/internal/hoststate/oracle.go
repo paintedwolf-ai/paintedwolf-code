@@ -507,9 +507,9 @@ func FreezeTurnAuthorityWithResources(
 			)
 		}
 		fullKey = fmt.Sprintf(
-			"%s|git=%t/%t|appr=%s|scratch=%s|temp=%+v|vision=%t|allowed=%s|roots=%+v",
+			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
-			state.SessionScratchDir, state.SharedTempLocations, state.Vision,
+			state.SessionScratchDir, state.Vision,
 			strings.Join(state.RunContext.AllowedAgents, ","), state.Roots,
 		)
 		store.frozenMu.RLock()
@@ -726,7 +726,6 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
 		SessionScratchDir:     state.SessionScratchDir,
-		SharedTempLocations:   state.SharedTempLocations,
 		AllowedAgents:         state.RunContext.AllowedAgents,
 		IsRepo:                rootRepoProbe(roots),
 	})

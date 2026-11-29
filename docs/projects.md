@@ -196,7 +196,7 @@ rewrite.
 keeps appear in Files and Review. `TMPDIR`, `TMP` and `TEMP` name its `.tmp`
 folder for native utilities (`echo $TMPDIR`, `cd $TMPDIR`) and external
 processes alike, and `mktemp` creates there, so a temporary file passes between
-them under one absolute path without entering source history. In host commands, `/tmp` and `/var/tmp` keep their machine identity on Linux and macOS. Writes there require an attached folder or a reviewed grant.
+them under one absolute path without entering source history. In host commands, `/tmp` and `/var/tmp` keep their machine identity on Linux and macOS and follow the same policy as other outside paths.
 Individual temporary file creation and mutation publication retain their
 existing operation authority and write-door responsibilities.
 

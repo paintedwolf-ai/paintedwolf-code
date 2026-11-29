@@ -107,11 +107,11 @@ func TestObserveConfinePublishesPostInvokeRefusalData(t *testing.T) {
 	}
 }
 
-func TestSharedTempRefusalsKeepEveryOtherCapability(t *testing.T) {
+func TestTemporaryPathRefusalsPreserveOtherCapabilities(t *testing.T) {
 	items := []confine.SandboxRefusal{
 		{Operation: "file-read-data", Target: "/key", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath, Grant: "/key"},
 		{Operation: "file-write-data", Target: "/work/file", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Grant: "/work"},
-		{Operation: "file-write-create", Target: "/tmp/slot", Layer: confine.FloorSharedTemp, Recovery: confine.RecoverWriteRoot, Grant: "/tmp"},
+		{Operation: "file-write-create", Target: "/tmp/slot", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Grant: "/tmp"},
 		{Operation: "file-write-create", Target: "/state/file", Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone},
 		{Operation: "file-read-data", Target: "/credential", Layer: confine.FloorReadCredentialStore, Recovery: confine.RecoverCredentialStore},
 		{Operation: "network-outbound", Target: "/socket", Recovery: confine.RecoverSocketPath, Grant: "/socket"},
@@ -130,9 +130,13 @@ func TestSharedTempRefusalsKeepEveryOtherCapability(t *testing.T) {
 		}
 		gc := oar.NewGuardContext()
 		ObserveConfine(gc, confine.Observation{Applied: true, Refusals: subset})
-		groups := [][]string{gc.Refusals.RefusedReadGrants, gc.Refusals.OrdinaryWriteGrants, subset.SharedTempRoots(), gc.Refusals.RefusedTerminalWritePaths, gc.Refusals.RefusedCredentialStorePaths, gc.Refusals.RefusedSocketPaths, gc.Refusals.RefusedSignals, gc.Refusals.UnsandboxedRefusals, gc.Refusals.RefusedListenPorts, gc.Refusals.RefusedConnectPorts, gc.Refusals.RefusedTerminalReadPaths}
+		groups := [][]string{gc.Refusals.RefusedReadGrants, gc.Refusals.OrdinaryWriteGrants, gc.Refusals.OrdinaryWriteGrants, gc.Refusals.RefusedTerminalWritePaths, gc.Refusals.RefusedCredentialStorePaths, gc.Refusals.RefusedSocketPaths, gc.Refusals.RefusedSignals, gc.Refusals.UnsandboxedRefusals, gc.Refusals.RefusedListenPorts, gc.Refusals.RefusedConnectPorts, gc.Refusals.RefusedTerminalReadPaths}
 		for i, group := range groups {
-			if (len(group) > 0) != (mask&(1<<i) != 0) {
+			want := mask&(1<<i) != 0
+			if i == 1 || i == 2 {
+				want = mask&(1<<1|1<<2) != 0
+			}
+			if (len(group) > 0) != want {
 				t.Fatalf("subset %b group %d=%v", mask, i, group)
 			}
 		}
@@ -140,8 +144,8 @@ func TestSharedTempRefusalsKeepEveryOtherCapability(t *testing.T) {
 		if slices.Contains(gc.Refusals.RefusedWritePaths, "/tmp/slot") != hasTemp || slices.Contains(gc.Refusals.RefusedWriteGrants, "/tmp") != hasTemp {
 			t.Fatalf("published write observation missing from subset %b", mask)
 		}
-		if slices.Contains(gc.Refusals.OrdinaryWritePaths, "/tmp/slot") || slices.Contains(gc.Refusals.OrdinaryWriteGrants, "/tmp") {
-			t.Fatalf("temp leaked into ordinary writes in subset %b", mask)
+		if slices.Contains(gc.Refusals.OrdinaryWritePaths, "/tmp/slot") != hasTemp || slices.Contains(gc.Refusals.OrdinaryWriteGrants, "/tmp") != hasTemp {
+			t.Fatalf("ordinary temporary write observation missing in subset %b", mask)
 		}
 	}
 }

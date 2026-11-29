@@ -204,7 +204,7 @@ export function unredactableSecretCheckpoint(note: string): PendingCheckpoint {
   };
 }
 
-export function sharedTempCheckpoint(locations: string[]): PendingCheckpoint {
+export function outsideWriteCheckpoint(locations: string[]): PendingCheckpoint {
   return {
     ...checkpoint(),
     tool_approval: toolApprovalFixture({
@@ -213,12 +213,12 @@ export function sharedTempCheckpoint(locations: string[]): PendingCheckpoint {
       subject: {
         kind: "write_root_set",
         title: `Allow writes to ${locations.join(", ")}`,
-        targets: locations.map((label) => ({ kind: "shared_temp", label })),
+        targets: locations.map((label) => ({ kind: "write_root", label })),
       },
       presentation: {
         action: "Sandbox write access",
         command: "build",
-        impact: "Other programs keep temporary files here.",
+        impact: "The listed folders are outside the workspace.",
       },
     }),
   };
