@@ -151,6 +151,11 @@ func applyStep(ctx context.Context, tx *sql.Tx, step Step, inspect Inspect, prog
 	if actual != step.To {
 		return fmt.Errorf("destination schema differs from registered revision %d", step.To.Revision)
 	}
+	// The physical recovery-format table is the durable stamp for the RC's
+	// same-revision transition. The released revision ledger has one slot per revision.
+	if step.From.Revision == step.To.Revision {
+		return nil
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations(id, checksum, from_revision, to_revision, applied_at) VALUES(?,?,?,?,?)`,
 		step.ID, step.Checksum, step.From.Revision, step.To.Revision, time.Now().UTC().Format(time.RFC3339Nano))
 	return err

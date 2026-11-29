@@ -28,6 +28,8 @@ type recoveryCell struct {
 	column   string
 	text     *string
 	blob     *[]byte
+	// quarantined binds unverified mixed-format material outside the normal reader.
+	quarantined bool
 }
 
 func (s *Store) text(id *string, column string, val *string) recoveryCell {
@@ -44,7 +46,11 @@ func (cell recoveryCell) binding() []byte {
 		rev = strconv.FormatInt(*cell.revision, 10)
 	}
 	// Length framing also supports caller-assigned identifiers containing delimiters.
-	return []byte(fmt.Sprintf("%d:%s:%s:%s", len(*cell.id), *cell.id, cell.column, rev))
+	binding := fmt.Sprintf("%d:%s:%s:%s", len(*cell.id), *cell.id, cell.column, rev)
+	if cell.quarantined {
+		binding += ":unconfirmed-prior-envelope"
+	}
+	return []byte(binding)
 }
 
 func (s *Store) recoveryCipher() (cipher.AEAD, error) {
@@ -118,7 +124,7 @@ func (cell recoveryCell) Scan(src any) error {
 	return nil
 }
 
-func (cell recoveryCell) open(value []byte) ([]byte, error) {
+func (cell recoveryCell) decodeEnvelope(value []byte) ([]byte, error) {
 	textEncoding := cell.text != nil
 	if cell.column == "undo_bytes" && bytes.HasPrefix(value, []byte(sealedUndo)) {
 		var records []struct {
@@ -147,12 +153,20 @@ func (cell recoveryCell) open(value []byte) ([]byte, error) {
 		}
 		sealed = raw
 	}
-	block, err := cell.store.recoveryCipher()
+	if len(sealed) < editorCipherOverhead {
+		return nil, ErrRecoveryUnavailable
+	}
+	return sealed, nil
+}
+
+func (cell recoveryCell) open(value []byte) ([]byte, error) {
+	sealed, err := cell.decodeEnvelope(value)
 	if err != nil {
 		return nil, err
 	}
-	if len(sealed) < block.Overhead() {
-		return nil, ErrRecoveryUnavailable
+	block, err := cell.store.recoveryCipher()
+	if err != nil {
+		return nil, err
 	}
 	plain, err := block.Open(nil, nil, sealed, cell.binding())
 	if err != nil {

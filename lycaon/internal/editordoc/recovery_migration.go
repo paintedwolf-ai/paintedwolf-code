@@ -30,9 +30,14 @@ func (s *Store) SealLegacyRecovery(ctx context.Context, tx *sql.Tx) (bool, error
 	if s.memory {
 		return false, nil
 	}
+	// An RC profile may have used both kinds of writer before the schema fence.
+	var priorSealing bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM store_meta WHERE key='recovery-storage/editor-v1' AND value IN ('complete','compact'))").Scan(&priorSealing); err != nil {
+		return false, err
+	}
 	var touched bool
 	for _, table := range recoveryTables {
-		changed, err := s.sealLegacyTable(ctx, tx, table)
+		changed, err := s.sealLegacyTable(ctx, tx, table, priorSealing)
 		if err != nil {
 			return false, fmt.Errorf("seal %s: %w", table.name, err)
 		}
@@ -41,7 +46,7 @@ func (s *Store) SealLegacyRecovery(ctx context.Context, tx *sql.Tx) (bool, error
 	return touched, nil
 }
 
-func (s *Store) sealLegacyTable(ctx context.Context, tx *sql.Tx, table recoveryTable) (bool, error) {
+func (s *Store) sealLegacyTable(ctx context.Context, tx *sql.Tx, table recoveryTable, priorSealing bool) (bool, error) {
 	key := table.id
 	revSQL := "0"
 	filter := table.id + "=?"
@@ -94,6 +99,7 @@ func (s *Store) sealLegacyTable(ctx context.Context, tx *sql.Tx, table recoveryT
 				binding = "snapshot_payload"
 			}
 			var cell recoveryCell
+			var raw []byte
 			switch v := values[i].(type) {
 			case nil:
 				continue
@@ -102,13 +108,28 @@ func (s *Store) sealLegacyTable(ctx context.Context, tx *sql.Tx, table recoveryT
 					continue
 				}
 				cell = s.text(&id, binding, &v)
+				raw = []byte(v)
 			case []byte:
 				if len(v) == 0 {
 					continue
 				}
 				cell = s.bytes(&id, rev, binding, &v)
+				raw = v
 			default:
 				return false, fmt.Errorf("unexpected storage type %T for %s", v, col)
+			}
+			if priorSealing {
+				if _, err := cell.decodeEnvelope(raw); err == nil {
+					if _, err = cell.open(raw); err == nil {
+						continue
+					} else if !errors.Is(err, ErrRecoveryUnavailable) {
+						return false, err
+					}
+					// This could be a foreign-device envelope or legacy text that
+					// resembles one. Keep the original bytes protected, and make
+					// the normal reader require source recovery or re-entry.
+					cell.quarantined = true
+				}
 			}
 			sets = append(sets, col+"=?")
 			bound = append(bound, cell)

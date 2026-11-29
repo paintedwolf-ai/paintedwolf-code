@@ -11,9 +11,8 @@ import (
 // instances and before serving requests. A committed rewrite remains pending
 // until compaction, search-index reconciliation and WAL truncation succeed.
 func MigrateRecoveryStorage(ctx context.Context, database *Store, key string, migrate func(context.Context, *sql.Tx) (bool, error)) error {
-	marker := "recovery-storage/" + key
 	var state string
-	err := database.QueryRowContext(ctx, "SELECT value FROM store_meta WHERE key=?", marker).Scan(&state)
+	err := database.QueryRowContext(ctx, "SELECT state FROM recovery_storage WHERE owner=?", key).Scan(&state)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -34,7 +33,7 @@ func MigrateRecoveryStorage(ctx context.Context, database *Store, key string, mi
 		if touched {
 			state = "compact"
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO store_meta(key,value) VALUES(?,?)", marker, state); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO recovery_storage(owner,state) VALUES(?,?)", key, state); err != nil {
 			return err
 		}
 		if err = tx.Commit(); err != nil {
@@ -76,6 +75,6 @@ func MigrateRecoveryStorage(ctx context.Context, database *Store, key string, mi
 	if !checkpoint.Complete() {
 		return errors.New("recovery compaction awaits active database readers")
 	}
-	_, err = database.ExecContext(ctx, "UPDATE store_meta SET value='complete' WHERE key=?", marker)
+	_, err = database.ExecContext(ctx, "UPDATE recovery_storage SET state='complete' WHERE owner=?", key)
 	return err
 }

@@ -108,10 +108,11 @@ func (p Plan) WriteBytes(ctx context.Context, store DBTX, storeBytes uint64) (ui
 
 // Registry contains the current shape, immutable released shapes, and their upgrade routes.
 type Registry struct {
-	current Baseline
-	known   map[int]Baseline
-	steps   map[int]Step
-	byID    map[string]Step
+	current       Baseline
+	currentFormat *Step
+	known         map[int]Baseline
+	steps         map[int]Step
+	byID          map[string]Step
 }
 
 var ErrUnsupported = errors.New("unsupported store schema")
@@ -166,11 +167,17 @@ func (r *Registry) register(step Step) error {
 // Plan refuses unknown shapes and downgrades, including development shapes with a released marker.
 func (r *Registry) Plan(source Baseline) (Plan, error) {
 	p := Plan{Source: source, Target: r.current}
+	if source == r.current {
+		return p, nil
+	}
 	if source.Revision > r.current.Revision || r.known[source.Revision] != source {
 		return p, fmt.Errorf("%w: revision %d shape %s", ErrUnsupported, source.Revision, source.Shape)
 	}
 	for next := source; next != r.current; {
 		step, ok := r.steps[next.Revision]
+		if r.currentFormat != nil && next == r.currentFormat.From {
+			step, ok = *r.currentFormat, true
+		}
 		if !ok {
 			return p, fmt.Errorf("%w: no migration from revision %d", ErrUnsupported, next.Revision)
 		}
