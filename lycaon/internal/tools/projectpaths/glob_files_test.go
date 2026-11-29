@@ -62,14 +62,17 @@ func TestGlobFilesMatchConfinedLogicalPaths(t *testing.T) {
 			}
 		})
 	}
-	tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: outside, Tree: true}}
+	tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{
+		{Path: fspath.CanonicalPath(outside)},
+		{Path: fspath.CanonicalPath(filepath.Join(outside, "o.go"))},
+	}
 	paths, err = projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
-	testutil.FailErr(t, "program paths with reviewed read root", err)
+	testutil.FailErr(t, "program paths with reviewed read paths", err)
 	budget := commandsurface.GlobBudget{Matches: 100, Visits: 100}
 	got, err := commandsurface.MatchGlob(t.Context(), projectpaths.GlobFiles{Paths: paths}, filepath.ToSlash(outside)+"/*.go", &budget)
-	testutil.FailErr(t, "match under reviewed root", err)
+	testutil.FailErr(t, "match under reviewed directory", err)
 	if !reflect.DeepEqual(got, []string{filepath.ToSlash(outside) + "/o.go"}) {
-		t.Fatalf("reviewed read root matched %q", got)
+		t.Fatalf("reviewed exact read paths matched %q", got)
 	}
 }
 

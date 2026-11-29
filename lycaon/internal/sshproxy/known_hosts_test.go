@@ -30,6 +30,12 @@ func TestObserveKnownHostKeySupportsOpenSSHMatching(t *testing.T) {
 	testutil.FailErr(t, "signer2", err)
 	pub2B64 := base64.StdEncoding.EncodeToString(signer2.PublicKey().Marshal())
 
+	_, revokedPriv, err := ed25519.GenerateKey(rand.Reader)
+	testutil.FailErr(t, "revoked key", err)
+	revoked, err := ssh.NewSignerFromKey(revokedPriv)
+	testutil.FailErr(t, "revoked signer", err)
+	revokedB64 := base64.StdEncoding.EncodeToString(revoked.PublicKey().Marshal())
+
 	salt := []byte("0123456789abcdef0123")
 	mac := hmac.New(sha1.New, salt)
 	_, _ = mac.Write([]byte("[hashed.example]:2222"))
@@ -40,7 +46,7 @@ func TestObserveKnownHostKeySupportsOpenSSHMatching(t *testing.T) {
 		"# comment",
 		"git.example,[git.example]:22 ssh-ed25519 " + pub1B64,
 		"*.corp.example,!blocked.corp.example ssh-ed25519 " + pub1B64,
-		"@revoked revoked.example ssh-ed25519 " + pub1B64,
+		"@revoked revoked.example ssh-ed25519 " + revokedB64,
 		hashedToken + " ssh-ed25519 " + pub2B64,
 	}, "\n") + "\n"
 	testutil.FailErr(t, "write known_hosts", os.WriteFile(knownFile, []byte(content), 0o600))
@@ -55,7 +61,7 @@ func TestObserveKnownHostKeySupportsOpenSSHMatching(t *testing.T) {
 		{"git.example", 22, signer2.PublicKey(), signer1.PublicKey()},
 		{"allowed.corp.example", 22, signer2.PublicKey(), signer1.PublicKey()},
 		{"blocked.corp.example", 22, signer2.PublicKey(), nil},
-		{"revoked.example", 22, signer1.PublicKey(), nil},
+		{"revoked.example", 22, revoked.PublicKey(), nil},
 		{"hashed.example", 2222, signer1.PublicKey(), signer2.PublicKey()},
 	} {
 		t.Run(tc.host, func(t *testing.T) {
