@@ -16,7 +16,8 @@ func TestRegistryTiesEndpointsToTheirDirectoryAndSocket(t *testing.T) {
 	testutil.FailErr(t, "create short socket directory", err)
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	var reg Registry
-	channel, err := reg.Channel(root)
+	scope := ChatScope{ProjectID: "project", ChatID: "chat"}
+	channel, err := reg.Channel(scope, root)
 	testutil.FailErr(t, "open session channel", err)
 	defer channel.Close()
 	name := filepath.Join(root, "endpoint")
@@ -35,9 +36,13 @@ func TestRegistryTiesEndpointsToTheirDirectoryAndSocket(t *testing.T) {
 	}
 	linked := filepath.Join(root, "alias")
 	testutil.FailErr(t, "link session root", os.Symlink(root, linked))
-	if file, err := reg.Channel(linked); err == nil {
+	if file, err := reg.Channel(scope, linked); err == nil {
 		file.Close()
 		t.Fatal("accepted a linked session root")
+	}
+	if file, err := reg.Channel(ChatScope{ProjectID: scope.ProjectID}, root); err == nil {
+		file.Close()
+		t.Fatal("accepted a session root without a chat identity")
 	}
 }
 
@@ -48,8 +53,10 @@ func TestRegistryRetainsTheBoundObjectUntilLaunchExit(t *testing.T) {
 	dir, err := unix.Open(root, unix.O_DIRECTORY|unix.O_PATH|unix.O_CLOEXEC, 0)
 	testutil.FailErr(t, "pin scratch directory", err)
 	defer unix.Close(dir)
-	session, err := identify(dir, unix.S_IFDIR)
+	rootID, err := identify(dir, unix.S_IFDIR)
 	testutil.FailErr(t, "identify scratch directory", err)
+	scope := ChatScope{ProjectID: "project", ChatID: "chat"}
+	session := sessionKey{chat: scope, root: rootID}
 	path := filepath.Join(root, "service")
 	listen := func() *net.UnixListener {
 		ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
@@ -70,7 +77,7 @@ func TestRegistryRetainsTheBoundObjectUntilLaunchExit(t *testing.T) {
 		t.Fatal("socket registration failed")
 	}
 	reg.cancel(session, owned)
-	client, err := reg.Channel(root)
+	client, err := reg.Channel(scope, root)
 	testutil.FailErr(t, "open client", err)
 	defer client.Close()
 	before := pin()
@@ -78,11 +85,23 @@ func TestRegistryRetainsTheBoundObjectUntilLaunchExit(t *testing.T) {
 	if !Admits(int(client.Fd()), before) {
 		t.Fatal("creating session lost the endpoint")
 	}
-	other, err := reg.Channel(t.TempDir())
+	other, err := reg.Channel(scope, t.TempDir())
 	testutil.FailErr(t, "open unrelated client", err)
 	defer other.Close()
 	if Admits(int(other.Fd()), before) {
-		t.Fatal("another session received the endpoint")
+		t.Fatal("another scratch directory received the endpoint")
+	}
+	for _, foreign := range []ChatScope{
+		{ProjectID: scope.ProjectID, ChatID: "other-chat"},
+		{ProjectID: "other-project", ChatID: scope.ChatID},
+	} {
+		other, err := reg.Channel(foreign, root)
+		testutil.FailErr(t, "open unrelated chat or project channel", err)
+		admitted := Admits(int(other.Fd()), before)
+		_ = other.Close()
+		if admitted {
+			t.Fatalf("unrelated scope received the endpoint: %+v", foreign)
+		}
 	}
 	testutil.FailErr(t, "retire old socket path", os.Remove(path))
 	otherListener := listen()
@@ -103,7 +122,7 @@ func TestRegistryPrunesUnlinkedSocketsAtCapacity(t *testing.T) {
 	testutil.FailErr(t, "create short socket directory", err)
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	var reg Registry
-	scope, owned := object{ino: 1}, &launch{pins: make(map[object]int)}
+	scope, owned := sessionKey{root: object{ino: 1}}, &launch{pins: make(map[object]int)}
 	defer reg.release(scope, owned)
 	path := filepath.Join(root, "socket")
 	for i := 0; i <= maxSessionSockets; i++ {
@@ -127,7 +146,7 @@ func TestRegistryPrunesUnlinkedSocketsAtCapacity(t *testing.T) {
 
 func TestRegistryReservationsAreBoundedAcrossLaunches(t *testing.T) {
 	var reg Registry
-	session := object{ino: 1}
+	session := sessionKey{root: object{ino: 1}}
 	owners := make([]launch, maxSessionSockets)
 	for i := range owners {
 		if errno := reg.reserve(session, &owners[i]); errno != 0 {
