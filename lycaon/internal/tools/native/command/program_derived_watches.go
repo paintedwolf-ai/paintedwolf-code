@@ -32,18 +32,18 @@ func (r *ProgramRuntime) SetDerivedWatches(registrar DerivedWatchRegistrar) {
 	}
 }
 
-func (r *ProgramRuntime) handoffBackgroundJobs(ctx context.Context, e *programEvaluation, outcome *ProgramOutcome) {
-	if r == nil || e == nil || outcome == nil || r.Supervisor == nil {
+func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation, outcome *ProgramOutcome) {
+	if e == nil || outcome == nil || supervisor == nil {
 		return
 	}
-	jobs := r.Supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID)
+	jobs := supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID)
 	unjoined := jobs.UnjoinedFromCall(e.ctx) //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
-	if len(unjoined) == 0 || r.DerivedWatches == nil {
+	if len(unjoined) == 0 || registrar == nil {
 		return
 	}
 	handoffs := make([]ProgramBackgroundJob, 0, len(unjoined))
 	for _, handle := range unjoined {
-		h, ok, err := r.DerivedWatches.HandoffCommand(context.WithoutCancel(ctx), e.callTC, handle, 0)
+		h, ok, err := registrar.HandoffCommand(context.WithoutCancel(ctx), e.callTC, handle, 0)
 		if err != nil || !ok {
 			continue
 		}

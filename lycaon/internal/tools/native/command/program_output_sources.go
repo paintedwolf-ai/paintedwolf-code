@@ -22,7 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
 
-func (r *ProgramRuntime) resolveOutputMappings(ctx context.Context, run *programRun, mappings []toolcontract.StreamSourceMapping, streamLen int64) *sourceMappingBuffer {
+func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, mappings []toolcontract.StreamSourceMapping, streamLen int64) *sourceMappingBuffer {
 	out := newSourceMappingBuffer(ctx, run.memory)
 	if len(mappings) == 0 || streamLen <= 0 {
 		return out
@@ -49,9 +49,9 @@ func (r *ProgramRuntime) resolveOutputMappings(ctx context.Context, run *program
 		if out.disabled {
 			break
 		}
-		if prevProg, prevStream, ok := parseOutputSource(m.Source.SourceID, outputDir); ok && r.Recorder != nil {
+		if prevProg, prevStream, ok := parseOutputSource(m.Source.SourceID, outputDir); ok && recorder != nil {
 			prevRef := "output:program:" + prevProg + ":" + prevStream
-			previous, err := r.Recorder.ReadProgramOutputMappings(ctx, run.tc.Identity.SessionID, prevProg, prevRef, run.memory)
+			previous, err := recorder.ReadProgramOutputMappings(ctx, run.tc.Identity.SessionID, prevProg, prevRef, run.memory)
 			if err == nil && len(previous.Mappings) > 0 && m.Source.EndByte == previous.Blob.Size && previous.Blob.MatchesContentDigest(m.Source.SHA256) {
 				proj, projErr := commandprogram.ProjectStreamMappings(ctx, run.memory, previous.Mappings, m.SourceStartByte, m.SourceEndByte-m.SourceStartByte, commandprogram.MappingExactSlice)
 				if projErr == nil && proj != nil {
@@ -170,7 +170,7 @@ func (r *ProgramRuntime) commitSourceDelivery(ctx context.Context, run *programR
 	for _, line := range lines {
 		deliveredBytes += len(line.Bytes)
 	}
-	relPath, captured, release, ok := r.loadCapturedSourceForPin(ctx, run, first.Source, deliveredBytes)
+	relPath, captured, release, ok := loadCapturedSourceForPin(ctx, run, first.Source, deliveredBytes)
 	if !ok {
 		return
 	}
@@ -217,8 +217,7 @@ func tagDelivery(run *programRun, reference, path string, obs evidence.Delivered
 // commitProgramWindows records the windows operations returned, from their own results.
 // A window counts only when its rows reached the delivered output as encoded: one
 // screened or cut from the preview was not delivered and stays uncited.
-func (r *ProgramRuntime) commitProgramWindows(ctx context.Context, run *programRun, programID, ref string, parts []deliveredOutputPart) {
-	observer := r.SourceObserver
+func commitProgramWindows(ctx context.Context, observer invocation.ProgramSourceObserver, run *programRun, programID, ref string, parts []deliveredOutputPart) {
 	windows := run.windows.Take()
 	if observer == nil || len(windows) == 0 {
 		return
@@ -255,7 +254,7 @@ func outputRangesContain(parts []deliveredOutputPart, encoded []byte) bool {
 
 // Capturing source for optional read credit never makes a successful output fail.
 // Admission covers the raw buffer, decoder expansion/copies, and delivered lines.
-func (r *ProgramRuntime) loadCapturedSourceForPin(ctx context.Context, run *programRun, pin toolcontract.SourcePin, deliveredBytes int) (string, []byte, func(), bool) {
+func loadCapturedSourceForPin(ctx context.Context, run *programRun, pin toolcontract.SourcePin, deliveredBytes int) (string, []byte, func(), bool) {
 	if !strings.HasPrefix(pin.SourceID, "disk:") || deliveredBytes < 1 || int64(deliveredBytes) > (math.MaxInt64-(64<<10))/32 || run.memory == nil {
 		return "", nil, nil, false
 	}

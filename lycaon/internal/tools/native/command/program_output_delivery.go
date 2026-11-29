@@ -296,7 +296,7 @@ func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRu
 	if !redacted && complete {
 		snapshot, err := stream.snapshotMappings(ctx, spill.Blob.Size)
 		if err == nil && snapshot != nil {
-			resolved := r.resolveOutputMappings(ctx, run, snapshot.Mappings, spill.Blob.Size)
+			resolved := resolveOutputMappings(ctx, r.Recorder, run, snapshot.Mappings, spill.Blob.Size)
 			_ = snapshot.Close()
 			defer resolved.Close()
 			mappings = resolved.values
@@ -322,7 +322,7 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.data, resolved.Mappings, [][2]int64{{part.start, part.start + int64(len(part.data))}})
 	}
 	if window.Stream == "stdout" {
-		r.commitProgramWindows(ctx, run, program, window.Ref, output.ranges)
+		commitProgramWindows(ctx, r.SourceObserver, run, program, window.Ref, output.ranges)
 	}
 	if output.spill != nil {
 		if limit := captureprojection.ScreeningLimit(output.spill.Failure); limit != nil {

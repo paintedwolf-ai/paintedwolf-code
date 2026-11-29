@@ -1,0 +1,6 @@
+{
+  "category": "test_directories",
+  "artifact": "lycaon/internal/tools/native/command",
+  "cap": 109,
+  "reason": "Keep command runner fixtures and focused contracts for stop, watch handoff, provenance, and Ask scope beside the dispatcher. The scenarios verify private operation and settlement observations without adding production exports."
+}
