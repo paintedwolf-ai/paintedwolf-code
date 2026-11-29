@@ -147,7 +147,7 @@ func TestOrdinaryToolchainsStartWithoutRefusals(t *testing.T) {
 	}
 }
 
-func TestSharedTempWriteRefusalNamesItsLocation(t *testing.T) {
+func TestTemporaryWriteRefusalNamesItsContainingDirectory(t *testing.T) {
 	self := requireLiveBoundary(t)
 	confinefixture.RequireRefusalReports(t)
 	project, custom := t.TempDir(), outsideTemporaryWriteRoots(t)
