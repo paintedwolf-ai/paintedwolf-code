@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,11 +10,55 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
+
+func TestReservedDraftOnlyReclaimsItsOwnEmptyDirectoryOnAbort(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", data)
+	reg := NewSQLRegistry(testdbfixture.Open(t, "store.db"))
+	abort := errors.New("reservation stopped")
+	for _, tc := range []struct {
+		name        string
+		preexisting bool
+		write       bool
+	}{
+		{name: "fresh"},
+		{name: "existing empty", preexisting: true},
+		{name: "content arrived", write: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.NewString()
+			path := enginepaths.DraftWorkspaceUnder(data, id)
+			if tc.preexisting {
+				testutil.FailErr(t, "create retained scratch", os.MkdirAll(path, 0o700))
+			}
+			_, err := reg.CreateReserved(t.Context(), id, CreateParams{Draft: true}, func(context.Context, *sql.Tx) error {
+				if tc.write {
+					testutil.FailErr(t, "write scratch content", os.WriteFile(filepath.Join(path, "keep.txt"), []byte("keep"), 0o600))
+				}
+				return abort
+			})
+			if !errors.Is(err, abort) {
+				t.Fatalf("create error = %v, want reservation cancellation", err)
+			}
+			_, statErr := os.Stat(path)
+			if tc.preexisting || tc.write {
+				testutil.FailErr(t, "retained scratch", statErr)
+			} else if !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("fresh scratch after abort: %v, want absent", statErr)
+			}
+			if _, err := reg.Get(t.Context(), id); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("aborted project = %v, want absent", err)
+			}
+		})
+	}
+}
 
 func TestSQLRegistryPersistence(t *testing.T) {
 	dir := t.TempDir()
