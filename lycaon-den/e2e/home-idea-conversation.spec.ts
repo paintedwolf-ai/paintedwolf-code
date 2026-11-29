@@ -194,7 +194,8 @@ webE2e("an attachment-only idea opens its chat and sends the file", async ({ pag
   await expect(page.getByTestId("home-idea-attachment-chip")).toHaveCount(1);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByTestId("launch-conversation").getByTestId("pending-send-attachment-chips")).toContainText("notes.txt");
-  await expect(liveChatStage(page).getByTestId("transcript-article-user")).toBeVisible({ timeout: 60_000 });
+  const row = liveChatStage(page).getByTestId("transcript-article-user");
+  await expect(row.getByTestId("transcript-attachment-chip")).toContainText("notes.txt", { timeout: 60_000 });
 });
 
 webE2e("Stop before the engine answers sends nothing and keeps the idea", async ({ page, request }) => {
