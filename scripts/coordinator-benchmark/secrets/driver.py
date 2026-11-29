@@ -30,6 +30,7 @@ from protected_answer import protected_answer
 from generated_origin import generated_origin
 from composer_export import composer_export
 from backup_restore import backup_restore
+from credential_discovery import file_discovery
 from acquisition import changed_editor_revision, file_mark, settings_enter
 from app_journeys import J01, run_protect
 from model import expect_presence_unavailable, expect_protect
@@ -112,7 +113,7 @@ def run(args, command):
     actual_platform = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
-    variants = {"A03": {"stale-editor-range"}, "D01": {"sarif-export", "training-capture", "backup-restore", "transcript-export", "transcript-insert", "index", "search-export"}, "L01": {"unavailable-restore"}, "V02": {"missing-key", "corrupt-vault", "confirmed-reset"}, "A01": {"protected-answer", "generate-chat", "generate-project", "settings-enter", "file-mark", "already-protected", "composer-mark"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
+    variants = {"A03": {"stale-editor-range", "initial-attach", "file-change", "file-removal", "restart"}, "D01": {"sarif-export", "training-capture", "backup-restore", "transcript-export", "transcript-insert", "index", "search-export"}, "L01": {"unavailable-restore"}, "V02": {"missing-key", "corrupt-vault", "confirmed-reset"}, "A01": {"protected-answer", "generate-chat", "generate-project", "settings-enter", "file-mark", "already-protected", "composer-mark"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
     if family not in variants or variant not in variants[family]:
         raise ValueError("unknown driver selector")
     if family in {"J01", "J03", "A01", "A03", "V02", "L01", "D01"} and not (args.engine and args.engine_root):
@@ -133,6 +134,8 @@ def run(args, command):
             expected, actual, facts = backup_restore(args, scratch, tokens)
         elif family == "D01" or (family, variant) == ("A01", "composer-mark"):
             expected, actual, facts = composer_export(args, scratch, tokens)
+        elif family == "A03" and variant != "stale-editor-range":
+            expected, actual, facts = file_discovery(args, scratch, tokens, variant)
         elif family == "A03":
             expected, actual, facts = changed_editor_revision(args, scratch, tokens)
         elif family == "L01":
