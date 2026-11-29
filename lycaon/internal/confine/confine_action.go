@@ -260,7 +260,7 @@ func (l *ActionLease) DialManagedTCP(ctx context.Context, ep egressproxy.Endpoin
 	live := broker.live
 	broker.mu.RUnlock()
 	if live == nil {
-		return egressproxy.TCPDialResult{Disposition: egressproxy.TCPDialFailed, Stage: "broker_setup", ErrorClass: "broker_unavailable"}, fmt.Errorf("egress broker is not running")
+		return egressproxy.TCPDialResult{Disposition: egressproxy.TCPDialFailed, Stage: egressproxy.StageBrokerSetup, ErrorClass: "broker_unavailable"}, fmt.Errorf("egress broker is not running")
 	}
 	ep.Transport = egressproxy.TransportSocksTCP
 	ep.Inherited = false

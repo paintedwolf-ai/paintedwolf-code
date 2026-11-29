@@ -15,9 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/githelper"
 )
 
-// SocketEnv carries the per-invocation managed SSH service socket to Git's helper.
-const SocketEnv = githelper.SSHSocketEnv
-
 const (
 	// ProtocolVersion identifies the managed Git SSH connect frame format.
 	ProtocolVersion byte = 1

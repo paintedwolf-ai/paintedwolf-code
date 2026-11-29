@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/confine"
 	"io"
 	"slices"
 
@@ -66,8 +67,8 @@ func (r *ProgramOutputRetention) AttachExecutionTransport(ctx context.Context, p
 }
 
 func validateExecutionTransport(t api.CommandExecutionTransport) error {
-	switch t.Cause {
-	case "established", "setup_failed", "lease_ended", "endpoint_denied", "dial_failed", "invalid_request", "unknown":
+	switch confine.GitTransportCause(t.Cause) {
+	case confine.GitTransportCauseEstablished, confine.GitTransportCauseSetupFailed, confine.GitTransportCauseLeaseEnded, confine.GitTransportCauseEndpointDenied, confine.GitTransportCauseDialFailed, confine.GitTransportCauseInvalidRequest, confine.GitTransportCauseUnknown:
 	default:
 		return fmt.Errorf("invalid execution transport cause %q", t.Cause)
 	}
@@ -78,8 +79,8 @@ func validateExecutionTransport(t api.CommandExecutionTransport) error {
 		if a.Ordinal < 1 || a.Stage == "" || a.ReplyCode < 0 || a.ReplyCode > 5 || a.Port < 0 || a.Port > 65535 {
 			return fmt.Errorf("invalid execution transport attempt")
 		}
-		switch a.Outcome {
-		case "established", "setup_failed", "lease_ended", "endpoint_denied", "dial_failed", "invalid_request":
+		switch confine.GitTransportCause(a.Outcome) {
+		case confine.GitTransportCauseEstablished, confine.GitTransportCauseSetupFailed, confine.GitTransportCauseLeaseEnded, confine.GitTransportCauseEndpointDenied, confine.GitTransportCauseDialFailed, confine.GitTransportCauseInvalidRequest:
 		default:
 			return fmt.Errorf("invalid execution transport attempt outcome %q", a.Outcome)
 		}

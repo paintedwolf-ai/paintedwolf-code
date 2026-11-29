@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/net/proxy"
+
+	"github.com/lycaon/lycaon/internal/githelper"
 )
 
 // RunProxyCommand connects to host:port through the managed Git SSH service socket
@@ -21,7 +23,7 @@ func RunProxyCommand(ctx context.Context, host, port string) error {
 }
 
 func runProxyCommand(ctx context.Context, host, port string, in io.Reader, out io.Writer) error {
-	if socketPath := strings.TrimSpace(os.Getenv(SocketEnv)); socketPath != "" {
+	if socketPath := strings.TrimSpace(os.Getenv(githelper.SSHSocketEnv)); socketPath != "" {
 		return runManagedProxyCommand(ctx, socketPath, host, port, in, out)
 	}
 	host = strings.TrimSpace(host)

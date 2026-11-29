@@ -8,6 +8,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
@@ -85,6 +86,33 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	return string(result), err
 }
 
+func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertainty {
+	if outcome.UncertainEffects > 0 {
+		return toolcontract.EffectUnknown
+	}
+	var certainty toolcontract.EffectCertainty
+	if outcome.CompletedEffects > 0 {
+		certainty = toolcontract.EffectCompleted
+	}
+	for _, child := range outcome.NonzeroExecutions {
+		switch toolcontract.EffectCertainty(child.EffectCertainty) {
+		case toolcontract.EffectUnknown:
+			return toolcontract.EffectUnknown
+		case toolcontract.EffectAttempted:
+			certainty = toolcontract.EffectAttempted
+		case toolcontract.EffectCompleted:
+			if certainty != toolcontract.EffectAttempted {
+				certainty = toolcontract.EffectCompleted
+			}
+		case toolcontract.NoEffect:
+			if certainty == "" {
+				certainty = toolcontract.NoEffect
+			}
+		}
+	}
+	return certainty
+}
+
 func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	outcome := e.settlement.outcome
 	status := outcome.Status
@@ -95,19 +123,11 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 		ExitCode: status, FinishedAt: e.finishedAt, PersonWait: &e.personWait,
 	}
 	if outcome.ProgramID != "" {
-		certainty := ""
-		if len(outcome.NonzeroExecutions) > 0 {
-			certainty = outcome.NonzeroExecutions[0].EffectCertainty
-		} else if outcome.UncertainEffects > 0 {
-			certainty = "unknown"
-		} else if outcome.CompletedEffects > 0 {
-			certainty = "completed"
-		}
 		settled.ProgramReceipt = &bgprocess.ProgramReceipt{
 			ProgramID:       outcome.ProgramID,
 			StdoutRef:       outcome.StdoutRef,
 			StderrRef:       outcome.StderrRef,
-			EffectCertainty: certainty,
+			EffectCertainty: string(programReceiptCertainty(outcome)),
 		}
 	}
 	if run != nil && run.tc.Effects.Out != nil {

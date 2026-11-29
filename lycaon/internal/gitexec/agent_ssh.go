@@ -57,15 +57,15 @@ func (s *AgentSSH) BindExecution(executionID string, lease *confine.ActionLease)
 		res, err := lease.DialManagedTCP(ctx, ep)
 		switch res.Disposition {
 		case egressproxy.TCPDialEstablished:
-			return sshproxy.DialResult{Conn: res.Conn, Reply: sshproxy.ReplySuccess, Stage: res.Stage, Outcome: sshproxy.OutcomeEstablished}, nil
+			return sshproxy.DialResult{Conn: res.Conn, Reply: sshproxy.ReplySuccess, Stage: res.Stage, Outcome: confine.GitTransportCauseEstablished}, nil
 		case egressproxy.TCPDialLeaseEnded:
-			return sshproxy.DialResult{Reply: sshproxy.ReplyLeaseEnded, Stage: res.Stage, Outcome: sshproxy.OutcomeLeaseEnded}, err
+			return sshproxy.DialResult{Reply: sshproxy.ReplyLeaseEnded, Stage: res.Stage, Outcome: confine.GitTransportCauseLeaseEnded}, err
 		case egressproxy.TCPDialEndpointDenied:
-			return sshproxy.DialResult{Reply: sshproxy.ReplyEndpointDenied, Stage: res.Stage, Outcome: sshproxy.OutcomeEndpointDenied, PolicyReason: res.PolicyReason}, err
+			return sshproxy.DialResult{Reply: sshproxy.ReplyEndpointDenied, Stage: res.Stage, Outcome: confine.GitTransportCauseEndpointDenied, PolicyReason: res.PolicyReason}, err
 		default:
-			outcome := sshproxy.OutcomeDialFailed
-			if res.Stage == "broker_setup" {
-				outcome = sshproxy.OutcomeSetupFailed
+			outcome := confine.GitTransportCauseDialFailed
+			if res.Stage == egressproxy.StageBrokerSetup {
+				outcome = confine.GitTransportCauseSetupFailed
 			}
 			return sshproxy.DialResult{Reply: sshproxy.ReplyDialFailed, Stage: res.Stage, Outcome: outcome, ErrorClass: res.ErrorClass}, err
 		}

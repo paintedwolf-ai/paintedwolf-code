@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/githelper"
 )
@@ -22,20 +23,10 @@ const (
 )
 
 const (
-	OutcomeEstablished    = "established"
-	OutcomeLeaseEnded     = "lease_ended"
-	OutcomeEndpointDenied = "endpoint_denied"
-	OutcomeDialFailed     = "dial_failed"
-	OutcomeInvalidRequest = "invalid_request"
-	OutcomeSetupFailed    = "setup_failed"
-)
-
-const (
-	StageRequest     = "request"
-	StageBrokerSetup = "broker_setup"
-	StageLease       = "lease"
-	StagePolicy      = "policy"
-	StageDial        = "dial"
+	StageRequest = "request"
+	StageLease   = "lease"
+	StagePolicy  = "policy"
+	StageDial    = "dial"
 )
 
 // Attempt records one verified connect attempt in arrival order.
@@ -46,7 +37,7 @@ type Attempt struct {
 	Host            string
 	Port            uint16
 	Stage           string
-	Outcome         string
+	Outcome         confine.GitTransportCause
 	Reply           ReplyCode
 	PolicyReason    string
 	ErrorClass      string
@@ -59,7 +50,7 @@ type DialResult struct {
 	Conn         net.Conn
 	Reply        ReplyCode
 	Stage        string
-	Outcome      string
+	Outcome      confine.GitTransportCause
 	PolicyReason string
 	ErrorClass   string
 }
@@ -325,7 +316,7 @@ func (s *Service) handle(ctx context.Context, conn *net.UnixConn) {
 	case frameInvalidRequest:
 		s.recordAttempt(Attempt{
 			Stage:   StageRequest,
-			Outcome: OutcomeInvalidRequest,
+			Outcome: confine.GitTransportCauseInvalidRequest,
 			Reply:   ReplyInvalidRequest,
 		})
 		_ = writeReply(conn, ReplyInvalidRequest)
@@ -341,8 +332,8 @@ func (s *Service) handle(ctx context.Context, conn *net.UnixConn) {
 			Destination:  dest,
 			Host:         ep.Host,
 			Port:         ep.Port,
-			Stage:        StageBrokerSetup,
-			Outcome:      OutcomeSetupFailed,
+			Stage:        egressproxy.StageBrokerSetup,
+			Outcome:      confine.GitTransportCauseSetupFailed,
 			Reply:        ReplyDialFailed,
 			PolicyReason: "service_unbound",
 		})
@@ -390,7 +381,7 @@ func (s *Service) handle(ctx context.Context, conn *net.UnixConn) {
 		Host:        ep.Host,
 		Port:        ep.Port,
 		Stage:       defaultStage(res.Stage, ReplySuccess),
-		Outcome:     OutcomeEstablished,
+		Outcome:     confine.GitTransportCauseEstablished,
 		Reply:       ReplySuccess,
 	})
 	if err := writeReply(conn, ReplySuccess); err != nil {
@@ -418,21 +409,21 @@ func defaultStage(stage string, code ReplyCode) string {
 	}
 }
 
-func defaultOutcome(outcome string, code ReplyCode) string {
+func defaultOutcome(outcome confine.GitTransportCause, code ReplyCode) confine.GitTransportCause {
 	if outcome != "" {
 		return outcome
 	}
 	switch code {
 	case ReplySuccess:
-		return OutcomeEstablished
+		return confine.GitTransportCauseEstablished
 	case ReplyLeaseEnded:
-		return OutcomeLeaseEnded
+		return confine.GitTransportCauseLeaseEnded
 	case ReplyEndpointDenied:
-		return OutcomeEndpointDenied
+		return confine.GitTransportCauseEndpointDenied
 	case ReplyInvalidRequest:
-		return OutcomeInvalidRequest
+		return confine.GitTransportCauseInvalidRequest
 	default:
-		return OutcomeDialFailed
+		return confine.GitTransportCauseDialFailed
 	}
 }
 

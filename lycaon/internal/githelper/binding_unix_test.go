@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -58,7 +57,7 @@ func TestBindingValidationFailedBindAndCleanup(t *testing.T) {
 	if _, err := Dial(""); err == nil {
 		t.Fatal("empty socket path was accepted")
 	}
-	if _, err := Dial("relative/socket"); err == nil || !strings.Contains(err.Error(), "not an absolute path") {
+	if _, err := Dial("relative/socket"); !errors.Is(err, ErrRelativeSocket) {
 		t.Fatalf("relative socket path = %v", err)
 	}
 

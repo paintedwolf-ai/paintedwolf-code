@@ -157,13 +157,16 @@ func Listen(ctx context.Context, socketName string) (*net.UnixListener, string, 
 	return unixLn, directory, nil
 }
 
+// ErrRelativeSocket marks a helper socket path that is not rooted.
+var ErrRelativeSocket = errors.New("git helper socket is not an absolute path")
+
 // Dial connects to an absolute helper socket path.
 func Dial(socketPath string) (*net.UnixConn, error) {
 	if socketPath == "" {
 		return nil, errors.New("git helper socket is not set")
 	}
 	if !filepath.IsAbs(socketPath) {
-		return nil, fmt.Errorf("git helper socket %q is not an absolute path", socketPath)
+		return nil, fmt.Errorf("%w: %q", ErrRelativeSocket, socketPath)
 	}
 	return net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Clean(socketPath), Net: "unix"})
 }

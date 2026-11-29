@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+// StageBrokerSetup identifies failures before the broker can process a route.
+const StageBrokerSetup = "broker_setup"
+
+// PolicyReasonLoopbackPortUngranted marks a missing exact loopback permission.
+const PolicyReasonLoopbackPortUngranted = "loopback_port_ungranted"
+
 const (
 	socksVersion     = 0x05
 	socksAuthNone    = 0x00
@@ -125,7 +131,7 @@ type TCPDialResult struct {
 func (b *Broker) DialAttributedTCP(ctx context.Context, peer Peer, ep Endpoint) (TCPDialResult, error) {
 	if b == nil {
 		err := errors.New("egress broker is unavailable")
-		return TCPDialResult{Disposition: TCPDialFailed, Stage: "broker_setup", ErrorClass: "broker_unavailable"}, err
+		return TCPDialResult{Disposition: TCPDialFailed, Stage: StageBrokerSetup, ErrorClass: "broker_unavailable"}, err
 	}
 	if !peer.Leased || !b.stillLeased(peer.Lineage) {
 		b.noteRefusal(peer, ep, RefusedLeaseEnded)
@@ -150,7 +156,7 @@ func (b *Broker) DialAttributedTCP(ctx context.Context, peer Peer, ep Endpoint) 
 			return TCPDialResult{Disposition: TCPDialLeaseEnded, Stage: "lease"}, err
 		}
 		if errors.Is(err, ErrLoopbackNotAuthorized) {
-			return TCPDialResult{Disposition: TCPDialEndpointDenied, Stage: "policy", PolicyReason: "loopback_port_ungranted"}, err
+			return TCPDialResult{Disposition: TCPDialEndpointDenied, Stage: "policy", PolicyReason: PolicyReasonLoopbackPortUngranted}, err
 		}
 		return TCPDialResult{Disposition: TCPDialFailed, Stage: "dial", ErrorClass: ClassifyDialError(err)}, err
 	}

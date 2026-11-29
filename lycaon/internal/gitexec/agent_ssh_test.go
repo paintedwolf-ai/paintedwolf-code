@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -38,7 +39,7 @@ func TestAgentSSHBindsFromNetworkStartHookAndCleansUp(t *testing.T) {
 			defer func() { _ = server.Close() }()
 			// Close cleanly so git ls-remote fails fast after verifying transport setup.
 		}()
-		return sshproxy.DialResult{Conn: client, Reply: sshproxy.ReplySuccess, Stage: sshproxy.StageDial, Outcome: sshproxy.OutcomeEstablished}, nil
+		return sshproxy.DialResult{Conn: client, Reply: sshproxy.ReplySuccess, Stage: sshproxy.StageDial, Outcome: confine.GitTransportCauseEstablished}, nil
 	})
 	testutil.FailErr(t, "start agent ssh", err)
 	socketDir := filepath.Dir(sshService.Socket())
@@ -110,7 +111,7 @@ func runGitExecSSHHelper() int {
 	if len(args) != 2 {
 		return 2
 	}
-	conn, _, err := sshproxy.Connect(context.Background(), os.Getenv(sshproxy.SocketEnv), strings.TrimSpace(args[0]), strings.TrimSpace(args[1]))
+	conn, _, err := sshproxy.Connect(context.Background(), os.Getenv(githelper.SSHSocketEnv), strings.TrimSpace(args[0]), strings.TrimSpace(args[1]))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -198,14 +199,14 @@ func TestAgentSSHBindExecutionDispositions(t *testing.T) {
 	work := t.TempDir()
 	initRepo(t, work)
 
-	if obs := runBoundAgentSSHCase(t, e, work, sshCmd, "lease-ended", nil, upPort); len(obs.Attempts) == 0 || obs.Attempts[0].Outcome != sshproxy.OutcomeLeaseEnded {
+	if obs := runBoundAgentSSHCase(t, e, work, sshCmd, "lease-ended", nil, upPort); len(obs.Attempts) == 0 || obs.Attempts[0].Outcome != confine.GitTransportCauseLeaseEnded {
 		t.Fatalf("lease-ended observation = %+v", obs)
 	}
 	deniedConf := &confine.Confinement{Network: confine.NetworkProxyOnly, ProjectID: "proj-deny", LoopbackConnect: false}
 	deniedLease, err := confine.BindAction(deniedConf, confine.EgressCommand{ProjectID: "proj-deny", SessionID: "sess-1"})
 	testutil.FailErr(t, "bind denied action", err)
 	defer deniedLease.Close(t.Context())
-	if obs := runBoundAgentSSHCase(t, e, work, sshCmd, "denied", deniedLease, upPort); len(obs.Attempts) == 0 || obs.Attempts[0].Outcome != sshproxy.OutcomeEndpointDenied {
+	if obs := runBoundAgentSSHCase(t, e, work, sshCmd, "denied", deniedLease, upPort); len(obs.Attempts) == 0 || obs.Attempts[0].Outcome != confine.GitTransportCauseEndpointDenied {
 		t.Fatalf("denied observation = %+v", obs)
 	}
 	allowedConf := &confine.Confinement{Network: confine.NetworkProxyOnly, ProjectID: "proj-allow", LoopbackConnect: true}
@@ -216,14 +217,14 @@ func TestAgentSSHBindExecutionDispositions(t *testing.T) {
 	allowedLease, err := confine.BindAction(allowedConf, confine.EgressCommand{ProjectID: "proj-allow", SessionID: "sess-1"})
 	testutil.FailErr(t, "bind allowed action", err)
 	defer allowedLease.Close(t.Context())
-	if obs := runBoundAgentSSHCase(t, e, work, sshCmd, "established", allowedLease, upPort); len(obs.Attempts) == 0 || obs.Attempts[0].Outcome != sshproxy.OutcomeEstablished {
+	if obs := runBoundAgentSSHCase(t, e, work, sshCmd, "established", allowedLease, upPort); len(obs.Attempts) == 0 || obs.Attempts[0].Outcome != confine.GitTransportCauseEstablished {
 		t.Fatalf("established observation = %+v", obs)
 	}
 	closedLn, err := net.Listen("tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "listen closed port", err)
 	closedPort := fmt.Sprintf("%d", closedLn.Addr().(*net.TCPAddr).Port)
 	_ = closedLn.Close()
-	if obs := runBoundAgentSSHCase(t, e, work, sshCmd, "dial-failed", allowedLease, closedPort); len(obs.Attempts) == 0 || obs.Attempts[0].Outcome != sshproxy.OutcomeDialFailed {
+	if obs := runBoundAgentSSHCase(t, e, work, sshCmd, "dial-failed", allowedLease, closedPort); len(obs.Attempts) == 0 || obs.Attempts[0].Outcome != confine.GitTransportCauseDialFailed {
 		t.Fatalf("dial-failed observation = %+v", obs)
 	}
 }

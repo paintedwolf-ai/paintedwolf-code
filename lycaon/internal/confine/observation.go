@@ -146,17 +146,17 @@ const (
 
 // GitTransportAttempt records one verified SSH connect attempt mediated by the host.
 type GitTransportAttempt struct {
-	Ordinal         int    `json:"ordinal"`
-	Destination     string `json:"destination,omitempty"`
-	Host            string `json:"host,omitempty"`
-	Port            uint16 `json:"port,omitempty"`
-	Stage           string `json:"stage"`
-	Outcome         string `json:"outcome"`
-	ReplyCode       uint8  `json:"reply_code"`
-	PolicyReason    string `json:"policy_reason,omitempty"`
-	ErrorClass      string `json:"error_class,omitempty"`
-	SawServerBanner bool   `json:"saw_server_banner,omitempty"`
-	ReachedUserAuth bool   `json:"reached_user_auth,omitempty"`
+	Ordinal         int               `json:"ordinal"`
+	Destination     string            `json:"destination,omitempty"`
+	Host            string            `json:"host,omitempty"`
+	Port            uint16            `json:"port,omitempty"`
+	Stage           string            `json:"stage"`
+	Outcome         GitTransportCause `json:"outcome"`
+	ReplyCode       uint8             `json:"reply_code"`
+	PolicyReason    string            `json:"policy_reason,omitempty"`
+	ErrorClass      string            `json:"error_class,omitempty"`
+	SawServerBanner bool              `json:"saw_server_banner,omitempty"`
+	ReachedUserAuth bool              `json:"reached_user_auth,omitempty"`
 }
 
 // GitTransportObservation records the ordered transport attempts and summary cause for one Git child execution.
@@ -212,8 +212,8 @@ func SummarizeGitTransport(executionID, command string, exitCode int, failed boo
 		return obs
 	}
 	for _, attempt := range attempts {
-		if attempt.Outcome != string(GitTransportCauseEstablished) {
-			obs.Cause = GitTransportCause(attempt.Outcome)
+		if attempt.Outcome != GitTransportCauseEstablished {
+			obs.Cause = attempt.Outcome
 			obs.Stage = attempt.Stage
 			obs.Destination = attempt.Destination
 			obs.Host = attempt.Host

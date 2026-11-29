@@ -1,35 +1,11 @@
 package command
 
 import (
-	"context"
-
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type executionTransportRecorderKey struct{}
-
-type executionTransportRecorder func(context.Context, confine.GitTransportObservation) error
-
-func withExecutionTransportRecorder(ctx context.Context, fn executionTransportRecorder) context.Context {
-	if fn == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, executionTransportRecorderKey{}, fn)
-}
-
-func recordExecutionTransport(ctx context.Context, obs confine.GitTransportObservation) {
-	if obs.ExecutionID == "" || obs.Cause == "" {
-		return
-	}
-	fn, _ := ctx.Value(executionTransportRecorderKey{}).(executionTransportRecorder)
-	if fn == nil {
-		return
-	}
-	_ = fn(ctx, obs)
-}
 
 func toWireExecutionTransport(obs confine.GitTransportObservation) api.CommandExecutionTransport {
 	out := api.CommandExecutionTransport{
@@ -50,7 +26,7 @@ func toWireExecutionTransport(obs confine.GitTransportObservation) api.CommandEx
 				Host:         a.Host,
 				Port:         int(a.Port),
 				Stage:        a.Stage,
-				Outcome:      a.Outcome,
+				Outcome:      string(a.Outcome),
 				ReplyCode:    int(a.ReplyCode),
 				PolicyReason: a.PolicyReason,
 				ErrorClass:   a.ErrorClass,

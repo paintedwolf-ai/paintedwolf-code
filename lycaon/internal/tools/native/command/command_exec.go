@@ -390,7 +390,12 @@ func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound comma
 	var transports []confine.GitTransportObservation
 	if outcome.GitTransport != nil && outcome.GitTransport.Cause != "" {
 		tr := outcome.GitTransport.Clone()
-		recordExecutionTransport(settleCtx, tr)
+		if retain := tctx.Effects.RetainGitTransport; retain != nil && tr.ExecutionID != "" {
+			if err := retain(settleCtx, tr); err != nil {
+				settleJob(refusals, network)
+				return
+			}
+		}
 		transports = []confine.GitTransportObservation{tr}
 	}
 	settleJob(refusals, network, transports...)

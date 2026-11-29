@@ -14,8 +14,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitcredential"
+	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/gitrepo"
-	"github.com/lycaon/lycaon/internal/sshproxy"
 )
 
 // Profile selects hermetic vs network-capable invocation.
@@ -144,7 +144,7 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 		if agent.SSH != nil && agent.SSH.HasDialer() {
 			launch = launch.WithManagedGitSSHSocket(agent.SSH.Socket())
 			if launch.Confinement == nil {
-				env = append(env, sshproxy.SocketEnv+"="+agent.SSH.Socket())
+				env = append(env, githelper.SSHSocketEnv+"="+agent.SSH.Socket())
 			}
 		}
 		// One network Git per command: a second launch cannot rebind the

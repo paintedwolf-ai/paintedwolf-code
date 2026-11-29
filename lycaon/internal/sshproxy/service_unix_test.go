@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -49,7 +50,7 @@ func echoDialer(t *testing.T, dials *atomic.Int32) DialFunc {
 			_ = ln.Close()
 			return DialResult{Reply: ReplyDialFailed}, err
 		}
-		return DialResult{Conn: client, Reply: ReplySuccess, Stage: StageDial, Outcome: OutcomeEstablished}, nil
+		return DialResult{Conn: client, Reply: ReplySuccess, Stage: StageDial, Outcome: confine.GitTransportCauseEstablished}, nil
 	}
 }
 
@@ -61,7 +62,7 @@ func runHelperChild(t *testing.T, exe, socket, mode, host, port string, stdin st
 		"PW_SSH_HELPER_MODE="+mode,
 		"PW_SSH_HOST="+host,
 		"PW_SSH_PORT="+port,
-		SocketEnv+"="+socket,
+		githelper.SSHSocketEnv+"="+socket,
 	)
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
@@ -238,7 +239,7 @@ func TestServiceRejectsWrongHelperWrongInvocationAndTwoSessions(t *testing.T) {
 	if out != "dest=github.com:22\nhello\n" || dialsA.Load() != 1 {
 		t.Fatalf("service A output = %q, dials = %d", out, dialsA.Load())
 	}
-	if got := serviceA.Attempts(); len(got) != 1 || got[0].ExecutionID != "exec-a" || got[0].Outcome != OutcomeEstablished || got[0].Destination != "github.com:22" {
+	if got := serviceA.Attempts(); len(got) != 1 || got[0].ExecutionID != "exec-a" || got[0].Outcome != confine.GitTransportCauseEstablished || got[0].Destination != "github.com:22" {
 		t.Fatalf("service A attempts = %+v", got)
 	}
 }
@@ -287,7 +288,7 @@ func TestServiceFrameValidationReplyCodesAndConnectionLimit(t *testing.T) {
 			t.Fatalf("reply code %d = (%q, %v)", code, out, err)
 		}
 	}
-	if got := service.Attempts(); len(got) != 8 || got[5].Outcome != OutcomeLeaseEnded || got[6].Outcome != OutcomeEndpointDenied || got[6].PolicyReason != "test_policy" || got[7].Outcome != OutcomeDialFailed || got[7].ErrorClass != "connection_refused" {
+	if got := service.Attempts(); len(got) != 8 || got[5].Outcome != confine.GitTransportCauseLeaseEnded || got[6].Outcome != confine.GitTransportCauseEndpointDenied || got[6].PolicyReason != "test_policy" || got[7].Outcome != confine.GitTransportCauseDialFailed || got[7].ErrorClass != "connection_refused" {
 		t.Fatalf("service attempts = %+v", got)
 	}
 
@@ -319,7 +320,7 @@ func TestServiceFrameValidationReplyCodesAndConnectionLimit(t *testing.T) {
 		"PW_SSH_HELPER_MODE=hold-slots",
 		"PW_SSH_HOST=github.com",
 		"PW_SSH_PORT=22",
-		SocketEnv+"="+busyService.Path(),
+		githelper.SSHSocketEnv+"="+busyService.Path(),
 	)
 	holdIn, err := holdCmd.StdinPipe()
 	testutil.FailErr(t, "hold stdin pipe", err)
@@ -402,7 +403,7 @@ func TestSSHHelperChildProcess(t *testing.T) {
 }
 
 func runSSHHelperChild() int {
-	socket := os.Getenv(SocketEnv)
+	socket := os.Getenv(githelper.SSHSocketEnv)
 	mode := os.Getenv("PW_SSH_HELPER_MODE")
 	host := os.Getenv("PW_SSH_HOST")
 	portStr := os.Getenv("PW_SSH_PORT")
