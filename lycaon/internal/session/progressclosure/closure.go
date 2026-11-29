@@ -45,11 +45,15 @@ type Service struct {
 
 var _ progress.TxReconciler = (*Service)(nil)
 
-func New() *Service                       { return &Service{} }
+func New(accounts Accounts) *Service {
+	if accounts == nil {
+		panic("progress closure requires worker accounting")
+	}
+	return &Service{accounts: accounts}
+}
 func (m *Service) SetProgress(p Progress) { m.progress = p }
 func (m *Service) SetTasks(p Tasks)       { m.tasks = p }
 func (m *Service) SetNames(n Names)       { m.names = n }
-func (m *Service) SetAccounts(a Accounts) { m.accounts = a }
 
 func (m *Service) Forget(id string) {
 	m.mu.Lock()

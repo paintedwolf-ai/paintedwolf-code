@@ -77,9 +77,8 @@ func TestComposedMutationRequiresAcknowledgementOfKnownWorkerFinishes(t *testing
 	})
 	testutil.FailErr(t, "settle round", err)
 
-	closure := progressclosure.New()
+	closure := progressclosure.New(records)
 	closure.SetProgress(store)
-	closure.SetAccounts(records)
 	closure.SetNames(records)
 	closure.Arm(t.Context(), fixture.Session, "worker-one")
 	fixture.Runtime.Progress = reconciledProgramProgress{store, closure}

@@ -44,9 +44,8 @@ func newAckFixture(t *testing.T) *ackFixture {
 	records := workerrecords.New(sqlDB)
 	repos := sessionstore.NewSQL(sqlDB)
 	store := progress.NewSQLStore(sqlDB, repos)
-	closure := progressclosure.New()
+	closure := progressclosure.New(records)
 	closure.SetProgress(store)
-	closure.SetAccounts(records)
 	closure.SetNames(records)
 
 	return &ackFixture{
@@ -247,10 +246,11 @@ func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) 
 	f := newAckFixture(t)
 	before := f.seedRows(t, progress.RowSpec{Label: "Deliver"})
 	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	f.closure.Arm(t.Context(), "session", "job-1")
-
 	fault := &failingAccounts{inner: f.records, err: errors.New("injected accounting failure")}
-	f.closure.SetAccounts(fault)
+	f.closure = progressclosure.New(fault)
+	f.closure.SetProgress(f.store)
+	f.closure.SetNames(f.records)
+	f.closure.Arm(t.Context(), "session", "job-1")
 
 	var beforeTranscript int
 	testutil.FailErr(t, "count transcript before", f.sqlDB.QueryRowContext(t.Context(),
