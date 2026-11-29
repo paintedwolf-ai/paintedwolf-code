@@ -187,7 +187,7 @@ pub(super) fn plan_confirmation(
     let Ok(facts) = facts else {
         return Some(ConfirmationPrompt {
             title: TITLE,
-            description: "Painted Wolf Code could not check for active work. Quitting may stop work. You can keep working instead.".into(),
+            description: "Painted Wolf Code could not check whether any tasks or background commands are still running. Quitting may stop work. You can keep working instead.".into(),
             confirm_label: QUIT,
             cancel_label: KEEP_WORKING,
             has_background_commands: false,
@@ -207,7 +207,7 @@ pub(super) fn plan_confirmation(
         }
         return Some(ConfirmationPrompt {
             title: TITLE,
-            description: "Work is still active. Quitting will stop it. You can keep working instead.".into(),
+            description: "Work is still in progress. Quitting now will interrupt it. You can keep working instead.".into(),
             confirm_label: QUIT,
             cancel_label: KEEP_WORKING,
             has_background_commands: false,
@@ -225,7 +225,7 @@ pub(super) fn plan_confirmation(
         )
     };
     let intro = if facts.active_work_count > 0 {
-        format!("Work is still active, and {count_phrase}")
+        format!("Work is still in progress, and {count_phrase}")
     } else {
         count_phrase
     };
