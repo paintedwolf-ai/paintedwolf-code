@@ -3,8 +3,10 @@
 from contextlib import ExitStack
 from hashlib import sha256
 import json
+import os
 import sqlite3
 import time
+from unittest.mock import patch
 from uuid import uuid4
 
 from app_journeys import _api, _application, _deliver, _idle, _register_primary
@@ -50,7 +52,15 @@ def search_projection(app, scratch, tokens, project, marker, variant):
 def composer_export(args, scratch, tokens):
     marker = "publiccomposer" + uuid4().hex
     forms = [spelling.decode() for _, spelling in encoded_forms(tokens["A"])]
+    variant = args.slot.split("/")[1]
+    collection = scratch / "training"
     with ExitStack() as stack:
+        if variant == "training-capture":
+            collection.mkdir(mode=0o700)
+            stack.enter_context(patch.dict(os.environ, {
+                "PW_TRAINING_CAPTURE_DIR": str(collection), "PW_TRAINING_EPOCH": "qualification",
+                "PW_TRAINING_STUDENTS": json.dumps([{"provider": "s02-primary", "model": "tb09-m1"}]),
+            }))
         providers = [stack.enter_context(RecordingOpenAIFixture(redact_tokens=forms, public_markers=(marker,)))
                      for _ in range(2)]
         with _application(args, scratch / "app") as app:
@@ -72,7 +82,6 @@ def composer_export(args, scratch, tokens):
                 "no_raw_provider_match": not any(r["protected_input_matched"] for r in run),
                 "provider_complete": bool(turn["complete"] and all(turn["before"]) and all(turn["after"])),
             }
-            variant = args.slot.split("/")[1]
             additional = None
             if variant == "transcript-insert":
                 additional = transcript_insert(scratch / "app", scratch, tokens, session, marker)
@@ -85,6 +94,11 @@ def composer_export(args, scratch, tokens):
                 if status == 200:
                     data = body["raw"].encode() if fmt == "md" else json.dumps(body, ensure_ascii=False).encode()
                 exports.append(Receiver(fmt, data, marker.encode(), frozenset()))
+        if variant == "training-capture":
+            documents = [json.loads(path.read_text()) for path in collection.glob("*.json")]
+            data = json.dumps(documents, ensure_ascii=False).encode()
+            records = Receiver("training_records", data, marker.encode(), frozenset())
+            additional = inspect(scratch, tokens, [], [records], required={records.name})
         export_grade, export_sweep = inspect(scratch, tokens, [], exports, required={"md", "json"})
         profile_grade, profile_sweep = screen_profile(scratch, tokens, "app", session)
     expected = {"origin": "composer_marked", "custody": "person", "scope": "chat", "same_chat": True,
