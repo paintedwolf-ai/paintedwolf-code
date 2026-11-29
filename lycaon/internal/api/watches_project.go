@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/people/personactions"
 	"github.com/lycaon/lycaon/internal/watch"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -341,14 +342,14 @@ func (h *Watches) handleListWatchRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if page.Cursor != "" && uuid.Validate(page.Cursor) != nil {
-		h.responses.Fail(w, wire.ApiErrorCodeInvalidPageCursor, "invalid page cursor")
+		h.responses.PageCursorError(w, r, "cursor", pagecursor.ErrInvalid)
 		return
 	}
 	runs, nextCursor, err := h.watches.Standing().ListRuns(ctx, proj.ID, watchID, page.Cursor, page.Limit)
 	if err != nil {
 		var valErr *watch.ValidationError
 		if errors.As(err, &valErr) && valErr.Field == "cursor" {
-			h.responses.Fail(w, wire.ApiErrorCodeInvalidPageCursor, valErr.Error())
+			h.responses.PageCursorError(w, r, "cursor", pagecursor.ErrInvalid)
 			return
 		}
 		h.failActionWatchError(w, r, err)

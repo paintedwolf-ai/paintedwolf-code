@@ -11505,6 +11505,7 @@ export interface components {
             min_gap_minutes: number;
             target: components["schemas"]["StandingWatchTarget"];
             workflow_id: string;
+            /** @description Model override. An empty value uses the project model when the watch runs. */
             model_id: string;
             /** Format: int64 */
             run_spend_limit_nano_usd: number;
