@@ -3,6 +3,8 @@ package command
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/confine"
+
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 )
@@ -55,6 +57,7 @@ type SandboxReadPathAsk struct {
 	ParentSessionID string
 	ProjectID       string
 	ToolCallID      string
+	ExecutionID     string
 	ProjectDir      string
 	// ToolName is the argv-running tool.
 	ToolName           string
@@ -63,7 +66,8 @@ type SandboxReadPathAsk struct {
 	SessionScratchRoot string
 	SessionOutputRoot  string
 	// ReadDenyPaths are additional host-resolved exclusions for this action.
-	ReadDenyPaths []string
+	ReadDenyPaths     []string
+	ControlPlaneScope confine.ControlPlaneAccessScope
 }
 
 // SandboxReadPathResult is the gate outcome after optional HITL.
@@ -75,6 +79,7 @@ type SandboxReadPathResult struct {
 	// ApprovalResolvedBy names who ended a rejected approval no person decided.
 	ApprovalResolvedBy string
 	DeniedRules        []hitl.ApprovalRuleMatch
+	ControlPlaneRead   *confine.ControlPlanePermit
 	// ProposedReadPath is the approved path.
 	ProposedReadPath string
 	// UserGuidance is explicit composer direction attached to a denial.

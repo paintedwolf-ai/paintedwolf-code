@@ -286,10 +286,11 @@ type InvocationFiles struct {
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
 	PreparedFileAccess []hitl.GrantedPathDelta
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
-	GrantedWriteRoots []string
-	PolicyWriteGrants []confine.ProtectedPathGrant
-	FileChangeReview  FileChangeReviewer
-	contentReviews    *contentReviews
+	GrantedWriteRoots   []string
+	PolicyWriteGrants   []confine.ProtectedPathGrant
+	ControlPlanePermits []*confine.ControlPlanePermit
+	FileChangeReview    FileChangeReviewer
+	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.
 	SessionReadPaths []string
 	// ReadRoots are host-selected read-only confinement exceptions.

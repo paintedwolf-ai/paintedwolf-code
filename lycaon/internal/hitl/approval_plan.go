@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"strings"
 
@@ -141,13 +142,14 @@ const (
 type AuthorityDeltaKind string
 
 const (
-	AuthorityCurrentAction  AuthorityDeltaKind = "current_action"
-	AuthorityGenericGrant   AuthorityDeltaKind = "generic_grant"
-	AuthoritySocketPermit   AuthorityDeltaKind = "socket_permit"
-	AuthoritySocketChat     AuthorityDeltaKind = "socket_chat"
-	AuthorityDirectIPPermit AuthorityDeltaKind = "direct_ip_permit"
-	AuthorityDirectIPChat   AuthorityDeltaKind = "direct_ip_chat"
-	AuthorityWriteRootChat  AuthorityDeltaKind = "write_root_chat"
+	AuthorityCurrentAction          AuthorityDeltaKind = "current_action"
+	AuthorityGenericGrant           AuthorityDeltaKind = "generic_grant"
+	AuthoritySocketPermit           AuthorityDeltaKind = "socket_permit"
+	AuthoritySocketChat             AuthorityDeltaKind = "socket_chat"
+	AuthorityDirectIPPermit         AuthorityDeltaKind = "direct_ip_permit"
+	AuthorityDirectIPChat           AuthorityDeltaKind = "direct_ip_chat"
+	AuthorityControlPlaneReadPermit AuthorityDeltaKind = "control_plane_read_permit"
+	AuthorityWriteRootChat          AuthorityDeltaKind = "write_root_chat"
 	// AuthorityReadPathChat grants protected-path reads to one chat.
 	AuthorityReadPathChat AuthorityDeltaKind = "read_path_chat"
 	// AuthorityLocalListenChat grants local listener access to one chat.
@@ -184,6 +186,12 @@ type ApprovedWriteRootCreation struct {
 	ParentIdentity string `json:"parent_identity"`
 }
 
+// ApprovalControlPlaneRead binds a one-use read to its project and reviewed entry.
+type ApprovalControlPlaneRead struct {
+	ProjectID string                            `json:"project_id"`
+	Binding   confine.ControlPlaneAccessBinding `json:"binding"`
+}
+
 // ApprovalAuthorityDelta is authority installed before action release.
 type ApprovalAuthorityDelta struct {
 	Kind  AuthorityDeltaKind `json:"kind"`
@@ -196,6 +204,7 @@ type ApprovalAuthorityDelta struct {
 	ExecutionID       string                      `json:"execution_id,omitempty"`
 	ActionDigest      string                      `json:"action_digest,omitempty"`
 	Sockets           []ApprovalSocketTarget      `json:"sockets,omitempty"`
+	ControlPlaneRead  *ApprovalControlPlaneRead   `json:"control_plane_read,omitempty"`
 	DirectIPLease     *DirectIPLease              `json:"direct_ip_lease,omitempty"`
 	WriteRoots        []string                    `json:"write_roots,omitempty"`
 	CreateDirectories []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`

@@ -17,6 +17,7 @@ type PathPreflightResult struct {
 	ApprovalResolvedBy string
 	DeniedRules        []hitl.ApprovalRuleMatch
 	UserGuidance       string
+	ControlPlaneRead   *confine.ControlPlanePermit
 }
 
 // SessionWriteRootOverlay returns the session tree’s approved write paths.

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/sshproxy"
@@ -86,11 +87,20 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 		})
 		r.paths.SetSessionReadPathOverlay(writeRoot.SessionReadPaths)
 		r.paths.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, path string) (toolexecution.PathPreflightResult, error) {
+			inputs := tools.ActionConfineInputsForContext(tc, nil)
+			executionID := tc.EffectActionID()
+			if executionID == tc.Identity.ToolCallID {
+				executionID = ""
+			}
 			result, err := writeRoot.AuthorizeRead(ctx, command.SandboxReadPathAsk{
 				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedReadPath: path,
-				ReadDenyPaths:      tools.ActionConfineInputsForContext(tc, nil).ReadDenyPaths,
+				ExecutionID:   executionID,
+				ReadDenyPaths: inputs.ReadDenyPaths,
+				ControlPlaneScope: confine.ControlPlaneAccessScope{
+					Roots: inputs.Roots, View: inputs.View, SessionScratch: inputs.SessionScratchRoot, SessionOutput: inputs.SessionOutputRoot,
+				},
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
 			})
@@ -100,6 +110,7 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				ApprovalResolvedBy: result.ApprovalResolvedBy,
 				DeniedRules:        result.DeniedRules,
 				UserGuidance:       result.UserGuidance,
+				ControlPlaneRead:   result.ControlPlaneRead,
 			}, err
 		})
 	}
