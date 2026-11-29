@@ -1,30 +1,29 @@
-package await
+package await_test
 
 import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/await/awaittest"
 )
 
 func TestPhaseObserverIsScopedToTheOperation(t *testing.T) {
-	var records []PhaseRecord
-	ctx := WithPhaseObserver(t.Context(), func(rec PhaseRecord) {
+	var records []await.PhaseRecord
+	ctx := awaittest.CapturePhases(t, func(rec await.PhaseRecord) {
 		records = append(records, rec)
 	})
-	fixed := time.Date(2026, 11, 23, 17, 0, 0, 0, time.UTC)
-
-	EmitPhaseRecord(ctx, PhaseRecord{
-		SessionID:   "s1",
-		ToolCallID:  "call-1",
-		Handle:      "h1",
-		Tool:        "wait",
-		Phase:       "wait_handler_return",
-		Status:      "process_done",
-		DurationMS:  4,
-		ReferenceAt: fixed,
+	await.EmitPhaseRecord(ctx, await.PhaseRecord{
+		SessionID:  "s1",
+		ToolCallID: "call-1",
+		Handle:     "h1",
+		Tool:       "wait",
+		Phase:      "wait_handler_return",
+		Status:     "process_done",
+		DurationMS: 4,
 	})
-	EmitPhaseRecord(t.Context(), PhaseRecord{Phase: "ignored"})
+	await.EmitPhaseRecord(t.Context(), await.PhaseRecord{Phase: "ignored"})
 
 	if len(records) != 1 || records[0].Handle != "h1" || records[0].RecordedAt.IsZero() {
 		t.Fatalf("records = %+v", records)

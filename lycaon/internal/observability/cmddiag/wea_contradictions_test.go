@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 )
 
 func cleanWEAObservation() WEAObservation {
@@ -797,6 +798,13 @@ func TestEvaluateWEAHealthyControlsProduceZeroContradictions(t *testing.T) {
 }
 
 func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) {
+	outFile := filepath.Join(t.TempDir(), "wea-diagnostics.jsonl")
+	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS", "")
+	t.Setenv(debugpaths.FullDebugEnv, "")
+	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS_FILE", outFile)
+	Close()
+	t.Cleanup(Close)
+
 	// 1. Disabled existing Observer is O(1) and 0 allocs/op.
 	disabledObs := NewObserver(Config{Enabled: false})
 	sample := cleanWEAObservation()
@@ -822,8 +830,8 @@ func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) 
 	if fetchCalls.Load() != 0 {
 		t.Fatalf("disabled Observer.SubmitTask invoked Fetch %d times", fetchCalls.Load())
 	}
-	if got := EvaluateWEAIfEnabled(false, sample, time.Now().UTC()); got != nil {
-		t.Fatalf("EvaluateWEAIfEnabled(false) = %+v, want nil", got)
+	if ObserveWEA(sample) {
+		t.Fatal("disabled diagnostics admitted an observation")
 	}
 
 	submitAllocs := testing.AllocsPerRun(100, func() {
@@ -833,10 +841,10 @@ func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) 
 		t.Fatalf("disabled Observer.Submit allocated %v allocs/op, want 0", submitAllocs)
 	}
 	evalAllocs := testing.AllocsPerRun(100, func() {
-		_ = EvaluateWEAIfEnabled(false, sample, time.Time{})
+		_ = ObserveWEA(sample)
 	})
 	if evalAllocs != 0 {
-		t.Fatalf("disabled EvaluateWEAIfEnabled allocated %v allocs/op, want 0", evalAllocs)
+		t.Fatalf("disabled ObserveWEA allocated %v allocs/op, want 0", evalAllocs)
 	}
 	disabledObs.Close()
 
@@ -873,13 +881,6 @@ func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) 
 
 	// 3. Default package ObserveWEA writes redacted JSONL via #2784 retention file when enabled,
 	//    and writes nothing when disabled.
-	outFile := filepath.Join(t.TempDir(), "wea-diagnostics.jsonl")
-	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS", "")
-	t.Setenv(debugpaths.FullDebugEnv, "")
-	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS_FILE", outFile)
-	Close()
-	t.Cleanup(Close)
-
 	if ObserveWEA(sample) {
 		t.Fatal("expected ObserveWEA to return false when disabled")
 	}
@@ -935,38 +936,22 @@ func TestWEAEnabledDisabledRuntimeParityAndBoundedBurst(t *testing.T) {
 	}
 
 	// 1. Disabled run: zero findings, zero side effects.
-	restoreOff := SetObserver(NewObserver(Config{Enabled: false}))
+	capture := debugretentiontest.NewCapture[Finding](t, debugpaths.KindCommandDiagnostics, Close)
 	aOff, eOff, rOff := runProductWorkflow()
-	restoreOff()
 
 	// 2. Enabled run: identical product outcomes, zero warnings on healthy run.
-	var mu sync.Mutex
-	var got []Finding
-	obsOn := NewObserver(Config{
-		Enabled:       true,
-		QueueCapacity: 16,
-		Now:           func() time.Time { return fixed },
-		Sink: func(f Finding) {
-			mu.Lock()
-			got = append(got, f)
-			mu.Unlock()
-		},
-	})
-	restoreOn := SetObserver(obsOn)
+	capture.Enable()
 	aOn, eOn, rOn := runProductWorkflow()
-	restoreOn()
-	obsOn.Close()
 
 	if aOff != aOn || eOff != eOn || rOff != rOn {
 		t.Fatalf("enabled/disabled product parity mismatch: off=(%d,%d,%d) on=(%d,%d,%d)", aOff, eOff, rOff, aOn, eOn, rOn)
 	}
-	mu.Lock()
-	if len(got) != 0 {
+	if got := capture.Read(); len(got) != 0 {
 		t.Fatalf("expected 0 warnings on healthy revalidation/supersession run, got %+v", got)
 	}
-	mu.Unlock()
 
 	// 3. Bounded queue under burst: never blocks, explicitly records drops.
+	var mu sync.Mutex
 	gate := make(chan struct{})
 	firstEntered := make(chan struct{})
 	var closeGateOnce sync.Once

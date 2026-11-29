@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -42,7 +43,7 @@ func documentProgram(t *testing.T) (*programtest.Fixture, *editordoc.Service, *p
 	p := &project.Project{ID: testdbseed.DefaultProjectID, Roots: []project.Root{{ID: "r1", ProjectID: testdbseed.DefaultProjectID, Path: f.Dir, IsPrimary: true}}}
 	testdbseed.InsertProjectRootWithID(t, f.Database, p.ID, "r1", f.Dir)
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
-	service := editordoc.New(editordoc.NewStore(f.Database), ledger, ledger.History, adapterRoots{p: p})
+	service := editordoc.New(editordoctest.NewStore(f.Database), ledger, ledger.History, adapterRoots{p: p})
 	t.Cleanup(func() { _ = service.Close(context.Background()) })
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Source.EditorDocuments = editorDocumentsAdapter{service: service}

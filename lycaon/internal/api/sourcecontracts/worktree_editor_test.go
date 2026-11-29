@@ -17,6 +17,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -83,7 +84,7 @@ func TestWorktreeEditorSameNamedFilesSwitchRestartAndReverseSave(t *testing.T) {
 	testutil.FailErr(t, "write sibling config.toml", os.WriteFile(filepath.Join(siblingDir, "sub", "config.toml"), []byte("mode = \"sibling\"\n"), 0o644))
 
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
-	docStore := editordoc.NewStore(database)
+	docStore := editordoctest.NewStore(database)
 	var docs *editordoc.Service
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
 		docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects)
@@ -210,7 +211,7 @@ func TestWorktreeEditorSaveRacesRemovalAndPathReuse(t *testing.T) {
 	runGitCmd(t, repoDir, "worktree", "add", "-b", "feat/race", siblingDir, "HEAD")
 
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
-	docStore := editordoc.NewStore(database)
+	docStore := editordoctest.NewStore(database)
 	var docs *editordoc.Service
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
 		docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects)

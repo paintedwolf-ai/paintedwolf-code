@@ -39,14 +39,14 @@ func brokerConnectionCallback(cmd confine.EgressCommand, ep egressproxy.Endpoint
 // independently from the transport/broker observer in internal/confine via
 // SetBrokerConnectionObserver.
 // When diagnostics are disabled, this returns immediately with zero allocations.
-func observeEgressDecisionWEA(cmd confine.EgressCommand, destination string, allowed bool) bool {
+func observeEgressDecisionWEA(cmd confine.EgressCommand, destination string, allowed bool) {
 	if !cmddiag.Enabled() {
-		return false
+		return
 	}
 	sess := strings.TrimSpace(cmd.SessionID)
 	dest := strings.ToLower(strings.TrimSpace(destination))
 	if sess == "" || dest == "" {
-		return false
+		return
 	}
 	inv := strings.TrimSpace(cmd.ActionID)
 	if inv == "" {
@@ -76,7 +76,7 @@ func observeEgressDecisionWEA(cmd confine.EgressCommand, destination string, all
 		dec.RefusalCode = "HOST_DENIED"
 	}
 
-	return cmddiag.ObserveWEA(cmddiag.WEAObservation{
+	cmddiag.ObserveWEA(cmddiag.WEAObservation{
 		SessionID:       sess,
 		ProjectID:       strings.TrimSpace(cmd.ProjectID),
 		InvocationID:    inv,

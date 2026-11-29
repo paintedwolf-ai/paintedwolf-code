@@ -20,8 +20,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	_ "github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -200,7 +202,7 @@ func driveBrokerCurl(t *testing.T, ctx context.Context, c *confine.Confinement, 
 	if err != nil {
 		t.Skip("curl is required to drive a confined process through the confine egress broker")
 	}
-	cmd, cleanup, err := confine.Command(ctx, os.Args[0], curlPath, []string{
+	cmd, cleanup, err := confinetest.Command(ctx, os.Args[0], curlPath, []string{
 		"-s", "-o", "/dev/null", "-m", "5", "-w", "%{http_code}", "-x", "http://" + brokerAddr, targetURL,
 	}, *c)
 	testutil.FailErr(t, "confine.Command curl", err)
@@ -300,7 +302,7 @@ func runWiredProductWorkflow(t *testing.T, obs *cmddiag.Observer, injectContradi
 	testutil.FailErr(t, "seed app.go", os.WriteFile(filepath.Join(editRoot, "app.go"), []byte("line1\nline2\n"), 0o644))
 	proj := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: editRoot, IsPrimary: true}}}
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	editSvc := editordoc.New(editordoc.NewStore(sqlDB), ledger, ledger.History, fixedProjectRoots{p: proj})
+	editSvc := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, fixedProjectRoots{p: proj})
 	t.Cleanup(func() { _ = editSvc.Close(context.Background()) })
 
 	doc, ok, err := editSvc.OpenText(ctx, projectID, sourcebranch.Trunk, rootID, "app.go")
@@ -806,7 +808,7 @@ func TestTB11BrokerTransportCardinalityAndPairingReceipt(t *testing.T) {
 		cmd := confine.EgressCommand{SessionID: sessionID, ProjectID: projectID, ActionID: tc.actionID + "-diag", ToolCallID: tc.actionID + "-diag"}
 		lease, err := confine.BindAction(c, cmd)
 		testutil.FailErr(t, "BindAction diag "+tc.transport, err)
-		execCmd, cleanup, err := confine.Command(ctx, os.Args[0], curlPath, tc.curlArgs(srv.URL+"/"+tc.transport), *c)
+		execCmd, cleanup, err := confinetest.Command(ctx, os.Args[0], curlPath, tc.curlArgs(srv.URL+"/"+tc.transport), *c)
 		testutil.FailErr(t, "confine.Command diag "+tc.transport, err)
 		outBytes, runErr := execCmd.Output()
 		cleanup()
@@ -849,7 +851,7 @@ func TestTB11BrokerTransportCardinalityAndPairingReceipt(t *testing.T) {
 		cmd := confine.EgressCommand{SessionID: sessionID, ProjectID: projectID, ActionID: tc.actionID, ToolCallID: tc.actionID}
 		lease, err := confine.BindAction(c, cmd)
 		testutil.FailErr(t, "BindAction audit "+tc.transport, err)
-		execCmd, cleanup, err := confine.Command(ctx, os.Args[0], curlPath, tc.curlArgs(srv.URL+"/"+tc.transport), *c)
+		execCmd, cleanup, err := confinetest.Command(ctx, os.Args[0], curlPath, tc.curlArgs(srv.URL+"/"+tc.transport), *c)
 		testutil.FailErr(t, "confine.Command audit "+tc.transport, err)
 		outBytes, runErr := execCmd.Output()
 		cleanup()

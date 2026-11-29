@@ -88,7 +88,7 @@ func TestSummarizerFailureSelectionStreamAndPolicyEdges(t *testing.T) {
 	}
 
 	// SummaryRevision & SummaryBudget with nil policy / unconfigured registry.
-	emptyReg := NewEmptyRegistry()
+	emptyReg := newUnconfiguredRegistry()
 	unconfSum := &RegistrySummarizer{Registry: emptyReg, Class: UtilityClassRequested}
 	rev, err := unconfSum.SummaryRevision(t.Context())
 	testutil.FailErr(t, "SummaryRevision nil policy", err)
@@ -117,7 +117,7 @@ func TestSummarizerFailureSelectionStreamAndPolicyEdges(t *testing.T) {
 
 	// Unconfigured lite + failing coordinator fallback preserves SummarizerFallbackError.
 	coordFail := &errOnlyProvider{id: "coord-fail", err: ErrModelRequestSecretWithheld}
-	coordReg := NewEmptyRegistry()
+	coordReg := newUnconfiguredRegistry()
 	testutil.FailErr(t, "register coord-fail", coordReg.Register(coordFail))
 	pol := newPolicyFixture(t, ModelPolicy{
 		Lite:        ModelRef{ProviderID: "missing-lite", Model: "m0"},
@@ -129,4 +129,11 @@ func TestSummarizerFailureSelectionStreamAndPolicyEdges(t *testing.T) {
 	if _, err := fbSum.SummarizeRequired(t.Context(), "s", "u", 32); !SecretScreenBlocked(err) {
 		t.Fatalf("expected secret-blocked coordinator fallback err, got %v", err)
 	}
+}
+
+func newUnconfiguredRegistry() *Registry {
+	reg := &Registry{}
+	reg.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{}))
+	reg.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
+	return reg
 }

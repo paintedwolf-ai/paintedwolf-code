@@ -417,15 +417,6 @@ func ObserveWEA(wea WEAObservation) bool {
 	return target.Submit(WrapWEAObservation(wea))
 }
 
-// EvaluateWEAIfEnabled runs EvaluateWEA only when enabled is true.
-// When disabled, it returns nil immediately with zero allocations.
-func EvaluateWEAIfEnabled(enabled bool, obs WEAObservation, now time.Time) []Finding {
-	if !enabled {
-		return nil
-	}
-	return EvaluateWEA(obs, now)
-}
-
 // EvaluateWEA runs all six independently identifiable WEA diagnostic checks
 // (worker landing, edit read-basis, edit author, authority approval/grant,
 // egress connection, and secret canary leak) against an immutable WEAObservation.

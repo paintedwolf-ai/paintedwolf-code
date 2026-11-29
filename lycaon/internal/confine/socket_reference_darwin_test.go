@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -146,7 +147,7 @@ func TestRetainedNativeGrantCannotBecomeSeatbeltPathnameAuthority(t *testing.T) 
 	if err != nil {
 		t.Fatalf("executable: %v", err)
 	}
-	command, cleanup, err := confine.Command(t.Context(), self, "/usr/bin/true", nil, c)
+	command, cleanup, err := confinetest.Command(t.Context(), self, "/usr/bin/true", nil, c)
 	defer cleanup()
 	var refused *confine.SocketResolveError
 	if command != nil || !errors.As(err, &refused) || refused.Code != confine.SocketResolveChanged {

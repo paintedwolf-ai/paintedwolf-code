@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -177,7 +178,7 @@ func (a testEditorAdapter) VisitAgentPublications(context.Context, string, sourc
 func wireRealEditorDocs(t *testing.T, h *harness) (*editordoc.Service, *sourceledger.Store) {
 	t.Helper()
 	ledger := sourceledger.New(h.db, t.TempDir(), sourceledger.Timing{})
-	store := editordoc.NewStore(h.db)
+	store := editordoctest.NewStore(h.db)
 	svc := editordoc.New(store, ledger, ledger.History, fixedProjectRoots{p: h.project})
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	h.tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject

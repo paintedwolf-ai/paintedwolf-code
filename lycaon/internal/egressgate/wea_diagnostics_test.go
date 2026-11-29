@@ -1,11 +1,11 @@
 package egressgate
 
 import (
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 )
@@ -19,43 +19,22 @@ func TestObserveEgressDecisionWEAParityAndSupersession(t *testing.T) {
 	}
 
 	// Disabled with production init() callbacks installed: 0 allocs/op (no host/port formatting!).
-	restoreOff := cmddiag.SetObserver(cmddiag.NewObserver(cmddiag.Config{Enabled: false}))
-	if observeEgressDecisionWEA(cmd, "fixture.invalid:443", true) {
-		restoreOff()
-		t.Fatal("expected false when diagnostics disabled")
-	}
+	capture := debugretentiontest.NewCapture[cmddiag.Finding](t, debugpaths.KindCommandDiagnostics, cmddiag.Close)
 	ep := egressproxy.Endpoint{Host: "Fixture.Invalid", Port: 443}
 	allocs := testing.AllocsPerRun(100, func() {
 		brokerDecisionCallback(cmd, ep, true)
 		brokerConnectionCallback(cmd, ep)
 	})
-	restoreOff()
+
 	if allocs != 0 {
 		t.Fatalf("disabled installed broker callbacks allocated %v allocs/op, want 0", allocs)
 	}
 
 	// Enabled: refusal followed by later superseding admission emits 0 warnings.
-	var mu sync.Mutex
-	var findings []cmddiag.Finding
-	obs := cmddiag.NewObserver(cmddiag.Config{
-		Enabled:       true,
-		QueueCapacity: 16,
-		Now:           func() time.Time { return time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC) },
-		Sink: func(f cmddiag.Finding) {
-			mu.Lock()
-			findings = append(findings, f)
-			mu.Unlock()
-		},
-	})
-	restoreOn := cmddiag.SetObserver(obs)
-	defer restoreOn()
+	capture.Enable()
 
-	if !observeEgressDecisionWEA(cmd, "fixture.invalid:443", false) {
-		t.Fatal("expected refusal observation to enqueue")
-	}
-	if !observeEgressDecisionWEA(cmd, "fixture.invalid:443", true) {
-		t.Fatal("expected superseding admission observation to enqueue")
-	}
+	observeEgressDecisionWEA(cmd, "fixture.invalid:443", false)
+	observeEgressDecisionWEA(cmd, "fixture.invalid:443", true)
 	// Independent broker connection arrives after superseding admission -> 0 warnings!
 	if !observeBrokerConnectionWEA(cmd, egressproxy.Endpoint{Host: "fixture.invalid", Port: 443}) {
 		t.Fatal("expected broker connection after superseding admission to enqueue")
@@ -69,16 +48,11 @@ func TestObserveEgressDecisionWEAParityAndSupersession(t *testing.T) {
 	// Contradiction 2: refusal followed by broker connection without superseding admission -> contradiction.
 	refusedCmd := cmd
 	refusedCmd.ActionID = "act-egress-refused"
-	if !observeEgressDecisionWEA(refusedCmd, "refused.fixture.invalid:443", false) {
-		t.Fatal("expected refusal decision to enqueue")
-	}
+	observeEgressDecisionWEA(refusedCmd, "refused.fixture.invalid:443", false)
 	if !observeBrokerConnectionWEA(refusedCmd, egressproxy.Endpoint{Host: "refused.fixture.invalid", Port: 443}) {
 		t.Fatal("expected post-refusal broker connection to enqueue")
 	}
-	obs.Close()
-
-	mu.Lock()
-	defer mu.Unlock()
+	findings := capture.Read()
 	if len(findings) != 2 {
 		t.Fatalf("expected 2 contradictions (unrecorded + after_refusal), got %d: %+v", len(findings), findings)
 	}

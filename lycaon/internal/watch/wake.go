@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/observability/watchdiag"
 )
 
 // AmbientWakeGate evaluates session and workflow eligibility before admitting an ambient wake turn.
@@ -342,7 +341,7 @@ func commitAmbientWakeAdmission(ctx context.Context, s *Store, sessionID, delive
 		nowStr, deliveryID); err != nil {
 		return err
 	}
-	diagEnabled := watchdiag.Enabled()
+	diagEnabled := s.diagnostics.Enabled()
 	var watchIDs []string
 	_ = json.Unmarshal([]byte(watchIDsJSON), &watchIDs)
 	var regOwners map[string]regOwnerFact
@@ -395,7 +394,7 @@ func commitAmbientWakeAdmission(ctx context.Context, s *Store, sessionID, delive
 		}
 		if diagEnabled {
 			historicalFence := parseHistoricalStopFence(sessionID, stopFenceSeq, stoppedAtRaw, diagClockDomain(s.clock))
-			observeCommittedDeliveryBoundary(s, sessionID, "", deliveryID, "ambient_wake", true, regOwners, historicalFence, batch, now.UTC())
+			observeCommittedDeliveryBoundary(s, s.diagnostics, sessionID, "", deliveryID, "ambient_wake", true, regOwners, historicalFence, batch, now.UTC())
 		}
 	}
 	return nil

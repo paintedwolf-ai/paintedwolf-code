@@ -17,6 +17,7 @@ import (
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -32,7 +33,7 @@ func decodeErrorDetails(t *testing.T, w *httptest.ResponseRecorder) wire.ErrorRe
 
 func TestWorktreeLifecycleRemovalBlockersTargetedStaleCleanupAndExternalRecovery(t *testing.T) {
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
-	docStore := editordoc.NewStore(database)
+	docStore := editordoctest.NewStore(database)
 	gate := project.NewMutationGate()
 	var docs *editordoc.Service
 

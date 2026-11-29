@@ -12,75 +12,27 @@ import (
 var (
 	defaultMu       sync.Mutex
 	defaultObserver *Observer
-	overrideObs     *Observer
 )
-
-// Default returns the active opt-in dev watch diagnostics observer, or nil
-// when diagnostics are disabled.
-func Default() *Observer {
-	return activeObserver()
-}
 
 // Enabled reports whether opt-in dev watch diagnostics are active.
 func Enabled() bool {
-	defaultMu.Lock()
-	override := overrideObs
-	defaultMu.Unlock()
-	if override != nil {
-		return override.enabled
-	}
 	return debugpaths.Enabled(debugpaths.KindWatchDiagnostics)
 }
 
 // Observe submits an immutable observation when enabled.
 func Observe(obs Observation) bool {
-	if target := activeObserver(); target != nil {
+	if target := DefaultObserver(); target != nil {
 		return target.Submit(obs)
 	}
 	return false
 }
 
-// ObserveTask submits a deferred bounded read task when enabled.
-func ObserveTask(task Task) bool {
-	if target := activeObserver(); target != nil {
-		return target.SubmitTask(task)
-	}
-	return false
-}
-
-// Report returns the bounded deduplicated local report from the active observer,
-// or an empty report when diagnostics are disabled.
-func Report() LocalReport {
-	if target := activeObserver(); target != nil {
-		return target.Report()
-	}
-	return LocalReport{SchemaVersion: SchemaVersion}
-}
-
-func activeObserver() *Observer {
-	defaultMu.Lock()
-	override := overrideObs
-	defaultMu.Unlock()
-	if override != nil {
-		return override
-	}
-	if !debugpaths.Enabled(debugpaths.KindWatchDiagnostics) {
+// DefaultObserver returns the process observer when capture is enabled.
+func DefaultObserver() *Observer {
+	if !Enabled() {
 		return nil
 	}
 	return ensureDefaultObserver()
-}
-
-// SetObserver installs a scoped observer override (intended for tests).
-func SetObserver(obs *Observer) func() {
-	defaultMu.Lock()
-	prev := overrideObs
-	overrideObs = obs
-	defaultMu.Unlock()
-	return func() {
-		defaultMu.Lock()
-		overrideObs = prev
-		defaultMu.Unlock()
-	}
 }
 
 // Close drains and closes the process-wide dev watch diagnostics observer.

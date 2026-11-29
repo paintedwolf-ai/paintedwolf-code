@@ -1,3 +1,4 @@
+import type { LaunchBlocker } from "./home-launch-state.ts";
 import { API_ERROR_RECOVERY } from "../../api/api-error-recovery.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode, LycaonApiError } from "../../api/http.ts";
@@ -24,7 +25,6 @@ import {
   setLaunchRuntime,
   updateLaunch,
   waitForHomeSubmission,
-  type LaunchBlocker,
 } from "./home-launches.ts";
 import { noteLaunchFailure } from "./home-launch-diagnostics.ts";
 

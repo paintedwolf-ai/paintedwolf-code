@@ -112,6 +112,19 @@ func (c *eventHubCapture) Publish(_ context.Context, topic wire.EventTopic, _ ev
 	return nil
 }
 
+func nextSnapshot(t *testing.T, hub *eventHubCapture) wire.BriefingSnapshot {
+	t.Helper()
+	timer := time.NewTimer(3 * llm.OverlayLaneWait)
+	defer timer.Stop()
+	select {
+	case snapshot := <-hub.snapshots:
+		return snapshot
+	case <-timer.C:
+		t.Fatal("briefing did not publish its snapshot")
+		return wire.BriefingSnapshot{}
+	}
+}
+
 func newRealBriefingStack(t *testing.T, lite, coord *routeProvider) (http.Handler, *project.Project, *llm.UtilityPlane, *eventHubCapture) {
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "0")
@@ -123,7 +136,8 @@ func newRealBriefingStack(t *testing.T, lite, coord *routeProvider) (http.Handle
 	p, err := projecttest.CreateWithRoot(t.Context(), deps.Core.Projects, rootDir)
 	testutil.FailErr(t, "create project", err)
 
-	reg := llm.NewEmptyRegistry()
+	reg := &llm.Registry{}
+	reg.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
 	testutil.FailErr(t, "register lite", reg.Register(lite))
 	testutil.FailErr(t, "register coord", reg.Register(coord))
 
@@ -134,7 +148,7 @@ func newRealBriefingStack(t *testing.T, lite, coord *routeProvider) (http.Handle
 		Coordinator: llm.ModelRef{ProviderID: coord.ID(), Model: coord.ID()},
 	}))
 
-	plane := llm.NewUtilityPlaneWithOverlayWait(time.Millisecond)
+	plane := llm.NewUtilityPlane()
 	service := &llm.Service{Registry: reg, Policy: policyStore, Utility: plane}
 	generator := briefing.NewModelGenerator(service, nil)
 	if generator == nil {
@@ -190,7 +204,7 @@ func TestRealGeneratorBusySlotAndManualFallbackAcrossStoreAndSSE(t *testing.T) {
 
 	router, proj, plane, hub := newRealBriefingStack(t, lite, coord)
 
-	// Hold the lite single-flight lane so automatic overlay admission is refused immediately with zero provider calls.
+	// Hold the lite single-flight lane so automatic overlay admission reaches its normal deadline without a provider call.
 	releaseLane, err := plane.AcquireForeground(t.Context(), lite)
 	testutil.FailErr(t, "hold lite lane", err)
 
@@ -200,7 +214,7 @@ func TestRealGeneratorBusySlotAndManualFallbackAcrossStoreAndSSE(t *testing.T) {
 		t.Fatalf("expected pending snapshot, got %+v", pending)
 	}
 
-	failedSSE := <-hub.snapshots
+	failedSSE := nextSnapshot(t, hub)
 	if lite.calls.Load() != 0 || coord.calls.Load() != 0 {
 		t.Fatalf("busy slot invoked provider: lite=%d coord=%d", lite.calls.Load(), coord.calls.Load())
 	}
@@ -224,7 +238,7 @@ func TestRealGeneratorBusySlotAndManualFallbackAcrossStoreAndSSE(t *testing.T) {
 	// Next automatic attempt stores purpose via lite, fails change on lite (no coordinator fallback for overlay).
 	target2 := twoSectionTarget{Key: "cmd-2", Purpose: "run-tests-2", Change: "fail-change"}
 	_ = postBriefing(t, router, proj.ID, target2, "automatic")
-	partialFail := <-hub.snapshots
+	partialFail := nextSnapshot(t, hub)
 	wantPartial := []wire.BriefingSectionFailure{{SectionID: "change", Stage: wire.BriefingFailureStageGeneration, Kind: wire.BriefingFailureKindProviderFailed}}
 	if partialFail.Status != "failed" || !slices.Equal(partialFail.SectionFailures, wantPartial) {
 		t.Fatalf("expected change provider failure, got %+v", partialFail)
@@ -239,7 +253,7 @@ func TestRealGeneratorBusySlotAndManualFallbackAcrossStoreAndSSE(t *testing.T) {
 	if retryPending.RegenerateOutcome != "started" {
 		t.Fatalf("expected manual retry to start: %+v", retryPending)
 	}
-	completedSSE := <-hub.snapshots
+	completedSSE := nextSnapshot(t, hub)
 	if completedSSE.Status != "complete" || completedSSE.Result == nil || len(completedSSE.Result.Summary) != 2 {
 		t.Fatalf("manual retry did not complete both sections: %+v", completedSSE)
 	}

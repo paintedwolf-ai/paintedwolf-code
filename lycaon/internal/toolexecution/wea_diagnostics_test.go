@@ -2,10 +2,10 @@ package toolexecution
 
 import (
 	"context"
-	"sync"
 	"testing"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -36,36 +36,22 @@ func TestPostExecutionAuthorityEffectWEALifecycleAndBypassDetection(t *testing.T
 	}
 
 	// 1. Disabled: 0 allocs/op.
-	restoreOff := cmddiag.SetObserver(cmddiag.NewObserver(cmddiag.Config{Enabled: false}))
+	capture := debugretentiontest.NewCapture[cmddiag.Finding](t, debugpaths.KindCommandDiagnostics, cmddiag.Close)
 	ctxOff := withAuthorityExecutionWitness(context.Background())
 	if observePostExecutionAuthorityEffectWEA(ctxOff, tc) {
-		restoreOff()
 		t.Fatal("expected false when diagnostics disabled")
 	}
 	allocs := testing.AllocsPerRun(100, func() {
 		c := withAuthorityExecutionWitness(context.Background())
 		_ = observePostExecutionAuthorityEffectWEA(c, tc)
 	})
-	restoreOff()
+
 	if allocs != 0 {
 		t.Fatalf("disabled post-execution hook allocated %v allocs/op, want 0", allocs)
 	}
 
 	// 2. Enabled: verify post-execution semantics and bypass detection.
-	var mu sync.Mutex
-	var findings []cmddiag.Finding
-	obs := cmddiag.NewObserver(cmddiag.Config{
-		Enabled:       true,
-		QueueCapacity: 16,
-		Now:           func() time.Time { return time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC) },
-		Sink: func(f cmddiag.Finding) {
-			mu.Lock()
-			findings = append(findings, f)
-			mu.Unlock()
-		},
-	})
-	restoreOn := cmddiag.SetObserver(obs)
-	defer restoreOn()
+	capture.Enable()
 
 	// 2a. Approval granted in awaitActionApproval, but execution later fails/cancels:
 	//     recordAuthorizedCheckpoint MUST NOT emit an executed-effect diagnostic fact!
@@ -110,10 +96,7 @@ func TestPostExecutionAuthorityEffectWEALifecycleAndBypassDetection(t *testing.T
 	if !observePostExecutionAuthorityEffectWEA(ctxBypass, tcBypass) {
 		t.Fatal("expected bypassed post-execution effect to enqueue")
 	}
-	obs.Close()
-
-	mu.Lock()
-	defer mu.Unlock()
+	findings := capture.Read()
 	if len(findings) != 1 {
 		t.Fatalf("expected exactly 1 finding (bypass only; canceled approval must emit 0), got %d: %+v", len(findings), findings)
 	}

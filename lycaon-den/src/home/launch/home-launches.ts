@@ -1,5 +1,5 @@
 import { batch } from "solid-js";
-import { createStore, produce, reconcile } from "solid-js/store";
+import { produce, reconcile } from "solid-js/store";
 import type { HomeStart, SessionMode } from "../../api/types.ts";
 import { afterPaint } from "../../ui/surface-reveal.ts";
 import {
@@ -13,59 +13,11 @@ import {
   type LaunchChip,
   type LaunchRecord,
 } from "./home-launch-model.ts";
-import { homeOutbox, type HomeOutbox } from "./home-outbox.ts";
+import { launchStore, type LaunchRuntime } from "./home-launch-state.ts";
 import { markLaunch } from "./home-launch-diagnostics.ts";
 
-/** What currently keeps a launch from progressing, and how the person resolves it. */
-export type LaunchBlocker =
-  | { code: "engine_offline" }
-  | { code: "transport_failed"; message: string }
-  | { code: "host_outdated" }
-  | { code: "destination_changed" }
-  | { code: "attachments"; chips: string[] }
-  | { code: "host_failed"; failure: string; resumable: boolean }
-  | { code: "chat_failed" }
-  | { code: "provider"; message: string }
-  | { code: "send_refused"; message: string }
-  | { code: "stopped" }
-  | { code: "retired" }
-  | { code: "unknown"; message: string };
-
-export type LaunchStep =
-  | "starting"
-  | "creating"
-  | "preparing"
-  | "attaching"
-  | "sending"
-  | "sent";
-
-/** Session-local progress; never persisted. */
-export type LaunchRuntime = {
-  step: LaunchStep;
-  blocker?: LaunchBlocker;
-  save: "pending" | "saved" | "failed";
-  saveError?: string;
-  /** Set while a transient stall has lasted long enough to mention. */
-  slow?: boolean;
-};
-
-type State = {
-  loaded: boolean;
-  records: Record<string, LaunchRecord>;
-  runtime: Record<string, LaunchRuntime>;
-  knownHost?: HostBinding;
-  foregroundLaunchId?: string;
-};
-
-const [state, setState] = createStore<State>({ loaded: false, records: {}, runtime: {} });
-
-/** Launches removed in this window; persistence drops them from the shared manifest. */
-const removedHere = new Set<string>();
-const pendingSubmissions = new Map<string, Promise<void>>();
-let compositionToSave: CompositionRecord | null | undefined;
-let writeChain: Promise<void> = Promise.resolve();
-let outboxOverride: HomeOutbox | undefined;
-const outbox = () => outboxOverride ?? homeOutbox();
+const { state, setState, removedHere, pendingSubmissions, heldBytes } = launchStore;
+const outbox = () => launchStore.outbox();
 
 export const homeLaunches = {
   state,
@@ -259,12 +211,11 @@ export function forgetLaunch(launchId: string): void {
 
 /** Saves the Home composition; the latest revision wins. */
 export function saveComposition(composition: CompositionRecord | null): Promise<void> {
-  compositionToSave = composition;
+  launchStore.compositionToSave = unwrap(composition);
   return writeManifest(() => undefined);
 }
 
 /** Attachment bytes this window still holds in memory, by item id. */
-const heldBytes = new Map<string, Blob>();
 
 /**
  * Keeps a chip's bytes in memory for this session and copies them into the
@@ -303,23 +254,23 @@ function writeManifest(
   const run = async () => {
     for (let attempt = 0; attempt < 8; attempt++) {
       const stored = await outbox().read();
-      const composition = compositionToSave;
+      const composition = launchStore.compositionToSave;
       const next = mergeManifest(stored);
       extra(next);
       const outcome = await outbox().commit(next, stored.revision);
       if (outcome.committed) {
-        if (compositionToSave === composition) compositionToSave = undefined;
+        if (launchStore.compositionToSave === composition) launchStore.compositionToSave = undefined;
         adoptManifest(outcome.manifest);
         return;
       }
     }
     throw new Error("Saved Home ideas kept changing in another window.");
   };
-  const write = writeChain.then(run).then(
+  const write = launchStore.writeChain.then(run).then(
     () => settle?.(true),
     (error: unknown) => { settle?.(false); throw error; },
   );
-  writeChain = write.catch(() => undefined);
+  launchStore.writeChain = write.catch(() => undefined);
   return write.then(
     () => { if (savingLaunchId) setLaunchRuntime(savingLaunchId, { save: "saved", saveError: undefined }); },
     (error: unknown) => {
@@ -348,10 +299,10 @@ function mergeManifest(stored: HomeOutboxManifest): HomeOutboxManifest {
     }
   }
   const next: HomeOutboxManifest = { ...stored, launches: [...byId.values()], ...(forgotten.length ? { forgotten } : {}) };
-  if (compositionToSave !== undefined) {
-    const stale = compositionToSave && stored.composition?.id === compositionToSave.id &&
-      stored.composition.revision > compositionToSave.revision;
-    if (!stale) next.composition = compositionToSave ?? undefined;
+  if (launchStore.compositionToSave !== undefined) {
+    const stale = launchStore.compositionToSave && stored.composition?.id === launchStore.compositionToSave.id &&
+      stored.composition.revision > launchStore.compositionToSave.revision;
+    if (!stale) next.composition = launchStore.compositionToSave ?? undefined;
   }
   return next;
 }
@@ -382,19 +333,4 @@ function unwrap<T>(value: T): T {
 /** Chips that block sending until the person chooses again or removes them. */
 export function launchAttachmentBlockers(record: LaunchRecord): string[] {
   return chipsNeedingAction(record.chips).map((chip) => chip.itemId);
-}
-
-export function resetHomeLaunchesForTest(outbox?: HomeOutbox): void {
-  outboxOverride = outbox;
-  removedHere.clear();
-  pendingSubmissions.clear();
-  heldBytes.clear();
-  compositionToSave = undefined;
-  writeChain = Promise.resolve();
-  setState(reconcile({ loaded: false, records: {}, runtime: {} } as State));
-}
-
-/** Waits for queued writes; tests use it to observe durable state. */
-export function flushHomeLaunchWrites(): Promise<void> {
-  return writeChain;
 }

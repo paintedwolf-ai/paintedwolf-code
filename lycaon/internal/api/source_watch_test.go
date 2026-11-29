@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -26,7 +27,7 @@ func TestExternalWatchRevalidatesDirectoriesAndHeadOnlyBatches(t *testing.T) {
 			var documents *editordoc.Service
 			srv := newTestServer(t, func(d *Dependencies) {
 				sourceHistory15 := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
-				documents = editordoc.New(editordoc.NewStore(database), sourceHistory15, sourceHistory15.History, d.Core.Projects)
+				documents = editordoc.New(editordoctest.NewStore(database), sourceHistory15, sourceHistory15.History, d.Core.Projects)
 				d.Source.EditorDocuments = documents
 			})
 			root := t.TempDir()

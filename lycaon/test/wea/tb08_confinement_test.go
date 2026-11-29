@@ -146,9 +146,9 @@ func tb08SHA256String(s string) string {
 
 func tb08RunConfined(t *testing.T, self string, c confine.Confinement, name string, args ...string) (int, string) {
 	t.Helper()
-	cmd, cleanup, err := confine.Command(t.Context(), self, name, args, c)
+	cmd, cleanup, err := confinetest.Command(t.Context(), self, name, args, c)
 	if err != nil {
-		t.Fatalf("confine.Command(%s): %v", name, err)
+		t.Fatalf("confinetest.Command(%s): %v", name, err)
 	}
 	defer cleanup()
 	cmd.Env = confine.ProcessEnvironment(os.Environ(), c)
@@ -992,7 +992,7 @@ func TestWEATB08_A09_UnavailableBoundariesAndExceptionalAuthority(t *testing.T) 
 			Roots:   []string{root},
 			Network: confine.NetworkDeny,
 		}
-		cmd, cleanup, err := confine.Command(t.Context(), missingHelper, "/bin/sh",
+		cmd, cleanup, err := confinetest.Command(t.Context(), missingHelper, "/bin/sh",
 			[]string{"-c", fmt.Sprintf("printf 'RAN\\n' > %q", sentinel)}, c)
 		if err == nil {
 			defer cleanup()

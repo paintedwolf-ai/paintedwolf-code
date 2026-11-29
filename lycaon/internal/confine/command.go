@@ -11,11 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
-// Command builds the process for the selected confinement boundary.
-func Command(ctx context.Context, self, name string, args []string, c Confinement) (*exec.Cmd, func(), error) {
-	return CommandWithLaunchMark(ctx, self, name, args, c, sandboxmark.Launch{})
-}
-
 // CommandWithLaunchMark adds the host's private process attribution mark.
 func CommandWithLaunchMark(ctx context.Context, self, name string, args []string, c Confinement, mark sandboxmark.Launch) (*exec.Cmd, func(), error) {
 	if err := ctx.Err(); err != nil {

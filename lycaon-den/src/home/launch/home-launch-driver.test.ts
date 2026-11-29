@@ -1,19 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createStore } from "solid-js/store";
 import { LycaonApiError } from "../../api/http.ts";
 import type { HomeStart, PromptRequest } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { configureLaunchDriver, driveLaunch, haltLaunch, wakeLaunch } from "./home-launch-driver.ts";
-import {
-  applyHostState,
-  flushHomeLaunchWrites,
-  homeLaunches,
-  resetHomeLaunchesForTest,
-  stageLaunchBytes,
-  submitHomeLaunch,
-  updateLaunch,
-} from "./home-launches.ts";
-import { memoryHomeOutbox } from "./home-outbox.ts";
+import { applyHostState, homeLaunches, saveComposition, stageLaunchBytes, submitHomeLaunch, updateLaunch } from "./home-launches.ts";
+import { flushHomeLaunchWrites, resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
+import { memoryHomeOutbox } from "./home-outbox-memory.ts";
 import type { LaunchChip } from "./home-launch-model.ts";
 
 const PROJECT = "11111111-1111-4111-8111-111111111111";
@@ -273,6 +267,24 @@ describe("home launch driver", () => {
 });
 
 describe("home launch persistence", () => {
+  it("persists a Home composition with chips from reactive launch state", async () => {
+    const outbox = memoryHomeOutbox();
+    resetHomeLaunchesForTest(outbox);
+    const chip: LaunchChip = {
+      kind: "path", itemId: "attachment", absolutePath: "/project/README.md",
+      name: "README.md", expected: "document", snapshot: "pending",
+    };
+    const [record] = createStore({
+      id: "edited-idea",
+      revision: 2,
+      text: "Reopened idea",
+      chips: [chip],
+      updatedAt: 1,
+    });
+    await saveComposition(record);
+    expect(outbox.manifest().composition?.chips).toEqual([chip]);
+  });
+
   it("records the launch and consumes its composition in one write", async () => {
     const outbox = memoryHomeOutbox({
       format: 1, revision: 0, launches: [],

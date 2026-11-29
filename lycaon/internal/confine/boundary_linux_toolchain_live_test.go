@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -63,7 +64,7 @@ func TestLinuxToolchainsWorkInsideTheBoundary(t *testing.T) {
 	}
 	c := denyConfinement(proj)
 	for _, tc := range cases {
-		cmd, cleanup, err := confine.Command(t.Context(), helperBinary(t, self), tc.argv[0], tc.argv[1:], c)
+		cmd, cleanup, err := confinetest.Command(t.Context(), helperBinary(t, self), tc.argv[0], tc.argv[1:], c)
 		testutil.FailErr(t, "confine.Command "+tc.name, err)
 		cmd.Dir, cmd.Env = proj, env
 		out, err := cmd.CombinedOutput()
@@ -109,7 +110,7 @@ func BenchmarkLinuxConfinedFileCreates(b *testing.B) {
 	}
 	benchFileCreates(b, func(root string) (*exec.Cmd, func(), error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		cmd, cleanup, err := confine.Command(ctx, self, self, []string{probeTestFlag}, denyConfinement(root))
+		cmd, cleanup, err := confinetest.Command(ctx, self, self, []string{probeTestFlag}, denyConfinement(root))
 		return cmd, func() { cleanup(); cancel() }, err
 	})
 }

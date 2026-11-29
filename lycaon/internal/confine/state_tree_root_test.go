@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -37,7 +38,7 @@ func TestStateTreeAncestorStillDeniesRelocation(t *testing.T) {
 			moved := filepath.Join(base, "moved")
 			ordinary := filepath.Join(base, "ordinary")
 			script := `printf ordinary > "$1" && mv "$2" "$3"`
-			cmd, cleanup, launchErr := confine.Command(t.Context(), self, "/bin/sh", []string{"-c", script, "fixture", ordinary, parent, moved}, c)
+			cmd, cleanup, launchErr := confinetest.Command(t.Context(), self, "/bin/sh", []string{"-c", script, "fixture", ordinary, parent, moved}, c)
 			defer cleanup()
 			if lane == "scratch" {
 				var refusal *confine.WriteRootRefusalError
@@ -93,7 +94,7 @@ func TestOrdinaryReviewedRootStillLaunches(t *testing.T) {
 	marker := filepath.Join(granted, "result")
 	self, err := os.Executable()
 	testutil.FailErr(t, "locate helper", err)
-	cmd, cleanup, err := confine.Command(t.Context(), self, "/bin/sh", []string{"-c", "printf approved > \"$1\"", "fixture", marker}, confine.Confinement{Roots: []string{project}, GrantedWriteRoots: []string{granted}, Network: confine.NetworkDeny})
+	cmd, cleanup, err := confinetest.Command(t.Context(), self, "/bin/sh", []string{"-c", "printf approved > \"$1\"", "fixture", marker}, confine.Confinement{Roots: []string{project}, GrantedWriteRoots: []string{granted}, Network: confine.NetworkDeny})
 	testutil.FailErr(t, "prepare ordinary reviewed launch", err)
 	defer cleanup()
 	out, err := cmd.CombinedOutput()
