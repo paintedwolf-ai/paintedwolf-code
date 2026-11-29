@@ -36,7 +36,6 @@ var (
 
 // GenerationPolicy binds a physical immutable generation to its logical paths.
 type GenerationPolicy struct {
-	NixStore           string `json:"nix_store,omitempty"`
 	Version            int    `json:"version"`
 	GenerationRoot     string `json:"generation_root"`
 	ManifestSHA256     string `json:"manifest_sha256"`
@@ -169,7 +168,7 @@ func CaptureGeneration() (*Generation, error) {
 }
 
 func samePolicy(a, b GenerationPolicy) bool {
-	return a.Version == b.Version && a.NixStore == b.NixStore &&
+	return a.Version == b.Version &&
 		a.GenerationRoot == b.GenerationRoot &&
 		a.ManifestSHA256 == b.ManifestSHA256 &&
 		a.LogicalInstallRoot == b.LogicalInstallRoot &&
@@ -292,7 +291,7 @@ func ReadPolicy() (GenerationPolicy, error) {
 		return GenerationPolicy{}, errors.New("launch policy exceeds its bound")
 	}
 	policy, err := decodePolicy(raw)
-	if err == nil && policy.NixStore == "" && len(raw) > 16384 {
+	if err == nil && !policy.nixGeneration() && len(raw) > 16384 {
 		return GenerationPolicy{}, errors.New("launch policy exceeds its bound")
 	}
 	return policy, err
