@@ -201,7 +201,7 @@ func (m *Service) RunPromptSubmission(ctx context.Context, submissionID string) 
 		return Result(row)
 	}
 	var in promptinput.Input
-	if err := json.Unmarshal([]byte(row.InputJSON), &in); err != nil {
+	if err := in.ReadJournal(row.InputJSON); err != nil {
 		ctx, unlock := m.LockDispatch(ctx, row.SessionID)
 		defer unlock()
 		return m.dispatchPromptSubmissions(ctx, row.SessionID, row.ID)
@@ -328,7 +328,7 @@ func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []s
 			continue
 		}
 		var in promptinput.Input
-		if err := json.Unmarshal([]byte(row.InputJSON), &in); err != nil || !in.RidesQueue() {
+		if err := in.ReadJournal(row.InputJSON); err != nil || !in.RidesQueue() {
 			continue
 		}
 		if err := m.RouteDraft(ctx, row, in.Text); err != nil {
@@ -340,7 +340,7 @@ func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []s
 
 func (m *Service) runOrderedPromptSubmission(ctx context.Context, row *store.PromptSubmission) (*promptresult.Result, bool, error) {
 	var in promptinput.Input
-	if err := json.Unmarshal([]byte(row.InputJSON), &in); err != nil {
+	if err := in.ReadJournal(row.InputJSON); err != nil {
 		return nil, false, m.failUndecodableSubmission(ctx, row.ID, err)
 	}
 	lock := m.promptLocks.Acquire(row.SessionID)
@@ -370,7 +370,7 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		return Result(row)
 	}
 	var in promptinput.Input
-	if err := json.Unmarshal([]byte(row.InputJSON), &in); err != nil {
+	if err := in.ReadJournal(row.InputJSON); err != nil {
 		lock.Unlock()
 		finishErr := m.submissionStore.FinishPromptSubmission(context.WithoutCancel(ctx), row.ID, row.ClaimToken, store.PromptSubmissionFailed, "", store.PromptSubmissionFailure{Message: "stored prompt input is invalid: " + err.Error()})
 		if finishErr != nil {
