@@ -21,6 +21,7 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
+	"gopkg.in/yaml.v3"
 )
 
 // TestRenderedStockCopyNeverNamesFullyRetiredTools walks the stock render
