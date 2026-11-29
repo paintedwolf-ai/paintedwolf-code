@@ -176,6 +176,9 @@ func (s *ModelSecretScreen) ScreenWithBasis(
 		var err error
 		values, err = s.evidence(ctx, projectID, rootSessionID)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return modelcall.CompletionRequest{}, screenBasis{}, ctxErr
+			}
 			return modelcall.CompletionRequest{}, screenBasis{}, &ModelRequestSecretScreenFaultError{
 				Stage: secretmatch.FaultStageManagedSecretStore,
 				Err:   err,
