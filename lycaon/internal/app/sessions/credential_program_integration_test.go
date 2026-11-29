@@ -50,10 +50,11 @@ func TestScratchAndWorkspaceCopiesKeepCredentialIndexReady(t *testing.T) {
 	}
 	files.index.roots["proj-1\x00r1"] = capture
 	testutil.FailErr(t, "seed copy source", os.WriteFile(filepath.Join(root, "fixture.txt"), []byte("TOKEN=workspace-fixture-4411\n"), 0o600))
-	updates := make(chan error, 4)
+	updates := make(chan struct{}, 4)
 	stop := repochange.RegisterObserver(func(ctx context.Context, event repochange.Event) {
 		if event.Kind == repochange.WorktreeChanged && event.ProjectDir == root {
-			updates <- files.index.changed(ctx, event)
+			files.index.changed(ctx, event)
+			updates <- struct{}{}
 		}
 	})
 	defer stop()
@@ -66,7 +67,8 @@ func TestScratchAndWorkspaceCopiesKeepCredentialIndexReady(t *testing.T) {
 	}
 	_, err := f.Invoke(t, ctx, "copy", map[string]any{"copies": pairs}, copyTool.Run)
 	testutil.FailErr(t, "copy into scratch and the workspace", err)
-	testutil.FailErr(t, "refresh credential index", testutil.Receive(t, "workspace update", updates))
+	testutil.Receive(t, "workspace update", updates)
+	testutil.FailErr(t, "refresh credential index", awaitCredentials(ctx, files))
 	if !capture.ready || capture.epoch != repochange.CurrentEpoch(root) || !capture.known[".env"] {
 		t.Fatalf("credential index lost its workspace revision: %+v", capture)
 	}
