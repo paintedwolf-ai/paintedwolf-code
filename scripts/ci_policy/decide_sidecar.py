@@ -45,6 +45,13 @@ def output(command, cwd=None):
     return subprocess.check_output(command, cwd=cwd, stderr=subprocess.DEVNULL, timeout=8)
 
 
+def source_digest(root, commit):
+    entries = output(["git", "ls-tree", "--full-tree", "-rz", commit, "--", *SOURCE_PATHS], root)
+    if not entries or any(row.startswith((b"120000 ", b"160000 ")) for row in entries.split(b"\0")):
+        raise ValueError("unsupported build source layout")
+    return hashlib.sha256(entries).hexdigest()
+
+
 def identity(root, features):
     root = root.resolve()
     env = os.environ
@@ -74,9 +81,6 @@ def identity(root, features):
     if output(["git", "status", "--porcelain", "-z", "--untracked-files=all",
                "--ignored", "--", *SOURCE_PATHS], root):
         raise ValueError("captured build inputs changed")
-    entries = output(["git", "ls-tree", "--full-tree", "-rz", commit, "--", *SOURCE_PATHS], root)
-    if not entries or any(row.startswith((b"120000 ", b"160000 ")) for row in entries.split(b"\0")):
-        raise ValueError("unsupported build source layout")
     if (output(["rustc", "--print", "host-tuple"], root).decode().strip(), features) != PLATFORMS[platform]:
         raise ValueError("unsupported feature or target")
 
@@ -86,7 +90,7 @@ def identity(root, features):
     else:
         tools += [["ld", "--version"]]
     inputs = {
-        "schema": SCHEMA, "source": hashlib.sha256(entries).hexdigest(),
+        "schema": SCHEMA, "source": source_digest(root, commit),
         "platform": platform, "image": image_version, "target": PLATFORMS[platform][0],
         "features": features, "cargo": ["build", "--locked", "--release", "--bin", "bialy"],
         "tools": [(shutil.which(tool[0]), output(tool, root).decode()) for tool in tools],
