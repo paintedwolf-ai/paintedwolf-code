@@ -46,7 +46,7 @@ type Sessions interface {
 // FirstTurns stops an admitted first turn while it is still the chat's latest.
 type FirstTurns interface {
 	LockOperation(id string) func()
-	HoldAdmission(sessionID string) func()
+	LockAdmission(sessionID string) func()
 	Abort(ctx context.Context, sessionID, reason string) error
 }
 
@@ -200,7 +200,7 @@ func (h *Handler) HandleReissueFirstPrompt(w http.ResponseWriter, r *http.Reques
 // holds admission so no later turn can start being admitted, and acts only
 // while the first receipt is the chat's latest and still running or queued.
 func (h *Handler) stopFirstTurn(ctx context.Context, rec homestart.Record) error {
-	release := h.deps.FirstTurns.HoldAdmission(rec.SessionID)
+	release := h.deps.FirstTurns.LockAdmission(rec.SessionID)
 	defer release()
 	latest, err := h.deps.Store.FirstTurnIsLatestLive(ctx, rec)
 	if err != nil || !latest {
@@ -307,8 +307,8 @@ type hostFirstTurns struct{ host *session.Host }
 
 func (t hostFirstTurns) LockOperation(id string) func() { return t.host.Submissions.LockOperation(id) }
 
-func (t hostFirstTurns) HoldAdmission(sessionID string) func() {
-	return t.host.Submissions.HoldAdmission(sessionID)
+func (t hostFirstTurns) LockAdmission(sessionID string) func() {
+	return t.host.Submissions.LockAdmission(sessionID)
 }
 
 func (t hostFirstTurns) Abort(ctx context.Context, sessionID, reason string) error {

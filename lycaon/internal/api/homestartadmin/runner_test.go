@@ -84,5 +84,5 @@ func TestHomeStartBindsItsChatWhileProjectPreparationIsHeld(t *testing.T) {
 type noFirstTurns struct{}
 
 func (noFirstTurns) LockOperation(string) func()                 { return func() {} }
-func (noFirstTurns) HoldAdmission(string) func()                 { return func() {} }
+func (noFirstTurns) LockAdmission(string) func()                 { return func() {} }
 func (noFirstTurns) Abort(context.Context, string, string) error { return nil }

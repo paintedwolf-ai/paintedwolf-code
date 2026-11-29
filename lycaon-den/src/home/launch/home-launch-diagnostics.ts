@@ -31,14 +31,6 @@ export function markLaunch(launchId: string, mark: LaunchMark, detail?: { code?:
   });
 }
 
-/** Offsets from submission for each recorded mark. */
-export function launchTimings(launchId: string): Partial<Record<LaunchMark, number>> {
-  const launch = marks.get(launchId);
-  if (!launch) return {};
-  const submitted = launch.get("submit") ?? 0;
-  return Object.fromEntries([...launch].map(([mark, at]) => [mark, Math.round(at - submitted)]));
-}
-
 /** Records a failure with its typed code for diagnostics. */
 export function noteLaunchFailure(launchId: string, code: string): void {
   recordPerfDiagnostic("home_launch_failure", { launch_id: launchId, code });
