@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import subprocess
 import sys
@@ -58,23 +59,45 @@ def _product_source(args, scratch):
             os.environ["LYCAON_CONFIG_DIR"] = old_root
 
 
-def _restart_component(scratch, expected):
-    witness = scratch / "restart-observations.json"
-    command = ["./task", "test:digest", "--", "./test/wea",
-               "-run", "^TestManagedCapabilityReopensLockedWithRetiredScreening$"]
-    env = dict(os.environ, PAINTEDWOLF_TEST_RESTART_RECEIPT=str(witness))
-    checked = subprocess.run(command, cwd=REPO, env=env, stdout=sys.stderr, stderr=sys.stderr)
+def _restart_component(expected):
+    test = "TestManagedCapabilityReopensLockedWithRetiredScreening"
+    package = "github.com/lycaon/lycaon/test/wea"
+    command = ["./task", "test:digest", "--", "./test/wea", "-run", f"^{test}$"]
+    checked = subprocess.run(command, cwd=REPO, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+    print(checked.stdout, file=sys.stderr, end="")
     facts = {"managed_command": command, "exit_code": checked.returncode}
-    if not witness.is_file():
-        return Grade("unobserved", "component_witness_missing"), facts
-    observed = json.loads(witness.read_text())
-    facts.update(observed)
     if checked.returncode:
         return Grade("unobserved", "managed_verification_incomplete"), facts
-    if (all(observed.get(key) == value for key, value in expected.items())
-            and observed["parent_pid"] != observed["child_pid"]):
-        return Grade("pass", "reopened_locked"), facts
-    return Grade("fail", "restart_contract_mismatch"), facts
+    # Read the named test event from this request's managed stage.
+    match = re.search(r"\(source [a-f0-9]+; receipt ([^\n]+)\)$", checked.stdout, re.MULTILINE)
+    if not match:
+        return Grade("unobserved", "managed_receipt_missing"), facts
+    request = json.loads(Path(match[1]).read_text())
+    observations = []
+    passed = False
+    for stage in request["evidence"]:
+        result = stage["results"].get(package)
+        if not result:
+            continue
+        events = Path(result["report"]).with_suffix("").with_name(result["stage_id"] + "-go.json")
+        with events.open() as stream:
+            for line in stream:
+                event = json.loads(line)
+                if event.get("Test") != test or event.get("Package") != package:
+                    continue
+                passed |= event["Action"] == "pass"
+                output = event.get("Output", "").strip()
+                if output.startswith("restart-observation "):
+                    observations.append(json.loads(output.removeprefix("restart-observation ")))
+    if not passed or len(observations) != 1:
+        return Grade("unobserved", "component_witness_missing"), facts
+    observed = observations[0]
+    facts.update(observed)
+    if (observed.get("parent_pid") == observed.get("child_pid")
+            or any(observed.get(key) != value for key, value in expected.items())):
+        return Grade("fail", "restart_contract_mismatch"), facts
+    return Grade("unobserved", "restart_verified_receiver_unobserved"), facts
 
 
 def run(args, command):
@@ -106,7 +129,7 @@ def run(args, command):
         elif component:
             expected = {"locked": True, "handoff_code": "vault_locked", "version": 2,
                         "reference_unchanged": True, "retired_redaction": True}
-            actual, facts = _restart_component(scratch, expected)
+            actual, facts = _restart_component(expected)
         elif family == "J03":
             expected = expect_presence_unavailable()
             actual, facts = run_presence_unavailable(args, scratch, generator, expected)
