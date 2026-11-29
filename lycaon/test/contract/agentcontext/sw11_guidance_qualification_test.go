@@ -5,8 +5,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -20,14 +24,18 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/watch"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 )
 
 func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	contractcheck.ActivateStockCatalog(t)
 	engine := contractcheck.BundledPromptEngineForRoot(t)
+	renderer := prompts.NewInjectRenderer(engine)
 	profiles, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "load tool profiles", err)
 
@@ -95,21 +103,28 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 				t.Fatalf("profile_has_watch = %v, want %v", got, tc.wantWatch)
 			}
 
-			vars["jobs"] = []map[string]any{
-				{"handle": "cmd-1", "mode": "background", "origin_tool": "command", "elapsed": "3s", "watch_handle": "watch-1"},
+			now := time.Now().UTC()
+			jobs := []bgprocess.JobSnapshot{{
+				Handle: "cmd-1", Mode: bgprocess.JobModeBackground, OriginTool: "command",
+				StartedAt: now.Add(-3 * time.Second), WatchHandle: "watch-1",
+			}}
+			waitSchema := reader.ProjectedSchema("wait")
+			jobsRendered := inject.RenderCommandJobsBlock(t.Context(), renderer, reader, waitSchema, "sess-1", jobs, nil, now, tc.surfaceID)
+			if !strings.Contains(jobsRendered, "handle=cmd-1") || !strings.Contains(jobsRendered, "watch=watch-1") {
+				t.Fatalf("missing watched job ledger row:\n%s", jobsRendered)
 			}
-			vars["has_running"] = true
-			vars["has_watched"] = tc.wantWatch
-			vars["has_unwatched_wait"] = !tc.wantWatch
-			jobsRendered, jErr := engine.Render(context.Background(), "guidance/command-jobs.md", vars)
-			contractcheck.FailErr(t, "render command-jobs", jErr)
-			if tc.wantWatch && !strings.Contains(jobsRendered, "watch_match") {
-				t.Fatalf("expected watch_match guidance when watch is offered:\n%s", jobsRendered)
+			wantWait := slices.Contains(reader.Offered(), "wait") &&
+				toolschema.SchemaAcceptsField(waitSchema, "until_complete") &&
+				toolschema.SchemaAcceptsField(waitSchema, "conditions.handles") &&
+				toolschema.SchemaAcceptsEnumValue(waitSchema, "conditions.kind", "watch_match")
+			if got := strings.Contains(jobsRendered, "watch_match"); got != wantWait {
+				t.Fatalf("watch_match guidance = %t, projected offer = %t:\n%s", got, wantWait, jobsRendered)
 			}
-			if !tc.wantWatch && strings.Contains(jobsRendered, "watch_control") {
-				t.Fatalf("unexpected watch_control citation when watch is absent:\n%s", jobsRendered)
+			if got, want := strings.Contains(jobsRendered, "watch_control"), slices.Contains(reader.Offered(), "watch_control"); got != want {
+				t.Fatalf("watch_control guidance = %t, projected offer = %t:\n%s", got, want, jobsRendered)
 			}
 
+			vars["held_call_handle"] = ""
 			vars["command_completion"] = "handle=cmd-1 exit_code=0"
 			finRendered, fErr := engine.Render(context.Background(), "guidance/coordinator-process-finished.md", vars)
 			contractcheck.FailErr(t, "render coordinator-process-finished", fErr)
