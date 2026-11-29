@@ -88,14 +88,6 @@ func (s *countingReplaySummarizer) Summarize(ctx context.Context, _, _ string, _
 				"Nested sub/AGENTS.md remains scoped to tail delivery when sub-directory paths enter active turn.",
 				"Session checklist state tracks pending verification across parked command settlement boundaries.",
 				"Canonical invocation and command program receipts remain persisted in SQLite session storage.",
-				"Workspace evidence preserves the source root identity, relative path, content fingerprint, observed revision, and capture timestamp through mount changes.",
-				"Prepared completions preserve the same standing prompt, tool metadata, profile version, and project guidance order whenever their effective inputs agree.",
-				"Settled program receipts preserve the parent invocation, terminal status, typed outcome, exact source run, and captured verification output.",
-				"Recovery distinguishes a pending provider request from a settled tool call and never sends a second model request while the original command is parked.",
-				"History checkpoints retain the compacted boundary, latest continuation generation, effective source coverage, and the first untouched transcript row.",
-				"Restored continuations carry exact source references so a later read resolves the observed file instead of a newer unrelated checkout revision.",
-				"Compiled prompt messages retain the original developer-authority policy while nested project guidance continues to follow the scoped workspace path.",
-				"Working directory, project attachment, and calling session determine which records can be recalled after the earlier prompt context is compacted.",
 			},
 			"completed": {
 				"Read root README.md and verified top-level workspace structure and package boundaries.",
@@ -308,7 +300,11 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	synth := &countingReplaySummarizer{}
 	histSvc := h.Sessions.Manager.Runner.History
-	histSvc.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), synth))
+	replayCompaction := compaction.DefaultCompactionConfig()
+	// Keep the replay's real continuation above the chunk cutoff within the
+	// production summary envelope, whose list counts and line lengths are capped.
+	replayCompaction.ChunkTokenThreshold = 1200
+	histSvc.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, synth))
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
 		ProviderID: "mock",
@@ -468,8 +464,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			}
 		}
 	}
-	if continuationTokens < compaction.DefaultCompactionConfig().ChunkTokenThreshold {
-		t.Fatalf("expected oversized continuation >= %d tokens, got %d", compaction.DefaultCompactionConfig().ChunkTokenThreshold, continuationTokens)
+	if continuationTokens < replayCompaction.ChunkTokenThreshold {
+		t.Fatalf("expected oversized continuation >= %d tokens, got %d", replayCompaction.ChunkTokenThreshold, continuationTokens)
 	}
 
 	// Append an oversized ordinary assistant row quoting "## Continuation" and
@@ -674,7 +670,7 @@ waitPark:
 	if _, ok, err = reopen2.Store.Compaction.GetCompactionView(reopen2Ctx, sess.ID); err != nil || ok {
 		t.Fatalf("expected damaged view to be rejected on reopen 2, got ok=%v err=%v", ok, err)
 	}
-	reopen2.Sessions.Manager.Runner.History.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), synth))
+	reopen2.Sessions.Manager.Runner.History.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, synth))
 	_ = forceCompactSettled(t, ctx, reopen2, sess.ID)
 	repairedView, ok, err := reopen2.Store.Compaction.GetCompactionView(reopen2Ctx, sess.ID)
 	testutil.FailErr(t, "read repaired view", err)
