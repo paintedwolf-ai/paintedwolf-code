@@ -26,6 +26,36 @@ def transcript_insert(profile, scratch, tokens, session, marker):
     return inspect(scratch, tokens, [wal], [row], required={wal.name, row.name})
 
 
+def scan_export(app, scratch, tokens, project, marker, reference):
+    scan_id = str(uuid4())
+    finding = {"rule_id": "qualification.public-note", "level": "info", "message": marker + " " + reference,
+               "locations": [{"uri": "public-note.txt", "start_line": 1}],
+               "tool": {"name": "qualification", "driver_id": "qualification"}}
+    database = (scratch / "app" / "store.db").as_uri() + "?mode=rw"
+    root = str((scratch / "project").resolve())
+    summary = json.dumps({"id": scan_id, "canonical_path": root, "status": "complete"})
+    with sqlite3.connect(database, uri=True) as store:
+        store.execute("PRAGMA foreign_keys=ON")
+        store.execute("""INSERT INTO security_assessments (id, canonical_path, source_snapshot_id,
+            required_scanners_json, target_kind, trigger, is_complete, created_at)
+            VALUES (?, ?, ?, '["qualification"]', 'full', 'manual', 1, CURRENT_TIMESTAMP)""", (scan_id, root, scan_id))
+        store.execute("""INSERT INTO code_scans
+            (id, canonical_path, categories_json, status, created_at, completed_at, reuse_key, ingest_json)
+            VALUES (?, ?, '["sast"]', 'complete', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?)""",
+                      (scan_id, root, scan_id, json.dumps({"findings": [finding]})))
+        store.execute("""INSERT INTO scan_run_facts (scan_id, assessment_id, target_kind, execution_manifest_json,
+            execution_fingerprint, fingerprint_scheme) VALUES (?, ?, 'full', '{}', ?, 'qualification')""",
+                      (scan_id, scan_id, scan_id))
+        store.execute("INSERT INTO scan_summaries (scan_id, summary_json, list_json) VALUES (?, ?, ?)",
+                      (scan_id, summary, summary))
+    report = _api(app, f"/v1/projects/{project}/scans/{scan_id}/sarif", (200,))
+    messages = [result["message"]["text"] for run in report.get("runs", [])
+                for result in run.get("results", []) if result.get("ruleId") == finding["rule_id"]]
+    valid = report.get("version") == "2.1.0" and messages == [finding["message"]]
+    body = json.dumps(report, ensure_ascii=False).encode() if valid else b""
+    return inspect(scratch, tokens, [], [Receiver("sarif", body, marker.encode(), frozenset())], required={"sarif"})
+
+
 def search_projection(app, scratch, tokens, project, marker, variant):
     query = {"query": marker, "origin_project_id": project}
     deadline = time.monotonic() + 15
@@ -87,6 +117,8 @@ def composer_export(args, scratch, tokens):
                 additional = transcript_insert(scratch / "app", scratch, tokens, session, marker)
             if variant in ("index", "search-export"):
                 additional = search_projection(app, scratch, tokens, project, marker, variant)
+            if variant == "sarif-export":
+                additional = scan_export(app, scratch, tokens, project, marker, reference)
             exports = []
             for fmt in ("md", "json"):
                 status, body = _api_call(app, f"/v1/sessions/{session}/export?format={fmt}")
