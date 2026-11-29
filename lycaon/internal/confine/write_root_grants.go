@@ -167,9 +167,6 @@ func AttachedWriteRootRefused(root string) (refused bool, code string) {
 	if attachedWriteRootForbidden(resolved) {
 		return true, WriteRootCodeSecretStore
 	}
-	if writeRootContainsStateTree(resolved) {
-		return true, WriteRootCodeContainsState
-	}
 	return false, ""
 }
 

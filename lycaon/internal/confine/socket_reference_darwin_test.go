@@ -3,7 +3,6 @@
 package confine_test
 
 import (
-	"context"
 	"errors"
 	"net"
 	"os"
@@ -50,18 +49,8 @@ func TestSocketReferenceAliasCannotBeMutatedFromBroadWriteRoot(t *testing.T) {
 			case "rename-ancestor":
 				source = ancestor
 			}
-			unsafe := confine.Confinement{Roots: []string{broad}, Network: confine.NetworkDeny}
-			cmd, cleanup, err := confine.Command(context.Background(), self, "/bin/rm", []string{alias}, unsafe)
-			cleanup()
-			var refused *confine.WriteRootRefusalError
-			if cmd != nil || !errors.As(err, &refused) || refused.Code != confine.WriteRootCodeContainsState {
-				t.Fatalf("broad root entered control plane: cmd=%v, error=%v", cmd, err)
-			}
-			project := filepath.Join(broad, "project")
-			if err := os.Mkdir(project, 0700); err != nil {
-				testutil.FailErr(t, "create fixture directory", err)
-			}
-			c := confine.Confinement{Roots: []string{project}, Network: confine.NetworkDeny}
+			c := confine.Confinement{Roots: []string{broad}, Network: confine.NetworkDeny}
+			escapeAssertWriteLands(t, self, c, filepath.Join(broad, "ordinary.txt"))
 			var code int
 			var output string
 			if mutation == "unlink-alias" {

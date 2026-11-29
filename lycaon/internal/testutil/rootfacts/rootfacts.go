@@ -80,7 +80,6 @@ func Install(t testing.TB) Facts {
 // standing write-root check returns for it.
 func (f Facts) EditorOnly() []Root {
 	return []Root{
-		{Name: "contains state", Path: f.ContainsState, Code: confine.WriteRootCodeContainsState},
 		{Name: "inside state", Path: f.InsideState, Code: confine.WriteRootCodeSecretStore},
 		{Name: "key material", Path: f.KeyMaterial, Code: confine.WriteRootCodeSecretStore},
 		{Name: "credential store", Path: f.CredentialStore, Code: confine.WriteRootCodeSecretStore},

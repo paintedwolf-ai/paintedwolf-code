@@ -28,34 +28,40 @@ func TestRootAdmissionFollowsTheStandingWriteRootCheck(t *testing.T) {
 }
 
 func TestAgentReadingsHoldAdmittedRootsOnly(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", "")
 	facts := rootfacts.Install(t)
 	primary := true
-	params := project.CreateParams{Roots: []project.AttachRootParams{{Path: facts.ContainsState, IsPrimary: &primary}, {Path: facts.Work}}}
-	for _, root := range facts.EditorOnly()[1:] {
+	params := project.CreateParams{Roots: []project.AttachRootParams{{Path: facts.Work}}}
+	for _, root := range facts.EditorOnly() {
 		params.Roots = append(params.Roots, project.AttachRootParams{Path: root.Path})
 	}
-	p, err := projecttest.NewRegistry(t).Create(t.Context(), params)
+	registry := projecttest.NewRegistry(t)
+	p, err := registry.Create(t.Context(), params)
 	testutil.FailErr(t, "create project", err)
+	change, err := registry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: facts.Home, IsPrimary: &primary})
+	testutil.FailErr(t, "attach home ancestor", err)
+	p = change.After
+	home := rootByPath(t, p, facts.Home)
 	work := rootByPath(t, p, facts.Work)
 
 	refs := project.RootRefsFrom(p)
-	if len(refs) != 1 || refs[0].ID != work.ID || !refs[0].IsPrimary {
-		t.Fatalf("RootRefsFrom = %+v, want only the work root as primary", refs)
+	if len(refs) != 2 || refs[0].ID != home.ID || !refs[0].IsPrimary || refs[1].ID != work.ID {
+		t.Fatalf("RootRefsFrom = %+v, want home as primary followed by work", refs)
 	}
-	if got := project.RootPaths(p); !slices.Equal(got, []string{facts.Work}) {
-		t.Fatalf("RootPaths = %v, want [%s]", got, facts.Work)
+	if got := project.RootPaths(p); !slices.Equal(got, []string{facts.Home, facts.Work}) {
+		t.Fatalf("RootPaths = %v, want [%s, %s]", got, facts.Home, facts.Work)
 	}
-	if got := project.PrimaryRootPath(p); got != facts.Work {
-		t.Fatalf("PrimaryRootPath = %q, want the first admitted root", got)
+	if got := project.PrimaryRootPath(p); got != facts.Home {
+		t.Fatalf("PrimaryRootPath = %q, want the attached home root", got)
 	}
-	if got := project.AttachedPrimaryPath(p); got != facts.ContainsState {
+	if got := project.AttachedPrimaryPath(p); got != facts.Home {
 		t.Fatalf("AttachedPrimaryPath = %q, want the attached primary", got)
 	}
-	if id, path, err := project.ResolveWorkspaceRoot(p, ""); err != nil || id != work.ID || path != facts.Work {
-		t.Fatalf("ResolveWorkspaceRoot(\"\") = (%q, %q, %v), want the work root", id, path, err)
+	if id, path, err := project.ResolveWorkspaceRoot(p, ""); err != nil || id != home.ID || path != facts.Home {
+		t.Fatalf("ResolveWorkspaceRoot(\"\") = (%q, %q, %v), want the home root", id, path, err)
 	}
-	home := rootByPath(t, p, facts.ContainsState)
-	if _, _, err := project.ResolveWorkspaceRoot(p, home.ID); !errors.Is(err, project.ErrNotFound) {
+	state := rootByPath(t, p, facts.InsideState)
+	if _, _, err := project.ResolveWorkspaceRoot(p, state.ID); !errors.Is(err, project.ErrNotFound) {
 		t.Fatalf("ResolveWorkspaceRoot(editor-only) err = %v, want ErrNotFound", err)
 	}
 
