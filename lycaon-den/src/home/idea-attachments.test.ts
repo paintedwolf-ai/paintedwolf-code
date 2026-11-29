@@ -11,8 +11,8 @@ import {
 import { DROP_REJECT_MISSING } from "../platform/files/file-drop.ts";
 import { setPreflightReport } from "../platform/persistence/preflight-report.ts";
 import { rejectMessageForCode } from "../chat/composer/composer-attachments.ts";
-import { resetHomeLaunchesForTest } from "./launch/home-launches.ts";
-import { memoryHomeOutbox } from "./launch/home-outbox.ts";
+import { resetHomeLaunchesForTest } from "../test/home-launch-fixture.ts";
+import { memoryHomeOutbox } from "./launch/home-outbox-memory.ts";
 
 vi.mock("../platform/files/read-path-bytes.ts", () => ({
   importPathKind: vi.fn(),

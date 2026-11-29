@@ -4,16 +4,9 @@ import type { HomeStart, PromptRequest } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { configureLaunchDriver, driveLaunch, haltLaunch, wakeLaunch } from "./home-launch-driver.ts";
-import {
-  applyHostState,
-  flushHomeLaunchWrites,
-  homeLaunches,
-  resetHomeLaunchesForTest,
-  stageLaunchBytes,
-  submitHomeLaunch,
-  updateLaunch,
-} from "./home-launches.ts";
-import { memoryHomeOutbox } from "./home-outbox.ts";
+import { applyHostState, homeLaunches, stageLaunchBytes, submitHomeLaunch, updateLaunch } from "./home-launches.ts";
+import { flushHomeLaunchWrites, resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
+import { memoryHomeOutbox } from "./home-outbox-memory.ts";
 import type { LaunchChip } from "./home-launch-model.ts";
 
 const PROJECT = "11111111-1111-4111-8111-111111111111";

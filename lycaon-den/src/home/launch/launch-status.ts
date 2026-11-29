@@ -1,5 +1,5 @@
 import type { LaunchRecord } from "./home-launch-model.ts";
-import type { LaunchBlocker, LaunchRuntime, LaunchStep } from "./home-launches.ts";
+import type { LaunchBlocker, LaunchRuntime, LaunchStep } from "./home-launch-state.ts";
 
 /** Actions a launch can offer; the surface binds each to its handler. */
 export type LaunchAction =

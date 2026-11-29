@@ -1,15 +1,9 @@
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { driveLaunch, haltLaunch, wakeLaunch } from "../../home/launch/home-launch-driver.ts";
-import {
-  applyHostState,
-  homeLaunches,
-  readLaunchBytes,
-  resetHomeLaunchesForTest,
-  updateLaunch,
-  waitForHomeSubmission,
-} from "../../home/launch/home-launches.ts";
-import { memoryHomeOutbox } from "../../home/launch/home-outbox.ts";
+import { applyHostState, homeLaunches, readLaunchBytes, updateLaunch, waitForHomeSubmission } from "../../home/launch/home-launches.ts";
+import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
+import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createRecentsStore } from "../../store/recents-store.ts";
 import { createShellStore } from "../../store/shell-store.ts";

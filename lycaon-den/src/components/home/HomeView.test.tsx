@@ -12,8 +12,8 @@ import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx
 import type { ResidentPresence } from "../../ui/resident-surfaces.ts";
 import type { SessionMode } from "../../api/types.ts";
 import type { FrozenComposition } from "../../home/home-composition.ts";
-import { resetHomeLaunchesForTest } from "../../home/launch/home-launches.ts";
-import { memoryHomeOutbox } from "../../home/launch/home-outbox.ts";
+import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
+import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
 import { HomeView } from "./HomeView.tsx";
 
 type Submitted = FrozenComposition & { mode: SessionMode };
