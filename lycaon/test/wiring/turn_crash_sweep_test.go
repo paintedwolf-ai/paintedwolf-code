@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -483,6 +484,7 @@ func crashTurnScript() *stackScriptLLM {
 // with finishedExit once the turn and its event delivery have settled.
 func runTurnChild(t *testing.T, dir, killAt string) {
 	tracer := newCommitTracer(t, killAt, filepath.Join(dir, crashLog))
+	disableScanCadence(t, dir)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()), WithStoreCommitObserver(tracer.observe))
 	project := h.ProjectDir(t, "project")
@@ -491,10 +493,11 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	testutil.FailErr(t, "create session", err)
 	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	testutil.FailErr(t, "record session", os.WriteFile(filepath.Join(dir, crashSession), []byte(sess.ID), 0o600))
-	credentials := h.Sessions.Manager.ToolContext.CredentialFiles
-	credentials.Start(sess.ProjectID)
-	testutil.FailErr(t, "index project roots before arming", credentials.Await(t.Context(), tools.CredentialWait{ProjectID: sess.ProjectID}))
-	repochange.WaitQuiet(t.Context(), project, repochange.DefaultDebounce, 5*time.Second)
+	settleProjectWatch(t, project, func() {
+		credentials := h.Sessions.Manager.ToolContext.CredentialFiles
+		credentials.Start(sess.ProjectID)
+		testutil.FailErr(t, "index project roots before arming", credentials.Await(t.Context(), tools.CredentialWait{ProjectID: sess.ProjectID}))
+	})
 	tracer.armed.Store(true)
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Read the notes.")
 	testutil.FailErr(t, "prompt", err)
@@ -505,6 +508,49 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	os.Exit(finishedExit)
 }
 
+// disableScanCadence turns security scanners off in the device configuration
+// both children boot from. The turn writes no scan state, but the cadence
+// schedules a scan for each watched write, and the time that scan comes due
+// would decide which of the two boots re-arms it.
+func disableScanCadence(t *testing.T, dir string) {
+	t.Helper()
+	configDir := filepath.Join(dir, "config")
+	testutil.FailErr(t, "create device configuration", os.MkdirAll(configDir, 0o700))
+	testutil.FailErr(t, "turn security scanners off", os.WriteFile(filepath.Join(configDir, "security-scanners.yaml"), []byte("enabled: false\n"), 0o600))
+}
+
+// watchBarrier is the directory the turn child creates once its project is
+// watched. A platform stream delivers in order and may report writes made just
+// before it started, as FSEvents does, so the barrier's delivery follows every
+// delivery for the seeded files.
+const watchBarrier = "watched"
+
+// settleProjectWatch starts the project's watch with ensureWatch and returns
+// once every delivery for earlier writes has run its observers, so none of
+// them commits after the tracer is armed.
+func settleProjectWatch(t *testing.T, project string, ensureWatch func()) {
+	t.Helper()
+	delivered := make(chan struct{})
+	var once sync.Once
+	unregister := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if ev.Kind == repochange.WorktreeChanged && slices.Contains(ev.Paths, watchBarrier) {
+			once.Do(func() { close(delivered) })
+		}
+	})
+	defer unregister()
+	ensureWatch()
+	// Creating a directory is a single event on every platform stream.
+	testutil.FailErr(t, "create watch barrier", os.Mkdir(filepath.Join(project, watchBarrier), 0o755))
+	select {
+	case <-delivered:
+	case <-t.Context().Done():
+		t.Fatal("the project watch never delivered its barrier")
+	}
+	// An earlier batch may still be running observers beside the barrier's;
+	// with no grace this waits for the debouncer to hold no batch for the root.
+	repochange.WaitQuiet(t.Context(), project, 0, time.Hour)
+}
+
 // runBootChild boots the host left on dir twice, as the engine's next two
 // starts would, and writes the store after each and the prompt after the second.
 func runBootChild(t *testing.T, dir string) {
@@ -512,6 +558,8 @@ func runBootChild(t *testing.T, dir string) {
 	// Settled recovery entries are logged at debug.
 	t.Setenv("LYCAON_LOG_LEVEL", "debug")
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
+	// Background retention can stamp FTS maintenance rows after either boot.
+	t.Setenv("LYCAON_STORE_RETENTION", "0")
 	boot := func(name, dump string) {
 		t.Run(name, func(t *testing.T) {
 			h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()))
