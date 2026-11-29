@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/editordoc"
@@ -88,6 +89,7 @@ func TestProgramLaunchReadsTheBytesNativeReadsServe(t *testing.T) {
 	for _, shape := range launchShapes {
 		for _, read := range launchPlacements {
 			t.Run(shape.name+"/"+read.path, func(t *testing.T) {
+				start := time.Now()
 				f, service, p := documentProgram(t)
 				documents := map[string]*editordoc.Document{}
 				for _, placed := range launchPlacements {
@@ -99,6 +101,8 @@ func TestProgramLaunchReadsTheBytesNativeReadsServe(t *testing.T) {
 					documents[placed.path] = typeHumanDraftEOL(t, service, p, placed.path, typed, placed.eol)
 				}
 				writeTreeFile(t, f, "clean.txt", "")
+				fixtureElapsed := time.Since(start)
+				start = time.Now()
 				native := callDocumentProgram(t, f, "cat "+read.path)
 				if native.Status != 0 || native.Stderr != "" {
 					t.Fatalf("native read=%+v", native)
@@ -109,6 +113,8 @@ func TestProgramLaunchReadsTheBytesNativeReadsServe(t *testing.T) {
 					}
 				}
 
+				nativeElapsed := time.Since(start)
+				start = time.Now()
 				addressed, err := filepath.Rel(shape.dir, read.path)
 				testutil.FailErr(t, "address from the program directory", err)
 				launched := callDocumentProgram(t, f, fmt.Sprintf(shape.source, filepath.ToSlash(addressed)))
@@ -132,6 +138,7 @@ func TestProgramLaunchReadsTheBytesNativeReadsServe(t *testing.T) {
 						t.Fatalf("%s after launch: dirty=%v disk=%q want=%q", path, live.Dirty, readTreeFile(t, f, path), want)
 					}
 				}
+				t.Logf("TE05 fixture=%s native comparison=%s launch and verify=%s", fixtureElapsed, nativeElapsed, time.Since(start))
 			})
 		}
 	}
