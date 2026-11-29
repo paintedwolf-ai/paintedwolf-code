@@ -92,6 +92,14 @@ type Boundary struct {
 	Filesystem FilesystemRules
 }
 
+// RouteSupport is one observation of the process boundary and its local routes.
+type RouteSupport struct {
+	ProcessSandbox   bool
+	UnixSocketGrants bool
+	UnixDatagrams    bool
+	DirectIP         bool
+}
+
 // BoundaryOf projects applied confinement into a boundary fact.
 func BoundaryOf(c *Confinement) Boundary {
 	if c != nil && c.HostExecution {
