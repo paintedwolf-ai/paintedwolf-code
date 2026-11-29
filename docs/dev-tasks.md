@@ -546,6 +546,19 @@ by the [bundle build](../scripts/den-build-bundle.sh). Use
 `./task den:app -- --debug` for development without provisioning; it uses the
 separate development credential store.
 
+To run a self-contained development build on macOS:
+
+```bash
+./task setup-dev -- --frontend
+./task den:app -- --debug --open
+```
+
+Den opens the app from this checkout and starts its bundled backend. The
+default profile is `~/.config/paintedwolf-dev`. Set `LYCAON_CONFIG_DIR` to an
+absolute directory before building and opening to use a different development
+profile. If that exact app is already running, the command brings it forward
+with its current profile. Quit it before switching profiles.
+
 Then Safari → Settings → Advanced → "Show features for web developers" → Develop
 → *(this Mac)* → Painted Wolf Code. Before pressing record, in the Timelines tab:
 
