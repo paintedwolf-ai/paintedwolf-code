@@ -161,7 +161,8 @@ func TestRecoveryCatalogueUsesOnlyOfferedRemedies(t *testing.T) {
 		for _, fact := range entry.RequiresFacts {
 			if name, ok := strings.CutPrefix(fact, "paintedwolf.can_"); ok {
 				names = append(names, name)
-			} else if boolFacts[fact] {
+			} else if boolFacts[fact] && !strings.HasPrefix(fact, "paintedwolf.purpose_") {
+				// Purpose flags come from the scenario's single next_action.
 				states = append(states, strings.TrimPrefix(fact, "paintedwolf."))
 			}
 		}

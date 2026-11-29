@@ -49,6 +49,34 @@ x-paintedwolf-scenarios:
       can_command: true
       source_line: 1
       source_column: 1
+  - id: ask-mode-query-preview
+    vars:
+      tool: command
+      session_mode: ask
+      command: jq
+      code_instead: "jq '.name' package.json"
+      next_action: preview_query
+  - id: ask-mode-dry-run
+    vars:
+      tool: command
+      session_mode: ask
+      command: git
+      code_instead: "git clean --dry-run"
+      next_action: dry_run_preview
+  - id: ask-mode-check-patch
+    vars:
+      tool: command
+      session_mode: ask
+      command: git
+      code_instead: "git apply --check changes.patch"
+      next_action: check_patch
+  - id: ask-mode-inspect-target
+    vars:
+      tool: command
+      session_mode: ask
+      command: cat
+      code_instead: "cat README.md"
+      next_action: inspect_target
   - id: delayed-after-upgrade
     vars:
       tool: command
