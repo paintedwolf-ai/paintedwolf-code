@@ -91,7 +91,7 @@ it("commits one browser revision and sweeps only copies that revision leaves unr
   await new Promise<void>((resolve, reject) => {
     const request = indexedDB.deleteDatabase("painted-wolf-home-starts");
     request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(new Error("Could not delete the Home outbox database", { cause: request.error }));
     request.onblocked = () => reject(new Error("Home outbox did not release its stale database connection"));
   });
   await expect(outbox.read()).resolves.toEqual(emptyManifest());
