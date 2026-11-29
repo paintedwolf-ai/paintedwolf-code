@@ -50,6 +50,8 @@ var (
 	// ErrConflict reports a launch id reused with other choices or by another
 	// person, or a replacement against a stale revision or operation.
 	ErrConflict = errors.New("home start conflict")
+	// ErrReissueReplayConflict reports a retired operation replayed with a different replacement.
+	ErrReissueReplayConflict = fmt.Errorf("%w: first prompt replacement changed", ErrConflict)
 	// ErrClosed reports a stopped or retired start.
 	ErrClosed = errors.New("home start is closed")
 	// ErrAdmitted reports a first prompt that was already admitted.
@@ -276,7 +278,7 @@ func (s *Store) ReissueFirstPrompt(ctx context.Context, launchID, personID strin
 		if old.ReplacedBy == replacement {
 			return rec, nil
 		}
-		return Record{}, ErrConflict
+		return Record{}, ErrReissueReplayConflict
 	}
 	if rec.Disposition != DispositionActive {
 		return Record{}, ErrClosed

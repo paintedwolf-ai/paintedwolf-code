@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/security"
 )
 
 var homeWatchRecipes = map[string]successRecipe{
@@ -65,7 +66,7 @@ func homeReissue(ctx context.Context, s *conformanceSweep, op *conformanceOp) (s
 
 func watchCreate(_ context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 	return sessionJSON(map[string]string{"id": s.fixture.project.ID}, wire.CreateStandingWatchRequest{
-		Name: "Conformance timer", Prompt: "Summarize fixture progress.", TimeZone: "UTC",
+		Name: "Conformance timer " + uuid.NewString()[:8], Prompt: "Summarize fixture progress.", TimeZone: "UTC",
 		Conditions:    []wire.WatchCondition{{Kind: "timer", EveryMinutes: 1440}},
 		AllowUnpriced: true,
 	}), nil
@@ -129,7 +130,8 @@ func watchSeedRuns(ctx context.Context, s *conformanceSweep) error {
 
 func watchAgent(purpose string) func(context.Context, *conformanceSweep, *conformanceOp) (successInputs, error) {
 	return func(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
-		handle, err := sessionOnce(s, "agent-watch:"+purpose, func() (string, error) {
+		params, err := sessionOnce(s, "agent-watch:"+purpose, func() (map[string]string, error) {
+			session := security.CreateSessionForProjectHTTP(s.fixture.t, s.host.Server, s.fixture.project.ID, wire.SessionPostureBuild)
 			condition := map[string]any{"kind": "timer", "delay_ms": 900_000}
 			args := map[string]any{"delivery": "collect", "repeat": true}
 			if purpose == "keep" {
@@ -141,28 +143,27 @@ func watchAgent(purpose string) func(context.Context, *conformanceSweep, *confor
 			args["conditions"] = []any{condition}
 			raw, err := s.host.ToolRegistry.Run(ctx, "watch", args, tools.ToolContext{
 				Identity: tools.InvocationIdentity{
-					ProjectID: s.fixture.project.ID, SessionID: s.fixture.session.ID,
+					ProjectID: s.fixture.project.ID, SessionID: session.ID,
 					ToolCallID: uuid.NewString(), Agent: toolcontract.CoordinatorProfileID,
 				},
 			})
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			var receipt struct {
 				Handle string `json:"handle"`
 			}
 			if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
-				return "", err
+				return nil, err
 			}
 			if receipt.Handle == "" {
-				return "", fmt.Errorf("watch registration returned no handle")
+				return nil, fmt.Errorf("watch registration returned no handle")
 			}
-			return receipt.Handle, nil
+			return map[string]string{"id": session.ID, "watch_handle": receipt.Handle}, nil
 		})
 		if err != nil {
 			return successInputs{}, err
 		}
-		params := map[string]string{"id": s.fixture.session.ID, "watch_handle": handle}
 		switch purpose {
 		case "keep":
 			return sessionJSON(params, wire.KeepWatchRequest{AllowUnpriced: true}), nil

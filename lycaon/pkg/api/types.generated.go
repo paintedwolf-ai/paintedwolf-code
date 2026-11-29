@@ -9063,17 +9063,18 @@ type SourceWorkspaceRoot struct {
 
 // StandingWatch
 type StandingWatch struct {
-	WatchID              string               `json:"watch_id"`
-	ProjectID            string               `json:"project_id"`
-	OwnerPersonID        string               `json:"owner_person_id"`
-	Name                 string               `json:"name"`
-	Prompt               string               `json:"prompt"`
-	Conditions           []WatchCondition     `json:"conditions"`
-	ConditionSummary     string               `json:"condition_summary"`
-	Gate                 *WatchGate           `json:"gate,omitempty"`
-	MinGapMinutes        int                  `json:"min_gap_minutes"`
-	Target               StandingWatchTarget  `json:"target"`
-	WorkflowID           string               `json:"workflow_id"`
+	WatchID          string              `json:"watch_id"`
+	ProjectID        string              `json:"project_id"`
+	OwnerPersonID    string              `json:"owner_person_id"`
+	Name             string              `json:"name"`
+	Prompt           string              `json:"prompt"`
+	Conditions       []WatchCondition    `json:"conditions"`
+	ConditionSummary string              `json:"condition_summary"`
+	Gate             *WatchGate          `json:"gate,omitempty"`
+	MinGapMinutes    int                 `json:"min_gap_minutes"`
+	Target           StandingWatchTarget `json:"target"`
+	WorkflowID       string              `json:"workflow_id"`
+	// Model override. An empty value uses the project model when the watch runs.
 	ModelID              string               `json:"model_id"`
 	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd"`
 	AllowUnpriced        bool                 `json:"allow_unpriced"`

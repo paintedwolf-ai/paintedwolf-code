@@ -466,7 +466,8 @@ components:
           pattern: '^[A-Za-z0-9@._/-]{1,128}$'
         model_id:
           type: string
-          pattern: '^[A-Za-z0-9:._/-]{1,160}$'
+          pattern: '^[A-Za-z0-9:._/-]{0,160}$'
+          description: Model override. An empty value uses the project model when the watch runs.
         run_spend_limit_nano_usd:
           type: integer
           format: int64

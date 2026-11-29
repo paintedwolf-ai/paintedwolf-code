@@ -252,6 +252,8 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	switch {
 	case errors.Is(err, homestart.ErrNotFound):
 		h.responses.Fail(w, wire.ApiErrorCodeHomeStartNotFound, "no Home start under this launch id")
+	case errors.Is(err, homestart.ErrReissueReplayConflict):
+		h.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "this first prompt operation already has a different replacement")
 	case errors.Is(err, homestart.ErrConflict):
 		h.responses.Fail(w, wire.ApiErrorCodeHomeStartConflict, "this launch id does not match the request")
 	case errors.Is(err, homestart.ErrClosed):
