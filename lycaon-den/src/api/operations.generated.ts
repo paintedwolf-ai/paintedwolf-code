@@ -26,6 +26,7 @@ export const API_OPERATIONS = {
     {"name":"dir","type":"string"},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   cancelLocalModelTransfer: { method: "POST", path: "/v1/providers/{provider_id}/local-model/cancel" },
   cancelMcpOAuth: { method: "POST", path: "/v1/mcp/providers/{provider_id}/oauth/cancel", query: [
@@ -42,11 +43,13 @@ export const API_OPERATIONS = {
   checkScanners: { method: "POST", path: "/v1/scanners/check" },
   checkoutGit: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/checkout", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   clearLocalData: { method: "POST", path: "/v1/local-data/clear" },
   cloneProject: { method: "POST", path: "/v1/projects/clone" },
   commitGit: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/commit", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   compactSession: { method: "POST", path: "/v1/sessions/{id}/compact" },
   completeMcpOAuth: { method: "POST", path: "/v1/mcp/providers/{provider_id}/oauth/complete", query: [
@@ -62,6 +65,7 @@ export const API_OPERATIONS = {
   ] },
   copyProjectSource: { method: "POST", path: "/v1/projects/{id}/source/copy", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   createApprovalGrant: { method: "POST", path: "/v1/approval-grants" },
   createBlueprint: { method: "POST", path: "/v1/projects/{id}/blueprints" },
@@ -81,6 +85,7 @@ export const API_OPERATIONS = {
   createProjectSecretIgnore: { method: "POST", path: "/v1/projects/{id}/secret-ignores" },
   createProjectSourceEntry: { method: "POST", path: "/v1/projects/{id}/source", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   createProjectSourcePin: { method: "POST", path: "/v1/projects/{id}/source/pins" },
   createProvider: { method: "POST", path: "/v1/providers" },
@@ -124,6 +129,7 @@ export const API_OPERATIONS = {
     {"name":"recursive","type":"boolean"},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   deleteProjectSourcePin: { method: "DELETE", path: "/v1/projects/{id}/source/pins/{pin_id}" },
   deleteProvider: { method: "DELETE", path: "/v1/providers/{provider_id}" },
@@ -141,13 +147,17 @@ export const API_OPERATIONS = {
   digestSourceComparisons: { method: "POST", path: "/v1/projects/{id}/source/comparison-digests" },
   discardEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/discard" },
   discardGit: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/discard", query: [
+    {"name":"expected_head","type":"string"},
+    {"name":"expected_revision","type":"integer"},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   dismissVerifySettings: { method: "POST", path: "/v1/settings/verify/dismiss", query: [
     {"name":"project_id","type":"string","required":true},
   ] },
   draftGitCommitMessage: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/commit-message", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   exitWorkflowRun: { method: "POST", path: "/v1/workflow-runs/{id}/exit" },
   exportBackup: { method: "GET", path: "/v1/backup" },
@@ -225,8 +235,15 @@ export const API_OPERATIONS = {
     {"name":"worker_id","type":"string"},
   ] },
   getFileSummariesSettings: { method: "GET", path: "/v1/settings/file-summaries" },
+  getGitDiff: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/diff", query: [
+    {"name":"mode","type":"string","enum":["unstaged","staged","commit"]},
+    {"name":"path","type":"string"},
+    {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
+  ] },
   getGitStatus: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/status", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   getGitWorktree: { method: "GET", path: "/v1/sessions/{id}/git-worktree" },
   getHealth: { method: "GET", path: "/health" },
@@ -273,6 +290,7 @@ export const API_OPERATIONS = {
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
     {"name":"worker_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceAttribution: { method: "GET", path: "/v1/projects/{id}/source/attribution", query: [
     {"name":"path","type":"string","required":true},
@@ -296,12 +314,15 @@ export const API_OPERATIONS = {
     {"name":"reviewed_through_ordinal","type":"integer","minimum":1},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"stage","type":"string","enum":["working","staged","unstaged"]},
     {"name":"version_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   getProjectSourceFormatSettings: { method: "GET", path: "/v1/projects/{id}/source/format-settings", query: [
     {"name":"path","type":"string","required":true,"minLength":1},
     {"name":"root_id","type":"string","required":true},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceGitReview: { method: "GET", path: "/v1/projects/{id}/source/git-changes/{git_change_id}/review", query: [
     {"name":"cursor","type":"string"},
@@ -313,6 +334,7 @@ export const API_OPERATIONS = {
   getProjectSourceHistory: { method: "GET", path: "/v1/projects/{id}/source/history" },
   getProjectSourceIndex: { method: "GET", path: "/v1/projects/{id}/source/index", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceRaw: { method: "GET", path: "/v1/projects/{id}/source/raw", query: [
     {"name":"file_id","type":"string"},
@@ -320,6 +342,7 @@ export const API_OPERATIONS = {
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
     {"name":"worker_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceRevisionReview: { method: "GET", path: "/v1/projects/{id}/source/revisions/review", query: [
     {"name":"cursor","type":"string"},
@@ -360,6 +383,7 @@ export const API_OPERATIONS = {
   ] },
   getSourceWorkspace: { method: "GET", path: "/v1/projects/{id}/source/workspace", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getTrustSettings: { method: "GET", path: "/v1/settings/project-trust" },
   getVerifySettings: { method: "GET", path: "/v1/settings/verify", query: [
@@ -422,14 +446,24 @@ export const API_OPERATIONS = {
   ] },
   listGitBranches: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/branches", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   listGitChanges: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/changes", query: [
     {"name":"cursor","type":"string"},
     {"name":"limit","type":"integer","minimum":1,"maximum":500},
     {"name":"revision","type":"integer"},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   listGitRepos: { method: "GET", path: "/v1/projects/{id}/git/repos", query: [
+    {"name":"session_id","type":"string"},
+  ] },
+  listGitStashes: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/stashes", query: [
+    {"name":"limit","type":"integer","minimum":1,"maximum":200},
+    {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
+  ] },
+  listGitWorktrees: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/worktrees", query: [
     {"name":"session_id","type":"string"},
   ] },
   listMcpProviderTools: { method: "GET", path: "/v1/mcp/providers/{provider_id}/tools", query: [
@@ -483,6 +517,7 @@ export const API_OPERATIONS = {
     {"name":"path","type":"string","required":true},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   listProjectSourceVersions: { method: "GET", path: "/v1/projects/{id}/source/versions", query: [
     {"name":"cursor","type":"string"},
@@ -490,6 +525,7 @@ export const API_OPERATIONS = {
     {"name":"lane","type":"string","enum":["all","retained","git"]},
     {"name":"limit","type":"integer","minimum":1,"maximum":500},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   listProjectSourceWalk: { method: "GET", path: "/v1/projects/{id}/source/walk", query: [
     {"name":"baseline","type":"string"},
@@ -566,6 +602,7 @@ export const API_OPERATIONS = {
   lockVault: { method: "POST", path: "/v1/vault/lock" },
   makeProjectSourceEditable: { method: "POST", path: "/v1/projects/{id}/source/editable", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   markEditorSecret: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/secret-spans/mark" },
   markSessionSeen: { method: "POST", path: "/v1/sessions/{id}/seen" },
@@ -573,6 +610,7 @@ export const API_OPERATIONS = {
   openChatLocationFile: { method: "POST", path: "/v1/projects/{id}/source/outside-locations/{location_id}/files" },
   openEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   openOutsideFile: { method: "POST", path: "/v1/projects/{id}/source/outside-files" },
   openProjectTrustReview: { method: "POST", path: "/v1/projects/{id}/trust/review" },
@@ -587,10 +625,16 @@ export const API_OPERATIONS = {
   pruneHistory: { method: "POST", path: "/v1/history-storage/prune" },
   publishEditorDocumentPresence: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/presence" },
   pullGit: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/pull", query: [
+    {"name":"ref","type":"string"},
+    {"name":"remote","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   pushGit: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/push", query: [
+    {"name":"ref","type":"string"},
+    {"name":"remote","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   queryCodeScan: { method: "POST", path: "/v1/projects/{id}/scans/{scan_id}/query" },
   queryProjectFindings: { method: "POST", path: "/v1/projects/{id}/findings/query", query: [
@@ -612,10 +656,12 @@ export const API_OPERATIONS = {
   releaseSourceViewportInterest: { method: "DELETE", path: "/v1/projects/{id}/source/views/{view_id}/interests/{interest_id}" },
   reloadEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/reload", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   reloadExtensionPack: { method: "POST", path: "/v1/extensions/packs/{pack_id}/reload" },
   renameProjectSource: { method: "POST", path: "/v1/projects/{id}/source/rename", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   repairLocalGeneration: { method: "POST", path: "/v1/providers/{provider_id}/repair" },
   replaceEditorDocument: { method: "PUT", path: "/v1/projects/{id}/editor-documents/{document_id}" },
@@ -623,6 +669,7 @@ export const API_OPERATIONS = {
   replaceProjectManagedSecretValue: { method: "PUT", path: "/v1/projects/{id}/secrets/{secret_id}/value" },
   replaceProjectSource: { method: "PUT", path: "/v1/projects/{id}/source", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   replaceProjectView: { method: "PUT", path: "/v1/projects/{id}/view" },
   replaceProviderCredential: { method: "PUT", path: "/v1/providers/{provider_id}/credential" },
@@ -636,10 +683,12 @@ export const API_OPERATIONS = {
   resolveContributionChoices: { method: "POST", path: "/v1/projects/{id}/commands/{command_id}/choices/{step_id}" },
   resolveEditorDocumentConflict: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/resolve", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   resolveMessageNavigation: { method: "POST", path: "/v1/sessions/{id}/navigation" },
   resolveProjectSourceDefinition: { method: "POST", path: "/v1/projects/{id}/source/definition", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   resolveProjectSourceRevisions: { method: "GET", path: "/v1/projects/{id}/source/revisions", query: [
     {"name":"root_id","type":"string"},
@@ -653,9 +702,11 @@ export const API_OPERATIONS = {
   restoreBackup: { method: "POST", path: "/v1/backup/restore" },
   restoreProjectSourceCommitState: { method: "POST", path: "/v1/projects/{id}/source/commits/{commit_sha}/restore", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   restoreProjectSourceVersion: { method: "POST", path: "/v1/projects/{id}/source/versions/{version_id}/restore", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   restoreRecoverySnapshot: { method: "POST", path: "/v1/backup/restore/recovery-snapshot" },
   resumeStandingWatch: { method: "POST", path: "/v1/projects/{id}/watches/{watch_id}/resume" },
@@ -672,6 +723,7 @@ export const API_OPERATIONS = {
   runStandingWatchNow: { method: "POST", path: "/v1/projects/{id}/watches/{watch_id}/run" },
   saveEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/save", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   search: { method: "POST", path: "/v1/search", query: [
     {"name":"session_id","type":"string"},
@@ -700,6 +752,7 @@ export const API_OPERATIONS = {
     {"name":"q","type":"string"},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   searchSourceView: { method: "GET", path: "/v1/projects/{id}/source/views/{view_id}/presentations/{presentation_id}/search", query: [
     {"name":"case_sensitive","type":"boolean"},
@@ -718,6 +771,7 @@ export const API_OPERATIONS = {
   startWorkflowRun: { method: "POST", path: "/v1/sessions/{id}/workflow-runs" },
   stashGit: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/stash", query: [
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
   ] },
   stopBackgroundProcess: { method: "POST", path: "/v1/sessions/{id}/background/{process_id}/stop" },
   stopProjectBackgroundProcess: { method: "POST", path: "/v1/projects/{id}/background/{process_id}/stop" },
@@ -920,6 +974,7 @@ export type OperationPathParameters = {
   getExtensionsCatalog: Record<string, never>;
   getFileBriefing: { id: string | number; };
   getFileSummariesSettings: Record<string, never>;
+  getGitDiff: { id: string | number; repo_id: string | number; };
   getGitStatus: { id: string | number; repo_id: string | number; };
   getGitWorktree: { id: string | number; };
   getHealth: Record<string, never>;
@@ -998,6 +1053,8 @@ export type OperationPathParameters = {
   listGitBranches: { id: string | number; repo_id: string | number; };
   listGitChanges: { id: string | number; repo_id: string | number; };
   listGitRepos: { id: string | number; };
+  listGitStashes: { id: string | number; repo_id: string | number; };
+  listGitWorktrees: { id: string | number; repo_id: string | number; };
   listMcpProviderTools: { provider_id: string | number; };
   listMcpProviders: Record<string, never>;
   listMcpRecipes: Record<string, never>;

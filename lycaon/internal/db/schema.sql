@@ -3612,9 +3612,33 @@ CREATE TABLE IF NOT EXISTS source_worktrees (
     branch TEXT NOT NULL,
     base_branch TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    UNIQUE(project_id, worktree_path),
+    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'retired')),
+    kind TEXT NOT NULL DEFAULT 'linked' CHECK (kind IN ('primary', 'linked')),
+    available INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0, 1)),
+    managed INTEGER NOT NULL DEFAULT 0 CHECK (managed IN (0, 1)),
+    common_dir TEXT NOT NULL DEFAULT '',
+    admin_dir TEXT NOT NULL DEFAULT '',
+    common_identity TEXT NOT NULL DEFAULT '',
+    admin_identity TEXT NOT NULL DEFAULT '',
+    worktree_identity TEXT NOT NULL DEFAULT '',
+    head_sha TEXT NOT NULL DEFAULT '',
+    detached INTEGER NOT NULL DEFAULT 0 CHECK (detached IN (0, 1)),
+    locked INTEGER NOT NULL DEFAULT 0 CHECK (locked IN (0, 1)),
+    lock_reason TEXT NOT NULL DEFAULT '',
+    prunable INTEGER NOT NULL DEFAULT 0 CHECK (prunable IN (0, 1)),
+    prune_reason TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    retired_at TEXT NOT NULL DEFAULT '',
+    superseded_by_id TEXT NOT NULL DEFAULT '',
     UNIQUE(project_id, id)
 ) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_source_worktrees_live_path
+    ON source_worktrees(project_id, repo_id, worktree_path) WHERE state = 'active';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_source_worktrees_live_admin
+    ON source_worktrees(project_id, repo_id, common_dir, admin_dir)
+    WHERE state = 'active' AND common_dir != '' AND admin_dir != '';
+CREATE INDEX IF NOT EXISTS idx_source_worktrees_project_repo
+    ON source_worktrees(project_id, repo_id, state);
 
 CREATE TABLE IF NOT EXISTS session_worktrees (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -3624,6 +3648,45 @@ CREATE TABLE IF NOT EXISTS session_worktrees (
     FOREIGN KEY(project_id, worktree_id) REFERENCES source_worktrees(project_id, id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_session_worktrees_project ON session_worktrees(project_id);
+
+CREATE TABLE IF NOT EXISTS source_worktree_usages (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    repo_id TEXT NOT NULL,
+    worktree_id TEXT NOT NULL,
+    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    actor_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    worker_id TEXT NOT NULL DEFAULT '',
+    created_by_actor INTEGER NOT NULL DEFAULT 0 CHECK (created_by_actor IN (0, 1)),
+    used_by_actor INTEGER NOT NULL DEFAULT 0 CHECK (used_by_actor IN (0, 1)),
+    first_activity_id TEXT NOT NULL DEFAULT '',
+    last_activity_id TEXT NOT NULL DEFAULT '',
+    first_ts TEXT NOT NULL,
+    last_ts TEXT NOT NULL,
+    PRIMARY KEY (root_session_id, actor_session_id, worker_id, worktree_id),
+    FOREIGN KEY (project_id, worktree_id) REFERENCES source_worktrees(project_id, id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_source_worktree_usages_project_repo
+    ON source_worktree_usages(project_id, repo_id);
+CREATE INDEX IF NOT EXISTS idx_source_worktree_usages_actor
+    ON source_worktree_usages(actor_session_id);
+
+CREATE TABLE IF NOT EXISTS source_worktree_usage_receipts (
+    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    activity_id TEXT NOT NULL,
+    worktree_id TEXT NOT NULL,
+    relation TEXT NOT NULL CHECK (relation IN ('created', 'used')),
+    actor_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    worker_id TEXT NOT NULL DEFAULT '',
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    repo_id TEXT NOT NULL,
+    recorded_ts TEXT NOT NULL,
+    PRIMARY KEY (root_session_id, activity_id, worktree_id, relation),
+    FOREIGN KEY (project_id, worktree_id) REFERENCES source_worktrees(project_id, id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_source_worktree_usage_receipts_project
+    ON source_worktree_usage_receipts(project_id, worktree_id);
+CREATE INDEX IF NOT EXISTS idx_source_worktree_usage_receipts_actor
+    ON source_worktree_usage_receipts(actor_session_id);
 
 -- Denormalized project and root facts must match.
 CREATE TRIGGER IF NOT EXISTS sessions_workspace_root_project_insert

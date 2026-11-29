@@ -2118,15 +2118,60 @@ type SourceVersions struct {
 	Landing              string         `json:"landing"`
 }
 
+type SourceWorktreeUsageReceipts struct {
+	RootSessionID  string `json:"root_session_id"`
+	ActivityID     string `json:"activity_id"`
+	WorktreeID     string `json:"worktree_id"`
+	Relation       string `json:"relation"`
+	ActorSessionID string `json:"actor_session_id"`
+	WorkerID       string `json:"worker_id"`
+	ProjectID      string `json:"project_id"`
+	RepoID         string `json:"repo_id"`
+	RecordedTs     string `json:"recorded_ts"`
+}
+
+type SourceWorktreeUsages struct {
+	ProjectID       string `json:"project_id"`
+	RepoID          string `json:"repo_id"`
+	WorktreeID      string `json:"worktree_id"`
+	RootSessionID   string `json:"root_session_id"`
+	ActorSessionID  string `json:"actor_session_id"`
+	WorkerID        string `json:"worker_id"`
+	CreatedByActor  int64  `json:"created_by_actor"`
+	UsedByActor     int64  `json:"used_by_actor"`
+	FirstActivityID string `json:"first_activity_id"`
+	LastActivityID  string `json:"last_activity_id"`
+	FirstTs         string `json:"first_ts"`
+	LastTs          string `json:"last_ts"`
+}
+
 type SourceWorktrees struct {
-	ID           string `json:"id"`
-	ProjectID    string `json:"project_id"`
-	RepoID       string `json:"repo_id"`
-	Toplevel     string `json:"toplevel"`
-	WorktreePath string `json:"worktree_path"`
-	Branch       string `json:"branch"`
-	BaseBranch   string `json:"base_branch"`
-	CreatedAt    string `json:"created_at"`
+	ID               string `json:"id"`
+	ProjectID        string `json:"project_id"`
+	RepoID           string `json:"repo_id"`
+	Toplevel         string `json:"toplevel"`
+	WorktreePath     string `json:"worktree_path"`
+	Branch           string `json:"branch"`
+	BaseBranch       string `json:"base_branch"`
+	CreatedAt        string `json:"created_at"`
+	State            string `json:"state"`
+	Kind             string `json:"kind"`
+	Available        int64  `json:"available"`
+	Managed          int64  `json:"managed"`
+	CommonDir        string `json:"common_dir"`
+	AdminDir         string `json:"admin_dir"`
+	CommonIdentity   string `json:"common_identity"`
+	AdminIdentity    string `json:"admin_identity"`
+	WorktreeIdentity string `json:"worktree_identity"`
+	HeadSha          string `json:"head_sha"`
+	Detached         int64  `json:"detached"`
+	Locked           int64  `json:"locked"`
+	LockReason       string `json:"lock_reason"`
+	Prunable         int64  `json:"prunable"`
+	PruneReason      string `json:"prune_reason"`
+	UpdatedAt        string `json:"updated_at"`
+	RetiredAt        string `json:"retired_at"`
+	SupersededByID   string `json:"superseded_by_id"`
 }
 
 type StandingWatchChatProvenance struct {
