@@ -249,7 +249,9 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, sess, "run the program")
 
 		raw := rawToolResult(t, p.h, sess.session, "program-1")
-		for _, want := range []string{"SANDBOX_TRY_SOCKET_PATH", agentSock, sockRef, "`capability_request.socket_paths`"} {
+		witnessPath := fspath.CanonicalPath(agentSock)
+		witnessRef, _ := confine.SocketEndpointReferences(witnessPath)
+		for _, want := range []string{"SANDBOX_TRY_SOCKET_PATH", witnessPath, witnessRef, "`capability_request.socket_paths`"} {
 			if !strings.Contains(raw, want) {
 				t.Fatalf("missing agent alone lacked %q in:\n%s", want, raw)
 			}
