@@ -16,7 +16,7 @@ import {
 } from "../../chat/session/wait-target-activity.ts";
 import { ActivitySpanCard, type ActivitySpanCardProps } from "./ActivitySpanCard.tsx";
 
-export type CommandActivitySpanProps = ActivitySpanCardProps & {
+type CommandActivitySpanProps = ActivitySpanCardProps & {
   messages?: readonly Message[];
   activities?: readonly ActivityEvent[];
 };

@@ -33,7 +33,7 @@ export function waitLeaseForCall(
   );
 }
 
-export function isDeliveringWait(activity: ActivityEvent | undefined): boolean {
+function isDeliveringWait(activity: ActivityEvent | undefined): boolean {
   return activity?.wait_delivery === "report_pending" || activity?.wait_delivery === "delivering";
 }
 

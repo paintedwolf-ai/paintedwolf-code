@@ -28,7 +28,7 @@ import {
 } from "./home-launches.ts";
 import { noteLaunchFailure } from "./home-launch-diagnostics.ts";
 
-export type LaunchDriverDeps = {
+type LaunchDriverDeps = {
   /** The connected client, or null while the engine is unreachable. */
   client: () => LycaonClient | null;
   /** Calls listener whenever the connection changes. */

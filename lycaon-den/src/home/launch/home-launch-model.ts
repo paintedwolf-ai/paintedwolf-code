@@ -1,7 +1,7 @@
 import type { HomeStart, SessionMode } from "../../api/types.ts";
 
 /** Bytes a chip needs before the first prompt can carry it. */
-export type ChipSnapshot =
+type ChipSnapshot =
   /** Bytes are being copied into the outbox. */
   | "pending"
   /** Bytes are durable in the outbox, or the chip needs none. */
@@ -52,7 +52,7 @@ export type CompositionRecord = {
 };
 
 /** What the person asked for and has not discarded. */
-export type LaunchIntent = "send" | "stop" | "discard";
+type LaunchIntent = "send" | "stop" | "discard";
 
 /** The prompt exactly as it will be sent, captured before the first send. */
 export type FirstPromptRequest = {
@@ -116,7 +116,7 @@ export function sameHost(a: HostBinding | undefined, b: HostBinding | undefined)
 }
 
 /** Byte-backed chips whose bytes the outbox holds or still needs. */
-export function chipItemIds(chips: readonly LaunchChip[]): string[] {
+function chipItemIds(chips: readonly LaunchChip[]): string[] {
   return chips.filter((chip) => chip.kind === "bytes").map((chip) => chip.itemId);
 }
 
