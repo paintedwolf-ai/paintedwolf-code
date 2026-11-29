@@ -1,6 +1,0 @@
-{
-  "category": "source_files",
-  "artifact": "scripts/coordinator-benchmark/wea/tb08_sidecar_runner.py",
-  "cap": 1137,
-  "reason": "File, egress, process, and unavailable-boundary slots share warmed sidecar routing and strict host witness attribution. The driver keeps the matching lane and observation checks together."
-}
