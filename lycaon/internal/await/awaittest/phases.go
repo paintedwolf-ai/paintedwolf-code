@@ -3,6 +3,7 @@ package awaittest
 
 import (
 	"context"
+	"log"
 	"log/slog"
 	"os"
 	"testing"
@@ -22,12 +23,17 @@ type phaseCapture struct {
 func CapturePhases(t testing.TB, observe func(await.PhaseRecord)) context.Context {
 	t.Helper()
 	previous := slog.Default()
+	previousWriter, previousFlags := log.Writer(), log.Flags()
 	capture := &phaseCapture{observe: observe}
 	// SetDefault connects the standard logger to this handler. Write directly
 	// to stderr so delivery cannot re-enter the standard logger.
 	handler := slog.NewTextHandler(os.Stderr, nil)
 	slog.SetDefault(slog.New(phaseHandler{Handler: handler, capture: capture}))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		log.SetOutput(previousWriter)
+		log.SetFlags(previousFlags)
+	})
 	return context.WithValue(t.Context(), phaseCaptureKey{}, capture)
 }
 
