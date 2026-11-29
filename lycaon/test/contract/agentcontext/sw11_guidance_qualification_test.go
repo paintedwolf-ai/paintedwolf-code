@@ -69,29 +69,20 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 		name      string
 		profileID string
 		surfaceID string
-		isCoord   bool
 		wantWatch bool
 	}{
-		{name: "coordinator_investigate", profileID: prompts.CoordinatorProfileID, surfaceID: "implement_investigate", isCoord: true, wantWatch: true},
-		{name: "coordinator_orchestrate", profileID: prompts.CoordinatorProfileID, surfaceID: "implement_routing", isCoord: true, wantWatch: true},
-		{name: "worker_implement", profileID: "implement", isCoord: false, wantWatch: true},
-		{name: "worker_web_research_restricted", profileID: "web_research", isCoord: false, wantWatch: false},
+		{name: "coordinator_investigate", profileID: prompts.CoordinatorProfileID, surfaceID: "implement_investigate", wantWatch: true},
+		{name: "coordinator_orchestrate", profileID: prompts.CoordinatorProfileID, surfaceID: "implement_routing", wantWatch: true},
+		{name: "worker_implement", profileID: "implement", wantWatch: true},
+		{name: "worker_web_research_restricted", profileID: "web_research", wantWatch: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			in := prompts.ReaderInput{
-				ProfileID: tc.profileID,
+			reader, rErr := prompts.NewReader(prompts.HostFacts{
 				Profiles:  profiles,
-				RootCount: 1,
+				RootCount: len(roots),
 				HasGit:    true,
 				WebSearch: true,
-			}
-			if tc.isCoord {
-				plan, pErr := prompts.CompileSurfacePlan(tc.surfaceID, 1)
-				contractcheck.FailErr(t, "compile surface plan", pErr)
-				in.SurfaceID = tc.surfaceID
-				in.Plan = plan
-			}
-			reader, rErr := prompts.NewReader(in)
+			}, prompts.TurnProjection{ProfileID: tc.profileID, SurfaceID: tc.surfaceID, Declared: true})
 			contractcheck.FailErr(t, "new reader", rErr)
 			baseVars := prompts.AgentPromptSurfaceTemplateVars(prompts.AgentPromptSurface{
 				SessionScratchDir: "/scratch/sess-1",
