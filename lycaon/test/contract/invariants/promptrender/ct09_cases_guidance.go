@@ -23,10 +23,11 @@ import (
 // one recipient, with the typed producer inputs that move its guards. Knob
 // facts name the guard atoms each input drives.
 type guidanceCase struct {
-	unit      string
-	recipient string
-	knobs     []casegen.Knob
-	render    func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error)
+	unit                  string
+	recipient             string
+	knobs                 []casegen.Knob
+	needsUnscopedRecorder bool
+	render                func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error)
 }
 
 // guidanceRender is one production render and the authority its claims are
@@ -153,18 +154,35 @@ func runGuidanceCaseSweep(ctx context.Context, s *Stock, tracker *hoststate.Cove
 	if err != nil {
 		return err
 	}
+	return e.sweep(ctx, tracker, sum)
+}
+
+func (e *guidanceCaseEnv) sweep(ctx context.Context, tracker *hoststate.CoverageTracker, sum *CartesianSummary) error {
 	sweeps := make([]templateSweep, 0, len(e.cases))
+	flush := func() error {
+		parts, err := runTemplateSweeps(ctx, tracker, sweeps)
+		if err != nil {
+			return err
+		}
+		mergeInjectSummaries(sum, parts)
+		sweeps = sweeps[:0]
+		return nil
+	}
 	for _, c := range e.cases {
+		if c.needsUnscopedRecorder {
+			if err := flush(); err != nil {
+				return err
+			}
+			if err := runGuidanceSettings(tracker.TemplateRecordingContext(ctx), e, c, sum); err != nil {
+				return err
+			}
+			continue
+		}
 		sweeps = append(sweeps, func(ctx context.Context, part *CartesianSummary) error {
 			return runGuidanceSettings(ctx, e, c, part)
 		})
 	}
-	parts, err := runTemplateSweeps(ctx, tracker, sweeps)
-	if err != nil {
-		return err
-	}
-	mergeInjectSummaries(sum, parts)
-	return nil
+	return flush()
 }
 
 func runGuidanceSettings(ctx context.Context, e *guidanceCaseEnv, c guidanceCase, sum *CartesianSummary) error {
@@ -250,8 +268,8 @@ func (p *guidanceCaseProducer) Run(ctx context.Context, site, recipient, id stri
 	tracker.AttributeTemplateRefs(p.resolve)
 	tracker.ObserveConditions(renderRecipient, occurrenceRecipient)
 	tracker.SetCase(id)
-	ctx, restore := tracker.ScopeTemplateRecording(ctx)
-	_, err := c.render(ctx, p.e, set)
+	restore := tracker.Install()
+	_, err := c.render(tracker.TemplateRecordingContext(ctx), p.e, set)
 	restore()
 	p.runs++
 	if err != nil {

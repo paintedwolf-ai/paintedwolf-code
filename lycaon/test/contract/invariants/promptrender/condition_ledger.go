@@ -157,28 +157,28 @@ func StockConditionLedger(ctx context.Context, s *Stock, extra ...[]hoststate.Ob
 	started := time.Now()
 	dispatcher := hoststate.NewCoverageTracker()
 	defer dispatcher.Install()()
-	ctx = dispatcher.RuleRecordingContext(dispatcher.TemplateRecordingContext(ctx))
+	witnessCtx := dispatcher.RuleRecordingContext(dispatcher.TemplateRecordingContext(ctx))
 	defer gen.producer.Close()
 
 	var phases []witnessSearch
 	generate := []func() (witnessSearch, error){
-		func() (witnessSearch, error) { return generateOARWitnesses(ctx, gen, first, in) },
+		func() (witnessSearch, error) { return generateOARWitnesses(witnessCtx, gen, first, in) },
 		func() (witnessSearch, error) {
 			kicks, err := newKickCaseProducer(s, sites)
 			if err != nil {
 				return witnessSearch{}, err
 			}
 			targets, recipients := templateTargets(first)
-			outcomes, err := casegen.Generate(ctx, kicks, targets, templateCaseBudget)
+			outcomes, err := casegen.Generate(witnessCtx, kicks, targets, templateCaseBudget)
 			return witnessSearch{kicks.Observations(), outcomes, recipients, kicks.runs}, err
 		},
 		func() (witnessSearch, error) {
 			targets, recipients := skillGen.targets(first)
-			outcomes, err := casegen.Generate(ctx, skillGen, targets, skillCaseBudget)
+			outcomes, err := casegen.Generate(witnessCtx, skillGen, targets, skillCaseBudget)
 			return witnessSearch{skillGen.Observations(), outcomes, recipients, skillGen.Runs()}, err
 		},
 		func() (witnessSearch, error) {
-			observed, outcomes, recipients, runs, err := generateStandingCases(ctx, s, first)
+			observed, outcomes, recipients, runs, err := generateStandingCases(witnessCtx, s, first)
 			return witnessSearch{observed, outcomes, recipients, runs}, err
 		},
 		func() (witnessSearch, error) {
@@ -187,10 +187,9 @@ func StockConditionLedger(ctx context.Context, s *Stock, extra ...[]hoststate.Ob
 				return witnessSearch{}, err
 			}
 			targets, recipients := profiles.targets(first)
-			outcomes, err := casegen.Generate(ctx, profiles, targets, profileCaseBudget)
+			outcomes, err := casegen.Generate(witnessCtx, profiles, targets, profileCaseBudget)
 			return witnessSearch{profiles.Observations(), outcomes, recipients, profiles.runs}, err
 		},
-		func() (witnessSearch, error) { return generateGuidanceCases(ctx, s, first) },
 	}
 	err = runOrderedSweeps(generate, func(run func() (witnessSearch, error)) (witnessSearch, error) {
 		return run()
@@ -201,11 +200,17 @@ func StockConditionLedger(ctx context.Context, s *Stock, extra ...[]hoststate.Ob
 		return nil, err
 	}
 
+	// Static rejects lack a render context, so guidance uses the installed recorder.
+	guidance, err := generateGuidanceCases(ctx, s, first)
+	if err != nil {
+		return nil, err
+	}
+
 	var observations [][]hoststate.ObservedCondition
 	var outcomes []casegen.Outcome
 	var recipients []string
 	var generation interactions.GenerationSummary
-	for _, phase := range phases {
+	for _, phase := range append(phases, guidance) {
 		observations = append(observations, phase.observations)
 		generation.Targets += len(phase.outcomes)
 		generation.Runs += phase.runs
@@ -216,11 +221,10 @@ func StockConditionLedger(ctx context.Context, s *Stock, extra ...[]hoststate.Ob
 		}
 	}
 	// Guidance reasons supersede earlier searches for the same gap.
-	for _, phase := range phases[:len(phases)-1] {
+	for _, phase := range phases {
 		outcomes = append(outcomes, phase.outcomes...)
 		recipients = append(recipients, phase.recipients...)
 	}
-	guidance := phases[len(phases)-1]
 	in.Observed = interactions.MergeObservations(observations...)
 	in.Searches = searchesOf(outcomes, recipients)
 	maps.Copy(in.Searches, searchesOf(guidance.outcomes, guidance.recipients))

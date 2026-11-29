@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/contract/internal/casegen"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -70,6 +71,45 @@ func TestRenderMachineryIsRaceFree(t *testing.T) {
 		t.Fatalf("parallel coordinator kick renders = %d, want %d", sweep.rendered, len(representativeKicks))
 	}
 	t.Run("ordered-template-sweeps", checkTemplateSweepOrder)
+	t.Run("static-reject-recording", func(t *testing.T) {
+		checkStaticRejectRecording(t, stock)
+	})
+}
+
+func checkStaticRejectRecording(t *testing.T, stock *Stock) {
+	t.Helper()
+	ctx := t.Context()
+	tracker, err := NewConditionTracker(stock)
+	contractcheck.FailErr(t, "create reject condition tracker", err)
+	defer tracker.Install()()
+
+	cases, err := rejectCases(ctx, nil)
+	contractcheck.FailErr(t, "load static reject cases", err)
+	env := &guidanceCaseEnv{cases: cases}
+	sum := &CartesianSummary{setCase: tracker.SetCase}
+	sum.markCase("earlier sweep")
+	contractcheck.FailErr(t, "run reject sweep", env.sweep(ctx, tracker, sum))
+
+	labels := map[string]bool{}
+	for _, c := range cases {
+		for _, set := range sweepSettings(c.knobs) {
+			id := "guidance case " + c.recipient + ":" + c.unit + casegen.Label(c.knobs, set)
+			labels[id] = true
+		}
+	}
+	var sawTrue, sawFalse bool
+	for _, condition := range tracker.Conditions() {
+		for _, vector := range condition.Vectors {
+			if !labels[vector.Case] {
+				t.Fatalf("reject condition %s recorded for %q outside its sweep", condition.Site, vector.Case)
+			}
+			sawTrue = sawTrue || vector.Decision
+			sawFalse = sawFalse || !vector.Decision
+		}
+	}
+	if !sawTrue || !sawFalse {
+		t.Fatalf("reject condition decisions: true=%t false=%t", sawTrue, sawFalse)
+	}
 }
 
 func checkTemplateSweepOrder(t *testing.T) {
