@@ -1,5 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type {
+  BackgroundProcessActivity,
   BackgroundProcessEvent,
   BackgroundProcessOutput,
   BackgroundProcessTerminationReason,
@@ -11,6 +12,7 @@ export type BackgroundProcessSnapshot = {
   sessionId: string;
   running: boolean;
   exitCode?: number;
+  activity?: BackgroundProcessActivity;
   terminationReason?: BackgroundProcessTerminationReason;
   truncated?: boolean;
   text: string;
@@ -72,6 +74,7 @@ export function applyBackgroundProcessEvent(ev: BackgroundProcessEvent): void {
   const text = ev.stream === "exit" ? before : ev.reset ? ev.text ?? "" : before + (ev.text ?? "");
   rememberText(id, text);
   const terminationReason = ev.running ? undefined : (ev.termination_reason ?? prev?.terminationReason);
+  const activity = ev.running ? undefined : (ev.activity ?? prev?.activity);
   if (ev.running) recordedAppQuitReasons.delete(id);
   else if (terminationReason === "app_quit") recordedAppQuitReasons.set(id, terminationReason);
   snapshots.set(id, {
@@ -79,6 +82,7 @@ export function applyBackgroundProcessEvent(ev: BackgroundProcessEvent): void {
     sessionId,
     running: ev.running,
     exitCode: ev.exit_code ?? prev?.exitCode,
+    ...(activity ? { activity } : {}),
     ...(terminationReason ? { terminationReason } : {}),
     truncated: text.length > MAX_BACKGROUND_TEXT_CHARS || ev.truncated || prev?.truncated,
   });
@@ -89,7 +93,8 @@ export function applyBackgroundProcessEvent(ev: BackgroundProcessEvent): void {
     !prev ||
       prev.running !== ev.running ||
       (ev.exit_code !== undefined && prev.exitCode !== ev.exit_code) ||
-      prev.terminationReason !== terminationReason,
+      prev.terminationReason !== terminationReason ||
+      prev.activity?.state !== activity?.state || prev.activity?.outcome !== activity?.outcome,
   );
 }
 type BackgroundProcessSnapshotClient = Pick<LycaonClient, "listSessionBackgroundProcesses" | "getSessionBackgroundProcessOutput">;
@@ -114,7 +119,7 @@ export async function refreshBackgroundProcessSnapshots(client: BackgroundProces
             chunks: [],
           };
           const reason = base.termination_reason ?? process.termination_reason;
-          return reason ? { ...base, termination_reason: reason } : base;
+          return { ...base, termination_reason: reason, activity: base.activity ?? process.activity };
         }),
       );
       return;
@@ -136,6 +141,7 @@ function applyOutput(sessionId: string, output: BackgroundProcessOutput): void {
     sessionId,
     running: output.running,
     exitCode: output.exit_code,
+    ...(!output.running && output.activity ? { activity: output.activity } : {}),
     ...(terminationReason ? { terminationReason } : {}),
     truncated: output.truncated || text.length > MAX_BACKGROUND_TEXT_CHARS,
   });

@@ -46,6 +46,7 @@ type ProgramStop struct {
 // The producing program collects them before releasing its lifetime hold.
 type ProgramJobResult struct {
 	ExitCode            int
+	ActivityState       string
 	ProgramStop         ProgramStop
 	ProgramReceipt      *ProgramReceipt
 	Observation         *confine.Observation
@@ -121,6 +122,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		cancel(nil)
 		r.jobs.mu.Lock()
 		proc.running, proc.hasExit, proc.exitCode = false, true, exitCode
+		proc.activityState = settled.ActivityState
 		if settled.ExitAlreadyObserved {
 			proc.exitObservationLocked().Observe()
 		}

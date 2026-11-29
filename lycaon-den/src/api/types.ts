@@ -6485,6 +6485,12 @@ export interface components {
          * @enum {string}
          */
         BackgroundProcessTerminationReason: "exited" | "timed_out" | "stopped_by_agent" | "stopped_by_user" | "chat_deleted" | "project_deleted" | "root_detached" | "app_quit" | "worker_completed" | "worker_canceled";
+        /** @description The settled command activity, including handled nonzero exits. */
+        BackgroundProcessActivity: {
+            /** @enum {string} */
+            state: "completed" | "failed" | "refused" | "interrupted";
+            outcome: string;
+        };
         BackgroundProcessEvent: {
             process_id: string;
             /** Format: uuid */
@@ -6498,6 +6504,7 @@ export interface components {
             end_offset: number;
             running: boolean;
             exit_code?: number;
+            activity?: components["schemas"]["BackgroundProcessActivity"];
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
             truncated?: boolean;
             /** @description Replace previously projected text instead of appending it. */
@@ -6509,6 +6516,7 @@ export interface components {
             running: boolean;
             stages?: components["schemas"]["BackgroundProcessStage"][];
             exit_code?: number;
+            activity?: components["schemas"]["BackgroundProcessActivity"];
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
         };
         BackgroundProcessStage: {
@@ -6540,6 +6548,7 @@ export interface components {
             /** @description Earlier output was evicted from the host buffer or cut from this snapshot. */
             truncated?: boolean;
             exit_code?: number;
+            activity?: components["schemas"]["BackgroundProcessActivity"];
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
         };
         /** @description Read-only live page mirror (CDP screencast frames + driven-action overlay). Frames ride the authenticated host SSE channel; Den never forwards input. */
@@ -33303,6 +33312,7 @@ export type CoordinatorLoopProgress = components["schemas"]["CoordinatorLoopProg
 export type LLMCallEvent = components["schemas"]["LLMCallEvent"];
 export type ActivityEvent = components["schemas"]["ActivityEvent"];
 export type BackgroundProcessTerminationReason = components["schemas"]["BackgroundProcessTerminationReason"];
+export type BackgroundProcessActivity = components["schemas"]["BackgroundProcessActivity"];
 export type BackgroundProcessEvent = components["schemas"]["BackgroundProcessEvent"];
 export type BackgroundProcess = components["schemas"]["BackgroundProcess"];
 export type BackgroundProcessStage = components["schemas"]["BackgroundProcessStage"];

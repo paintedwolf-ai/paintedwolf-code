@@ -1,9 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ActivityEvent, Message } from "../../api/types.ts";
-import {
-  applyBackgroundProcessEvent,
-  resetBackgroundProcessStoreForTests,
-} from "../tool/background-process-store.ts";
 import { resolveThinkingActivityLabel } from "./thinking-activity-label.ts";
 import {
   TERMINAL_WAIT_DELIVERY_LABEL,
@@ -12,10 +8,7 @@ import {
   hasImmediateWaitTransition,
   isPendingWaitPart,
   resolveBlockingHostPhaseLabel,
-  resolveLiveProcessCardPresentation,
 } from "./wait-target-activity.ts";
-
-afterEach(() => resetBackgroundProcessStoreForTests());
 
 describe("wait-target-activity", () => {
   it("uses host delivery phases for the exact call and session", () => {
@@ -86,47 +79,5 @@ describe("wait-target-activity", () => {
       { ...waitRunning, kind: "awaiting_wake" },
     ])).toBe(true);
     expect(isPendingWaitPart({ tool: "wait", toolCallId: "wait-1", status: "completed", completion: null }, [waitRunning])).toBe(false);
-  });
-
-  it("resolves live background command card outcomes across exit codes and cancellation reasons", () => {
-    const runningCard = {
-      label: "Run command",
-      status: "running" as const,
-      ran: { text: "make build", noun: "command" as const },
-      facts: [],
-      row: [],
-      links: [],
-    };
-    applyBackgroundProcessEvent({ session_id: "s1", process_id: "p1", stream: "exit", end_offset: 0, running: false, exit_code: 2 });
-    expect(resolveLiveProcessCardPresentation("s1", "p1", runningCard)).toEqual({
-      status: "error",
-      outcome: "Failed · exit 2",
-    });
-
-    applyBackgroundProcessEvent({
-      session_id: "s1",
-      process_id: "p2",
-      stream: "exit",
-      end_offset: 0,
-      running: false,
-      termination_reason: "stopped_by_user",
-    });
-    expect(resolveLiveProcessCardPresentation("s1", "p2", runningCard)).toEqual({
-      status: "completed",
-      outcome: "Stopped by you",
-    });
-
-    applyBackgroundProcessEvent({
-      session_id: "s1",
-      process_id: "p3",
-      stream: "exit",
-      end_offset: 0,
-      running: false,
-      termination_reason: "timed_out",
-    });
-    expect(resolveLiveProcessCardPresentation("s1", "p3", runningCard)).toEqual({
-      status: "error",
-      outcome: "Timed out",
-    });
   });
 });

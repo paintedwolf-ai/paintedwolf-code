@@ -805,6 +805,8 @@ components:
       $ref: components/schemas/events.yaml#/components/schemas/ActivityEvent
     BackgroundProcessTerminationReason:
       $ref: components/schemas/events.yaml#/components/schemas/BackgroundProcessTerminationReason
+    BackgroundProcessActivity:
+      $ref: components/schemas/events.yaml#/components/schemas/BackgroundProcessActivity
     BackgroundProcessEvent:
       $ref: components/schemas/events.yaml#/components/schemas/BackgroundProcessEvent
     BackgroundProcess:

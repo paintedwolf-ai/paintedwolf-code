@@ -897,7 +897,14 @@ type BackgroundProcess struct {
 	Running           bool                               `json:"running"`
 	Stages            []BackgroundProcessStage           `json:"stages,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
+	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
+}
+
+// BackgroundProcessActivity The settled command activity, including handled nonzero exits.
+type BackgroundProcessActivity struct {
+	State   string `json:"state"`
+	Outcome string `json:"outcome"`
 }
 
 // BackgroundProcessChunk
@@ -918,6 +925,7 @@ type BackgroundProcessEvent struct {
 	EndOffset         int64                              `json:"end_offset"`
 	Running           bool                               `json:"running"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
+	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
 	Truncated         bool                               `json:"truncated,omitempty"`
 	// Replace previously projected text instead of appending it.
@@ -937,6 +945,7 @@ type BackgroundProcessOutput struct {
 	// Earlier output was evicted from the host buffer or cut from this snapshot.
 	Truncated         bool                               `json:"truncated,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
+	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
 }
 

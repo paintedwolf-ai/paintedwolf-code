@@ -247,6 +247,18 @@ func (r *Registry) execute(ctx context.Context, sessionID string, c *call, fn Fu
 	}
 }
 
+// Activity projects the original tool outcome for a settled held call.
+func Activity(outcome api.ToolResultOutcome) *api.BackgroundProcessActivity {
+	switch outcome {
+	case api.ToolResultOutcomeCompleted:
+		return &api.BackgroundProcessActivity{State: "completed", Outcome: "Completed"}
+	case api.ToolResultOutcomeRejected:
+		return &api.BackgroundProcessActivity{State: "refused", Outcome: "Refused"}
+	default:
+		return &api.BackgroundProcessActivity{State: "failed", Outcome: "Failed"}
+	}
+}
+
 func (r *Registry) publishExit(ctx context.Context, sessionID string, c *call, outcome api.ToolResultOutcome) {
 	if r.publish == nil {
 		return
@@ -256,7 +268,7 @@ func (r *Registry) publishExit(ctx context.Context, sessionID string, c *call, o
 		code = 1
 	}
 	r.publish(context.WithoutCancel(ctx), c.projectID, sessionID, api.BackgroundProcessEvent{
-		ProcessID: c.handle, SessionID: sessionID, Stream: "exit", Running: false, ExitCode: &code,
+		ProcessID: c.handle, SessionID: sessionID, Stream: "exit", Running: false, ExitCode: &code, Activity: Activity(outcome),
 	})
 }
 

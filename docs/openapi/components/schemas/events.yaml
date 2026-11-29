@@ -540,6 +540,18 @@ components:
       - app_quit
       - worker_completed
       - worker_canceled
+    BackgroundProcessActivity:
+      x-go-generate: true
+      type: object
+      description: The settled command activity, including handled nonzero exits.
+      additionalProperties: false
+      required: [state, outcome]
+      properties:
+        state:
+          type: string
+          enum: [completed, failed, refused, interrupted]
+        outcome:
+          type: string
     BackgroundProcessEvent:
       x-go-generate: true
       type: object
@@ -573,6 +585,9 @@ components:
         exit_code:
           x-go-pointer: true
           type: integer
+        activity:
+          x-go-pointer: true
+          $ref: '#/components/schemas/BackgroundProcessActivity'
         termination_reason:
           $ref: '#/components/schemas/BackgroundProcessTerminationReason'
         truncated:
@@ -631,6 +646,9 @@ components:
         exit_code:
           x-go-pointer: true
           type: integer
+        activity:
+          x-go-pointer: true
+          $ref: '#/components/schemas/BackgroundProcessActivity'
         termination_reason:
           $ref: '#/components/schemas/BackgroundProcessTerminationReason'
     BackgroundProcessChunk:
@@ -679,6 +697,9 @@ components:
         exit_code:
           x-go-pointer: true
           type: integer
+        activity:
+          x-go-pointer: true
+          $ref: '#/components/schemas/BackgroundProcessActivity'
         termination_reason:
           $ref: '#/components/schemas/BackgroundProcessTerminationReason'
     BackgroundProcessStopResult:
