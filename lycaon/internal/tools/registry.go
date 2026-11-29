@@ -421,6 +421,8 @@ type InvocationEffects struct {
 	GitNoRepository *atomic.Bool
 	// RetainGitTransport persists the transport check before its facts are shown.
 	RetainGitTransport func(context.Context, confine.GitTransportObservation) error
+	// GrepStops receives multi-file grep inputs stopped on a record budget.
+	GrepStops *GrepStops
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter
