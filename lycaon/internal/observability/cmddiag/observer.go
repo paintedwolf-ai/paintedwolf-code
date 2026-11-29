@@ -111,12 +111,17 @@ func (o *Observer) Submit(obs Observation) bool {
 	if o == nil || !o.enabled {
 		return false
 	}
-	return o.SubmitTask(Task{
+	return o.SubmitTask(capturedObservationTask(obs))
+}
+
+// Keep closure capture behind the admission gate so disabled observations stay allocation-free.
+func capturedObservationTask(obs Observation) Task {
+	return Task{
 		SessionID:  obs.SessionID,
 		ProgramID:  obs.ProgramID,
 		ToolCallID: obs.ToolCallID,
 		Fetch:      func(context.Context) (Observation, error) { return obs, nil },
-	})
+	}
 }
 
 // SubmitTask enqueues a deferred fetch task without blocking. When the queue
