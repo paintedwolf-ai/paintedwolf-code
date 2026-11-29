@@ -32,11 +32,15 @@ def scan_export(app, scratch, tokens, project, marker, reference):
                "locations": [{"uri": "public-note.txt", "start_line": 1}],
                "tool": {"name": "qualification", "driver_id": "qualification"}}
     database = (scratch / "app" / "store.db").as_uri() + "?mode=rw"
+    root = str((scratch / "project").resolve())
+    summary = json.dumps({"id": scan_id, "canonical_path": root, "status": "complete"})
     with sqlite3.connect(database, uri=True) as store:
         store.execute("""INSERT INTO code_scans
             (id, canonical_path, categories_json, status, created_at, completed_at, reuse_key, ingest_json)
             VALUES (?, ?, '["sast"]', 'complete', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?)""",
-                      (scan_id, str((scratch / "project").resolve()), scan_id, json.dumps({"findings": [finding]})))
+                      (scan_id, root, scan_id, json.dumps({"findings": [finding]})))
+        store.execute("INSERT INTO scan_summaries (scan_id, summary_json, list_json) VALUES (?, ?, ?)",
+                      (scan_id, summary, summary))
     report = _api(app, f"/v1/projects/{project}/scans/{scan_id}/sarif", (200,))
     messages = [result["message"]["text"] for run in report.get("runs", [])
                 for result in run.get("results", []) if result.get("ruleId") == finding["rule_id"]]
