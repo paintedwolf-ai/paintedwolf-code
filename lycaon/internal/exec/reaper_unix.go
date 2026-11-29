@@ -4,6 +4,7 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/installbinding"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
@@ -70,12 +72,9 @@ func startReaperLocked(name string, args ...string) error {
 	}
 	cmd := exec.CommandContext(context.Background(), name, args...) //nolint:gosec // G204 — the engine's own executable; the reaper outlives every request
 	cmd.Stdin = read
-	// The companion outlives the engine, so it takes along only the temp root its
+	// The companion outlives the engine, so it takes along only the roots its
 	// directory entries must lie in.
-	cmd.Env = []string{}
-	if tmp, ok := os.LookupEnv("TMPDIR"); ok {
-		cmd.Env = append(cmd.Env, "TMPDIR="+tmp)
-	}
+	cmd.Env = reaperChildEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		_ = read.Close()
@@ -101,6 +100,18 @@ func startReaperLocked(name string, args ...string) error {
 		}
 	}
 	return nil
+}
+
+// reaperChildEnv builds the minimal environment the companion needs to validate
+// tracked temp and action-work directories without inheriting parent secrets.
+func reaperChildEnv() []string {
+	env := []string{}
+	for _, key := range []string{"TMPDIR", "HOME", configdir.EnvConfigDir, configdir.EnvDev} {
+		if value, ok := os.LookupEnv(key); ok && value != "" {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
 }
 
 func track(kind byte, payload string) func() {
@@ -154,18 +165,59 @@ func RunReaper(in io.Reader) int {
 // without close-on-exec; the runtime marks every descriptor it opens, so only
 // those strays lack it. Standard streams stay.
 func closeInheritedDescriptors() {
-	entries, err := os.ReadDir("/dev/fd")
-	if err != nil {
-		return
+	var limit unix.Rlimit
+	if unix.Getrlimit(unix.RLIMIT_NOFILE, &limit) != nil {
+		limit.Cur = 0
 	}
-	for _, entry := range entries {
-		fd, err := strconv.Atoi(entry.Name())
-		if err != nil || fd <= 2 {
+	for _, fd := range inheritedDescriptorCandidates(listDescriptorDir, limit.Cur) {
+		closeInheritedDescriptor(fd)
+	}
+}
+
+// descriptorDirs list open descriptors; Linux may expose only the second.
+var descriptorDirs = []string{"/dev/fd", "/proc/self/fd"}
+
+// maxDescriptorProbe bounds the blind scan when no descriptor directory is
+// readable, so a huge RLIMIT_NOFILE cannot delay reaping.
+const maxDescriptorProbe = 1 << 16
+
+func listDescriptorDir(path string) ([]string, error) {
+	dir, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	names, readErr := dir.Readdirnames(-1)
+	return names, errors.Join(readErr, dir.Close())
+}
+
+// inheritedDescriptorCandidates lists descriptors above the standard streams
+// from the first readable descriptor directory, or probes up to the smaller of
+// the soft limit and maxDescriptorProbe.
+func inheritedDescriptorCandidates(list func(string) ([]string, error), softLimit uint64) []int {
+	for _, path := range descriptorDirs {
+		names, err := list(path)
+		if err != nil {
 			continue
 		}
-		if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil && flags&unix.FD_CLOEXEC == 0 {
-			_ = unix.Close(fd)
+		var fds []int
+		for _, name := range names {
+			if fd, err := strconv.Atoi(name); err == nil && fd > 2 {
+				fds = append(fds, fd)
+			}
 		}
+		return fds
+	}
+	bound := min(softLimit, maxDescriptorProbe)
+	var fds []int
+	for fd := uint64(3); fd < bound; fd++ {
+		fds = append(fds, int(fd))
+	}
+	return fds
+}
+
+func closeInheritedDescriptor(fd int) {
+	if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil && flags&unix.FD_CLOEXEC == 0 {
+		_ = unix.Close(fd)
 	}
 }
 

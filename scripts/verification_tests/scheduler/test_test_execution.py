@@ -1,6 +1,7 @@
 """Behavioral coverage for shared verification admission."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import signal
@@ -19,6 +20,9 @@ execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
 import verification_history as history  # importable once test-execution.py extends the path
 import verification_resources as resources
+from ci_policy import resources as package_resources
+if os.name != "nt":
+    from verification_lifecycle import run_lease
 
 
 class HostSettingIsolationTests(unittest.TestCase):
@@ -179,6 +183,45 @@ class TaskAdmissionTests(unittest.TestCase):
         explicit = execution.bounded_environment({"GOMAXPROCS": "2"}, 6)
         self.assertEqual((explicit["GO_TEST_P"], explicit["GOMAXPROCS"]), ("3", "2"))
 
+    def test_go_stage_uses_admitted_workers_for_race_default(self):
+        cases = (
+            (4, 1, True, {}, ("1", "4")),
+            (4, 2, True, {}, ("2", "2")),
+            (4, 8, True, {}, ("2", "2")),
+            (1, 1, True, {}, ("1", "1")),
+            (4, 1, True, {"GOMAXPROCS": "2"}, ("1", "2")),
+            (4, 1, True, {"GOMAXPROCS": "8"}, ("1", "4")),
+            (4, 3, True, {"GO_TEST_P": "1"}, ("1", "2")),
+            (4, 2, False, {}, ("2", "2")),
+        )
+        for workers, count, race, overrides, want in cases:
+            with self.subTest(workers=workers, count=count, race=race, overrides=overrides):
+                packages = [f"example.com/m/pkg{index}" for index in range(count)]
+                stage_env = resources.go_stage_environment(overrides, workers, packages, race)
+                env = resources.bounded_environment(stage_env, workers)
+                self.assertEqual((env["GO_TEST_P"], env["GOMAXPROCS"]), want)
+
+    def test_race_stage_clamps_to_the_smallest_selected_package_cap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            policy = Path(directory) / "resources.json"
+            policy.write_text(json.dumps({"packages": {
+                "example.com/m/large": {"rss_mib": 3584, "race_worker_cap": 4},
+                "example.com/m/larger": {"rss_mib": 3584, "race_worker_cap": 3},
+            }}))
+            cases = (
+                (12, ["example.com/m/large"], True, {}, ("4", "4")),
+                (12, ["example.com/m/large", "example.com/m/larger"], True, {}, ("3", "3")),
+                (12, ["example.com/m/large"], True, {"GOMAXPROCS": "2", "GO_TEST_PARALLEL": "10"}, ("2", "4")),
+                (2, ["example.com/m/large"], True, {}, ("2", "2")),
+                (12, ["example.com/m/large"], False, {"GOMAXPROCS": "8"}, ("8", "12")),
+            )
+            with patch.object(package_resources, "POLICY", policy):
+                for workers, packages, race, overrides, want in cases:
+                    with self.subTest(workers=workers, packages=packages, race=race, overrides=overrides):
+                        stage_env = resources.go_stage_environment(overrides, workers, packages, race)
+                        env = resources.bounded_environment(stage_env, workers)
+                        self.assertEqual((env["GOMAXPROCS"], env["GO_TEST_PARALLEL"]), want)
+
     def test_default_budget_reserves_host_capacity(self):
         for cpus, workers in ((None, 1), (1, 1), (2, 1), (4, 3), (8, 6), (16, 12), (32, 24)):
             with self.subTest(cpus=cpus), patch.object(os, "cpu_count", return_value=cpus), \
@@ -301,8 +344,11 @@ class ExecutionLifecycleTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.queue = execution.Queue(self.root / "queue", self.root / "user-cache/paintedwolf/verification")
+        self.host_temp = self.root / "host-temp"
+        self.host_temp.mkdir()
         self.env = {**os.environ, "PW_TEST_EXECUTION_ROOT": str(self.queue.root), "PW_TEST_WORKERS": "1",
-                    "GOCACHE": str(self.root / "go-cache"), "XDG_CACHE_HOME": str(self.root / "user-cache")}
+                    "GOCACHE": str(self.root / "go-cache"), "XDG_CACHE_HOME": str(self.root / "user-cache"),
+                    "TMPDIR": str(self.host_temp), "PW_HOST_TMPDIR": str(self.host_temp)}
         self.env.pop("PW_TEST_EXECUTION_TICKET", None)
 
     def start(self, name, body):
@@ -574,6 +620,22 @@ while True: time.sleep(.1)
     def test_unlocked_abandoned_lease_is_collected(self):
         (self.queue.root / "abandoned.lease").write_text("interrupted write")
         self.assertEqual(self.queue.status()["runs"], [])
+
+    @unittest.skipIf(os.name == "nt", "run temp uses POSIX leases")
+    def test_a_run_builds_in_leased_temp_that_leaves_with_it(self):
+        body = ("import json, os, tempfile\nfrom pathlib import Path\n"
+                "Path(tempfile.gettempdir(), 'go-build1', 'b001').mkdir(parents=True)\n"
+                "print(json.dumps({key: os.environ[key] for key in ('TMPDIR', 'GOTMPDIR', 'PW_HOST_TMPDIR')}))")
+        process = self.start("temp", body)
+        out, err = process.communicate()
+        self.assertEqual(process.returncode, 0, err)
+        seen = json.loads(out)
+        run = Path(seen["TMPDIR"]).parent
+        self.assertEqual(run.parent.resolve(), run_lease.RUN_ROOT.resolve())
+        self.assertEqual(seen["GOTMPDIR"], seen["TMPDIR"])
+        self.assertEqual(seen["PW_HOST_TMPDIR"], str(self.host_temp))
+        self.assertFalse(run.exists())
+        self.assertEqual(list(self.host_temp.iterdir()), [])
 
     def test_child_failure_releases_admission_and_preserves_exit_code(self):
         process = self.start("failure", "raise SystemExit(7)")

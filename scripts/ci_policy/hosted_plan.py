@@ -288,12 +288,14 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
                                       max_parallel(profile))
             count = len(shares)
         needs = provisioned(lane, profile)
+        ci_input_profile = "go-tests" if lane.get("phases") == "admission-tests" else "verification"
         for index in range(1, count + 1):
             result.append({"lane": name, "packages": shares[index - 1],
                            "timing_row": row_key(name, f"{index}/{count}" if count > 1 else ""),
                            "shard": f"{index}/{count}" if count > 1 else "",
                            "minutes": lane["minutes"], "step_minutes": lane["minutes"] + 1, "job_minutes": lane["minutes"] + 30,
                            "setup": lane["setup"],
+                           "ci_input_profile": ci_input_profile,
                            "runtime_engines": needs["runtime_engines"],
                            "notices": needs["notices"],
                            "containers": needs["containers"],
