@@ -80,7 +80,7 @@ func (m replicaManager) retainedUndo(ctx context.Context, id string, pending *do
 		var revision int64
 		var undo []byte
 		var units uint64
-		if err := rows.Scan(&revision, &undo, &units); err != nil {
+		if err := rows.Scan(&revision, s.store.bytes(&id, &revision, "undo_bytes", &undo), &units); err != nil {
 			return nil, 0, err
 		}
 		if len(retained) >= maxUndoEntries || weight+units*4+uint64(len(undo)) > maxUndoBytes {

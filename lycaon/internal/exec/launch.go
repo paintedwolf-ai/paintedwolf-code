@@ -26,12 +26,15 @@ const (
 
 // LaunchPlan carries mandatory process authority and attribution.
 type LaunchPlan struct {
-	Kind        LaunchKind
-	Subject     string
-	Confinement *confine.Confinement
-	ActionLease *confine.ActionLease
-	Environment EnvironmentMode
-	ExtraEnv    []string
+	// PrepareStage verifies a stage immediately before the native helper releases its target.
+	// The returned acknowledgement runs only after the target exec is confirmed.
+	PrepareStage func(context.Context, int) (confine.ProcessDelivery, error)
+	Kind         LaunchKind
+	Subject      string
+	Confinement  *confine.Confinement
+	ActionLease  *confine.ActionLease
+	Environment  EnvironmentMode
+	ExtraEnv     []string
 	// ManagedGitSSHSocket selects the per-launch SSH helper service in proxy-only Git launches.
 	ManagedGitSSHSocket string
 	// TrustedEnvironment is the program's host-built starting environment.

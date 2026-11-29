@@ -9,7 +9,17 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
-	if sqlite3.SQLITE_SOURCE_ID != sourceID || p.Target != (Baseline{Revision: 5, Shape: "7e46fe7aec6166d625259a5b5e0de4528203dd725c494902878a9621452803d6"}) {
+	// The format transition after the released route creates one empty metadata
+	// table. Plan.WriteBytes accounts for that write separately.
+	if len(p.steps) != 2 || p.Target != (Baseline{Revision: 5, Shape: recoveryFormatTargetShape}) {
+		return false
+	}
+	format := p.steps[1]
+	if format.ID != "sealed-recovery-storage" || format.From != ComposedRecoveryFormatSource() || format.To != p.Target || format.Checksum != recoveryFormatChecksum {
+		return false
+	}
+	p.Target, p.steps = format.From, p.steps[:1]
+	if sqlite3.SQLITE_SOURCE_ID != sourceID {
 		return false
 	}
 	if p.Source != manifestLayoutSource || p.CopyPlan() == nil || len(p.steps) != 1 {
@@ -23,5 +33,5 @@ func (p Plan) reviewedRetainedRoute() bool {
 	// do not rewrite rows. Workflow manifest storage adds an empty table
 	// and a constant-default column. Watch and checkout usage storage start empty.
 	return p.steps[0].ID == "source-manifests-and-command-records" &&
-		p.steps[0].Checksum == "9610745efdb16f2ac4e052250ed0f5a578fb850ab2cecccf84885ad61c3a5631"
+		p.steps[0].Checksum == "4b5bb0ae1d3cd2dba62a2f58cbe00c0d74e7cae98fe70fc291ea30285b3bdae9"
 }

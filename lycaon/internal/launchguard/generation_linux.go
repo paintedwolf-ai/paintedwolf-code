@@ -111,7 +111,7 @@ func CaptureGeneration() (*Generation, error) {
 	if !samePolicy(policy, rechecked) {
 		return nil, errors.New("launch policy changed before generation lock was acquired")
 	}
-	directory, err := openRootControlled(policy.GenerationRoot, true)
+	directory, err := policy.openSelected(policy.GenerationRoot, true)
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +189,9 @@ func decodePolicy(raw []byte) (GenerationPolicy, error) {
 	digest, err := hex.DecodeString(policy.ManifestSHA256)
 	if policy.Version != 1 || err != nil || len(digest) != sha256.Size || strings.ToLower(policy.ManifestSHA256) != policy.ManifestSHA256 {
 		return policy, errors.New("invalid launch policy identity")
+	}
+	if err := policy.validateNixSelection(); err != nil {
+		return policy, err
 	}
 	for _, path := range policy.SystemExecutables {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
@@ -279,12 +282,17 @@ func ReadPolicy() (GenerationPolicy, error) {
 		return GenerationPolicy{}, err
 	}
 	defer func() { _ = policyFile.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(policyFile, 16385))
+	const maxNixPolicyBytes = 64 << 10
+	raw, err := io.ReadAll(io.LimitReader(policyFile, maxNixPolicyBytes+1))
 	if err != nil {
 		return GenerationPolicy{}, err
 	}
-	if len(raw) > 16384 {
+	if len(raw) > maxNixPolicyBytes {
 		return GenerationPolicy{}, errors.New("launch policy exceeds its bound")
 	}
-	return decodePolicy(raw)
+	policy, err := decodePolicy(raw)
+	if err == nil && !policy.nixGeneration() && len(raw) > 16384 {
+		return GenerationPolicy{}, errors.New("launch policy exceeds its bound")
+	}
+	return policy, err
 }

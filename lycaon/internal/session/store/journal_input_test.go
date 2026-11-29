@@ -1,9 +1,13 @@
 package store
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,7 +25,12 @@ func TestRecoveryJournalsPreserveDeviceReplay(t *testing.T) {
 	sub := PromptSubmission{ID: "journal-submission", SessionID: sess.ID, ProjectID: sess.ProjectID, SubmittedBy: sess.OwnerPersonID, Origin: PromptSubmissionOriginUser, InputDigest: "fixture", InputJSON: public}
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, sub)
 	testutil.FailErr(t, "put public prompt", err)
-	// Seed an older admission and turn before the screening evidence exists.
+	stored, err := st.core.queries.GetPromptSubmission(ctx, sub.ID)
+	testutil.FailErr(t, "read newly admitted prompt", err)
+	if !strings.HasPrefix(stored.InputJson, `"`+journalPrefix) || strings.Contains(stored.InputJson, "ordinary prompt") {
+		t.Fatal("first write retained unclassified prompt text")
+	}
+	// Model a pre-envelope database by installing legacy SQL rows.
 	legacy := sub
 	legacy.ID = "earlier-prompt"
 	legacy.InputJSON = private
@@ -29,8 +38,31 @@ func TestRecoveryJournalsPreserveDeviceReplay(t *testing.T) {
 	testutil.FailErr(t, "admit earlier prompt", err)
 	oldTurn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: private})
 	testutil.FailErr(t, "begin earlier turn", err)
-	installTestRedactor(t)
-	testutil.FailErr(t, "screen historical inputs", st.Transcript.ScreenRecoveryInputs(ctx, sess.ID))
+	_, err = st.DB().ExecContext(ctx, "UPDATE prompt_submissions SET input_json=? WHERE id=?", private, legacy.ID)
+	testutil.FailErr(t, "seed legacy submission", err)
+	_, err = st.DB().ExecContext(ctx, "UPDATE turns SET input_json=? WHERE id=?", private, oldTurn.Turn.ID)
+	testutil.FailErr(t, "seed legacy turn", err)
+	database := st.DB().(*db.Store)
+	_, err = database.ExecContext(ctx, "INSERT INTO store_meta(key,value) VALUES('recovery-storage/prompt-inputs-v2','complete')")
+	testutil.FailErr(t, "seed earlier writer's completion marker", err)
+	dbPath := filepath.Join(db.DataDir(database), "turns.db")
+	_, err = db.CheckpointWAL(ctx, database)
+	testutil.FailErr(t, "checkpoint fixture", err)
+	assertMarker := func(path string, want bool) {
+		t.Helper()
+		raw, readErr := os.ReadFile(path)
+		testutil.FailErr(t, "read physical fixture", readErr)
+		if bytes.Contains(raw, []byte("adjacent public text")) != want {
+			t.Fatalf("unexpected public marker presence in %s", filepath.Base(path))
+		}
+	}
+	assertMarker(dbPath, true)
+	testutil.FailErr(t, "screen historical inputs", MigratePromptRecovery(ctx, st.DB().(*db.Store), dir))
+	assertMarker(dbPath, false)
+	assertMarker(dbPath+"-wal", false)
+	snapshot := filepath.Join(t.TempDir(), "snapshot.db")
+	testutil.FailErr(t, "snapshot protected recovery", db.CreateSnapshot(ctx, database, snapshot))
+	assertMarker(snapshot, false)
 	older, err := st.core.queries.GetPromptSubmission(ctx, legacy.ID)
 	testutil.FailErr(t, "read historical admission", err)
 	olderTurn, err := st.core.queries.GetTurn(ctx, oldTurn.Turn.ID)
