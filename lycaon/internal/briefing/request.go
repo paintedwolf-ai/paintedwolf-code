@@ -63,11 +63,6 @@ const (
 	TargetWorker   TargetKind = "worker"
 )
 
-// TargetKinds lists the declared briefing-store categories.
-func TargetKinds() []TargetKind {
-	return []TargetKind{TargetEffect, TargetCommand, TargetGit, TargetOutside, TargetActivity, TargetWorker}
-}
-
 type Request struct {
 	ProjectID  string
 	ProjectDir string
