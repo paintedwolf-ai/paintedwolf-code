@@ -211,7 +211,7 @@ export function forgetLaunch(launchId: string): void {
 
 /** Saves the Home composition; the latest revision wins. */
 export function saveComposition(composition: CompositionRecord | null): Promise<void> {
-  launchStore.compositionToSave = composition;
+  launchStore.compositionToSave = unwrap(composition);
   return writeManifest(() => undefined);
 }
 
