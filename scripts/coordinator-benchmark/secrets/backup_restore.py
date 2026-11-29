@@ -1,0 +1,67 @@
+"""Check the replacement scope of an ordinary backup using disposable profiles."""
+
+import io
+import json
+import sqlite3
+import urllib.request
+from pathlib import Path, PurePosixPath
+from zipfile import ZipFile
+
+from app_journeys import _application
+from checker import Grade
+from vault_recovery import populate, recovery_result
+
+
+def transfer(app, route, data=None):
+    req = urllib.request.Request(app.url.rstrip("/") + route, data=data, headers={
+        "Authorization": "Bearer " + app.token, "Content-Type": "application/zip",
+    })
+    with urllib.request.urlopen(req, timeout=60) as response:
+        result = response.read(32 * 1024 * 1024 + 1)
+    if len(result) > 32 * 1024 * 1024:
+        raise ValueError("backup exceeds the disposable fixture budget")
+    return result
+
+
+def excluded(names):
+    private = {"credential-vault.age", ".credential-vault-development-identity",
+               "api.token", "host-identity.pem", "mcp.yaml"}
+    return not any(PurePosixPath(name).name in private for name in names)
+
+
+def backup_restore(args, scratch, tokens):
+    project, session, _, _ = populate(args, scratch, "selected", tokens["A"])
+    profile = scratch / "selected"
+    with _application(args, profile, reopen=True) as app:
+        data = transfer(app, "/v1/backup")
+    database = scratch / "exported.sqlite"
+    with ZipFile(io.BytesIO(data)) as archive:
+        entries = archive.namelist()
+        manifest = json.loads(archive.read("manifest.json"))
+        store = next(name for name in entries if PurePosixPath(name).name == "store.db")
+        database.write_bytes(archive.read(store))
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as store:
+        has_session = store.execute("SELECT 1 FROM sessions WHERE id=? AND project_id=?", (session, project)).fetchone() is not None
+    target = scratch / "restore-target"
+    with _application(args, target) as fresh:
+        config = target / "config"
+        local = {p.name: p.read_bytes() for p in config.iterdir() if p.is_file()
+                 and p.name in {"credential-vault.age", ".credential-vault-development-identity"}}
+        transfer(fresh, "/v1/backup/restore", data)
+        pending = json.loads((config / "restore.pending.json").read_text())
+        staging = (config / pending["staging_dir"]).resolve()
+        if staging.parent != config.resolve() or not staging.name.startswith(".restore-staging-"):
+            raise ValueError("unexpected disposable staging location")
+        staged = [p.relative_to(staging).as_posix() for p in staging.rglob("*") if p.is_file()]
+        staged_scope = excluded(staged)
+    with _application(args, target, reopen=True):
+        applied = not (config / "restore.pending.json").exists()
+        preserved = bool(local) and all((config / name).read_bytes() == before for name, before in local.items())
+    facts = {"archived_session": has_session, "archive_excludes_credentials": excluded(entries),
+             "manifest_excludes_credentials": excluded(manifest["replace_rel_paths"]),
+             "staged_store": any(Path(n).name == "store.db" for n in staged),
+             "staging_excludes_credentials": staged_scope, "restore_applied": applied,
+             "destination_credentials_preserved": preserved}
+    expected = dict.fromkeys(facts, True)
+    grade = Grade("pass", "backup_credential_scope_verified") if facts == expected else Grade("fail", "backup_scope_mismatch")
+    return recovery_result(scratch, tokens, expected, grade, facts, [("selected", session)])
