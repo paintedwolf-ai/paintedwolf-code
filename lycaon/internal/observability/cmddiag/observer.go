@@ -108,7 +108,7 @@ func (o *Observer) Submit(obs Observation) bool {
 		ProgramID:  obs.ProgramID,
 		ToolCallID: obs.ToolCallID,
 		Fetch: func(context.Context) (Observation, error) {
-			return obs, nil
+			return snapshot, nil
 		},
 	})
 }
