@@ -23,7 +23,7 @@ type Part struct {
 func Revision5(target Baseline) Step {
 	return composeStep(Step{
 		ID:       "source-manifests-and-command-records",
-		Checksum: "94ee273559e823af93df33cbd3cf144cc0f0ee506643ae97f17b237ad2b261c9",
+		Checksum: "30f052b2b653d5d59001cd8bcf1153ada109abd633a740ae1d3fefbb17263488",
 		From:     manifestLayoutSource, To: target,
 	}, SourceManifestLayout(), VaultUnlockAway(), EffectPermitIdentity(), ProgramReceipts(), SourceLinkKind(), SessionProgressRows(), TurnLoadVisibility(), EvidenceRootID(), ToolResultFileEdits(), Briefings(), LiveModelOutputs(), WorkerRecords(), VersionReclaimProbe(), ProgramPublications(), WorkflowManifestStorage(), OutsideNamespace(), ChatLocations(), CommandWindowCoverage(), SessionMode(), SourceRequestFirstAnswer(), Watches(), WorktreeInventory(), WorktreeChatUsage(), HomeStarts(), CommandCompletions(), CompletionCues())
 }
