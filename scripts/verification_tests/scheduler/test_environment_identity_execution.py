@@ -84,7 +84,10 @@ class EnvironmentIdentityTests(unittest.TestCase):
                         self.assertEqual(planning.compatibility(root, root / "task", CHECKOUT_ENV), before)
                 policy_file = scripts / "ci_policy" / "resources.json"
                 policy = json.loads(policy_file.read_text())
-                policy["packages"]["./test/contract/invariants/promptrender"]["race_worker_cap"] = 3
+                policy["packages"]["example.com/m/fixture"] = {
+                    "rss_mib": policy["default"]["rss_mib"],
+                    "race_worker_cap": 3,
+                }
                 policy_file.write_text(json.dumps(policy))
                 self.assertNotEqual(planning.compatibility(root, root / "task", CHECKOUT_ENV), before)
 
