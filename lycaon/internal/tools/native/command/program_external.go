@@ -122,7 +122,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
 	}
 	defer release()
-	if tctx.Effects.Secrets != nil {
+	if tctx.Effects.Secrets.HasBoundValues() {
 		opts.Launch.PrepareStage = func(ctx context.Context, _ int) (func(), error) {
 			delivery, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx)
 			if err != nil {

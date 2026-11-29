@@ -67,7 +67,7 @@ func TestTerminalInputAcceptedPrefix(t *testing.T) {
 			testutil.FailErr(t, "prepare write", err)
 			first, err := r.Substitute(refs[0])
 			testutil.FailErr(t, "calculate fixture length", err)
-			accept(tc.count(3+len(first)+1, len(input.Payload)))
+			accept(tc.count(3+len(first)+1, len(input.Bytes())))
 			r.Finish(t.Context())
 			check(tc.outcomes)
 		})

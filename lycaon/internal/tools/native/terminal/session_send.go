@@ -69,7 +69,7 @@ func SendHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", toolrejection.HeldHandOffReject("terminal_send", err)
 		}
-		n, err := bg.Terminal.WritePTYCount(tctx.Identity.SessionID, in.ID, input.Payload)
+		n, err := bg.Terminal.WritePTYCount(tctx.Identity.SessionID, in.ID, input.Bytes())
 		ack(n)
 		if err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
