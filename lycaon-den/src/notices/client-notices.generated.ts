@@ -17,6 +17,7 @@ export type ClientNoticeCopy = {
 export type ClientNoticeAction = "retry_contribution_frame";
 
 export type ClientNoticeKind =
+  | "continuation_host_restarted"
   | "contribution_frame_unavailable"
   | "credential_vault_corrupt"
   | "credential_vault_custodian_absent"
@@ -67,6 +68,11 @@ export type ClientNoticeKind =
   | "whats_new";
 
 export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>> = {
+  continuation_host_restarted: {
+    title: "Coordinator did not continue",
+    message: "The host restarted before the coordinator could continue.",
+    scope: "session",
+  },
   contribution_frame_unavailable: {
     title: "Commands and shortcuts are unavailable",
     message: "The app could not load its command surface, so keyboard shortcuts, menus and Crossbar are empty. Everything else keeps working.",
