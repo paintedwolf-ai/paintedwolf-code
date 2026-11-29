@@ -205,7 +205,7 @@ func (l *Admission) AdmitAmbientWatchWake(ctx context.Context, sessionID string)
 	if scaffoldvars.HasPendingUserInput(vars) {
 		return false, true
 	}
-	return l.ConsumeBudget(ctx, sessionID, run.ID, anchor.LoopWake), true
+	return l.ConsumeBudget(ctx, sessionID, run.ID) == "", true
 }
 
 type loopBudgetKey struct {
