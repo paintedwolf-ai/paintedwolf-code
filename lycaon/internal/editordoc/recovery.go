@@ -28,7 +28,7 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 			failures = append(failures, fmt.Errorf("editor save %s: %w", mutation.ID, err))
 			continue
 		}
-		if err := s.recoverMutation(ctx, p, mutation); err != nil {
+		if err := s.recoverMutation(ctx, p, mutation); err != nil && !errors.Is(err, ErrRecoveryUnavailable) {
 			failures = append(failures, fmt.Errorf("editor save %s: %w", mutation.ID, err))
 		}
 	}

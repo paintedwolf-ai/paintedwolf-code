@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -153,5 +154,35 @@ func TestEditorRecoveryMigratesLegacyRows(t *testing.T) {
 		if bytes.Contains(raw, []byte(legacy)) {
 			t.Fatalf("%s retained legacy fixture text", name)
 		}
+	}
+}
+
+func TestEditorRecoveryForeignVaultSettlesRenameMetadata(t *testing.T) {
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{"before.txt": "Ordinary working file."})
+	doc := f.open(t, "before.txt")
+	op := uuid.NewString()
+	_, err := f.service.PrepareRetarget(ctx, f.project, projectsource.SourceRenamePlan{OperationID: op, RootID: f.rootID, From: "before.txt", To: "after.txt"})
+	testutil.FailErr(t, "prepare rename", err)
+	mutations := projectsource.NewSourceMutationService(f.store.db, nil)
+	_, err = mutations.Rename(ctx, op, f.project, projectsource.SourceRenameRequest{RootID: f.rootID, From: "before.txt", To: "after.txt"})
+	testutil.FailErr(t, "rename", err)
+	store := NewStoreAt(f.store.db, t.TempDir())
+	history := sourceledger.New(store.db, t.TempDir(), sourceledger.Timing{})
+	service := New(store, history, history.History, fixedRoots{p: f.project})
+	closeServiceAtCleanup(t, service)
+	testutil.FailErr(t, "recover rename with foreign vault", service.Recover(ctx))
+	if _, err = store.Get(ctx, doc.ID); !errors.Is(err, ErrRecoveryUnavailable) {
+		t.Fatalf("foreign-vault read returned %v", err)
+	}
+	same, err := f.store.Get(ctx, doc.ID)
+	testutil.FailErr(t, "read with original vault", err)
+	if same.Path != "after.txt" || same.Draft != doc.Draft {
+		t.Fatal("rename changed the recovered editor content or lost its metadata")
+	}
+	var pending int
+	testutil.FailErr(t, "check pending retargets", store.db.QueryRowContext(ctx, "SELECT count(*) FROM editor_retargets").Scan(&pending))
+	if pending != 0 {
+		t.Fatal("completed rename still pending")
 	}
 }
