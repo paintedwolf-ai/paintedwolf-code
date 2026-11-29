@@ -1,0 +1,58 @@
+package commands
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
+	state, err := configdir.Root()
+	testutil.FailErr(t, "resolve isolated host state", err)
+	target := filepath.Join(state, "review-fixture")
+	testutil.FailErr(t, "seed host fixture", os.WriteFile(target, []byte("original"), 0o600))
+
+	for _, tc := range []struct {
+		name, field, script, stdout, contents string
+		kind                                  wire.ApprovalSubjectKind
+	}{
+		{
+			name: "read", field: "read_path", script: "external -- /bin/cat '" + target + "'",
+			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindReadPathSet,
+		},
+		{
+			name: "write", field: "write_root",
+			script:   `external -- /bin/sh -c 'printf reviewed > "$1"' fixture '` + target + "'",
+			contents: "reviewed", kind: wire.ApprovalSubjectKindWriteRootSet,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := p.programWithArgs(t, map[string]any{
+				"command": tc.script, "capability_request": map[string]any{tc.field: target},
+			}, wire.CreateSessionRequest{}, "")
+			cards := runCommandWithApprovals(t, s, "recommended")
+			plan := cards[0].ToolApproval.Plan
+			if plan.Subject.Kind != tc.kind || len(plan.Subject.Targets) != 1 ||
+				plan.Subject.Targets[0].Label != target || len(plan.Options) != 1 ||
+				plan.Options[0].Rung != wire.ApprovalOptionRungOnce {
+				t.Fatalf("unexpected protected file review: %+v", plan)
+			}
+			outcome := s.outcome(t, "program-1")
+			if outcome.Status != 0 || outcome.Stdout != tc.stdout {
+				t.Fatalf("reviewed command outcome: %+v", outcome)
+			}
+			body, err := os.ReadFile(target)
+			testutil.FailErr(t, "read isolated fixture", err)
+			if string(body) != tc.contents {
+				t.Fatalf("protected fixture = %q, want %q", body, tc.contents)
+			}
+		})
+	}
+}

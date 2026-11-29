@@ -72,7 +72,7 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 	in.ToolCallID = "second-call"
 	second, err := broker.authorizeReadPath(t.Context(), in, review)
 	testutil.FailErr(t, "review second call", err)
-	if !second.Denied || second.Authorized || second.ControlPlaneAccess != nil || reviews != 2 {
+	if !second.Denied || second.Authorized || second.ControlPlanePermit != nil || reviews != 2 {
 		t.Fatalf("the previous review covered another call: %+v", second)
 	}
 	if roots := runtime.SessionWriteRoots(in.SessionID); len(roots) != 0 {
