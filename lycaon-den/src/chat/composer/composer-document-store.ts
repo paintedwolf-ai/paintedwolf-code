@@ -229,6 +229,8 @@ export async function protectComposerSelection(
   const leased = await acquireComposerDocumentLease(destination);
   checkDraft();
   if (leased.draft !== original.draft && leased.draft !== original.sharedDraft) {
+    cancelPendingDraft(destination);
+    mirror(leased);
     throw new Error("The selected draft changed. Select it again.");
   }
   cancelPendingDraft(destination);
