@@ -42,7 +42,7 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 	if !server.Watch.ensureWorkspaceWatch(t.Context(), projA) {
 		t.Fatal("projA watch failed to bind")
 	}
-	repochange.SeedWatch(t.Context(), sharedDir, []repochange.WatchDirectory{
+	repochange.SeedExistingWatch(t.Context(), sharedDir, []repochange.WatchDirectory{
 		{Path: sharedDir, EntryCount: 1},
 		{Path: filepath.Join(sharedDir, "src"), EntryCount: 1},
 	})
