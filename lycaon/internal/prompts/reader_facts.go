@@ -220,6 +220,7 @@ func buildReaderFacts(
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
 	if !(command.mutation || loadableCommand.mutation) {
 		delete(allReachable, "command")
+		delete(allReachable, "python")
 	}
 	mutationCapable := toolSetMutationCapable(allReachable)
 
