@@ -120,6 +120,7 @@ type terminalWaitHarness struct {
 	parkCalls   atomic.Int32
 	unsolicited atomic.Int32
 	resumeDone  chan awaitstore.Condition
+	completions <-chan bgprocess.Completion
 }
 
 func (h *terminalWaitHarness) RecordSourceRunTerminal(context.Context, *api.Session, string, string, tools.SourceRunCapture, time.Time) {
@@ -149,6 +150,7 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 		resumeDone: make(chan awaitstore.Condition, 8),
 	}
 	completions := make(chan bgprocess.Completion, 16)
+	h.completions = completions
 	h.bg = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
 		Complete: func(_ context.Context, c bgprocess.Completion) { completions <- c },
 	})
