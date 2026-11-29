@@ -1,3 +1,4 @@
+import { API_ERROR_RECOVERY } from "../../api/api-error-recovery.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode, LycaonApiError } from "../../api/http.ts";
 import type { HomeStart, PromptAttachmentPart, PromptReferencePart } from "../../api/types.ts";
@@ -259,7 +260,7 @@ async function runLaunch(
         continue;
       }
       if (error instanceof LycaonApiError) {
-        if (isProviderRefusal(error)) {
+        if (API_ERROR_RECOVERY[error.code] === "provider_setup") {
           await block({ code: "provider", message: error.message });
           continue;
         }
@@ -269,19 +270,6 @@ async function runLaunch(
       throw error;
     }
   }
-}
-
-/** Refusals of the launch's model choice, remedied in provider settings. */
-const PROVIDER_REFUSALS = [
-  "provider_not_found",
-  "provider_not_configured",
-  "provider_catalog_unavailable",
-  "model_catalog_unreachable",
-  "model_catalog_refresh_failed",
-] as const;
-
-function isProviderRefusal(error: LycaonApiError): boolean {
-  return isApiErrorCode(error, [...PROVIDER_REFUSALS]);
 }
 
 /**

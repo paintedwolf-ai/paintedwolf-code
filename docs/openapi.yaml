@@ -30804,6 +30804,12 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+      x-error-recovery:
+        provider_catalog_unavailable: provider_setup
+        provider_not_found: provider_setup
+        provider_not_configured: provider_setup
+        model_catalog_unreachable: provider_setup
+        model_catalog_refresh_failed: provider_setup
     NoticeAction:
       type: string
       enum:

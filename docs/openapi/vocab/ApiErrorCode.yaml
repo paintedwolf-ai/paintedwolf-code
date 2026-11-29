@@ -436,6 +436,7 @@ values:
       and details.reason carries the host's explanation
   - id: provider_catalog_unavailable
     status: 503
+    recovery: provider_setup
     comment: >-
       Model assignment could not be established because provider discovery failed. No
       assignment was saved.
@@ -800,6 +801,7 @@ values:
       a source root cannot be read right now
   - id: provider_not_found
     status: 404
+    recovery: provider_setup
     comment: >-
       LLM provider id not registered
   - id: provider_in_use
@@ -808,6 +810,7 @@ values:
       provider is referenced by saved model policy
   - id: provider_not_configured
     status: 409
+    recovery: provider_setup
     comment: >-
       LLM provider has no API key or local backend
   - id: provider_empty_completion
@@ -865,10 +868,12 @@ values:
       provider returned a structured refusal for the assigned model
   - id: model_catalog_unreachable
     status: 503
+    recovery: provider_setup
     comment: >-
       model-list refresh could not reach the configured provider
   - id: model_catalog_refresh_failed
     status: 502
+    recovery: provider_setup
     comment: >-
       model-list request was rejected or returned an invalid response
   - id: mcp_provider_unreachable

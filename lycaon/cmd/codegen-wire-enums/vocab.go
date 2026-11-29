@@ -52,6 +52,7 @@ type EnumValue struct {
 	Label      string `yaml:"label"`
 	Payload    string `yaml:"payload"`
 	Status     int    `yaml:"status"`
+	Recovery   string `yaml:"recovery"`
 	Deprecated bool   `yaml:"deprecated"`
 	Successor  string `yaml:"successor"`
 }
@@ -123,6 +124,10 @@ func (e *EnumDef) validate(fileName string) error {
 		}
 		if e.Name != "EventTopic" && e.Values[i].Payload != "" {
 			return fmt.Errorf("values[%d]: payload is only valid for EventTopic", i)
+		}
+		recovery := e.Values[i].Recovery
+		if recovery != "" && (e.Name != "ApiErrorCode" || recovery != "provider_setup") {
+			return fmt.Errorf("values[%d]: unknown recovery %q for %s", i, recovery, e.Name)
 		}
 		if err := e.validateStatus(i); err != nil {
 			return err

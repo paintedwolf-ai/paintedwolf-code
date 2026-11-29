@@ -1777,3 +1777,21 @@ func (c ApiErrorCode) HTTPStatus() int {
 		return 500
 	}
 }
+
+// Recovery returns the next action declared for the error code.
+func (c ApiErrorCode) Recovery() string {
+	switch c {
+	case ApiErrorCodeProviderCatalogUnavailable:
+		return "provider_setup"
+	case ApiErrorCodeProviderNotFound:
+		return "provider_setup"
+	case ApiErrorCodeProviderNotConfigured:
+		return "provider_setup"
+	case ApiErrorCodeModelCatalogUnreachable:
+		return "provider_setup"
+	case ApiErrorCodeModelCatalogRefreshFailed:
+		return "provider_setup"
+	default:
+		return ""
+	}
+}
