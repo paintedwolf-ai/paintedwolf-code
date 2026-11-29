@@ -1,12 +1,13 @@
+import * as entry from "../chat/transcript/presentation/transcript-entry.ts";
 import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 
 import {
   clearTranscriptEntryMemory,
-  transcriptEntryMemoryCount,
 } from "../chat/transcript/presentation/transcript-entry.ts";
 import { publishTranscriptReaderReach } from "../chat/transcript/history/transcript-reader-reach.ts";
 import { residentPageOrds } from "../chat/transcript/layout/transcript-window.ts";
@@ -97,6 +98,7 @@ describe("createAppStore", () => {
 
   it("installTranscriptBaseline marks the session hydrated with zero historical key retention", () => {
     const sessionId = "sess-fade";
+    const projectKeys = vi.spyOn(entry, "transcriptEntryKeysFromMessages");
     clearTranscriptEntryMemory(sessionId);
     const store = createAppStore();
 
@@ -104,7 +106,7 @@ describe("createAppStore", () => {
       { id: "m1", role: "user" as const, origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "hi", created_at: "t", seq: 1 },
     ];
     store.actions.installTranscriptBaseline(sessionId, history, 1);
-    expect(transcriptEntryMemoryCount(sessionId)).toBe(0);
+    expect(projectKeys).not.toHaveBeenCalled();
 
     // Live arrivals above the watermark mark only their own transient keys.
     store.actions.upsertMessage({
@@ -118,9 +120,10 @@ describe("createAppStore", () => {
       seq: 2,
       ord: 2,
     });
-    expect(transcriptEntryMemoryCount(sessionId)).toBeGreaterThan(0);
+    expect(projectKeys).toHaveBeenCalledOnce();
+    expect(projectKeys.mock.lastCall?.[0].map(row => row.id)).toEqual(["a1"]);
+    projectKeys.mockRestore();
     clearTranscriptEntryMemory(sessionId);
-    expect(transcriptEntryMemoryCount(sessionId)).toBe(0);
   });
 
   it("resetChatForSessionSwitch clears record-typed session slices", () => {

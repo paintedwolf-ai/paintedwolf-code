@@ -1,3 +1,4 @@
+import { buildToolResultIndex, type ToolResultIndex } from "./thinking-tool-result-index.ts";
 import { isCoordinatorInternalTool } from "../tool/tool-transcript-visibility.ts";
 import type {
   ActivityEvent,
@@ -272,36 +273,6 @@ function userTurnStartIndex(messages: readonly Message[]): number {
   return idx >= 0 ? idx : 0;
 }
 
-type ToolResultIndex = Map<string, Map<string, Message>>;
-
-let toolScanCount = 0;
-
-export function thinkingLabelToolScanCount(): number {
-  return toolScanCount;
-}
-
-export function resetThinkingLabelToolScanCount(): void {
-  toolScanCount = 0;
-}
-
-function buildToolResultIndex(messages: readonly Message[]): ToolResultIndex {
-  const byParent: ToolResultIndex = new Map();
-  for (let i = 0; i < messages.length; i++) {
-    const row = messages[i];
-    if (row?.role !== "tool") continue;
-    const parent = row.tool_result?.assistant_message_id?.trim();
-    const call = row.tool_result?.tool_call_id?.trim();
-    if (!parent || !call) continue;
-    let calls = byParent.get(parent);
-    if (!calls) {
-      calls = new Map();
-      byParent.set(parent, calls);
-    }
-    if (!calls.has(call)) calls.set(call, row);
-  }
-  return byParent;
-}
-
 function lookupIndexedResult(
   index: ToolResultIndex,
   assistantMessageId: string,
@@ -317,7 +288,6 @@ export function findLatestRunningToolInTurn(
   sharedResults?: ToolResultIndex,
 ): ToolPartView | undefined {
   if (messages.length === 0) return undefined;
-  toolScanCount += 1;
   const results = sharedResults ?? buildToolResultIndex(messages);
   const turnStart = userTurnStartIndex(messages);
   let latest: ToolPartView | undefined;
@@ -372,7 +342,6 @@ function toolPartForActivity(
   const callID = activity.tool_call_id?.trim();
   const toolName = activity.tool_name?.trim();
   if (!callID || !toolName || messages.length === 0) return undefined;
-  toolScanCount += 1;
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
     if (msg?.role !== "assistant") continue;

@@ -1,3 +1,4 @@
+import type { TranscriptToolCallRows } from "../chat/session/transcript-tool-call-rows.ts";
 import type { ActivityEvent, BoardView, CodeScanEvent, CoordinatorLoopProgress, CoordinatorRunContext, LLMCallEvent, LLMRetryReason, Message, MessageEvent, CheckpointEvent, BlueprintSummary, WorkflowSummary, FindingsDigest, GitRepoEntry, ProgressDigest, TurnClock, TurnLoad, QueueDraft, Session, SessionBootstrap, SessionEvent, SessionTranscriptPage, WorkerEvent, WorkerTask, WorkflowEvent, WorkflowRun } from "../api/types.ts";
 import type { GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
 import type { PendingCheckpoint } from "../chat/checkpoint/checkpoint-model.ts";
@@ -92,6 +93,7 @@ export interface AppState {
   sessionViewEpoch: number;
   /** Materialized projection of the sparse transcript window. */
   messages: Message[];
+  transcriptToolCallRows: TranscriptToolCallRows;
   /** Sparse live tail plus loaded older pages. Authority for resident rows. */
   transcript: TranscriptWindow;
   /** Session represented by the materialized transcript. */

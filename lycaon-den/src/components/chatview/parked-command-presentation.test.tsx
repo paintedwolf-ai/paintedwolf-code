@@ -1,10 +1,8 @@
 import { cleanup, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityEvent, Message } from "../../api/types.ts";
-import {
-  resetThinkingLabelToolScanCount,
-  thinkingLabelToolScanCount,
-} from "../../chat/session/thinking-activity-label.ts";
+import * as toolResults from "../../chat/session/thinking-tool-result-index.ts";
+import * as transcriptRows from "../../chat/session/transcript-tool-call-rows.ts";
 import { THINKING_LABEL_HOLD_MS } from "../../chat/session/thinking-label-hold.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createRecentsStore } from "../../store/recents-store.ts";
@@ -178,7 +176,7 @@ describe("parked command presentation", () => {
         });
       }
       const before = screen.queryByRole("status")?.textContent;
-      resetThinkingLabelToolScanCount();
+      const buildIndex = vi.spyOn(toolResults, "buildToolResultIndex");
       const ok = store.actions.loadTranscriptPage(
         { edge: "older", beforeMessageId: "user-turn" },
         {
@@ -195,7 +193,8 @@ describe("parked command presentation", () => {
         },
       );
       expect(ok).toBe(true);
-      expect(thinkingLabelToolScanCount()).toBe(0);
+      expect(buildIndex).not.toHaveBeenCalled();
+      buildIndex.mockRestore();
       expect(screen.queryByRole("status")?.textContent).toBe(before);
     },
   );
@@ -218,7 +217,7 @@ describe("parked command presentation", () => {
     });
     expect(screen.getByRole("status").textContent).toBe("Waiting for a command to finish...");
 
-    resetThinkingLabelToolScanCount();
+    const buildIndex = vi.spyOn(toolResults, "buildToolResultIndex");
     const ok = store.actions.loadTranscriptPage(
       { edge: "older", beforeMessageId: "later-turn" },
       {
@@ -235,8 +234,37 @@ describe("parked command presentation", () => {
     );
     expect(ok).toBe(true);
     vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
-    expect(thinkingLabelToolScanCount()).toBeGreaterThan(0);
+    expect(buildIndex).toHaveBeenCalledOnce();
+    buildIndex.mockRestore();
     expect(screen.getByRole("status").textContent).toBe("Waiting · sleep 120...");
+  });
+
+  it.each([100, 1_000])("probes one active call when updating a transcript with %i earlier rows", (size) => {
+    const earlier = Array.from({ length: size }, (_, index): Message => ({
+      ...call, id: "earlier-" + index, ord: index + 3, tool_calls: [],
+    }));
+    const userTurn: Message = {
+      ...call, id: "latest-turn", role: "user", ord: size + 3, tool_calls: [],
+    };
+    const store = mountActivity([
+      { ...call, ord: 1 },
+      { ...parkedResult("sleep 120"), ord: 2 },
+      ...earlier,
+      userTurn,
+    ]);
+    const lookup = vi.spyOn(transcriptRows, "transcriptRowsForActiveCall");
+    const buildIndex = vi.spyOn(toolResults, "buildToolResultIndex");
+    expect(store.actions.upsertMessage({
+      ...call, id: "live", ord: size + 4, seq: size + 4, tool_calls: [], content: "Live reply",
+    })).toBe(true);
+    vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(buildIndex).toHaveBeenCalledOnce();
+    const indexedRows = buildIndex.mock.lastCall?.[0].map(row => row.id);
+    expect(indexedRows).toEqual([call.id, parkedResult().id, userTurn.id, "live"]);
+    expect(screen.getByRole("status").textContent).toBe("Waiting · sleep 120...");
+    lookup.mockRestore();
+    buildIndex.mockRestore();
   });
 
   it("clears a running tool label when its result is updated in place in the store", async () => {

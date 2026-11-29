@@ -15,7 +15,7 @@ import { finalizeTranscriptItems, messagesToTranscriptItems } from "../../chat/t
 import {
   clearTranscriptEntryMemory,
   hasTranscriptEntryMemory,
-  noteTranscriptEntryBaseline,
+  markTranscriptSessionHydrated,
 } from "../../chat/transcript/presentation/transcript-entry.ts";
 import { TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT } from "../../chat/transcript/presentation/transcript-disclosure.tsx";
 import { requireScrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
@@ -855,7 +855,7 @@ describe("SessionTranscript virtual window", () => {
     });
     const tail = Array.from({ length: 20 }, (_, i) => row(i + 100));
     const older = Array.from({ length: 60 }, (_, i) => row(i));
-    noteTranscriptEntryBaseline("s-older", [...older, ...tail].map((m) => m.id));
+    markTranscriptSessionHydrated("s-older");
 
     const [messages, setMessages] = createSignal<Message[]>(tail);
     const { container } = render(() => (

@@ -1,3 +1,4 @@
+import * as entry from "../presentation/transcript-entry.ts";
 // @vitest-environment jsdom
 import { createRoot } from "solid-js";
 import { stubClient } from "../../../test/client-fixture.ts";
@@ -10,7 +11,6 @@ import {
 } from "./transcript-load-more.ts";
 import {
   clearTranscriptEntryMemory,
-  transcriptEntryMemoryCount,
 } from "../presentation/transcript-entry.ts";
 import { createAppStore } from "../../../store/app-state.ts";
 import { bindOverlayScrollbarInput } from "../../../platform/scrolling/overlay-scrollbar-input.ts";
@@ -424,12 +424,13 @@ describe("createTranscriptPaging", () => {
 
   it("loads older pages without retaining per-row entry fade keys", () => {
     clearTranscriptEntryMemory("s-older");
+    const projectKeys = vi.spyOn(entry, "transcriptEntryKeysFromMessages");
     const appStore = createAppStore();
     appStore.actions.installTranscriptBaseline("s-older", [older(50)], 51, {
       hasMoreBefore: true,
       hasMoreAfter: false,
     });
-    expect(transcriptEntryMemoryCount("s-older")).toBe(0);
+    expect(projectKeys).not.toHaveBeenCalled();
 
     appStore.actions.loadTranscriptPage({ edge: "older", beforeMessageId: "old-50" }, {
       messages: Array.from({ length: 5 }, (_, i) => older(i)),
@@ -438,7 +439,8 @@ describe("createTranscriptPaging", () => {
       turn_loads: {},
     });
 
-    expect(transcriptEntryMemoryCount("s-older")).toBe(0);
+    expect(projectKeys).not.toHaveBeenCalled();
+    projectKeys.mockRestore();
     clearTranscriptEntryMemory("s-older");
   });
 

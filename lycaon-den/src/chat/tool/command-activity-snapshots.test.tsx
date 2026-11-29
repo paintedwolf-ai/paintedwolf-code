@@ -3,14 +3,14 @@ import { render, waitFor } from "@solidjs/testing-library";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import type { CommandProgramReceipt } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
-import { clearCommandActivitySnapshotCache, useCommandActivitySnapshots } from "./command-activity-snapshots.ts";
+import { useCommandActivitySnapshots } from "./command-activity-snapshots.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { clearCommandActivities, observeCommandActivity } from "./command-activity-live.ts";
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: vi.fn() }));
 
 const program = { id: "retained-program", state: "completed", activity_revision: 10 } as CommandProgramReceipt;
 const entry: Extract<ActivitySpanEntry, {kind:"tool"}> = { kind:"tool",part:{id:"row",toolCallId:"call",tool:"command",kind:"command",status:"completed",assistantMessageId:"assistant",messageId:"result",commandProgram:program} };
-beforeEach(() => { vi.clearAllMocks(); clearCommandActivities("session"); clearCommandActivitySnapshotCache(); });
+beforeEach(() => { vi.clearAllMocks(); clearCommandActivities("session"); });
 
 it("resolves whole-program structural facts before presenting retained rows", async () => {
  const fact={id:"find",label:"Find paths",subject:"*.go",group:"Exploring project files",state:"completed",outcome:"Finished",execution_ids:["find"],spans:[],steps:[],execution_count:10705};

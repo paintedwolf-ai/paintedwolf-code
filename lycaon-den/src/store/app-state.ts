@@ -1,3 +1,4 @@
+import { indexTranscriptToolCallRows, updateTranscriptToolCallRows } from "../chat/session/transcript-tool-call-rows.ts";
 import { mergeSessionMode, replaceSessionWithMode, sessionReceivesMode } from "../chat/session/session-mode-projection.ts";
 import { settleSessionModeIntent } from "../chat/session/session-mode-state.ts";
 import { batch } from "solid-js";
@@ -6,7 +7,7 @@ import { projectMatchesDir } from "../api/project-path.ts";
 import { isEnterableSessionStatus } from "../api/session-status.generated.ts";
 import { replayBufferedChildMessageEvents } from "../chat/transcript/projection/worker-child-message-buffer.ts";
 import { replayForegroundBufferedMessages } from "../chat/transcript/projection/message-events.ts";
-import type { Project, QueueDraft, WorkerTask } from "../api/types.ts";
+import type { Message, Project, QueueDraft, WorkerTask } from "../api/types.ts";
 import { WorkerTranscriptRetention } from "../chat/worker/worker-transcript.ts";
 import { loadFailed, loaded, unloaded, valueOf } from "./load-state.ts";
 import { reconcilePendingOnQueueDraft } from "../chat/send/pending-sends.ts";
@@ -40,6 +41,7 @@ import { type AppState, type AppStoreActions, type AppStore } from "./app-state-
 
 export const INITIAL_APP_STATE: Readonly<AppState> = {
   messages: [],
+  transcriptToolCallRows: {},
   transcript: emptyTranscriptWindow(),
   transcriptWatermark: 0,
   turnClocks: {},
@@ -70,12 +72,32 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   projectTrustRevision: 0,
 };
 
+function replaceTranscriptMessages(
+  draft: Pick<AppState, "messages" | "transcriptToolCallRows">,
+  messages: Message[],
+): void {
+  draft.messages = messages;
+  draft.transcriptToolCallRows = indexTranscriptToolCallRows(messages);
+}
+
+function noteLiveTranscriptMessage(
+  draft: Pick<AppState, "transcriptSessionId" | "messages" | "turnLoads">,
+  message: Message,
+): void {
+  const sessionId = draft.transcriptSessionId?.trim();
+  if (!sessionId) return;
+  const parentId = message.role === "tool" ? message.tool_result?.assistant_message_id?.trim() : undefined;
+  const parent = parentId ? draft.messages.find(row => row.id === parentId) : undefined;
+  const entries = transcriptEntryKeysFromMessages(parent ? [parent, message] : [message], draft.turnLoads, sessionId);
+  markTranscriptLiveEntries(sessionId, entries);
+}
+
 export function createAppStore(
   initial: Readonly<AppState> = INITIAL_APP_STATE,
 ): AppStore {
-  const [state, setState] = createStore<AppState>(
-    structuredClone(initial) as AppState,
-  );
+  const initialState = structuredClone(initial) as AppState;
+  initialState.transcriptToolCallRows = indexTranscriptToolCallRows(initialState.messages);
+  const [state, setState] = createStore<AppState>(initialState);
   let progressRevisionEpoch = initial.sessionViewEpoch;
   let findingsRevisionEpoch = initial.sessionViewEpoch;
   const freshQueueSessions = new Set<string>();
@@ -344,7 +366,7 @@ export function createAppStore(
               evicted,
             });
           }
-          draft.messages = materializeTranscriptWindow(draft.transcript);
+          replaceTranscriptMessages(draft, materializeTranscriptWindow(draft.transcript));
           draft.transcriptSessionId = sessionId;
           draft.transcriptWatermark = nextWatermark;
           draft.turnClocks = nextTurnClocks;
@@ -375,7 +397,7 @@ export function createAppStore(
           );
           if (!next) return;
           draft.transcript = next;
-          draft.messages = materializeTranscriptWindow(next);
+          replaceTranscriptMessages(draft, materializeTranscriptWindow(next));
           draft.turnClocks = mergeTurnClocks(draft.turnClocks, Object.values(page.turn_clocks));
           draft.turnLoads = mergeTurnLoads(draft.turnLoads, Object.values(page.turn_loads).flat());
           applied = true;
@@ -401,7 +423,7 @@ export function createAppStore(
           });
           if (next === draft.transcript) return;
           draft.transcript = next;
-          draft.messages = materializeTranscriptWindow(next);
+          replaceTranscriptMessages(draft, materializeTranscriptWindow(next));
         }),
       );
       traceTranscriptPageEvictions(evicted);
@@ -412,7 +434,7 @@ export function createAppStore(
       setState(
         produce((draft) => {
           draft.transcript = resetOlderPages(draft.transcript);
-          draft.messages = materializeTranscriptWindow(draft.transcript);
+          replaceTranscriptMessages(draft, materializeTranscriptWindow(draft.transcript));
         }),
       );
     },
@@ -436,6 +458,7 @@ export function createAppStore(
             if (messageLiveFieldsEqual(existing, message)) {
               // Sequence and ordinal changes do not invalidate rendered content.
               patchRowInWindow(draft.transcript, message);
+              updateTranscriptToolCallRows(draft.transcriptToolCallRows, message, existing);
               draft.messages[idx] = message;
               return;
             }
@@ -445,20 +468,9 @@ export function createAppStore(
               return;
             }
             // Record live eligibility before publishing so mounted subscribers animate.
-            const sessionId = draft.transcriptSessionId?.trim();
-            if (sessionId) {
-              const parentId = message.role === "tool" ? message.tool_result?.assistant_message_id?.trim() : undefined;
-              const parent = parentId ? draft.messages.find((m) => m.id === parentId) : undefined;
-              markTranscriptLiveEntries(
-                sessionId,
-                transcriptEntryKeysFromMessages(
-                  parent ? [parent, message] : [message],
-                  draft.turnLoads,
-                  sessionId,
-                ),
-              );
-            }
+            noteLiveTranscriptMessage(draft, message);
             // Keep the existing array slot.
+            updateTranscriptToolCallRows(draft.transcriptToolCallRows, message, existing);
             draft.messages[idx] = message;
             applied = true;
             return;
@@ -471,22 +483,17 @@ export function createAppStore(
             return;
           }
           const sessionId = draft.transcriptSessionId?.trim();
-          if (sessionId) {
-            const parentId = message.role === "tool" ? message.tool_result?.assistant_message_id?.trim() : undefined;
-            const parent = parentId ? draft.messages.find((m) => m.id === parentId) : undefined;
-            markTranscriptLiveEntries(
-              sessionId,
-              transcriptEntryKeysFromMessages(
-                parent ? [parent, message] : [message],
-                draft.turnLoads,
-                sessionId,
-              ),
-            );
-          }
+          noteLiveTranscriptMessage(draft, message);
           const evicted: TranscriptEvictedPage[] = [];
           draft.transcript = appendToTail(draft.transcript, message, { ...residencyPolicy(sessionId), evicted });
           traceTranscriptPageEvictions(evicted);
-          draft.messages = materializeTranscriptWindow(draft.transcript);
+          const messages = materializeTranscriptWindow(draft.transcript);
+          if (evicted.length > 0) {
+            replaceTranscriptMessages(draft, messages);
+          } else {
+            draft.messages = messages;
+            updateTranscriptToolCallRows(draft.transcriptToolCallRows, message);
+          }
           applied = true;
         }),
       );
@@ -510,7 +517,7 @@ export function createAppStore(
       setState(
         produce((draft) => {
           draft.sessionViewEpoch++;
-          draft.messages = [];
+          replaceTranscriptMessages(draft, []);
           draft.transcript = emptyTranscriptWindow();
           draft.transcriptSessionId = undefined;
           draft.transcriptWatermark = 0;
@@ -562,7 +569,7 @@ export function createAppStore(
       clearTranscriptEntryMemory();
       clearVisualArtifactSessionMemory();
       setState("sessionViewEpoch", state.sessionViewEpoch + 1);
-      setState("messages", []);
+      setState(produce(draft => replaceTranscriptMessages(draft, [])));
       setState("transcript", emptyTranscriptWindow());
       setState("transcriptSessionId", undefined);
       setState("transcriptWatermark", 0);
@@ -869,7 +876,7 @@ export function createAppStore(
             draft.queueDraft = queueDrafts.get(sessionId);
           }
           draft.transcript = transcript;
-          draft.messages = messages;
+          replaceTranscriptMessages(draft, messages);
           draft.transcriptSessionId = sessionId;
           draft.transcriptWatermark = snapshot.transcriptWatermark;
           draft.turnClocks = mergeTurnClocks({}, snapshot.turnClocks);

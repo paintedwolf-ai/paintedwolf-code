@@ -9,7 +9,7 @@ import {
 import {
   clearTranscriptEntryMemory,
   hasTranscriptEntryMemory,
-  noteTranscriptEntryBaseline,
+  markTranscriptSessionHydrated,
   rememberTranscriptEntry,
   activitySpanEnterFadeKey,
   transcriptEntryKeysFromMessages,
@@ -30,10 +30,15 @@ describe("transcript entry memory", () => {
     expect(hasTranscriptEntryMemory("s2", "tc-1")).toBe(false);
   });
 
-  it("baselines hydrated rows as already entered", () => {
-    noteTranscriptEntryBaseline("s1", ["u1", "tc-1"]);
-    expect(hasTranscriptEntryMemory("s1", "u1")).toBe(true);
-    expect(hasTranscriptEntryMemory("s1", "tc-2")).toBe(false);
+  it("shows a hydrated row without an arrival fade or a retained fade key", () => {
+    markTranscriptSessionHydrated("s1");
+    const row = document.createElement("div");
+    createRoot(dispose => {
+      useTranscriptEntry(() => ({ sessionId: "s1", entryKey: "u1" })).bindTranscriptEntry(row);
+      dispose();
+    });
+    expect(row.classList.contains(FADE_CLASS)).toBe(false);
+    expect(hasTranscriptEntryMemory("s1", "u1")).toBe(false);
   });
 
   it("clears a single session without touching others", () => {
@@ -382,7 +387,8 @@ describe("useTranscriptEntry", () => {
 
   it("retains zero historical keys across 5,000-message store paging while keeping live arrivals bounded", async () => {
     const { createAppStore } = await import("../../../store/app-state.ts");
-    const { transcriptEntryMemoryCount } = await import("./transcript-entry.ts");
+    const entry = await import("./transcript-entry.ts");
+    const projectKeys = vi.spyOn(entry, "transcriptEntryKeysFromMessages");
     const { messagesInRange } = await import("../layout/transcript-scale-fixture.ts");
 
     const store = createAppStore();
@@ -407,7 +413,7 @@ describe("useTranscriptEntry", () => {
       );
       expect(applied).toBe(true);
     }
-    expect(transcriptEntryMemoryCount(sid)).toBe(0);
+    expect(projectKeys).not.toHaveBeenCalled();
 
     // Live arrival animates once and stays bounded.
     store.actions.upsertMessage({
@@ -430,6 +436,7 @@ describe("useTranscriptEntry", () => {
     expect(dup.classList.contains(FADE_CLASS)).toBe(false);
 
     clearTranscriptEntryMemory(sid);
-    expect(transcriptEntryMemoryCount(sid)).toBe(0);
+    expect(hasTranscriptEntryMemory(sid, "live-5001")).toBe(false);
+    projectKeys.mockRestore();
   });
 });

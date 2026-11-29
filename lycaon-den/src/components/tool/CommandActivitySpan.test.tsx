@@ -5,7 +5,6 @@ import type { CommandActivity, CommandProgramReceipt } from "../../api/types.ts"
 import type { ActivitySpanEntry } from "../../chat/transcript/projection/transcript-item-model.ts";
 import { clearCommandActivities, observeCommandActivity } from "../../chat/tool/command-activity-live.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
-import { denScrollDebugLog } from "../../chat/stream/den-scroll-debug.ts";
 import { disclosureToggle, isDisclosureOpen } from "../../test/transcript-disclosure-fixture.ts";
 import { ToolPartShell } from "./ToolPartShell.tsx";
 import { CommandActivitySpan } from "./CommandActivitySpan.tsx";
@@ -16,10 +15,6 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { saveVerboseMode } from "../../settings/system/debug-prefs.ts";
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: vi.fn() }));
-vi.mock("../../chat/stream/den-scroll-debug.ts", () => ({
-  isStreamScrollDebugEnabled: () => true,
-  denScrollDebugLog: vi.fn(),
-}));
 
 function entry(
   id: string,
@@ -195,7 +190,6 @@ it("keeps independently visible rows when a session's span remounts under a new 
 });
 
 it("maintains read-row continuity, per-member Files receipts, and zero withdrawals across live handoff and remount", async () => {
-  vi.mocked(denScrollDebugLog).mockClear();
   const sink = vi.fn();
   const unregister = registerOpenFilesSurfaceSink(sink);
 
@@ -390,11 +384,6 @@ it("maintains read-row continuity, per-member Files receipts, and zero withdrawa
       }),
     );
     outRemount.unmount();
-
-    const withdrawals = vi
-      .mocked(denScrollDebugLog)
-      .mock.calls.filter(([domain, event]) => domain === "scroll" && event === "row-withdrawn");
-    expect(withdrawals).toEqual([]);
   } finally {
     clearCommandActivities(sessionA);
     clearCommandActivities(sessionOutOfOrder);

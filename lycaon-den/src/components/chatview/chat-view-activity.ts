@@ -1,3 +1,4 @@
+import { transcriptRowsForActiveCall } from "../../chat/session/transcript-tool-call-rows.ts";
 import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { softPauseWorkerHint } from "../../chat/composer/composer-rules.ts";
 import { subscribeBackgroundProcessStore } from "../../chat/tool/background-process-store.ts";
@@ -62,47 +63,29 @@ export function createChatViewActivity(props: ChatViewProps) {
       const turnStart = findCurrentUserTurnStart(raw);
       if (turnStart >= 0) {
         const turnSlice = raw.slice(turnStart);
-        const olderSuppliesActiveFact = activities.some((act) => {
-          if (act.status !== "active") return false;
-          const callId = act.tool_call_id?.trim();
-          const toolName = act.tool_name?.trim().toLowerCase();
-          if (!callId || !toolName) return false;
-          const inCurrentTurn = turnSlice.some(
-            (msg) =>
-              msg.role === "assistant" &&
-              msg.tool_calls?.some(
-                (c) => c.id.trim() === callId && c.name.trim().toLowerCase() === toolName,
-              ),
-          );
-          if (inCurrentTurn) return false;
-          for (let i = 0; i < turnStart; i++) {
-            const msg = raw[i];
-            if (
-              msg?.role === "assistant" &&
-              msg.tool_calls?.some(
-                (c) => c.id.trim() === callId && c.name.trim().toLowerCase() === toolName,
-              )
-            ) {
-              return true;
-            }
-            if (msg?.role === "tool" && msg.tool_result?.tool_call_id?.trim() === callId) {
-              return true;
-            }
+        const currentIDs = new Set(turnSlice.map(row => row.id));
+        const older = new Map<string, Message>();
+        for (const activity of activities) {
+          const callId = activity.tool_call_id?.trim();
+          const toolName = activity.tool_name?.trim().toLowerCase();
+          if (activity.status !== "active" || !callId || !toolName) continue;
+          const rows = transcriptRowsForActiveCall(props.appStore.state.transcriptToolCallRows, callId, toolName);
+          if (rows.some(row => row.role === "assistant" && currentIDs.has(row.id))) continue;
+          for (const row of rows) {
+            if (!currentIDs.has(row.id)) older.set(row.id, row);
           }
-          return false;
-        });
-        if (!olderSuppliesActiveFact) {
-          prevFullSnapshot = undefined;
-          if (
-            prevTurnSnapshot &&
-            prevTurnSnapshot.length === turnSlice.length &&
-            prevTurnSnapshot.every((m, idx) => m === turnSlice[idx])
-          ) {
-            return prevTurnSnapshot;
-          }
-          prevTurnSnapshot = turnSlice;
-          return turnSlice;
         }
+        const next = older.size ? [...older.values(), ...turnSlice] : turnSlice;
+        prevFullSnapshot = undefined;
+        if (
+          prevTurnSnapshot &&
+          prevTurnSnapshot.length === next.length &&
+          prevTurnSnapshot.every((row, index) => row === next[index])
+        ) {
+          return prevTurnSnapshot;
+        }
+        prevTurnSnapshot = next;
+        return next;
       }
     }
     prevTurnSnapshot = undefined;

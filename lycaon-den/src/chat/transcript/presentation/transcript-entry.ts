@@ -76,16 +76,6 @@ export function markTranscriptLiveEntries(
   }
 }
 
-export function transcriptEntryMemoryCount(sessionId: string): number {
-  const sid = sessionId.trim();
-  if (!sid) return 0;
-  return (
-    (enteredKeysBySession.get(sid)?.size ?? 0) +
-    (livePendingBySession.get(sid)?.size ?? 0) +
-    (recentLiveSettledBySession.get(sid)?.size ?? 0)
-  );
-}
-
 export function rememberTranscriptEntry(
   sessionId: string | undefined,
   entryKey: string,
@@ -212,15 +202,6 @@ export function transcriptEntryKeysFromMessages(
   for (const item of items) collectTranscriptEntryKeys(item, keys);
   collectMessageBackedEntryKeys(messages, keys);
   return [...keys];
-}
-
-export function noteTranscriptEntryBaseline(
-  sessionId: string,
-  keys: readonly string[],
-): void {
-  const sid = sessionId.trim();
-  if (!sid) return;
-  for (const key of keys) rememberTranscriptEntry(sid, key);
 }
 
 export type TranscriptEntryBindOptions = {
