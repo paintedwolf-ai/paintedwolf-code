@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectignore"
@@ -46,16 +45,7 @@ func (s *commandProgramSession) outcome(t *testing.T, callID string) command.Pro
 		}
 		_, _, err := messageview.RetainedContent(raw, "tool_output", callID)
 		testutil.FailErr(t, "retained content "+callID, err)
-		_, jsonBody, _, ok := hostmarker.SplitToolJSONBody(raw.ToolResult.Content)
-		if !ok {
-			t.Fatalf("call %s tool result has no json body: %q", callID, raw.ToolResult.Content)
-		}
-		var out command.ProgramOutcome
-		testutil.FailErr(t, "unmarshal outcome "+callID, json.Unmarshal([]byte(jsonBody), &out))
-		if out.ProgramID == "" {
-			t.Fatalf("call %s missing program_id in %s", callID, jsonBody)
-		}
-		return out
+		return s.h.SettledCommandOutcome(t, s.session, raw.ToolResult.Content)
 	}
 	t.Fatalf("no tool result found for call %s", callID)
 	return command.ProgramOutcome{}
@@ -87,7 +77,6 @@ func TestCommandProgramCurlPreservesDataAndScreensModelDelivery(t *testing.T) {
 			testutil.FailErr(t, "seed expected", os.WriteFile(filepath.Join(s.dir, "expected.txt"), []byte(body), 0600))
 			testutil.FailErr(t, "run command", s.prompt(t.Context()))
 			result := s.outcome(t, "program-1")
-			delivered := s.result(t)
 			if result.Status != 0 || result.State != "completed" {
 				t.Fatalf("command failed: %+v", result)
 			}
@@ -104,6 +93,7 @@ func TestCommandProgramCurlPreservesDataAndScreensModelDelivery(t *testing.T) {
 					t.Fatalf("file changed: %q", data)
 				}
 			case "model":
+				delivered := s.result(t) + result.Stdout
 				if strings.Contains(delivered, "AKIAQYJK5TXV4NZR7SGB") || strings.Contains(delivered, "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") || !strings.Contains(delivered, secretmatch.RedactedMarker) {
 					t.Fatalf("unscreened model output: %q", delivered)
 				}
