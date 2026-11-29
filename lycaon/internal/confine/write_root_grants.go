@@ -175,8 +175,11 @@ func AttachedWriteRootRefused(root string) (refused bool, code string) {
 		return true, structuralCode
 	}
 	// Resolve aliases before comparing protected roots.
-	resolved := fspath.CanonicalPath(p)
-	if attachedWriteRootForbidden(resolved) {
+	return attachedCanonicalWriteRootRefused(fspath.CanonicalPath(p))
+}
+
+func attachedCanonicalWriteRootRefused(path string) (bool, string) {
+	if attachedWriteRootForbidden(path) {
 		return true, WriteRootCodeSecretStore
 	}
 	return false, ""
