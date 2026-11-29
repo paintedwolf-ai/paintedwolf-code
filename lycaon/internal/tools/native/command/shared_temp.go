@@ -24,6 +24,9 @@ func (r *ProgramRuntime) reviewSharedTemp(ctx context.Context, tc tools.ToolCont
 	}
 	roots := obs.Refusals.SharedTempRoots()
 	if len(roots) == 0 {
+		if !running {
+			r.reviewPathRefusals(ctx, tc, tool, source, obs)
+		}
 		return
 	}
 	result := guidance.SharedTempSettlement{Refused: roots}

@@ -76,9 +76,9 @@ func (b *WriteRootCheckpointBroker) Authorize(ctx context.Context, in command.Sa
 	})
 }
 
-type writeRootReview func(context.Context, sandboxAskRequest) (sandboxAskResolution, error)
+type sandboxPathReview func(context.Context, sandboxAskRequest) (sandboxAskResolution, error)
 
-func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in command.SandboxWriteRootAsk, review writeRootReview) (command.SandboxWriteRootResult, error) {
+func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in command.SandboxWriteRootAsk, review sandboxPathReview) (command.SandboxWriteRootResult, error) {
 	var out command.SandboxWriteRootResult
 	if b == nil || b.Checkpoints == nil || b.Runtime == nil {
 		return out, nil
@@ -200,9 +200,16 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 			gate.ProducerFilePath | gate.ProducerLease | gate.ProducerRule,
 		File: target, UserRule: userRule,
 	}
-	verdict, decision := gate.Evaluate(facts, b.posture(projectDir))
+	posture := b.posture(projectDir)
+	if in.AfterRefusal {
+		posture = gate.PostureStrict
+	}
+	verdict, decision := gate.Evaluate(facts, posture)
+	if in.AfterRefusal && verdict != gate.Ask {
+		return out, nil
+	}
 
-	autoGrant := verdict != gate.Ask || (b.ApprovalsDisabled != nil && b.ApprovalsDisabled(projectDir))
+	autoGrant := !in.AfterRefusal && (verdict != gate.Ask || (b.ApprovalsDisabled != nil && b.ApprovalsDisabled(projectDir)))
 	if autoGrant && !shared {
 		b.Runtime.GrantSessionWriteRoot(rootSessionID, proposed)
 		return command.SandboxWriteRootResult{
@@ -216,7 +223,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 
 // raiseWriteRootCard builds and awaits a write-root checkpoint.
 func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
-	ctx context.Context, review writeRootReview,
+	ctx context.Context, review sandboxPathReview,
 	in command.SandboxWriteRootAsk,
 	invokingSessionID, rootSessionID, projectDir, proposed string,
 	subject confine.WriteSubject,

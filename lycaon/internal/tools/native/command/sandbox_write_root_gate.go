@@ -9,6 +9,8 @@ import (
 
 // SandboxWriteRootAsk is the structured pre-spawn input for write authority.
 type SandboxWriteRootAsk struct {
+	// AfterRefusal requires an explicit review for a future attempt.
+	AfterRefusal    bool
 	SessionID       string
 	ParentSessionID string
 	ProjectID       string
@@ -46,6 +48,8 @@ type SandboxWriteRootResult struct {
 
 // SandboxReadPathAsk is the structured pre-spawn input for read authority.
 type SandboxReadPathAsk struct {
+	// AfterRefusal requires an explicit review for a future attempt.
+	AfterRefusal    bool
 	SessionID       string
 	ParentSessionID string
 	ProjectID       string
@@ -81,6 +85,7 @@ type SandboxReadPathResult struct {
 // and read paths are separate namespaces: a grant in one never covers the other.
 type SandboxWriteRootGate interface {
 	SharedTempReviewer
+	PathRefusalReviewer
 	Authorize(ctx context.Context, in SandboxWriteRootAsk) (SandboxWriteRootResult, error)
 	SessionWriteRoots(ctx context.Context, sessionID, parentSessionID string) []string
 	AuthorizeRead(ctx context.Context, in SandboxReadPathAsk) (SandboxReadPathResult, error)

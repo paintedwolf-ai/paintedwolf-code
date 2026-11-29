@@ -1,0 +1,37 @@
+package command
+
+import (
+	"context"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+// PathRefusalReview is the host's settled observation of the finished action.
+type PathRefusalReview struct {
+	SandboxWriteRootAsk
+	ActionID      string
+	ReadDenyPaths []string
+	Observation   confine.Observation
+}
+
+// PathRefusalReviewer may review authority for a later invocation.
+type PathRefusalReviewer interface {
+	ReviewPathRefusals(context.Context, PathRefusalReview)
+}
+
+func (r *ProgramRuntime) reviewPathRefusals(ctx context.Context, tc tools.ToolContext, tool, source string, obs confine.Observation) {
+	if r == nil || r.PathRefusals == nil || tc.Source.WorkerBranchRoot != "" {
+		return
+	}
+	r.PathRefusals.ReviewPathRefusals(ctx, PathRefusalReview{
+		SandboxWriteRootAsk: SandboxWriteRootAsk{
+			SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID, ProjectID: tc.Identity.ProjectID,
+			ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), ToolName: tool, Command: source,
+			SessionScratchRoot: tc.Host.SessionScratchDir, SessionOutputRoot: tc.Host.SessionOutputDir,
+		},
+		ActionID:      tc.EffectActionID(),
+		ReadDenyPaths: tools.ActionConfineInputsForContext(tc, nil).ReadDenyPaths,
+		Observation:   obs,
+	})
+}
