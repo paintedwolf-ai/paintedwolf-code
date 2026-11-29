@@ -1,0 +1,53 @@
+import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
+import type { ToolPartView } from "./tool-part-model.ts";
+
+function partOwnsToolCallId(part: ToolPartView, id: string): boolean {
+  return part.toolCallId === id ||
+    (part.commandActivity?.calls.some(call => partOwnsToolCallId(call, id)) ?? false) ||
+    (part.foldMembers?.some(member => partOwnsToolCallId(member, id)) ?? false);
+}
+
+export function findMatchingActivityToolEntry(
+  entries: readonly ActivitySpanEntry[],
+  toolCallId: string,
+  preferredPath?: string,
+): Extract<ActivitySpanEntry, { kind: "tool" }> | undefined {
+  const path = preferredPath?.trim();
+  return entries.find(
+    (entry): entry is Extract<ActivitySpanEntry, { kind: "tool" }> =>
+      entry.kind === "tool" && partOwnsToolCallId(entry.part, toolCallId) &&
+      (!path || entry.part.commandActivity?.fact.subject?.trim() === path),
+  );
+}
+
+/** Counts in a group section name their unit; a standalone span keeps its multiplier. */
+export function formatActivityCountChip(
+  entries: readonly ActivitySpanEntry[],
+  waitCount: number,
+  namedUnits = false,
+): string | null {
+  const total = entries.length;
+  if (waitCount === 0 && !namedUnits) return total > 1 ? `×${total}` : null;
+  const nonWaits = entries.filter(
+    (entry) => !(entry.kind === "tool" && entry.part.tool.toLowerCase() === "wait"),
+  );
+  const waitText = waitCount === 0 ? "" : waitCount === 1 ? "1 wait" : `${waitCount} waits`;
+  if (nonWaits.length === 0) return waitText || null;
+  const allCommands = nonWaits.every(
+    (entry) => entry.kind === "tool" && (entry.part.tool === "command" || Boolean(entry.part.commandActivity)),
+  );
+  // Rows fold and split command calls; only rows that are one call each count as commands.
+  const calls = new Set<string>();
+  if (allCommands) {
+    for (const entry of nonWaits) {
+      if (entry.kind !== "tool") continue;
+      const ids = entry.part.commandActivity?.calls.map((call) => call.toolCallId).filter(Boolean) ?? [];
+      for (const id of ids.length > 0 ? ids : [entry.part.toolCallId || entry.part.id]) calls.add(id);
+    }
+  }
+  const count = nonWaits.length;
+  if (count <= 1 && waitCount === 0) return null;
+  const commands = allCommands && calls.size === count;
+  const unit = commands ? (count === 1 ? "command" : "commands") : count === 1 ? "action" : "actions";
+  return waitText ? `${count} ${unit} · ${waitText}` : `${count} ${unit}`;
+}

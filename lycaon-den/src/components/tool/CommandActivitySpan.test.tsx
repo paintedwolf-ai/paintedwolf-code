@@ -8,6 +8,7 @@ import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import { disclosureToggle, isDisclosureOpen } from "../../test/transcript-disclosure-fixture.ts";
 import { ToolPartShell } from "./ToolPartShell.tsx";
 import { CommandActivitySpan } from "./CommandActivitySpan.tsx";
+import { formatActivityCountChip } from "../../chat/tool/activity-span-presentation.ts";
 import { ToolPartCard } from "./ToolPartCard.tsx";
 import { activityDecision, activityFact, activityProgram, activityTool } from "../../test/command-activity-fixtures.ts";
 import { registerOpenFilesSurfaceSink } from "../../platform/navigation/open-files-surface.ts";
@@ -189,7 +190,7 @@ it("keeps independently visible rows when a session's span remounts under a new 
   expect(rowKeys(remount.container)).toEqual(["second", "first"]);
 });
 
-it("maintains read-row continuity, per-member Files receipts, and zero withdrawals across live handoff and remount", async () => {
+it("maintains read-row continuity and per-member Files receipts across live handoff and remount", async () => {
   const sink = vi.fn();
   const unregister = registerOpenFilesSurfaceSink(sink);
 
@@ -389,4 +390,29 @@ it("maintains read-row continuity, per-member Files receipts, and zero withdrawa
     clearCommandActivities(sessionOutOfOrder);
     unregister();
   }
+});
+
+it("names the unit of a group section's count", () => {
+  const row = (id: string, tool: string, calls?: string[]): ActivitySpanEntry =>
+    ({
+      kind: "tool",
+      key: id,
+      part: {
+        id,
+        tool,
+        toolCallId: calls?.[0] ?? id,
+        ...(calls ? { commandActivity: { calls: calls.map((toolCallId) => ({ toolCallId })) } } : {}),
+      },
+    }) as unknown as ActivitySpanEntry;
+
+  const commands = [row("r1", "command", ["c1"]), row("r2", "command", ["c2"]), row("r3", "command", ["c3"])];
+  expect(formatActivityCountChip(commands, 0, true)).toBe("3 commands");
+  expect(formatActivityCountChip(commands, 0)).toBe("×3");
+  expect(formatActivityCountChip([...commands, row("w", "wait")], 1, true)).toBe("3 commands · 1 wait");
+  // Rows that split one call or fold several are counted as the rows shown.
+  expect(formatActivityCountChip([row("s1", "command", ["c1"]), row("s2", "command", ["c1"])], 0, true)).toBe("2 actions");
+  expect(formatActivityCountChip([row("f1", "command", ["c1", "c2"]), row("f2", "command", ["c3"])], 0, true)).toBe("2 actions");
+  expect(formatActivityCountChip([row("a", "read"), row("b", "command", ["c9"])], 0, true)).toBe("2 actions");
+  expect(formatActivityCountChip([row("only", "command", ["c1"])], 0, true)).toBeNull();
+  expect(formatActivityCountChip([row("w", "wait")], 1, true)).toBe("1 wait");
 });
