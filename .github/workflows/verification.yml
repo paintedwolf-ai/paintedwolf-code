@@ -150,12 +150,25 @@ jobs:
           PYTHONPATH: scripts
         run: python3 -m ci_policy.admission_metadata
 
+      # Restore before the Linux native lane enters its offline namespace.
+      - name: Restore prepared Bialy from main
+        if: matrix.lane == 'native' || matrix.lane == 'native-macos'
+        id: prepared-bialy
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.decide_sidecar_transport restore "$RUNNER_TEMP"
+
       - name: Run verification
         # The lane backstop needs time to report stacks, reap children and publish its digest.
         timeout-minutes: ${{ matrix.step_minutes }}
         env:
           LANE: ${{ matrix.lane }}
           SHARD: ${{ matrix.shard }}
+          PW_PREPARED_DECIDE_DIR: ${{ steps.prepared-bialy.outputs.path }}
+          PW_PREPARED_DECIDE_IMAGE: ${{ steps.prepared-bialy.outputs.image }}
           # Admission runs with loopback networking only, where the runner can isolate it.
           OFFLINE: ${{ (inputs.profile == 'fast' || inputs.profile == 'integration') && runner.os == 'Linux' }}
           PW_CI_PACKAGE_TIMINGS: ${{ needs.plan.outputs.package-timings }}

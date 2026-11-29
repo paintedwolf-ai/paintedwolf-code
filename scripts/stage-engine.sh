@@ -25,10 +25,12 @@ fi
 LOCAL_MODEL=""
 MODE="full"
 RELEASE_BUILD=0
+PREPARED_DECIDE=""
 for arg in "$@"; do
   case "${arg}" in
     --minimal) MODE="minimal" ;;
     --release) RELEASE_BUILD=1 ;;
+    --prepared-decide=publish|--prepared-decide=consume) PREPARED_DECIDE="$arg" ;;
     --with-local-model=e4b|--with-local-model=12b|--with-local-model=26b) LOCAL_MODEL="${arg#*=}" ;;
     *)
       echo "usage: stage-engine.sh [--minimal] [--release] [--with-local-model=e4b|12b|26b]" >&2
@@ -37,6 +39,11 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+if [[ -n "$PREPARED_DECIDE" && ( "${MODE}" != "minimal" || "${RELEASE_BUILD}" == "1" ) ]]; then
+  echo "error: prepared decision sidecars are only for native verification" >&2
+  exit 2
+fi
 
 if [[ "${RELEASE_BUILD}" == "1" && -n "${LYCAON_OPENGREP_CANDIDATE:-}" ]]; then
   echo "error: local Opengrep candidates cannot be used in release packaging" >&2
@@ -186,7 +193,7 @@ echo "stage-engine — building the document core for ${TARGET}" >&2
 bash "${ROOT}/scripts/build-document-core.sh" --output "${DOCUMENT_CORE_BIN}" >/dev/null
 
 echo "stage-engine — building the decision engine for ${TARGET}" >&2
-bash "${ROOT}/scripts/build-decide.sh" "${DECIDE_BIN}"
+bash "${ROOT}/scripts/build-decide.sh" "${DECIDE_BIN}" ${PREPARED_DECIDE:+"$PREPARED_DECIDE"}
 bash "${ROOT}/scripts/stage-decide-heads.sh" "${ENGINE_ROOT}"
 # Cached downloads are private to the build user; an installed app may run as another.
 chmod -R u+rwX,go+rX "${ENGINE_ROOT}/decide/heads"
