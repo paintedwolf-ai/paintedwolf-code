@@ -1,6 +1,9 @@
 """GB08 · Den presentation, feedback readback, and opt-in dev diagnostic package."""
 from .catalog import (
     ALL_GB08_SLOTS,
+    DEN_PRESENTATION_SCENARIOS,
+    DenPresentationScenario,
+    GB08_BASE_COMMIT,
     DEN_SLOTS,
     GB08_FAMILY_IDS,
     GB08_HEADLESS_FAMILY_IDS,
@@ -11,10 +14,7 @@ from .catalog import (
     SLOTS_BY_SELECTOR,
     validate_gb08_catalog,
 )
-from .diagnostic import (
-    DEN_PRESENTATION_SCENARIOS,
-    GB08_BASE_COMMIT,
-    DenPresentationScenario,
+from .feedback_audit import (
     DiagnosticContradiction,
     FeedbackAuditResult,
     audit_refusal_feedback,

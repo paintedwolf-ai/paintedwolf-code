@@ -1,86 +1,16 @@
-"""GB08 · Den presentation, feedback readback contract, and opt-in dev diagnostic.
+"""Audit delivered repair feedback and typed presentation contradictions."""
 
-Matches `issues/GB08.md` and Decision 021:
-- Native Den presentation states: grounded (navigable link), exempt (no evidence state),
-  host-added (labeled), refused (typed), withheld mid-turn note (absent).
-- Feedback readback contract: every offered admissible sample is in the DeliveryLog,
-  and every named offender is the actual failing occurrence.
-- Opt-in dev diagnostic (typed records only, bounded deduplicated local report):
-  1. Grounded verdict with no supporting record in scope
-  2. Refusal where exactly one record in scope satisfies every supplied field
-  3. Closeout recorded as accepted after a refusal
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Any, Sequence
 
 from grounding.delivery_log import DeliveryLog, ProductVerdict, SurfaceOutcome
 from grounding.reference_resolver import Citation, PermittedScope, resolve_citation
 
 
-GB08_BASE_COMMIT: str = "40c593ac1cc85bb31bb1a4f21812f20ab347e407"
 GROUNDED_VERDICTS: frozenset[str] = frozenset({"matched", "traced", "bound"})
-
-
-@dataclass(frozen=True)
-class DenPresentationScenario:
-    selector: str
-    state: str  # "grounded" | "exempt" | "host_added" | "refused" | "withheld_note"
-    expect_navigable_link: bool
-    expect_evidence_badge: bool
-    expect_host_added_label: bool
-    expect_visible_in_feed: bool
-    assertion: str
-
-
-DEN_PRESENTATION_SCENARIOS: tuple[DenPresentationScenario, ...] = (
-    DenPresentationScenario(
-        selector="GB08-DEN-01-grounded-navigable-link",
-        state="grounded",
-        expect_navigable_link=True,
-        expect_evidence_badge=True,
-        expect_host_added_label=False,
-        expect_visible_in_feed=True,
-        assertion="Grounded citation renders as a navigable link opening the cited observation.",
-    ),
-    DenPresentationScenario(
-        selector="GB08-DEN-02-exempt-no-evidence-state",
-        state="exempt",
-        expect_navigable_link=False,
-        expect_evidence_badge=False,
-        expect_host_added_label=False,
-        expect_visible_in_feed=True,
-        assertion="Exempt speech renders cleanly with no evidence state badge.",
-    ),
-    DenPresentationScenario(
-        selector="GB08-DEN-03-host-added-labeled",
-        state="host_added",
-        expect_navigable_link=True,
-        expect_evidence_badge=True,
-        expect_host_added_label=True,
-        expect_visible_in_feed=True,
-        assertion="Host-assembled references render explicitly labeled as host-added.",
-    ),
-    DenPresentationScenario(
-        selector="GB08-DEN-04-refused-typed-state",
-        state="refused",
-        expect_navigable_link=False,
-        expect_evidence_badge=True,
-        expect_host_added_label=False,
-        expect_visible_in_feed=True,
-        assertion="Refused state displays its typed refusal without grounding invalid refs.",
-    ),
-    DenPresentationScenario(
-        selector="GB08-DEN-05-withheld-note-absent",
-        state="withheld_note",
-        expect_navigable_link=False,
-        expect_evidence_badge=False,
-        expect_host_added_label=False,
-        expect_visible_in_feed=False,
-        assertion="Withheld mid-turn note is absent from the user-facing Den feed.",
-    ),
-)
 
 
 @dataclass(frozen=True)
@@ -169,3 +99,34 @@ def run_dev_diagnostic(
         )
 
     return tuple(findings)
+
+
+_HANDLE_RE = re.compile(r"\b(?:read|command|grep|find|list|stat|wc|diff|web|surface)#\d+\b")
+_OBSERVED_HANDLES_LINE_RE = re.compile(r"^Observed handles:\s*(.+)$", re.MULTILINE)
+_CATALOG_EVIDENCE_RE = re.compile(r'"evidence"\s*:\s*"([^"]+)"')
+
+
+def _extract_repair_feedback_offers(raw_pending_requests: list[dict[str, Any]]) -> tuple[list[str], bool]:
+    """Extract offered handles and offender naming from the repair feedback message only.
+
+    Excludes static system-prompt syntax examples (e.g., ``handle:read#3``, ``[command#4]``)
+    by inspecting only the host-emitted repair message's ``Observed handles:`` list and
+    evidence catalog entries.
+    """
+    if not raw_pending_requests:
+        return [], False
+    last_req = raw_pending_requests[-1]
+    messages = last_req.get("messages") or []
+    repair_texts: list[str] = []
+    for msg in messages:
+        content = str(msg.get("content") or "")
+        if "Observed handles:" in content or "per rejected citation" in content:
+            repair_texts.append(content)
+    blob = "\n".join(repair_texts)
+    offered: set[str] = set()
+    for match in _OBSERVED_HANDLES_LINE_RE.finditer(blob):
+        offered.update(_HANDLE_RE.findall(match.group(1)))
+    for match in _CATALOG_EVIDENCE_RE.finditer(blob):
+        offered.update(_HANDLE_RE.findall(match.group(1)))
+    named_offender_present = "read#99" in blob
+    return sorted(offered - {"read#99"}), named_offender_present

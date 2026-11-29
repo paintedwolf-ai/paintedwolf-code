@@ -12,8 +12,7 @@ from grounding.delivery_log import GROUNDED_VERDICTS, ProductVerdict, SurfaceOut
 from grounding.friction_probe import probe_store_db
 from grounding.reference_resolver import Citation, PermittedScope
 from grounding.sidecar_driver import IsolatedSidecarProcess, ScriptedTurn, run_scripted_session
-from .diagnostic import audit_refusal_feedback, run_dev_diagnostic
-from .pilot import _extract_repair_feedback_offers
+from .feedback_audit import _extract_repair_feedback_offers, audit_refusal_feedback, run_dev_diagnostic
 from .execution_plan import GB08RunUnit
 
 
