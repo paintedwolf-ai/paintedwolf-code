@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -46,7 +47,7 @@ func TestCurrentProgressSnapshotUsesRootStoreIndependentlyOfHistory(t *testing.T
 	)
 	progresstest.SeedRows(t, store, "child", progress.RowSpec{Label: "Wrong scope"})
 
-	closure := progressclosure.New()
+	closure := progressclosure.New(workerrecords.New(testdbfixture.Open(t, "worker-progress.db")))
 	closure.SetProgress(store)
 	closure.SetNames(staticJobNames{"worker-one": {Worker: "scout", Handle: "scout#1"}})
 	closure.Arm(t.Context(), "root", "worker-one")
