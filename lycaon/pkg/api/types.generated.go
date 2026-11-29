@@ -9755,7 +9755,7 @@ type UpdateSourceChatLocationRequest struct {
 
 // UpdateStandingWatchRequest
 type UpdateStandingWatchRequest struct {
-	Revision             int                  `json:"revision,omitempty"`
+	Revision             int                  `json:"revision"`
 	Name                 *string              `json:"name,omitempty"`
 	Prompt               *string              `json:"prompt,omitempty"`
 	Conditions           []WatchCondition     `json:"conditions,omitempty"`
@@ -9785,7 +9785,7 @@ type UpdateVerifySettingsRequest struct {
 
 // UpdateWatchDeliveryRequest
 type UpdateWatchDeliveryRequest struct {
-	Delivery string `json:"delivery,omitempty"`
+	Delivery string `json:"delivery"`
 }
 
 // UpdateWebResearchProviderRequest

@@ -659,6 +659,8 @@ components:
     UpdateStandingWatchRequest:
       x-go-generate: true
       type: object
+      required:
+      - revision
       additionalProperties: false
       properties:
         revision:
@@ -738,6 +740,8 @@ components:
     UpdateWatchDeliveryRequest:
       x-go-generate: true
       type: object
+      required:
+      - delivery
       additionalProperties: false
       properties:
         delivery:
