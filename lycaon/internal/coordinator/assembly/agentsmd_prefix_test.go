@@ -2,7 +2,6 @@ package assembly
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -29,12 +28,18 @@ func testPolicyMsg(rootID, path, content string) api.Message {
 }
 
 func TestSplitPreHistoryAgentsMDPolicies(t *testing.T) {
-	sess := &api.Session{ID: "s1", WorkspaceRootID: "r1"}
+	t.Run("absent active root keeps policy in the tail", func(t *testing.T) {
+		root := testPolicyMsg("r1", "AGENTS.md", "root")
+		pre, tail := splitPreHistoryAgentsMDPolicies(AgentsMDPolicyDelivery{Messages: []api.Message{root}})
+		if len(pre) != 0 || len(tail) != 1 || tail[0].ID != root.ID {
+			t.Fatalf("pre = %+v, tail = %+v, want the root in tail", pre, tail)
+		}
+	})
 
 	t.Run("root and overlay without nested lift together", func(t *testing.T) {
 		rootMsg := testPolicyMsg("r1", "AGENTS.md", "root")
 		overlayMsg := testPolicyMsg("r1", ".paintedwolf/AGENTS.md", "overlay")
-		pre, tail := splitPreHistoryAgentsMDPolicies(sess, AgentsMDPolicyDelivery{
+		pre, tail := splitPreHistoryAgentsMDPolicies(AgentsMDPolicyDelivery{
 			Messages:     []api.Message{rootMsg, overlayMsg},
 			ActiveRootID: "r1",
 		})
@@ -50,9 +55,10 @@ func TestSplitPreHistoryAgentsMDPolicies(t *testing.T) {
 		rootMsg := testPolicyMsg("r1", "AGENTS.md", "root")
 		nestedMsg := testPolicyMsg("r1", "sub/AGENTS.md", "nested")
 		overlayMsg := testPolicyMsg("r1", ".paintedwolf/AGENTS.md", "overlay")
-		pre, tail := splitPreHistoryAgentsMDPolicies(sess, AgentsMDPolicyDelivery{
-			Messages:     []api.Message{rootMsg, nestedMsg, overlayMsg},
-			ActiveRootID: "r1",
+		pre, tail := splitPreHistoryAgentsMDPolicies(AgentsMDPolicyDelivery{
+			ActiveRootHasNested: true,
+			Messages:            []api.Message{rootMsg, nestedMsg, overlayMsg},
+			ActiveRootID:        "r1",
 		})
 		if len(pre) != 1 || pre[0].ID != rootMsg.ID {
 			t.Fatalf("pre = %+v, want [root]", pre)
@@ -72,7 +78,7 @@ func TestSplitPreHistoryAgentsMDPolicies(t *testing.T) {
 			TrustTier: api.ContentTrustTierTrusted,
 			Content:   "unavailable",
 		}
-		pre, tail := splitPreHistoryAgentsMDPolicies(sess, AgentsMDPolicyDelivery{
+		pre, tail := splitPreHistoryAgentsMDPolicies(AgentsMDPolicyDelivery{
 			Messages:     []api.Message{r1Root, r2Root, diag},
 			ActiveRootID: "r1",
 		})
@@ -102,8 +108,9 @@ func TestBuildCompletionMessagesPlacesRootPolicyBeforeHistoryAndAfterStanding(t 
 	overlayPolicy := testPolicyMsg("r1", ".paintedwolf/AGENTS.md", "Overlay policy: override.")
 	deps.AgentsMD.Policies = func(context.Context, *api.Session, []api.Message) (AgentsMDPolicyDelivery, error) {
 		return AgentsMDPolicyDelivery{
-			Messages:     []api.Message{rootPolicy, nestedPolicy, overlayPolicy},
-			ActiveRootID: "r1",
+			ActiveRootHasNested: true,
+			Messages:            []api.Message{rootPolicy, nestedPolicy, overlayPolicy},
+			ActiveRootID:        "r1",
 		}, nil
 	}
 	eng.SetDeps(deps)
@@ -140,8 +147,9 @@ func TestBuildCompletionMessagesPlacesRootPolicyBeforeHistoryAndAfterStanding(t 
 		case overlayPolicy.ID:
 			overlayIdx = i
 		}
-		if m.ID == rootPolicy.ID && strings.Contains(m.Content, "Data from project") {
-			t.Fatalf("project policy should keep developer authority without data header: %q", m.Content)
+		if m.ID == rootPolicy.ID && (m.Role != api.MessageRoleSystem || m.Origin != api.MessageOriginProject ||
+			m.Authority != api.ContentAuthorityDeveloper || m.TrustTier != api.ContentTrustTierTrusted) {
+			t.Fatalf("root policy lost its role, origin, authority, or trust: %+v", m)
 		}
 	}
 	if standingIdx < 0 || rootIdx < 0 || historyIdx < 0 || nestedIdx < 0 || overlayIdx < 0 {

@@ -294,7 +294,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	if err != nil {
 		return nil, err
 	}
-	preHistoryPolicies, tailPolicies := splitPreHistoryAgentsMDPolicies(sess, policyDelivery)
+	preHistoryPolicies, tailPolicies := splitPreHistoryAgentsMDPolicies(policyDelivery)
 	if len(preHistoryPolicies) > 0 {
 		out = append(out, preHistoryPolicies...)
 		lastStableIdx = len(out) - 1

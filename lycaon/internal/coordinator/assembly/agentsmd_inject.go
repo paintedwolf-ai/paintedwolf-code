@@ -50,58 +50,21 @@ func (e *turnContextAssembler) agentsMDRootInject(ctx context.Context, sess *api
 
 // splitPreHistoryAgentsMDPolicies lifts the active root's stable policy blocks
 // before history when doing so preserves jurisdiction and nested/overlay order.
-func splitPreHistoryAgentsMDPolicies(sess *api.Session, delivery AgentsMDPolicyDelivery) (preHistory, tail []api.Message) {
-	if len(delivery.Messages) == 0 {
-		return nil, nil
-	}
-	activeRootID := resolveActivePolicyRootID(sess, delivery)
+func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery) (preHistory, tail []api.Message) {
+	activeRootID := delivery.ActiveRootID
 	if activeRootID == "" {
 		return nil, delivery.Messages
 	}
 	overlayRel := settingsoverlay.Rel("AGENTS.md")
-	hasNestedForActiveRoot := delivery.ActiveRootHasNested
-	if !hasNestedForActiveRoot {
-		for _, msg := range delivery.Messages {
-			rootID, path, ok := projectPolicyLocation(msg)
-			if ok && rootID == activeRootID && path != "AGENTS.md" && path != overlayRel {
-				hasNestedForActiveRoot = true
-				break
-			}
-		}
-	}
 	for _, msg := range delivery.Messages {
 		rootID, path, ok := projectPolicyLocation(msg)
-		if ok && rootID == activeRootID && (path == "AGENTS.md" || (path == overlayRel && !hasNestedForActiveRoot)) {
+		if ok && rootID == activeRootID && (path == "AGENTS.md" || (path == overlayRel && !delivery.ActiveRootHasNested)) {
 			preHistory = append(preHistory, msg)
 			continue
 		}
 		tail = append(tail, msg)
 	}
 	return preHistory, tail
-}
-
-func resolveActivePolicyRootID(sess *api.Session, delivery AgentsMDPolicyDelivery) string {
-	if id := strings.TrimSpace(delivery.ActiveRootID); id != "" {
-		return id
-	}
-	if sess != nil {
-		if id := strings.TrimSpace(sess.WorkspaceRootID); id != "" {
-			return id
-		}
-	}
-	singleRoot := ""
-	for _, msg := range delivery.Messages {
-		rootID, _, ok := projectPolicyLocation(msg)
-		if !ok {
-			continue
-		}
-		if singleRoot == "" {
-			singleRoot = rootID
-		} else if singleRoot != rootID {
-			return ""
-		}
-	}
-	return singleRoot
 }
 
 func projectPolicyLocation(msg api.Message) (string, string, bool) {
