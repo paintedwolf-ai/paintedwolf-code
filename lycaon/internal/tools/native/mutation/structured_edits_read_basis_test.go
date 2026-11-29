@@ -62,6 +62,10 @@ func (a testEditorAdapter) RememberAgentReadSpans(projectID, sessionID string, d
 	a.service.RememberAgentReadSpans(projectID, sessionID, doc.ID, doc.Revision, spans)
 }
 
+func (a testEditorAdapter) RememberAgentReadBytes(projectID, sessionID string, doc tools.EditorDocumentText, source documentcore.ReadSource, start, end int64) {
+	a.service.RememberAgentReadBytes(projectID, sessionID, doc.ID, doc.Revision, source, start, end)
+}
+
 func (a testEditorAdapter) AdvanceAgentRead(projectID, sessionID string, frozen *tools.AgentReadBases, edit tools.EditorDocumentEdit, doc tools.EditorDocumentText) {
 	if doc.Text == strings.ReplaceAll(edit.Content, "\r\n", "\n") {
 		if !doc.ReadWhole {

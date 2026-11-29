@@ -79,6 +79,9 @@ func (s *stubEditorDocs) RememberAgentReadSpans(_ string, sessionID string, doc 
 	s.readSpansCalled++
 }
 
+func (*stubEditorDocs) RememberAgentReadBytes(string, string, tools.EditorDocumentText, documentcore.ReadSource, int64, int64) {
+}
+
 func (s *stubEditorDocs) AdvanceAgentRead(projectID, sessionID string, frozen *tools.AgentReadBases, edit tools.EditorDocumentEdit, doc tools.EditorDocumentText) {
 	if doc.Text == strings.ReplaceAll(edit.Content, "\r\n", "\n") {
 		s.RememberAgentRead(projectID, sessionID, doc)

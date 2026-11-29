@@ -22,6 +22,7 @@ var commandExternalStartRefs = map[string][]string{
 var commandReadCreditMethods = map[string]bool{
 	"(" + toolsPkg + ".EditorDocuments).RememberAgentRead":      true,
 	"(" + toolsPkg + ".EditorDocuments).RememberAgentReadSpans": true,
+	"(" + toolsPkg + ".EditorDocuments).RememberAgentReadBytes": true,
 }
 
 var commandDoors = []invariants.Invariant{{
@@ -54,8 +55,7 @@ var commandDoors = []invariants.Invariant{{
 	},
 }, {
 	// BB10 I13: Portable Command evaluator and runtime packages never credit
-	// editor read bases directly; command output delivery credits read spans
-	// only through tools.RememberCommandSourceDelivery.
+	// editor read bases directly; only the delivery helpers may grant read credit.
 	Name: "command-read-credit-through-delivery-bridge",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/tools", "RememberCommandSourceDelivery"),
@@ -77,7 +77,7 @@ var commandDoors = []invariants.Invariant{{
 					if !ok || !commandReadCreditMethods[fn.FullName()] {
 						return true
 					}
-					r.Report("%s calls %s directly: Portable Command read credit must route through tools.RememberCommandSourceDelivery",
+					r.Report("%s calls %s directly: Portable Command read credit must route through the tools delivery helpers",
 						f.Site(sel.Pos()), fn.FullName())
 					return true
 				})
