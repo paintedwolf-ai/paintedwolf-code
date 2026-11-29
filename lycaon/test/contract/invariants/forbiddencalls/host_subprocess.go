@@ -203,15 +203,16 @@ func platformFindings(r *invariants.Run, roots []string) []string {
 		if platformFileSuffix(path.Base(f.Rel)) {
 			findings = append(findings, f.Rel+": platform-suffixed file")
 		}
-		if platformBuildConstraint(f.Syntax()) {
+		syntax := f.Syntax()
+		if platformBuildConstraint(syntax) {
 			findings = append(findings, f.Rel+": platform build constraint")
 		}
-		f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
+		f.Selectors(syntax, func(sel *ast.SelectorExpr, pkg, name string) {
 			if pkg == "runtime" && (name == "GOOS" || name == "GOARCH") {
 				findings = append(findings, fmt.Sprintf("%s: runtime.%s check", r.Go().Position(sel.Pos()), name))
 			}
 		})
-		ast.Inspect(f.AST, func(n ast.Node) bool {
+		ast.Inspect(syntax, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.BinaryExpr:
 				if node.Op == token.EQL || node.Op == token.NEQ {

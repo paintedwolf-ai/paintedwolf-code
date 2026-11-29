@@ -69,8 +69,8 @@ func indexTypedFuncBodies(prog *invariants.Program) map[*types.Func]typedFuncBod
 		if pkg == nil || pkg.Info == nil {
 			continue
 		}
-		for _, f := range pkg.Files {
-			for _, decl := range f.AST.Decls {
+		for _, syntax := range pkg.Syntax() {
+			for _, decl := range syntax.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok || fn.Body == nil {
 					continue
@@ -571,8 +571,8 @@ func checkPortablePythonWorkspaceMounts(r *invariants.Run) {
 
 	pkgs := r.TypedPackages("internal/pythonruntime", "internal/portablepython")
 	for _, pkg := range pkgs {
-		for _, f := range pkg.Files {
-			for _, decl := range f.AST.Decls {
+		for _, syntax := range pkg.Syntax() {
+			for _, decl := range syntax.Decls {
 				fnDecl, ok := decl.(*ast.FuncDecl)
 				if !ok || fnDecl.Body == nil {
 					continue

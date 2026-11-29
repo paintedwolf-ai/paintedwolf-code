@@ -85,8 +85,8 @@ func checkPythonVerificationScope(r *invariants.Run) {
 		r.Fatalf("image verifier result must be a private package type")
 	}
 	proof := named.Obj()
-	for _, file := range pkg.Files {
-		for _, decl := range file.AST.Decls {
+	for _, syntax := range pkg.Syntax() {
+		for _, decl := range syntax.Decls {
 			fn, isFunc := decl.(*ast.FuncDecl)
 			region := ast.Node(decl)
 			if isFunc {
