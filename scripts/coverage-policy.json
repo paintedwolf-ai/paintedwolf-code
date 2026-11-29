@@ -74,6 +74,10 @@
       "portable Python receipt grading": {
         "start": "scripts/portable-python-qual/paired",
         "pattern": "test_receipt_grader.py"
+      },
+      "portable Python PDF acceptance": {
+        "start": "scripts/portable-python-qual/py10",
+        "pattern": "test_pdf_render_qualification.py"
       }
     }
   }
