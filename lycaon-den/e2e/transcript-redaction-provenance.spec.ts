@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import {
   apiSeedSessionTranscript, bootstrapChatSession, settledChatSessionId,
-  transcriptMessages, webE2e,
+  transcriptMessages, modelIndependentWebE2e,
 } from "./helpers.ts";
 
 const mask = "[REDACTED]";
@@ -22,7 +22,7 @@ async function checkProjection(page: Page) {
   await expect(stream.locator(".den-redaction-mark")).toHaveCount(1);
 }
 
-webE2e("live and reloaded transcript preserve host-stamped spans beside literal model markup", async ({ page, request }) => {
+modelIndependentWebE2e("live and reloaded transcript preserve host-stamped spans beside literal model markup", async ({ page, request }) => {
   await bootstrapChatSession(page, request);
   const session = await settledChatSessionId(page);
   await apiSeedSessionTranscript(request, session, transcriptMessages([
