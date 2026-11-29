@@ -30,6 +30,7 @@ import (
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitengine"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/socketref"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
@@ -417,7 +418,7 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 			}
 		}
 
-		// An absent host agent does not establish a cause for the remote failure.
+		// The host may still discover an agent through its platform session service.
 		t.Setenv("SSH_AUTH_SOCK", "")
 		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
 		noAgentGit := p.withClientAt(t, gitDir, programModel(map[string]any{
@@ -428,8 +429,10 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, noAgentGit, "run the program")
 
 		noAgentRaw := rawToolResult(t, p.h, noAgentGit.session, "program-1")
-		if strings.Contains(noAgentRaw, "SSH_AGENT_UNAVAILABLE") || strings.Contains(noAgentRaw, "SANDBOX_TRY_SOCKET_PATH") || strings.Contains(noAgentRaw, "SSH_AGENT_IDENTITIES_REQUESTED") {
-			t.Fatalf("mediated git absent agent unexpected result:\n%s", noAgentRaw)
+		hasPlatformAgent := gitexec.HostSSHAgentSocket(t.Context()) != ""
+		if strings.Contains(noAgentRaw, "SSH_AGENT_UNAVAILABLE") || strings.Contains(noAgentRaw, "SANDBOX_TRY_SOCKET_PATH") ||
+			strings.Contains(noAgentRaw, "SSH_AGENT_IDENTITIES_REQUESTED") != hasPlatformAgent {
+			t.Fatalf("managed Git signing witness disagrees with the platform agent setting:\n%s", noAgentRaw)
 		}
 
 		// Verify socketref import remains live for helper parity.
