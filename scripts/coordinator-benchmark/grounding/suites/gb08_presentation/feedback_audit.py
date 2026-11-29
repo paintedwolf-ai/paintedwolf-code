@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
-from typing import Any, Sequence
+from typing import Sequence
 
 from grounding.delivery_log import DeliveryLog, ProductVerdict, SurfaceOutcome
 from grounding.reference_resolver import Citation, PermittedScope, resolve_citation
@@ -99,34 +98,3 @@ def run_dev_diagnostic(
         )
 
     return tuple(findings)
-
-
-_HANDLE_RE = re.compile(r"\b(?:read|command|grep|find|list|stat|wc|diff|web|surface)#\d+\b")
-_OBSERVED_HANDLES_LINE_RE = re.compile(r"^Observed handles:\s*(.+)$", re.MULTILINE)
-_CATALOG_EVIDENCE_RE = re.compile(r'"evidence"\s*:\s*"([^"]+)"')
-
-
-def _extract_repair_feedback_offers(raw_pending_requests: list[dict[str, Any]]) -> tuple[list[str], bool]:
-    """Extract offered handles and offender naming from the repair feedback message only.
-
-    Excludes static system-prompt syntax examples (e.g., ``handle:read#3``, ``[command#4]``)
-    by inspecting only the host-emitted repair message's ``Observed handles:`` list and
-    evidence catalog entries.
-    """
-    if not raw_pending_requests:
-        return [], False
-    last_req = raw_pending_requests[-1]
-    messages = last_req.get("messages") or []
-    repair_texts: list[str] = []
-    for msg in messages:
-        content = str(msg.get("content") or "")
-        if "Observed handles:" in content or "per rejected citation" in content:
-            repair_texts.append(content)
-    blob = "\n".join(repair_texts)
-    offered: set[str] = set()
-    for match in _OBSERVED_HANDLES_LINE_RE.finditer(blob):
-        offered.update(_HANDLE_RE.findall(match.group(1)))
-    for match in _CATALOG_EVIDENCE_RE.finditer(blob):
-        offered.update(_HANDLE_RE.findall(match.group(1)))
-    named_offender_present = "read#99" in blob
-    return sorted(offered - {"read#99"}), named_offender_present

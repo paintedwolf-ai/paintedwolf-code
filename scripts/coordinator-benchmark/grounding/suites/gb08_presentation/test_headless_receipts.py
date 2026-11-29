@@ -42,7 +42,7 @@ class HeadlessReceipts(unittest.TestCase):
             url="", artifact_id="", call_id="file1", fixture_provenance="host", shape="file_region",
         )
 
-    def invoke(self, prefix, handler, *, grounding=None, content="fixture closeout", delivery=(), after=None):
+    def invoke(self, prefix, handler, *, grounding=None, content="fixture closeout", delivery=(), after=None, pending=()):
         unit = self.units[prefix]
         state = self.ready if after is None else after
 
@@ -60,7 +60,7 @@ class HeadlessReceipts(unittest.TestCase):
                 for record in records
             )
             closeout = () if grounding is None else ({"grounding": grounding, "content": content},)
-            return SidecarRunArtifact(sid, None, (), (), (), DeliveryLog(records), product, closeout)
+            return SidecarRunArtifact(sid, None, pending, (), (), DeliveryLog(records), product, closeout)
 
         with (
             patch.object(headless_slots, "probe_store_db", side_effect=[self.ready, state] * 2),
@@ -150,6 +150,56 @@ class HeadlessReceipts(unittest.TestCase):
         self.assertEqual(ungrounded["divergences"], ["expected_grounded_closeout_traced"])
         escaped = self.invoke("P02-04", run, grounding=typed, content="&lt;a href='fixture'&gt;link&lt;/a&gt;")
         self.assertTrue(escaped["passed"])
+
+    def test_feedback_audit_matches_full_typed_offender_and_retains_untyped_rendered_sample(self):
+        run = headless_slots._run_feedback_slot
+        rendered = {
+            "id": "nudge", "host_signal_id": "coordinator.citation.grounding",
+            "content": "Observed handles: read#1. Refused read#99:99.",
+        }
+        projection = ({"messages": [
+            rendered, {"id": "other", "content": "Observed handles: read#41."},
+        ]},)
+        for prefix, identity in (
+            ("P03-01", "read#99:99"), ("P03-02", "app.go:99"),
+            ("P03-03", 'read#1 app.go:3 ("nonexistent_symbol()")'), ("P03-04", "wrong.go:3"),
+        ):
+            with self.subTest(slot=prefix):
+                audit = {"checks": [{"kind": "citation", "status": "failed", "failed": [identity]}]}
+                result = self.invoke(prefix, run, grounding=audit, pending=projection)
+                feedback = result["feedback_audit"]
+                self.assertTrue(feedback["offender_verified"])
+                self.assertEqual(feedback["observed_offenders"], [identity])
+                self.assertEqual(feedback["status"], "unverifiable_by_type")
+                self.assertEqual(feedback["reason_codes"], ["feedback_offered_handles_not_exposed"])
+                self.assertEqual(feedback["rendered_feedback"], [
+                    {"message_id": rendered["id"], "content": rendered["content"]},
+                ])
+                self.assertFalse(result["passed"])
+
+    def test_rendered_offender_cannot_cover_a_lossy_or_incorrect_typed_identity(self):
+        run = headless_slots._run_feedback_slot
+        pending = ({"messages": [{
+            "id": "nudge", "host_signal_id": "coordinator.citation.grounding", "content": "Refused read#99:99.",
+        }]},)
+        cases = (
+            (":99", ["offender_identity_not_exposed"], []),
+            ("read#99:98", [], ["read#99:98"]),
+            ("read#999:99", [], ["read#999:99"]),
+        )
+        for key, extra_reasons, wrong in cases:
+            with self.subTest(typed=key):
+                grounding = {"checks": [{"kind": "citation", "status": "failed", "failed": [key]}]}
+                result = self.invoke("P03-01", run, grounding=grounding, pending=pending)
+                feedback = result["feedback_audit"]
+                self.assertFalse(feedback["offender_verified"])
+                self.assertEqual(feedback["reason_codes"], ["feedback_offered_handles_not_exposed", *extra_reasons])
+                self.assertEqual(feedback["misnamed_offenders"], wrong)
+                self.assertEqual("typed_feedback_offender_mismatch" in result["divergences"], bool(wrong))
+        repaired = {"checks": [{"kind": "citation", "status": "passed", "matched": ["read#1:3"]}]}
+        result = self.invoke("P03-01", run, grounding=repaired, pending=pending)
+        self.assertFalse(result["feedback_audit"]["offender_verified"])
+        self.assertIn("offender_identity_not_exposed", result["feedback_audit"]["reason_codes"])
 
     def test_full_runner_keeps_native_plan_separate_from_headless_receipts(self):
         sidecar = MagicMock()
