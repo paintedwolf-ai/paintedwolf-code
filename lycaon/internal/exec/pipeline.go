@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -449,13 +450,17 @@ func waitWiredStages(runCtx context.Context, wired []wiredStage) (timedOut bool,
 	waitErrs = make([]error, len(wired))
 	waitDone := make(chan struct{})
 	go func() {
+		var stages sync.WaitGroup
 		for i := range wired {
-			if wired[i].guard != nil {
-				waitErrs[i] = wired[i].guard.wait(wired[i].cmd)
-			} else {
-				waitErrs[i] = wired[i].cmd.Wait()
-			}
+			stages.Go(func() {
+				if wired[i].guard != nil {
+					waitErrs[i] = wired[i].guard.wait(wired[i].cmd)
+				} else {
+					waitErrs[i] = wired[i].cmd.Wait()
+				}
+			})
 		}
+		stages.Wait()
 		close(waitDone)
 	}()
 	select {

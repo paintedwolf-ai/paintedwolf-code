@@ -8,15 +8,16 @@ import (
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
 // Command builds the process for the selected confinement boundary.
-func Command(
-	ctx context.Context,
-	self, name string,
-	args []string,
-	c Confinement,
-) (*exec.Cmd, func(), error) {
+func Command(ctx context.Context, self, name string, args []string, c Confinement) (*exec.Cmd, func(), error) {
+	return CommandWithLaunchMark(ctx, self, name, args, c, sandboxmark.Launch{})
+}
+
+// CommandWithLaunchMark adds the host's private process attribution mark.
+func CommandWithLaunchMark(ctx context.Context, self, name string, args []string, c Confinement, mark sandboxmark.Launch) (*exec.Cmd, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, func() {}, err
 	}
@@ -44,6 +45,7 @@ func Command(
 		if err != nil {
 			return nil, func() {}, err
 		}
+		profile += sandboxMarkerRule(mark.Path())
 		if err := ctx.Err(); err != nil {
 			return nil, func() {}, err
 		}
@@ -113,4 +115,12 @@ func Command(
 		}
 	}
 	return cmd, cleanup, nil
+}
+
+// sandboxMarkerRule admits only an individual read-only ownership marker.
+func sandboxMarkerRule(path string) string {
+	if path == "" {
+		return ""
+	}
+	return "(allow file-write-data (literal " + sbplString(path) + "))\n"
 }
