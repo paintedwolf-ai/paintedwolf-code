@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
@@ -144,9 +145,19 @@ func TestGitSavesDraftsExactlyForFormsThatReadTheTree(t *testing.T) {
 	for _, name := range sortedForms(formInvocations) {
 		invocation := formInvocations[name]
 		t.Run(strings.ReplaceAll(name, " ", "-"), func(t *testing.T) {
+			start := time.Now()
 			h, drafts, events := draftHarness(t)
 			drafts.Type("notes.txt", "typed by the person\n")
+			fixtureElapsed := time.Since(start)
+
+			start = time.Now()
 			h.exec(invocation.argv...)
+			commandElapsed := time.Since(start)
+
+			start = time.Now()
+			defer func() {
+				t.Logf("TE05 fixture=%s command=%s observations=%s", fixtureElapsed, commandElapsed, time.Since(start))
+			}()
 			launches, saves := events.count("launch"), events.count("save")
 			if launches == 0 {
 				if !invocation.unlaunched {
