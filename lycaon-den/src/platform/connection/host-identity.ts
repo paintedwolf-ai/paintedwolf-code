@@ -4,6 +4,7 @@ import { createSignal } from "solid-js";
 import { major as semverMajor, valid as validSemver } from "semver";
 import { API_CONTRACT_VERSION } from "../../api/operations.generated.ts";
 import type { HostCapability, HostInfo } from "../../api/types.ts";
+import { noteContinuationHostBoot } from "../../notices/continuation-notices.ts";
 
 const [hostInfo, setHostInfo] = createSignal<HostInfo | null>(null);
 
@@ -59,6 +60,7 @@ export function incompatibleHost(): HostInfo | null {
 export function noteHostInfo(info: HostInfo): HostInfoNote {
   const hostChanged = lastHostId !== null && lastHostId !== info.host_id;
   lastHostId = info.host_id;
+  if (contractCompatible(info.contract_version)) noteContinuationHostBoot(info.host_id, info.boot_id);
   setHostInfo(info);
   return { hostChanged, compatible: contractCompatible(info.contract_version) };
 }

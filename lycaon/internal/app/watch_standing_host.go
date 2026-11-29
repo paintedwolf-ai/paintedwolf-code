@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/people"
@@ -305,10 +306,23 @@ func dispatchStandingWatchRun(
 		},
 	}
 	runCtx := people.WithoutCaller(context.WithoutCancel(ctx))
+	runCtx, releaseOutcome := actionoutcome.Producer(runCtx)
 	wg.Add(1)
 	go func(sid string) {
 		defer wg.Done()
-		resp, runErr := b.sessions.Manager.Submissions.HostTurnWithAdmission(runCtx, sid, sessionstore.PromptSubmissionOriginLoopWake, in, nil)
+		defer releaseOutcome()
+		var resp *promptresult.Result
+		dispatch := func(ctx context.Context) error {
+			var err error
+			resp, err = b.sessions.Manager.Submissions.HostTurnWithAdmission(ctx, sid, sessionstore.PromptSubmissionOriginLoopWake, in, nil)
+			return err
+		}
+		var runErr error
+		if runtime := b.sessions.Manager.Coordinator.Runtime; runtime != nil {
+			runErr = runtime.CoordinatorLoop().Nudges.RunWatchWake(runCtx, sid, "standing_watch", dispatch)
+		} else {
+			runErr = dispatch(runCtx)
+		}
 		switch {
 		case errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
 			_ = engine.SettleRun(runCtx, sid, watch.RunFenced)

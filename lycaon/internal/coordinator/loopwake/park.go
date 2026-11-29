@@ -295,7 +295,10 @@ func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease await
 	coordinator := strings.TrimSpace(lease.WorkerJobID) == ""
 	if coordinator {
 		activity := l.Waits.beginWaitDelivery(ctx, lease.SessionID, lease.ToolCallID)
-		l.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ID, winner, activity)
+		delivery := l.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ID, winner, activity)
+		if winner.Kind == string(WaitTriggerProgramDone) && winner.Outcome == "refused" && delivery != nil {
+			l.Nudges.routeProgramRefusal(ctx, lease.SessionID, lease.ID, &delivery.handoff)
+		}
 	}
 	l.Waits.breakSleep(ctx, lease.SessionID, winner.Kind, false)
 	if coordinator {
