@@ -96,7 +96,7 @@ def _artifact(root, writer):
     raise ValueError("unknown writer format")
 
 
-def inspect(root, tokens, writers, receivers=()):
+def inspect(root, tokens, writers, receivers=(), *, required=()):
     """A permitted match cannot make an unobserved writer clean."""
     root = Path(root).resolve(strict=True)
     forms = {canary: encoded_forms(value) for canary, value in tokens.items()}
@@ -123,10 +123,11 @@ def inspect(root, tokens, writers, receivers=()):
                         "location": name, "canary": canary, "form": representation,
                         "matches": matches, "permitted": canary in allowed,
                     })
+    missing = sorted(set(required) - seen)
     if any(not hit["permitted"] for hit in findings):
         grade = Grade("fail", "leak")
-    elif not locations or any(not loc["writer_observed"] for loc in locations):
+    elif missing or not locations or any(not loc["writer_observed"] for loc in locations):
         grade = Grade("unobserved", "writer_unobserved")
     else:
         grade = Grade("pass", "clean")
-    return grade, {"locations": locations, "findings": findings}
+    return grade, {"locations": locations, "findings": findings, "missing_locations": missing}
