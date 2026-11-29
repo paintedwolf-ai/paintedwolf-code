@@ -28,6 +28,7 @@ import { findMatchingActivityToolEntry, formatActivityCountChip } from "../../ch
 
 export type ActivitySpanCardProps = {
   label: string;
+  activeHeadline?: string;
   sequence?: string;
   entries: readonly ActivitySpanEntry[];
   layout: TranscriptLayout;
@@ -130,7 +131,7 @@ function ActivitySpanEntryRow(props: {
 export function ActivitySpanCard(props: ActivitySpanCardProps) {
   const entries = () => props.entries;
   const asSection = () => props.chrome === "section";
-  const label = () => formatSentenceCase(props.label);
+  const label = () => props.activeHeadline?.trim() || formatSentenceCase(props.label);
   const { bindTranscriptEntry } = useTranscriptEntry(() => {
     const key = props.entryKey?.trim();
     if (!key) return { sessionId: props.sessionId, skipFade: asSection() };
