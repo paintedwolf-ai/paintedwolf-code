@@ -1,9 +1,10 @@
-import { For, Show, createMemo, createSignal, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
 import { attachmentKindGlyph } from "../../chat/composer/composer-attachments.ts";
 import type { LaunchChip } from "../../home/launch/home-launch-model.ts";
 import { homeLaunches } from "../../home/launch/home-launches.ts";
 import { launchNotice, launchStepText, saveNotice, type LaunchAction, type LaunchNotice } from "../../home/launch/launch-status.ts";
+import { useResidentInteractive } from "../../ui/resident-presence-context.tsx";
 import type { HomeLaunchController } from "../shell/home-launch-controller.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
@@ -36,7 +37,10 @@ export function LaunchConversation(props: Props) {
   let fileInput: HTMLInputElement | undefined;
   let replacing: string | undefined;
 
-  onMount(() => regionRef?.focus({ preventScroll: true }));
+  const interactive = useResidentInteractive();
+  createEffect(() => {
+    if (interactive()) regionRef?.focus({ preventScroll: true });
+  });
 
   const pending = createMemo((): PendingSend | undefined => {
     const current = record();
