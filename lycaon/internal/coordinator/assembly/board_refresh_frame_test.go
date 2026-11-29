@@ -62,7 +62,7 @@ func TestPrepareCoordinatorBoardPreservesFrameRootAndPolicyFacts(t *testing.T) {
 				PostureRules:     append([]string(nil), tc.postureRules...),
 				Machine:          inject.Machine{ProfileID: "coordinator"},
 			}
-			got, block, err := assembler.prepareCoordinatorBoard(t.Context(), sess, initial, &TurnAssemblyScratch{})
+			got, block, err := assembler.prepareCoordinatorBoard(t.Context(), sess, initial, nil, &TurnAssemblyScratch{})
 			testutil.FailErr(t, "prepareCoordinatorBoard", err)
 			if orient.calls == 0 || block == "" {
 				t.Fatalf("expected board orientation refresh to run, calls=%d block=%q", orient.calls, block)
