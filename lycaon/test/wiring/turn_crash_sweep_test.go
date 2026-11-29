@@ -512,6 +512,8 @@ func runBootChild(t *testing.T, dir string) {
 	// Settled recovery entries are logged at debug.
 	t.Setenv("LYCAON_LOG_LEVEL", "debug")
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
+	// Background retention can stamp FTS maintenance rows after either boot.
+	t.Setenv("LYCAON_STORE_RETENTION", "0")
 	boot := func(name, dump string) {
 		t.Run(name, func(t *testing.T) {
 			h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()))
