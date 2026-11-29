@@ -147,10 +147,8 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 	sockRef, _ := confine.SocketEndpointReferences(agentSock)
 	boundSSHCmd := fmt.Sprintf("SSH_AUTH_SOCK=%q %s", sockRef, defaultSSHCmd)
 
-	// 1. Missing known_hosts trust + unbound agent yields one expressible invocation
-	// (read_path: [known_hosts] + socket_paths: [agentSock] + {{paintedwolf-socket:...}}), withholding
-	// ~/.ssh/id_ed25519 and ~/.ssh/config as probed detail, and succeeds on follow-up without any key grant.
-	t.Run("combined trust and agent succeeds without key grant", func(t *testing.T) {
+	// A trust refusal offers its exact path. A follow-up with explicit trust and signing authority succeeds.
+	t.Run("witnessed trust refusal and explicit signing grant", func(t *testing.T) {
 		mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 			{
 				Pattern: "run the program",
@@ -162,7 +160,7 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 						"capability_request": map[string]any{"loopback_connect": map[string]any{"ports": []any{int(sshFixture.port)}}},
 					},
 				}},
-				FollowUpText: "Need trust and agent.",
+				FollowUpText: "Need trust.",
 			},
 			{
 				Pattern: "retry with exact grants",
@@ -188,18 +186,18 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 
 		raw1 := rawToolResult(t, p.h, sess.session, "ssh-attempt-1")
 		for _, want := range []string{
-			"SANDBOX_TRY_CAPABILITIES",
+			"SANDBOX_TRY_READ_PATH",
 			knownHosts,
-			agentSock,
-			sockRef,
 			"`capability_request.read_path`",
-			"`capability_request.socket_paths`",
 		} {
 			if !strings.Contains(raw1, want) {
 				t.Fatalf("attempt 1 missing %q in:\n%s", want, raw1)
 			}
 		}
-		// Ensure id_ed25519 is never offered as a requestable read_path grant.
+		if strings.Contains(raw1, "`capability_request.socket_paths`") {
+			t.Fatalf("trust refusal offered an unwitnessed agent grant:\n%s", raw1)
+		}
+		// A private key is never a recovery grant.
 		if strings.Contains(raw1, "this exact path: ["+privKey) || strings.Contains(raw1, "requestable read grants ["+privKey) {
 			t.Fatalf("attempt 1 offered private key as requestable grant:\n%s", raw1)
 		}
@@ -238,10 +236,10 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		}
 	})
 
-	// 3. Missing agent alone (known_hosts granted -> SANDBOX_TRY_SOCKET_PATH, no private key grant).
+	// Explicit agent access is part of the command so the boundary can witness the request.
 	t.Run("missing agent alone", func(t *testing.T) {
 		sess := p.programWithArgs(t, map[string]any{
-			"command": sshCmd,
+			"command": fmt.Sprintf("SSH_AUTH_SOCK=%q %s", agentSock, sshCmd),
 			"capability_request": map[string]any{
 				"loopback_connect": map[string]any{"ports": []any{int(sshFixture.port)}},
 				"read_path":        []any{knownHosts},
@@ -277,7 +275,7 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		}
 	})
 
-	// 5. Changed host key in direct ssh and mediated git -> SSH_HOST_KEY_CHANGED, preserving StrictHostKeyChecking.
+	// OpenSSH reports its own direct warning. Managed Git classifies the observed host key.
 	t.Run("changed host key in direct ssh and mediated git", func(t *testing.T) {
 		_, wrongHostPriv, err := ed25519.GenerateKey(rand.Reader)
 		testutil.FailErr(t, "wrong host key", err)
@@ -298,12 +296,12 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, directSess, "run the program")
 
 		directRaw := rawToolResult(t, p.h, directSess.session, "program-1")
-		for _, want := range []string{"SSH_HOST_KEY_CHANGED", conflictKnown, "StrictHostKeyChecking"} {
+		for _, want := range []string{"REMOTE HOST IDENTIFICATION HAS CHANGED", conflictKnown} {
 			if !strings.Contains(directRaw, want) {
 				t.Fatalf("direct ssh changed key missing %q in:\n%s", want, directRaw)
 			}
 		}
-		for _, forbidden := range []string{"SANDBOX_TRY_READ_PATH", "SANDBOX_TRY_SOCKET_PATH", "SANDBOX_TRY_CAPABILITIES"} {
+		for _, forbidden := range []string{"SSH_HOST_KEY_CHANGED", "SANDBOX_TRY_READ_PATH", "SANDBOX_TRY_SOCKET_PATH", "SANDBOX_TRY_CAPABILITIES"} {
 			if strings.Contains(directRaw, forbidden) {
 				t.Fatalf("direct ssh changed key emitted %s:\n%s", forbidden, directRaw)
 			}
@@ -361,14 +359,14 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		}
 	})
 
-	// 6. Remote publickey rejection with available signing agent + mediated git missing agent / absent agent.
+	// The remote failure carries only witnessed recovery offers.
 	t.Run("remote auth rejection and mediated git agent states", func(t *testing.T) {
 		wrongAgentSock, _ := startSigningSSHAgent(t)
 		t.Setenv("SSH_AUTH_SOCK", wrongAgentSock)
 		_, trustedKnown, _, _ := setupIsolatedSSHHome(t, sshFixture.port, sshFixture.hostPub)
 		wrongRef, _ := confine.SocketEndpointReferences(wrongAgentSock)
 
-		// 6a. Direct ssh with wrong agent key -> SSH_REMOTE_AUTH_REJECTED.
+		// Direct SSH with an already-bound signing agent.
 		rejDirect := p.programWithArgs(t, map[string]any{
 			"command": fmt.Sprintf("SSH_AUTH_SOCK=%q ssh -F /dev/null -o UserKnownHostsFile=%q -p %d git@127.0.0.1 echo remote-ok", wrongRef, trustedKnown, sshFixture.port),
 			"capability_request": map[string]any{
@@ -381,11 +379,11 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, rejDirect, "run the program")
 
 		rejDirectRaw := rawToolResult(t, p.h, rejDirect.session, "program-1")
-		if !strings.Contains(rejDirectRaw, "SSH_REMOTE_AUTH_REJECTED") || strings.Contains(rejDirectRaw, "SANDBOX_TRY_SOCKET_PATH") || strings.Contains(rejDirectRaw, "SANDBOX_TRY_READ_PATH") {
+		if strings.Contains(rejDirectRaw, "SSH_REMOTE_AUTH_REJECTED") || strings.Contains(rejDirectRaw, "SANDBOX_TRY_SOCKET_PATH") || strings.Contains(rejDirectRaw, "SANDBOX_TRY_READ_PATH") {
 			t.Fatalf("direct ssh remote rejection unexpected result:\n%s", rejDirectRaw)
 		}
 
-		// 6b. Mediated git with wrong agent key -> SSH_REMOTE_AUTH_REJECTED.
+		// Managed Git with an already-bound signing agent.
 		gitDir := newSeededGitWorkDir(t)
 		gittest.Run(t, gitDir, "remote", "add", "origin", fmt.Sprintf("ssh://git@127.0.0.1:%d/repo.git", sshFixture.port))
 		rejGit := p.withClientAt(t, gitDir, programModel(map[string]any{
@@ -397,11 +395,11 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, rejGit, "run the program")
 
 		rejGitRaw := rawToolResult(t, p.h, rejGit.session, "program-1")
-		if !strings.Contains(rejGitRaw, "SSH_REMOTE_AUTH_REJECTED") || strings.Contains(rejGitRaw, "SANDBOX_TRY_SOCKET_PATH") {
+		if strings.Contains(rejGitRaw, "SSH_REMOTE_AUTH_REJECTED") || strings.Contains(rejGitRaw, "SANDBOX_TRY_SOCKET_PATH") {
 			t.Fatalf("mediated git remote rejection unexpected result:\n%s", rejGitRaw)
 		}
 
-		// 6c. Mediated git without socket grant when host agent exists -> SANDBOX_TRY_SOCKET_PATH.
+		// A host agent alone does not establish that the failed operation requested it.
 		t.Setenv("SSH_AUTH_SOCK", agentSock)
 		needAgentGit := p.withClientAt(t, gitDir, programModel(map[string]any{
 			"command": "git ls-remote origin",
@@ -411,13 +409,11 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, needAgentGit, "run the program")
 
 		needAgentRaw := rawToolResult(t, p.h, needAgentGit.session, "program-1")
-		for _, want := range []string{"SANDBOX_TRY_SOCKET_PATH", agentSock, "binds `SSH_AUTH_SOCK` automatically for native `git`"} {
-			if !strings.Contains(needAgentRaw, want) {
-				t.Fatalf("mediated git missing agent lacked %q in:\n%s", want, needAgentRaw)
-			}
+		if strings.Contains(needAgentRaw, "SANDBOX_TRY_SOCKET_PATH") {
+			t.Fatalf("managed Git offered an unwitnessed agent grant:\n%s", needAgentRaw)
 		}
 
-		// 6d. Mediated git when host SSH_AUTH_SOCK is absent -> SSH_AGENT_UNAVAILABLE.
+		// An absent host agent does not establish a cause for the remote failure.
 		t.Setenv("SSH_AUTH_SOCK", "")
 		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
 		noAgentGit := p.withClientAt(t, gitDir, programModel(map[string]any{
@@ -428,7 +424,7 @@ func TestDirectSSHRecoveryMatrixWithoutPrivateKeyGrants(t *testing.T) {
 		promptApprovingRecommended(t, noAgentGit, "run the program")
 
 		noAgentRaw := rawToolResult(t, p.h, noAgentGit.session, "program-1")
-		if !strings.Contains(noAgentRaw, "SSH_AGENT_UNAVAILABLE") || strings.Contains(noAgentRaw, "SANDBOX_TRY_SOCKET_PATH") {
+		if strings.Contains(noAgentRaw, "SSH_AGENT_UNAVAILABLE") || strings.Contains(noAgentRaw, "SANDBOX_TRY_SOCKET_PATH") {
 			t.Fatalf("mediated git absent agent unexpected result:\n%s", noAgentRaw)
 		}
 

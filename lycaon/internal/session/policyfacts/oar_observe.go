@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/indexwatch"
@@ -135,7 +136,7 @@ func observeGitTransport(gc *oar.GuardContext, transports []confine.GitTransport
 		}
 		isLoopback := tr.Host != "" && egress.SyntacticLoopback(tr.Host) && tr.Port > 0
 		gc.Execution.GitTransportLoopbackRetryable = tr.Cause == confine.GitTransportCauseEndpointDenied &&
-			tr.PolicyReason == "loopback_port_ungranted" &&
+			tr.PolicyReason == egressproxy.PolicyReasonLoopbackPortUngranted &&
 			isLoopback
 		gc.Execution.GitTransportPolicyReason = tr.PolicyReason
 		gc.Execution.GitTransportErrorClass = tr.ErrorClass

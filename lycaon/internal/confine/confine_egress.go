@@ -548,8 +548,7 @@ func DecideAttributedEndpoint(ctx context.Context, cmd EgressCommand, ep egressp
 }
 
 func (b *egressBrokerT) decideAttributedEndpoint(ctx context.Context, cmd EgressCommand, ep egressproxy.Endpoint) bool {
-	allow, decided, reason, rule, det := b.ruleOrPosture(ctx, cmd, ep, "attributed_host")
-	_ = reason
+	allow, decided, _, rule, det := b.ruleOrPosture(ctx, cmd, ep, "attributed_host")
 	if decided {
 		return allow
 	}

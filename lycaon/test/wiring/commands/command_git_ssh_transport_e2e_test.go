@@ -31,10 +31,10 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/socketref"
-	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -507,8 +507,8 @@ func TestMediatedGitMixedAllMultiRemotePartialSuccessAndStableEnv(t *testing.T) 
 	envCheck1 := p.program(t, "env", "")
 	runCommandWithApprovals(t, envCheck1)
 	out1 := envCheck1.outcome(t, "program-1").Stdout
-	if strings.Contains(out1, sshproxy.SocketEnv+"=") {
-		t.Fatalf("general child environment leaked %s:\n%s", sshproxy.SocketEnv, out1)
+	if strings.Contains(out1, githelper.SSHSocketEnv+"=") {
+		t.Fatalf("general child environment leaked %s:\n%s", githelper.SSHSocketEnv, out1)
 	}
 }
 
