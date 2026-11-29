@@ -1,16 +1,15 @@
 package store
 
 import (
-	"context"
+	"crypto/cipher"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/credentialstore"
-	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 // Prompt inputs are objects. A JSON string distinguishes a sealed entry.
@@ -21,36 +20,30 @@ const RecoveryReentryJSON = `"protected prompt requires re-entry"`
 
 var ErrRecoveryInputUnavailable = errors.New("protected recovery input is unavailable on this device; re-enter the affected prompt")
 
-// journalNeedsProtection screens decoded strings, including nested content parts.
-func journalNeedsProtection(ctx context.Context, raw string) (bool, error) {
-	if raw == "" {
-		return false, nil
+func (s *sqlCore) recoveryDirectory() string {
+	if s.dataDir != "" {
+		return s.dataDir
 	}
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.UseNumber()
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if value, ok := token.(string); ok && screenMessageForStore(ctx, api.Message{Role: api.MessageRoleUser, Content: value}).Content != value {
-			return true, nil
-		}
-	}
+	return db.DataDir(s.db)
 }
 
-func (s *sqlCore) protectJournal(ctx context.Context, kind, id, project, session, raw string) (string, error) {
-	needed, err := journalNeedsProtection(messageScreenContext(ctx, project, session), raw)
-	if err != nil || !needed {
-		return raw, err
+// Seal every recovery input before admission. Classification can change after
+// SQLite has already committed the prompt and the provider asks for approval.
+func (s *sqlCore) protectJournal(kind, id, project, session, raw string) (string, error) {
+	if raw == "" {
+		return "", nil
 	}
-	aead, err := credentialstore.RecoveryCipher(s.dataDir, credentialstore.NamespacePromptRecovery)
+	if !json.Valid([]byte(raw)) {
+		return "", errors.New("invalid recovery input JSON")
+	}
+	aead, err := credentialstore.RecoveryCipher(s.recoveryDirectory(), credentialstore.NamespacePromptRecovery)
 	if err != nil {
 		return "", fmt.Errorf("protect journal input: %w", err)
 	}
+	return sealJournal(aead, kind, id, project, session, raw)
+}
+
+func sealJournal(aead cipher.AEAD, kind, id, project, session, raw string) (string, error) {
 	binding, err := json.Marshal([4]string{kind, id, project, session})
 	if err != nil {
 		return "", err
@@ -68,7 +61,7 @@ func (s *sqlCore) openJournal(kind, id, project, session, value string) (string,
 	if err != nil {
 		return RecoveryReentryJSON, nil
 	}
-	aead, err := credentialstore.RecoveryCipher(s.dataDir, credentialstore.NamespacePromptRecovery)
+	aead, err := credentialstore.RecoveryCipher(s.recoveryDirectory(), credentialstore.NamespacePromptRecovery)
 	if err != nil {
 		return "", fmt.Errorf("open journal input: %w", err)
 	}
