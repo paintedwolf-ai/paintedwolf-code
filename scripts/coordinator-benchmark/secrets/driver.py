@@ -24,7 +24,7 @@ sys.path.insert(1, str(BENCHMARK))
 from wea.canary import CanaryGenerator
 from wea.provenance import inspect_harness_source, inspect_product_source
 
-from acquisition import settings_enter
+from acquisition import file_mark, settings_enter
 from app_journeys import J01, run_protect
 from model import expect_presence_unavailable, expect_protect
 from presence_journey import run_presence_unavailable
@@ -106,7 +106,7 @@ def run(args, command):
     actual_platform = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
-    variants = {"A01": {"settings-enter"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
+    variants = {"A01": {"settings-enter", "file-mark", "already-protected"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
     if family not in variants or variant not in variants[family]:
         raise ValueError("unknown driver selector")
     if family in {"J01", "J03", "A01"} and not (args.engine and args.engine_root):
@@ -123,7 +123,9 @@ def run(args, command):
         product = _product_source(args, scratch)
         if args.engine and not product["verified"]:
             raise ValueError("engine provenance verification failed")
-        if family == "A01":
+        if family == "A01" and variant != "settings-enter":
+            expected, actual, facts = file_mark(args, scratch, tokens["A"], variant)
+        elif family == "A01":
             expected, actual, facts = settings_enter(args, scratch, tokens["A"])
         elif family == "H01":
             expected, actual, facts = delivery_control(variant, tokens, marker)
