@@ -89,7 +89,7 @@ const (
 func (f creationFloors) pinnedAncestorForMove(path string, destination bool) string {
 	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
 	for _, pin := range f.pinned {
-		if path == pin {
+		if strings.EqualFold(path, pin) {
 			return pin
 		}
 	}
