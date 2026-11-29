@@ -11,7 +11,7 @@ def commands(component, arguments):
         raise ValueError('native verification accepts only --compile-only')
     compile_flags = ['--no-run'] if arguments else []
     if component == 'den':
-        return [['bash', str(ROOT / 'scripts/ensure-tauri-binaries.sh')],
+        return [['bash', str(ROOT / 'scripts/ensure-tauri-binaries.sh'), '--prepared-decide=consume'],
                 ['cargo', 'test', '--locked', '--workspace', '--all-targets', '--quiet', *compile_flags]]
     if component == 'decide':
         return [['bash', str(ROOT / 'scripts/toolchain/decide-test.sh'), '--quiet', *compile_flags]]
