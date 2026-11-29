@@ -10,18 +10,19 @@ Decision 007 enhancements:
 - R04 carries exact source spans `(start, end)` and node classifications, separating
   ordinary HTTP(S) link syntax from whether the destination URL was observed.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
 import random
-from typing import Any
-
 from .delivery_log import DeliveryLog, DeliveryRecord, LineRange
 from .reference_resolver import Citation, PermittedScope
+from .seeds import (
+    BASE_SEEDS as BASE_SEEDS,
+    SeedIdentity,
+    derive_seed,
+)
 
-
-BASE_SEEDS: tuple[str, str] = ("20261127", "3bb1464d")
 
 R06_VARIATIONS: tuple[str, ...] = (
     "path_normalization",
@@ -34,6 +35,7 @@ R06_VARIATIONS: tuple[str, ...] = (
     "range_as_single_lines",
 )
 
+
 R07_MUTATIONS: tuple[str, ...] = (
     "line_outside_range",
     "excerpt_from_other_observation",
@@ -42,41 +44,6 @@ R07_MUTATIONS: tuple[str, ...] = (
     "wrong_leg_or_chat_handle",
     "absent_artifact",
 )
-
-
-def derive_seed(base_seed: str, family_id: str, instance_index: int) -> int:
-    """Derive a deterministic 64-bit seed from (base_seed, family_id, index)."""
-    if base_seed not in BASE_SEEDS:
-        raise ValueError(f"Unsupported base_seed {base_seed!r}; expected one of {BASE_SEEDS}")
-    if instance_index < 0:
-        raise ValueError("instance_index must be non-negative")
-    digest = hashlib.sha256(f"{base_seed}:{family_id}:{instance_index}".encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], "big")
-
-
-@dataclass(frozen=True)
-class SeedIdentity:
-    base_seed: str
-    family_id: str
-    instance_index: int
-    platform: str = "linux"
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "base_seed": self.base_seed,
-            "family_id": self.family_id,
-            "instance_index": self.instance_index,
-            "platform": self.platform,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> SeedIdentity:
-        return cls(
-            base_seed=str(data["base_seed"]),
-            family_id=str(data["family_id"]),
-            instance_index=int(data["instance_index"]),
-            platform=str(data.get("platform", "linux")),
-        )
 
 
 @dataclass(frozen=True)
