@@ -32,6 +32,9 @@ type RuntimeConfig struct {
 	SharedWorkspaceBytes uint64
 	SeedDirectory        string
 	ModelStore           *modelstore.Store
+
+	// SystemMemory overrides the Apple Silicon headroom probe.
+	SystemMemory func() (inference.LiveMemory, error)
 }
 
 type Options struct {
