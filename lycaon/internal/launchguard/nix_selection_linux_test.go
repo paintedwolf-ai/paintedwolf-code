@@ -11,7 +11,7 @@ func TestNixGenerationNamesExactStoreSelections(t *testing.T) {
 	store := "/nix/store"
 	output := store + "/0123456789abcdfghijklmnpqrsvwxyz-demo"
 	generation := output + "/lib/painted-wolf-code"
-	policy := GenerationPolicy{NixStore: store, GenerationRoot: generation, LogicalInstallRoot: generation, LibraryRoots: []string{output + "/lib"}}
+	policy := GenerationPolicy{GenerationRoot: generation, LogicalInstallRoot: generation, LibraryRoots: []string{output + "/lib"}}
 	if err := policy.validateNixSelection(); err != nil {
 		t.Fatal(err)
 	}

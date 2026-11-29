@@ -12,19 +12,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const nixStoreDirectory = "/nix/store"
+
+func (policy GenerationPolicy) nixGeneration() bool {
+	return strings.HasPrefix(policy.GenerationRoot, nixStoreDirectory+"/")
+}
+
 // NixOS names the physical generation and every admitted code root explicitly.
 // Only the store directory itself has different ownership-mode semantics.
 func (policy GenerationPolicy) validateNixSelection() error {
-	if policy.NixStore == "" {
+	if !policy.nixGeneration() {
 		return nil
 	}
-	if policy.NixStore != "/nix/store" || policy.LogicalInstallRoot != policy.GenerationRoot {
+	if policy.LogicalInstallRoot != policy.GenerationRoot || filepath.Dir(filepath.Dir(filepath.Dir(policy.GenerationRoot))) != nixStoreDirectory || !strings.HasSuffix(policy.GenerationRoot, "/lib/painted-wolf-code") {
 		return errors.New("invalid Nix generation selection")
 	}
 	paths := append([]string{policy.GenerationRoot}, policy.LibraryRoots...)
 	paths = append(paths, policy.SystemExecutables...)
 	for _, path := range paths {
-		rel, inside := strings.CutPrefix(path, policy.NixStore+"/")
+		rel, inside := strings.CutPrefix(path, nixStoreDirectory+"/")
 		name, suffix, _ := strings.Cut(rel, "/")
 		hash, derivation, ok := strings.Cut(name, "-")
 		if !inside || filepath.Clean(path) != path || !ok || derivation == "" || len(hash) != 32 || suffix == "" ||
@@ -36,7 +42,7 @@ func (policy GenerationPolicy) validateNixSelection() error {
 }
 
 func (policy GenerationPolicy) openSelected(path string, directory bool) (*os.File, error) {
-	if policy.NixStore == "" || path == "/" {
+	if !policy.nixGeneration() || path == "/" {
 		return openRootControlled(path, directory)
 	}
 	if err := policy.validateNixSelection(); err != nil {
@@ -55,12 +61,12 @@ func (policy GenerationPolicy) openSelected(path string, directory bool) (*os.Fi
 	if !selected {
 		return nil, errors.New("Nix launch path is outside selected code roots")
 	}
-	parent, err := openRootControlled(filepath.Dir(policy.NixStore), true)
+	parent, err := openRootControlled(filepath.Dir(nixStoreDirectory), true)
 	if err != nil {
 		return nil, err
 	}
 	defer parent.Close()
-	store, err := openCheckedAt(parent, filepath.Base(policy.NixStore), true, trustedNixStore)
+	store, err := openCheckedAt(parent, filepath.Base(nixStoreDirectory), true, trustedNixStore)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +78,7 @@ func (policy GenerationPolicy) openSelected(path string, directory bool) (*os.Fi
 	if fs.Flags&unix.ST_RDONLY == 0 {
 		return nil, errors.New("protected launch requires a read-only Nix store mount")
 	}
-	return openCheckedAt(store, strings.TrimPrefix(path, policy.NixStore+"/"), directory, immutableNixObject)
+	return openCheckedAt(store, strings.TrimPrefix(path, nixStoreDirectory+"/"), directory, immutableNixObject)
 }
 
 func trustedNixStore(info os.FileInfo) error {

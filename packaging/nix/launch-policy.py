@@ -12,6 +12,10 @@ def build(package, closure):
     executables = []
     helpers = ("WebKitWebProcess", "WebKitNetworkProcess", "WebKitGPUProcess")
     for output in sorted(set(closure)):
+        if "-bubblewrap-" in output.name:
+            bubblewrap = output / "bin/bwrap"
+            if bubblewrap.is_file() and bubblewrap.resolve() == bubblewrap:
+                executables.append(str(bubblewrap))
         if package == output:
             continue
         library = output / "lib"
@@ -27,7 +31,6 @@ def build(package, closure):
         digest = hashlib.file_digest(manifest, "sha256").hexdigest()
     return {
         "version": 1,
-        "nix_store": str(package.parent),
         "generation_root": str(generation),
         "logical_install_root": str(generation),
         "manifest_sha256": digest,
