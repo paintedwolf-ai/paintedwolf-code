@@ -76,7 +76,9 @@ func newReachFixture(t *testing.T, rootPath string) *reachFixture {
 	testutil.FailErr(t, "CreateWithRoot", err)
 	mgr.SetProjectRegistry(reg)
 	// Command programs publish output beneath the host's per-session folders.
-	mgr.SetScratchFolders(scratch.New(t.TempDir()))
+	folders := scratch.New(t.TempDir())
+	folders.BindNames(sessionStore.Sessions)
+	mgr.SetScratchFolders(folders)
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
 		Posture:   api.SessionPostureBuild,
 		ProjectID: p.ID,

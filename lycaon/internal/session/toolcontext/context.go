@@ -89,7 +89,10 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Source.CheckoutUsage = m.checkoutUsage
 		tctx.Source.EditorDocuments = m.editorDocuments
 		tctx.Effects.CredentialFiles = m.CredentialFiles
-		directories := m.execution.SessionDirectories(ctx, sess)
+		directories, err := m.execution.SessionDirectories(ctx, sess)
+		if err != nil {
+			return tools.ToolContext{}, err
+		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
 	}
 	m.attachRepoSizeFact(ctx, &tctx)

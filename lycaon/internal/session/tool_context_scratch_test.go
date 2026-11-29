@@ -28,11 +28,13 @@ import (
 )
 
 type scratchFixture struct {
-	mgr    *Host
-	store  *store.Repositories
-	root   *api.Session
-	worker *api.Session
-	dir    func(sessionID string) string
+	mgr     *Host
+	store   *store.Repositories
+	folders *scratch.Folders
+	state   string
+	root    *api.Session
+	worker  *api.Session
+	dir     func(sessionID string) string
 }
 
 func newScratchFixture(t *testing.T) scratchFixture {
@@ -41,15 +43,24 @@ func newScratchFixture(t *testing.T) scratchFixture {
 	stateRoot := t.TempDir()
 	sessions := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessions, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetScratchFolders(scratch.New(stateRoot))
+	folders := scratch.New(stateRoot)
+	folders.BindNames(sessions.Sessions)
+	mgr.SetScratchFolders(folders)
 	root, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create root session", err)
 	worker, err := sessions.Sessions.CreateChild(ctx, root, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create worker session", err)
 	canonicalRoot := fspath.CanonicalPath(stateRoot)
 	return scratchFixture{
-		mgr: mgr, store: sessions, root: root, worker: worker,
-		dir: func(id string) string { return filepath.Join(canonicalRoot, "scratch", id) },
+		mgr: mgr, store: sessions, folders: folders, state: canonicalRoot, root: root, worker: worker,
+		dir: func(id string) string {
+			name, found, err := sessions.Sessions.NameFor(ctx, id)
+			testutil.FailErr(t, "read scratch folder name", err)
+			if !found || len(name) != scratch.NameLength {
+				t.Fatalf("invalid durable scratch name for %q: %q", id, name)
+			}
+			return filepath.Join(canonicalRoot, "scratch", name)
+		},
 	}
 }
 
@@ -72,7 +83,8 @@ func TestEverySessionGetsItsOwnScratchFolder(t *testing.T) {
 		t.Fatalf("worker scratch = %q, want its own sibling folder %q", workerCtx.Host.SessionScratchDir, f.dir(f.worker.ID))
 	}
 	for _, item := range []struct{ id, output string }{{f.root.ID, rootCtx.Host.SessionOutputDir}, {f.worker.ID, workerCtx.Host.SessionOutputDir}} {
-		want := enginepaths.SessionOutputUnder(filepath.Dir(filepath.Dir(f.dir(item.id))), item.id)
+		scratchDir := f.dir(item.id)
+		want := enginepaths.SessionOutputUnder(filepath.Dir(filepath.Dir(scratchDir)), filepath.Base(scratchDir))
 		if item.output != want {
 			t.Fatalf("session output=%q want=%q", item.output, want)
 		}
@@ -103,10 +115,11 @@ func TestDeletingAChatRemovesScratchForItsWholeTree(t *testing.T) {
 	testutil.FailErr(t, "create unrelated session", err)
 	f.toolContext(t, other)
 
+	deletedFolders := []string{f.dir(f.root.ID), f.dir(f.worker.ID)}
 	testutil.FailErr(t, "delete chat", f.mgr.Chats.Delete(t.Context(), f.root.ID))
-	for _, id := range []string{f.root.ID, f.worker.ID} {
-		if _, err := os.Stat(f.dir(id)); !os.IsNotExist(err) {
-			t.Fatalf("scratch for %q survived its chat's deletion: %v", id, err)
+	for _, dir := range deletedFolders {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("scratch %q survived its chat's deletion: %v", dir, err)
 		}
 	}
 	if _, err := os.Stat(f.dir(other.ID)); err != nil {
@@ -117,13 +130,15 @@ func TestDeletingAChatRemovesScratchForItsWholeTree(t *testing.T) {
 func TestReclaimScratchKeepsChatsWithATurnInFlight(t *testing.T) {
 	f := newScratchFixture(t)
 	f.toolContext(t, f.root)
-	f.toolContext(t, f.worker)
+	legacy, err := f.folders.Ensure(f.worker.ID)
+	testutil.FailErr(t, "prepare legacy worker scratch", err)
+	testutil.FailErr(t, "write legacy worker scratch", os.WriteFile(filepath.Join(legacy.Scratch, "draft.md"), []byte("x"), 0600))
+	testutil.FailErr(t, "migrate worker scratch", f.folders.MigrateLegacy(t.Context()))
 	busyFile := filepath.Join(f.dir(f.worker.ID), "draft.md")
-	testutil.FailErr(t, "write worker scratch", os.WriteFile(busyFile, []byte("x"), 0o600))
 
 	turn := f.mgr.Runner.Execution.Prompt.Acquire(f.worker.ID)
 	turn.Lock()
-	err := f.mgr.Runner.Execution.ReclaimScratch(t.Context())
+	err = f.mgr.Runner.Execution.ReclaimScratch(t.Context())
 	turn.Unlock()
 	testutil.FailErr(t, "reclaim scratch", err)
 

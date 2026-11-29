@@ -64,7 +64,8 @@ func (m *Service) ScratchDir(ctx context.Context, sess *api.Session) string {
 	if m == nil {
 		return ""
 	}
-	return m.execution.SessionDirectories(ctx, sess).Scratch
+	directories, _ := m.execution.SessionDirectories(ctx, sess)
+	return directories.Scratch
 }
 func (m *Service) Project(ctx context.Context, id string) (*project.Project, error) {
 	if m == nil || m.projects == nil || strings.TrimSpace(id) == "" {

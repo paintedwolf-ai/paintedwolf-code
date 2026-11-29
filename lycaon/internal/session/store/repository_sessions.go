@@ -7,11 +7,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/attention"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SessionRepository persists session identity, lifecycle and workspace binding.
 type SessionRepository interface {
+	scratch.Names
 	DB() db.Handle
 	SessionEventsOutboxed() bool
 	AdmitModeInTx(ctx context.Context, tx *sql.Tx, id string, mode *api.SessionMode, validate func(api.SessionMode) error) error
