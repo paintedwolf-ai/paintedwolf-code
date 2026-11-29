@@ -149,7 +149,7 @@ func TestResolve_handleHintNarrowsMint(t *testing.T) {
 	}
 }
 
-func TestResolve_handleHintIgnoredWhenInvalid(t *testing.T) {
+func TestResolve_bindsStaleHintToUniqueCoordinate(t *testing.T) {
 	ev := ledgertest.BuildFromMessages("", []api.Message{
 		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{
 			{Name: "read", ID: "c1", Args: map[string]any{"path": "f.go", "offset": 10, "limit": 1}},
@@ -160,11 +160,11 @@ func TestResolve_handleHintIgnoredWhenInvalid(t *testing.T) {
 	got := evidence.Resolve(evidence.CitationRoots{}, evidence.Triple{
 		Path: "f.go", Line: 10,
 	}, ev, "read#99")
-	if got.Verdict != evidence.VerdictTraced {
-		t.Fatalf("verdict = %q want traced", got.Verdict)
+	if got.Verdict != evidence.VerdictBound {
+		t.Fatalf("verdict = %q want bound", got.Verdict)
 	}
 	if got.Handle != "read#1" {
-		t.Fatalf("handle = %q want read#1 from newest live handle", got.Handle)
+		t.Fatalf("handle = %q want read#1 covering the supplied line", got.Handle)
 	}
 }
 
