@@ -141,7 +141,9 @@ func (s *conformanceSweep) observedRead(ctx context.Context, req conformanceRequ
 			return s.send(ctx, req), nil
 		}
 	}
+	finishRequest := s.effects.measure.begin("observedReadRequest")
 	ex := s.send(ctx, req)
+	finishRequest()
 	changes, err := s.effects.since(ctx, mark)
 	if err != nil {
 		s.findings.add(ruleReadsHaveNoEffects, req.op.ID, req.probe, "could not observe host state: %v", err)
@@ -213,11 +215,12 @@ func firstListMember(path string, body []byte) map[string]any {
 
 // hostEffects observes store writes and events after detached work settles.
 type hostEffects struct {
-	conn   *sql.Conn
-	hub    *events.MemoryHub
-	events <-chan wire.EventEnvelope
-	pump   *eventPump
-	settle func(context.Context) error
+	measure conformanceReadPhases
+	conn    *sql.Conn
+	hub     *events.MemoryHub
+	events  <-chan wire.EventEnvelope
+	pump    *eventPump
+	settle  func(context.Context) error
 	// projectDir is the watched fixture tree whose change pipeline must drain.
 	projectDir string
 	// quietGrace is how long the tree's changes must stay idle before the host
@@ -266,7 +269,13 @@ func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryH
 		_ = database.Close()
 	})
 	pump := newEventPump(ch)
-	return &hostEffects{conn: conn, hub: hub, events: pump.out, pump: pump, settle: hostSettle(h), projectDir: projectDir, quietGrace: 2 * debounce}
+	measure := conformanceReadPhases{}
+	t.Cleanup(func() {
+		body, err := json.Marshal(measure)
+		testutil.FailErr(t, "encode conformance read phase totals", err)
+		t.Logf("te03 r7 reads %s", body)
+	})
+	return &hostEffects{measure: measure, conn: conn, hub: hub, events: pump.out, pump: pump, settle: hostSettle(h), projectDir: projectDir, quietGrace: 2 * debounce}
 }
 
 // eventPump keeps reading a subscription so a burst between two reads never
@@ -343,7 +352,25 @@ func (p *eventPump) collect() pumpTake {
 	}
 }
 
+type conformanceReadPhase struct {
+	Count    int
+	Duration time.Duration
+}
+
+type conformanceReadPhases map[string]conformanceReadPhase
+
+func (p conformanceReadPhases) begin(name string) func() {
+	start := time.Now()
+	return func() {
+		sample := p[name]
+		sample.Count++
+		sample.Duration += time.Since(start)
+		p[name] = sample
+	}
+}
+
 func (e *hostEffects) mark(ctx context.Context) (int64, error) {
+	defer e.measure.begin("mark")()
 	if _, err := os.Stat(e.projectDir); err != nil {
 		return 0, fmt.Errorf("the fixture project folder is gone: %w", err)
 	}
@@ -367,6 +394,7 @@ func (e *hostEffects) mark(ctx context.Context) (int64, error) {
 // later report outstanding, which the read that follows would be charged with, so
 // only a round that wrote once proves the pipeline empty.
 func (e *hostEffects) awaitWatcherBarrier(ctx context.Context) error {
+	defer e.measure.begin("watcherBarrier")()
 	patience := time.Second
 	for range watcherBarrierRounds {
 		rewrote, err := e.watcherBarrierRound(ctx, patience)
@@ -387,6 +415,7 @@ func (e *hostEffects) awaitWatcherBarrier(ctx context.Context) error {
 const watcherBarrierRounds = 6
 
 func (e *hostEffects) watcherBarrierRound(ctx context.Context, patience time.Duration) (bool, error) {
+	defer e.measure.begin("watcherBarrierRound")()
 	if err := e.placeBarrier(); err != nil {
 		return false, err
 	}
@@ -425,6 +454,7 @@ func (e *hostEffects) watcherBarrierRound(ctx context.Context, patience time.Dur
 // file is a structural change every platform's watcher reports; an in-place
 // rewrite is not.
 func (e *hostEffects) placeBarrier() error {
+	defer e.measure.begin("placeWatcherBarrier")()
 	if e.barrierName != "" {
 		if err := os.Remove(filepath.Join(e.projectDir, e.barrierName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -436,6 +466,7 @@ func (e *hostEffects) placeBarrier() error {
 }
 
 func (e *hostEffects) since(ctx context.Context, mark int64) ([]string, error) {
+	defer e.measure.begin("since")()
 	if err := e.quiesce(ctx); err != nil {
 		return nil, err
 	}
@@ -458,10 +489,16 @@ func (e *hostEffects) since(ctx context.Context, mark int64) ([]string, error) {
 // while a change is still in flight; a second pass that moves nothing proves
 // the pipeline is empty.
 func (e *hostEffects) quiesce(ctx context.Context) error {
+	defer e.measure.begin("quiesce")()
 	version, _ := e.dataVersion(ctx)
 	for pass := 0; pass < settlePasses; pass++ {
+		finishQuiet := e.measure.begin("watcherQuiet")
 		repochange.WaitQuiet(ctx, e.projectDir, e.quietGrace, watcherQuietBound)
-		if err := e.settle(ctx); err != nil {
+		finishQuiet()
+		finishSettle := e.measure.begin("hostSettle")
+		err := e.settle(ctx)
+		finishSettle()
+		if err != nil {
 			return err
 		}
 		var pending int64
@@ -480,6 +517,7 @@ func (e *hostEffects) quiesce(ctx context.Context) error {
 
 // tables digests every table's rows.
 func (e *hostEffects) tables(ctx context.Context) (map[string]string, error) {
+	defer e.measure.begin("digestTables")()
 	rows, err := e.conn.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
 		return nil, err
