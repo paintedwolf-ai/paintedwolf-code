@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -138,5 +139,5 @@ func isCompactedOrOmittedTurnBoundary(msg api.Message) bool {
 	if msg.CompactionCheckpoint || msg.ID == "host-history-coverage" || msg.ID == "host-context-trim-notice" {
 		return true
 	}
-	return len(msg.ContentParts) == 1 && msg.ContentParts[0].Source == "compaction_summary"
+	return messageview.IsCompactionSummary(msg.ContentParts)
 }
