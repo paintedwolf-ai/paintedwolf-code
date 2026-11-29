@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -26,6 +27,7 @@ import (
 )
 
 func TestOverCapTurnMarksTheCheckpointTruncated(t *testing.T) {
+	setupStarted := time.Now()
 	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
 	ctx := context.Background()
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(dir, "src"), 0o755))
@@ -33,14 +35,21 @@ func TestOverCapTurnMarksTheCheckpointTruncated(t *testing.T) {
 	_, err := mgr.Submissions.Prompt(ctx, sessionID, "touch everything")
 	testutil.FailErr(t, "prompt", err)
 	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
+	setupElapsed := time.Since(setupStarted)
 
+	var writeElapsed, recordElapsed time.Duration
 	for i := 0; i < sessioncheckpoint.MaxPaths+20; i++ {
 		rel := "src/f" + strconv.Itoa(i) + ".go"
+		writeStarted := time.Now()
 		testutil.FailErr(t, "seed "+rel,
 			os.WriteFile(filepath.Join(dir, filepath.FromSlash(rel)), []byte("before"), 0o644))
+		writeElapsed += time.Since(writeStarted)
+		recordStarted := time.Now()
 		mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", rel)
+		recordElapsed += time.Since(recordStarted)
 	}
 
+	loadStarted := time.Now()
 	man, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind).Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load manifest", err)
 	if len(man.Paths) != sessioncheckpoint.MaxPaths {
@@ -49,6 +58,8 @@ func TestOverCapTurnMarksTheCheckpointTruncated(t *testing.T) {
 	if !man.Truncated {
 		t.Fatal("an over-cap turn must leave a checkpoint that reports itself truncated")
 	}
+	t.Logf("TE05 path_count=%d setup=%s fixture_writes=%s record_mutations=%s load_and_assert=%s",
+		sessioncheckpoint.MaxPaths+20, setupElapsed, writeElapsed, recordElapsed, time.Since(loadStarted))
 }
 
 func TestManagerPostureOverlayIntegration(t *testing.T) {
