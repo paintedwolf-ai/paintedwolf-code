@@ -2,15 +2,22 @@ package bgprocess
 
 import (
 	"fmt"
+	"io"
 	"strings"
 	"time"
 )
 
 // WritePTY writes bytes to the pty main of a live handle.
 func (r *Terminal) WritePTY(sessionID, handle string, data []byte) error {
+	_, err := r.WritePTYCount(sessionID, handle, data)
+	return err
+}
+
+// WritePTYCount returns the accepted prefix even when the writer also reports an error.
+func (r *Terminal) WritePTYCount(sessionID, handle string, data []byte) (int, error) {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	r.jobs.mu.Lock()
 	running := proc.running
@@ -18,13 +25,16 @@ func (r *Terminal) WritePTY(sessionID, handle string, data []byte) error {
 	kind := proc.kind
 	r.jobs.mu.Unlock()
 	if kind != processKindPTY || pty == nil {
-		return fmt.Errorf("%w: handle %s", ErrNotPTY, handle)
+		return 0, fmt.Errorf("%w: handle %s", ErrNotPTY, handle)
 	}
 	if !running {
-		return ErrProcessNotRunning
+		return 0, ErrProcessNotRunning
 	}
-	_, err = pty.Write(data)
-	return err
+	n, err := pty.Write(data)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	return n, err
 }
 
 // ReadPTY returns incremental main output since the handle's last read cursor,
