@@ -224,6 +224,24 @@ func firstRefusedSSHSocket(refusals confine.SandboxRefusals, identityAgent, host
 	return ""
 }
 
+// gitStageLease keeps incidental libc name-service probes from promoting a
+// parked Git command before its transport result is available.
+type gitStageLease struct {
+	*confine.ActionLease
+}
+
+func (l gitStageLease) Refusals() confine.SandboxRefusals {
+	refusals := l.ActionLease.Refusals()
+	refusals.Refusals = slices.DeleteFunc(refusals.Refusals, func(r confine.SandboxRefusal) bool {
+		if r.Recovery != confine.RecoverSocketPath {
+			return false
+		}
+		path := canonicalPathOrClean(firstNonEmptyStr(r.Grant, r.Target))
+		return path == "/run/nscd/socket" || path == "/var/run/nscd/socket"
+	})
+	return refusals
+}
+
 func isSystemServiceSocket(path string) bool {
 	return path == "/run/nscd/socket" ||
 		path == "/var/run/nscd/socket" ||
