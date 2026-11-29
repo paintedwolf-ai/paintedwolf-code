@@ -1,0 +1,65 @@
+//go:build darwin || linux
+
+package commands
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+func TestIndependentBackgroundRefusalRaisesOneFutureReview(t *testing.T) {
+	host := newProgramHost(t, gate.PostureBalanced)
+	outside := fspath.CanonicalPath(outsideCommandFolder(t))
+	target := filepath.Join(outside, "writer-output")
+	line := `external -- /bin/sh -c 'read line < gate.fifo; printf attempted > "$1"' background-probe '` + target + "' &"
+	s := host.program(t, line, "")
+	fifo := filepath.Join(s.dir, "gate.fifo")
+	testutil.FailErr(t, "create job barrier", unix.Mkfifo(fifo, 0o600))
+
+	runCommandWithApprovals(t, s)
+	if got := s.outcome(t, "program-1"); got.Status != 0 {
+		t.Fatalf("the foreground did not return after starting its job: %+v", got)
+	}
+
+	var writer int
+	testutil.WaitFor(t, "background command holds the barrier", func() bool {
+		var err error
+		writer, err = unix.Open(fifo, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.ENXIO) {
+			return false
+		}
+		testutil.FailErr(t, "open job barrier", err)
+		return true
+	})
+	_, writeErr := unix.Write(writer, []byte("go\n"))
+	closeErr := unix.Close(writer)
+	testutil.FailErr(t, "release background command", errors.Join(writeErr, closeErr))
+
+	kind := wire.CheckpointKindToolApproval
+	var cards []wire.CheckpointEvent
+	testutil.WaitFor(t, "settled background command gets a future path review", func() bool {
+		var err error
+		cards, err = s.h.Sessions.Checkpoints.ListPending(t.Context(), s.session, &kind)
+		testutil.FailErr(t, "list path reviews", err)
+		return len(cards) > 0
+	})
+	if len(cards) != 1 || cards[0].ToolApproval == nil {
+		t.Fatalf("path reviews = %+v, want one card", cards)
+	}
+	targets := cards[0].ToolApproval.Plan.Subject.Targets
+	if len(targets) != 1 || targets[0].Kind != "write_root" || targets[0].Label != outside {
+		t.Fatalf("review targets = %+v, want the containing folder", targets)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("the refused write changed the host: %v", err)
+	}
+}

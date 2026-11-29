@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -156,7 +157,7 @@ func createSession(ctx context.Context, s *sqlCore, c sessionCreation, req api.C
 	if parentID == "" {
 		modeColumn = db.NullString(string(mode))
 	}
-	if err := qtx.InsertSession(ctx, db.InsertSessionParams{
+	if err := insertSessionWithScratchName(ctx, qtx, db.InsertSessionParams{
 		ID:              sess.ID,
 		ProjectID:       projectID,
 		OwnerPersonID:   ownerPersonID,
@@ -175,7 +176,7 @@ func createSession(ctx context.Context, s *sqlCore, c sessionCreation, req api.C
 		CreatedAt:       timelayout.Format(sess.CreatedAt),
 		ActivityAt:      timelayout.Format(sess.ActivityAt),
 		UpdatedAt:       timelayout.Format(sess.UpdatedAt),
-	}); err != nil {
+	}, scratch.NewName); err != nil {
 		return nil, fmt.Errorf("insert session: %w", err)
 	}
 	if err := enqueueSessionEvent(ctx, s, tx, sess, api.SessionEventActionCreated); err != nil {
@@ -197,6 +198,17 @@ func createSession(ctx context.Context, s *sqlCore, c sessionCreation, req api.C
 	s.outbox.Notify()
 	reconcileProjectSpills(ctx, s, sess.ProjectID)
 	return sess, nil
+}
+
+func insertSessionWithScratchName(ctx context.Context, q *db.Queries, params db.InsertSessionParams, next func() string) error {
+	for range scratch.NameAttempts {
+		params.ScratchName = next()
+		count, err := q.InsertSession(ctx, params)
+		if count == 1 || err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("assign unique scratch name for session %q", params.ID)
 }
 
 func assignNewSessionMode(ctx context.Context, q *db.Queries, sess *api.Session, mode api.SessionMode) error {

@@ -2,7 +2,9 @@ package sessions
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/app/configuration"
@@ -126,7 +128,15 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	mgr.Profiles.SetPostureRegistry(deps.Agents.Postures)
 	mgr.SetProjectRegistry(deps.Storage.Projects)
 	mgr.SetDataDir(deps.Storage.Directory)
-	mgr.SetScratchFolders(scratch.New(deps.Storage.Directory))
+	folders := scratch.New(deps.Storage.Directory)
+	folders.BindNames(deps.Storage.Sessions.Sessions)
+	if err := folders.MigrateLegacy(ctx); err != nil {
+		if !errors.Is(err, scratch.ErrMigrationPending) || ctx.Err() != nil {
+			return nil, fmt.Errorf("migrate session work areas: %w", err)
+		}
+		slog.WarnContext(ctx, "session work areas awaiting migration", "error", err)
+	}
+	mgr.SetScratchFolders(folders)
 	if deps.Storage.Sessions != nil {
 		deps.Storage.Sessions.SetDataDir(deps.Storage.Directory)
 	}

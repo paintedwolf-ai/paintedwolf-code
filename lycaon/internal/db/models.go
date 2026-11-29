@@ -1698,6 +1698,7 @@ type Sessions struct {
 	Mode                 sql.NullString `json:"mode"`
 	Started              int64          `json:"started"`
 	UpgradedFromAsk      int64          `json:"upgraded_from_ask"`
+	ScratchName          string         `json:"scratch_name"`
 }
 
 type SourceAgentPresentations struct {
