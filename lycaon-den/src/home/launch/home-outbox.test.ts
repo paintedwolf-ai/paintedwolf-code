@@ -1,12 +1,17 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyManifest, type HomeOutboxManifest } from "./home-launch-model.ts";
 import { homeOutbox } from "./home-outbox.ts";
 
-const host = vi.hoisted(() => ({ invoke: vi.fn() }));
+const host = vi.hoisted(() => ({ invoke: vi.fn(), native: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: host.invoke }));
-vi.mock("../../platform/runtime.ts", () => ({ isTauriRuntime: () => true }));
+vi.mock("../../platform/runtime.ts", () => ({ isTauriRuntime: host.native }));
 
-beforeEach(() => host.invoke.mockReset());
+beforeEach(() => {
+  host.invoke.mockReset();
+  host.native.mockReturnValue(true);
+});
+afterEach(() => vi.unstubAllGlobals());
 
 it("keeps unknown manifest formats and respects a newer saved revision", async () => {
   const outbox = homeOutbox();
@@ -57,4 +62,37 @@ it("keeps transport errors distinct from a missing attachment or fingerprint", a
   host.invoke.mockResolvedValueOnce(null);
   await expect(outbox.fingerprint("/workspace/notes.txt")).resolves.toBeUndefined();
   expect(host.invoke).toHaveBeenLastCalledWith("fingerprint_home_path", { path: "/workspace/notes.txt" });
+});
+
+it("commits one browser revision and sweeps only copies that revision leaves unreachable", async () => {
+  host.native.mockReturnValue(false);
+  const indexedDB = new IDBFactory();
+  vi.stubGlobal("indexedDB", indexedDB);
+  const outbox = homeOutbox();
+  await expect(outbox.read()).resolves.toEqual(emptyManifest());
+
+  const draft: HomeOutboxManifest = {
+    ...emptyManifest(),
+    composition: {
+      id: "saved-idea", revision: 2, text: "Read the notes", updatedAt: 1,
+      chips: [{ kind: "bytes", itemId: "saved", name: "notes.txt", byteLength: 4, mime: "text/plain", snapshot: "ready" }],
+    },
+  };
+  await outbox.putBlob("saved", new Blob(["keep"]));
+  await outbox.putBlob("orphaned", new Blob(["discard"]));
+  const [winner, stale] = await Promise.all([outbox.commit(draft, 0), homeOutbox().commit(emptyManifest(), 0)]);
+  expect(winner).toEqual({ committed: true, manifest: { ...draft, revision: 1 } });
+  expect(stale).toEqual({ committed: false, manifest: winner.manifest });
+  await expect(homeOutbox().read()).resolves.toEqual(winner.manifest);
+  await outbox.sweep();
+  expect(await (await outbox.readBlob("saved"))?.text()).toBe("keep");
+  await expect(outbox.readBlob("orphaned")).resolves.toBeUndefined();
+
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase("painted-wolf-home-starts");
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Home outbox did not release its stale database connection"));
+  });
+  await expect(outbox.read()).resolves.toEqual(emptyManifest());
 });
