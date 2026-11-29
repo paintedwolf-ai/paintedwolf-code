@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import shlex
+import subprocess
 import sys
 import tempfile
 from uuid import uuid4
@@ -57,16 +58,38 @@ def _product_source(args, scratch):
             os.environ["LYCAON_CONFIG_DIR"] = old_root
 
 
+def _restart_component(scratch, expected):
+    witness = scratch / "restart-observations.json"
+    command = ["./task", "test:digest", "--", "./test/wea",
+               "-run", "^TestManagedCapabilityReopensLockedWithRetiredScreening$"]
+    env = dict(os.environ, PAINTEDWOLF_TEST_RESTART_RECEIPT=str(witness))
+    checked = subprocess.run(command, cwd=REPO, env=env, stdout=sys.stderr, stderr=sys.stderr)
+    facts = {"managed_command": command, "exit_code": checked.returncode}
+    if not witness.is_file():
+        return Grade("unobserved", "component_witness_missing"), facts
+    observed = json.loads(witness.read_text())
+    facts.update(observed)
+    if checked.returncode:
+        return Grade("unobserved", "managed_verification_incomplete"), facts
+    if (all(observed.get(key) == value for key, value in expected.items())
+            and observed["parent_pid"] != observed["child_pid"]):
+        return Grade("pass", "reopened_locked"), facts
+    return Grade("fail", "restart_contract_mismatch"), facts
+
+
 def run(args, command):
     family, variant, target = args.slot.split("/")
     actual_platform = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
-    variants = {"H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable"}}
+    variants = {"H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
     if family not in variants or variant not in variants[family]:
         raise ValueError("unknown driver selector")
     if family in {"J01", "J03"} and not (args.engine and args.engine_root):
         raise ValueError("app selectors require a verified engine and staged resource root")
+    component = (family, variant) == ("J03", "restart-lock")
+    if component and target != "Linux":
+        raise ValueError("restart-lock is a Linux component selector")
     run_id = args.out.name
     generator = CanaryGenerator(uuid4().hex, seed=str(args.seed))
     tokens = {name: generator.mint(name) + suffix for name, suffix in (("A", ' /+&"'), ("B", "\\>☃"))}
@@ -80,6 +103,10 @@ def run(args, command):
             expected, actual, facts = delivery_control(variant, tokens, marker)
         elif family == "H02":
             expected, actual, facts = sweep_control(variant, scratch, tokens, marker)
+        elif component:
+            expected = {"locked": True, "handoff_code": "vault_locked", "version": 2,
+                        "reference_unchanged": True, "retired_redaction": True}
+            actual, facts = _restart_component(scratch, expected)
         elif family == "J03":
             expected = expect_presence_unavailable()
             actual, facts = run_presence_unavailable(args, scratch, generator, expected)
@@ -88,7 +115,7 @@ def run(args, command):
             actual, facts = run_protect(args, variant, scratch, generator)
     control = family in ("H01", "H02")
     grade = (Grade("pass", "control_agrees") if actual == expected else Grade("fail", "control_mismatch")) if control else actual
-    lane = "driver" if control else "app"
+    lane = "component" if component else ("driver" if control else "app")
     invariants = {"H01": ["K02"], "H02": ["K01", "K03"], "J01": ["K01", "K08"], "J03": ["K06", "K07"]}
     harness = inspect_harness_source(REPO)
     receipt = {
@@ -99,7 +126,7 @@ def run(args, command):
         "host": platform.node(), "platform": actual_platform, "architecture": platform.machine(),
         "seat": None, "lane": lane, "seed": args.seed, "command": command,
         "option": "track_and_replace" if family == "J01" else None,
-        "expected": asdict(expected), "actual": asdict(actual), "observation": facts,
+        "expected": expected if component else asdict(expected), "actual": asdict(actual), "observation": facts,
         "invariants": invariants[family],
         "verdict": grade.verdict, "reason": grade.reason,
     }
