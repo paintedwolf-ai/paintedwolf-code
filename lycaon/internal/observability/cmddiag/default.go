@@ -10,24 +10,17 @@ import (
 )
 
 var (
-	defaultMu        sync.Mutex
-	defaultObserver  *Observer
-	overrideObserver *Observer
+	defaultMu       sync.Mutex
+	defaultObserver *Observer
 )
 
 // Enabled reports whether opt-in dev command diagnostics are active.
 func Enabled() bool {
-	if observer := observerOverride(); observer != nil {
-		return observer.enabled
-	}
 	return debugpaths.Enabled(debugpaths.KindCommandDiagnostics)
 }
 
 // DefaultObserver returns the process-wide observer when diagnostics are enabled.
 func DefaultObserver() *Observer {
-	if observer := observerOverride(); observer != nil {
-		return observer
-	}
 	if !debugpaths.Enabled(debugpaths.KindCommandDiagnostics) {
 		return nil
 	}
@@ -37,25 +30,6 @@ func DefaultObserver() *Observer {
 // ObserveTask submits a deferred bounded read task when diagnostics are enabled.
 func ObserveTask(task Task) bool {
 	return DefaultObserver().SubmitTask(task)
-}
-
-func observerOverride() *Observer {
-	defaultMu.Lock()
-	defer defaultMu.Unlock()
-	return overrideObserver
-}
-
-// SetObserver installs a scoped observer override for tests.
-func SetObserver(observer *Observer) func() {
-	defaultMu.Lock()
-	previous := overrideObserver
-	overrideObserver = observer
-	defaultMu.Unlock()
-	return func() {
-		defaultMu.Lock()
-		overrideObserver = previous
-		defaultMu.Unlock()
-	}
 }
 
 // Close drains and closes the process-wide dev command diagnostics observer.

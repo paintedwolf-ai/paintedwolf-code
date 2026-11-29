@@ -1,10 +1,10 @@
 package hitl
 
 import (
-	"sync"
 	"testing"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 )
 
@@ -30,34 +30,20 @@ func TestObserveApprovalResolutionWEAParityAndRevalidation(t *testing.T) {
 	refused := &DecisionResult{Approved: false, OptionID: "deny"}
 
 	// Disabled: 0 allocs/op.
-	restoreOff := cmddiag.SetObserver(cmddiag.NewObserver(cmddiag.Config{Enabled: false}))
+	capture := debugretentiontest.NewCapture[cmddiag.Finding](t, debugpaths.KindCommandDiagnostics, cmddiag.Close)
 	if observeApprovalResolutionWEA("11111111-2222-3333-4444-555555555555", "cp-1", plan1, option, approved) {
-		restoreOff()
 		t.Fatal("expected false when diagnostics disabled")
 	}
 	allocs := testing.AllocsPerRun(100, func() {
 		_ = observeApprovalResolutionWEA("11111111-2222-3333-4444-555555555555", "cp-1", plan1, option, approved)
 	})
-	restoreOff()
+
 	if allocs != 0 {
 		t.Fatalf("disabled observeApprovalResolutionWEA allocated %v allocs/op, want 0", allocs)
 	}
 
 	// Enabled: refusal followed by superseding revalidation emits 0 warnings.
-	var mu sync.Mutex
-	var findings []cmddiag.Finding
-	obs := cmddiag.NewObserver(cmddiag.Config{
-		Enabled:       true,
-		QueueCapacity: 8,
-		Now:           func() time.Time { return time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC) },
-		Sink: func(f cmddiag.Finding) {
-			mu.Lock()
-			findings = append(findings, f)
-			mu.Unlock()
-		},
-	})
-	restoreOn := cmddiag.SetObserver(obs)
-	defer restoreOn()
+	capture.Enable()
 
 	if !observeApprovalResolutionWEA("11111111-2222-3333-4444-555555555555", "cp-1", plan1, option, refused) {
 		t.Fatal("expected refusal observation to enqueue")
@@ -65,10 +51,7 @@ func TestObserveApprovalResolutionWEAParityAndRevalidation(t *testing.T) {
 	if !observeApprovalResolutionWEA("11111111-2222-3333-4444-555555555555", "cp-2", plan2, option, approved) {
 		t.Fatal("expected superseding approval observation to enqueue")
 	}
-	obs.Close()
-
-	mu.Lock()
-	defer mu.Unlock()
+	findings := capture.Read()
 	if len(findings) != 0 {
 		t.Fatalf("expected 0 findings on refusal + superseding approval, got %+v", findings)
 	}
