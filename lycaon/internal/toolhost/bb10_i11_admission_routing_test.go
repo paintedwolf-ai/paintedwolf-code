@@ -140,39 +140,42 @@ func TestBB10I11AdmissionSurvivesRouting(t *testing.T) {
 		}
 	})
 
-	t.Run("structured_adapter_preserves_conversational_read_base_while_native_command_stays_pinned", func(t *testing.T) {
-		initial := "package main\n\nfunc f() string { return wrap(\"x\") }\n"
-		openPath := filepath.Join(f.Dir, "i11_open.go")
-		testutil.FailErr(t, "seed i11_open.go", os.WriteFile(openPath, []byte(initial), 0o644))
-		docs.addOpen(rootID, "i11_open.go", openPath, "doc-i11-open", initial)
+	t.Run("structured_and_native_routes_require_a_whole_document_read", func(t *testing.T) {
+		const initial = "package main\n\nfunc f() string { return wrap(\"x\") }\n"
+		for _, route := range []struct {
+			name string
+			run  func(*testing.T, string) command.ProgramOutcome
+		}{
+			{"structured", func(t *testing.T, path string) command.ProgramOutcome {
+				return runFormTool(t, f, "code_rewrite", toolreach.CodeRewriteArgv, map[string]any{
+					"path": path, "pattern": "wrap($A)", "rewrite": "unwrap($A)",
+				})
+			}},
+			{"native", func(t *testing.T, path string) command.ProgramOutcome {
+				return callComposedProgram(t, f, `code-rewrite --path `+path+` --pattern 'wrap($A)' --rewrite 'unwrap($A)'`)
+			}},
+		} {
+			t.Run(route.name, func(t *testing.T) {
+				rel := "i11_" + route.name + ".go"
+				path := filepath.Join(f.Dir, rel)
+				testutil.FailErr(t, "seed "+rel, os.WriteFile(path, []byte(initial), 0o644))
+				docs.addOpen(rootID, rel, path, "doc-i11-"+route.name, initial)
 
-		// Unread open doc refuses through structured adapter with zero mutation.
-		refused := runFormTool(t, f, "code_rewrite", toolreach.CodeRewriteArgv, map[string]any{
-			"path": "i11_open.go", "pattern": "wrap($A)", "rewrite": "unwrap($A)",
-		})
-		if refused.Refusal == nil || refused.Refusal.Code != "EDITOR_DOCUMENT_READ_REQUIRED" || refused.CompletedEffects != 0 || docs.applyCalls != 0 {
-			t.Fatalf("structured unread rewrite: outcome=%+v refusal=%+v apply=%d", refused, refused.Refusal, docs.applyCalls)
-		}
-
-		// Whole-document read authorizes the structured adapter.
-		readOut := callComposedProgram(t, f, `cat i11_open.go`)
-		if readOut.Status != 0 || readOut.Stdout != initial {
-			t.Fatalf("whole read failed: %+v", readOut)
-		}
-		okOut := runFormTool(t, f, "code_rewrite", toolreach.CodeRewriteArgv, map[string]any{
-			"path": "i11_open.go", "pattern": "wrap($A)", "rewrite": "unwrap($A)",
-		})
-		if okOut.Refusal != nil || okOut.State != "completed" || okOut.CompletedEffects != 1 || docs.docByPath(rootID, "i11_open.go").Revision != 2 {
-			t.Fatalf("structured read rewrite: outcome=%+v refusal=%+v rev=%d", okOut, okOut.Refusal, docs.docByPath(rootID, "i11_open.go").Revision)
-		}
-
-		// Native command stage stays execution-pinned on a separate unread open doc.
-		pinnedPath := filepath.Join(f.Dir, "i11_pinned.go")
-		testutil.FailErr(t, "seed i11_pinned.go", os.WriteFile(pinnedPath, []byte(initial), 0o644))
-		docs.addOpen(rootID, "i11_pinned.go", pinnedPath, "doc-i11-pinned", initial)
-		cmdOut := callComposedProgram(t, f, `code-rewrite --path i11_pinned.go --pattern 'wrap($A)' --rewrite 'unwrap($A)'`)
-		if cmdOut.Refusal != nil || cmdOut.State != "completed" || docs.docByPath(rootID, "i11_pinned.go").Revision != 2 {
-			t.Fatalf("native command code-rewrite: outcome=%+v refusal=%+v rev=%d", cmdOut, cmdOut.Refusal, docs.docByPath(rootID, "i11_pinned.go").Revision)
+				beforeApplies := docs.applyCalls
+				refused := route.run(t, rel)
+				if refused.Refusal == nil || refused.Refusal.Code != "EDITOR_DOCUMENT_READ_REQUIRED" || refused.CompletedEffects != 0 || docs.applyCalls != beforeApplies {
+					t.Fatalf("unread rewrite: outcome=%+v refusal=%+v apply=%d", refused, refused.Refusal, docs.applyCalls-beforeApplies)
+				}
+				read := callComposedProgram(t, f, "cat "+rel)
+				if read.Status != 0 || read.Stdout != initial {
+					t.Fatalf("whole read: %+v", read)
+				}
+				out := route.run(t, rel)
+				rev := docs.docByPath(rootID, rel).Revision
+				if out.Refusal != nil || out.State != "completed" || out.CompletedEffects != 1 || rev != 2 {
+					t.Fatalf("rewrite after read: outcome=%+v refusal=%+v rev=%d", out, out.Refusal, rev)
+				}
+			})
 		}
 	})
 }
