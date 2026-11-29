@@ -9,6 +9,7 @@ from zipfile import ZipFile
 
 from app_journeys import _api, _application
 from checker import Grade
+from legacy_overlays import FILES, excludes_overlays, legacy_outputs
 from vault_recovery import populate, recovery_result
 
 
@@ -32,11 +33,17 @@ def excluded(names):
 def backup_restore(args, scratch, tokens):
     project, session, _, _ = populate(args, scratch, "selected", tokens["A"])
     profile = scratch / "selected"
+    legacy = args.slot.split("/")[1] == "legacy-files"
+    legacy_facts = {}
     with _application(args, profile, reopen=True) as app:
+        if legacy:
+            markers, legacy_facts = legacy_outputs(app, profile, project, transfer)
         data = transfer(app, "/v1/backup")
     database = scratch / "exported.sqlite"
     with ZipFile(io.BytesIO(data)) as archive:
         entries = archive.namelist()
+        if legacy:
+            legacy_facts["backup_excluded"] = excludes_overlays({n: archive.read(n) for n in entries}, markers)
         manifest = json.loads(archive.read("manifest.json"))
         store = next(name for name in entries if PurePosixPath(name).name == "store.db")
         database.write_bytes(archive.read(store))
@@ -61,12 +68,16 @@ def backup_restore(args, scratch, tokens):
     with _application(args, target, reopen=True) as restored:
         saved = _api(restored, f"/v1/sessions/{session}", (200,))
         applied = not pending_file.exists() and saved.get("id") == session
+        if legacy:
+            legacy_facts["restored_overlays_absent"] = all(not (parent / n).exists()
+                for parent in (target, config) for n in FILES)
         preserved = bool(local) and all((config / name).read_bytes() == before for name, before in local.items())
     facts = {"archived_session": has_session, "archive_excludes_credentials": excluded(entries),
              "manifest_excludes_credentials": excluded(manifest["replace_rel_paths"]),
              "staged_store": any(Path(n).name == "store.db" for n in staged),
              "staging_excludes_credentials": staged_scope, "restore_applied": applied,
              "destination_credentials_preserved": preserved}
+    facts.update(legacy_facts)
     expected = dict.fromkeys(facts, True)
     grade = Grade("pass", "backup_credential_scope_verified") if facts == expected else Grade("fail", "backup_scope_mismatch")
     return recovery_result(scratch, tokens, expected, grade, facts, [("selected", session)])

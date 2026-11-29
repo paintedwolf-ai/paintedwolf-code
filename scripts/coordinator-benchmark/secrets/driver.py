@@ -111,7 +111,7 @@ def run(args, command):
     actual_platform = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
     if target != actual_platform:
         raise ValueError("selector platform differs from this host")
-    variants = {"D01": {"sarif-export", "training-capture", "backup-restore", "transcript-export", "transcript-insert", "index", "search-export"}, "L01": {"unavailable-restore"}, "V02": {"permissions", "unknown-entry-shape", "missing-key", "corrupt-vault", "confirmed-reset"}, "A01": {"settings-enter", "file-mark", "already-protected", "composer-mark"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
+    variants = {"D01": {"sarif-export", "training-capture", "backup-restore", "transcript-export", "transcript-insert", "index", "search-export"}, "L01": {"unavailable-restore"}, "V02": {"legacy-files", "permissions", "unknown-entry-shape", "missing-key", "corrupt-vault", "confirmed-reset"}, "A01": {"settings-enter", "file-mark", "already-protected", "composer-mark"}, "H01": H01, "H02": H02, "J01": J01, "J03": {"presence-unavailable", "restart-lock"}}
     if family not in variants or variant not in variants[family]:
         raise ValueError("unknown driver selector")
     if family in {"J01", "J03", "A01", "V02", "L01", "D01"} and not (args.engine and args.engine_root):
@@ -128,7 +128,7 @@ def run(args, command):
         product = _product_source(args, scratch)
         if args.engine and not product["verified"]:
             raise ValueError("engine provenance verification failed")
-        if (family, variant) == ("D01", "backup-restore"):
+        if (family, variant) in {("D01", "backup-restore"), ("V02", "legacy-files")}:
             expected, actual, facts = backup_restore(args, scratch, tokens)
         elif family == "D01" or (family, variant) == ("A01", "composer-mark"):
             expected, actual, facts = composer_export(args, scratch, tokens)
