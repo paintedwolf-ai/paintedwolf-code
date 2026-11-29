@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/people"
@@ -305,9 +306,11 @@ func dispatchStandingWatchRun(
 		},
 	}
 	runCtx := people.WithoutCaller(context.WithoutCancel(ctx))
+	runCtx, releaseOutcome := actionoutcome.Producer(runCtx)
 	wg.Add(1)
 	go func(sid string) {
 		defer wg.Done()
+		defer releaseOutcome()
 		var resp *promptresult.Result
 		dispatch := func(ctx context.Context) error {
 			var err error
