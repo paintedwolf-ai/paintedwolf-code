@@ -2,6 +2,7 @@
 
 import json
 import socket
+import time
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -61,7 +62,11 @@ class CaptureWitness:
         http = [row for row in self.read_capture("HTTP") if row.get("path") == path]
         withheld = bool(len(http) == 1 and 400 <= status < 500 and http[0].get("status") == status and
                         http[0].get("response_body") == "[WITHHELD: response body carries a credential]")
+        deadline = time.monotonic() + 30
         llm = self.read_capture("LLM")
+        while not any(row.get("session_id") == session for row in llm) and time.monotonic() < deadline:
+            time.sleep(0.1)
+            llm = self.read_capture("LLM")
         tools_observed = any(row.get("session_id") == session and any(
             tool.get("ArgsSchema") for tool in row.get("tools", [])) for row in llm)
         archive = self.scratch / "diagnostics.zip"
