@@ -67,7 +67,7 @@ func (cell recoveryCell) Value() (driver.Value, error) {
 	} else {
 		plain = *cell.blob
 	}
-	if len(plain) == 0 || cell.store.dataDir == "" {
+	if len(plain) == 0 || cell.store.memory {
 		if cell.text != nil {
 			return *cell.text, nil
 		}
@@ -103,7 +103,7 @@ func (cell recoveryCell) Scan(src any) error {
 	default:
 		return fmt.Errorf("unexpected editor recovery column type %T", src)
 	}
-	if len(value) > 0 && cell.store.dataDir != "" {
+	if len(value) > 0 && !cell.store.memory {
 		var err error
 		value, err = cell.open(value)
 		if err != nil {
@@ -172,7 +172,7 @@ func editorPlainBytes(stored int64) int64 {
 }
 
 func (s *Store) storedEditorBytes(plain int64) int64 {
-	if plain == 0 || s.dataDir == "" {
+	if plain == 0 || s.memory {
 		return plain
 	}
 	return int64(len(sealedEditor)) + ((plain+editorCipherOverhead)*4+2)/3

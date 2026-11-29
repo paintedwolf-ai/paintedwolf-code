@@ -27,7 +27,7 @@ var recoveryTables = []recoveryTable{
 // SealLegacyRecovery rewrites older editor rows in the startup migration transaction.
 // Read one record at a time so a large history does not accumulate in memory.
 func (s *Store) SealLegacyRecovery(ctx context.Context, tx *sql.Tx) (bool, error) {
-	if s.dataDir == "" {
+	if s.memory {
 		return false, nil
 	}
 	var touched bool

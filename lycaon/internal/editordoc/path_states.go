@@ -59,7 +59,7 @@ func (l *LifecycleService) unsavedPathStatesPage(ctx context.Context, projectID 
 		if err := rows.Scan(&state.ID, &state.RootID, &state.Path, &state.BranchID, &state.Revision, &state.BaseSHA256, &state.Absent, &state.DraftBytes, &state.BaseBytes); err != nil {
 			return nil, err
 		}
-		if l.s.store.dataDir != "" {
+		if !l.s.store.memory {
 			state.DraftBytes = editorPlainBytes(state.DraftBytes)
 			state.BaseBytes = editorPlainBytes(state.BaseBytes)
 		}
