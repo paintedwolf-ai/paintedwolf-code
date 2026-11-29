@@ -453,14 +453,14 @@ func runCoordinatorStandingBoundaryVariants(
 	for _, st := range states {
 		if !st.Excluded && st.PackOverlayID == "stock" && st.SessionMode == api.SessionModeAgent &&
 			st.Posture == api.SessionPostureBuild && st.TurnProfile.SurfaceID == "implement_investigate" &&
-			st.Loading == hoststate.LoadingAllLoaded && st.RootCount == 1 {
+			st.RootCount == 1 {
 			sample = st
 			found = true
 			break
 		}
 	}
 	if !found {
-		return nil
+		return fmt.Errorf("standing boundary variants need a stock investigate coordinator with one attached root")
 	}
 	auth, err := hoststate.FreezeTurnAuthority(ctx, sample)
 	if err != nil {
