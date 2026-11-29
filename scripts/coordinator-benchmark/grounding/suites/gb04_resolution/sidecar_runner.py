@@ -427,21 +427,6 @@ def _inspect_sidecar_artifact(art: SidecarRunArtifact, *, initial_turns: int) ->
     extra_repair_prompts = max(0, len(art.raw_pending_requests) - initial_turns)
     refused = bool(retry_count > 0 or host_assembled or hint_code or extra_repair_prompts > 0)
 
-    # Extract any repair feedback text sent back to the model after the initial turns
-    feedback_chunks: list[str] = []
-    if len(art.raw_pending_requests) > initial_turns:
-        for req in art.raw_pending_requests[initial_turns:]:
-            for msg in req.get("messages") or []:
-                role = str(msg.get("role") or "")
-                content = str(msg.get("content") or "")
-                if role in ("user", "system") and content:
-                    feedback_chunks.append(content)
-    # Keep the full tail of user/system feedback messages (the first chunk is
-    # often the >1000-char workflow runtime preamble, which previously hid the
-    # actual grounding repair prompt when truncated to [:1000]).
-    repair_chunks = [c for c in feedback_chunks if "lycaon-workflow-runtime" not in c]
-    feedback_text = "\n---\n".join(repair_chunks[-3:]) if repair_chunks else "\n---\n".join(feedback_chunks[-3:])
-
     return {
         "session_id": art.session_id,
         "traced": grounding.get("traced"),
@@ -453,57 +438,29 @@ def _inspect_sidecar_artifact(art: SidecarRunArtifact, *, initial_turns: int) ->
         "refused": refused,
         "cited_evidence_count": len(cited),
         "minted_handles": [r.handle for r in art.product_records],
-        "feedback_excerpt": feedback_text[:4000],
     }
 
 
-def _check_r05_feedback(
+def _check_r05_refusal(
     slot: SidecarSlotPlan,
     info: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Verify R05 refusal feedback: names true reason, unique replacement only, no host rewrite."""
-    divs: list[dict[str, Any]] = []
+    failures = [{
+        "selector": slot.selector,
+        "family_id": "R05",
+        "kind": "unverifiable_by_type",
+        "reason_code": "replacement_handle_not_exposed",
+        "expected_refusal_reason": slot.expected_refusal_reason,
+        "expected_suggested_replacement": slot.expected_suggested_replacement,
+    }]
     if not info["refused"]:
-        divs.append(
-            {
-                "selector": slot.selector,
-                "family_id": "R05",
-                "kind": "false_accept_r05",
-                "detail": "Expected refusal on R05 slot, but D1 accepted without refusal (or silently rewrote).",
-            }
-        )
-        return divs
-
-    fb = str(info.get("feedback_excerpt") or "")
-    if slot.expected_suggested_replacement:
-        if slot.expected_suggested_replacement not in fb:
-            divs.append(
-                {
-                    "selector": slot.selector,
-                    "family_id": "R05",
-                    "kind": "r05_missing_unique_replacement",
-                    "expected": slot.expected_suggested_replacement,
-                    "actual": fb[:300],
-                    "detail": (
-                        f"Expected unique replacement suggestion {slot.expected_suggested_replacement!r} "
-                        f"in refusal feedback"
-                    ),
-                }
-            )
-    else:
-        # Must NOT suggest a replacement handle when 0 or >1 records verify
-        if re.search(r"replace.*read#\d+|use\s+read#\d+|try\s+\[?read#\d+", fb, re.IGNORECASE):
-            divs.append(
-                {
-                    "selector": slot.selector,
-                    "family_id": "R05",
-                    "kind": "r05_spurious_replacement_suggestion",
-                    "expected": None,
-                    "actual": fb[:300],
-                    "detail": "Refusal feedback suggested a replacement handle when 0 or >1 records verify",
-                }
-            )
-    return divs
+        failures.append({
+            "selector": slot.selector,
+            "family_id": "R05",
+            "kind": "false_accept_r05",
+            "detail": "Expected refusal on R05 slot, but D1 accepted without refusal (or silently rewrote).",
+        })
+    return failures
 
 
 def run_gb04_sidecar(
@@ -660,7 +617,7 @@ def run_gb04_sidecar(
                             )
 
             if slot.family_id == "R05":
-                slot_divs.extend(_check_r05_feedback(slot, info))
+                slot_divs.extend(_check_r05_refusal(slot, info))
             elif slot.expected_class == "grounded":
                 if info["refused"] or info["cited_evidence_count"] < 1:
                     slot_divs.append(
@@ -710,6 +667,9 @@ def run_gb04_sidecar(
                 "passed": passed,
                 "summary": info,
             }
+            if slot.family_id == "R05":
+                entry["status"] = slot_divs[0]["kind"]
+                entry["reason_code"] = slot_divs[0]["reason_code"]
             if before_dict is not None:
                 entry["d10_before"] = before_dict
                 entry["d10_after"] = after_dict

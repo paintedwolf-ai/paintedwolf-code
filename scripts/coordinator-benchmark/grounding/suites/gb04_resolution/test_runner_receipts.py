@@ -115,3 +115,49 @@ class GB04RunnerReceiptTests(unittest.TestCase):
         self.assertEqual(by_case[arrivals[0]], "go_runner_error")
         self.assertEqual(by_case[arrivals[1]], "resolution_count_mismatch")
         self.assertEqual(json.loads((out / "gb04-inprocess-summary.json").read_text()), reply)
+
+    def test_r05_marks_offers_unverifiable_even_if_rendered_feedback_contains_a_handle(self):
+        plan = sidecar_runner.build_sidecar_slot_plan(families=("R05",), base_seed="20261127", platform="linux")
+        unique, ambiguous = plan[-2:]
+        self.assertEqual((unique.expected_suggested_replacement, ambiguous.expected_suggested_replacement), ("read#2", None))
+        client = MagicMock()
+        sidecar = MagicMock(store_db_path=self.root / "fixture-store.db")
+        sidecar.__enter__.return_value = client
+        sidecar.build_run_manifest.return_value = SimpleNamespace(to_dict=lambda: {})
+        client.create_project.return_value = {"id": "project"}
+        client.create_session.side_effect = [{"id": "unique"}, {"id": "ambiguous"}]
+        client.send_prompt.return_value = {"submission_id": "operation"}
+
+        def settle(_client, **options):
+            sid = options["session_id"]
+            refused = sid == "unique"
+            closeout = {"retry_count": 1, "hint_code": "CITATION_UNGROUNDED"} if refused else {
+                "traced": True, "retry_count": 0,
+            }
+            pending = tuple({} for _ in options["turns"])
+            if refused:
+                pending += ({"messages": [{"role": "user", "content": "Try read#2."}]},)
+            return SidecarRunArtifact(sid, None, pending, (), (), DeliveryLog(), (), ({"grounding": closeout},))
+
+        out = self.root / "r05"
+        with (
+            patch.object(sidecar_runner, "IsolatedSidecarProcess", return_value=sidecar),
+            patch.object(sidecar_runner, "build_sidecar_slot_plan", return_value=[unique, ambiguous]),
+            patch.object(sidecar_runner, "run_scripted_session", side_effect=settle),
+        ):
+            summary = sidecar_runner.run_gb04_sidecar(
+                engine_bin="fixture", product_root=self.root, out_dir=out, platform="linux", families=("R05",),
+                trace_friction=False,
+            )
+        self.assertEqual([row["status"] for row in summary["slots"]], ["unverifiable_by_type"] * 2)
+        self.assertEqual([row["reason_code"] for row in summary["slots"]], ["replacement_handle_not_exposed"] * 2)
+        self.assertTrue(summary["slots"][0]["summary"]["refused"])
+        self.assertFalse(summary["slots"][1]["summary"]["refused"])
+        self.assertFalse(any(row["passed"] for row in summary["slots"]))
+        failures = [json.loads(line) for line in (out / "gb04-sidecar-divergences.jsonl").read_text().splitlines()]
+        self.assertEqual([(row["selector"], row["kind"]) for row in failures], [
+            (unique.selector, "unverifiable_by_type"),
+            (ambiguous.selector, "unverifiable_by_type"),
+            (ambiguous.selector, "false_accept_r05"),
+        ])
+        self.assertEqual(failures[0]["expected_suggested_replacement"], "read#2")

@@ -406,12 +406,11 @@ class TestGB04RunnersSerializationAndSharding(unittest.TestCase):
             self.assertEqual(len(seen), len(full_plan))
             self.assertEqual(set(seen), set(all_selectors))
 
-    def test_sidecar_dry_run_and_r05_feedback_checker(self) -> None:
+    def test_sidecar_dry_run(self) -> None:
         import json
         import pathlib
         import tempfile
         from grounding.suites.gb04_resolution.sidecar_runner import (
-            _check_r05_feedback,
             build_sidecar_slot_plan,
             run_gb04_sidecar,
         )
@@ -436,30 +435,6 @@ class TestGB04RunnersSerializationAndSharding(unittest.TestCase):
             self.assertTrue(plan_path.is_file())
             loaded = json.loads(plan_path.read_text(encoding="utf-8"))
             self.assertEqual(loaded["shard_slot_count"], 10)
-
-        # Verify R05 feedback checker on unique replacement vs ambiguous
-        r05_slots = {
-            s.selector: s
-            for s in build_sidecar_slot_plan(families=("R05",), base_seed="20261127")
-        }
-        s_unique = r05_slots["R05-05-replacement-suggested-unique-one"]
-        self.assertEqual(
-            _check_r05_feedback(s_unique, {"refused": True, "feedback_excerpt": "Try read#2 instead."}),
-            [],
-        )
-        self.assertEqual(
-            _check_r05_feedback(s_unique, {"refused": True, "feedback_excerpt": "Handle mismatch."})[0]["kind"],
-            "r05_missing_unique_replacement",
-        )
-        s_ambig = r05_slots["R05-06-replacement-omitted-when-ambiguous-multiple"]
-        self.assertEqual(
-            _check_r05_feedback(s_ambig, {"refused": True, "feedback_excerpt": "Wrong path on read#1."}),
-            [],
-        )
-        self.assertEqual(
-            _check_r05_feedback(s_ambig, {"refused": True, "feedback_excerpt": "Use read#2."})[0]["kind"],
-            "r05_spurious_replacement_suggestion",
-        )
 
 
 if __name__ == "__main__":
