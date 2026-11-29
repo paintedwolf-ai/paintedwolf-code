@@ -80,10 +80,10 @@ func TestTerminalOwnersRecordTargetAcceptance(t *testing.T) {
 				service, ref := processFixtureService(t, f.Database, f.Session)
 				drafts := &nativefixture.DiskDrafts{}
 				f.Configure = func(tc *tools.ToolContext) { tc.Source.EditorDocuments = drafts }
-				args := map[string]any{"command": "/usr/bin/true " + ref, "env": map[string]any{"FIXTURE_INPUT": ref}}
+				args := map[string]any{"command": "/usr/bin/true", "env": map[string]any{"FIXTURE_INPUT": ref}}
 				handler := terminal.OpenHandler(f.Background)
 				if tool == "command" {
-					args["terminal_capture"] = map[string]any{}
+					args = map[string]any{"command": "/usr/bin/true " + ref, "terminal_capture": map[string]any{}}
 					handler = (&command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Background: f.Background}).Run
 				}
 				if tool == "terminal_send" {

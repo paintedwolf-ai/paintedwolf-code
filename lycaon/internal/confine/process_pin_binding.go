@@ -173,9 +173,15 @@ func ConfirmProcessLaunch(ctx context.Context, cmd *exec.Cmd) error {
 	return ConfirmProcessLaunchWithDelivery(ctx, cmd, nil)
 }
 
+// ProcessDelivery settles a prepared use after the helper has been released.
+type ProcessDelivery interface {
+	Commit(context.Context)
+	Unconfirmed()
+}
+
 // ConfirmProcessLaunchWithDelivery prepares a delivery immediately before releasing
 // the native helper and acknowledges it only after the target exec succeeds.
-func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepare func(context.Context) (func(), error)) error {
+func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepare func(context.Context) (ProcessDelivery, error)) error {
 	value, ok := processHandoffs.Load(cmd)
 	if !ok {
 		return fmt.Errorf("prepared launch handoff is absent")
@@ -204,9 +210,9 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 	if err := state.inputs.revalidate(ctx); err != nil {
 		return err
 	}
-	var acknowledge func()
+	var delivery ProcessDelivery
 	if prepare != nil {
-		acknowledge, err = prepare(ctx)
+		delivery, err = prepare(ctx)
 		if err != nil {
 			return err
 		}
@@ -214,22 +220,31 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := state.releaseWrite.Write([]byte{1}); err != nil {
+	if n, err := state.releaseWrite.Write([]byte{1}); err != nil {
+		if n > 0 && delivery != nil {
+			delivery.Unconfirmed()
+		}
 		return err
 	}
 	_ = state.releaseWrite.Close()
 	record, err := readLaunchRecord(ctx, state.readyRead, 16)
 	if err != nil {
+		if delivery != nil {
+			delivery.Unconfirmed()
+		}
 		return fmt.Errorf("native exec acknowledgment: %w", err)
 	}
 	if len(record) == 5 && record[0] == 2 {
 		return fmt.Errorf("native exec: %w", syscall.Errno(binary.LittleEndian.Uint32(record[1:])))
 	}
 	if len(record) != 0 {
+		if delivery != nil {
+			delivery.Unconfirmed()
+		}
 		return fmt.Errorf("invalid native exec handoff record")
 	}
-	if acknowledge != nil {
-		acknowledge()
+	if delivery != nil {
+		delivery.Commit(ctx)
 	}
 	return nil // CLOEXEC only, never a claim of completed output or effects.
 }
