@@ -3,7 +3,6 @@ package llm
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -31,15 +30,18 @@ func (r *RegistrySummarizer) SummarizeStreamOnce(ctx context.Context, systemProm
 }
 
 func (r *RegistrySummarizer) summarizeStream(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, onDelta func(delta string), allowFallback bool) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	p, model, err := r.liteProvider(ctx)
 	if err != nil || p == nil {
-		if allowFallback && ctx.Err() == nil {
+		if allowFallback && ctx.Err() == nil && !SecretScreenBlocked(err) {
 			return r.Summarize(ctx, systemPrompt, userPrompt, maxTokens)
 		}
 		if err != nil {
-			return "", err
+			return "", preserveCallerContextError(err, ctx.Err())
 		}
-		return "", fmt.Errorf("no configured provider")
+		return "", newUnconfiguredUtilityError("no configured provider")
 	}
 	if r.Plane != nil && !r.Plane.allowLite() {
 		if allowFallback && ctx.Err() == nil {
@@ -49,13 +51,16 @@ func (r *RegistrySummarizer) summarizeStream(ctx context.Context, systemPrompt, 
 	}
 	out := r.streamLite(ctx, p, model, systemPrompt, userPrompt, maxTokens, onDelta)
 	if out.preemptErr != nil {
-		return out.content, out.preemptErr
+		return out.content, preserveCallerContextError(out.preemptErr, ctx.Err())
 	}
 	if out.setupErr != nil {
-		if allowFallback && !SecretScreenBlocked(out.setupErr) && ctx.Err() == nil {
-			return r.Summarize(ctx, systemPrompt, userPrompt, maxTokens)
+		if ctx.Err() != nil || SecretScreenBlocked(out.setupErr) || !allowFallback {
+			return out.content, preserveCallerContextError(out.setupErr, ctx.Err())
 		}
-		return "", out.setupErr
+		return r.Summarize(ctx, systemPrompt, userPrompt, maxTokens)
+	}
+	if ctx.Err() != nil {
+		return out.content, preserveCallerContextError(out.streamErr, ctx.Err())
 	}
 	if out.streamErr != nil {
 		return out.content, out.streamErr
@@ -109,11 +114,12 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 		}
 		attempt.void()
 		if pErr := adm.PreemptErr(); pErr != nil {
+			pErr = preserveCallerContextError(err, pErr)
 			r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &pErr)
 			return streamLiteResult{preemptErr: pErr}
 		}
 		if callCtx.Err() != nil && ctx.Err() == nil {
-			callErr := callCtx.Err()
+			callErr := preserveCallerContextError(err, callCtx.Err())
 			r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &callErr)
 			return streamLiteResult{preemptErr: callErr}
 		}
@@ -155,12 +161,13 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 	}
 	collected.Content = string(content)
 	if pErr := adm.PreemptErr(); pErr != nil {
+		pErr = preserveCallerContextError(streamErr, pErr)
 		attempt.finish(req, collected)
 		r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &pErr)
 		return streamLiteResult{content: collected.Content, preemptErr: pErr}
 	}
 	if callCtx.Err() != nil && ctx.Err() == nil {
-		callErr := callCtx.Err()
+		callErr := preserveCallerContextError(streamErr, callCtx.Err())
 		attempt.finish(req, collected)
 		r.endLaneCall(ctx, occupy, callID, attempt.provider, model, &callErr)
 		return streamLiteResult{content: collected.Content, preemptErr: callErr}
