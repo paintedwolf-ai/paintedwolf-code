@@ -315,6 +315,7 @@ func TestFreezeTurnAuthorityMatchesPromptLoopRequestSeam(t *testing.T) {
 			policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 				ToolLister:       exec.Metadata,
 				ProjectRootCount: func(context.Context, *api.Session) int { return st.RootCount },
+				ProjectChat:      func(context.Context, *api.Session) bool { return st.ProjectChat },
 			})
 			loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 				Model: promptloop.ModelDeps{LLM: recorder},

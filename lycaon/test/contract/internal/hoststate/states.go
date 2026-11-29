@@ -90,6 +90,7 @@ type CoordinatorState struct {
 
 	Roots             []RootSpec
 	RootCount         int
+	ProjectChat       bool
 	HasGit            bool
 	HasAnyGitRoot     bool
 	SessionScratchDir string
@@ -502,7 +503,7 @@ func resolveCoordinatorSeed(
 		WorkflowState: seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
 		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
-		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, RootCount: len(roots),
+		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, RootCount: len(roots), ProjectChat: len(roots) > 0,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
 		SpawnAllowlist: allowlist,
 		RunContext:     runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,
