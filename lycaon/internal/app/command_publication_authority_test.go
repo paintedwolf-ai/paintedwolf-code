@@ -30,7 +30,7 @@ func TestProgramPublicationRespectsCurrentEffectAuthority(t *testing.T) {
 		missingProgress bool
 	}{
 		{"read only", "cat dir/a.txt", []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly}, false, false},
-		{"refused external", "python3 -c 'print(42)'", []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation}, false, false},
+		{"refused external", "external -- python3 -c 'print(42)'", []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation}, false, false},
 		{"current write review", "cat dir/a.txt", []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation}, true, false},
 		{"missing progress", "cat dir/a.txt", []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation}, false, true},
 	} {
@@ -105,7 +105,7 @@ func (g publicationReviewGate) GateApply(_ context.Context, _, _ string, _ *stri
 }
 
 func TestProgramPublicationRedirectEffectsAdmitBeforeOpening(t *testing.T) {
-	for _, source := range []string{": > clean.txt", "true > clean.txt", ": > clean.txt 1>&2", "true > clean.txt 1>&2", "> clean.txt", "python3 -c 'print(42)' > clean.txt"} {
+	for _, source := range []string{": > clean.txt", "true > clean.txt", ": > clean.txt 1>&2", "true > clean.txt 1>&2", "> clean.txt", "external -- python3 -c 'print(42)' > clean.txt"} {
 		t.Run(source, func(t *testing.T) {
 			f, _, _ := documentProgram(t)
 			effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)

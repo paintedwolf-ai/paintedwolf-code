@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -150,8 +151,8 @@ func TestExternalPythonAndProjectInterpreterBypassRoutingGuard(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "Call external -- python3", err)
 	}
-	if strings.Contains(out, pythoncatalog.RoutingCodePythonToolRequired) {
-		t.Fatalf("external -- python3 must not trigger PYTHON_TOOL_REQUIRED:\n%s", out)
+	if !strings.Contains(out, runtime.GOOS) {
+		t.Fatalf("expected explicit host interpreter platform %q, got:\n%s", runtime.GOOS, out)
 	}
 	if runner.count() != 0 {
 		t.Fatalf("portable runner should not run for external -- python3, got %d calls", runner.count())

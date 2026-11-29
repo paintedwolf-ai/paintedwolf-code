@@ -57,8 +57,15 @@ func TestNativeEngineLiveExecutionPolicyFuelAndCancel(t *testing.T) {
 	if info.Backend != pythonruntime.BackendNativeAOT {
 		t.Fatalf("RuntimeInfo.Backend=%q want %q", info.Backend, pythonruntime.BackendNativeAOT)
 	}
-	if info.NativeEngine == nil || info.NativeEngine.EngineTag != "pw-cpython-wasi-engine-v0.2.0" {
-		t.Fatalf("unexpected NativeEngine identity: %+v", info.NativeEngine)
+	manifest, err := pythonruntime.LoadBundledEngineManifest()
+	if err != nil {
+		t.Fatalf("load bundled engine manifest: %v", err)
+	}
+	engine := info.NativeEngine
+	if engine == nil || engine.SourceCommit != manifest.Engine.BaseRevision ||
+		engine.ABIVersion != manifest.Engine.ABIVersion || engine.CPythonWasmSHA256 != manifest.Engine.CPythonWasmSHA256 {
+		t.Fatalf("native engine identity %+v differs from bundled engine commit %s, ABI %d, wasm %s",
+			engine, manifest.Engine.BaseRevision, manifest.Engine.ABIVersion, manifest.Engine.CPythonWasmSHA256)
 	}
 	t.Logf("verified native engine: tag=%s platform=%s commit=%s abi=%d",
 		info.NativeEngine.EngineTag, info.NativeEngine.Platform, info.NativeEngine.SourceCommit, info.NativeEngine.ABIVersion)

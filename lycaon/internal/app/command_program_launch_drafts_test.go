@@ -27,12 +27,12 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
-const diskReader = `python3 -c 'import sys; sys.stdout.buffer.write(open(sys.argv[1],"rb").read())'`
+const diskReader = `external -- python3 -c 'import sys; sys.stdout.buffer.write(open(sys.argv[1],"rb").read())'`
 
 // diskReaders reads every path in one process, separated by '|' on stdout.
 // Four sequential readers outlast the program's inline wait under CI load,
 // which turns the call into a running receipt that carries no stdout.
-const diskReaders = `python3 -c 'import sys; sys.stdout.buffer.write(b"|".join(open(p,"rb").read() for p in sys.argv[1:]))'`
+const diskReaders = `external -- python3 -c 'import sys; sys.stdout.buffer.write(b"|".join(open(p,"rb").read() for p in sys.argv[1:]))'`
 
 // %[1]s addresses the file from the program's working directory.
 var launchShapes = []struct {
@@ -46,11 +46,11 @@ var launchShapes = []struct {
 	{name: "pipeline stage", source: "cat clean.txt | " + stdinThenDiskReader + " %[1]s"},
 	{name: "subshell", source: "(" + diskReader + " %[1]s)"},
 	{name: "background job", source: diskReader + " %[1]s & wait", detached: true},
-	{name: "second launch", source: "python3 -c 'pass'; " + diskReader + " %[1]s"},
+	{name: "second launch", source: "external -- python3 -c 'pass'; " + diskReader + " %[1]s"},
 	{name: "from a subdirectory", source: "cd nested && " + diskReader + " %[1]s", dir: "nested"},
 }
 
-const stdinThenDiskReader = `python3 -c 'import sys; sys.stdin.buffer.read(); sys.stdout.buffer.write(open(sys.argv[1],"rb").read())'`
+const stdinThenDiskReader = `external -- python3 -c 'import sys; sys.stdin.buffer.read(); sys.stdout.buffer.write(open(sys.argv[1],"rb").read())'`
 
 var launchPlacements = []struct {
 	path, eol string
@@ -153,7 +153,7 @@ func TestProgramLaunchPublishesEveryRootWithItsDocumentEncoding(t *testing.T) {
 			secondary := typeEncodedLaunchDraft(t, service, p, p.Roots[1], textfile.UTF16BE, textfile.UTF16BE, "Attached é\n")
 			secondaryPath := filepath.Join(attached, "draft.txt")
 			quotedPath := "'" + strings.ReplaceAll(secondaryPath, "'", `'\''`) + "'"
-			source := `cd nested && python3 -c 'import pathlib,sys; print(*(pathlib.Path(p).read_bytes().hex() for p in sys.argv[1:]))' ../draft.txt ` + quotedPath
+			source := `cd nested && external -- python3 -c 'import pathlib,sys; print(*(pathlib.Path(p).read_bytes().hex() for p in sys.argv[1:]))' ../draft.txt ` + quotedPath
 
 			var result command.ProgramOutcome
 			if tool == "verify" {
@@ -329,7 +329,7 @@ func TestProgramLaunchBoundsTheUnsavedDraftsItNames(t *testing.T) {
 		typeHumanDraft(t, service, p, path, "typed\n")
 		writeTreeFile(t, f, path, "written outside\n")
 	}
-	result := callDocumentProgram(t, f, "python3 -c 'pass'")
+	result := callDocumentProgram(t, f, "external -- python3 -c 'pass'")
 	if result.Status != 0 || len(result.UnsavedDocuments) != toolcontract.MaxUnsavedDocuments || result.OmittedUnsavedDocuments != 5 {
 		t.Fatalf("named %d, omitted %d of %d: %+v", len(result.UnsavedDocuments), result.OmittedUnsavedDocuments, total, result)
 	}
@@ -353,7 +353,7 @@ func programLaunchLeavesADraftItsOwnStageIsReading(t *testing.T) {
 	writeTreeFile(t, f, "other.txt", "saved\n")
 	piped := typeHumanDraft(t, service, p, "piped.txt", "typed and piped\n")
 	other := typeHumanDraft(t, service, p, "other.txt", "typed elsewhere\n")
-	consume := `python3 -c 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())'`
+	consume := `external -- python3 -c 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())'`
 	result := callDocumentProgram(t, f, "cat piped.txt | "+consume)
 	if result.Status != 0 || result.StopCode != "" || result.Stdout != "typed and piped\n" || !reflect.DeepEqual(result.LaunchDrafts, toolcontract.LaunchDrafts{}) {
 		page, err := f.Recorder.ReadProgramPage(t.Context(), f.Session, result.ProgramID, "", 100)
@@ -374,8 +374,8 @@ func programLaunchLeavesADraftItsOwnStageIsReading(t *testing.T) {
 
 func TestProgramLaunchLeavesARedirectDestinationToItsWrite(t *testing.T) {
 	for _, c := range []struct{ name, source, want string }{
-		{"append", `python3 -c 'print("process line")' >> a.txt`, "human unsaved\nprocess line\n"},
-		{"replace", `python3 -c 'print("process line")' > a.txt`, "process line\n"},
+		{"append", `external -- python3 -c 'print("process line")' >> a.txt`, "human unsaved\nprocess line\n"},
+		{"replace", `external -- python3 -c 'print("process line")' > a.txt`, "process line\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, service, p := documentProgram(t)
@@ -401,7 +401,7 @@ func TestProgramProcessRewritesTheTextTheLaunchSaved(t *testing.T) {
 	f, service, p := documentProgram(t)
 	writeTreeFile(t, f, "a.txt", "one\ntwo\n")
 	doc := typeHumanDraft(t, service, p, "a.txt", "one\nmy two\n")
-	rewritten := callDocumentProgram(t, f, `python3 -c 'from pathlib import Path; text = Path("a.txt").read_text(); Path("a.txt").write_text(text.upper())'`)
+	rewritten := callDocumentProgram(t, f, `external -- python3 -c 'from pathlib import Path; text = Path("a.txt").read_text(); Path("a.txt").write_text(text.upper())'`)
 	if rewritten.Status != 0 || rewritten.StopCode != "" {
 		t.Fatalf("rewrite=%+v", rewritten)
 	}
