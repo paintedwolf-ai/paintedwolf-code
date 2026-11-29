@@ -295,6 +295,20 @@ func hashAdmittedMap(h hash.Hash, v reflect.Value, typeName string, seen map[ptr
 	if n == 0 {
 		return nil
 	}
+	if fields, ok := v.Interface().(map[string]any); ok {
+		keys := make([]string, 0, n)
+		for key := range fields {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			writeHashString(h, key)
+			if err := hashAdmittedValue(h, reflect.ValueOf(fields[key]), seen); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	type mapKV struct {
 		k string
 		v reflect.Value
