@@ -69,8 +69,13 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if proposed == "" {
 		return out, nil
 	}
-	// Control-plane writes are denied without prompting.
 	if confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot) {
+		if !in.AfterRefusal && !in.DeclaredDirectory && in.ToolCallID != "" {
+			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessWrite, in.ControlPlaneScope)
+			if err == nil && binding.ReviewComplete() {
+				return b.authorizeControlPlaneWrite(ctx, in, binding, review)
+			}
+		}
 		return command.SandboxWriteRootResult{
 			Denied:            true,
 			DenialCause:       isolation.PathDenialControlPlanePolicy,

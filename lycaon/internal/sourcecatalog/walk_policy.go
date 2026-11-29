@@ -92,7 +92,7 @@ func (s prefixedScope) PruneDir(rel, abs string) (string, bool) {
 
 func (s prefixedScope) LazyDir(rel, _ string) (string, bool) {
 	reason := s.scope.BoundaryDir(s.rel(rel))
-	if s.includeDependencies && reason != sourcescope.BoundaryControlPlane {
+	if s.includeDependencies && reason != sourcescope.BoundaryControlPlane && reason != sourcescope.BoundaryProtectedPath {
 		return "", false
 	}
 	return reason, reason != ""
@@ -147,14 +147,13 @@ func (p walkPolicy) boundaryDir(rel string) string {
 		return ""
 	}
 	reason := p.scope.BoundaryDir(prefixedScope{base: p.base, scope: p.scope}.rel(rel))
-	if p.includeDependencies && reason != sourcescope.BoundaryControlPlane {
+	if p.includeDependencies && reason != sourcescope.BoundaryControlPlane && reason != sourcescope.BoundaryProtectedPath {
 		return ""
 	}
 	return reason
 }
 
-// rootOnDemand reports a root no scan descends on its own: an editor-only
-// root, or one whose discovery policy says so.
+// rootOnDemand reports a root whose observation begins on explicit activation.
 func (p walkPolicy) rootOnDemand() bool {
 	return p.onDemand || p.scope != nil && p.scope.BoundaryDir(".") != ""
 }
@@ -166,6 +165,9 @@ func (p walkPolicy) boundaryPath(rel string, isDir bool) string {
 	full := prefixedScope{base: p.base, scope: p.scope}.rel(rel)
 	if !p.includeDependencies {
 		return p.scope.BoundaryPath(full, isDir)
+	}
+	if boundary := p.scope.BoundaryDir("."); boundary == sourcescope.BoundaryControlPlane || boundary == sourcescope.BoundaryProtectedPath {
+		return boundary
 	}
 	if !isDir {
 		full = path.Dir(full)

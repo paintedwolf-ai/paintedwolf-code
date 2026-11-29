@@ -12,7 +12,7 @@ func TestEditorOnlyRootsAreNeverWatched(t *testing.T) {
 	facts := rootfacts.Install(t)
 	reg := newWatcherRegistry()
 	t.Cleanup(reg.CloseAll)
-	for _, root := range facts.EditorOnly() {
+	for _, root := range facts.Protected() {
 		reg.Ensure(t.Context(), root.Path)
 	}
 	reg.Ensure(t.Context(), facts.Work)

@@ -27,18 +27,17 @@ const (
 
 // Scope applies one plane's admission policy and is safe for concurrent use.
 type Scope struct {
-	root       string
-	plane      Plane
-	floor      []gitignore.Pattern
-	include    []gitignore.Pattern
-	exclude    []gitignore.Pattern
-	deferred   []gitignore.Pattern
-	collapsed  []gitignore.Pattern
-	boundaries []string
-	identity   string
-	omitted    map[string]struct{}
-	// editorOnly marks a root agents do not use; it is observed on demand.
-	editorOnly bool
+	root         string
+	plane        Plane
+	floor        []gitignore.Pattern
+	include      []gitignore.Pattern
+	exclude      []gitignore.Pattern
+	deferred     []gitignore.Pattern
+	collapsed    []gitignore.Pattern
+	boundaries   []string
+	identity     string
+	omitted      map[string]struct{}
+	rootBoundary string
 	// controlPlane is set when the root meets the engine's own state.
 	controlPlane *confine.ControlPlane
 
@@ -86,7 +85,7 @@ func New(root string, opts Options) *Scope {
 	s.deferred = patternsAtAnyDepth(opts.Plane.DeferredDirectories)
 	s.collapsed = patternsAtAnyDepth(opts.Plane.CollapsedDirectories)
 	s.boundaries = append([]string(nil), opts.Plane.BoundaryDirectories...)
-	s.editorOnly, s.controlPlane = observationFacts(root)
+	s.rootBoundary, s.controlPlane = observationFacts(root)
 	for _, p := range opts.Declared.Include {
 		s.include = append(s.include, gitignore.ParsePattern(p, nil))
 	}

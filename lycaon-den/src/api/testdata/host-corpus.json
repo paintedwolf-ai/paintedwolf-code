@@ -555,9 +555,7 @@
        "label": "conformance",
        "is_primary": true,
        "added_at": "2026-11-21T06:58:20.827766Z",
-       "kind": "attached",
-       "admitted": true,
-       "admission_code": null
+       "kind": "attached"
       }
      ],
      "outside_root_id": "fc2584d2-75da-4e92-a71c-a38cbab21383",
@@ -5127,9 +5125,7 @@
        "is_primary": true,
        "git_remote_hash": "1a37543a99f2874796cd17e4efd3f3ead03f29d396c485ab3e52c4ab7a5bc7ab",
        "added_at": "2026-11-21T07:00:04.640571Z",
-       "kind": "attached",
-       "admitted": true,
-       "admission_code": null
+       "kind": "attached"
       }
      ],
      "outside_root_id": "15166c17-da29-4c9b-9102-b5f8734cd1fb",
@@ -6279,9 +6275,7 @@
        "label": "Draft",
        "is_primary": true,
        "added_at": "2026-11-21T07:00:21.143238Z",
-       "kind": "draft",
-       "admitted": true,
-       "admission_code": null
+       "kind": "draft"
       }
      ],
      "outside_root_id": "84b160ed-426c-46a9-80d6-675bab68b8e7",

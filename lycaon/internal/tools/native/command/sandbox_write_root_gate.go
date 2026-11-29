@@ -3,6 +3,8 @@ package command
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/confine"
+
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 )
@@ -15,6 +17,7 @@ type SandboxWriteRootAsk struct {
 	ParentSessionID string
 	ProjectID       string
 	ToolCallID      string
+	ExecutionID     string
 	ProjectDir      string
 	// ToolName is the argv-running tool.
 	ToolName          string
@@ -25,6 +28,7 @@ type SandboxWriteRootAsk struct {
 	// fact its confinement and control-plane verdict carry.
 	SessionScratchRoot string
 	SessionOutputRoot  string
+	ControlPlaneScope  confine.ControlPlaneAccessScope
 }
 
 // SandboxWriteRootResult is the gate outcome after optional HITL.
@@ -44,17 +48,20 @@ type SandboxWriteRootResult struct {
 	// ProposedWriteRoot is the approved root.
 	ProposedWriteRoot string
 	// UserGuidance is explicit composer direction attached to a denial.
-	UserGuidance string
+	UserGuidance       string
+	ControlPlanePermit *confine.ControlPlanePermit
 }
 
 // SandboxReadPathAsk is the structured pre-spawn input for read authority.
 type SandboxReadPathAsk struct {
+	NativeRead bool
 	// AfterRefusal requires an explicit review for a future attempt.
 	AfterRefusal    bool
 	SessionID       string
 	ParentSessionID string
 	ProjectID       string
 	ToolCallID      string
+	ExecutionID     string
 	ProjectDir      string
 	// ToolName is the argv-running tool.
 	ToolName           string
@@ -63,7 +70,8 @@ type SandboxReadPathAsk struct {
 	SessionScratchRoot string
 	SessionOutputRoot  string
 	// ReadDenyPaths are additional host-resolved exclusions for this action.
-	ReadDenyPaths []string
+	ReadDenyPaths     []string
+	ControlPlaneScope confine.ControlPlaneAccessScope
 }
 
 // SandboxReadPathResult is the gate outcome after optional HITL.
@@ -75,6 +83,7 @@ type SandboxReadPathResult struct {
 	// ApprovalResolvedBy names who ended a rejected approval no person decided.
 	ApprovalResolvedBy string
 	DeniedRules        []hitl.ApprovalRuleMatch
+	ControlPlanePermit *confine.ControlPlanePermit
 	// ProposedReadPath is the approved path.
 	ProposedReadPath string
 	// UserGuidance is explicit composer direction attached to a denial.

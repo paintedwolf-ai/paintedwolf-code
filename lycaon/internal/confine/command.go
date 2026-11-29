@@ -41,6 +41,9 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 		if err := preparePackageCacheDataRoots(c, fseffect.MkdirAll); err != nil {
 			return nil, func() {}, err
 		}
+		if err := c.prepareControlPlaneEntries(); err != nil {
+			return nil, func() {}, err
+		}
 		profile, err = renderProfile(c)
 		if err != nil {
 			return nil, func() {}, err
