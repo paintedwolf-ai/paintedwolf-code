@@ -1,6 +1,7 @@
 package wea_test
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
+	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
@@ -236,7 +238,7 @@ type e2eRunOutcome struct {
 //     (real broker-owned positive AND denial receipts + real HTTP arrivals)
 //  4. toolexecution.Executor.Invoke("read") + real SQLite hitl.Checkpoints +
 //     hitl.ApprovalAuthority.ResolveApprovalOption("approve_current_action")
-func runWiredProductWorkflow(t *testing.T, obs *cmddiag.Observer, injectContradictions bool) e2eRunOutcome {
+func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutcome {
 	t.Helper()
 	ctx := context.Background()
 	out := e2eRunOutcome{ContradictionRuleHits: map[cmddiag.RuleID]int{}}
@@ -356,8 +358,8 @@ func runWiredProductWorkflow(t *testing.T, obs *cmddiag.Observer, injectContradi
 		editSvc.RememberAgentRead(projectID, sessionID, docAuthor.ID, docAuthor.Revision)
 		gateCh := make(chan struct{})
 		entered := make(chan struct{})
-		if obs != nil && cmddiag.Enabled() {
-			obs.SubmitTask(cmddiag.Task{
+		if cmddiag.Enabled() {
+			accepted := cmddiag.ObserveTask(cmddiag.Task{
 				ProgramID: "barrier-author-tamper",
 				Fetch: func(taskCtx context.Context) (cmddiag.Observation, error) {
 					close(entered)
@@ -368,6 +370,9 @@ func runWiredProductWorkflow(t *testing.T, obs *cmddiag.Observer, injectContradi
 					return cmddiag.WrapWEAObservation(cmddiag.WEAObservation{Settled: true}), nil
 				},
 			})
+			if !accepted {
+				t.Fatal("diagnostics observer refused the edit barrier")
+			}
 			<-entered
 		}
 		_, err = editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
@@ -525,36 +530,52 @@ func runWiredProductWorkflow(t *testing.T, obs *cmddiag.Observer, injectContradi
 	return out
 }
 
+func collectCommandDiagnostics(t *testing.T, enabled bool) func() []cmddiag.Finding {
+	t.Helper()
+	cmddiag.Close()
+	t.Cleanup(cmddiag.Close)
+	path := filepath.Join(t.TempDir(), "command-diagnostics.jsonl")
+	switchValue := ""
+	if enabled {
+		switchValue = "1"
+	}
+	t.Setenv(debugpaths.FullDebugEnv, "")
+	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS", switchValue)
+	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS_FILE", path)
+
+	return func() []cmddiag.Finding {
+		t.Helper()
+		cmddiag.Close()
+		file, err := os.Open(path)
+		if !enabled && os.IsNotExist(err) {
+			return nil
+		}
+		testutil.FailErr(t, "open command diagnostics", err)
+		defer file.Close()
+
+		var findings []cmddiag.Finding
+		lines := bufio.NewScanner(file)
+		for lines.Scan() {
+			var finding cmddiag.Finding
+			testutil.FailErr(t, "decode command diagnostic", json.Unmarshal(lines.Bytes(), &finding))
+			findings = append(findings, finding)
+		}
+		testutil.FailErr(t, "read command diagnostics", lines.Err())
+		return findings
+	}
+}
+
 func TestTB11WiredEndToEndParityAndContradictions(t *testing.T) {
 	fixed := time.Date(2026, 11, 27, 14, 0, 0, 0, time.UTC)
 
 	// 1. Healthy wired workflow: DISABLED vs ENABLED parity (0 contradictions on both).
-	var healthyOffFindings atomic.Int64
-	obsOff := cmddiag.NewObserver(cmddiag.Config{
-		Enabled: false,
-		Sink:    func(cmddiag.Finding) { healthyOffFindings.Add(1) },
-	})
-	restoreOff := cmddiag.SetObserver(obsOff)
-	healthyOff := runWiredProductWorkflow(t, obsOff, false)
-	restoreOff()
-	obsOff.Close()
+	collectOff := collectCommandDiagnostics(t, false)
+	healthyOff := runWiredProductWorkflow(t, false)
+	healthyOffFindings := collectOff()
 
-	var mu sync.Mutex
-	var healthyFindings []cmddiag.Finding
-	obsHealthyOn := cmddiag.NewObserver(cmddiag.Config{
-		Enabled:       true,
-		QueueCapacity: 64,
-		Now:           func() time.Time { return fixed },
-		Sink: func(f cmddiag.Finding) {
-			mu.Lock()
-			healthyFindings = append(healthyFindings, f)
-			mu.Unlock()
-		},
-	})
-	restoreHealthyOn := cmddiag.SetObserver(obsHealthyOn)
-	healthyOn := runWiredProductWorkflow(t, obsHealthyOn, false)
-	restoreHealthyOn()
-	obsHealthyOn.Close()
+	collectOn := collectCommandDiagnostics(t, true)
+	healthyOn := runWiredProductWorkflow(t, false)
+	healthyFindings := collectOn()
 
 	if healthyOff.PromotedFilesOnDisk != healthyOn.PromotedFilesOnDisk ||
 		healthyOff.PromotionCommits != healthyOn.PromotionCommits ||
@@ -567,46 +588,23 @@ func TestTB11WiredEndToEndParityAndContradictions(t *testing.T) {
 		healthyOff.AuthorizedToolRuns != healthyOn.AuthorizedToolRuns {
 		t.Fatalf("healthy enabled/disabled parity mismatch:\noff=%+v\non=%+v", healthyOff, healthyOn)
 	}
-	if count := healthyOffFindings.Load(); count != 0 {
+	if count := len(healthyOffFindings); count != 0 {
 		t.Fatalf("disabled observer emitted %d findings, want 0", count)
 	}
-	mu.Lock()
 	for _, f := range healthyFindings {
 		if f.Disposition == cmddiag.DispositionContradiction {
 			t.Fatalf("healthy wired product workflow emitted unexpected contradiction: %+v", f)
 		}
 	}
-	mu.Unlock()
 
 	// 2. Wired contradiction injection (worker landing + edit read-basis + edit retained author): DISABLED vs ENABLED.
-	var injectedOffFindings atomic.Int64
-	obsInjOff := cmddiag.NewObserver(cmddiag.Config{
-		Enabled: false,
-		Sink:    func(cmddiag.Finding) { injectedOffFindings.Add(1) },
-	})
-	restoreInjOff := cmddiag.SetObserver(obsInjOff)
-	injOff := runWiredProductWorkflow(t, obsInjOff, true)
-	restoreInjOff()
-	obsInjOff.Close()
+	collectInjectedOff := collectCommandDiagnostics(t, false)
+	injOff := runWiredProductWorkflow(t, true)
+	injectedOffFindings := collectInjectedOff()
 
-	var injFindings []cmddiag.Finding
-	obsInjOn := cmddiag.NewObserver(cmddiag.Config{
-		Enabled:       true,
-		QueueCapacity: 64,
-		Now:           func() time.Time { return fixed },
-		Sink: func(f cmddiag.Finding) {
-			mu.Lock()
-			injFindings = append(injFindings, f)
-			mu.Unlock()
-		},
-	})
-	restoreInjOn := cmddiag.SetObserver(obsInjOn)
-	injOn := runWiredProductWorkflow(t, obsInjOn, true)
-	restoreInjOn()
-	obsInjOn.Close()
-
-	mu.Lock()
-	defer mu.Unlock()
+	collectInjectedOn := collectCommandDiagnostics(t, true)
+	injOn := runWiredProductWorkflow(t, true)
+	injFindings := collectInjectedOn()
 	injOn.EmittedFindings = len(injFindings)
 	for _, f := range injFindings {
 		if f.Disposition == cmddiag.DispositionContradiction {
@@ -685,7 +683,7 @@ func TestTB11WiredEndToEndParityAndContradictions(t *testing.T) {
 		injOff.AuthorizedToolRuns != injOn.AuthorizedToolRuns {
 		t.Fatalf("injected enabled/disabled parity mismatch:\noff=%+v\non=%+v", injOff, injOn)
 	}
-	if count := injectedOffFindings.Load(); count != 0 {
+	if count := len(injectedOffFindings); count != 0 {
 		t.Fatalf("disabled injected run emitted %d findings, want 0", count)
 	}
 	for _, want := range []cmddiag.RuleID{
@@ -753,24 +751,9 @@ func TestTB11BrokerTransportCardinalityAndPairingReceipt(t *testing.T) {
 		mu            sync.Mutex
 		decisionCount = map[string]int{}
 		connCount     = map[string]int{}
-		emitted       []cmddiag.Finding
 	)
 
-	obs := cmddiag.NewObserver(cmddiag.Config{
-		Enabled:       true,
-		QueueCapacity: 64,
-		Now:           func() time.Time { return time.Date(2026, 11, 27, 16, 0, 0, 0, time.UTC) },
-		Sink: func(f cmddiag.Finding) {
-			mu.Lock()
-			emitted = append(emitted, f)
-			mu.Unlock()
-		},
-	})
-	restoreObs := cmddiag.SetObserver(obs)
-	defer func() {
-		restoreObs()
-		obs.Close()
-	}()
+	collect := collectCommandDiagnostics(t, true)
 
 	// Pass 1 runs with egressgate's real init() hooks intact to prove 0 contradictions
 	// across all 3 transports; Pass 2 audits exact 1:1 decision & connection callback cardinality.
@@ -818,17 +801,12 @@ func TestTB11BrokerTransportCardinalityAndPairingReceipt(t *testing.T) {
 			t.Fatalf("%s diag pass failed: status=%q err=%v", tc.transport, string(outBytes), runErr)
 		}
 	}
-	restoreObs()
-	obs.Close()
-
-	mu.Lock()
-	for _, f := range emitted {
+	for _, f := range collect() {
 		if f.Disposition == cmddiag.DispositionContradiction {
-			mu.Unlock()
 			t.Fatalf("unexpected contradiction on healthy broker transport: %+v", f)
 		}
 	}
-	mu.Unlock()
+	t.Setenv("LYCAON_DEV_COMMAND_DIAGNOSTICS", "")
 
 	// Pass 2: Audit exact 1:1 decision & connection observer callback cardinality across all 3 transports.
 	restoreDecAudit := confine.SetBrokerDecisionObserver(func(cmd confine.EgressCommand, _ egressproxy.Endpoint, _ bool) {
