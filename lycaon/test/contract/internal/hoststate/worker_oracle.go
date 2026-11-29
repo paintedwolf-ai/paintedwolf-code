@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -23,6 +22,10 @@ import (
 // native program reach, and Reader for a WorkerState through toolpolicy.Engine
 // and promptloop.ProjectTurnTools.
 func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthority, error) {
+	store, err := heldAuthorityMemos()
+	if err != nil {
+		return TurnAuthority{}, err
+	}
 	overlay := state.Overlay
 	if overlay.Catalog == nil {
 		overlays, err := DiscoverPackOverlays(ctx)
@@ -32,8 +35,8 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		overlay = overlays[0]
 	}
 	askChild := state.ParentSessionMode == api.SessionModeAsk
-	bundle, narrowed, err := executorBundleForOverlay(
-		overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, MCPNone,
+	bundle, narrowed, err := executorBundleForOverlayWithStore(
+		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, MCPNone,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
@@ -45,9 +48,21 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		state.AgentID, state.ToolProfile, state.RootCount,
 		state.WebSearch, state.CommandExternalHidden, sortedBoolKeys(state.Loaded),
 	)
-	projTurnMu.Lock()
-	proj, hit := projTurnCache[cacheKey]
-	projTurnMu.Unlock()
+	fullKey := fmt.Sprintf(
+		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|temp=%+v|vision=%t",
+		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
+		state.OnWorkerBranch, state.ApprovalPosture, state.SessionScratchDir, state.SharedTempLocations, state.Vision,
+	)
+	store.frozenMu.RLock()
+	if cachedAuth, ok := store.frozenWorkers[fullKey]; ok {
+		store.frozenMu.RUnlock()
+		return cachedAuth, nil
+	}
+	store.frozenMu.RUnlock()
+
+	store.projTurnMu.Lock()
+	proj, hit := store.projTurns[cacheKey]
+	store.projTurnMu.Unlock()
 	if !hit {
 		workerSess := workerFixtureSession(state)
 		policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
@@ -83,7 +98,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		postLoadSchemas := turn.DeferredSchemas
 		offered := toolMetaNames(offeredMetas)
 		projectedSchemas := toolMetaSchemas(offeredMetas)
-		encSchemas, encErr := encodeAdmittedValue(reflect.ValueOf(projectedSchemas), map[ptrVisit]bool{})
+		schemasDigest, encErr := digestAdmittedValue(projectedSchemas)
 		proj = projectedTurnToolsEntry{
 			metas:            offeredMetas,
 			plan:             plan,
@@ -92,13 +107,13 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 			postLoadSchemas:  postLoadSchemas,
 			offered:          offered,
 			projectedSchemas: projectedSchemas,
-			encodedSchemas:   encSchemas,
+			schemasDigest:    schemasDigest,
 			schemasOK:        encErr == nil,
 			programs:         computeProgramsList(progReach),
 		}
-		projTurnMu.Lock()
-		projTurnCache[cacheKey] = proj
-		projTurnMu.Unlock()
+		store.projTurnMu.Lock()
+		store.projTurns[cacheKey] = proj
+		store.projTurnMu.Unlock()
 	}
 
 	host, err := WorkerHostFacts(state, narrowed, overlay.Schemas)
@@ -115,7 +130,13 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		return TurnAuthority{}, fmt.Errorf("worker NewReader: %w", err)
 	}
 	reader = reader.WithVision(state.Vision)
-	return assembleTurnAuthorityFromEntry(proj, reader), nil
+	assembled := assembleTurnAuthorityFromEntry(proj, reader)
+	store.frozenMu.Lock()
+	if len(store.frozenWorkers) < 1024 {
+		store.frozenWorkers[fullKey] = assembled
+	}
+	store.frozenMu.Unlock()
+	return assembled, nil
 }
 
 // worker fixture paths; the branch checkout is a Git repository.
