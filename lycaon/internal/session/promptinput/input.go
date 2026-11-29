@@ -44,6 +44,14 @@ type Input struct {
 	Recovery     *api.PromptRecovery `json:"recovery,omitempty"`
 }
 
+// ReadJournal restores the input for replay or asks for re-entry on a new device.
+func (in *Input) ReadJournal(data string) error {
+	if data == store.RecoveryReentryJSON {
+		return store.ErrRecoveryInputUnavailable
+	}
+	return json.Unmarshal([]byte(data), in)
+}
+
 func (in Input) HostSignalID() string {
 	if in.HostSignal == nil {
 		return ""
@@ -99,7 +107,7 @@ func (in Input) RidesQueue() bool {
 // FromSubmission rejects fields the text draft cannot preserve.
 func FromSubmission(row *store.PromptSubmission) (Input, error) {
 	var in Input
-	if err := json.Unmarshal([]byte(row.InputJSON), &in); err != nil {
+	if err := in.ReadJournal(row.InputJSON); err != nil {
 		return Input{}, fmt.Errorf("stored prompt input is invalid: %w", err)
 	}
 	if !in.RidesQueue() {

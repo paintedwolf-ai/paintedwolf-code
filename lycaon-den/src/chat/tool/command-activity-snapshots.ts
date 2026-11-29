@@ -90,7 +90,7 @@ export function preferredCommandProgram(canonical: CommandProgramReceipt | null 
 /**
  * Retained transcripts resolve their activity projection before mounting its rows.
  * A persisted program needs the host's receipt unless a live event already
- * supersedes it or it settled with its steps recorded.
+ * supersedes it, a settled snapshot is cached, or it settled with its steps recorded.
  */
 export function useCommandActivitySnapshots(entries: () => readonly ActivitySpanEntry[], sessionId: () => string | undefined) {
   const requests = createMemo(() => {
@@ -98,18 +98,20 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
     const client = getLycaonClient();
     if (!session || !client) return undefined;
     const cache = cacheForClient(client);
-    const programs = [...new Map(entries().flatMap(entry => {
-      if (entry.kind !== "tool") return [];
+    const byId = new Map<string, CommandProgramReceipt>();
+    for (const entry of entries()) {
+      if (entry.kind !== "tool") continue;
       const program = entry.part.commandProgram;
-      if (!program || liveCommandProgram(session, entry.part.toolCallId)) return [];
-      if (!commandProgramActive(program) && program.activities?.some(fact => fact.steps !== undefined)) return [];
-      const key = summaryCacheKey(session, program.id, program.activity_revision);
-      if (cache.settled.get(key)) return [];
-      return [[`${program.id}\0${program.activity_revision ?? "none"}`, program] as const];
-    })).values()];
-    return programs.length
-      ? { session, client, programs, key: programs.map(p => `${p.id}\0${p.activity_revision ?? "none"}`).join(":") }
-      : undefined;
+      if (!program || liveCommandProgram(session, entry.part.toolCallId)) continue;
+      if (!commandProgramActive(program) && program.activities?.some(fact => fact.steps !== undefined)) continue;
+      if (cache.settled.get(summaryCacheKey(session, program.id, program.activity_revision))) continue;
+      const previous = byId.get(program.id);
+      byId.set(program.id, previous ? preferredCommandProgram(previous, program) ?? program : program);
+    }
+    const programs = [...byId.values()];
+    if (!programs.length) return undefined;
+    const key = programs.map(program => `${program.id}@${program.activity_revision ?? 0}:${program.state}`).join("|");
+    return { session, client, programs, key };
   }, undefined, { equals: (a, b) => a?.session === b?.session && a?.client === b?.client && a?.key === b?.key });
   const [snapshots] = createResource(requests, async ({ session, client, programs }) => {
     const results = new Map<string, CommandProgramReceipt>();
@@ -119,7 +121,7 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
         results.set(program.id, receipt);
       }));
     }
-    return results;
+    return { session, client, results };
   });
   return (part: ToolPartView): CommandProgramReceipt | undefined => {
     const session = sessionId();
@@ -135,7 +137,10 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
       if (warm) return warm;
     }
     if (snapshots.state === "errored") return { ...program, activities: undefined };
-    const retained = snapshots.latest?.get(program.id);
+    const latest = snapshots.latest;
+    const retained = latest?.session === session && latest?.client === client
+      ? latest?.results.get(program.id)
+      : undefined;
     if (retained) {
       if (program.activity_revision !== undefined && (retained.activity_revision ?? 0) < program.activity_revision) {
         return { ...program, activities: program.activities };

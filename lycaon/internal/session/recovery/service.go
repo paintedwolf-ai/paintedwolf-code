@@ -2,7 +2,6 @@ package recovery
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -123,7 +122,7 @@ func (m *Service) Prepare(ctx context.Context, sessionID string, in promptinput.
 		if err != nil {
 			return in, err
 		}
-		if err := json.Unmarshal([]byte(original.InputJSON), &in); err != nil {
+		if err := in.ReadJournal(original.InputJSON); err != nil {
 			return in, fmt.Errorf("decode interrupted request: %w", err)
 		}
 		in.Recovery = action
