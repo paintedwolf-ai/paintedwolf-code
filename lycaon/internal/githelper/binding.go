@@ -48,12 +48,21 @@ type Binding struct {
 
 // NewBinding prepares peer verification for helpers descending from gitBinary.
 func NewBinding(gitBinary string) (*Binding, error) {
-	if strings.TrimSpace(gitBinary) == "" {
-		return nil, errors.New("git helper service requires the served git binary")
-	}
 	helper, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("git helper service: %w", err)
+	}
+	return NewExecutableBinding(gitBinary, helper)
+}
+
+// NewExecutableBinding constrains a separate client protocol to one resolved executable.
+func NewExecutableBinding(gitBinary, executable string) (*Binding, error) {
+	if strings.TrimSpace(gitBinary) == "" {
+		return nil, errors.New("git helper service requires the served git binary")
+	}
+	helper, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		return nil, fmt.Errorf("git helper service client: %w", err)
 	}
 	resolvedGit, err := filepath.EvalSymlinks(gitBinary)
 	if err != nil {
