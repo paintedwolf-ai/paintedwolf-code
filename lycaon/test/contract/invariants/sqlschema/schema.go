@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/api/apitest"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
@@ -173,7 +172,7 @@ var enumColumns = []struct {
 	{"sessions", "posture", wirespec.GoEnumValues(api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureOrchestrate, api.SessionPostureBuild)},
 	{"sessions", "status", wirespec.GoEnumValues(api.SessionStatusPreparing, api.SessionStatusIdle, api.SessionStatusBusy, api.SessionStatusError)},
 	{"messages", "role", wirespec.GoEnumValues(api.MessageRoleUser, api.MessageRoleAssistant, api.MessageRoleTool, api.MessageRoleSystem)},
-	{"worker_jobs", "status", wirespec.GoEnumValues(apitest.AllWorkerStatuses()...)},
+	{"worker_jobs", "status", wirespec.GoEnumValues(api.AllWorkerStatusValues()...)},
 	{"worker_jobs", "spawn_reason", wirespec.GoEnumValues(api.SpawnReasonInitial, api.SpawnReasonRetry, api.SpawnReasonHumanRequest, api.SpawnReasonCloseout)},
 	{"worker_jobs", "execution_target", wirespec.GoEnumValues(api.ExecutionTargetLocal, api.ExecutionTargetRunner)},
 	{"code_scans", "status", wirespec.GoEnumValues(api.CodeScanStatusPending, api.CodeScanStatusRunning, api.CodeScanStatusComplete, api.CodeScanStatusFailed, api.CodeScanStatusTimedOut, api.CodeScanStatusCanceled, api.CodeScanStatusSuperseded)},

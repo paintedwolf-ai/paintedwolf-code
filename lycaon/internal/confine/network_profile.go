@@ -14,7 +14,7 @@ func writeNetworkRules(b *strings.Builder, c Confinement) error {
 	if c.Workspaces.SessionScratch != "" {
 		root := fspath.CanonicalPath(c.Workspaces.SessionScratch)
 		if root == "" || !filepath.IsAbs(root) || filepath.Dir(root) == root {
-			return fmt.Errorf("invalid private service directory %q", c.Workspaces.SessionScratch)
+			return fmt.Errorf("invalid session scratch directory %q", c.Workspaces.SessionScratch)
 		}
 		b.WriteString("(allow network-bind network-inbound (subpath " + sbplString(root) + "))\n")
 	}

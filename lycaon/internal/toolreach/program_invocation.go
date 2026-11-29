@@ -101,11 +101,11 @@ func (r Request) ProgramMode(name, mode string) bool {
 }
 
 // ProgramInvocation reports whether concrete command words are admitted on this request.
-func (r Request) ProgramInvocation(words ...string) bool {
+func (r Request) ProgramInvocation(ctx context.Context, words ...string) bool {
 	if r.Status(ProgramTool) == Absent || len(words) == 0 {
 		return false
 	}
-	bound, ok := commandmode.Resolve(context.Background(), words)
+	bound, ok := commandmode.Resolve(ctx, words)
 	if !ok {
 		return false
 	}
@@ -113,16 +113,8 @@ func (r Request) ProgramInvocation(words ...string) bool {
 }
 
 func probeWords(call Call) []string {
-	if !call.Partial {
-		return call.words
+	if len(call.probe) > 0 {
+		return call.probe
 	}
-	out := make([]string, len(call.words))
-	for i, w := range call.words {
-		if w == "A,Bp" {
-			out[i] = "1,2p"
-		} else {
-			out[i] = w
-		}
-	}
-	return out
+	return call.words
 }

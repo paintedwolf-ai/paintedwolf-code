@@ -1,8 +1,9 @@
 package toolcontract
 
 import (
+	"maps"
 	"regexp"
-	"strings"
+	"slices"
 	"sync"
 )
 
@@ -59,19 +60,6 @@ func DeniedCommandMarks(held map[string]bool, effects CommandEffects, isDenied f
 		}
 	}
 	return out
-}
-
-// IsReachMark reports whether name is a synthetic command-effect or exclusion reach mark.
-func IsReachMark(name string) bool {
-	if strings.HasPrefix(name, ReachCommandDeniedPrefix) {
-		return true
-	}
-	switch name {
-	case ReachCommandMutation, ReachCommandExternalExec, ReachCommandExternalExecSelector, ReachCommandNetworkEgress:
-		return true
-	default:
-		return false
-	}
 }
 
 // namedForm matches backticked hyphenated command forms, which plain identifier
@@ -224,6 +212,23 @@ func (t *commandReachTables) formDenied(form string, held map[string]bool) bool 
 		}
 	}
 	return false
+}
+
+// DeclaredCommandPrograms returns the command language's declared program
+// names, sorted.
+func DeclaredCommandPrograms() []string {
+	lang := loadCommandReachTables()
+	if lang == nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(lang.commands))
+}
+
+// IsDeclaredCommandProgram reports whether name is a declared program of the
+// command language.
+func IsDeclaredCommandProgram(name string) bool {
+	lang := loadCommandReachTables()
+	return lang != nil && lang.commands[name]
 }
 
 // CommandFormToolOf returns the dual-state tool that gates a command form, or

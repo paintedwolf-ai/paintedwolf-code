@@ -3,7 +3,6 @@ package sessions
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,10 +22,6 @@ func attachCredentialRoot(t *testing.T, files *credentialFiles) string {
 	root := t.TempDir()
 	testutil.FailErr(t, "attach fixture root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{ID: "r1", ProjectID: "proj-1", Path: root, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached"}))
 	return root
-}
-
-func awaitCredentials(ctx context.Context, files *credentialFiles) error {
-	return files.Await(ctx, tools.CredentialWait{ProjectID: "proj-1"})
 }
 
 func TestCredentialStartupDefersDiscoveryUntilProviderAdmission(t *testing.T) {
@@ -50,7 +45,6 @@ func TestCredentialStartupDefersDiscoveryUntilProviderAdmission(t *testing.T) {
 	}
 	testutil.FailErr(t, "rotate admitted credential", os.WriteFile(path, []byte("TOKEN=after-admission-6633"), 0600))
 	repochange.Notify(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}})
-	testutil.FailErr(t, "settle refresh", awaitCredentials(t.Context(), files))
 	for _, value := range files.harvest.FileValues("proj-1") {
 		if value.Secret() == "after-admission-6633" && !value.Retired {
 			return
@@ -68,7 +62,7 @@ func TestCredentialIndexPrecedesAnyDelivery(t *testing.T) {
 	testutil.FailErr(t, "write template", os.WriteFile(filepath.Join(root, ".env.example"), []byte("DB_PASSWORD=template-value-9944"), 0600))
 	exposure := 0
 	files.exposure = func(context.Context, string, string) error { exposure++; return nil }
-	testutil.FailErr(t, "admit project", awaitCredentials(t.Context(), files))
+	testutil.FailErr(t, "admit project", files.EnsureProject(t.Context(), "proj-1"))
 	got := files.harvest.FileValues("proj-1")
 	if len(got) != 1 || got[0].Secret() != "person-value-6622" || exposure != 0 {
 		t.Fatalf("evidence=%+v exposure=%d", got, exposure)
@@ -86,10 +80,9 @@ func TestCredentialIndexRetainsRemovedBindings(t *testing.T) {
 	root := attachCredentialRoot(t, files)
 	path := filepath.Join(root, ".env")
 	testutil.FailErr(t, "write first binding", os.WriteFile(path, []byte("DB_PASSWORD=first-value-4411"), 0600))
-	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
+	testutil.FailErr(t, "admit root", files.EnsureProject(t.Context(), "proj-1"))
 	testutil.FailErr(t, "rotate file binding", os.WriteFile(path, []byte("DB_PASSWORD=second-value-5533"), 0600))
-	files.index.changed(repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}})
-	testutil.FailErr(t, "observe changed credential", awaitCredentials(t.Context(), files))
+	testutil.FailErr(t, "observe changed credential", files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}}))
 	values := files.harvest.FileValues("proj-1")
 	retired, active := false, false
 	for _, value := range values {
@@ -100,29 +93,11 @@ func TestCredentialIndexRetainsRemovedBindings(t *testing.T) {
 		t.Fatalf("rotation evidence = %+v", values)
 	}
 	testutil.FailErr(t, "delete credential fixture", os.Remove(path))
-	files.index.changed(repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}})
-	testutil.FailErr(t, "observe deletion", awaitCredentials(t.Context(), files))
+	testutil.FailErr(t, "observe deletion", files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}}))
 	for _, value := range files.harvest.FileValues("proj-1") {
 		if !value.Retired {
 			t.Fatalf("deleted file retained active binding: %+v", value)
 		}
-	}
-}
-
-func TestCredentialIndexWaitsForAnAppliedChange(t *testing.T) {
-	files := credentialFilesFixture(t)
-	root := attachCredentialRoot(t, files)
-	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
-	release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
-	testutil.FailErr(t, "hold root access", err)
-	defer release()
-	testutil.FailErr(t, "write credential", os.WriteFile(filepath.Join(root, ".env"), []byte("DB_PASSWORD=held-value-7788"), 0600))
-	files.index.changed(repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"}})
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	// The runner holds the change off the queue while it waits for access.
-	if err := awaitCredentials(ctx, files); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("await during an unapplied change = %v", err)
 	}
 }
 
@@ -132,18 +107,16 @@ func TestCredentialIndexDoesNotFollowLinks(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), ".env")
 	testutil.FailErr(t, "write outside fixture", os.WriteFile(outside, []byte("DB_PASSWORD=outside-value-7733"), 0600))
 	testutil.FailErr(t, "link outside fixture", os.Symlink(outside, filepath.Join(root, ".env")))
-	testutil.FailErr(t, "index root", awaitCredentials(t.Context(), files))
+	testutil.FailErr(t, "index root", files.EnsureProject(t.Context(), "proj-1"))
 	if len(files.harvest.FileValues("proj-1")) != 0 {
 		t.Fatal("symlink supplied credential evidence outside the root")
 	}
 }
 
-func TestCredentialIndexFailedPassKeepsReadBindings(t *testing.T) {
+func TestCredentialIndexFailureCannotAdmitPartialCapture(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
-	testutil.FailErr(t, "write readable credential", os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=read-before-failure-3311"), 0600))
-	testutil.FailErr(t, "create nested fixture dir", os.Mkdir(filepath.Join(root, "z"), 0700))
-	file, err := os.Create(filepath.Join(root, "z", ".env"))
+	file, err := os.Create(filepath.Join(root, ".env"))
 	testutil.FailErr(t, "create oversize fixture", err)
 	testutil.FailErr(t, "size fixture", file.Truncate(credentialFileBytes+1))
 	testutil.FailErr(t, "close fixture", file.Close())
@@ -153,22 +126,15 @@ func TestCredentialIndexFailedPassKeepsReadBindings(t *testing.T) {
 	if _, err := runtime.ModelScreeningValues(t.Context(), "proj-1", "chat"); err == nil {
 		t.Fatal("oversize credential capture was admitted")
 	}
-	if values := files.harvest.FileValues("proj-1"); len(values) != 1 || values[0].Secret() != "read-before-failure-3311" {
-		t.Fatalf("failed pass dropped bindings it read: %+v", values)
-	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := awaitCredentials(ctx, files); !errors.Is(err, context.Canceled) {
+	if err := files.EnsureProject(ctx, "proj-1"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled capture = %v", err)
 	}
-	testutil.FailErr(t, "repair file", os.WriteFile(filepath.Join(root, "z", ".env"), []byte("DB_PASSWORD=recovered-value-4411"), 0600))
-	testutil.FailErr(t, "retry capture", awaitCredentials(t.Context(), files))
-	recovered := false
-	for _, value := range files.harvest.FileValues("proj-1") {
-		recovered = recovered || strings.Contains(value.Secret(), "recovered") && !value.Retired
-	}
-	if !recovered {
-		t.Fatal("recovery pass did not admit the repaired file")
+	testutil.FailErr(t, "repair file", os.WriteFile(filepath.Join(root, ".env"), []byte("DB_PASSWORD=recovered-value-4411"), 0600))
+	testutil.FailErr(t, "retry capture", files.EnsureProject(t.Context(), "proj-1"))
+	if values := files.harvest.FileValues("proj-1"); len(values) != 1 || !strings.Contains(values[0].Secret(), "recovered") {
+		t.Fatalf("recovery evidence = %+v", values)
 	}
 }
 
@@ -179,12 +145,15 @@ func TestCredentialIndexPartialEventCannotRepairFailedCapture(t *testing.T) {
 	testutil.FailErr(t, "create oversize", err)
 	testutil.FailErr(t, "size oversize", file.Truncate(credentialFileBytes+1))
 	testutil.FailErr(t, "close oversize", file.Close())
-	if err := awaitCredentials(t.Context(), files); err == nil {
+	if err := files.EnsureProject(t.Context(), "proj-1"); err == nil {
 		t.Fatal("capture succeeded")
 	}
 	testutil.FailErr(t, "write another credential", os.WriteFile(filepath.Join(root, ".env.local"), []byte("TOKEN=another-value-4411"), 0600))
-	files.index.changed(repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env.local"}})
-	if err := awaitCredentials(t.Context(), files); err == nil {
+	err = files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env.local"}})
+	if err == nil {
+		t.Fatal("partial event admitted a failed root")
+	}
+	if err := files.EnsureProject(t.Context(), "proj-1"); err == nil {
 		t.Fatal("failed root became ready")
 	}
 }
@@ -192,12 +161,11 @@ func TestCredentialIndexPartialEventCannotRepairFailedCapture(t *testing.T) {
 func TestCredentialIndexReconcilesMissedGenerations(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
-	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
+	testutil.FailErr(t, "admit root", files.EnsureProject(t.Context(), "proj-1"))
 	testutil.FailErr(t, "write missed credential", os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=missed-value-4411"), 0600))
 	repochange.Advance(root)
 	epoch := repochange.Advance(root)
-	files.index.changed(repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"unrelated.txt"}, EpochBootID: epoch.BootID, WorktreeEpoch: epoch.Value})
-	testutil.FailErr(t, "process later event", awaitCredentials(t.Context(), files))
+	testutil.FailErr(t, "process later event", files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"unrelated.txt"}, EpochBootID: epoch.BootID, WorktreeEpoch: epoch.Value}))
 	values := files.harvest.FileValues("proj-1")
 	if len(values) != 1 || values[0].Secret() != "missed-value-4411" {
 		t.Fatalf("missed evidence=%+v", values)
@@ -227,57 +195,11 @@ func TestCredentialIndexDecodesExplicitTextEncodings(t *testing.T) {
 			raw, err := textfile.EncodeBounded("TOKEN=encoded-person-value-4411", encoding, textfile.LimitsForRaw(credentialFileBytes))
 			testutil.FailErr(t, "encode fixture", err)
 			testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(root, ".env"), raw, 0600))
-			testutil.FailErr(t, "capture encoded file", awaitCredentials(t.Context(), files))
+			testutil.FailErr(t, "capture encoded file", files.EnsureProject(t.Context(), "proj-1"))
 			values := files.harvest.FileValues("proj-1")
 			if len(values) != 1 || values[0].Secret() != "encoded-person-value-4411" {
 				t.Fatal("encoded credential binding was not admitted")
 			}
 		})
-	}
-}
-
-func TestCredentialIndexEpochOnlyEventsSkipWalks(t *testing.T) {
-	files := credentialFilesFixture(t)
-	root := attachCredentialRoot(t, files)
-	complete := false
-	files.index.coverage = func(string) repochange.WatchCoverage { return repochange.WatchCoverage{Complete: complete} }
-	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
-	passes := func() int {
-		files.index.mu.Lock()
-		defer files.index.mu.Unlock()
-		return files.index.roots[credentialRootKey("proj-1", "r1")].passes
-	}
-	notify := func(kind repochange.Kind) {
-		epoch := repochange.Advance(root)
-		files.index.changed(repochange.Event{ProjectDir: root, Kind: kind, EpochBootID: epoch.BootID, WorktreeEpoch: epoch.Value})
-		testutil.FailErr(t, "settle event", awaitCredentials(t.Context(), files))
-	}
-	notify(repochange.IndexChanged)
-	if got := passes(); got != 1 {
-		t.Fatalf("index change walked the root: passes=%d", got)
-	}
-	complete = true
-	notify(repochange.HeadMoved)
-	if got := passes(); got != 1 {
-		t.Fatalf("head move under complete coverage walked the root: passes=%d", got)
-	}
-	complete = false
-	notify(repochange.HeadMoved)
-	if got := passes(); got != 2 {
-		t.Fatalf("head move under incomplete coverage skipped its walk: passes=%d", got)
-	}
-}
-
-func TestCredentialIndexBatchesLargeRoots(t *testing.T) {
-	files := credentialFilesFixture(t)
-	root := attachCredentialRoot(t, files)
-	for n := range credentialBatchFiles + 3 {
-		dir := filepath.Join(root, fmt.Sprintf("d%03d", n))
-		testutil.FailErr(t, "create fixture dir", os.Mkdir(dir, 0700))
-		testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(dir, ".env"), []byte(fmt.Sprintf("TOKEN=batched-value-%04d", n)), 0600))
-	}
-	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
-	if got := len(files.harvest.FileValues("proj-1")); got != credentialBatchFiles+3 {
-		t.Fatalf("bindings=%d", got)
 	}
 }

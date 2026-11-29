@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -19,7 +20,6 @@ import (
 func TestPathDenialsPreserveUserDirection(t *testing.T) {
 	decline := func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
 		return PathPreflightResult{
-			Denied:       true,
 			DenialCause:  isolation.PathDenialUserDeclined,
 			UserGuidance: "Keep the existing location.",
 		}, nil
@@ -67,85 +67,73 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 		result         PathPreflightResult
 		wantWriteCode  string
 		wantReadCode   string
-		wantSubstring  string
-		forbidSubstr   string
+		wantGuidance   string
 		wantRuleFields bool
 	}
 	cases := []testCase{
 		{
 			name: "approval_rule_denied",
 			result: PathPreflightResult{
-				Denied:      true,
 				DenialCause: isolation.PathDenialApprovalRule,
-				DeniedRule:  denyRule,
+				DeniedRules: []hitl.ApprovalRuleMatch{{
+					Category: string(denyRule.Category), Pattern: denyRule.Pattern, Effect: string(denyRule.Effect),
+					UnitID: denyRule.Source.UnitID, PackID: denyRule.Source.PackID, Scope: string(denyRule.Source.Scope),
+				}},
 			},
 			wantWriteCode:  "APPROVAL_RULE_DENIED",
 			wantReadCode:   "APPROVAL_RULE_DENIED",
-			wantSubstring:  "approvals/rules/deny-restricted-path",
-			forbidSubstr:   "Wait for new user direction",
 			wantRuleFields: true,
 		},
 		{
 			name: "control_plane_policy_denied",
 			result: PathPreflightResult{
-				Denied:      true,
 				DenialCause: isolation.PathDenialControlPlanePolicy,
 			},
 			wantWriteCode: isolation.CodeControlPlaneDenied,
 			wantReadCode:  isolation.CodeControlPlaneDenied,
-			wantSubstring: "app's settings, credentials, tool definitions or policy",
-			forbidSubstr:  "Wait for new user direction",
 		},
 		{
 			name: "user_declined",
 			result: PathPreflightResult{
-				Denied:       true,
 				DenialCause:  isolation.PathDenialUserDeclined,
 				UserGuidance: "Keep writes inside the project workspace.",
 			},
 			wantWriteCode: isolation.CodeWriteRootDenied,
 			wantReadCode:  isolation.CodeReadPathDenied,
-			wantSubstring: "Keep writes inside the project workspace.",
+			wantGuidance:  "Keep writes inside the project workspace.",
 		},
 		{
 			name: "prior_user_declined",
 			result: PathPreflightResult{
-				Denied:      true,
 				DenialCause: isolation.PathDenialPriorUserDeclined,
 			},
 			wantWriteCode: isolation.CodeWriteRootDenied,
 			wantReadCode:  isolation.CodeReadPathDenied,
-			wantSubstring: "Wait for new user direction",
 		},
 		{
 			name: "nonhuman_or_unattributed_rejected",
 			result: PathPreflightResult{
-				Denied:      true,
 				DenialCause: isolation.PathDenialNonHumanRejected,
 			},
 			wantWriteCode: isolation.CodeApprovalUnavailable,
 			wantReadCode:  isolation.CodeApprovalUnavailable,
-			wantSubstring: "rejected without a confirmed user decision",
-			forbidSubstr:  "Wait for new user direction",
 		},
 		{
 			name: "approval_unavailable_and_unknown_cause",
 			result: PathPreflightResult{
 				Authorized:  false,
-				Denied:      false,
 				DenialCause: isolation.PathDenialCause("unexpected_cause"),
 			},
 			wantWriteCode: isolation.CodeApprovalUnavailable,
 			wantReadCode:  isolation.CodeApprovalUnavailable,
-			wantSubstring: "approval did not install authority",
-			forbidSubstr:  "Wait for new user direction",
 		},
 	}
 
 	bp := stockBlockPlane(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assertPathDenialPreflights(t, bp, denyRule, tc.result, tc.wantWriteCode, tc.wantReadCode, tc.wantSubstring, tc.forbidSubstr, tc.wantRuleFields)
+			t.Parallel()
+			assertPathDenialPreflights(t, bp, denyRule, tc.result, tc.wantWriteCode, tc.wantReadCode, tc.wantGuidance, tc.wantRuleFields)
 		})
 	}
 }
@@ -155,7 +143,7 @@ func assertPathDenialPreflights(
 	bp *toolfeedback.BlockPlane,
 	denyRule *settings.ApprovalRule,
 	res PathPreflightResult,
-	wantWriteCode, wantReadCode, wantSubstring, forbidSubstr string,
+	wantWriteCode, wantReadCode, wantGuidance string,
 	wantRuleFields bool,
 ) {
 	t.Helper()
@@ -183,16 +171,16 @@ func assertPathDenialPreflights(
 		if !ok || refusal == nil || refusal.Code() != wantCode {
 			t.Fatalf("%s refusal = %v, want code %s", label, err, wantCode)
 		}
-		rendered := refusal.Error() + "\n" + refusal.Copy["what"] + "\n" + refusal.Copy["cause"] + "\n" + refusal.Copy["fix"]
-		if wantSubstring != "" && !strings.Contains(rendered, wantSubstring) {
-			t.Errorf("%s copy missing %q:\n%s", label, wantSubstring, rendered)
-		}
-		if forbidSubstr != "" && strings.Contains(rendered, forbidSubstr) {
-			t.Errorf("%s copy falsely attributed %q:\n%s", label, forbidSubstr, rendered)
-		}
 		cause := toolrejection.AsToolReject(err)
 		if cause == nil || cause.Code != wantCode {
 			t.Fatalf("%s underlying ToolReject = %+v, want code %s", label, cause, wantCode)
+		}
+		if got, _ := cause.Data[toolrejection.UserGuidanceKey].(string); got != wantGuidance {
+			t.Errorf("%s user guidance = %q, want %q", label, got, wantGuidance)
+		}
+		rendered := refusal.Error() + "\n" + refusal.Copy["what"] + "\n" + refusal.Copy["cause"] + "\n" + refusal.Copy["fix"]
+		if wantGuidance != "" && !strings.Contains(rendered, wantGuidance) {
+			t.Errorf("%s copy dropped the user's guidance %q:\n%s", label, wantGuidance, rendered)
 		}
 		if wantRuleFields {
 			for k, want := range map[string]string{

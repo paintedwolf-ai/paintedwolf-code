@@ -56,6 +56,13 @@ contract requires the recorded topology; an unavailable topology leaves the
 worker's branch retained for retry. Display labels cannot substitute for a missing
 Format-2 identity or reinterpret a sealed entry after a label changes.
 
+Worker baseline manifests keep their own format. Published v1.0.2 wrote Format 1,
+which keys entries by display path; its reader remains supported. Format 2 is
+unreleased and keys entries by root identity and root-relative path. Its capture
+contract requires the recorded topology; an unavailable topology leaves the
+worker's branch retained for retry. Display labels cannot substitute for a missing
+Format-2 identity or reinterpret a sealed entry after a label changes.
+
 The SQL registry transforms database contents only. Archive manifests, local recovery manifests, worker manifests, committed overlays, and device files have their own format versions and decoder owners. A release that changes one of those formats, or the exact backup replacement scope, supplies its versioned decoder and staged transformer with a released fixture proving the conversion. Unsupported versions are refused without mutation; no reader ships for a shape that no release wrote.
 
 Archive format 2 adds `command-programs.yaml` to the complete replacement

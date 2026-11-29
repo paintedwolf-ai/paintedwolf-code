@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (topKeys map[string]bool, nestedKeys map[string]map[string]bool) {
@@ -60,6 +61,10 @@ func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (top
 				}
 			case "evidence_kinds":
 				maps.Copy(sub, vocab.EvidenceKinds)
+			case "command_programs":
+				for _, program := range toolcontract.DeclaredCommandPrograms() {
+					sub[program] = true
+				}
 			}
 			nestedKeys[fam.Prefix] = sub
 			continue
@@ -147,13 +152,15 @@ func TestReaderFactsKeysMatchDeclaredCatalogAcrossStateSet(t *testing.T) {
 			for _, surfaceID := range surfaces.SurfaceIDs() {
 				plan, err := prompts.CompileSurfacePlan(surfaceID, rootCount)
 				testutil.FailErr(t, "compile plan", err)
-				reader, err := prompts.NewReader(prompts.ReaderInput{
-					ProfileID: prompts.CoordinatorProfileID,
-					SurfaceID: surfaceID,
-					Plan:      plan,
+				reader, err := prompts.NewReader(prompts.HostFacts{
 					Profiles:  profiles,
 					RootCount: rootCount,
 					WebSearch: rootCount%2 == 1,
+				}, prompts.TurnProjection{
+					ProfileID: prompts.CoordinatorProfileID,
+					SurfaceID: surfaceID,
+					Plan:      plan,
+					Offered:   (plan).ImmediateNames(),
 				})
 				testutil.FailErr(t, "new coordinator reader", err)
 				reader = reader.WithVision(rootCount > 0)
@@ -163,12 +170,14 @@ func TestReaderFactsKeysMatchDeclaredCatalogAcrossStateSet(t *testing.T) {
 				if agent.ID == prompts.CoordinatorProfileID {
 					continue
 				}
-				reader, err := prompts.NewReader(prompts.ReaderInput{
-					ProfileID: agent.ToolProfile,
+				reader, err := prompts.NewReader(prompts.HostFacts{
 					Profiles:  profiles,
 					RootCount: rootCount,
 					HasGit:    rootCount > 0,
 					WebSearch: true,
+				}, prompts.TurnProjection{
+					ProfileID: agent.ToolProfile,
+					Declared:  true,
 				})
 				testutil.FailErr(t, "new worker reader", err)
 				assertReaderFactsMatchDeclaredSet(t, reader.Facts(), wantTop, wantNested)

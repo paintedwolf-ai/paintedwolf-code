@@ -79,7 +79,7 @@ func Enter(plan Plan) error {
 		if err := startPerformer(plan.Filesystem); err != nil {
 			return err
 		}
-		listener, err := applySeccomp(plan.FixedCPU)
+		listener, err := applySeccomp()
 		if err != nil {
 			return err
 		}

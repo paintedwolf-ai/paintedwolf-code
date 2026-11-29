@@ -10,7 +10,7 @@ Choose the route for the protocol and declare it on the call that uses it.
 ## What each mode carries
 
 | You need | Carried by | What you do |
-|----------|-----------|-------------|
+|---|---|---|
 {% if profile_command_network_egress %}| One HTTP(S) exchange — API, webhook, login, download or upload | Native `curl` in `command` | Pass URL, method, headers and body via curl flags (`-o` saves output, `--cacert`/`--capath` scoped trust, `--cert`/`--key`/`--pass` mTLS, `-T` upload, `-v` diagnostics). Loopback needs `capability_request.loopback_connect`; `--resolve host:port:127.0.0.1` or `--connect-to` keeps the host name.{% if can_command_external_selector %} Never `external -- curl`.{% endif %} |
 {% endif %}{% if profile_has_fetch_url %}| **Reading a web page or documentation** | `fetch_url` | Pass the URL for extracted markdown, cached `offset`/`limit` ranges, or screened images{% if profile_command_network_egress %}; use `curl` for raw bytes{% endif %} |
 {% endif %}| HTTP(S) from a process — package manager, build, test suite | Mediated HTTP proxy (`HTTP_PROXY` / `HTTPS_PROXY`) | Nothing — proxy-aware HTTP clients already work |
@@ -18,8 +18,8 @@ Choose the route for the protocol and declare it on the call that uses it.
 | Git over SSH | Host SOCKS connector (`LYCAON_SOCKS_PROXY` via Git) | Nothing — already wired under mediation |
 | UDP — NTP, QUIC, custom DNS query | Direct IP only | Request `capability_request.direct_ip` |
 | Local daemon by socket path | Exact socket route | Request `capability_request.socket_paths` |
-| **Run a local server** — dev server, HMR, test harness | Local listener (egress mediated) | `capability_request.local_listen` with `ports` on `terminal_open`{% if profile_command_external_exec and profile_command_mutation %} or `command`{% endif %}; `render_view` / `capture_page` preview static pages without a server |
-| Connect to a local service | Loopback connect | Request `capability_request.loopback_connect`, with exact `ports` when known |
+| **Run a local server** — dev server, HMR, test harness | Local listener (egress mediated) | {% if runner_local_listen_tools %}`capability_request.local_listen` with `ports` on `{{ runner_local_listen_tools|join:"` or `" }}`; {% endif %}`render_view` / `capture_page` preview static pages without a server |
+| Connect to a local service | Loopback connect | {% if runner_loopback_connect_tools %}Request `capability_request.loopback_connect` on `{{ runner_loopback_connect_tools|join:"` or `" }}`, with exact `ports` when known{% else %}No offered tool accepts a loopback connect request{% endif %} |
 | Bind and call a local service | Both local fields | Request both, narrowed to its ports |
 
 ## Requesting access

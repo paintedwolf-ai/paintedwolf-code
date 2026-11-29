@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -35,6 +36,7 @@ const (
 	RootsSingleNonGit    RootTopology = "single_nongit"
 	RootsDualGitFirst    RootTopology = "dual_git_first"
 	RootsDualNonGitFirst RootTopology = "dual_nongit_first"
+	RootsDualNeitherGit  RootTopology = "dual_neither_git"
 )
 
 // LoadingMode classifies deferred-tool schema activation on a turn.
@@ -96,6 +98,7 @@ type CoordinatorState struct {
 	SpawnAllowlist      []string
 
 	RunContext     api.CoordinatorRunContext
+	PhaseBinding   *PhaseBinding
 	ImplementState surface.ImplementSessionState
 	History        []api.Message
 	TurnProfile    surface.TurnProfile
@@ -120,6 +123,8 @@ type coordinatorSeed struct {
 	approval   gate.Posture
 	temp       TempState
 	mcp        MCPState
+	loaded     []string
+	binding    *PhaseBinding
 }
 
 var (
@@ -159,7 +164,33 @@ func CoordinatorStates(ctx context.Context) ([]CoordinatorState, error) {
 		surfMap[s.ID] = s.Surface
 	}
 
+	bindings, err := ShippedPhaseBindings()
+	if err != nil {
+		return nil, err
+	}
+	projectBindings, err := ProjectPhaseBindings()
+	if err != nil {
+		return nil, err
+	}
+	custom, err := CustomizationOverlays(ctx)
+	if err != nil {
+		return nil, err
+	}
 	seeds := buildCoordinatorSeeds(overlays, postures, surfaces)
+	seeds = append(seeds, buildPhaseBindingSeeds(postures, bindings)...)
+	seeds = append(seeds, buildProjectBindingSeeds(projectBindings)...)
+	overlays = slices.Clone(overlays)
+	for _, co := range custom {
+		if !co.Coordinator {
+			continue
+		}
+		if len(co.CoordinatorSeeds) > 0 {
+			seeds = append(seeds, caseCoordinatorSeeds(len(overlays), co.CoordinatorSeeds)...)
+		} else {
+			seeds = append(seeds, buildCustomizationSeeds(len(overlays), surfaces, append(slices.Clone(bindings), projectBindings...))...)
+		}
+		overlays = append(overlays, co.Overlay)
+	}
 	planCache := make(map[string]toolsurface.Plan, 64)
 	seen := make(map[string]bool, len(seeds))
 	out := make([]CoordinatorState, 0, len(seeds))
@@ -185,8 +216,11 @@ func buildCoordinatorSeeds(
 	postures []sessionprofiles.PostureSpec,
 	surfaces []SurfaceInfo,
 ) []coordinatorSeed {
-	modes := []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk}
-	rootsAll := []RootTopology{RootsNone, RootsSingleGit, RootsSingleNonGit, RootsDualGitFirst, RootsDualNonGitFirst}
+	modes := api.AllSessionModeValues()
+	rootsAll := []RootTopology{
+		RootsNone, RootsSingleGit, RootsSingleNonGit,
+		RootsDualGitFirst, RootsDualNonGitFirst, RootsDualNeitherGit,
+	}
 	loadings := []LoadingMode{LoadingFloorOnly, LoadingPartlyLoaded, LoadingAllLoaded}
 
 	var seeds []coordinatorSeed
@@ -215,7 +249,125 @@ func buildCoordinatorSeeds(
 		}
 	}
 	seeds = append(seeds, buildOverlayAndEnvSeeds(overlays, postures, modes)...)
+	// Each removed pack also meets every active phase surface.
+	for ovIdx := range overlays {
+		for _, s := range surfaces {
+			seeds = append(seeds, coordinatorSeed{
+				overlayIdx: ovIdx, mode: api.SessionModeAgent, posture: api.SessionPostureBuild, wf: WorkflowActivePhase,
+				surfaceID: s.ID, roots: RootsSingleGit, loading: LoadingAllLoaded, web: true,
+				approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+			})
+		}
+	}
 	return seeds
+}
+
+// buildPhaseBindingSeeds adds an active phase for every shipped workflow
+// binding, so bound surface templates, mode refs and advance policies render.
+func buildPhaseBindingSeeds(postures []sessionprofiles.PostureSpec, bindings []PhaseBinding) []coordinatorSeed {
+	var seeds []coordinatorSeed
+	for i := range bindings {
+		b := &bindings[i]
+		for _, mode := range api.AllSessionModeValues() {
+			for _, p := range postures {
+				for _, rt := range []RootTopology{RootsNone, RootsSingleGit, RootsDualNonGitFirst} {
+					for _, ld := range []LoadingMode{LoadingFloorOnly, LoadingAllLoaded} {
+						seeds = append(seeds, coordinatorSeed{
+							mode: mode, posture: p.ID, wf: WorkflowActivePhase, surfaceID: b.Resolved.CoordinatorSurface,
+							roots: rt, loading: ld, web: true, approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+							binding: b,
+						})
+					}
+				}
+			}
+		}
+	}
+	return seeds
+}
+
+// buildProjectBindingSeeds adds an active phase for each project workflow
+// binding under both command-effect families, so a rebound mode or surface
+// template meets the tools of its new surface.
+func buildProjectBindingSeeds(bindings []PhaseBinding) []coordinatorSeed {
+	var seeds []coordinatorSeed
+	for i := range bindings {
+		b := &bindings[i]
+		for _, mode := range api.AllSessionModeValues() {
+			for _, p := range []api.SessionPosture{api.SessionPostureBuild, api.SessionPostureSpec} {
+				for _, rt := range []RootTopology{RootsNone, RootsSingleGit, RootsDualNonGitFirst} {
+					for _, ld := range []LoadingMode{LoadingFloorOnly, LoadingAllLoaded} {
+						seeds = append(seeds, coordinatorSeed{
+							mode: mode, posture: p, wf: WorkflowActivePhase, surfaceID: b.Resolved.CoordinatorSurface,
+							roots: rt, loading: ld, web: true, approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+							binding: b,
+						})
+					}
+				}
+				// Without web search a rootless turn cannot dispatch web research.
+				seeds = append(seeds, coordinatorSeed{
+					mode: mode, posture: p, wf: WorkflowActivePhase, surfaceID: b.Resolved.CoordinatorSurface,
+					roots: RootsNone, loading: LoadingFloorOnly, web: false, approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+					binding: b,
+				})
+			}
+		}
+	}
+	return seeds
+}
+
+// buildCustomizationSeeds meets a customized catalog with the ambient worker
+// lifecycle, every active phase surface and every shipped and project binding.
+func buildCustomizationSeeds(ovIdx int, surfaces []SurfaceInfo, phaseBindings []PhaseBinding) []coordinatorSeed {
+	var seeds []coordinatorSeed
+	for _, mode := range api.AllSessionModeValues() {
+		for _, p := range []api.SessionPosture{api.SessionPostureBuild, api.SessionPostureOrchestrate} {
+			for _, wf := range []WorkflowState{WorkflowAmbientIdle, WorkflowWorkersInFlight, WorkflowPendingOverlays} {
+				for _, rt := range []RootTopology{RootsNone, RootsSingleGit} {
+					seeds = append(seeds, coordinatorSeed{
+						overlayIdx: ovIdx, mode: mode, posture: p, wf: wf, roots: rt, loading: LoadingAllLoaded,
+						web: true, approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+					})
+				}
+			}
+		}
+	}
+	// A closed-floor surface admits only floor loading.
+	for i := range phaseBindings {
+		for _, ld := range []LoadingMode{LoadingFloorOnly, LoadingAllLoaded} {
+			seeds = append(seeds, coordinatorSeed{
+				overlayIdx: ovIdx, mode: api.SessionModeAgent, posture: api.SessionPostureBuild, wf: WorkflowActivePhase,
+				surfaceID: phaseBindings[i].Resolved.CoordinatorSurface, roots: RootsSingleGit, loading: ld,
+				web: true, approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone, binding: &phaseBindings[i],
+			})
+		}
+	}
+	for _, s := range surfaces {
+		for _, ld := range []LoadingMode{LoadingFloorOnly, LoadingAllLoaded} {
+			seeds = append(seeds, coordinatorSeed{
+				overlayIdx: ovIdx, mode: api.SessionModeAgent, posture: api.SessionPostureBuild, wf: WorkflowActivePhase,
+				surfaceID: s.ID, roots: RootsSingleGit, loading: ld, web: true,
+				approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+			})
+		}
+		seeds = append(seeds, coordinatorSeed{
+			overlayIdx: ovIdx, mode: api.SessionModeAgent, posture: api.SessionPostureBuild, wf: WorkflowActivePhase,
+			surfaceID: s.ID, roots: RootsSingleGit, loading: LoadingFloorOnly, web: false,
+			approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+		})
+	}
+	return seeds
+}
+
+func caseCoordinatorSeeds(ovIdx int, in []CustomizationSeed) []coordinatorSeed {
+	out := make([]coordinatorSeed, len(in))
+	for i, c := range in {
+		out[i] = coordinatorSeed{
+			overlayIdx: ovIdx, mode: c.Mode, posture: c.Posture, wf: c.Workflow, surfaceID: c.SurfaceID,
+			roots: c.Roots, loading: c.Loading, loaded: c.Loaded, web: true, vision: c.Vision,
+			approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone, binding: c.Binding,
+		}
+	}
+	return out
 }
 
 func buildOverlayAndEnvSeeds(
@@ -238,13 +390,24 @@ func buildOverlayAndEnvSeeds(
 						}
 					}
 				}
+				// A removed pack also narrows the worker-lifecycle surfaces.
+				for _, wf := range []WorkflowState{WorkflowWorkersInFlight, WorkflowPendingOverlays} {
+					for _, ld := range []LoadingMode{LoadingFloorOnly, LoadingAllLoaded} {
+						seeds = append(seeds, coordinatorSeed{
+							overlayIdx: ovIdx, mode: mode, posture: p.ID, wf: wf,
+							roots: RootsSingleGit, loading: ld, web: true,
+							approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+						})
+					}
+				}
 			}
 		}
 	}
+	allApprovals := gate.AllPostures()
 	for _, mode := range modes {
 		for _, p := range []api.SessionPosture{api.SessionPostureBuild, api.SessionPostureSpec} {
 			for _, extH := range []bool{false, true} {
-				for _, app := range []gate.Posture{gate.PostureBalanced, gate.PostureStrict} {
+				for _, app := range allApprovals {
 					for _, tmp := range []TempState{TempNone, TempScratchOnly, TempScratchAndShared} {
 						for _, mcp := range []MCPState{MCPNone, MCPReadOnlyHint, MCPMutating} {
 							seeds = append(seeds, coordinatorSeed{
@@ -271,8 +434,18 @@ func resolveCoordinatorSeed(
 	roots, hasGit, anyGit := buildRootsForTopology(seed.roots)
 	scratch, shared := buildTempPaths(seed.temp)
 	allowlist := slices.Clone(overlay.SpawnAllowlist)
+	// A bound run's roster is the one its manifest declares (SessionPolicy.RosterFor).
+	if seed.binding != nil && len(seed.binding.AllowedAgents) > 0 {
+		allowlist = slices.Clone(seed.binding.AllowedAgents)
+	}
 	if !seed.web {
-		allowlist = slices.DeleteFunc(allowlist, func(id string) bool { return id == "web-researcher" })
+		webAgents := map[string]bool{}
+		for _, w := range overlay.WorkerAgents {
+			if w.ToolProfile == "web_research" {
+				webAgents[w.ID] = true
+			}
+		}
+		allowlist = slices.DeleteFunc(allowlist, func(id string) bool { return webAgents[id] })
 	}
 	if seed.mode == api.SessionModeAsk {
 		allowlist = prompts.ReadOnlyAgents(allowlist)
@@ -286,7 +459,7 @@ func resolveCoordinatorSeed(
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Inspect current state"}}
 	tp := surface.ResolveTurnProfile(runCtx, sess, history, implState)
 
-	excludedReason := coordinatorExclusionReason(seed, tp, surfMap, folderless)
+	excludedReason := coordinatorExclusionReason(seed, overlay, tp, surfMap, folderless)
 	planKey := fmt.Sprintf("%s|%s|%t|%s|%s|%d", tp.SurfaceID, tp.SessionMode, tp.WorkflowActive, tp.PhaseCoordinatorSurface, tp.AdvanceWhenGateMet, len(roots))
 	plan, cached := planCache[planKey]
 	if !cached {
@@ -297,7 +470,20 @@ func resolveCoordinatorSeed(
 		}
 		planCache[planKey] = plan
 	}
-	loaded, loadExclude := selectLoadedTools(plan, seed.loading)
+	var loaded map[string]bool
+	var loadExclude string
+	if len(seed.loaded) > 0 {
+		loaded = make(map[string]bool, len(seed.loaded))
+		deferred := plan.DeferredNames()
+		for _, name := range seed.loaded {
+			if !slices.Contains(deferred, name) {
+				return CoordinatorState{}, fmt.Errorf("seed loaded tool %q is not deferred on surface %s", name, tp.SurfaceID)
+			}
+			loaded[name] = true
+		}
+	} else {
+		loaded, loadExclude = selectLoadedTools(plan, seed.loading)
+	}
 	if excludedReason == "" && loadExclude != "" {
 		excludedReason = loadExclude
 	}
@@ -307,6 +493,12 @@ func resolveCoordinatorSeed(
 		overlay.ID, seed.mode, seed.posture, seed.wf, seed.surfaceID, tp.SurfaceID,
 		seed.roots, seed.loading, seed.web, seed.vision, seed.extHidden, seed.approval, seed.temp, seed.mcp,
 	)
+	if len(seed.loaded) > 0 {
+		id += "/loaded=" + strings.Join(seed.loaded, "+")
+	}
+	if seed.binding != nil {
+		id += "/bind=" + seed.binding.WorkflowID + ":" + seed.binding.PhaseID
+	}
 	return CoordinatorState{
 		ID: id, PackOverlayID: overlay.ID, SessionMode: seed.mode, Posture: seed.posture,
 		WorkflowState: seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
@@ -315,7 +507,7 @@ func resolveCoordinatorSeed(
 		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, RootCount: len(roots),
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
 		SharedTempLocations: shared, SpawnAllowlist: allowlist,
-		RunContext: runCtx, ImplementState: implState, History: history,
+		RunContext: runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,
 		TurnProfile: tp, Plan: plan, Loaded: loaded, Overlay: overlay,
 		Excluded: excludedReason != "", ExcludedReason: excludedReason,
 	}, nil
@@ -325,6 +517,7 @@ func coordinatorRunInputs(seed coordinatorSeed, allowlist []string) (api.Coordin
 	runCtx := api.CoordinatorRunContext{AllowedAgents: allowlist}
 	var st surface.ImplementSessionState
 	switch seed.wf {
+	case WorkflowAmbientIdle:
 	case WorkflowWorkersInFlight:
 		st.WorkersInFlight = 2
 	case WorkflowPendingOverlays:
@@ -340,20 +533,75 @@ func coordinatorRunInputs(seed coordinatorSeed, allowlist []string) (api.Coordin
 		if seed.surfaceID == "workflow_compose" {
 			runCtx.HasComposeDraft = true
 		}
+		if seed.binding != nil {
+			applyPhaseBinding(&runCtx, *seed.binding)
+		}
 	}
 	return runCtx, st
 }
 
+// RunStateVariants returns st under each active run state, its turn profile
+// re-resolved by the production selector. Run-state fields do not enter tool
+// projection, so the variants share st's authority.
+func RunStateVariants(st CoordinatorState) ([]CoordinatorState, error) {
+	if strings.TrimSpace(st.RunContext.RunID) == "" {
+		return nil, nil
+	}
+	sess := &api.Session{Mode: st.SessionMode, Posture: st.Posture}
+	if len(st.Roots) > 0 {
+		sess.WorkspacePath = st.Roots[0].Ref.Path
+	}
+	contexts := ActiveRunStateContexts(st.RunContext)
+	out := make([]CoordinatorState, 0, len(contexts))
+	for _, runCtx := range contexts {
+		v := st
+		v.RunContext = runCtx
+		v.TurnProfile = surface.ResolveTurnProfile(runCtx, sess, st.History, st.ImplementState)
+		if v.TurnProfile.SurfaceID != st.TurnProfile.SurfaceID {
+			return nil, fmt.Errorf("%s: run state %q resolved surface %q, want %q", st.ID,
+				surface.ResolveRunStateOverlay(runCtx), v.TurnProfile.SurfaceID, st.TurnProfile.SurfaceID)
+		}
+		v.ID = st.ID + "/run=" + string(surface.ResolveRunStateOverlay(runCtx))
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func surfaceTemplatesLoadedInCatalog(overlay PackOverlay, tp surface.TurnProfile) bool {
+	if overlay.Catalog == nil {
+		return true
+	}
+	if tp.SurfaceTemplate != "" {
+		if _, _, ok := prompts.ResolveCatalogTemplateUnit(overlay.Catalog, tp.SurfaceTemplate); !ok {
+			return false
+		}
+	}
+	for _, modeRef := range tp.ModeRefs {
+		if _, _, ok := prompts.ResolveCatalogTemplateUnit(overlay.Catalog, surface.ModeTemplateRef(modeRef)); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func coordinatorExclusionReason(
 	seed coordinatorSeed,
+	overlay PackOverlay,
 	tp surface.TurnProfile,
 	surfMap map[string]surfacecatalog.Surface,
 	folderless []string,
 ) string {
+	if !surfaceTemplatesLoadedInCatalog(overlay, tp) {
+		return "surface_template_pack_removed_in_overlay"
+	}
 	if seed.wf == WorkflowActivePhase && seed.surfaceID != "" {
 		reqRow := surfMap[seed.surfaceID]
 		if seed.mode == api.SessionModeAsk && reqRow.RequiresAgent {
 			return "requires_agent_surface_rejected_in_ask_mode"
+		}
+		// internal/workflow/phases/ask_mode.go:checkAskPhase refuses entering it.
+		if seed.mode == api.SessionModeAsk && seed.binding != nil && seed.binding.RequiresAgent {
+			return "requires_agent_phase_rejected_in_ask_mode"
 		}
 		if seed.roots == RootsNone && !slices.Contains(folderless, seed.surfaceID) {
 			return "workflow_phase_surface_requires_project_root"

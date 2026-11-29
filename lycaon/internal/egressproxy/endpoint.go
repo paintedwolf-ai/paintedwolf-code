@@ -81,25 +81,6 @@ func ParseSocksEndpoint(atyp byte, addr []byte, port uint16) (Endpoint, error) {
 	}, nil
 }
 
-// ParseTCPEndpoint normalizes a host and non-zero port for an opaque TCP stream.
-func ParseTCPEndpoint(host string, port uint16) (Endpoint, error) {
-	if port == 0 {
-		return Endpoint{}, fmt.Errorf("zero port")
-	}
-	if len(host) == 0 || len(host) > maxSocksDomainLen {
-		return Endpoint{}, fmt.Errorf("invalid host length")
-	}
-	normalized, err := normalizeHost(host)
-	if err != nil {
-		return Endpoint{}, err
-	}
-	return Endpoint{
-		Transport: TransportSocksTCP,
-		Host:      normalized,
-		Port:      port,
-	}, nil
-}
-
 // String returns a stable debug form without secrets.
 func (e Endpoint) String() string {
 	if e.Port == 0 {
@@ -184,6 +165,13 @@ func normalizeHost(host string) (string, error) {
 		return "", fmt.Errorf("invalid host")
 	}
 	ascii = strings.ToLower(ascii)
+	// Re-validate the normalized ASCII form: golang.org/x/net/idna checks the
+	// bidi rule against pre-mapped runes during ToASCII, so a non-RTL rune that
+	// maps to an RTL rune (such as U+2135 ALEF SYMBOL -> U+05D0) can produce a
+	// punycode label that idna.Lookup.ToASCII rejects when parsed again.
+	if roundTrip, err := idna.Lookup.ToASCII(ascii); err != nil || roundTrip != ascii {
+		return "", fmt.Errorf("invalid host")
+	}
 	if !dnsName(ascii) || strings.Contains(ascii, "/") {
 		return "", fmt.Errorf("invalid host")
 	}

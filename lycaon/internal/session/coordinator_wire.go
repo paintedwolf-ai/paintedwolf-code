@@ -32,7 +32,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 		return scanWait.InFlight != nil && scanWait.InFlight(ctx, id)
 	}
 	m.Coordinator.PolicyIndex.SetWorkspaceRoots(m.Workers.Workspaces.BoardRoots)
-	m.Coordinator.Context = &promptsource.Context{PolicyIndex: m.Coordinator.PolicyIndex, Frame: nil, Guards: m.Coordinator.Guards, Limits: m.Limits, Loading: m.Coordinator.Loading, Pages: nil, Policy: m.ToolPolicy, Processes: m.Processes, Profiles: m.Profiles, Prompts: nil, Runtime: nil, Sessions: store.Sessions, ToolContext: m.ToolContext, Tools: registry, WebResearch: nil, WorkerState: m.Workers.State, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces}
+	m.Coordinator.Context = &promptsource.Context{ReaderFacts: m.ReaderFacts, PolicyIndex: m.Coordinator.PolicyIndex, Frame: nil, Guards: m.Coordinator.Guards, Limits: m.Limits, Loading: m.Coordinator.Loading, Pages: nil, Policy: m.ToolPolicy, Processes: m.Processes, Profiles: m.Profiles, Prompts: nil, Runtime: nil, Sessions: store.Sessions, ToolContext: m.ToolContext, Tools: registry, WebResearch: nil, WorkerState: m.Workers.State, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces}
 	m.Coordinator.Tools = &promptsource.Tools{
 		Results: &promptsource.ToolResults{Batch: m.Coordinator.Batch, Guards: m.Coordinator.Guards,
 			Guidance: m.Coordinator.Guidance, Policy: m.ToolPolicy, WorkerState: m.Workers.State},
@@ -50,7 +50,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 	}
 	m.Coordinator.Completion = &promptsource.Closeout{Batch: m.Coordinator.Batch, Closeout: m.Coordinator.Closeout, Closeouts: m.Runner.Closeouts, Evidence: m.Verification.Evidence, Guards: m.Coordinator.Guards, Hints: nil, Nudges: m.Coordinator.Nudges, Policy: m.ToolPolicy, Rejects: nil, RenderKick: m.Workers.RenderKick, Reports: nil}
 	m.Coordinator.Assembly = &promptsource.Assembly{Messages: store.Transcript.ReadMessageWindow, Briefs: m.SourceBriefs, Catalog: &m.Catalog, Closeout: m.Coordinator.Closeout, Feedback: nil, Frame: nil, Guards: m.Coordinator.Guards, Hints: nil, Limits: m.Limits, Loading: m.Coordinator.Loading, Model: m.Coordinator.Model, Notes: m.Workers.Notes, PolicyIndex: m.Coordinator.PolicyIndex, Processes: m.Processes, Profiles: m.Profiles, Prompts: nil, Repository: nil, Runtime: nil, Scan: nil, Stash: stash, State: m.Workers.State, WebResearch: nil, WorkerContext: nil, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces, ToolContext: m.ToolContext}
-	m.Coordinator.Loop = &promptsource.Loop{ActiveRuns: nil, Admission: m.Admission, Events: nil, Frame: nil, Grounding: nil, Guidance: m.Coordinator.Guidance, Limits: m.Limits, Processes: m.Processes, Runtime: nil, ScanInFlight: scanInFlight, SessionStore: store.Sessions, TranscriptStore: store.Transcript, Settlement: m.Runner.Settlement, State: m.Workers.State, Submissions: m.Submissions, Turns: m.Runner.Turns, Workers: nil, Workflow: nil}
+	m.Coordinator.Loop = &promptsource.Loop{ActiveRuns: nil, Admission: m.Admission, Events: nil, Frame: nil, Grounding: nil, Guidance: m.Coordinator.Guidance, Limits: m.Limits, Loading: m.Coordinator.Loading, Processes: m.Processes, Runtime: nil, ScanInFlight: scanInFlight, SessionStore: store.Sessions, TranscriptStore: store.Transcript, Settlement: m.Runner.Settlement, State: m.Workers.State, Submissions: m.Submissions, Turns: m.Runner.Turns, Workers: nil, Workflow: nil}
 }
 
 // bindCoordinatorRuntime connects the acquired session peers to one coordinator loop.
@@ -72,12 +72,9 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	m.Admission.SetLoop(runtime.CoordinatorLoop().Nudges, runtime.CoordinatorLoop().Cycles)
 	m.ProjectControl.SetAnchors(runtime.Anchors())
 	m.Coordinator.Nudges.SetSurface(runtime)
-	m.Coordinator.Nudges.SetWebSearch(m.Coordinator.Assembly.WebSearchEnabled)
-	m.Coordinator.Nudges.SetWorkerBranch(m.Workers.Workspaces.OnWorkerBranch)
-	m.Coordinator.Nudges.SetPromptSurface(m.Coordinator.Assembly.PromptSurface)
-	if store != nil && store.Transcript != nil {
-		m.Coordinator.Nudges.SetHistory(store.Transcript.GetMessages)
-	}
+	m.ReaderFacts.Bind(m.Coordinator.Context.WebSearchEnabled, m.Coordinator.Context.RunContext)
+	m.Coordinator.Guidance.SetRequestReader(m.Coordinator.Context.NextRequestReader)
+	m.Workers.SetRequestReader(m.Coordinator.Context.NextRequestReader)
 	m.Coordinator.Guards.SetSurface(runtime)
 	m.Coordinator.Batch.SetLoop(runtime.CoordinatorLoop().Waits)
 	m.Runner.Settlement.SetRuntime(runtime)

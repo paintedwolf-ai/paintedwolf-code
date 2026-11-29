@@ -29,6 +29,11 @@ import (
 
 const diskReader = `python3 -c 'import sys; sys.stdout.buffer.write(open(sys.argv[1],"rb").read())'`
 
+// diskReaders reads every path in one process, separated by '|' on stdout.
+// Four sequential readers outlast the program's inline wait under CI load,
+// which turns the call into a running receipt that carries no stdout.
+const diskReaders = `python3 -c 'import sys; sys.stdout.buffer.write(b"|".join(open(p,"rb").read() for p in sys.argv[1:]))'`
+
 // %[1]s addresses the file from the program's working directory.
 var launchShapes = []struct {
 	name, source string
@@ -284,14 +289,15 @@ func TestProgramLaunchNamesEveryDraftItCannotSave(t *testing.T) {
 	saveable := typeHumanDraft(t, service, p, "ok/f.txt", "typed and saveable\n")
 	reads := map[string]string{"ok/f.txt": "typed and saveable\n"}
 	var want []toolcontract.UnsavedDocument
-	source := diskReader + " ok/f.txt"
+	paths := []string{"ok/f.txt"}
 	for _, c := range unsavableDrafts {
 		path := c.dir + "/f.txt"
 		writeTreeFile(t, f, path, "saved\n")
 		reads[path] = c.arrange(t, f, service, p, path)
 		want = append(want, toolcontract.UnsavedDocument{Path: path, Cause: c.cause})
-		source += "; printf '|'; " + diskReader + " " + path
+		paths = append(paths, path)
 	}
+	source := diskReaders + " " + strings.Join(paths, " ")
 	result := callDocumentProgram(t, f, source)
 	if result.Status != 0 || result.StopCode != "" {
 		t.Fatalf("a draft that cannot be saved stopped the launch: %+v", result)

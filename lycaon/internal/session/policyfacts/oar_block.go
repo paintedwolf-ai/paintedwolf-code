@@ -139,7 +139,7 @@ func (m *Service) FormatDoomLoopReject(ctx context.Context, sessionID, tool stri
 		return nil, nil
 	}
 	reject, blocked, err := m.Block(ctx, oar.AnchorToolRejected, sess, tool, args, func(gc *oar.GuardContext) error {
-		m.ObserveDeferredUnactivated(gc, sess.ID)
+		m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
 		loopguard.ObserveDoomLoopRepeat(gc, count, tool, repeatedCode, args)
 		return nil
 	})
@@ -228,7 +228,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)
-	m.ObserveDeferredUnactivated(gc, sess.ID)
+	m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
 	loopguard.ObserveDoomLoopWarn(gc, doomCompletionCountAfter, loopguard.DoomLoopMaxAttempts, tool, args)
 	if run, pattern := m.fruitlessSearchRun(sess, tool, args); run > 0 {
 		loopguard.ObserveFruitlessSearch(gc, run, tool, pattern)

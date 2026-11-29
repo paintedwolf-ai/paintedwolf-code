@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -109,6 +110,8 @@ func Vars(reader Reader, occurrence map[string]any) (map[string]any, error) {
 
 // ReaderFactVocabulary holds the expanded family sets for a catalog.
 type ReaderFactVocabulary struct {
+	Scalars       map[string]ReaderFactScalarSpec
+	Families      []ReaderFactFamilySpec
 	Tools         map[string]bool
 	ReceiptTools  map[string]bool
 	EvidenceKinds map[string]bool
@@ -127,7 +130,7 @@ func BuildReaderFactVocabulary(eff *extpacks.EffectiveCatalog) (ReaderFactVocabu
 			return ReaderFactVocabulary{}, err
 		}
 	}
-	return readerFactVocabCache.get(catalogCacheKey(eff), func(string) (ReaderFactVocabulary, error) {
+	return readerFactVocabCache.get(catalogRevisionKey(eff), func(string) (ReaderFactVocabulary, error) {
 		return buildReaderFactVocabularyUncached(eff)
 	})
 }
@@ -209,6 +212,8 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 	}
 	sort.Strings(skillKeys)
 	return ReaderFactVocabulary{
+		Scalars:       DeclaredReaderFactScalars(),
+		Families:      ReaderFactFamilies(),
 		Tools:         tools,
 		ReceiptTools:  receiptTools,
 		EvidenceKinds: kinds,
@@ -253,6 +258,10 @@ func (v ReaderFactVocabulary) AllowsReference(ref string) bool {
 			if v.Skills[member] {
 				return true
 			}
+		case "command_programs":
+			if toolcontract.IsDeclaredCommandProgram(member) {
+				return true
+			}
 		}
 	}
 	return false
@@ -275,7 +284,18 @@ func CheckTemplateVocabulary(eff *extpacks.EffectiveCatalog) ([]string, error) {
 	return slices.Clone(notes), nil
 }
 
-func isBooleanReaderFact(ref string) bool {
+// DeclaredReaderFactScalars returns a copy of the declared reader-fact scalar specs from reader-facts.yaml.
+func DeclaredReaderFactScalars() map[string]ReaderFactScalarSpec {
+	return maps.Clone(declaredReaderFactScalars)
+}
+
+// ReaderFactFamilies returns a copy of the declared reader-fact family specs from reader-facts.yaml.
+func ReaderFactFamilies() []ReaderFactFamilySpec {
+	return slices.Clone(readerFactFamilies)
+}
+
+// IsBooleanReaderFact reports whether ref is declared as a boolean reader scalar or family in reader-facts.yaml.
+func IsBooleanReaderFact(ref string) bool {
 	if spec, ok := declaredReaderFactScalars[ref]; ok {
 		return spec.Type == "bool"
 	}
@@ -289,6 +309,15 @@ func isBooleanReaderFact(ref string) bool {
 		}
 	}
 	return false
+}
+
+// ResolveCatalogTemplateUnit resolves a template ref to its loaded unit in eff.
+func ResolveCatalogTemplateUnit(eff *extpacks.EffectiveCatalog, templateRef string) (string, extpacks.UnitEffective, bool) {
+	id, ok := TemplateUnitID(eff, templateRef)
+	if !ok {
+		return "", extpacks.UnitEffective{}, false
+	}
+	return id, eff.Loaded[id], true
 }
 
 func checkSetBindings(unitID, origin, source string, vocab ReaderFactVocabulary, stock bool) ([]string, error) {
@@ -329,7 +358,7 @@ func checkSetBindings(unitID, origin, source string, vocab ReaderFactVocabulary,
 			}
 			if IsDeclaredOrReservedReaderFact(ref) || IsDeclaredOrReservedReaderFact(root) || vocab.AllowsReference(ref) {
 				refsReaderFact = true
-				if isBooleanReaderFact(ref) || isBooleanReaderFact(root) {
+				if IsBooleanReaderFact(ref) || IsBooleanReaderFact(root) {
 					refsBoolFact = true
 				}
 			}
@@ -418,30 +447,6 @@ func checkZeroToolUtilitySource(unitID, origin, source string, vocab ReaderFactV
 	return notes, nil
 }
 
-func resolveCatalogIncludeUnit(eff *extpacks.EffectiveCatalog, includeRef string) (string, extpacks.UnitEffective, bool) {
-	ref := strings.TrimSpace(includeRef)
-	var candidates []string
-	switch {
-	case strings.HasPrefix(ref, "partials/"):
-		rest := strings.TrimPrefix(ref, "partials/")
-		candidates = []string{"shared/partials/" + strings.TrimSuffix(rest, ".md"), "shared/partials/" + rest}
-	case strings.HasPrefix(ref, "archetypes/"):
-		rest := strings.TrimPrefix(ref, "archetypes/")
-		candidates = []string{"shared/archetypes/" + strings.TrimSuffix(rest, ".md"), "shared/archetypes/" + rest}
-	case strings.HasPrefix(ref, "agents/"):
-		rest := strings.TrimPrefix(ref, "agents/")
-		candidates = []string{"agents/prompts/" + strings.TrimSuffix(rest, ".md"), "agents/prompts/" + rest}
-	default:
-		candidates = []string{strings.TrimSuffix(ref, ".md"), ref}
-	}
-	for _, id := range candidates {
-		if u, ok := eff.Loaded[id]; ok {
-			return id, u, true
-		}
-	}
-	return "", extpacks.UnitEffective{}, false
-}
-
 func checkStructuralFragmentTransitive(eff *extpacks.EffectiveCatalog, unitID, origin, source string, vocab ReaderFactVocabulary, declared map[string]bool, stock bool, seen map[string]bool) ([]string, error) {
 	var notes []string
 	report := func(msg string) error {
@@ -464,14 +469,20 @@ func checkStructuralFragmentTransitive(eff *extpacks.EffectiveCatalog, unitID, o
 		}
 	}
 	tree, err := pongoplain.ParseTemplateTree(source)
-	if err != nil || eff == nil {
+	if err != nil {
+		if rErr := report(fmt.Sprintf("structural fragment could not be parsed for include checks: %v", err)); rErr != nil {
+			return nil, rErr
+		}
+		return notes, nil
+	}
+	if eff == nil {
 		return notes, nil
 	}
 	var walk func([]*pongoplain.TemplateNode) error
 	walk = func(nodes []*pongoplain.TemplateNode) error {
 		for _, n := range nodes {
 			if n.Kind == pongoplain.NodeInclude {
-				incID, incUnit, ok := resolveCatalogIncludeUnit(eff, n.IncludeRef)
+				incID, incUnit, ok := ResolveCatalogTemplateUnit(eff, n.IncludeRef)
 				if ok && !seen[incID] {
 					seen[incID] = true
 					incNotes, err := checkStructuralFragmentTransitive(eff, unitID+" -> "+incID, incUnit.WinnerPackID, string(incUnit.Content), vocab, declared, stock, seen)

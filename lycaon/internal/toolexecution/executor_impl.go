@@ -79,9 +79,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		ctx = toolreach.WithRequest(ctx, tools.TurnReach(tc))
 		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
 	}
-	if reject, err := admitCredentialFiles(ctx, qualifiedName, tc); err != nil {
-		return "", err
-	} else if reject != nil {
+	if reject := admitCredentialFiles(ctx, qualifiedName, tc); reject != nil {
 		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
 	}
 	secretUse, parseErr := parseSecretUse(qualifiedName, tc.Invocation.Contract, args)
@@ -284,9 +282,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 		ctx = toolreach.WithRequest(ctx, tools.TurnReach(tc))
 		return "", e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	}
-	if reject, err := admitCredentialFiles(ctx, tool, tc); err != nil {
-		return "", err
-	} else if reject != nil {
+	if reject := admitCredentialFiles(ctx, tool, tc); reject != nil {
 		return "", e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	}
 	if strings.TrimSpace(tc.Invocation.Contract.Owner) == "" {

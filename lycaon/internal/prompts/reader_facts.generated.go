@@ -33,7 +33,6 @@ var declaredReaderFactScalarNames = []string{
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
-	"command_output_files",
 	"execution_mode",
 	"has_any_git_root",
 	"has_file_tools",
@@ -126,7 +125,6 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"command_external_hidden":            {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":             {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                   {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
-	"command_output_files":               {Name: "command_output_files", Type: "bool", States: "Command is offered and can write files under @output."},
 	"execution_mode":                     {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
 	"has_any_git_root":                   {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
 	"has_file_tools":                     {Name: "has_file_tools", Type: "bool", States: "Workspace roots are attached and at least one project-file tool or command is offered."},
@@ -199,6 +197,7 @@ var readerFactFamilies = []ReaderFactFamilySpec{
 	{Pattern: "mints.{kind}", Prefix: "mints", Nested: true, Over: "evidence_kinds", Type: "bool", States: "Reader can mint the named evidence kind."},
 	{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "tools", Type: "string", States: "Evidence kind minted by tool when called on this reader."},
 	{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool", States: "Active skill roster includes the named stock skill."},
+	{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool", States: "Reader can run the named program under command on this turn."},
 }
 
 var reservedReaderFactPrefixes = []string{
@@ -212,6 +211,7 @@ var reservedReaderFactPrefixes = []string{
 	"caps",
 	"can_git_",
 	"can_spawn_",
+	"can_run",
 }
 
 // ReaderFacts holds the typed values produced by Reader.Facts().
@@ -241,7 +241,6 @@ type ReaderFacts struct {
 	CommandExternalHidden          bool
 	CommandExternalShown           bool
 	CommandOnFloor                 bool
-	CommandOutputFiles             bool
 	ExecutionMode                  string
 	HasAnyGitRoot                  bool
 	HasFileTools                   bool
@@ -311,6 +310,7 @@ type ReaderFacts struct {
 	Mints                          map[string]bool
 	ReceiptKind                    map[string]string
 	AgentHasSkill                  map[string]bool
+	CanRun                         map[string]bool
 }
 
 // Map flattens the typed reader facts and family maps into a template variable map.
@@ -345,7 +345,6 @@ func (f ReaderFacts) Map() map[string]any {
 	out["command_external_hidden"] = f.CommandExternalHidden
 	out["command_external_shown"] = f.CommandExternalShown
 	out["command_on_floor"] = f.CommandOnFloor
-	out["command_output_files"] = f.CommandOutputFiles
 	out["execution_mode"] = f.ExecutionMode
 	out["has_any_git_root"] = f.HasAnyGitRoot
 	out["has_file_tools"] = f.HasFileTools
@@ -510,6 +509,11 @@ func (f ReaderFacts) Map() map[string]any {
 	}
 	for k, v := range f.AgentHasSkill {
 		out["agent_has_skill_"+k] = v
+	}
+	if f.CanRun != nil {
+		out["can_run"] = maps.Clone(f.CanRun)
+	} else {
+		out["can_run"] = map[string]bool{}
 	}
 	return out
 }

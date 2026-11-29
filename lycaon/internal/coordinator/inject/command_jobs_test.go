@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -43,20 +44,24 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
 
-	fullCoord, err := prompts.NewReader(prompts.ReaderInput{
+	fullCoord, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
-		Profiles:  profiles,
 		Plan:      plans["implement_investigate"].Promote("command_output", "command_stop", "held_result", "held_stop", "wait"),
-		RootCount: 1,
-		WebSearch: true,
+		Offered:   (plans["implement_investigate"].Promote("command_output", "command_stop", "held_result", "held_stop", "wait")).ImmediateNames(),
 	})
 	testutil.FailErr(t, "fullCoord reader", err)
-	workerReader, err := prompts.NewReader(prompts.ReaderInput{
-		ProfileID: "implement",
+	workerReader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: "implement",
+		Declared:  true,
 	})
 	testutil.FailErr(t, "worker reader", err)
 
@@ -92,34 +97,37 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 		t.Fatalf("timer-only wait schema leaked process_done guidance:\n%s", narrowedWorker)
 	}
 
-	// Paired witness 2: deferred/loadable surface (floor-only implement_investigate) teaches request_tools(need=...).
-	floorCoord, err := prompts.NewReader(prompts.ReaderInput{
-		ProfileID: prompts.CoordinatorProfileID,
-		SurfaceID: "implement_investigate",
+	// Paired witness 2: on a surface where the job controls are only loadable,
+	// the live job promotes them, so the ledger names them directly.
+	promoted := plans["implement_investigate"].Promote(toolcontract.Implied(toolcontract.ResourcePresence{CommandJobs: true})...)
+	floorCoord, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
-		Plan:      plans["implement_investigate"],
 		RootCount: 1,
 		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "implement_investigate",
+		Plan:      promoted,
+		Offered:   promoted.ImmediateNames(),
 	})
 	testutil.FailErr(t, "floorCoord reader", err)
-	deferredBlock := inject.RenderCommandJobsBlock(
+	promotedBlock := inject.RenderCommandJobsBlock(
 		context.Background(), renderer, floorCoord, processDoneWait, "sess-inject-test", jobs, nil, now, "coordinator",
 	)
-	if strings.Contains(deferredBlock, "command_output(handle=") || strings.Contains(deferredBlock, "command_stop(handle=") {
-		t.Fatalf("floor-only witness leaked unoffered direct command_output/command_stop calls:\n%s", deferredBlock)
-	}
-	if !strings.Contains(deferredBlock, `request_tools(need="command_output")`) || !strings.Contains(deferredBlock, `request_tools(need="command_stop")`) {
-		t.Fatalf("floor-only witness missing request_tools loading steps:\n%s", deferredBlock)
+	if !strings.Contains(promotedBlock, "command_output(handle=") || !strings.Contains(promotedBlock, "command_stop(handle=") || strings.Contains(promotedBlock, "request_tools") {
+		t.Fatalf("promoted witness must name the job controls directly:\n%s", promotedBlock)
 	}
 
 	// Paired witness 3: closed surface without command_output, request_tools, or process_done wait.
-	parkCoord, err := prompts.NewReader(prompts.ReaderInput{
-		ProfileID: prompts.CoordinatorProfileID,
-		SurfaceID: "implement_park",
+	parkCoord, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
-		Plan:      plans["implement_park"],
 		RootCount: 1,
 		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "implement_park",
+		Plan:      plans["implement_park"],
+		Offered:   (plans["implement_park"]).ImmediateNames(),
 	})
 	testutil.FailErr(t, "parkCoord reader", err)
 	parkNoProcessWait := inject.RenderCommandJobsBlock(
@@ -127,9 +135,6 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	)
 	if strings.Contains(parkNoProcessWait, "command_output") || strings.Contains(parkNoProcessWait, "command_stop") || strings.Contains(parkNoProcessWait, "request_tools") || strings.Contains(parkNoProcessWait, "process_done") {
 		t.Fatalf("unoffered/no-process_done witness leaked unavailable controls:\n%s", parkNoProcessWait)
-	}
-	if !strings.Contains(parkNoProcessWait, "Live job output stays recorded on `<handle>`") {
-		t.Fatalf("unoffered witness missing recorded-on-handle notice:\n%s", parkNoProcessWait)
 	}
 }
 
@@ -140,21 +145,25 @@ func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
-	withHeld, err := prompts.NewReader(prompts.ReaderInput{
+	withHeld, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
-		Profiles:  profiles,
 		Plan:      plans["implement_investigate"].Promote("held_result", "held_stop", "wait"),
-		RootCount: 1,
-		WebSearch: true,
+		Offered:   (plans["implement_investigate"].Promote("held_result", "held_stop", "wait")).ImmediateNames(),
 	})
 	testutil.FailErr(t, "withHeld reader", err)
-	withoutHeld, err := prompts.NewReader(prompts.ReaderInput{
-		ProfileID: "plan_write_only",
+	withoutHeld, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
-		Visible:   []string{"command"},
 		RootCount: 1,
 		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: "plan_write_only",
+		Offered:   []string{"command"},
+		Declared:  true,
 	})
 	testutil.FailErr(t, "withoutHeld reader", err)
 
@@ -175,19 +184,20 @@ func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
 	if strings.Contains(neg, "held_result") || strings.Contains(neg, "held_stop") || strings.Contains(neg, "process_done") {
 		t.Fatalf("held ledger without held_result/held_stop leaked unoffered controls: %q", neg)
 	}
-	if !strings.Contains(neg, "Output remains on `<handle>`") {
-		t.Fatalf("held ledger negative witness missing output-remains notice: %q", neg)
-	}
 }
 
 func TestCommandJobsBoundCommandPreviewWithoutDroppingHandle(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	coordReader, err := prompts.NewReader(prompts.ReaderInput{
-		ProfileID: prompts.CoordinatorProfileID,
+	coordReader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		Declared:  true,
+		// A live job promotes its control tools onto the request.
+		Offered: append([]string{"command"}, toolcontract.Implied(toolcontract.ResourcePresence{CommandJobs: true})...),
 	})
 	testutil.FailErr(t, "coord reader", err)
 	block := inject.RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, projectedWaitSchemaForTest(t, []string{"process_done"}), "sess-inject-test", []bgprocess.JobSnapshot{{

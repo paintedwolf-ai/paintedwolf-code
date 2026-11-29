@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -39,6 +40,7 @@ func credentialCommandOutput(t *testing.T, files *credentialFiles, root string) 
 }
 
 func TestScratchAndWorkspaceCopiesKeepCredentialIndexReady(t *testing.T) {
+	repochangetest.Acquire(t)
 	ctx := t.Context()
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
@@ -64,7 +66,6 @@ func TestScratchAndWorkspaceCopiesKeepCredentialIndexReady(t *testing.T) {
 	}
 	_, err := f.Invoke(t, ctx, "copy", map[string]any{"copies": pairs}, copyTool.Run)
 	testutil.FailErr(t, "copy into scratch and the workspace", err)
-	repochange.ResetDebouncerForTest(ctx)
 	testutil.FailErr(t, "refresh credential index", testutil.Receive(t, "workspace update", updates))
 	if !capture.ready || capture.epoch != repochange.CurrentEpoch(root) || !capture.known[".env"] {
 		t.Fatalf("credential index lost its workspace revision: %+v", capture)

@@ -33,6 +33,7 @@ import (
 
 func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, cells []roleCell) {
 	t.Helper()
+	t.Cleanup(hoststate.HoldAuthorityMemos())
 	var askCell, specCell, agentCell *roleCell
 	for i := range cells {
 		if cells[i].role == "coordinator" && cells[i].posture == api.SessionPostureBuild && cells[i].mode == api.SessionModeAsk {
@@ -62,22 +63,22 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 		Code: "TOOL_COMMAND_OPERATION", Data: map[string]any{"need": "edit"},
 	})
 	cmdOpAskRef, ok := guidance.RefusalFromError(cmdOpAskErr)
-	if !ok || strings.Contains(cmdOpAskRef.Copy["fix"], "`command") {
-		t.Fatalf("Ask-turn edit refusal must not recommend command: %v", cmdOpAskRef)
+	if !ok || cmdOpAskRef.Code() != "TOOL_COMMAND_OPERATION" {
+		t.Fatalf("Ask-turn edit refusal = %v, want TOOL_COMMAND_OPERATION", cmdOpAskErr)
+	}
+	if got := nextCallTools(cmdOpAskRef); slices.Contains(got, "command") {
+		t.Fatalf("Ask-turn edit refusal next calls = %v, want no command", got)
 	}
 	pastCause := cmdOpAskRef.Copy["cause"]
-	if !strings.Contains(pastCause, "cannot run a replacement form") {
-		t.Fatalf("unexpected past-tense Ask denial cause: %q", pastCause)
-	}
 
 	rule, _ := h.rules.Get("TOOL_COMMAND_OPERATION")
 	recoveryGC := oar.NewGuardContext()
 	recoveryGC.Reach = agentCell.auth.Reach
 	recoveryGC.ObservationData = map[string]any{"need": "edit"}
 	recoveryGC.ObserveCommandOperationReach()
-	steps := oar.ResolveNextSteps(rule, recoveryGC)
-	if !strings.Contains(steps.Text, "`command(…)`") || len(steps.Calls) == 0 {
-		t.Fatalf("upgraded Agent recovery reach failed to offer command: %+v", steps)
+	steps := oar.ResolveNextSteps(t.Context(), rule, recoveryGC)
+	if !slices.ContainsFunc(steps.Calls, func(c toolreach.Call) bool { return c.Tool == "command" }) {
+		t.Fatalf("upgraded Agent recovery reach next calls = %+v, want command", steps.Calls)
 	}
 	if cmdOpAskRef.Copy["cause"] != pastCause {
 		t.Fatal("upgrading session mutated stored Ask occurrence cause")
@@ -85,25 +86,47 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 
 	workerStates, wErr := hoststate.WorkerStates(t.Context())
 	contractcheck.FailErr(t, "WorkerStates", wErr)
-	checkedAskChild := false
+	checkedRealizableAskChild := false
+	checkedMutatingChildClamp := false
 	for _, ws := range workerStates {
-		if ws.Excluded || ws.RootCount == 0 || ws.Posture != api.SessionPostureBuild || ws.ParentSessionMode != api.SessionModeAsk || !ws.ParentUpgradedAskToAgent || ws.ToolProfile != "implement" {
+		if ws.RootCount == 0 || ws.Posture != api.SessionPostureBuild || ws.ParentSessionMode != api.SessionModeAsk || !ws.ParentUpgradedAskToAgent {
 			continue
 		}
-		childAuth, fErr := hoststate.FreezeWorkerAuthority(t.Context(), ws)
-		contractcheck.FailErr(t, "FreezeWorkerAuthority Ask child", fErr)
-		if childAuth.Reach.Program("edit") || childAuth.ProgramReach("edit") || !childAuth.ProgramReach("cat") {
-			t.Fatalf("Ask-spawned child worker lost read-only program clamp: reachEdit=%v progEdit=%v progCat=%v",
-				childAuth.Reach.Program("edit"), childAuth.ProgramReach("edit"), childAuth.ProgramReach("cat"))
+		if !ws.Excluded && !checkedRealizableAskChild {
+			childAuth, fErr := hoststate.FreezeWorkerAuthority(t.Context(), ws)
+			contractcheck.FailErr(t, "FreezeWorkerAuthority Ask child", fErr)
+			if childAuth.Reach.Program("edit") || childAuth.ProgramReach("edit") || !childAuth.ProgramReach("cat") {
+				t.Fatalf("Ask-spawned child worker lost read-only program clamp: reachEdit=%v progEdit=%v progCat=%v",
+					childAuth.Reach.Program("edit"), childAuth.ProgramReach("edit"), childAuth.ProgramReach("cat"))
+			}
+			if slices.Contains(childAuth.Offered, "code_rewrite") || childAuth.Reader.Held()[toolcontract.ReachCommandMutation] {
+				t.Fatalf("Ask-spawned child worker offered mutating tools after parent upgrade: %v", childAuth.Offered)
+			}
+			checkedRealizableAskChild = true
 		}
-		if slices.Contains(childAuth.Offered, "code_rewrite") || childAuth.Reader.Held()[toolcontract.ReachCommandMutation] {
-			t.Fatalf("Ask-spawned child worker offered mutating tools after parent upgrade: %v", childAuth.Offered)
+		if ws.ToolProfile == "implement" && !checkedMutatingChildClamp {
+			if !ws.Excluded || ws.ExcludedReason != "ask_mode_forbids_mutating_worker" {
+				t.Fatalf("expected implement worker under Ask parent to be excluded with ask_mode_forbids_mutating_worker, got excluded=%v reason=%q",
+					ws.Excluded, ws.ExcludedReason)
+			}
+			clampAuth, fErr := hoststate.FreezeWorkerAuthority(t.Context(), ws)
+			contractcheck.FailErr(t, "FreezeWorkerAuthority Ask mutating clamp", fErr)
+			if clampAuth.Reach.Program("edit") || clampAuth.ProgramReach("edit") || !clampAuth.ProgramReach("cat") {
+				t.Fatalf("FreezeWorkerAuthority Ask clamp lost read-only program restriction: reachEdit=%v progEdit=%v progCat=%v",
+					clampAuth.Reach.Program("edit"), clampAuth.ProgramReach("edit"), clampAuth.ProgramReach("cat"))
+			}
+			if slices.Contains(clampAuth.Offered, "code_rewrite") || clampAuth.Reader.Held()[toolcontract.ReachCommandMutation] {
+				t.Fatalf("FreezeWorkerAuthority Ask clamp offered mutating tools after parent upgrade: %v", clampAuth.Offered)
+			}
+			checkedMutatingChildClamp = true
 		}
-		checkedAskChild = true
-		break
+		if checkedRealizableAskChild && checkedMutatingChildClamp {
+			break
+		}
 	}
-	if !checkedAskChild {
-		t.Fatal("expected realizable implement worker state under Ask->Agent upgraded parent")
+	if !checkedRealizableAskChild || !checkedMutatingChildClamp {
+		t.Fatalf("missing Ask->Agent child worker witnesses: realizable=%v mutatingClamp=%v",
+			checkedRealizableAskChild, checkedMutatingChildClamp)
 	}
 
 	bgJobToolCtx := tools.ToolContext{
@@ -165,9 +188,9 @@ func (*actorCheckpointStub) PatchPendingToolApprovalJoined(context.Context, stri
 	return nil
 }
 
-// TestSandboxPathRejectionRequiresConfirmedHumanActorForUserDeclinedCopy proves
-// through the production WriteRootCheckpointBroker -> CommandServices -> Executor
-// -> BlockPlane chain that only ResolvedByHuman rejections emit user-declined copy.
+// Through the production checkpoint broker, executor and block plane, only a
+// rejection resolved by a human carries the human-denied code and the user's
+// comments; other actors get the approval-unavailable code without them.
 func TestSandboxPathRejectionRequiresConfirmedHumanActorForUserDeclinedCopy(t *testing.T) {
 	t.Setenv("LYCAON_SANDBOX_BYPASS", "")
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "isolated-state"))
@@ -220,19 +243,19 @@ func TestSandboxPathRejectionRequiresConfirmedHumanActorForUserDeclinedCopy(t *t
 				"command":            "ls",
 				"snapshot_capture":   map[string]any{},
 				"capability_request": map[string]any{"write_root": outsideWrite},
-			}, isolation.CodeWriteRootDenied, actor.human, actor.comments)
+			}, isolation.CodeWriteRootDenied, actor.human, actor.comments, actor.resolvedBy == authzledger.ResolvedBySystemDeny)
 
 			assertProductionPathCall(t, host, projectDir, "read_path", map[string]any{
 				"command":            "ls",
 				"snapshot_capture":   map[string]any{},
 				"capability_request": map[string]any{"read_path": keyPath},
-			}, isolation.CodeReadPathDenied, actor.human, actor.comments)
+			}, isolation.CodeReadPathDenied, actor.human, actor.comments, actor.resolvedBy == authzledger.ResolvedBySystemDeny)
 
 			assertProductionPathCall(t, host, projectDir, "multi_read_path", map[string]any{
 				"command":            "ls",
 				"snapshot_capture":   map[string]any{},
 				"capability_request": map[string]any{"read_path": []any{keyPath, certPath}},
-			}, isolation.CodeReadPathDenied, actor.human, actor.comments)
+			}, isolation.CodeReadPathDenied, actor.human, actor.comments, actor.resolvedBy == authzledger.ResolvedBySystemDeny)
 		})
 	}
 }
@@ -245,6 +268,7 @@ func assertProductionPathCall(
 	humanDeniedCode string,
 	wantHuman bool,
 	comments string,
+	refusedAutomatically bool,
 ) {
 	t.Helper()
 	tc := tools.ToolContext{
@@ -265,27 +289,17 @@ func assertProductionPathCall(
 		t.Fatalf("%s Invoke err = %v, want curated guidance.Refusal", label, err)
 	}
 	rendered := refusal.Error() + "\n" + refusal.Copy["what"] + "\n" + refusal.Copy["cause"] + "\n" + refusal.Copy["fix"]
+	wantCode := isolation.CodeApprovalUnavailable
 	if wantHuman {
-		if refusal.Code() != humanDeniedCode {
-			t.Fatalf("%s human rejection code = %q, want %q", label, refusal.Code(), humanDeniedCode)
-		}
-		if comments != "" && !strings.Contains(rendered, comments) {
-			t.Errorf("%s human rejection lost guidance %q:\n%s", label, comments, rendered)
-		}
-		if comments == "" && !strings.Contains(rendered, "Wait for new user direction") {
-			t.Errorf("%s unguided human rejection missing user-declined copy:\n%s", label, rendered)
-		}
-		return
+		wantCode = humanDeniedCode
 	}
-	if refusal.Code() != isolation.CodeApprovalUnavailable {
-		t.Fatalf("%s nonhuman rejection code = %q, want %q:\n%s", label, refusal.Code(), isolation.CodeApprovalUnavailable, rendered)
+	if refusal.Code() != wantCode {
+		t.Fatalf("%s rejection code = %q, want %q", label, refusal.Code(), wantCode)
 	}
-	if !strings.Contains(rendered, "rejected without a confirmed user decision") {
-		t.Errorf("%s nonhuman rejection missing neutral cause:\n%s", label, rendered)
+	if reject := toolrejection.AsToolReject(err); reject == nil || (reject.Data["approval_refused_automatically"] == true) != refusedAutomatically {
+		t.Errorf("%s rejection facts = %+v, want approval_refused_automatically=%t", label, reject, refusedAutomatically)
 	}
-	for _, forbidden := range []string{"Wait for new user direction", "Follow the user", "must not leak"} {
-		if strings.Contains(rendered, forbidden) {
-			t.Errorf("%s nonhuman rejection leaked user-declined copy %q:\n%s", label, forbidden, rendered)
-		}
+	if comments != "" && strings.Contains(rendered, comments) != wantHuman {
+		t.Errorf("%s user comments delivered=%t, want %t:\n%s", label, !wantHuman, wantHuman, rendered)
 	}
 }

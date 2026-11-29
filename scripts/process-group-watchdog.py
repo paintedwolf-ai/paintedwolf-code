@@ -34,7 +34,9 @@ def test_binaries(pgid):
     found = []
     for line in listing.splitlines():
         fields = line.split(None, 2)
-        if len(fields) == 3 and fields[1] == str(pgid) and fields[2].split(" -test.", 1)[0].endswith(".test"):
+        if len(fields) == 3 and fields[1] == str(pgid) and (
+            fields[2].split(" -test.", 1)[0].endswith(".test") or fields[2].split(None, 1)[0].endswith(".test")
+        ):
             found.append(int(fields[0]))
     return found
 
@@ -50,6 +52,8 @@ def signal_each(pids, number):
 def report_waits(pgid):
     binaries = test_binaries(pgid)
     if not binaries:
+        signal_each([-pgid], signal.SIGQUIT)
+        time.sleep(REPORT_SECONDS)
         return
     signal_each(binaries, signal.SIGUSR1)
     time.sleep(REPORT_SECONDS)
@@ -90,16 +94,20 @@ def main() -> int:
     flag.touch()
     print(f"watchdog: exceeded {timeout:g}s; terminating: {description}", file=sys.stderr)
     report_waits(pgid)
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-    except ProcessLookupError:
+    if not signal_group(pgid, signal.SIGTERM):
         return 0
     time.sleep(5)
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    signal_group(pgid, signal.SIGKILL)
     return 0
+
+
+def signal_group(pgid, number):
+    """Whether any member was left to signal. macOS refuses a group of unreaped exits with EPERM."""
+    try:
+        os.killpg(pgid, number)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
 
 
 if __name__ == "__main__":

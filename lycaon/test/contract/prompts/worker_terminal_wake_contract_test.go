@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/api/apitest"
 )
 
 // wakeCounter stands in for the parent session behind SessionOutcomeBridge and
@@ -59,7 +58,7 @@ func (w *wakeCounter) bridge() *worker.SessionOutcomeBridge {
 func TestOutcomeProjectionNudgesOnEveryMethod(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	statuses := apitest.AllWorkerSummaryStatuses()
+	statuses := api.AllWorkerSummaryStatusValues()
 	if len(statuses) == 0 {
 		t.Fatal("no worker summary statuses")
 	}
