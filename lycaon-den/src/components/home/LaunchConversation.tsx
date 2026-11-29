@@ -82,8 +82,8 @@ export function LaunchConversation(props: Props) {
     }
   };
 
-  const NoticeCard = (card: { notice: LaunchNotice; testId: string }) => (
-    <section class="den-launch-notice" data-tone={card.notice.tone} data-testid={card.testId}>
+  const NoticeCard = (card: { notice: LaunchNotice; testId: string; blocker?: string }) => (
+    <section class="den-launch-notice" data-tone={card.notice.tone} data-testid={card.testId} data-blocker={card.blocker}>
       <div class="den-launch-notice__text">
         <span class="den-launch-notice__title">{card.notice.title}</span>
         <Show when={card.notice.body}>
@@ -199,7 +199,7 @@ export function LaunchConversation(props: Props) {
             {(card) => <NoticeCard notice={card} testId="launch-save-notice" />}
           </Show>
           <Show when={notice()} keyed>
-            {(card) => <NoticeCard notice={card} testId="launch-notice" />}
+            {(card) => <NoticeCard notice={card} testId="launch-notice" blocker={runtime()?.blocker?.code} />}
           </Show>
           <p class="den-launch__status" role="status" data-testid="launch-status">
             {statusText() ?? ""}
