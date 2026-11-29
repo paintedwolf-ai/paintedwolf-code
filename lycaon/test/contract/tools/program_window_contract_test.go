@@ -38,14 +38,20 @@ func windowProgramRepo(t *testing.T) (*toolfixture.ProgramFixture, *countingWind
 	t.Helper()
 
 	repochangetest.Acquire(t)
+	start := time.Now()
 	f := toolfixture.NewProgramFixture(t)
+	programElapsed := time.Since(start)
+	start = time.Now()
 	ledger := f.Seed.AttachLedger(t, sourceledger.Timing{})
+	ledgerElapsed := time.Since(start)
+	start = time.Now()
 	dir := f.Seed.Dir
 	gittest.Init(t, dir)
 	for _, content := range []string{"one\n", "two\n", "three\n"} {
 		contractcheck.FailErr(t, "write tracked file", os.WriteFile(filepath.Join(dir, "a.txt"), []byte(content), 0o644))
 		gittest.CommitAll(t, dir, "Change")
 	}
+	t.Logf("TE05 program fixture=%s ledger attachment=%s repository history=%s", programElapsed, ledgerElapsed, time.Since(start))
 	return f, &countingWindowOpener{CommandWindowOpener: ledger.Commands}
 }
 
@@ -160,14 +166,20 @@ func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
 func TestGitBisectRunHoldsTheWindowWhileItsCheckRuns(t *testing.T) {
 	start := time.Now()
 	repochangetest.Acquire(t)
+	partStart := time.Now()
 	f := toolfixture.NewProgramFixture(t)
+	programElapsed := time.Since(partStart)
+	partStart = time.Now()
 	ledger := f.Seed.AttachLedger(t, sourceledger.Timing{})
+	ledgerElapsed := time.Since(partStart)
+	partStart = time.Now()
 	dir := f.Seed.Dir
 	gittest.Init(t, dir)
 	for _, content := range []string{"one\n", "two\n", "three\n"} {
 		contractcheck.FailErr(t, "write tracked file", os.WriteFile(filepath.Join(dir, "a.txt"), []byte(content), 0o644))
 		gittest.CommitAll(t, dir, "Change")
 	}
+	historyElapsed := time.Since(partStart)
 	tc := gitProgramContext(dir)
 	tc.Identity.Agent = ""
 	tc.Source.Commands = ledger.Commands
@@ -213,5 +225,6 @@ func TestGitBisectRunHoldsTheWindowWhileItsCheckRuns(t *testing.T) {
 	start = time.Now()
 	contractcheck.FailErr(t, "release the check", os.WriteFile(filepath.Join(dir, "release"), nil, 0o644))
 	contractcheck.FailErr(t, "run bisect", testutil.Receive(t, "bisect result", done))
+	t.Logf("TE05 program fixture=%s ledger attachment=%s repository history=%s", programElapsed, ledgerElapsed, historyElapsed)
 	t.Logf("TE05 fixture=%s bisect to check=%s in-window observation=%s release and result=%s", fixtureElapsed, untilCheck, inWindowElapsed, time.Since(start))
 }
