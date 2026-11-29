@@ -157,5 +157,8 @@ func (e *Executor) ApplyProgramProgress(
 		Basis:       p.basis,
 		Reconciler:  reconciler,
 	})
+	if err == nil && parentOut != nil && len(result.Outcome.CompletedItemIDs) > 0 {
+		parentOut.MarkPlanItemCompleted()
+	}
 	return result, progressOwnerError(err, current.RootSessionID)
 }

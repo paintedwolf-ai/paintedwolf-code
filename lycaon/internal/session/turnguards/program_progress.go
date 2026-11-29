@@ -60,7 +60,7 @@ func (m *Service) ProgramProgressStore() progress.Store {
 
 // ProgramProgressReconciler exposes the coordinator progress reconciler for
 // command-envelope progress_update application.
-func (m *Service) ProgramProgressReconciler() progress.Reconciler {
+func (m *Service) ProgramProgressReconciler() progress.TxReconciler {
 	if m == nil || m.ProgressClosure == nil {
 		return nil
 	}

@@ -120,7 +120,7 @@ func (p progressFacts) ProgramProgressState(ctx context.Context, id string) (pro
 
 func (p progressFacts) ProgramProgressStore() progress.Store { return p.store }
 
-func (p progressFacts) ProgramProgressReconciler() progress.Reconciler { return nil }
+func (p progressFacts) ProgramProgressReconciler() progress.TxReconciler { return nil }
 
 // New composes the entry. Structured tools exist only as owner identities.
 func New(t testing.TB, options Options) *Fixture {
@@ -234,7 +234,12 @@ func (f *Fixture) ReplaceProgress(rows ...progress.RowSpec) error {
 }
 
 // Progress returns the session's current checklist content.
-func (f *Fixture) Progress(ctx context.Context) string { return f.progress.Get(ctx, f.Session) }
+func (f *Fixture) Progress(t testing.TB, ctx context.Context) string {
+	t.Helper()
+	snapshot, err := f.progress.Snapshot(ctx, f.Session)
+	testutil.FailErr(t, "read fixture progress", err)
+	return snapshot.RenderMarkdown()
+}
 
 // ProgressStore returns the fixture's backing progress store.
 func (f *Fixture) ProgressStore() progress.Store { return f.progress }

@@ -22,7 +22,7 @@ func TestProgramProgressSettlementFaultAfterCommit(t *testing.T) {
 	_, err = f.CallArgs(t, t.Context(), map[string]any{
 		"command": "printf 'should-not-run\\n' | tee result.txt",
 		"progress_update": map[string]any{
-			"content": "- [ ] Commit before fault",
+			"replace": []any{map[string]any{"label": "Commit before fault"}},
 		},
 	})
 	var reject *toolrejection.ToolReject
@@ -38,7 +38,7 @@ func TestProgramProgressSettlementFaultAfterCommit(t *testing.T) {
 	if _, ok := reject.Data["snapshot"].(progress.RequestSnapshot); !ok {
 		t.Fatalf("settlement fault omitted committed progress snapshot: %+v", reject.Data)
 	}
-	if got := f.Progress(t.Context()); got != "- [ ] Commit before fault" {
+	if got := f.Progress(t, t.Context()); got != "- [ ] Commit before fault" {
 		t.Fatalf("committed progress lost after settlement fault: %q", got)
 	}
 	if _, statErr := os.Stat(filepath.Join(f.Dir, "result.txt")); !os.IsNotExist(statErr) {
@@ -69,7 +69,7 @@ func TestProgramProgressSettlementFaultAfterCommit(t *testing.T) {
 	if string(body) != "reused\n" {
 		t.Fatalf("reused.txt = %q", body)
 	}
-	if got := f.Progress(t.Context()); got != "- [ ] Commit before fault" {
+	if got := f.Progress(t, t.Context()); got != "- [ ] Commit before fault" {
 		t.Fatalf("reused command altered committed progress: %q", got)
 	}
 }
@@ -82,7 +82,7 @@ func TestProgramProgressPrecommitRejectionWithSettlementFault(t *testing.T) {
 	_, err = f.CallArgs(t, t.Context(), map[string]any{
 		"command": "printf 'never\\n' | tee never.txt",
 		"progress_update": map[string]any{
-			"content": "- [ ] Blocked progress",
+			"replace": []any{map[string]any{"label": "Blocked progress"}},
 		},
 	})
 	var reject *toolrejection.ToolReject
@@ -95,7 +95,7 @@ func TestProgramProgressPrecommitRejectionWithSettlementFault(t *testing.T) {
 	if reason, _ := reject.Data["settlement_error"].(string); reason == "" {
 		t.Fatalf("settlement_error omitted on refusal fault: %+v", reject.Data)
 	}
-	if got := f.Progress(t.Context()); got != "" {
+	if got := f.Progress(t, t.Context()); got != "" {
 		t.Fatalf("precommit rejection committed progress: %q", got)
 	}
 	if _, statErr := os.Stat(filepath.Join(f.Dir, "never.txt")); !os.IsNotExist(statErr) {
@@ -126,14 +126,14 @@ func TestProgramProgressRejectedOnSurfaceWithoutStandaloneProgress(t *testing.T)
 	_, err := f.CallArgs(t, t.Context(), map[string]any{
 		"command": "printf 'never\\n' | tee never.txt",
 		"progress_update": map[string]any{
-			"content": "- [ ] Should be denied on await_user",
+			"replace": []any{map[string]any{"label": "Should be denied on await_user"}},
 		},
 	})
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != "TOOL_DENIED" {
 		t.Fatalf("surface-restricted progress_update err = %v, want TOOL_DENIED", err)
 	}
-	if got := f.Progress(t.Context()); got != "" {
+	if got := f.Progress(t, t.Context()); got != "" {
 		t.Fatalf("surface-restricted progress_update committed progress: %q", got)
 	}
 	if _, statErr := os.Stat(filepath.Join(f.Dir, "never.txt")); !os.IsNotExist(statErr) {
