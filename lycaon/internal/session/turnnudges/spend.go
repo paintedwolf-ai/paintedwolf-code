@@ -2,8 +2,6 @@ package turnnudges
 
 import (
 	"context"
-	"log/slog"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -19,20 +17,7 @@ func (m *Service) SpendSoftStop(ctx context.Context, sess *api.Session, reader p
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return promptloop.HostNudge{}
 	}
-	stem := anchor.InformRenderFor(ctx, anchor.TurnSpendSoftStop, anchor.MatchContext{Surface: "coordinator", SessionID: sess.ID})
-	if stem == "" {
-		return promptloop.HostNudge{}
-	}
-	if !reader.Valid() {
-		slog.WarnContext(ctx, "spend soft stop has no request reader; no wind-down round", "session_id", sess.ID)
-		return promptloop.HostNudge{}
-	}
-	content, err := m.renderKick(ctx, reader, stem, nil)
-	if err != nil || strings.TrimSpace(content) == "" {
-		slog.WarnContext(ctx, "spend soft stop render; no wind-down round", "session_id", sess.ID, "error", err)
-		return promptloop.HostNudge{}
-	}
-	return promptloop.HostNudge{Content: content, SignalID: string(anchor.TurnSpendSoftStop)}
+	return m.renderBinding(ctx, sess, reader, anchor.TurnSpendSoftStop, nil, true)
 }
 
 // SpendRunway returns one warning per session and ceiling.
