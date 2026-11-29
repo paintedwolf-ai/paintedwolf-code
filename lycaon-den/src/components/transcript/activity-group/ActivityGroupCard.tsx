@@ -1,3 +1,4 @@
+import { sessionActivityFor } from "../../../chat/session/session-activity.ts";
 import { For, Match, Switch, createEffect, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ResolveProjectRoot } from "../../../api/project-path.ts";
@@ -37,6 +38,10 @@ type Props = {
 export function ActivityGroupCard(props: Props) {
   const notices = useNoticesOptional();
   const viewport = useTranscriptViewport();
+  const sessionActivities = () =>
+    props.appStore && props.sessionId
+      ? Object.values(sessionActivityFor(props.appStore, props.sessionId).activities ?? {})
+      : undefined;
   const { bindTranscriptEntry } = useTranscriptEntry(() => ({
     sessionId: props.sessionId ?? undefined,
     entryKey: activitySpanEnterFadeKey(props.item.key),
@@ -151,6 +156,8 @@ export function ActivityGroupCard(props: Props) {
                   layout="chat"
                   sessionId={props.sessionId ?? undefined}
                   entryKey={props.item.key}
+                  messages={props.messages}
+                  activities={sessionActivities()}
                   renderToolEntry={(part) => (
                     <ActivityToolEntry
                       part={part()}
