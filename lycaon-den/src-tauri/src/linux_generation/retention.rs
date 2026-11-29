@@ -18,7 +18,10 @@ pub(crate) fn retain() -> Result<Option<Retention>, String> {
         return Ok(None);
     };
     let image = generation.helper("pw")?;
-    let mut child = Command::new(&image.path)
+    let mut command = Command::new(&image.path);
+    #[cfg(target_os = "linux")]
+    crate::protected_launch::hand_broker_to(&mut command);
+    let mut child = command
         .arg("internal-nix-retain")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
