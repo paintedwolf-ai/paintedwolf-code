@@ -460,11 +460,11 @@ func TestCapabilityPathAuthorityReadRefusesControlPlane(t *testing.T) {
 	}
 }
 
-func TestCapabilityPathAuthorityWriteRefusesControlPlane(t *testing.T) {
+func TestCapabilityPathAuthorityWriteRefusesControlPlaneDirectory(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", cfg)
 	reject := tools.ValidateCapabilityPathAuthority(map[string]any{"capability_request": map[string]any{
-		"write_root": filepath.Join(cfg, "credential-vault.age"),
+		"write_root": cfg + string(filepath.Separator),
 	}}, "", "")
 	if reject == nil || reject.Code != "SANDBOX_CONTROL_PLANE_DENIED" {
 		t.Fatalf("control-plane write root reject = %+v", reject)
@@ -550,8 +550,10 @@ func TestCapabilityPathAuthorityLeavesOnlyInvokingScratch(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", cfg)
 	scratch := filepath.Join(cfg, "scratch", "own")
+	other := filepath.Join(cfg, "scratch", "other")
+	testutil.FailErr(t, "create sibling scratch", os.MkdirAll(other, 0o700))
 	for _, field := range []string{"read_path", "write_root"} {
-		for _, path := range []string{filepath.Join(scratch, "file"), filepath.Join(cfg, "scratch", "other", "file"), filepath.Join(cfg, "store.db")} {
+		for _, path := range []string{filepath.Join(scratch, "file"), other + string(filepath.Separator), cfg + string(filepath.Separator)} {
 			reject := tools.ValidateCapabilityPathAuthority(map[string]any{"capability_request": map[string]any{field: path}}, scratch, "")
 			own := path == filepath.Join(scratch, "file")
 			if (reject == nil) != own {

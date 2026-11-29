@@ -8,6 +8,9 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 )
 
+// RejectSessionMode is the reported action mode used by rejection guidance.
+const RejectSessionMode = "session_mode"
+
 // CommandRejectVars builds schema-valid command rejection context.
 func CommandRejectVars(profileID, displayCommand, rawCommand string, err error) map[string]any {
 	metachar := errors.Is(err, argv.ErrShellMetacharacters)

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
@@ -285,7 +286,7 @@ func (s *Commands) settleOutside(ctx context.Context, w *openCommandWindow) {
 	}
 }
 
-func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, folder *outsideFolder, resolver *linkedResolver) FolderCoverage {
+func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, folder *outsideFolder, resolver *gitrepo.CheckoutResolver) FolderCoverage {
 	gap := func(err error, otherwise api.SourceWindowGapReason) FolderCoverage {
 		invalidateLinkedFolder(resolver, folder.spec.Path)
 		slog.InfoContext(ctx, "command window outside settlement", "window_id", w.id, "folder", folder.spec.Path, "err", err)

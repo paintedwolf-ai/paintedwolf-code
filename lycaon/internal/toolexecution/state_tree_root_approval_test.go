@@ -18,9 +18,9 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestStateAncestorWriteGrantRefusesBeforeApproval(t *testing.T) {
-	ancestor := t.TempDir()
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(ancestor, "state"))
+func TestDirectStateTreeWriteGrantRefusesBeforeApproval(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
 	stageApprovals(t, settings.ApprovalEffectAsk)
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
@@ -36,7 +36,7 @@ func TestStateAncestorWriteGrantRefusesBeforeApproval(t *testing.T) {
 	manager := &asyncHITL{requested: make(chan struct{}, 1)}
 	executor.Approvals.SetCheckpointManager(t.Context(), manager, gate)
 	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "root"}, Identity: tools.InvocationIdentity{SessionID: "state-root", ToolCallID: "grant-state-parent", Agent: "implement"}}
-	_, err = executor.Invoke(t.Context(), "command", map[string]any{"command": "echo ok", "capability_request": map[string]any{"write_root": ancestor}}, tc)
+	_, err = executor.Invoke(t.Context(), "command", map[string]any{"command": "echo ok", "capability_request": map[string]any{"write_root": state + string(filepath.Separator)}}, tc)
 	var rejection *toolrejection.ToolReject
 	if !errors.As(err, &rejection) || rejection.Code != isolation.CodeControlPlaneDenied {
 		t.Fatalf("lost state root floor: %v", err)
@@ -46,7 +46,7 @@ func TestStateAncestorWriteGrantRefusesBeforeApproval(t *testing.T) {
 	}
 	select {
 	case <-manager.requested:
-		t.Fatal("state ancestor grant asked for approval")
+		t.Fatal("direct state tree grant asked for approval")
 	default:
 	}
 }

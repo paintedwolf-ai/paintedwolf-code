@@ -2,6 +2,7 @@ import { expect, it, vi, beforeEach } from "vitest";
 import { createSignal } from "solid-js";
 import { render, waitFor } from "@solidjs/testing-library";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import type { CommandProgramReceipt } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { useCommandActivitySnapshots } from "./command-activity-snapshots.ts";
@@ -33,6 +34,26 @@ it("preserves a command fallback when the host summary is unavailable", async ()
   return <span>{snapshot(entry.part)?.activities === undefined ? "Recorded command" : "Loading"}</span>;
  });
  await waitFor(()=>expect(view.container.textContent).toBe("Recorded command"));
+});
+
+it("keeps the recorded failure when the command receipt expired", async () => {
+ const expired = row({ id: "expired-program", state: "failed", activity_revision: 4 } as CommandProgramReceipt, "expired-call");
+ const get = vi.fn().mockRejectedValue(new LycaonApiError("Command program not found", 404, "command_program_not_found"));
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+
+ let resolve!: ReturnType<typeof useCommandActivitySnapshots>;
+ const view = render(() => {
+  resolve = useCommandActivitySnapshots(() => [expired], () => "session");
+  return null;
+ });
+ await waitFor(() => expect(get).toHaveBeenCalledWith("session", "expired-program", { limit: 1 }));
+ await new Promise((done) => setTimeout(done, 0));
+
+ const shown = resolve(expired.part);
+ expect(shown?.activities).toBeUndefined();
+ expect(shown?.state).toBe("failed");
+ expect(shown?.status_code).toBeUndefined();
+ view.unmount();
 });
 
 const STATES: CommandProgramReceipt["state"][] = ["running", "waiting", "completed", "failed", "rejected", "interrupted"];

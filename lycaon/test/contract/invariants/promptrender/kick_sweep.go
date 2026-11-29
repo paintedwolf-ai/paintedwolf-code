@@ -445,7 +445,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"changes_omitted":          0,
 		"primary_changed":          true,
 		"new_primary":              map[string]any{"label": "b"},
-		"active_root":              map[string]any{"label": "b", "requires_exact_approval": true},
 		"pending_overlays":         2,
 		"batch_phase":              "closed",
 		"producer_state":           "rejected",
@@ -478,6 +477,11 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"document_issues":  []map[string]any{{"message": "bad citation", "offenders": []string{"ungrounded-ref"}}},
 		"offenders_sample": []string{"ungrounded-ref"},
 		"repair_targets":   []map[string]any{{"claim": "c1", "web_link": true}, {"claim": "c2", "web_link": false}},
+	}
+	if kick == "coordinator-roots-changed" {
+		protected := maps.Clone(extraA)
+		protected["active_root"] = map[string]any{"label": "c", "requires_exact_approval": true}
+		out = append(out, protected)
 	}
 	return append(out, extraA, extraB, extraC, extraD, extraE)
 }

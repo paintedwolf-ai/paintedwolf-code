@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -236,6 +237,9 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	if err := runOARNextStepsMatrix(ctx, s, oarBundle, coordStates, workerStates, sum); err != nil {
 		return nil, err
 	}
+	if err := checkStandingWatchProjection(ctx, coordStates, sum); err != nil {
+		return nil, err
+	}
 	if err := runCoordinatorPromptAndProcedureMatrix(ctx, s, coordStates, cache, sum); err != nil {
 		return nil, err
 	}
@@ -323,7 +327,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C184:else", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
-	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C667:elif", hoststate.ExpectedZeroTrue,
+	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C651:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history"))
 	tracker.ExpectZeroTemplateBranch("guidance/source-changes@L7:C454:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history")+" (inject-source-changes.yaml selects surface: coordinator)")
@@ -505,4 +509,32 @@ func projectCacheableValue(v reflect.Value) any {
 	default:
 		return v.Type().String()
 	}
+}
+
+func checkStandingWatchProjection(ctx context.Context, states []hoststate.CoordinatorState, sum *CartesianSummary) error {
+	for _, st := range states {
+		if st.Excluded || st.PackOverlayID != "stock" || !st.ProjectChat || st.RootCount != 1 {
+			continue
+		}
+		project, err := hoststate.FreezeTurnAuthority(ctx, st)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(project.Offered, "watch") {
+			continue
+		}
+		sum.markCase("standing Watch project scope")
+		st.ProjectChat = false
+		draft, err := hoststate.FreezeTurnAuthority(ctx, st)
+		if err != nil {
+			return err
+		}
+		if !project.Reach.AcceptsField("watch", "standing") || draft.Reach.AcceptsField("watch", "standing") ||
+			!slices.Contains(draft.Offered, "watch") {
+			sum.Violations = append(sum.Violations, "standing Watch must be projected only in the project chat while ordinary Watch remains offered in both")
+		}
+		return nil
+	}
+	sum.Violations = append(sum.Violations, "standing Watch has no production project chat witness")
+	return nil
 }

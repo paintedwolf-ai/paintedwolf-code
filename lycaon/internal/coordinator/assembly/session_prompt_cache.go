@@ -19,7 +19,7 @@ type TurnAssemblyScratch struct {
 	Reader                     prompts.Reader
 	PendingKickIDs             []string
 	PendingMessages            MessageDelivery
-	PendingWatches             WatchDelivery
+	PendingWatches             inject.WatchDelivery
 	WatchRequestSeq            int
 	StablePrompt               string
 	StablePromptKey            string

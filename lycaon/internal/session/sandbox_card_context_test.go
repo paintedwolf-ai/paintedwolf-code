@@ -166,9 +166,7 @@ func assertBrokerRuleDenialAttribution(t *testing.T) {
 }
 
 func assertBrokerControlPlaneDenialAttribution(t *testing.T) {
-	ancestor := fspath.CanonicalPath(t.TempDir())
-	cfg := filepath.Join(ancestor, "lycaon-state")
-	t.Setenv("TMPDIR", ancestor)
+	cfg := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("LYCAON_CONFIG_DIR", cfg)
 
 	broker := &WriteRootCheckpointBroker{
@@ -177,7 +175,7 @@ func assertBrokerControlPlaneDenialAttribution(t *testing.T) {
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
 	}
 
-	for _, root := range []string{filepath.Join(cfg, "approvals.yaml"), ancestor} {
+	for _, root := range []string{cfg, filepath.Join(cfg, "not-yet-created", "child")} {
 		wRes, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 			SessionID: "sess-cp", ProposedWriteRoot: root, ToolName: "command",
 		})

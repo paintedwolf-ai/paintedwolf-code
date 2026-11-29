@@ -362,7 +362,7 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	for _, wr := range e.wReps {
 		key := offers(wr.auth, "wait", "command_output", "command_stop", "held_result", "held_stop")
 		commandReachable := slices.Contains(wr.auth.Offered, "command") || slices.Contains(wr.auth.Reader.Requestable(), "command")
-		if wr.ws.Overlay.ID == "stock" && commandReachable && !seen[key] {
+		if commandReachable && !seen[key] {
 			seen[key] = true
 			workers = append(workers, wr)
 		}

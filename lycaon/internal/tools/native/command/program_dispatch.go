@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -312,7 +313,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				sessionID = d.run.tc.Identity.SessionID
 			}
 			if sess, err := d.run.sessions.Get(ctx, sessionID); err == nil && sess != nil && sess.Mode != "" {
-				reject.Data["session_mode"] = string(sess.Mode)
+				reject.Data[commandsurface.RejectSessionMode] = string(sess.Mode)
 				if sess.Mode == api.SessionModeAgent {
 					reject.Data["mode_denied"] = true
 				}

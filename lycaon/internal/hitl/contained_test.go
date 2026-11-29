@@ -164,10 +164,10 @@ func TestContainedTaskOverlayStaysOutOfRoots(t *testing.T) {
 	}
 }
 
-func TestContainedProjectionRefusesInvalidStateAncestor(t *testing.T) {
-	ancestor := t.TempDir()
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(ancestor, "state"))
-	got := hitl.ContainedFromConfinement(&confine.Confinement{Roots: []string{ancestor}}, true)
+func TestContainedProjectionRefusesDirectStateRoot(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	got := hitl.ContainedFromConfinement(&confine.Confinement{Roots: []string{state}}, true)
 	if !reflect.DeepEqual(got, hitl.Contained{}) {
 		t.Fatalf("invalid roots claimed applied confinement: %+v", got)
 	}

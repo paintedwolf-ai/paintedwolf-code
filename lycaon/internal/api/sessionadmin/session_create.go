@@ -119,7 +119,10 @@ func (s *Lifecycle) ResumePreparingSessions(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		req := wire.CreateSessionRequest{ProjectID: sess.ProjectID, WorkspaceRootID: sess.WorkspaceRootID, Posture: sess.Posture}
+		req := wire.CreateSessionRequest{
+			ProjectID: sess.ProjectID, WorkspaceRootID: sess.WorkspaceRootID, Posture: sess.Posture,
+			ProviderID: sess.ProviderID, Model: sess.Model,
+		}
 		s.recordTaskStart(ctx, sess)
 		s.SessionView.HydrateSessionWorkspace(ctx, sess)
 		s.scheduleCreatedSession(ctx, req, sess)

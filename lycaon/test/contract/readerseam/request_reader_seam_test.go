@@ -107,6 +107,7 @@ func TestCoordinatorRequestReaderMatchesOracle(t *testing.T) {
 		SessionMode:           reloaded.Mode,
 		Posture:               reloaded.Posture,
 		RootCount:             1,
+		ProjectChat:           true,
 		Roots:                 []hoststate.RootSpec{{Ref: obs.Roots[0], HasGit: true}},
 		HasGit:                true,
 		HasAnyGitRoot:         true,
