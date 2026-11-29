@@ -10,7 +10,7 @@ description: Inspect the running UI and capture grounded artifacts for visible c
 3. For layout intent before implementation, read the `mock-before-build` skill. A render is design intent, not evidence of a running page.
 4. Treat visual verification as an active smoke test: drive the affected flow via `page_act` or the project harness, requiring observable state transitions (view navigation, DOM mutation, store update) under real input. Inspect console output and structural state, and fix issues before capturing. For a one-shot claim, use `capture_page`; for stateful flows, hold the page with `page_open`, inspect with `page_snapshot`, drive with `page_act`, and close with `page_close`. A capture that is blank, broken, or inconsistent with structural evidence is a failed receipt. For multistep or async flows, use filmstrips or per-step snapshots rather than a final screenshot alone.
 5. Pick the instrument by symptom:
-   - Something looks wrong momentarily (flash, jump, layout shift): drive with `page_act` and `record`, adding `watch` selectors. Read the timeline summary first (visual changes, layout shift, watched jumps, stable time), then the sheet.
+   - Something looks wrong momentarily (flash, jump, layout shift): drive with `page_act` and add selectors to its recording options. Read the timeline summary first (visual changes, layout shift, watched jumps, stable time), then the sheet.
    - A control ignores clicks: read `reach` from `measure_page`, which names the covering or clipping element.
    - Data is missing, stale, or failing: read `network` and `errors` on the page result. Reproduce backend states with `route` fixtures instead of editing the app.
    - A user sent a screen recording: `view_video` at the moments in question.

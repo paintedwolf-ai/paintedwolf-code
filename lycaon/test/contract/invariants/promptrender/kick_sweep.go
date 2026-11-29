@@ -346,6 +346,17 @@ func closeoutCauseEnvelopes(kick string) []map[string]any {
 func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	out := append(kickEnvelopeVariants(reg, kick), map[string]any{})
 	out = append(out, closeoutCauseEnvelopes(kick)...)
+	if kick == "session-agent-enabled" {
+		out = append(out,
+			map[string]any{"has_running_jobs": true, "has_active_workers": true},
+			map[string]any{"has_running_jobs": true},
+			map[string]any{"has_active_workers": true},
+		)
+	}
+	after := []map[string]any{
+		{"label": "a", "is_active": true},
+		{"label": "c", "is_active": false, "requires_exact_approval": true},
+	}
 	extraA := map[string]any{
 		"reason_text":                  "closeout criteria open",
 		"llm_timeout":                  true,
@@ -376,7 +387,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"primary_changed":              true,
 		"new_primary":                  map[string]any{"label": "a"},
 		"after_count":                  2,
-		"after":                        []map[string]any{{"label": "a", "is_active": true}, {"label": "c", "is_active": false}},
+		"after":                        after,
 		"after_omitted_count":          1,
 		"session_folder_changed":       map[string]any{"label": "a"},
 		"active_root":                  map[string]any{"label": "a"},

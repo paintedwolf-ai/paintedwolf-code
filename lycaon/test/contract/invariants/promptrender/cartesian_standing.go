@@ -492,7 +492,17 @@ func runCoordinatorStandingBoundaryVariants(
 				"resources": []map[string]any{{"id": "git", "access": "allow"}},
 			},
 		}
+		vars["agent_host_resource_uses"] = []map[string]any{
+			{"resource": "docker", "label": "local service", "capabilities": []string{"local_listen", "loopback_connect"},
+				"ports": []int{5432, 5433}, "through": []string{"docker", "podman", "node"}},
+			{"resource": "go", "label": "standalone check", "alone": true, "through": []string{"go"}},
+		}
+		vars["host_unconfined"] = tr.ExecutionModeEntered == "orchestrate"
 		vars["agent_host_resources_omitted"] = 2
+		vars["workspace_roots"] = []map[string]any{
+			{"label": "checkout", "is_active": true},
+			{"label": "config", "requires_exact_approval": true},
+		}
 		vars["workspace_roots_omitted_count"] = 1
 		if tr.ExecutionModeEntered == "orchestrate" {
 			vars["full_skill_catalog"] = false
