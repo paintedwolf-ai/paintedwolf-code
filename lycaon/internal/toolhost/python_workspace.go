@@ -59,7 +59,7 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 // newPythonPathGuard admits paths after the guest overlay has resolved its
 // virtual aliases. It keeps project grants, protected paths and profile scopes
 // in the same host boundary used by command.
-func newPythonPathGuard(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, root string) func(context.Context, string, bool, bool) error {
+func newPythonPathGuard(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, root string) func(context.Context, string, bool, bool) error {
 	profile := tc.ProfileID()
 	scopeRoot := root
 	scopePrefix := ""
@@ -70,8 +70,11 @@ func newPythonPathGuard(ctx context.Context, boundary *sandbox.Boundary, tc tool
 	var readFilter sandbox.ReadFilter
 	var filterErr error
 	if boundary != nil {
-		readFilter, filterErr = boundary.CompileReadFilter(ctx, scopeRoot, profile)
+		readFilter, filterErr = boundary.CompileReadFilter(authorityCtx, scopeRoot, profile)
 	}
+	// Runtime settlement may outlive the guest context. Keep the call's frozen
+	// profile, document policy and turn scope when publishing its staged changes.
+	authorityCtx = context.WithoutCancel(authorityCtx)
 	return func(ctx context.Context, rel string, write, directory bool) error {
 		if filterErr != nil {
 			return filterErr
@@ -103,19 +106,19 @@ func newPythonPathGuard(ctx context.Context, boundary *sandbox.Boundary, tc tool
 		scopeRel := filepath.ToSlash(filepath.Join(scopePrefix, rootRel))
 		if write {
 			if boundary != nil {
-				if err := boundary.AssertWriteScope(ctx, scopeRoot, scopeRel, profile); err != nil {
+				if err := boundary.AssertWriteScope(authorityCtx, scopeRoot, scopeRel, profile); err != nil {
 					return err
 				}
 			}
 			if confine.ClassifyBlockedWrite(canonical).Kind != confine.WriteSubjectOrdinary {
 				return fs.ErrPermission
 			}
-			if _, err := projectpaths.ResolveWrite(ctx, boundary, tc, canonical); err != nil {
+			if _, err := projectpaths.ResolveWrite(authorityCtx, boundary, tc, canonical); err != nil {
 				return err
 			}
 		} else if readFilter != nil && !readFilter(scopeRel, directory) {
 			return fs.ErrPermission
 		}
-		return tc.CheckPathPolicy(ctx, canonical, write)
+		return tc.CheckPathPolicy(authorityCtx, canonical, write)
 	}
 }
