@@ -304,6 +304,8 @@ paths:
                 $ref: '#/components/schemas/HomeStartCapabilities'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
   /v1/home-starts/{launch_id}:
