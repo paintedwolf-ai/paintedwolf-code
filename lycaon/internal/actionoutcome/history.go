@@ -48,30 +48,37 @@ func (h *History[T]) Change(id string, apply func(T) (T, bool)) bool {
 	}
 	e.value, e.terminal = apply(e.value)
 	if e.terminal {
-		close(e.done)
-		h.settled = append(h.settled, id)
-		if len(h.settled) > h.limit {
-			delete(h.records, h.settled[0])
-			h.settled = slices.Delete(h.settled, 0, 1)
-		}
+		h.rememberSettled(id, e)
 	}
 	return true
 }
 
-// Retire releases blocked readers with the lifetime's final disposition.
-func (h *History[T]) Retire(settle func(T) T) {
+func (h *History[T]) rememberSettled(id string, e *entry[T]) {
+	close(e.done)
+	h.settled = append(h.settled, id)
+	if len(h.settled) > h.limit {
+		delete(h.records, h.settled[0])
+		h.settled = slices.Delete(h.settled, 0, 1)
+	}
+}
+
+// settlePending releases outstanding readers and retains bounded records until
+// the owning session is disposed.
+func (h *History[T]) settlePending(retire bool, settle func(T) T) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.closed = true
-	for _, e := range h.records {
+	for id, e := range h.records {
 		if !e.terminal {
 			e.value = settle(e.value)
 			e.terminal = true
-			close(e.done)
+			h.rememberSettled(id, e)
 		}
 	}
-	clear(h.records)
-	h.settled = nil
+	if retire {
+		h.closed = true
+		clear(h.records)
+		h.settled = nil
+	}
 }
 
 func (h *History[T]) Await(ctx context.Context, id string) (T, error) {

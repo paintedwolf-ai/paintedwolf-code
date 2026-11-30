@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -217,7 +218,11 @@ func (r *Runtime) ReleaseSession(ctx context.Context, sessionID string) {
 	loop := r.coordLoop
 	r.depsMu.Unlock()
 	if loop != nil {
-		loop.ForgetSession(ctx, sessionID)
+		if bgprocess.TerminationReasonFromContext(ctx, "") == bgprocess.TerminationStoppedByUser {
+			loop.StopSession(ctx, sessionID)
+		} else {
+			loop.ForgetSession(ctx, sessionID)
+		}
 	}
 	r.Kicks().ClearPending(sessionID)
 }

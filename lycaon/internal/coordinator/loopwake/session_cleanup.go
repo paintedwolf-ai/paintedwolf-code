@@ -9,6 +9,14 @@ import (
 )
 
 func (l *LoopEngine) ForgetSession(ctx context.Context, sessionID string) {
+	l.releaseSession(ctx, sessionID, false)
+}
+
+func (l *LoopEngine) StopSession(ctx context.Context, sessionID string) {
+	l.releaseSession(ctx, sessionID, true)
+}
+
+func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopped bool) {
 	if l == nil {
 		return
 	}
@@ -32,7 +40,11 @@ func (l *LoopEngine) ForgetSession(ctx context.Context, sessionID string) {
 	l.Observations.ForgetSession(sessionID)
 	l.Deliveries.closeWinner(sessionID, api.WakeReasonSessionClosed)
 	l.Deliveries.TakeEndedWaits(sessionID)
-	l.Outcomes.Forget(sessionID)
+	if stopped {
+		l.Outcomes.Stop(sessionID)
+	} else {
+		l.Outcomes.Forget(sessionID)
+	}
 }
 func (l *WaitSubscriptions) InterruptSession(ctx context.Context, sessionID string) {
 	l.interruptUnownedLeases(ctx, sessionID, "canceled")
