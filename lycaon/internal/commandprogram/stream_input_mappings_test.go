@@ -93,3 +93,45 @@ func TestInputProjectionCompletesWhenPipeFinishesWithoutProducerClose(t *testing
 	}
 	testutil.FailErr(t, "project closed pipe", projection.Record(&recordedMappings{}))
 }
+
+func TestInputProjectionWaitsForProducerMappingsAfterConsumerCloses(t *testing.T) {
+	ctx := t.Context()
+	memory := mappingMemory(t, 1<<20)
+	budget, err := NewByteBudget("test stream", 64)
+	testutil.FailErr(t, "set pipe budget", err)
+	pipe, err := NewBytePipe(ctx, budget, memory)
+	testutil.FailErr(t, "connect mapped pipe", err)
+	defer pipe.ReleaseMappings()
+
+	const content = "head\ntail\n"
+	written := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(pipe, content)
+		written <- err
+	}()
+	consumer := pipe.ConsumerEnd()
+	received := make([]byte, len(content))
+	_, err = io.ReadFull(consumer, received)
+	testutil.FailErr(t, "read producer bytes", err)
+	testutil.FailErr(t, "producer finishes writing", testutil.Receive(t, "producer write result", written))
+	testutil.FailErr(t, "stop consuming", consumer.Close())
+	select {
+	case <-pipe.mapping.settled:
+		t.Fatal("consumer close settled mappings before the producer recorded them")
+	default:
+	}
+
+	upstream := candidateMappingFixture()
+	upstream.OutputStartByte, upstream.OutputEndByte = 0, int64(len(content))
+	testutil.FailErr(t, "record source after consumer closes", pipe.RecordSourceMapping(upstream))
+	testutil.FailErr(t, "settle producer", pipe.CloseProducer(nil))
+
+	projection := NewInputProjection(ctx, consumer, memory)
+	projection.Copied(0, 0, int64(len("head\n")))
+	var delivered recordedMappings
+	testutil.FailErr(t, "project copied lines", projection.Record(&delivered))
+	if len(delivered) != 1 || delivered[0].SourceStartByte != 30 || delivered[0].SourceEndByte != 35 ||
+		delivered[0].OutputStartByte != 0 || delivered[0].OutputEndByte != 5 {
+		t.Fatalf("first delivered line mappings = %+v", delivered)
+	}
+}
