@@ -133,7 +133,7 @@ func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(),
 		state := ReadinessState("idle")
 		switch {
 		case errors.Is(err, ErrMemoryPressureTimeout):
-			err = fmt.Errorf("%w (%s)", err, reason)
+			err = fmt.Errorf("%w (%s)", err, reason.Error())
 			state = "insufficient_memory"
 		case errors.Is(err, ErrMemoryProbe):
 			state = "unavailable"
