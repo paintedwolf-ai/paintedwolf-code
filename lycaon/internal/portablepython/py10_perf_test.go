@@ -78,24 +78,24 @@ type py10SizeComparison struct {
 }
 
 type py10PerfReceipt struct {
-	SchemaVersion      string                              `json:"schema_version"`
-	RecordedAt         string                              `json:"recorded_at"`
-	Platform           string                              `json:"platform"`
-	GOOS               string                              `json:"goos"`
-	GOARCH             string                              `json:"goarch"`
-	GoVersion          string                              `json:"go_version"`
-	Revision           string                              `json:"revision"`
-	SelectedBackend    string                              `json:"selected_backend"`
-	NativeEngine       *pythonruntime.NativeEngineIdentity `json:"native_engine,omitempty"`
-	ImageDir           string                              `json:"image_dir"`
-	ImageID            string                              `json:"image_id"`
-	ManifestSHA256     string                              `json:"manifest_sha256"`
-	ImageOverrideUnset bool                                `json:"image_override_unset"`
-	EngineOverrideUnset bool                               `json:"engine_override_unset"`
-	HostLoadBefore     string                              `json:"host_load_before"`
-	SizeComparison     py10SizeComparison                  `json:"size_comparison"`
-	Workloads          []py10WorkloadResult                `json:"workloads"`
-	WorkbookGatePassed bool                                `json:"workbook_gate_passed"`
+	SchemaVersion       string                              `json:"schema_version"`
+	RecordedAt          string                              `json:"recorded_at"`
+	Platform            string                              `json:"platform"`
+	GOOS                string                              `json:"goos"`
+	GOARCH              string                              `json:"goarch"`
+	GoVersion           string                              `json:"go_version"`
+	Revision            string                              `json:"revision"`
+	SelectedBackend     string                              `json:"selected_backend"`
+	NativeEngine        *pythonruntime.NativeEngineIdentity `json:"native_engine,omitempty"`
+	ImageDir            string                              `json:"image_dir"`
+	ImageID             string                              `json:"image_id"`
+	ManifestSHA256      string                              `json:"manifest_sha256"`
+	ImageOverrideUnset  bool                                `json:"image_override_unset"`
+	EngineOverrideUnset bool                                `json:"engine_override_unset"`
+	HostLoadBefore      string                              `json:"host_load_before"`
+	SizeComparison      py10SizeComparison                  `json:"size_comparison"`
+	Workloads           []py10WorkloadResult                `json:"workloads"`
+	WorkbookGatePassed  bool                                `json:"workbook_gate_passed"`
 }
 
 const py10SympyScript = `

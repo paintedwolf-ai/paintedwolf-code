@@ -249,10 +249,10 @@ type HoldResult struct {
 // RestartSettlementReport summarizes host restart settlement of interrupted
 // guests, pending leases, and parked reservations.
 type RestartSettlementReport struct {
-	SettledLeaseIDs        []string  `json:"settled_lease_ids,omitempty"`
-	ReleasedParkedGuests   int       `json:"released_parked_guests"`
-	LatchedStopsTriggered  int       `json:"latched_stops_triggered"`
-	SettledAt              time.Time `json:"settled_at"`
+	SettledLeaseIDs       []string  `json:"settled_lease_ids,omitempty"`
+	ReleasedParkedGuests  int       `json:"released_parked_guests"`
+	LatchedStopsTriggered int       `json:"latched_stops_triggered"`
+	SettledAt             time.Time `json:"settled_at"`
 }
 
 type approvalResolution struct {

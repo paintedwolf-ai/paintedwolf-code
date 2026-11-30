@@ -31,15 +31,17 @@ func (f *memGuestFile) Read(p []byte) (int, pythonruntime.Errno) {
 	return n, pythonruntime.ErrnoSuccess
 }
 
-func (f *memGuestFile) Write(_ []byte) (int, pythonruntime.Errno)    { return 0, pythonruntime.ErrnoEROFS }
+func (f *memGuestFile) Write(_ []byte) (int, pythonruntime.Errno) { return 0, pythonruntime.ErrnoEROFS }
 func (f *memGuestFile) Seek(off int64, _ int) (int64, pythonruntime.Errno) {
 	f.pos = int(off)
 	return int64(f.pos), pythonruntime.ErrnoSuccess
 }
-func (f *memGuestFile) Truncate(_ int64) pythonruntime.Errno         { return pythonruntime.ErrnoEROFS }
-func (f *memGuestFile) Sync() pythonruntime.Errno                    { return pythonruntime.ErrnoSuccess }
-func (f *memGuestFile) Stat() (pythonruntime.StatInfo, pythonruntime.Errno) { return f.info, pythonruntime.ErrnoSuccess }
-func (f *memGuestFile) Close() pythonruntime.Errno                   { return pythonruntime.ErrnoSuccess }
+func (f *memGuestFile) Truncate(_ int64) pythonruntime.Errno { return pythonruntime.ErrnoEROFS }
+func (f *memGuestFile) Sync() pythonruntime.Errno            { return pythonruntime.ErrnoSuccess }
+func (f *memGuestFile) Stat() (pythonruntime.StatInfo, pythonruntime.Errno) {
+	return f.info, pythonruntime.ErrnoSuccess
+}
+func (f *memGuestFile) Close() pythonruntime.Errno { return pythonruntime.ErrnoSuccess }
 
 type memWorkspace struct {
 	files map[string][]byte
@@ -108,8 +110,12 @@ func (m *memWorkspace) ReadDir(_ context.Context, _ string) ([]pythonruntime.Dir
 func (m *memWorkspace) Mkdir(_ context.Context, _ string, _ fs.FileMode) pythonruntime.Errno {
 	return pythonruntime.ErrnoEROFS
 }
-func (m *memWorkspace) Unlink(_ context.Context, _ string) pythonruntime.Errno { return pythonruntime.ErrnoEROFS }
-func (m *memWorkspace) Rmdir(_ context.Context, _ string) pythonruntime.Errno  { return pythonruntime.ErrnoEROFS }
+func (m *memWorkspace) Unlink(_ context.Context, _ string) pythonruntime.Errno {
+	return pythonruntime.ErrnoEROFS
+}
+func (m *memWorkspace) Rmdir(_ context.Context, _ string) pythonruntime.Errno {
+	return pythonruntime.ErrnoEROFS
+}
 func (m *memWorkspace) Rename(_ context.Context, _, _ string) pythonruntime.Errno {
 	return pythonruntime.ErrnoEROFS
 }

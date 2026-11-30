@@ -18,7 +18,7 @@ func GradeReleaseIndex(anchors map[string][]byte, indexJSON []byte) error {
 		return fmt.Errorf("no anchors provided")
 	}
 	var parsed struct {
-		Schema   string                                 `json:"schema"`
+		Schema   string                               `json:"schema"`
 		Versions map[string]map[string]map[string]any `json:"versions"`
 	}
 	if err := json.Unmarshal(indexJSON, &parsed); err != nil {

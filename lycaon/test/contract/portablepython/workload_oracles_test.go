@@ -309,7 +309,7 @@ func TestWorkloadMarkdownLinksProvenanceMathAndSplitOracles(t *testing.T) {
 	}
 
 	// 4. Split preservation + negative controls (empty valid output, missing vs empty file, unrejected invalid).
-	origSplits := map[string][]byte{"train.jsonl": []byte("{\"id\":1}\n"), "empty.jsonl": []byte{}}
+	origSplits := map[string][]byte{"train.jsonl": []byte("{\"id\":1}\n"), "empty.jsonl": {}}
 	validOut := map[string][]byte{"train.jsonl": []byte("{\"id\":3}\n"), "val.jsonl": []byte("{\"id\":4}\n")}
 	goodSplit := SplitPreservationObs{
 		Original: origSplits, AfterInvalid: origSplits, InvalidRejected: true,

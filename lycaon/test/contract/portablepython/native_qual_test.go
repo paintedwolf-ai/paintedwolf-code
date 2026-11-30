@@ -162,9 +162,9 @@ func TestNativeQual_SixFrozenWorkloads(t *testing.T) {
 	}
 	svc := newNativeQualService(t, receiptDir)
 	if rawID, err := json.MarshalIndent(map[string]any{
-		"goos":         runtime.GOOS,
-		"goarch":       runtime.GOARCH,
-		"runtime_info": svc.RuntimeInfo(),
+		"goos":                runtime.GOOS,
+		"goarch":              runtime.GOARCH,
+		"runtime_info":        svc.RuntimeInfo(),
 		"image_dir_env_unset": strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) == "",
 	}, "", "  "); err == nil {
 		_ = os.WriteFile(filepath.Join(receiptDir, "default-route-identity.json"), rawID, 0o644)

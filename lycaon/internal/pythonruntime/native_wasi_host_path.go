@@ -7,6 +7,7 @@ import (
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
+
 func resolveDirRelPath(entry *nativeFD, rawRel string) (string, bool) {
 	if strings.ContainsRune(rawRel, 0) {
 		return "", false

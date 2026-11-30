@@ -10,6 +10,7 @@ import (
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
+
 type hostDirSysFS struct {
 	experimentalsys.UnimplementedFS
 	root     string

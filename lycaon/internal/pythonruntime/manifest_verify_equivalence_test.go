@@ -276,9 +276,9 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 	})
 
 	tamperCases := []struct {
-		name        string
-		mutate      func(t *testing.T, dir string, im *ImageManifest)
-		wantSubstr  string
+		name       string
+		mutate     func(t *testing.T, dir string, im *ImageManifest)
+		wantSubstr string
 	}{
 		{
 			name: "mutate .py file",

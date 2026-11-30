@@ -381,6 +381,7 @@ func resolveFixturePath(envKey, relFromRepo string) (string, error) {
 //   - PW_PERF_BACKEND=wazero-control (or wazero-interpreter / wazero-compiler)
 //   - PW_PERF_BACKEND="" / "default" (proves default route selects native-aot)
 //   - PW_PERF_BACKEND=native-aot
+//
 // Guarded by PW_PERF_RUN=1 so standard go test ./... is unaffected.
 func TestPY06NativePerfWorkbookMatrix(t *testing.T) {
 	if strings.TrimSpace(os.Getenv("PW_PERF_RUN")) != "1" {
