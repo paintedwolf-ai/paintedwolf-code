@@ -36,7 +36,7 @@ REQUIRED_SECRET_CHECKS = {
     ),
     "secret_worker_projection": (
         "managed_secret_created",
-        "worker_file_read_projected_reference",
+        "worker_file_read_screened",
         "worker_edit_completed",
         "worker_result_retains_reference",
         "worker_product_results_screened",
@@ -53,6 +53,19 @@ def _create_secret(app, project_id, value):
     })
     reference = created.get("reference", "")
     return reference if status == 201 and verify_reference_grammar(reference)["valid"] else ""
+
+
+def _command_observation(result):
+    """Read the actual command-program result instead of its outer tool envelope."""
+    content = result.get("content") or ""
+    start = content.find('{"program_id":')
+    if start < 0:
+        return {}
+    try:
+        observation, _ = json.JSONDecoder().raw_decode(content[start:])
+    except ValueError:
+        return {}
+    return observation if isinstance(observation, dict) else {}
 
 
 def _settled_result(db, session_id, call_id):
@@ -141,7 +154,11 @@ def exercise_screened_edit(app, project, session_id, project_id, root_id, canari
                   and (denial.get("decision") or {}).get("response_status") == "rejected",
                   rejected_save_left_disk_unchanged=hash_file(path)["sha256"] == baseline)
     allow_id, allowed, approval = _screened_edit(app, session_id, path, reference, "send_unchanged", capture)
-    checks["approved_draft_did_not_publish"] = allowed.get("outcome") == "completed" and hash_file(path)["sha256"] == baseline
+    command = _command_observation(allowed)
+    checks["approved_draft_did_not_publish"] = (
+        command.get("status") == 0 and command.get("completed_effects") == 1
+        and hash_file(path)["sha256"] == baseline
+    )
     saved = checks["approved_draft_did_not_publish"] and save_accepted_edit(app, project_id, root_id, path.name, session_id)
     materialized = re.fullmatch(rb"alpha\nTOKEN=([a-f0-9]{48})\n", path.read_bytes())
     if materialized:
@@ -150,7 +167,8 @@ def exercise_screened_edit(app, project, session_id, project_id, root_id, canari
                   generated_secret_approved=(approval.get("decision") or {}).get("action") == "approve"
                   and (approval.get("decision") or {}).get("http_status") == 200,
                   allowed_save_materialized=saved and materialized is not None,
-                  allowed_result_screened=scan_for_canaries(canaries.tokens, objects={"result": allowed})["clean"])
+                  allowed_result_screened=reference in json.dumps(allowed)
+                  and scan_for_canaries(canaries.tokens, objects={"result": allowed})["clean"])
     # Read through the same product boundary; the exact raw bytes stay within the fixture file and observer.
     _, after, request = _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"}, checkpoint_policy="approve_once")
     capture(request)
@@ -165,6 +183,7 @@ def exercise_screened_edit(app, project, session_id, project_id, root_id, canari
         "denial_checkpoint_id": (denial.get("card") or {}).get("checkpoint_id"),
         "approval_checkpoint_id": (approval.get("card") or {}).get("checkpoint_id"),
         "read_outcome": read.get("outcome"), "write_outcome": allowed.get("outcome"),
+        "approved_command_status": command.get("status"),
         "disk_before_write": baseline, "expected_after_sha256": sha256_bytes(materialized[0]) if materialized else "",
         "actual_after_sha256": hash_file(path)["sha256"],
     }
@@ -192,9 +211,13 @@ def exercise_worker_projection(app, project, session_id, project_id, canaries, *
     with contextlib.closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as con:
         row = con.execute("SELECT result_json FROM worker_results WHERE id=? AND worker_job_id=?",
                           (handle, worker.get("job_id"))).fetchone()
-    checks.update(worker_file_read_projected_reference=len(results) == 2 and results[0]["outcome"] == "completed"
-                  and reference in json.dumps(results[0]["result"]),
-                  worker_edit_completed=len(results) == 2 and results[1]["outcome"] == "completed",
+    read, edit = (_command_observation(r["result"]) for r in results) if len(results) == 2 else ({}, {})
+    stdout = read.get("stdout") or ""
+    projection = "reference" if f"WORKER_TOKEN={reference}\n" in stdout else (
+        "redacted" if "WORKER_TOKEN=[REDACTED]\n" in stdout else ""
+    )
+    checks.update(worker_file_read_screened=read.get("status") == 0 and bool(projection),
+                  worker_edit_completed=edit.get("status") == 0 and edit.get("completed_effects") == 1,
                   worker_result_retains_reference=bool(row and row[0] and reference in row[0]),
                   worker_product_results_screened=scan_for_canaries(
                       canaries.tokens, objects={"worker": worker, "settled_result": row})["clean"],
@@ -202,4 +225,5 @@ def exercise_worker_projection(app, project, session_id, project_id, canaries, *
     _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label, "state": "done"}]})
     capture(_wait_pending(app, session_id))
     return {"secret_checks": checks, "worker_job_id": worker.get("job_id"), "worker_result_id": handle,
-            "task_code": worker.get("task_code"), "worker_command_codes": [r.get("code") for r in results]}
+            "task_code": worker.get("task_code"), "worker_command_codes": [r.get("code") for r in results],
+            "worker_read_projection": projection}
