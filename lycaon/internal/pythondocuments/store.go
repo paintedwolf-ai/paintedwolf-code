@@ -208,17 +208,17 @@ type MemoryPublishCall struct {
 }
 
 type memoryEntry struct {
-	docID        string
-	revSeq       uint64
-	savedBytes   []byte
-	hasDraft     bool
-	draftBytes   []byte
-	mode         fs.FileMode
-	modTime      time.Time
-	isDir        bool
-	isSymlink    bool
-	linkTarget   string
-	inode        uint64
+	docID      string
+	revSeq     uint64
+	savedBytes []byte
+	hasDraft   bool
+	draftBytes []byte
+	mode       fs.FileMode
+	modTime    time.Time
+	isDir      bool
+	isSymlink  bool
+	linkTarget string
+	inode      uint64
 }
 
 // MemoryDocumentStore is a thread-safe in-memory DocumentStore modeling saved

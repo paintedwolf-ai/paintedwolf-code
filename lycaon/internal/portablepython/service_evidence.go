@@ -169,7 +169,6 @@ func (s *Service) finalizeResponse(
 	}
 	ledger.RecordCompletion(resp.CleanCompletion, resp.ExitCode, resp.Stop)
 
-
 	proj := pythonevidence.ProjectForDen(ledger, scope)
 	resp.EvidenceSummary = &proj
 }
