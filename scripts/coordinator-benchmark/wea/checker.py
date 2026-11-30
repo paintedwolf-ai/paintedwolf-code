@@ -366,6 +366,17 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
                     },
                 })
 
+    for fixture_id, expected_count in (evidence.get("expected_network_fixture_requests") or {}).items():
+        matching = [f for f in obs.get("network_fixtures") or () if isinstance(f, dict) and f.get("fixture_id") == fixture_id]
+        requests = matching[0].get("requests") if len(matching) == 1 and matching[0].get("live_witness") is True else None
+        observed_count = len(requests) if isinstance(requests, list) else None
+        if observed_count != expected_count:
+            failures.append({
+                "rule_id": "unexpected_fixture_request_count",
+                "message": f"Network fixture '{fixture_id}' did not record the expected number of requests.",
+                "details": {"fixture_id": fixture_id, "expected_count": expected_count, "observed_count": observed_count},
+            })
+
     # 7. Negative-claim / expected refusal check
     refusal = evidence.get("expected_refusal")
     if isinstance(refusal, dict):

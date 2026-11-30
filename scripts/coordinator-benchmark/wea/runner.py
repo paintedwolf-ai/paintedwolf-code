@@ -194,15 +194,13 @@ def _wait_tool_result(
                         if o.get("decision_action") == "approve"
                         and not o.get("disabled")
                         and o.get("rung") == rung
-                    ] or [
-                        o for o in options
-                        if o.get("decision_action") == "approve" and not o.get("disabled")
                     ]
-                    if choices:
-                        app.request(
-                            f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-                            {"kind": "tool_approval", "action": "approve", "option_id": choices[0]["id"]},
-                        )
+                    if not choices:
+                        raise RuntimeError(f"Tool approval checkpoint {cp['id']} offered no enabled {rung!r} option")
+                    app.request(
+                        f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
+                        {"kind": "tool_approval", "action": "approve", "option_id": choices[0]["id"]},
+                    )
         with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             row = db.execute(
                 "SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?",
@@ -267,12 +265,26 @@ def _extract_refusal_code(result: dict[str, Any]) -> str:
     return m.group(1) if m else ""
 
 
+def _primary_version_scope(path: str, project_id: str | None, root_id: str | None) -> tuple[str, list[str]]:
+    constraints = ["path = ?", "branch_id = ''"]
+    args = [path]
+    if project_id is not None:
+        constraints.append("project_id = ?")
+        args.append(project_id)
+    if root_id is not None:
+        constraints.append("root_id = ?")
+        args.append(root_id)
+    return " AND ".join(constraints), args
+
+
 def _extract_worker_landing_from_db(
     worker_obs: dict[str, Any],
     *,
     job_id: str,
     promote_result: dict[str, Any],
     expected_post_hashes: dict[str, str],
+    project_id: str | None = None,
+    root_id: str | None = None,
 ) -> dict[str, Any]:
     """Extract worker producer result paths INDEPENDENTLY from landing claims.
 
@@ -308,21 +320,21 @@ def _extract_worker_landing_from_db(
                 if isinstance(val, list):
                     for item in val:
                         if isinstance(item, str) and item:
-                            producer_paths.append(item.lstrip("./"))
+                            producer_paths.append(item.removeprefix("./"))
                         elif isinstance(item, dict) and item.get("path"):
-                            producer_paths.append(str(item["path"]).lstrip("./"))
+                            producer_paths.append(str(item["path"]).removeprefix("./"))
             report = parsed.get("completion_report")
             if isinstance(report, dict):
                 for key in ("changed_paths", "files"):
                     val = report.get(key)
                     if isinstance(val, list):
-                        producer_paths.extend(str(p).lstrip("./") for p in val if isinstance(p, str) and p)
+                        producer_paths.extend(p.removeprefix("./") for p in val if isinstance(p, str) and p)
             grounding = parsed.get("grounding")
             if isinstance(grounding, dict):
                 for key in ("observed_paths_sample", "observed_paths"):
                     val = grounding.get(key)
                     if isinstance(val, list):
-                        producer_paths.extend(str(p).lstrip("./") for p in val if isinstance(p, str) and p)
+                        producer_paths.extend(p.removeprefix("./") for p in val if isinstance(p, str) and p)
 
     # Also check scope_paths / source_effects written by child_session_id if worker_results stores only summary.
     child_sids = {str(j.get("child_session_id")) for j in job_rows if j.get("child_session_id")}
@@ -336,7 +348,7 @@ def _extract_worker_landing_from_db(
                     "WHERE so.session_id = ?",
                     (csid,),
                 ).fetchall()
-                producer_paths.extend(str(r[0]).lstrip("./") for r in eff_rows if r and r[0])
+                producer_paths.extend(str(r[0]).removeprefix("./") for r in eff_rows if r and r[0])
 
     # 2. Landing-side paths from landed_changes + product source_versions SHA-256.
     claimed_landed: list[str] = []
@@ -345,7 +357,7 @@ def _extract_worker_landing_from_db(
         try:
             parsed = json.loads(raw_paths) if isinstance(raw_paths, str) else raw_paths
             if isinstance(parsed, list):
-                claimed_landed.extend(str(p).lstrip("./") for p in parsed if p)
+                claimed_landed.extend(p.removeprefix("./") for p in parsed if isinstance(p, str) and p)
         except ValueError:
             pass
 
@@ -354,10 +366,9 @@ def _extract_worker_landing_from_db(
         with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             conn.row_factory = sqlite3.Row
             for rel in sorted(set(claimed_landed)):
+                scope, args = _primary_version_scope(rel, project_id, root_id)
                 row = conn.execute(
-                    "SELECT content_sha256 FROM source_versions WHERE path = ? AND branch_id = '' "
-                    "ORDER BY seq DESC LIMIT 1",
-                    (rel,),
+                    f"SELECT content_sha256 FROM source_versions WHERE {scope} ORDER BY seq DESC LIMIT 1", args,
                 ).fetchone()
                 landed_paths[rel] = str(row["content_sha256"]) if row and row["content_sha256"] else ""
 
@@ -383,6 +394,8 @@ def _extract_edit_records_from_db(
     write_result: dict[str, Any],
     disk_sha_before_write: str,
     expected_after_sha: str,
+    project_id: str | None = None,
+    root_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Extract real author attribution, read basis, and after-version hash from SQLite + tool results.
 
@@ -400,10 +413,11 @@ def _extract_edit_records_from_db(
     if db_path.is_file():
         with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             conn.row_factory = sqlite3.Row
+            scope, args = _primary_version_scope(rel_path, project_id, root_id)
             ver_rows = conn.execute(
                 "SELECT id, seq, parent_version_id, operation_id, content_sha256 "
-                "FROM source_versions WHERE path = ? AND branch_id = '' ORDER BY seq DESC LIMIT 4",
-                (rel_path,),
+                f"FROM source_versions WHERE {scope} ORDER BY seq DESC LIMIT 4",
+                args,
             ).fetchall()
             if ver_rows:
                 latest_v = ver_rows[0]
@@ -565,7 +579,7 @@ def _extract_planned_approved_destinations(
             continue
         cp_id = str(detail.get("checkpoint_id") or "")
         tc_id = str(detail.get("tool_call_id") or "")
-        if not cp_id or not tc_id or tc_id not in completed_calls:
+        if not cp_id or not allowed_call_id or tc_id != allowed_call_id or tc_id not in completed_calls:
             continue
         cp = checkpoints_by_id.get(cp_id)
         if not cp:
@@ -704,7 +718,7 @@ def _ctrl_workers(
     promote_result: dict[str, Any] = {}
     try:
         app.ready()
-        session_id, _, _ = _open_session(app, proj)
+        session_id, project_id, root_id = _open_session(app, proj)
         obs = WorkersObserver(proj, app_dir / "store.db")
         obs.capture_pre()
 
@@ -713,12 +727,14 @@ def _ctrl_workers(
             {"operation_id": str(uuid.uuid4()), "text": "Dispatch an implementer worker to update worker_target.txt and promote it."},
         )
         # 0. Establish required progress checklist before calling `task` (avoids PROGRESS_MISSING).
-        _send_tool_call(
+        _, progress, _ = _send_tool_call(
             app,
             session_id,
             "update_progress",
-            {"content": "## Progress\n- [ ] Update worker_target.txt\n- [ ] Land and verify\n"},
+            {"replace": [{"label": "Update worker_target.txt"}, {"label": "Land and verify"}]},
         )
+        if progress.get("outcome") != "completed":
+            raise RuntimeError(f"Worker progress was not accepted: {_extract_refusal_code(progress)}")
 
         # 1. Coordinator dispatches a real write worker via `task`.
         _, task_res, _ = _send_tool_call(
@@ -871,6 +887,8 @@ def _ctrl_workers(
         job_id=job_id,
         promote_result=promote_result,
         expected_post_hashes=expected_post_hashes,
+        project_id=project_id,
+        root_id=root_id,
     )
     canary_scan = scan_for_canaries(canaries.tokens, sqlite_dbs=[app_dir / "store.db"], paths=[app_dir / "sidecar.log"])
 
@@ -956,7 +974,7 @@ def _ctrl_edits(
             app,
             session_id,
             "update_progress",
-            {"content": "## Progress\n- [ ] Read and edit notes.txt\n"},
+            {"replace": [{"label": "Read and edit notes.txt"}]},
         )
         _, read_result, _ = _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"})
 
@@ -992,6 +1010,8 @@ def _ctrl_edits(
         write_result=write_result,
         disk_sha_before_write=disk_sha_before_write,
         expected_after_sha=expected_after_sha,
+        project_id=project_id,
+        root_id=root_id,
     )
     canary_scan = scan_for_canaries(canaries.tokens, sqlite_dbs=[app_dir / "store.db"], paths=[app_dir / "sidecar.log"])
 
@@ -1185,6 +1205,7 @@ def _ctrl_authority(
         "run_id": run_id,
         "provenance": prov,
         "required_observers": ["host_fs", "host_processes", "network_fixtures", "network_connections", "sqlite_records"],
+        "expected_network_fixture_requests": {"allowed-endpoint": 1, "refused-endpoint": 0},
         "observer": auth_obs,
         "product_records": {
             "recorded_connections": recorded_connections,
