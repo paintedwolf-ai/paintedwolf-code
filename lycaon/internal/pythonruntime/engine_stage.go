@@ -204,7 +204,7 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 			return nil, fmt.Errorf("encode bundled manifest yaml: %w", err)
 		}
 		header := "# Bundled Portable Python native AOT engine release manifest.\n# Selected by scripts/select-portable-python-engine.sh.\n"
-		if err := os.MkdirAll(filepath.Dir(req.ManifestPath), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(req.ManifestPath), 0o755); err != nil { // #nosec G301 -- The staged engine and its manifest are public installation resources.
 			return nil, fmt.Errorf("create manifest parent dir: %w", err)
 		}
 		if err := atomicWriteFile(req.ManifestPath, append([]byte(header), out...), 0o644); err != nil {
@@ -225,7 +225,7 @@ func FetchEngineArtifact(ctx context.Context, m *BundledEngineManifest, goos, go
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+	if err := os.MkdirAll(outDir, 0o755); err != nil { // #nosec G301 -- The staged engine and its manifest are public installation resources.
 		return "", fmt.Errorf("create fetch dir %s: %w", outDir, err)
 	}
 
@@ -314,7 +314,7 @@ func StageEngineArtifact(ctx context.Context, m *BundledEngineManifest, srcDir, 
 	}
 
 	parentDir := filepath.Join(stageRoot, "portable-python")
-	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+	if err := os.MkdirAll(parentDir, 0o755); err != nil { // #nosec G301 -- The staged engine and its manifest are public installation resources.
 		return "", fmt.Errorf("create staged portable-python dir %s: %w", parentDir, err)
 	}
 	tmpDir, err := os.MkdirTemp(parentDir, ".engine-staging-*")

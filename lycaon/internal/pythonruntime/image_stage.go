@@ -83,7 +83,7 @@ func ResolveRetainedDevArtifact(filename string, extraDirs ...string) string {
 	}
 	for _, dir := range searchDirs {
 		cand := filepath.Join(dir, filename)
-		if info, err := os.Stat(cand); err == nil && info.Mode().IsRegular() {
+		if info, err := os.Stat(cand); err == nil && info.Mode().IsRegular() { // #nosec G703 -- Exact artifact filename in a host-configured directory.
 			return cand
 		}
 	}
@@ -122,7 +122,7 @@ func StageImageArtifact(
 	}
 
 	parentDir := filepath.Join(stageRoot, "portable-python")
-	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+	if err := os.MkdirAll(parentDir, 0o755); err != nil { // #nosec G301 -- The staged image is a public installation resource.
 		return "", fmt.Errorf("create portable-python stage dir: %w", err)
 	}
 
@@ -251,6 +251,12 @@ func extractImageTarGz(archive []byte, destDir string) error {
 	}
 	defer func() { _ = gz.Close() }()
 
+	dest, err := os.OpenRoot(destDir)
+	if err != nil {
+		return fmt.Errorf("open image destination: %w", err)
+	}
+	defer func() { _ = dest.Close() }()
+
 	tr := tar.NewReader(gz)
 	var totalBytes int64
 	for {
@@ -266,29 +272,28 @@ func extractImageTarGz(archive []byte, destDir string) error {
 		if name == "" || name == "." || name == "image" {
 			continue
 		}
-		targetPath, err := resolveInsideDir(destDir, filepath.FromSlash(name))
-		if err != nil {
-			return fmt.Errorf("unsafe tar path %q: %w", hdr.Name, err)
+		targetPath := filepath.FromSlash(name)
+		if !filepath.IsLocal(targetPath) {
+			return fmt.Errorf("unsafe tar path %q", hdr.Name)
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(targetPath, 0o755); err != nil {
+			if err := dest.MkdirAll(targetPath, 0o755); err != nil { // #nosec G301 -- The archive contains public installation resources.
 				return err
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+			if err := dest.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil { // #nosec G301 -- Packages retain traversable resource directories.
 				return err
 			}
-			totalBytes += hdr.Size
-			if totalBytes > maxImageArchiveBytes {
+			if hdr.Size < 0 || hdr.Size > maxImageArchiveBytes-totalBytes {
 				return fmt.Errorf("extracted image exceeds size limit (%d bytes)", maxImageArchiveBytes)
 			}
+			totalBytes += hdr.Size
 			mode := os.FileMode(hdr.Mode & 0o755)
 			if mode == 0 {
 				mode = 0o644
 			}
-			// #nosec G304 -- targetPath verified inside destDir by resolveInsideDir.
-			out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			out, err := dest.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 			if err != nil {
 				return err
 			}
@@ -307,33 +312,36 @@ func extractImageTarGz(archive []byte, destDir string) error {
 }
 
 func copyImageDir(srcDir, destDir string) error {
-	return filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, walkErr error) error {
+	source, err := os.OpenRoot(srcDir)
+	if err != nil {
+		return fmt.Errorf("open image source directory: %w", err)
+	}
+	defer func() { _ = source.Close() }()
+	dest, err := os.OpenRoot(destDir)
+	if err != nil {
+		return fmt.Errorf("open image destination directory: %w", err)
+	}
+	defer func() { _ = dest.Close() }()
+	return fs.WalkDir(source.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
-		}
-		rel, err := filepath.Rel(srcDir, p)
-		if err != nil {
-			return err
 		}
 		if rel == "." {
 			return nil
 		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("unexpected symlink in image source: %s", p)
+		localPath := filepath.FromSlash(rel)
+		switch {
+		case d.IsDir():
+			return dest.MkdirAll(localPath, 0o755) // #nosec G301 -- Packages retain traversable resource directories.
+		case !d.Type().IsRegular():
+			return fmt.Errorf("unexpected non-regular entry in image source: %s", rel)
+		default:
+			data, err := source.ReadFile(localPath)
+			if err != nil {
+				return err
+			}
+			return dest.WriteFile(localPath, data, 0o644) // #nosec G306 -- The staged image contains public installation resources.
 		}
-		dst := filepath.Join(destDir, rel)
-		if d.IsDir() {
-			return os.MkdirAll(dst, 0o755)
-		}
-		// #nosec G304 -- p walked inside srcDir.
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(dst, data, 0o644)
 	})
 }
 
