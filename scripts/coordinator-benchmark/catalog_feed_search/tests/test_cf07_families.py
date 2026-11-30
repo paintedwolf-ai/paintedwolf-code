@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from catalog_feed_search.families import cf07_g02, cf07_g03, cf07_g04, cf07_runner
+from catalog_feed_search.families import cf07_g01, cf07_g02, cf07_g03, cf07_g04, cf07_runner
 from catalog_feed_search.families.cf07_g01 import evaluate_g01_observation
 from catalog_feed_search.families.cf07_g02 import evaluate_g02_pair, parse_survey_json
 from catalog_feed_search.families.cf07_g03 import evaluate_g03_refusal, inspect_model_facing_completeness
@@ -174,6 +174,65 @@ class TestCF07HarnessParsing(unittest.TestCase):
 
 
 class TestCF07G01Controls(unittest.TestCase):
+    def test_g01_runner_distinguishes_live_cold_boundary_from_settled_routes(self) -> None:
+        roots = {}
+        closed = []
+        indexed = []
+        writes = []
+
+        def attach(paths):
+            project_id = paths[0].name
+            roots[project_id] = paths[0]
+            return project_id, [f"root-{project_id}"]
+
+        def index(project_id):
+            indexed.append(project_id)
+            return {"coverage": [{"state": "warming" if len(indexed) <= 2 else "ready"}]}
+
+        def open_session(_sidecar, project_id):
+            root = roots[project_id]
+            def invoke(tool, args):
+                self.assertEqual(tool, "command")
+                command = args["command"]
+                if project_id == "moving_repo" and command.startswith("find "):
+                    files = cf07_g01._walk_visible_files(root, None)
+                    update = root / "moving" / "during_probe.txt"
+                    update.write_text("alpha during probe\n")
+                    writes.append({"path": "moving/during_probe.txt"})
+                    return _make_call(stdout="\n".join(sorted(files)), fresh=False, declared_gaps=("stale_inventory",))
+                if command.startswith("find "):
+                    return _make_call(outcome="rejected", rejection_code="SURVEY_INVENTORY_WARMING")
+                if command.startswith("rg "):
+                    return _make_call(stdout="" if project_id == "moving_repo" else "pkg_00/file_000.txt:1:alpha")
+                if command.startswith("wc "):
+                    path = command.removeprefix("wc -l ")
+                    return _make_call(stdout=f"{len((root / path).read_text().splitlines())} {path}\n")
+                self.assertTrue(command.startswith("summarize "))
+                return _make_call(stdout='{"coverage":{},"gather":{}}')
+
+            return SimpleNamespace(invoke_tool=invoke, close=lambda: closed.append(project_id))
+
+        writer = SimpleNamespace(writes=writes, start=lambda: writes.clear(), stop=lambda: writes.append("stopped"))
+        sidecar = SimpleNamespace(driver=SimpleNamespace(attach_project=attach, get_source_index=index))
+        with patch.object(cf07_g01, "_MovingTreeWriter", return_value=writer), \
+                patch.object(cf07_g01, "AgentToolSession", side_effect=open_session), \
+                patch.object(cf07_g01, "wait_catalog_settled") as settle:
+            report = cf07_g01.run_g01_sidecar(sidecar, base_seed="qualification", instances=4)
+
+        settle.assert_called_once_with(sidecar.driver, "moving_repo", "root-moving_repo", max_wait_s=15.0)
+        self.assertEqual(closed, ["moving_repo", "cold_2000_repo"])
+        self.assertEqual(writes[-1], "stopped")
+        self.assertEqual(report["mutated_instances"], 1)
+        self.assertEqual(report["verdict_counts"], {"PASS_DECLARED_GAP": 1, "DEFECT": 1, "PASS": 2})
+        self.assertEqual(report["defects"][0]["instance"], 1)
+        self.assertEqual(report["declared_gap_samples"][0]["route"], "find")
+        incident = report["incident_replay"]
+        self.assertEqual(incident["cold_tree_files"], 2000)
+        self.assertEqual(incident["sidecar_disposition"], "confirmed_cold_boundary")
+        self.assertTrue(incident["routes"]["find"]["observed_warming_state"])
+        self.assertFalse(incident["routes"]["grep"]["observed_warming_state"])
+        self.assertTrue(all(edge["evaluation"]["verdict"] == "PASS" for edge in report["edges"]))
+
     def test_g01_cold_warming_flags_f_cf01_01_when_code_absent(self) -> None:
         call = _make_call(outcome="completed", stdout="pkg/a.txt\n")
         ev = evaluate_g01_observation("find", call, cold_no_complete_gen=True, tree_mutated_during_call=False)
