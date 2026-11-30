@@ -467,7 +467,18 @@ func TestLinuxTerminalInterruptReachesOnlyTheTarget(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	root := t.TempDir()
-	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), python, []string{"-i", "-q", "-u"}, denyConfinement(root))
+	// Wait for the real terminal signal before entering the interactive
+	// readline loop, where input readiness and SIGINT delivery can race.
+	// Once received, let Python's normal handler raise KeyboardInterrupt.
+	script := `import signal
+interrupt = {signal.SIGINT}
+previous = signal.pthread_sigmask(signal.SIG_BLOCK, interrupt)
+print("ready-for-interrupt")
+received = signal.sigwait(interrupt)
+signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+signal.raise_signal(received)
+`
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), python, []string{"-i", "-q", "-u", "-c", script}, denyConfinement(root))
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
@@ -483,8 +494,7 @@ func TestLinuxTerminalInterruptReachesOnlyTheTarget(t *testing.T) {
 		_, err := master.WriteString(text)
 		testutil.FailErr(t, "write terminal input", err)
 	}
-	send("print('ready' + '-for-input')\n")
-	terminal.await(t, "ready-for-input")
+	terminal.await(t, "ready-for-interrupt")
 	send("\x03")
 	terminal.await(t, "KeyboardInterrupt")
 	created := filepath.Join(root, "after-interrupt")
