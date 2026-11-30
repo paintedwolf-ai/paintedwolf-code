@@ -213,8 +213,8 @@ func TestWorkspaceReportsFaultedOnRootOutageAndRecoversOnRebind(t *testing.T) {
 		t.Fatalf("initial watch.state = %q, want live", state)
 	}
 
-	// Simulate volume unmount outage.
-	testutil.FailErr(t, "remove mounted root", os.RemoveAll(mounted))
+	// Keep the old directory alive so the replacement cannot reuse its inode.
+	testutil.FailErr(t, "move mounted root", os.Rename(mounted, filepath.Join(parent, "removed")))
 	if state := getWorkspaceState(); state != wire.SourceWatchFaulted {
 		t.Fatalf("outage watch.state = %q, want faulted", state)
 	}
@@ -222,6 +222,9 @@ func TestWorkspaceReportsFaultedOnRootOutageAndRecoversOnRebind(t *testing.T) {
 	// Simulate remount and SSE/watch rebind boundary.
 	testutil.FailErr(t, "recreate mounted root", os.MkdirAll(mounted, 0o755))
 	srv.Sources.Watch.EnsureSourceWatch(t.Context(), p.ID)
+	if state := getWorkspaceState(); state == wire.SourceWatchFaulted {
+		t.Fatalf("replacement directory remained faulted after rebind")
+	}
 	testutil.WaitFor(t, "recovered watch live", func() bool {
 		return getWorkspaceState() == wire.SourceWatchLive && repochange.Coverage(mounted).Complete
 	})
