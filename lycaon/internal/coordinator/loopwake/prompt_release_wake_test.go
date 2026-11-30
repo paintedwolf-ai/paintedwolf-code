@@ -27,7 +27,7 @@ func TestWakeQueuedAfterExecutionReleaseStartsWithoutAnotherEvent(t *testing.T) 
 		// evaluate saw execution active, but the turn releases before the wake is queued.
 		finish()
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -67,7 +67,7 @@ func TestWorkerCycleTerminalDoesNotOccupyTheWorkerDuringHostPrompt(t *testing.T)
 	})
 	release := make(chan struct{})
 	started := make(chan struct{})
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		close(started)
 		<-release
 		return &promptresult.Result{}, nil

@@ -216,6 +216,7 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		ConfiguredMaxTokens: truncated.ConfiguredMaxTokens,
 		ProviderMaxTokens:   truncated.ProviderMaxTokens,
 		LowOutputCeiling:    truncated.LowOutputCeiling(),
+		NoAutomaticRetry:    truncated.NoAutomaticRetry,
 		ToolCallTruncated:   truncated.ToolCallTruncated,
 		ToolName:            strings.TrimSpace(truncated.ToolName),
 		ToolArgsBytes:       truncated.ToolArgsBytes,

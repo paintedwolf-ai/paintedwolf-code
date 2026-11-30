@@ -11,8 +11,9 @@ import (
 )
 
 type HostTurnsDeps struct {
+	DetachDispatch  func(context.Context) context.Context
 	HostTurnBlocked func(context.Context, string) bool
-	RunPrompt       func(ctx context.Context, sessionID string) (*promptresult.Result, error)
+	RunPrompt       func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
 }
 type HostTurns struct {
 	depsMu              sync.RWMutex
@@ -91,7 +92,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	loopLogRunPrompt(sessionID, wake)
 	deps := l.loopDeps()
 	if deps.RunPrompt != nil {
-		_, _ = deps.RunPrompt(ctx, sessionID)
+		_, _ = deps.RunPrompt(ctx, pending.actionableInput(sessionID))
 	}
 	return true
 }
@@ -100,6 +101,11 @@ func (l *HostTurns) releasePromptActiveAndRedrain(ctx context.Context, sessionID
 	l.Nudges.schedulePendingDrain(ctx, sessionID, true)
 }
 func (l *HostTurns) spawnAsyncTurn(ctx context.Context, sessionID string, fn func(ctx context.Context)) {
+	// Dispatch ownership is goroutine-local. A synchronous drain may reenter
+	// the caller's lane, but a scheduled drain must acquire its own.
+	if detach := l.loopDeps().DetachDispatch; detach != nil {
+		ctx = detach(ctx)
+	}
 	timeout := l.Facts.sessionLimits(ctx, sessionID).CoordinatorHostTurnTimeout()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	work := l.registerAsyncTurn(sessionID, cancel)

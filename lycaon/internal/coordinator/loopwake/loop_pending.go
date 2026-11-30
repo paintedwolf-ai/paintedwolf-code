@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 )
@@ -12,6 +13,7 @@ import (
 type pendingLoopWake struct {
 	wake            anchor.ID
 	seq             uint64
+	raisedAt        time.Time
 	inform          anchor.ID
 	informHandled   bool
 	legID           string
