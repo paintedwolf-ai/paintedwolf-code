@@ -34,6 +34,22 @@ func copyPY13Fixture(t *testing.T, wsDir, name string) {
 	contractcheck.FailErr(t, "write fixture "+name, os.WriteFile(dst, py13FixtureBytes(t, name), 0o644))
 }
 
+type kernelReadiness struct {
+	ready chan<- struct{}
+}
+
+func (r kernelReadiness) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	p[0] = '1'
+	select {
+	case r.ready <- struct{}{}:
+	default:
+	}
+	return 1, nil
+}
+
 func newPY13Service(t *testing.T, receiptDir string) *portablepython.Service {
 	t.Helper()
 	requireStrict := os.Getenv("PW_REQUIRE_PY13") == "1" || os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1"
@@ -329,18 +345,27 @@ print(json.dumps({"pandas_version": pd.__version__, "import_ms": round(imp_ms, 2
 	t.Run("03_kernel_cancel_fuel_and_fresh_recovery", func(t *testing.T) {
 		ws := t.TempDir()
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
-		kernelCode := `
+		const kernelSetup = `
 import numpy as np
 A = np.ones((128, 128), dtype=np.float64)
 B = np.ones((128, 128), dtype=np.float64)
+`
+		const kernelLoop = `
 while True:
     C = A @ B
 `
-		// 3a. Host cancellation inside numerical kernel
-		cancelCtx, cancel := context.WithCancel(context.Background())
+		// Signal readiness through stdin after a completed guest multiply.
+		cancelCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ready := make(chan struct{}, 1)
+		cancelledAfterMultiply := make(chan struct{})
 		go func() {
-			time.Sleep(150 * time.Millisecond)
-			cancel()
+			select {
+			case <-ready:
+				close(cancelledAfterMultiply)
+				cancel()
+			case <-cancelCtx.Done():
+			}
 		}()
 		t0 := time.Now()
 		respCancel, err := svc.ExecuteTool(cancelCtx, portablepython.ToolRequest{
@@ -350,12 +375,18 @@ while True:
 			Actor:        "coordinator",
 			View:         "primary",
 			Surface:      "implement_investigate",
-			RawArgs:      map[string]any{"code": kernelCode},
+			RawArgs:      map[string]any{"code": kernelSetup + "\nC = A @ B\nimport sys\nsys.stdin.buffer.read(1)\n" + kernelLoop},
+			Stdin:        kernelReadiness{ready: ready},
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 		})
 		elapsedCancel := time.Since(t0)
 		contractcheck.FailErr(t, "execute kernel cancel", err)
+		select {
+		case <-cancelledAfterMultiply:
+		default:
+			t.Fatal("guest did not reach the readiness read after the first multiply")
+		}
 		if respCancel.CleanCompletion {
 			t.Fatalf("expected non-clean stop on kernel cancel, got CleanCompletion=true")
 		}
@@ -372,7 +403,7 @@ while True:
 			Actor:        "coordinator",
 			View:         "primary",
 			Surface:      "implement_investigate",
-			RawArgs:      map[string]any{"code": kernelCode},
+			RawArgs:      map[string]any{"code": kernelSetup + kernelLoop},
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Limits: pythonruntime.ResourceLimits{

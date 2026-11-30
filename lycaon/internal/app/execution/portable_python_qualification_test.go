@@ -795,6 +795,37 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 	}
 }
 
+type installedStreamTransport struct {
+	http.RoundTripper
+	firstChunkBytes int
+	onContinuation  func()
+}
+
+func (tr installedStreamTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := tr.RoundTripper.RoundTrip(req)
+	if err == nil {
+		resp.Body = &installedStreamBody{
+			ReadCloser: resp.Body, remaining: tr.firstChunkBytes, onContinuation: tr.onContinuation,
+		}
+	}
+	return resp, err
+}
+
+type installedStreamBody struct {
+	io.ReadCloser
+	remaining      int
+	onContinuation func()
+}
+
+func (b *installedStreamBody) Read(p []byte) (int, error) {
+	if len(p) != 0 && b.remaining <= 0 {
+		b.onContinuation()
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.remaining -= n
+	return n, err
+}
+
 func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *portablepython.Service, cfgDir string, allowAll pythonadmission.PolicyEvaluator) {
 	t.Helper()
 	// 1d. Partial streamed delivery interrupted mid-stream: assert guest
@@ -804,19 +835,8 @@ func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *port
 	if len(firstChunk) != 64 {
 		t.Fatalf("expected 64-byte test chunk, got %d", len(firstChunk))
 	}
-	guestAcked := make(chan struct{})
 	releaseStream := make(chan struct{})
 	streamSrv, _ := newCountingTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/ack" {
-			select {
-			case <-guestAcked:
-			default:
-				close(guestAcked)
-			}
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("acked"))
-			return
-		}
 		w.Header().Set("Content-Type", "text/plain")
 		flusher, _ := w.(http.Flusher)
 		_, _ = w.Write([]byte(firstChunk))
@@ -830,16 +850,17 @@ func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *port
 	}))
 	defer close(releaseStream)
 
-	streamCtx, cancelStream := context.WithCancel(ctx)
-	go func() {
-		select {
-		case <-guestAcked:
-			time.Sleep(100 * time.Millisecond)
+	streamCtx, cancelStream := context.WithTimeout(ctx, 120*time.Second)
+	defer cancelStream()
+	client := *streamSrv.Client()
+	var continued atomic.Bool
+	client.Transport = installedStreamTransport{
+		RoundTripper: client.Transport, firstChunkBytes: len(firstChunk),
+		onContinuation: func() {
+			continued.Store(true)
 			cancelStream()
-		case <-time.After(120 * time.Second):
-			cancelStream()
-		}
-	}()
+		},
+	}
 	respStream, err := svc.ExecuteTool(streamCtx, portablepython.ToolRequest{
 		ExecutionID: "qual-partial-stream",
 		CallID:      "call-qual-partial-stream",
@@ -851,13 +872,15 @@ func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *port
 r = requests.get(sys.argv[1], stream=True)
 chunk = next(r.iter_content(chunk_size=64))
 print("CHUNK_RECEIVED:" + str(len(chunk)), flush=True)
-requests.get(sys.argv[2])
 next(r.iter_content(chunk_size=64))`,
-		Args:   []string{streamSrv.URL + "/stream", streamSrv.URL + "/ack"},
-		HTTP:   portablepython.HTTPRequestOptions{Client: streamSrv.Client()},
+		Args:   []string{streamSrv.URL + "/stream"},
+		HTTP:   portablepython.HTTPRequestOptions{Client: &client},
 		Policy: allowAll,
 	})
 	testutil.FailErr(t, "execute partial stream", err)
+	if !continued.Load() {
+		t.Fatal("guest never requested bytes after the first streamed chunk")
+	}
 	if respStream.CleanCompletion {
 		t.Fatalf("expected interrupted stream to not cleanly complete: %+v", respStream)
 	}
