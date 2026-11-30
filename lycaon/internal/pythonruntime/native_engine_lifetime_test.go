@@ -306,7 +306,7 @@ func (r *nativeReadyReader) Read(p []byte) (int, error) {
 	}
 	r.sent = true
 	p[0] = '1'
-	close(r.ready)
+	r.ready <- struct{}{}
 	return 1, nil
 }
 
@@ -314,7 +314,7 @@ func checkNativeConcurrentCloseDuringCPULoop(t *testing.T, ctx context.Context, 
 	t.Helper()
 	svc, wsDir := newLiveNativeService(t, imageDir, engineDir)
 
-	started := make(chan struct{})
+	started := make(chan struct{}, 1)
 	done := make(chan struct{})
 	var execRes *portablepython.ToolResponse
 	var execErr error
@@ -369,7 +369,7 @@ func checkNativeConcurrentCloseAndContextCancelRace(t *testing.T, ctx context.Co
 	for i := 0; i < workers; i++ {
 		callCtx, cancel := context.WithCancel(ctx)
 		cancels[i] = cancel
-		ready[i] = make(chan struct{})
+		ready[i] = make(chan struct{}, 1)
 		go func(c context.Context, started chan struct{}) {
 			defer wg.Done()
 			_, _ = svc.ExecuteTool(c, portablepython.ToolRequest{
