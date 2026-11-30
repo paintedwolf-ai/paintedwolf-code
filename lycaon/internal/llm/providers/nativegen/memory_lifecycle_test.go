@@ -311,3 +311,33 @@ func TestForegroundRecoversStartupMemoryTakenAfterPromptMeasurement(t *testing.T
 		t.Fatalf("released=%v, reply=%q", released, result.Content)
 	}
 }
+
+func TestForegroundTurnSeparatesIdleWarningSamples(t *testing.T) {
+	provider, r := fixtureProviderBackend(t, "mlx")
+	var pressure atomic.Uint32
+	r.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: inference.MemoryPressure(pressure.Load())}, nil
+	}
+	testutil.FailErr(t, "load selected model", r.Warm(t.Context(), DefaultModelID))
+	pressure.Store(uint32(inference.PressureWarning))
+	r.checkModelMemory(t.Context())
+	pressure.Store(uint32(inference.PressureNormal))
+	result, err := provider.Complete(t.Context(), modelcall.CompletionRequest{
+		Model: DefaultModelID, MaxTokens: 2, Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}},
+	})
+	testutil.FailErr(t, "finish foreground generation", err)
+	if result.Content != "4" {
+		t.Fatalf("unexpected foreground result %q", result.Content)
+	}
+	pressure.Store(uint32(inference.PressureWarning))
+	r.checkModelMemory(t.Context())
+	if r.loaded == nil {
+		t.Fatal("the first idle warning after a foreground turn evicted the model")
+	}
+	_, err = r.DiscoverModels(t.Context())
+	testutil.FailErr(t, "read the catalog between probes", err)
+	r.checkModelMemory(t.Context())
+	if r.loaded != nil || r.Readiness().State != "idle" {
+		t.Fatal("two consecutive idle warnings did not release the model")
+	}
+}
