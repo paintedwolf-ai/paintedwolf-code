@@ -142,7 +142,7 @@ func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T)
 			t.Fatalf("expected 1 conflict on src.txt, got %+v", report.Conflicts)
 		}
 
-		// Actual files on disk must match reported committed effects: dst.txt must NOT exist, src.txt must retain external edit.
+		// The failed move leaves the destination absent and preserves the source edit.
 		if _, statErr := os.Stat(filepath.Join(dir, "dst.txt")); !os.IsNotExist(statErr) {
 			t.Fatalf("dst.txt must not exist on disk after pre-write source conflict, statErr=%v", statErr)
 		}

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func makeTarGz(t *testing.T, name string, data []byte) []byte {
@@ -20,16 +21,16 @@ func makeTarGz(t *testing.T, name string, data []byte) []byte {
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(data))}); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "tw.WriteHeader failed", err)
 	}
 	if _, err := tw.Write(data); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "tw.Write failed", err)
 	}
 	if err := tw.Close(); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "tw.Close failed", err)
 	}
 	if err := gz.Close(); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "gz.Close failed", err)
 	}
 	return buf.Bytes()
 }
@@ -47,10 +48,10 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 	linuxArc := makeTarGz(t, "libpw_cpython_wasi.so", linuxLib)
 
 	if err := os.WriteFile(filepath.Join(dir, "darwin.tar.gz"), darwinArc, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "linux.tar.gz"), linuxArc, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	commit := "914f9f69fa94f5f2d84182808d4f989b74f070b9"
@@ -89,12 +90,10 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 	}
 
 	raw, err := json.MarshalIndent(desc, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "json.MarshalIndent failed", err)
 	descPath := filepath.Join(dir, "manifest.json")
 	if err := os.WriteFile(descPath, raw, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	manifestPath := filepath.Join(dir, "bundled-manifest.yaml")

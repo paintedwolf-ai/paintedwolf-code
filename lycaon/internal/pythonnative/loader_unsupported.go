@@ -23,8 +23,8 @@ func Open(_ string) (*Library, error) {
 	}
 }
 
-func (*Library) Identity() *Identity                                   { return nil }
-func (*Library) Init() Status                                          { return StatusInvalidArg }
+func (*Library) Identity() *Identity { return nil }
+func (*Library) Init() Status        { return StatusInvalidArg }
 func (*Library) NewInstance(InstanceConfig, WasiDispatchFunc) (*Instance, Status) {
 	return nil, StatusInvalidArg
 }

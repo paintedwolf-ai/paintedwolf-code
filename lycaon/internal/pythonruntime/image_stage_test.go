@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func buildImageArchiveTarGz(t *testing.T, files map[string][]byte) []byte {
@@ -30,10 +32,10 @@ func buildImageArchiveTarGz(t *testing.T, files map[string][]byte) []byte {
 		}
 	}
 	if err := tw.Close(); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "tw.Close failed", err)
 	}
 	if err := gz.Close(); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "gz.Close failed", err)
 	}
 	return buf.Bytes()
 }
@@ -62,7 +64,7 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 	srcImg := filepath.Join(work, "src-image")
 	for _, sub := range []string{"bin", "lib", "packages/__pycache__"} {
 		if err := os.MkdirAll(filepath.Join(srcImg, sub), 0o755); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "create directory", err)
 		}
 	}
 	wasmBytes := []byte("fake-cpython-wasm")
@@ -75,16 +77,16 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 		0xe3, 0x00, 0x00, 0x00,
 	}
 	if err := os.WriteFile(filepath.Join(srcImg, "bin", "python.wasm"), wasmBytes, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(srcImg, "lib", "site.py"), siteBytes, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(srcImg, "packages", "mod.py"), pkgBytes, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(srcImg, "packages", "__pycache__", "mod.cpython-312.pyc"), validPyc, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	wasmSHA := sha256Hex(wasmBytes)
@@ -117,9 +119,7 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 		},
 	}
 	manBytes, err := json.MarshalIndent(im, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "json.MarshalIndent failed", err)
 	manSHA := sha256Hex(manBytes)
 
 	archiveBytes := buildImageArchiveTarGz(t, map[string][]byte{
@@ -131,11 +131,11 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 	})
 	devDir := filepath.Join(work, "dev-artifacts")
 	if err := os.MkdirAll(filepath.Join(devDir, "PY08", "image"), 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	archiveName := "portable-python-image-pyc.tar.gz"
 	if err := os.WriteFile(filepath.Join(devDir, "PY08", "image", archiveName), archiveBytes, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	m := &BundledEngineManifest{
@@ -184,10 +184,10 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 	stageRoot := filepath.Join(work, "stage-root")
 	staleFile := filepath.Join(StagedImageDir(stageRoot), "stale-from-old-version.txt")
 	if err := os.MkdirAll(filepath.Dir(staleFile), 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	if err := os.WriteFile(staleFile, []byte("stale"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	stagedDir, err := StageImageArtifact(ctx, m, "", stageRoot, devDir, nil)
@@ -203,7 +203,7 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 
 	// Tampering staged image-manifest.json must fail VerifyStagedImageArtifact.
 	if err := os.WriteFile(filepath.Join(stagedDir, "packages", "extra-stale.py"), []byte("bad"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if _, err := VerifyStagedImageArtifact(m, stageRoot); err == nil {
 		t.Fatal("expected VerifyStagedImageArtifact to fail on extra stale file in packages/")

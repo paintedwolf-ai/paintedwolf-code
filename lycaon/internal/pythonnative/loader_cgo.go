@@ -10,7 +10,8 @@ package pythonnative
 
 typedef const pw_py_engine_identity_t* (*fn_pw_py_engine_identity)(void);
 typedef pw_py_status_t (*fn_pw_py_engine_init)(void);
-typedef pw_py_status_t (*fn_pw_py_instance_new)(const pw_py_instance_config_t*, pw_py_host_wasi_fn, void*, pw_py_instance_t**);
+typedef pw_py_status_t (*fn_pw_py_instance_new)(const pw_py_instance_config_t*,
+                                              pw_py_host_wasi_fn, void*, pw_py_instance_t**);
 typedef pw_py_status_t (*fn_pw_py_instance_run)(pw_py_instance_t*, pw_py_run_result_t*);
 typedef void (*fn_pw_py_instance_cancel)(pw_py_instance_t*);
 typedef pw_py_status_t (*fn_pw_py_instance_memory)(pw_py_instance_t*, uint8_t**, uint64_t*, uint32_t*, uint32_t*);

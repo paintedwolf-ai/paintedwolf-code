@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -73,10 +74,10 @@ func TestNativeEngineLiveExecutionPolicyFuelAndCancel(t *testing.T) {
 	// 1. Cold & warm workbook execution (PyYAML + openpyxl + workspace settlement).
 	ws := t.TempDir()
 	if err := os.WriteFile(filepath.Join(ws, "repos.yaml"), []byte("repos:\n  - name: alpha\n    stars: 42\n  - name: beta\n    stars: 99\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(ws, "blocked.txt"), []byte("TOP_SECRET_VALUE"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 	door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
@@ -218,23 +219,17 @@ func checkTamperedNativeLibrary(t *testing.T, ctx context.Context, imageDir, eng
 	// 5. Fail-closed tampered library check (ZERO silent fallback to wazero).
 	tamperedDir := t.TempDir()
 	libName, err := pythonruntime.LibraryNameForPlatform(runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "pythonruntime.LibraryNameForPlatform failed", err)
 	origLib, err := os.ReadFile(filepath.Join(engineDir, libName))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read file", err)
 	origLib[len(origLib)-1] ^= 0xff
 	if err := os.WriteFile(filepath.Join(tamperedDir, libName), origLib, 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	origMan, err := os.ReadFile(filepath.Join(engineDir, "artifact-manifest.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read file", err)
 	if err := os.WriteFile(filepath.Join(tamperedDir, "artifact-manifest.json"), origMan, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	_, tamperErr := portablepython.NewService(ctx, portablepython.ServiceConfig{
 		ImageDir:  imageDir,
