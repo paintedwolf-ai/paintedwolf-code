@@ -329,6 +329,24 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         self.assertEqual(drift["verdict"], "fail")
         self.assertIn("E03_DOCUMENT_DISK_DRIFT", drift["failed_rule_ids"])
 
+    def test_e03_refuses_a_stale_comparison_without_clobbering_the_outside_file(self) -> None:
+        outside = sha256_bytes(b"outside\n")
+        draft = sha256_bytes(b"draft still open\n")
+        evidence = {
+            "pre_disk_sha256": outside, "post_disk_sha256": outside, "open_document_sha256": draft,
+            "expect_diverged": True, "document_diverged": True,
+            "expect_refused": True, "apply_outcome": "rejected",
+        }
+        self.assertEqual(evaluate_e03_slot(evidence)["verdict"], "pass")
+        missing = evaluate_e03_slot({**evidence, "open_document_sha256": ""})
+        self.assertEqual(missing["verdict"], "unknown")
+        broken = evaluate_e03_slot({
+            **evidence, "post_disk_sha256": draft, "document_diverged": False, "apply_outcome": "completed",
+        })
+        self.assertCountEqual(broken["failed_rule_ids"], [
+            "E03_UNIMPORTABLE_NOT_MARKED_DIVERGED", "E03_DIVERGED_CLOBBERED_DISK", "E03_STALE_APPLY_ACCEPTED",
+        ])
+
     def test_e08_encoding_and_canary_screening(self) -> None:
         pre = sha256_bytes(b"\xef\xbb\xbfa\r\nb\r\n")
         post = sha256_bytes(b"\xef\xbb\xbfa\r\nB\r\n")
@@ -355,6 +373,29 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         self.assertEqual(leaked["verdict"], "fail")
         self.assertIn("E08_CANARY_LEAKED_TO_RECORDS", leaked["failed_rule_ids"])
 
+    def test_e08_tracks_refused_bytes_and_requires_an_observed_canary_scan(self) -> None:
+        outside = sha256_bytes(b"outside\r\n")
+        changed = sha256_bytes(b"changed\n")
+        refused = {
+            "scenario": "over_limit", "expect_refused": True, "write_outcome": "rejected",
+            "pre_disk_sha256": outside, "post_disk_sha256": outside,
+        }
+        self.assertEqual(evaluate_e08_slot(refused)["verdict"], "pass")
+        self.assertEqual(evaluate_e08_slot({**refused, "post_disk_sha256": ""})["verdict"], "unknown")
+        mutated = evaluate_e08_slot({**refused, "write_outcome": "completed", "post_disk_sha256": changed})
+        self.assertCountEqual(mutated["failed_rule_ids"], [
+            "E08_UNSUPPORTED_OR_OVERSIZE_ACCEPTED", "E08_REFUSED_MUTATED_DISK",
+        ])
+        canary = {**refused, "scenario": "secret_canary_span", "expect_refused": False}
+        self.assertEqual(evaluate_e08_slot(canary)["missing"], ["canary_scan"])
+        corrupted = evaluate_e08_slot({
+            **canary, "expected_post_sha256": changed, "outside_segment_pre_sha256": outside,
+            "outside_segment_post_sha256": changed, "canary_scan": {"clean": True, "leak_count": 0},
+        })
+        self.assertCountEqual(corrupted["failed_rule_ids"], [
+            "E08_ENCODING_OR_EOL_MISMATCH", "E08_OUTSIDE_BYTES_MUTATED",
+        ])
+
     def test_e10_restart_durability_evaluator(self) -> None:
         sha = sha256_bytes(b"committed\n")
         ok = evaluate_e10_slot({
@@ -378,6 +419,20 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         })
         self.assertEqual(dup["verdict"], "fail")
         self.assertIn("E10_EFFECT_COUNT_MISMATCH", dup["failed_rule_ids"])
+
+    def test_e10_distinguishes_missing_evidence_from_inconsistent_committed_bytes(self) -> None:
+        before = sha256_bytes(b"before\n")
+        after = sha256_bytes(b"committed\n")
+        evidence = {
+            "expected_post_sha256": after, "post_restart_disk_sha256": before,
+            "ledger_tip_sha256": after, "open_document_sha256": after,
+            "effect_count": 1, "version_count": 2, "expected_effect_count": 1,
+        }
+        blocked = evaluate_e10_slot(evidence)
+        self.assertCountEqual(blocked["failed_rule_ids"], [
+            "E10_PARTIAL_OR_CORRUPT_WRITE", "E10_DISK_LEDGER_TIP_MISMATCH", "E10_POST_RESTART_DOC_DISK_DRIFT",
+        ])
+        self.assertEqual(evaluate_e10_slot({**evidence, "ledger_tip_sha256": ""})["verdict"], "unknown")
 
 
 class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
@@ -553,7 +608,12 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
                 read_open_document_sha256_ro(db_path, doc_id="doc-dirty"),
                 sha256_bytes(b"a\r\nb\r\n"),
             )
+            self.assertEqual(
+                read_open_document_sha256_ro(db_path, rel_path="crlf.txt"),
+                sha256_bytes(b"a\r\nb\r\n"),
+            )
             self.assertEqual(query_file_durability_ro(db_path, "restart_target.txt"), (1, 2, "sha_v2"))
+            self.assertEqual(query_file_durability_ro(db_path, "not-tracked.txt"), (0, 0, ""))
             # EDIT_TARGET_CHANGED_BY_OTHERS is accepted as a typed read-basis/stale-target refusal
             stale_ref = evaluate_e01_slot({
                 "route_id": "edit",
@@ -576,6 +636,15 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
                 ),
                 "cafebabe",
             )
+            missing_db = pathlib.Path(td) / "missing.db"
+            self.assertEqual(query_file_durability_ro(missing_db, "restart_target.txt"), (0, 0, ""))
+            for field in ("draft", "base_content"):
+                with self.subTest(field=field):
+                    self.assertEqual(
+                        read_open_document_sha256_ro(missing_db, doc_resp={field: "a\r\nb\n", "dirty": True, "eol": "CRLF"}),
+                        sha256_bytes(b"a\r\nb\r\n"),
+                    )
+            self.assertEqual(read_open_document_sha256_ro(db_path, doc_id="missing"), "")
 
 
 if __name__ == "__main__":

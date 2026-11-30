@@ -701,6 +701,11 @@ def _restart_application(
     return app
 
 
+def _serialized_document_sha256(draft: str, eol: str) -> str:
+    serialized = draft.replace("\r\n", "\n").replace("\n", "\r\n") if eol.lower() == "crlf" else draft
+    return sha256_bytes(serialized.encode("utf-8"))
+
+
 def read_open_document_sha256_ro(
     db_path: pathlib.Path,
     *,
@@ -734,16 +739,15 @@ def read_open_document_sha256_ro(
                         return str(row["base_sha256"])
                     draft = row["draft"]
                     if isinstance(draft, str):
-                        eol = str(row["eol"] or "lf").lower()
-                        serialized = draft.replace("\r\n", "\n").replace("\n", "\r\n") if eol == "crlf" else draft
-                        return sha256_bytes(serialized.encode("utf-8"))
+                        return _serialized_document_sha256(draft, str(row["eol"] or "lf"))
     if isinstance(doc_resp, dict):
         if not doc_resp.get("dirty") and doc_resp.get("base_sha256"):
             return str(doc_resp["base_sha256"])
+        eol = str(doc_resp.get("eol") or "lf")
         if isinstance(doc_resp.get("draft"), str):
-            return sha256_bytes(doc_resp["draft"].encode("utf-8"))
+            return _serialized_document_sha256(doc_resp["draft"], eol)
         if isinstance(doc_resp.get("base_content"), str):
-            return sha256_bytes(doc_resp["base_content"].encode("utf-8"))
+            return _serialized_document_sha256(doc_resp["base_content"], eol)
     return ""
 
 
