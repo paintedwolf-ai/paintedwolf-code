@@ -131,6 +131,7 @@ import "C"
 
 import (
 	"fmt"
+	"math"
 	"runtime/cgo"
 	"sync"
 	"unsafe"
@@ -174,8 +175,11 @@ func pwNativeGoWasiCallback(handleVal C.uintptr_t, opID C.uint32_t, argsPtr *C.u
 	var dataPtr *C.uint8_t
 	var memSize C.uint64_t
 	var pages, maxPages C.uint32_t
-	if st.inst != nil && C.pw_py_call_instance_memory(st.lib, st.inst, &dataPtr, &memSize, &pages, &maxPages) == C.PW_PY_STATUS_OK && dataPtr != nil && memSize > 0 {
-		mem = unsafe.Slice((*byte)(unsafe.Pointer(dataPtr)), int(memSize))
+	if st.inst != nil {
+		memoryStatus := Status(C.pw_py_call_instance_memory(st.lib, st.inst, &dataPtr, &memSize, &pages, &maxPages)) //nolint:gocritic // cgo generates repeated checks for the output pointers.
+		if memoryStatus == StatusOK && dataPtr != nil && memSize > 0 && uint64(memSize) <= uint64(math.MaxInt) {
+			mem = unsafe.Slice((*byte)(unsafe.Pointer(dataPtr)), int(memSize))
+		}
 	}
 	var args []uint64
 	if argc > 0 && argsPtr != nil {
@@ -193,7 +197,7 @@ func Open(libPath string) (*Library, error) {
 	cPath := C.CString(libPath)
 	defer C.free(unsafe.Pointer(cPath))
 	var cErr *C.char
-	lib := C.pw_py_lib_open(cPath, &cErr)
+	lib := C.pw_py_lib_open(cPath, &cErr) //nolint:gocritic // cgo generates repeated checks for the output pointer.
 	if lib == nil {
 		msg := "dlopen failed"
 		if cErr != nil {
@@ -258,7 +262,7 @@ func (l *Library) NewInstance(cfg InstanceConfig, dispatch WasiDispatchFunc) (*I
 		fuel_budget:      C.uint64_t(cfg.FuelBudget),
 	}
 	var inst *C.pw_py_instance_t
-	rc := Status(C.pw_py_call_instance_new(l.lib, &instCfg, C.uintptr_t(h), &inst))
+	rc := Status(C.pw_py_call_instance_new(l.lib, &instCfg, C.uintptr_t(h), &inst)) //nolint:gocritic // cgo generates repeated checks for the output pointer.
 	if rc != StatusOK {
 		h.Delete()
 		return nil, rc
