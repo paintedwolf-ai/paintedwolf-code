@@ -58,7 +58,7 @@ func (p *Runtime) preflight(ctx context.Context, model string, render renderRequ
 			// and device reservations before starting the replacement renderer.
 			p.unload(ctx)
 		}
-		measured, err = p.measureCold(ctx, lease, body)
+		measured, err = p.measureCold(ctx, lease, artifact, body)
 	}
 	if err != nil {
 		return nil, err
@@ -67,7 +67,7 @@ func (p *Runtime) preflight(ctx context.Context, model string, render renderRequ
 	return p.prepared, nil
 }
 
-func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, body []byte) (measuredResult, error) {
+func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, artifact string, body []byte) (measuredResult, error) {
 	reservation, err := p.config.HostMemory.Reserve(startupHostBytes)
 	if err != nil {
 		return measuredResult{}, err
@@ -81,7 +81,7 @@ func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, body
 		return measuredResult{}, err
 	}
 	defer cleanup()
-	out, _, code, err := execpkg.RunSeparate(ctx, p.config.BinaryPath, []string{"--measure-only", lease.CheckpointDir()}, execpkg.ExecOpts{
+	out, _, code, err := execpkg.RunSeparate(ctx, p.config.BinaryPath, []string{"--measure-only", lease.CheckpointDir(), "--artifact-id", artifact}, execpkg.ExecOpts{
 		Launch: execpkg.HostLaunch("generation_engine"), Timeout: 2 * time.Minute, AppendEnv: environment, MaxOutputBytes: maxFrameBytes, Stdin: &execpkg.StdinSpec{Reader: io.NopCloser(bytes.NewReader(body))},
 	})
 	if err != nil {
