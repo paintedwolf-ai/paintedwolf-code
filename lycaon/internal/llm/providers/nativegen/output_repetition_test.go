@@ -35,3 +35,29 @@ func TestVisibleProseRepetitionRequiresSustainedCyclesOutsideSource(t *testing.T
 		})
 	}
 }
+
+func TestVisibleRepetitionAcrossLanguagesAndLongerCycles(t *testing.T) {
+	for _, words := range [][]string{{"still", " waiting "}, {"等待"}, {"กำลังรอ"}, {"encore", " en", " attente"}} {
+		var guard proseRepetition
+		last := false
+		for i := 0; i < repetitionWindow; i++ {
+			token := uint32(i%len(words) + 220)
+			last = guard.repeated(&token, words[i%len(words)])
+			if last && i < repetitionWindow-1 {
+				t.Fatal("short reply marked repetitive")
+			}
+		}
+		if !last {
+			t.Errorf("missed repeating phrase %q", words)
+		}
+	}
+	var long proseRepetition
+	last := false
+	for i := 0; i < repetitionWindow; i++ {
+		token := uint32(200 + i%100)
+		last = long.repeated(&token, " example word")
+	}
+	if !last {
+		t.Error("missed 100-token cycle")
+	}
+}
