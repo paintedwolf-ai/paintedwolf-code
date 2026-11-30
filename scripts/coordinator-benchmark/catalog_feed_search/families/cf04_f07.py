@@ -742,7 +742,7 @@ def main(argv: list[str] | None = None) -> int:
             sort_keys=True,
         )
     )
-    return 0
+    return int(bool(report["generated_failed"] or report["edges_failed"]))
 
 
 if __name__ == "__main__":  # pragma: no cover
