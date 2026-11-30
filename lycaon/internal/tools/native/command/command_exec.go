@@ -390,6 +390,9 @@ func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound comma
 				keepTrust = recovery.TrustPath
 			case confine.SSHFailureAgentRequired:
 				keepSock = recovery.AgentSocket
+			case confine.SSHFailureNone, confine.SSHFailureHostKeyChanged, confine.SSHFailureHostKeyUnverified,
+				confine.SSHFailureIdentitiesRequested, confine.SSHFailureRemoteOperation, confine.SSHFailureAgentUnavailable,
+				confine.SSHFailurePublicKeyRejected:
 			}
 		}
 		var probed []string

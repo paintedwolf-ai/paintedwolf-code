@@ -392,6 +392,11 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 		t.Fatalf("delayed refusal after upgrade misstated current mode:\n%s", outDelayed.Refusal.Feedback)
 	}
 
+	assertReadOnlyProfilesAttributeDenials(t, f)
+}
+
+func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture) {
+	t.Helper()
 	// 6. Independent restriction in Agent mode (worker_readonly profile) attributes denial to the profile, never Ask mode.
 	f.askMode = false
 	f.sessionMode = api.SessionModeAgent

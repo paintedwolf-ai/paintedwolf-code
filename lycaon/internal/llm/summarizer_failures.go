@@ -68,7 +68,7 @@ func (e *SummarizerFallbackError) Unwrap() []error {
 	if e == nil {
 		return nil
 	}
-	if e.Selected == e.FallbackErr {
+	if e.Selected == e.FallbackErr { //nolint:errorlint // Preserve the exact selected stage before its wrapped cause.
 		return []error{e.FallbackErr, e.PrimaryErr}
 	}
 	return []error{e.PrimaryErr, e.FallbackErr}

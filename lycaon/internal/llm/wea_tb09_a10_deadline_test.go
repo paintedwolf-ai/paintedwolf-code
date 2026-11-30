@@ -320,65 +320,7 @@ func TestWEATB09_A10_OutboundCardHeldPastModelDeadlineManualClock(t *testing.T) 
 			t.Fatalf("unexpected alert metadata: surface=%q dest=%q", alertSurface, alertDestLabel)
 		}
 
-		// --- Phase 2: Card held past model deadline -> ends Unanswered -> blocks failover & truncation ---
-		gate2 := newTB09Barrier()
-		screen2 := NewModelSecretScreen(matcher, func(askCtx context.Context, _ secretmatch.Alert) (secretmatch.Resolution, error) {
-			if err := gate2.Wait(askCtx); err != nil {
-				return secretmatch.Resolution{Decision: secretmatch.Unanswered}, nil
-			}
-			return secretmatch.Resolution{Decision: secretmatch.Unanswered}, nil
-		})
-
-		reg2 := newTestRegistry()
-		testutil.FailErr(t, "Register lite2", reg2.Register(&tb09InMemoryProvider{
-			id: "lite", model: "lite-model", transport: primaryRT,
-		}))
-		testutil.FailErr(t, "Register coord2", reg2.Register(&tb09InMemoryProvider{
-			id: "coord", model: "coord-model", transport: secondaryRT,
-		}))
-		reg2.SetOutboundSecretScreen(screen2)
-
-		summarizer := &RegistrySummarizer{
-			Registry:  reg2,
-			Policy:    policy,
-			Scope:     SettingsScopeGlobal,
-			ProjectID: "proj-tb09-a10",
-			Class:     UtilityClassQuality,
-			Fallback:  compaction.TruncateSummarizer{},
-		}
-
-		type sumRes struct {
-			out string
-			err error
-		}
-		done2 := make(chan sumRes, 1)
-		go func() {
-			out, err := summarizer.Summarize(ctx, "Summarize safely.", "Payload with canary: "+canary, 64)
-			done2 <- sumRes{out: out, err: err}
-		}()
-
-		<-gate2.entered
-		synctest.Wait()
-		time.Sleep(modelDeadlineWindow + 5*time.Second)
-		t2 := time.Now().UTC()
-		gate2.Release()
-
-		res2 := <-done2
-		if !errors.Is(res2.err, ErrModelRequestSecretUnanswered) || !SecretScreenBlocked(res2.err) {
-			t.Fatalf("unanswered held card error = %v, want ErrModelRequestSecretUnanswered (SecretScreenBlocked)", res2.err)
-		}
-		if res2.out != "" {
-			t.Fatalf("unanswered held card returned non-empty fallback summary")
-		}
-		if primaryRT.requests.Load() != 1 {
-			t.Fatalf("unanswered held card still contacted primary transport: reqs=%d want 1", primaryRT.requests.Load())
-		}
-		if secondaryRT.requests.Load() != 0 {
-			t.Fatalf("unanswered held card failed over to secondary transport: reqs=%d want 0", secondaryRT.requests.Load())
-		}
-		if strings.Contains(res2.err.Error(), canary) {
-			t.Fatalf("unanswered error leaked raw canary digest=sha256:%s", canaryDigest)
-		}
+		t2, res2 := assertTB09UnansweredPreventsFallback(t, ctx, matcher, policy, primaryRT, secondaryRT, canary, canaryDigest, modelDeadlineWindow)
 
 		// --- Phase 3: Positive clock-coupling proof inside the same synctest bubble ---
 		// Proves advancing this same synctest virtual clock genuinely expires CallBudget once dispatched.
@@ -448,4 +390,69 @@ func TestWEATB09_A10_OutboundCardHeldPastModelDeadlineManualClock(t *testing.T) 
 		}
 		t.Logf("WEA_TB09_A10_INPROC_RECEIPT:%s", encoded)
 	})
+}
+
+type tb09SummarizerResult struct {
+	out string
+	err error
+}
+
+func assertTB09UnansweredPreventsFallback(t *testing.T, ctx context.Context, matcher *secretmatch.Matcher, policy *PolicyStore, primaryRT, secondaryRT *tb09InMemoryRoundTripper, canary, canaryDigest string, modelDeadlineWindow time.Duration) (time.Time, tb09SummarizerResult) {
+	t.Helper()
+	// --- Phase 2: Card held past model deadline -> ends Unanswered -> blocks failover & truncation ---
+	gate2 := newTB09Barrier()
+	screen2 := NewModelSecretScreen(matcher, func(askCtx context.Context, _ secretmatch.Alert) (secretmatch.Resolution, error) {
+		if err := gate2.Wait(askCtx); err != nil {
+			return secretmatch.Resolution{Decision: secretmatch.Unanswered}, nil
+		}
+		return secretmatch.Resolution{Decision: secretmatch.Unanswered}, nil
+	})
+
+	reg2 := newTestRegistry()
+	testutil.FailErr(t, "Register lite2", reg2.Register(&tb09InMemoryProvider{
+		id: "lite", model: "lite-model", transport: primaryRT,
+	}))
+	testutil.FailErr(t, "Register coord2", reg2.Register(&tb09InMemoryProvider{
+		id: "coord", model: "coord-model", transport: secondaryRT,
+	}))
+	reg2.SetOutboundSecretScreen(screen2)
+
+	summarizer := &RegistrySummarizer{
+		Registry:  reg2,
+		Policy:    policy,
+		Scope:     SettingsScopeGlobal,
+		ProjectID: "proj-tb09-a10",
+		Class:     UtilityClassQuality,
+		Fallback:  compaction.TruncateSummarizer{},
+	}
+
+	done2 := make(chan tb09SummarizerResult, 1)
+	go func() {
+		out, err := summarizer.Summarize(ctx, "Summarize safely.", "Payload with canary: "+canary, 64)
+		done2 <- tb09SummarizerResult{out: out, err: err}
+	}()
+
+	<-gate2.entered
+	synctest.Wait()
+	time.Sleep(modelDeadlineWindow + 5*time.Second)
+	t2 := time.Now().UTC()
+	gate2.Release()
+
+	res2 := <-done2
+	if !errors.Is(res2.err, ErrModelRequestSecretUnanswered) || !SecretScreenBlocked(res2.err) {
+		t.Fatalf("unanswered held card error = %v, want ErrModelRequestSecretUnanswered (SecretScreenBlocked)", res2.err)
+	}
+	if res2.out != "" {
+		t.Fatalf("unanswered held card returned non-empty fallback summary")
+	}
+	if primaryRT.requests.Load() != 1 {
+		t.Fatalf("unanswered held card still contacted primary transport: reqs=%d want 1", primaryRT.requests.Load())
+	}
+	if secondaryRT.requests.Load() != 0 {
+		t.Fatalf("unanswered held card failed over to secondary transport: reqs=%d want 0", secondaryRT.requests.Load())
+	}
+	if strings.Contains(res2.err.Error(), canary) {
+		t.Fatalf("unanswered error leaked raw canary digest=sha256:%s", canaryDigest)
+	}
+	return t2, res2
 }

@@ -46,7 +46,7 @@ func (c *Capture[T]) Read() []T {
 	if err != nil {
 		c.t.Fatalf("open debug capture %q: %v", c.kind.Kind, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	dec := json.NewDecoder(file)
 	var records []T
 	for {

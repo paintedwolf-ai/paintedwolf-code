@@ -261,6 +261,11 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		t.Fatal("expected outside file effect to be recorded in sourceledger")
 	}
 
+	assertPrimaryCredentialRefresh(t, f, writeTool, files, &scanMu, &scannedPaths, primary, unrelatedDir)
+}
+
+func assertPrimaryCredentialRefresh(t *testing.T, f *programtest.Fixture, writeTool *native.WriteTool, files *credentialFiles, scanMu *sync.Mutex, scannedPaths *[]string, primary, unrelatedDir string) {
+	t.Helper()
 	// Part C: Index-only updates advance root epoch contiguously without scanning, and
 	// a subsequent in-root credential edit refreshes only the changed relative path.
 	repochange.Notify(t.Context(), repochange.Event{
@@ -281,7 +286,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		t.Fatal("sameCredentialRootDir failed to canonicalize symlinked root directory")
 	}
 
-	_, err = f.Invoke(t, t.Context(), "write", map[string]any{
+	_, err := f.Invoke(t, t.Context(), "write", map[string]any{
 		"path":    ".env.local",
 		"content": "LOCAL_SECRET=in-root-credential-8899\n",
 	}, writeTool.Run)
@@ -291,8 +296,8 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 
 	scanMu.Lock()
 	wantScan := primary + ":.env.local"
-	if !slices.Contains(scannedPaths, wantScan) || slices.Contains(scannedPaths, primary+":.") {
-		t.Fatalf("in-root credential scans = %v, want %s without whole-root walk", scannedPaths, wantScan)
+	if !slices.Contains(*scannedPaths, wantScan) || slices.Contains(*scannedPaths, primary+":.") {
+		t.Fatalf("in-root credential scans = %v, want %s without whole-root walk", *scannedPaths, wantScan)
 	}
 	scanMu.Unlock()
 

@@ -56,7 +56,7 @@ func (r *canaryReview) RequestCheckpoint(_ context.Context, req hitl.CheckpointR
 			case hitl.AuthorityCurrentAction, hitl.AuthoritySocketPermit, hitl.AuthoritySocketChat,
 				hitl.AuthorityDirectIPPermit, hitl.AuthorityDirectIPChat, hitl.AuthorityWriteRootChat,
 				hitl.AuthorityReadPathChat, hitl.AuthorityLocalListenChat, hitl.AuthorityGrantedPath,
-				hitl.AuthorityAskQuiet, hitl.AuthorityTrustDestination:
+				hitl.AuthorityAskQuiet, hitl.AuthorityTrustDestination, hitl.AuthorityControlPlanePermit:
 			}
 		}
 	}

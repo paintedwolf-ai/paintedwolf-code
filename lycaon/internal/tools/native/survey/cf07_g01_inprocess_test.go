@@ -197,84 +197,7 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 	}
 
 	// 2. Real-route qualification of all 4 actual discovery routes (FindTool, GrepTool, wc Counter, SummarizeTool).
-	t.Run("real-routes-all-four", func(t *testing.T) {
-		dir := t.TempDir()
-		writeInventoryTree(t, dir, "src/main.go", "src/helper.go", "docs/guide.md")
-		tctx := nativefixture.Context(dir)
-		boundary := nativefixture.Boundary(t)
-
-		// Route 1: FindTool.runFindRoot
-		rootRef := projectroot.RootRef{ID: "real-root", Path: dir}
-		findTool := &FindTool{Boundary: boundary, Catalog: sourcecatalog.New()}
-		var fResp findResponse
-		var skipped, matchedTotal int
-		var truncated, deeperOmitted bool
-		gotFiles := map[string]bool{}
-		err := findTool.runFindRoot(ctx, tctx, rootRef, dir, ".", 0, 100, 0, "", findTypeFile, false, func(res findResult) {
-			gotFiles[res.Path] = true
-			fResp.Results = append(fResp.Results, res)
-		}, &fResp, &skipped, &matchedTotal, &truncated, &deeperOmitted)
-		testutil.FailErr(t, "FindTool.runFindRoot", err)
-		findRawBytes, err := json.Marshal(fResp)
-		testutil.FailErr(t, "marshal findResponse", err)
-		wantFiles := map[string]bool{"src/main.go": true, "src/helper.go": true, "docs/guide.md": true}
-		if !maps.Equal(gotFiles, wantFiles) {
-			t.Fatalf("FindTool exact files = %v, want %v", gotFiles, wantFiles)
-		}
-		summary.RealRouteQualification["find"] = cf07RouteQualification{
-			ReadyExactEqual:        true,
-			ColdRefusedWarming:     false,
-			SerializedHasInventory: strings.Contains(string(findRawBytes), `"inventory"`),
-		}
-
-		// Route 2: GrepTool.forEachGrepCatalogJob
-		grepTool := &GrepTool{Boundary: boundary, Catalog: sourcecatalog.New()}
-		gotMatched := map[string]bool{}
-		err = grepTool.forEachGrepCatalogJob(ctx, tctx, grepTarget{root: rootRef, fullRoot: dir, displayRoot: "."}, false, sandbox.SurveyOptions{}, nil, func(job grepFileJob) bool {
-			gotMatched[job.rel] = true
-			return true
-		})
-		testutil.FailErr(t, "GrepTool.forEachGrepCatalogJob", err)
-		if !maps.Equal(gotMatched, wantFiles) {
-			t.Fatalf("GrepTool exact candidate files = %v, want %v", gotMatched, wantFiles)
-		}
-		grepRawBytes, err := json.Marshal(grepResponse{})
-		testutil.FailErr(t, "marshal grepResponse", err)
-		summary.RealRouteQualification["grep"] = cf07RouteQualification{
-			ReadyExactEqual:        true,
-			ColdRefusedWarming:     false,
-			SerializedHasInventory: strings.Contains(string(grepRawBytes), `"inventory"`),
-		}
-
-		// Route 3: wc Counter (exact line count on captured file bytes)
-		rawBytes, err := os.ReadFile(filepath.Join(dir, "src/main.go"))
-		testutil.FailErr(t, "read main.go", err)
-		counter := NewCounter(CountLines)
-		_, _ = counter.Write(rawBytes)
-		counts := counter.Counts()
-		if counts.Lines != 1 {
-			t.Fatalf("wc Counter lines = %d, want 1", counts.Lines)
-		}
-		summary.RealRouteQualification["wc"] = cf07RouteQualification{
-			ReadyExactEqual:        true,
-			ColdRefusedWarming:     false,
-			SerializedHasInventory: false,
-		}
-
-		// Route 4: SummarizeTool (cold IndexWaitMs=0 vs ready)
-		caps := summarize.DefaultCaps()
-		caps.Gather.IndexWaitMs = 0
-		sumTool := &SummarizeTool{Boundary: boundary, Caps: caps, Catalog: sourcecatalog.New()}
-		sumRaw, err := sumTool.Run(ctx, map[string]any{"path": ".", "task": "inspect cold tree"}, tctx)
-		testutil.FailErr(t, "SummarizeTool.Run", err)
-		sResp := decodeSummarizeResponse(t, sumRaw)
-		summary.RealRouteQualification["summarize"] = cf07RouteQualification{
-			ReadyExactEqual:          sResp.Gather.Candidates > 0,
-			ColdRefusedWarming:       false,
-			SerializedHasInventory:   strings.Contains(sumRaw, `"inventory"`),
-			ColdCoverageWarmingState: sResp.Coverage.CatalogState == "warming" || sResp.Coverage.CatalogRefreshing,
-		}
-	})
+	t.Run("real-routes-all-four", func(t *testing.T) { assertCF07G01DiscoveryRoutes(t, ctx, &summary) })
 
 	summary.FCF0101Confirmed = summary.SurveyInventoryWarmingIssued == 0 &&
 		summary.ColdSilentLiveFallbackCount > 0 &&
@@ -308,4 +231,84 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 	encoded, err := json.Marshal(summary)
 	testutil.FailErr(t, "marshal summary", err)
 	t.Logf("CF07_G01_INPROCESS_SUMMARY: %s", string(encoded))
+}
+
+func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf07G01Summary) {
+	t.Helper()
+	dir := t.TempDir()
+	writeInventoryTree(t, dir, "src/main.go", "src/helper.go", "docs/guide.md")
+	tctx := nativefixture.Context(dir)
+	boundary := nativefixture.Boundary(t)
+
+	// Route 1: FindTool.runFindRoot
+	rootRef := projectroot.RootRef{ID: "real-root", Path: dir}
+	findTool := &FindTool{Boundary: boundary, Catalog: sourcecatalog.New()}
+	var fResp findResponse
+	var skipped, matchedTotal int
+	var truncated, deeperOmitted bool
+	gotFiles := map[string]bool{}
+	err := findTool.runFindRoot(ctx, tctx, rootRef, dir, ".", 0, 100, 0, "", findTypeFile, false, func(res findResult) {
+		gotFiles[res.Path] = true
+		fResp.Results = append(fResp.Results, res)
+	}, &fResp, &skipped, &matchedTotal, &truncated, &deeperOmitted)
+	testutil.FailErr(t, "FindTool.runFindRoot", err)
+	findRawBytes, err := json.Marshal(fResp)
+	testutil.FailErr(t, "marshal findResponse", err)
+	wantFiles := map[string]bool{"src/main.go": true, "src/helper.go": true, "docs/guide.md": true}
+	if !maps.Equal(gotFiles, wantFiles) {
+		t.Fatalf("FindTool exact files = %v, want %v", gotFiles, wantFiles)
+	}
+	summary.RealRouteQualification["find"] = cf07RouteQualification{
+		ReadyExactEqual:        true,
+		ColdRefusedWarming:     false,
+		SerializedHasInventory: strings.Contains(string(findRawBytes), `"inventory"`),
+	}
+
+	// Route 2: GrepTool.forEachGrepCatalogJob
+	grepTool := &GrepTool{Boundary: boundary, Catalog: sourcecatalog.New()}
+	gotMatched := map[string]bool{}
+	err = grepTool.forEachGrepCatalogJob(ctx, tctx, grepTarget{root: rootRef, fullRoot: dir, displayRoot: "."}, false, sandbox.SurveyOptions{}, nil, func(job grepFileJob) bool {
+		gotMatched[job.rel] = true
+		return true
+	})
+	testutil.FailErr(t, "GrepTool.forEachGrepCatalogJob", err)
+	if !maps.Equal(gotMatched, wantFiles) {
+		t.Fatalf("GrepTool exact candidate files = %v, want %v", gotMatched, wantFiles)
+	}
+	grepRawBytes, err := json.Marshal(grepResponse{})
+	testutil.FailErr(t, "marshal grepResponse", err)
+	summary.RealRouteQualification["grep"] = cf07RouteQualification{
+		ReadyExactEqual:        true,
+		ColdRefusedWarming:     false,
+		SerializedHasInventory: strings.Contains(string(grepRawBytes), `"inventory"`),
+	}
+
+	// Route 3: wc Counter (exact line count on captured file bytes)
+	rawBytes, err := os.ReadFile(filepath.Join(dir, "src/main.go"))
+	testutil.FailErr(t, "read main.go", err)
+	counter := NewCounter(CountLines)
+	_, _ = counter.Write(rawBytes)
+	counts := counter.Counts()
+	if counts.Lines != 1 {
+		t.Fatalf("wc Counter lines = %d, want 1", counts.Lines)
+	}
+	summary.RealRouteQualification["wc"] = cf07RouteQualification{
+		ReadyExactEqual:        true,
+		ColdRefusedWarming:     false,
+		SerializedHasInventory: false,
+	}
+
+	// Route 4: SummarizeTool (cold IndexWaitMs=0 vs ready)
+	caps := summarize.DefaultCaps()
+	caps.Gather.IndexWaitMs = 0
+	sumTool := &SummarizeTool{Boundary: boundary, Caps: caps, Catalog: sourcecatalog.New()}
+	sumRaw, err := sumTool.Run(ctx, map[string]any{"path": ".", "task": "inspect cold tree"}, tctx)
+	testutil.FailErr(t, "SummarizeTool.Run", err)
+	sResp := decodeSummarizeResponse(t, sumRaw)
+	summary.RealRouteQualification["summarize"] = cf07RouteQualification{
+		ReadyExactEqual:          sResp.Gather.Candidates > 0,
+		ColdRefusedWarming:       false,
+		SerializedHasInventory:   strings.Contains(sumRaw, `"inventory"`),
+		ColdCoverageWarmingState: sResp.Coverage.CatalogState == "warming" || sResp.Coverage.CatalogRefreshing,
+	}
 }

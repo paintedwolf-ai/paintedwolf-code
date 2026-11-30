@@ -168,7 +168,6 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 	sem := make(chan struct{}, 4)
 
 	for i := 0; i < cf08R01Instances; i++ {
-		i := i
 		sem <- struct{}{}
 		wg.Add(1)
 		go func() {
@@ -352,6 +351,16 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 	}
 	wg.Wait()
 
+	assertCF08PreviewStateEdges(t, catalog, boundedCatalog, &rep)
+
+	cf08RecordFamilyReport(t, rep)
+	if rep.Failed > 0 || rep.EdgesFailed > 0 {
+		t.Fatalf("CF08 R01 failures (%d inst, %d edges): %v", rep.Failed, rep.EdgesFailed, rep.Failures[:min(5, len(rep.Failures))])
+	}
+}
+
+func assertCF08PreviewStateEdges(t *testing.T, catalog, boundedCatalog *sourcecatalog.Catalog, rep *cf08FamilyReport) {
+	t.Helper()
 	// 4 Hand-written edges for R01.
 	runEdge := func(name string, fn func() error) {
 		rep.EdgesExecuted++
@@ -468,7 +477,7 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 		})
 		release()
 		if !errors.Is(err1, context.Canceled) {
-			return fmt.Errorf("canceled request should return context.Canceled, got %v", err1)
+			return fmt.Errorf("canceled request should return context.Canceled, got %w", err1)
 		}
 		res2, err := awaitReplacePreview(t.Context(), catalog, ReplacePreviewRequest{
 			Query: TextExpr{Text: "beta"}, Replacement: "NEW_REPL",
@@ -482,11 +491,6 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 		}
 		return nil
 	})
-
-	cf08RecordFamilyReport(t, rep)
-	if rep.Failed > 0 || rep.EdgesFailed > 0 {
-		t.Fatalf("CF08 R01 failures (%d inst, %d edges): %v", rep.Failed, rep.EdgesFailed, rep.Failures[:min(5, len(rep.Failures))])
-	}
 }
 
 // =============================================================================
@@ -1160,7 +1164,7 @@ func TestCF08_R03_ReplacementDifferential(t *testing.T) {
 						if l%2 == 1 {
 							t1 = strings.ToUpper(tok)
 						}
-						sb.WriteString(fmt.Sprintf("row_%d: %s_%d pre%s %s.%s", l, t1, l+1, tok, tok, lineEOL))
+						fmt.Fprintf(sb, "row_%d: %s_%d pre%s %s.%s", l, t1, l+1, tok, tok, lineEOL)
 					}
 					rel := fmt.Sprintf("d%d/f_%03d.txt", f%4, f)
 					files[rel] = cf08EncodeWithBOM(sb.String(), enc)

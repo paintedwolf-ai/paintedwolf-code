@@ -53,7 +53,7 @@ func (e *Metadata) argsSchemaFor(ctx context.Context, sessionID, tool string) ma
 func (e *Metadata) invocationArgsSchema(ctx context.Context, sessionID, tool string, filter platform.ToolFilter) map[string]any {
 	schema := e.argsSchemaFor(ctx, sessionID, tool)
 	if schema == nil {
-		return schema
+		return nil
 	}
 	if tool == "command" && !e.ProfileCanPark(ctx, filter) {
 		return toolschema.PruneCommandParkSchema(schema)

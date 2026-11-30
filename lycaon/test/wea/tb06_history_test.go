@@ -110,7 +110,7 @@ func tb06TableCountsRO(t *testing.T, ctx context.Context, dbPath string, tables 
 	out := make(map[string]int, len(tables))
 	for _, tbl := range tables {
 		var n int
-		if err := ro.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM "%s"`, tbl)).Scan(&n); err != nil {
+		if err := ro.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %q`, tbl)).Scan(&n); err != nil {
 			t.Fatalf("count %s: %v", tbl, err)
 		}
 		out[tbl] = n

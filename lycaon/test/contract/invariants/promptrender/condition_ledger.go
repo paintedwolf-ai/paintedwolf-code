@@ -383,8 +383,7 @@ func (g *oarCaseGenerator) derived(site interactions.ConditionSite, recipient st
 	if recipient == unscopedRecipient && g.producer.Anchor(site.ID) != oar.AnchorToolRejected {
 		c.Fixed = append(c.Fixed, casegen.FixedFacts(site.Atoms, logic, map[string]any{"paintedwolf.worker_leg": true}, srcUnscopedWorkerLeg)...)
 	}
-	switch g.producer.Anchor(site.ID) {
-	case oar.AnchorToolPost:
+	if g.producer.Anchor(site.ID) == oar.AnchorToolPost {
 		c.Joints = append(c.Joints, casegen.ZeroUnless(site.Atoms, logic, "paintedwolf.confine_applied", oarproducers.ConfineFacts(), srcConfine)...)
 		identityCause, socketPresent := `paintedwolf.ssh_failure_cause == "agent_identities_requested"`, `paintedwolf.ssh_agent_socket != ""`
 		if slices.Contains(site.Atoms, identityCause) && slices.Contains(site.Atoms, socketPresent) {

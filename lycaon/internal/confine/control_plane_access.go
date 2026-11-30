@@ -123,6 +123,7 @@ func controlPlaneEntryIdentity(path string, access FilesystemAccess, subject Con
 	mode := info.Mode()
 	match := mode.IsRegular()
 	switch subject {
+	case ControlPlaneStateTree, ControlPlaneLauncher, ControlPlanePlacement, ControlPlaneViewStorage, ControlPlaneProjectRecovery:
 	case ControlPlaneSocketReference:
 		match = mode&os.ModeSocket != 0
 	case ControlPlaneRawDisk:

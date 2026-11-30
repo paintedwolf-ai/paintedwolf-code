@@ -25,7 +25,7 @@ func (p *developmentIdentityProvider) Describe() string {
 }
 
 func (p *developmentIdentityProvider) LoadOrCreate(vaultExists bool) (identityDocument, error) {
-	raw, err := os.ReadFile(p.path)
+	raw, err := os.ReadFile(p.path) //nolint:gosec // The development identity is adjacent to the host-configured vault.
 	if err == nil {
 		return decodeIdentityDocument(raw)
 	}

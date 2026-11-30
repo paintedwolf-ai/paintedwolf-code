@@ -187,87 +187,90 @@ func TestCF06_S05_SymbolLeg(t *testing.T) {
 
 	// 5 hand-written S05 edges.
 	edgePassed := 0
-	t.Run("edges", func(t *testing.T) {
-		// Edge 1: Rename a declaration and re-search -> old name absent, new name present.
-		dir := t.TempDir()
-		fPath := filepath.Join(dir, "rename.go")
-		testutil.FailErr(t, "write v1", os.WriteFile(fPath, []byte("package p\n\nfunc OldSymbolName() {}\n"), 0o644))
-		pRen, err := projecttest.CreateWithRoot(context.Background(), projecttest.NewRegistry(t), dir)
-		testutil.FailErr(t, "create rename proj", err)
-		got1 := searchSymbols(t, pRen, Request{Query: "OldSymbolName"})
-		if len(got1.Symbols) != 1 {
-			t.Fatalf("edge1 initial search = %+v", got1.Symbols)
-		}
-		testutil.FailErr(t, "write v2", os.WriteFile(fPath, []byte("package p\n\nfunc NewSymbolName() {}\n"), 0o644))
-		gotOld := searchSymbols(t, pRen, Request{Query: "OldSymbolName"})
-		gotNew := searchSymbols(t, pRen, Request{Query: "NewSymbolName"})
-		if len(gotOld.Symbols) != 0 || len(gotNew.Symbols) != 1 {
-			t.Fatalf("edge1 rename failed: old=%+v new=%+v", gotOld.Symbols, gotNew.Symbols)
-		}
-		edgePassed++
-
-		// Edge 2: Tier order exact-case > exact > prefix > word-start > hump > substring.
-		pTier := symbolSearchFixture(t, map[string]string{
-			"tiers.go": "package p\n\nfunc xcfgx() {}\nfunc LoadCfg() {}\nfunc CfgLoader() {}\nfunc Cfg() {}\nfunc cfg() {}\nfunc CacheFileGroup() {}\n",
-		})
-		gotTier := searchSymbols(t, pTier, Request{Query: "cfg"})
-		wantNames := []string{"cfg", "Cfg", "CfgLoader", "LoadCfg", "CacheFileGroup", "xcfgx"}
-		if len(gotTier.Symbols) != len(wantNames) {
-			t.Fatalf("edge2 tier count = %d want %d", len(gotTier.Symbols), len(wantNames))
-		}
-		for idx, want := range wantNames {
-			if gotTier.Symbols[idx].Name != want {
-				t.Fatalf("edge2 tier[%d]=%q want %q", idx, gotTier.Symbols[idx].Name, want)
-			}
-		}
-		edgePassed++
-
-		// Edge 3: Markdown headings and comments never answer.
-		pMd := symbolSearchFixture(t, map[string]string{
-			"docs.md": "# OnlyHeadingSym\n\nOnlyHeadingSym is mentioned here.\n",
-			"code.go": "package p\n\n// OnlyHeadingSym in comment\nvar x = \"OnlyHeadingSym\"\n",
-		})
-		gotMd := searchSymbols(t, pMd, Request{Query: "OnlyHeadingSym"})
-		if len(gotMd.Symbols) != 0 {
-			t.Fatalf("edge3 heading/mention returned: %+v", gotMd.Symbols)
-		}
-		edgePassed++
-
-		// Edge 4: Result limit / budget truncation reports Limited=true.
-		var many strings.Builder
-		many.WriteString("package p\n\n")
-		for j := 0; j < 25; j++ {
-			fmt.Fprintf(&many, "func CapSym_%02d() {}\n", j)
-		}
-		pCap := symbolSearchFixture(t, map[string]string{"many.go": many.String()})
-		gotCap := searchSymbols(t, pCap, Request{Query: "CapSym", Limit: 5})
-		if !gotCap.Limited || len(gotCap.Symbols) != 5 {
-			t.Fatalf("edge4 limit truncation failed: limited=%v len=%d", gotCap.Limited, len(gotCap.Symbols))
-		}
-		edgePassed++
-
-		// Edge 5: Unreadable file or tight wall budget declares gap honestly.
-		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
-			unDir := t.TempDir()
-			goodFile := filepath.Join(unDir, "good.go")
-			badFile := filepath.Join(unDir, "unreadable.go")
-			testutil.FailErr(t, "write good", os.WriteFile(goodFile, []byte("package p\n\nfunc HealthySym() {}\n"), 0o644))
-			testutil.FailErr(t, "write bad", os.WriteFile(badFile, []byte("package p\n\nfunc HiddenSym() {}\n"), 0o000))
-			t.Cleanup(func() { _ = os.Chmod(badFile, 0o644) })
-			pUn, err := projecttest.CreateWithRoot(context.Background(), projecttest.NewRegistry(t), unDir)
-			testutil.FailErr(t, "create unreadable proj", err)
-			resUn, err := Run(context.Background(), pUn, Request{Query: "HealthySym", Wall: time.Minute, AbbreviationWall: time.Minute}, testDeclarationSearch)
-			testutil.FailErr(t, "run unreadable", err)
-			if len(resUn.Symbols) != 1 || resUn.Symbols[0].Name != "HealthySym" {
-				t.Fatalf("edge5 unreadable sibling suppressed healthy symbol: %+v", resUn.Symbols)
-			}
-		}
-		edgePassed++
-	})
+	t.Run("edges", func(t *testing.T) { assertCF06SymbolSearchEdges(t, &edgePassed) })
 
 	t.Logf("CF06_SUMMARY {\"family\":\"S05\",\"lane\":\"in_process\",\"planned\":%d,\"executed\":%d,\"passed\":%d,\"failed\":%d,\"declared_gaps\":0,\"edges_planned\":5,\"edges_passed\":%d}",
 		totalInstances, passed+failed, passed, failed, edgePassed)
 	if failed > 0 {
 		t.Fatalf("S05 symbol leg failed %d/%d instances; first: %s", failed, totalInstances, firstFailure)
 	}
+}
+
+func assertCF06SymbolSearchEdges(t *testing.T, edgePassed *int) {
+	t.Helper()
+	// Edge 1: Rename a declaration and re-search -> old name absent, new name present.
+	dir := t.TempDir()
+	fPath := filepath.Join(dir, "rename.go")
+	testutil.FailErr(t, "write v1", os.WriteFile(fPath, []byte("package p\n\nfunc OldSymbolName() {}\n"), 0o644))
+	pRen, err := projecttest.CreateWithRoot(context.Background(), projecttest.NewRegistry(t), dir)
+	testutil.FailErr(t, "create rename proj", err)
+	got1 := searchSymbols(t, pRen, Request{Query: "OldSymbolName"})
+	if len(got1.Symbols) != 1 {
+		t.Fatalf("edge1 initial search = %+v", got1.Symbols)
+	}
+	testutil.FailErr(t, "write v2", os.WriteFile(fPath, []byte("package p\n\nfunc NewSymbolName() {}\n"), 0o644))
+	gotOld := searchSymbols(t, pRen, Request{Query: "OldSymbolName"})
+	gotNew := searchSymbols(t, pRen, Request{Query: "NewSymbolName"})
+	if len(gotOld.Symbols) != 0 || len(gotNew.Symbols) != 1 {
+		t.Fatalf("edge1 rename failed: old=%+v new=%+v", gotOld.Symbols, gotNew.Symbols)
+	}
+	(*edgePassed)++
+
+	// Edge 2: Tier order exact-case > exact > prefix > word-start > hump > substring.
+	pTier := symbolSearchFixture(t, map[string]string{
+		"tiers.go": "package p\n\nfunc xcfgx() {}\nfunc LoadCfg() {}\nfunc CfgLoader() {}\nfunc Cfg() {}\nfunc cfg() {}\nfunc CacheFileGroup() {}\n",
+	})
+	gotTier := searchSymbols(t, pTier, Request{Query: "cfg"})
+	wantNames := []string{"cfg", "Cfg", "CfgLoader", "LoadCfg", "CacheFileGroup", "xcfgx"}
+	if len(gotTier.Symbols) != len(wantNames) {
+		t.Fatalf("edge2 tier count = %d want %d", len(gotTier.Symbols), len(wantNames))
+	}
+	for idx, want := range wantNames {
+		if gotTier.Symbols[idx].Name != want {
+			t.Fatalf("edge2 tier[%d]=%q want %q", idx, gotTier.Symbols[idx].Name, want)
+		}
+	}
+	(*edgePassed)++
+
+	// Edge 3: Markdown headings and comments never answer.
+	pMd := symbolSearchFixture(t, map[string]string{
+		"docs.md": "# OnlyHeadingSym\n\nOnlyHeadingSym is mentioned here.\n",
+		"code.go": "package p\n\n// OnlyHeadingSym in comment\nvar x = \"OnlyHeadingSym\"\n",
+	})
+	gotMd := searchSymbols(t, pMd, Request{Query: "OnlyHeadingSym"})
+	if len(gotMd.Symbols) != 0 {
+		t.Fatalf("edge3 heading/mention returned: %+v", gotMd.Symbols)
+	}
+	(*edgePassed)++
+
+	// Edge 4: Result limit / budget truncation reports Limited=true.
+	var many strings.Builder
+	many.WriteString("package p\n\n")
+	for j := 0; j < 25; j++ {
+		fmt.Fprintf(&many, "func CapSym_%02d() {}\n", j)
+	}
+	pCap := symbolSearchFixture(t, map[string]string{"many.go": many.String()})
+	gotCap := searchSymbols(t, pCap, Request{Query: "CapSym", Limit: 5})
+	if !gotCap.Limited || len(gotCap.Symbols) != 5 {
+		t.Fatalf("edge4 limit truncation failed: limited=%v len=%d", gotCap.Limited, len(gotCap.Symbols))
+	}
+	(*edgePassed)++
+
+	// Edge 5: Unreadable file or tight wall budget declares gap honestly.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		unDir := t.TempDir()
+		goodFile := filepath.Join(unDir, "good.go")
+		badFile := filepath.Join(unDir, "unreadable.go")
+		testutil.FailErr(t, "write good", os.WriteFile(goodFile, []byte("package p\n\nfunc HealthySym() {}\n"), 0o644))
+		testutil.FailErr(t, "write bad", os.WriteFile(badFile, []byte("package p\n\nfunc HiddenSym() {}\n"), 0o000))
+		t.Cleanup(func() { _ = os.Chmod(badFile, 0o644) })
+		pUn, err := projecttest.CreateWithRoot(context.Background(), projecttest.NewRegistry(t), unDir)
+		testutil.FailErr(t, "create unreadable proj", err)
+		resUn, err := Run(context.Background(), pUn, Request{Query: "HealthySym", Wall: time.Minute, AbbreviationWall: time.Minute}, testDeclarationSearch)
+		testutil.FailErr(t, "run unreadable", err)
+		if len(resUn.Symbols) != 1 || resUn.Symbols[0].Name != "HealthySym" {
+			t.Fatalf("edge5 unreadable sibling suppressed healthy symbol: %+v", resUn.Symbols)
+		}
+	}
+	(*edgePassed)++
 }

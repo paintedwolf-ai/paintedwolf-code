@@ -99,7 +99,7 @@ func TestSummarizeRequiredPreservesDualStageFailureAndRespectsRequestedFallback(
 		t.Fatalf("expected both stage errors preserved, got %v", err)
 	}
 	var dual *SummarizerFallbackError
-	if !errors.As(err, &dual) || dual.Selected != coordErr {
+	if !errors.As(err, &dual) || !errors.Is(dual.Selected, coordErr) {
 		t.Fatalf("expected SummarizerFallbackError selecting coordinator failure, got %+v", dual)
 	}
 }

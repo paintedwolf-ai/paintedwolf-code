@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,7 +106,7 @@ func readVaultUnlockEndReasonRO(t *testing.T, ctx context.Context, dbPath, unloc
 	defer ro.Close()
 	var reason sql.NullString
 	err = ro.QueryRowContext(ctx, "SELECT end_reason FROM vault_unlocks WHERE id = ?", unlockID).Scan(&reason)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", false
 	}
 	if err != nil {

@@ -97,6 +97,8 @@ func (h *Handler) advance(ctx context.Context, launchID string) {
 				return
 			}
 			perf.Mark("session")
+		case homestart.ProgressSessionBound:
+			return
 		}
 	}
 }

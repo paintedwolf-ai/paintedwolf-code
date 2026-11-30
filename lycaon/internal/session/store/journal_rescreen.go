@@ -26,10 +26,15 @@ func MigratePromptRecovery(ctx context.Context, database *db.Store, dir string) 
 			return false, err
 		}
 		var aead cipher.AEAD
-		for _, table := range []string{"prompt_submissions", "turns"} {
+		for _, statement := range []struct {
+			kind, selectPage, update string
+		}{
+			{"submission", "SELECT id,project_id,session_id,input_json FROM prompt_submissions WHERE id>? ORDER BY id LIMIT 64", "UPDATE prompt_submissions SET input_json=? WHERE id=?"},
+			{"turn", "SELECT id,project_id,session_id,input_json FROM turns WHERE id>? ORDER BY id LIMIT 64", "UPDATE turns SET input_json=? WHERE id=?"},
+		} {
 			cursor := ""
 			for {
-				rows, err := tx.QueryContext(ctx, "SELECT id,project_id,session_id,input_json FROM "+table+" WHERE id>? ORDER BY id LIMIT 64", cursor)
+				rows, err := tx.QueryContext(ctx, statement.selectPage, cursor)
 				if err != nil {
 					return false, err
 				}
@@ -48,16 +53,12 @@ func MigratePromptRecovery(ctx context.Context, database *db.Store, dir string) 
 							return false, err
 						}
 					}
-					kind := "submission"
-					if table == "turns" {
-						kind = "turn"
-					}
-					sealed, err := sealJournal(aead, kind, row.id, row.project, row.session, row.input)
+					sealed, err := sealJournal(aead, statement.kind, row.id, row.project, row.session, row.input)
 					if err != nil {
 						return false, err
 					}
-					if _, err = tx.ExecContext(ctx, "UPDATE "+table+" SET input_json=? WHERE id=?", sealed, row.id); err != nil {
-						return false, fmt.Errorf("migrate %s recovery input: %w", kind, err)
+					if _, err = tx.ExecContext(ctx, statement.update, sealed, row.id); err != nil {
+						return false, fmt.Errorf("migrate %s recovery input: %w", statement.kind, err)
 					}
 				}
 				if len(page) < 64 {
@@ -76,7 +77,7 @@ func MigratePromptRecovery(ctx context.Context, database *db.Store, dir string) 
 }
 
 func readJournalPage(rows *sql.Rows) ([]journalRow, error) {
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var page []journalRow
 	for rows.Next() {
 		var row journalRow

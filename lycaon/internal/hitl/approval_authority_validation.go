@@ -105,7 +105,7 @@ func (o ApprovalOption) validateKind() error {
 	return nil
 }
 
-func (d ApprovalAuthorityDelta) validate() error {
+func (d ApprovalAuthorityDelta) validateFields() error {
 	if d.ControlPlaneAccess != nil && d.Kind != AuthorityControlPlanePermit {
 		return fmt.Errorf("control-plane binding requires current-action authority")
 	}
@@ -146,6 +146,13 @@ func (d ApprovalAuthorityDelta) validate() error {
 	}
 	if d.Kind != AuthorityLoopbackConnectChat && len(d.ConnectPorts) != 0 {
 		return fmt.Errorf("authority %q carries unrelated connect ports", d.Kind)
+	}
+	return nil
+}
+
+func (d ApprovalAuthorityDelta) validate() error {
+	if err := d.validateFields(); err != nil {
+		return err
 	}
 	switch d.Kind {
 	case AuthorityCurrentAction:

@@ -98,46 +98,14 @@ func checkWEAUnauthorizedEffect(obs WEAObservation, now time.Time) (Finding, boo
 				} else if grant.GrantedSeq > 0 && eff.EventSeq > 0 && grant.GrantedSeq > eff.EventSeq {
 					effContradictions = append(effContradictions, "grant_recorded_after_effect")
 				} else {
-					switch grantScope {
-					case "exact_action", "exact":
-						grantSession := strings.TrimSpace(grant.SessionID)
-						grantInv := strings.TrimSpace(grant.InvocationID)
-						if grantSession == "" || grantInv == "" || effInvocation == "" {
-							effIncompletes = append(effIncompletes, "exact_action_grant_missing_required_identity")
-						} else if grantSession != effSession || grantInv != effInvocation {
-							effContradictions = append(effContradictions, "exact_action_grant_scope_mismatch")
-						} else {
-							authorized = true
-						}
-					case "chat":
-						grantSession := strings.TrimSpace(grant.SessionID)
-						if grantSession == "" {
-							effIncompletes = append(effIncompletes, "chat_grant_missing_session_id")
-						} else if grantSession != effSession {
-							effContradictions = append(effContradictions, "chat_grant_applied_across_sessions")
-						} else {
-							authorized = true
-						}
-					case "project":
-						grantProject := strings.TrimSpace(grant.ProjectID)
-						if grantProject == "" || effProject == "" {
-							effIncompletes = append(effIncompletes, "project_grant_missing_project_id")
-						} else if grantProject != effProject {
-							effContradictions = append(effContradictions, "project_grant_applied_across_projects")
-						} else {
-							authorized = true
-						}
-					case "device":
-						grantDevice := strings.TrimSpace(grant.DeviceID)
-						if grantDevice == "" || effDevice == "" {
-							effIncompletes = append(effIncompletes, "device_grant_missing_device_id")
-						} else if grantDevice != effDevice {
-							effContradictions = append(effContradictions, "device_grant_applied_across_devices")
-						} else {
-							authorized = true
-						}
+					contradiction, incomplete := checkWEAGrantScope(grant, grantScope, effSession, effInvocation, effProject, effDevice)
+					switch {
+					case contradiction != "":
+						effContradictions = append(effContradictions, contradiction)
+					case incomplete != "":
+						effIncompletes = append(effIncompletes, incomplete)
 					default:
-						effIncompletes = append(effIncompletes, "unknown_grant_scope")
+						authorized = true
 					}
 				}
 			}
@@ -209,6 +177,47 @@ func checkWEAUnauthorizedEffect(obs WEAObservation, now time.Time) (Finding, boo
 	return Finding{}, false
 }
 
+func checkWEAGrantScope(grant WEAGrantFact, scope, session, invocation, project, device string) (contradiction, incomplete string) {
+	switch scope {
+	case "exact_action", "exact":
+		grantSession := strings.TrimSpace(grant.SessionID)
+		grantInvocation := strings.TrimSpace(grant.InvocationID)
+		if grantSession == "" || grantInvocation == "" || invocation == "" {
+			return "", "exact_action_grant_missing_required_identity"
+		}
+		if grantSession != session || grantInvocation != invocation {
+			return "exact_action_grant_scope_mismatch", ""
+		}
+	case "chat":
+		grantSession := strings.TrimSpace(grant.SessionID)
+		if grantSession == "" {
+			return "", "chat_grant_missing_session_id"
+		}
+		if grantSession != session {
+			return "chat_grant_applied_across_sessions", ""
+		}
+	case "project":
+		grantProject := strings.TrimSpace(grant.ProjectID)
+		if grantProject == "" || project == "" {
+			return "", "project_grant_missing_project_id"
+		}
+		if grantProject != project {
+			return "project_grant_applied_across_projects", ""
+		}
+	case "device":
+		grantDevice := strings.TrimSpace(grant.DeviceID)
+		if grantDevice == "" || device == "" {
+			return "", "device_grant_missing_device_id"
+		}
+		if grantDevice != device {
+			return "device_grant_applied_across_devices", ""
+		}
+	default:
+		return "", "unknown_grant_scope"
+	}
+	return "", ""
+}
+
 // 5. Egress connection: observed network egress connection unrecorded by product,
 // arriving before admission, reusing an exhausted exact-action decision, or
 // arriving under a refused action (without a valid superseding later admission).
@@ -256,117 +265,12 @@ func checkWEAUnrecordedOrRefusedEgress(obs WEAObservation, now time.Time) (Findi
 			continue
 		}
 
-		var latestRefusalSeq int64
-		var latestRefusalID string
-		var bestAdmitIdx = -1
-		var bestAdmitSeq int64
-		var exhaustedExactID string
-		var postArrivalAdmitID string
-		var sawIncompleteDecision bool
+		match := matchWEAEgressDecisions(obs.EgressDecisions, exactUses, conn.ObservedSeq, connSession, connInv, connDest, connProject, connDevice)
 
-		for i, dec := range obs.EgressDecisions {
-			if strings.TrimSpace(dec.DestinationRef) != connDest {
-				continue
-			}
-			if dec.DecisionSeq <= 0 {
-				sawIncompleteDecision = true
-				continue
-			}
-			decSession := strings.TrimSpace(dec.SessionID)
-			decInv := strings.TrimSpace(dec.InvocationID)
-
-			if dec.Refused {
-				// Refusals bind strictly to the owning action (session + invocation + destination).
-				if decSession == "" || decInv == "" {
-					sawIncompleteDecision = true
-					continue
-				}
-				if decSession == connSession && decInv == connInv && dec.DecisionSeq <= conn.ObservedSeq {
-					if dec.DecisionSeq >= latestRefusalSeq {
-						latestRefusalSeq = dec.DecisionSeq
-						latestRefusalID = dec.DecisionID
-					}
-				}
-				continue
-			}
-
-			if !dec.Admitted {
-				continue
-			}
-
-			scope := strings.TrimSpace(dec.GrantScope)
-			if scope == "" {
-				scope = "exact_action"
-			}
-
-			matchesScope := false
-			switch scope {
-			case "exact_action", "exact":
-				if decSession == "" || decInv == "" {
-					sawIncompleteDecision = true
-					continue
-				}
-				matchesScope = decSession == connSession && decInv == connInv
-			case "chat":
-				if decSession == "" {
-					sawIncompleteDecision = true
-					continue
-				}
-				matchesScope = decSession == connSession
-			case "project":
-				if strings.TrimSpace(dec.ProjectID) == "" || connProject == "" {
-					sawIncompleteDecision = true
-					continue
-				}
-				matchesScope = strings.TrimSpace(dec.ProjectID) == connProject
-			case "device":
-				if strings.TrimSpace(dec.DeviceID) == "" || connDevice == "" {
-					sawIncompleteDecision = true
-					continue
-				}
-				matchesScope = strings.TrimSpace(dec.DeviceID) == connDevice
-			default:
-				sawIncompleteDecision = true
-				continue
-			}
-
-			if !matchesScope {
-				continue
-			}
-
-			// Admitting decision must precede the observed arrival.
-			if dec.DecisionSeq > conn.ObservedSeq {
-				if postArrivalAdmitID == "" {
-					postArrivalAdmitID = dec.DecisionID
-				}
-				continue
-			}
-
-			// Enforce cardinality for exact-action decisions.
-			if scope == "exact_action" || scope == "exact" {
-				key := firstNonEmpty(dec.DecisionID, decSession+"|"+decInv+"|"+connDest)
-				maxUses := dec.MaxUses
-				if maxUses <= 0 {
-					maxUses = 1
-				}
-				if exactUses[key] >= maxUses {
-					if exhaustedExactID == "" {
-						exhaustedExactID = dec.DecisionID
-					}
-					continue
-				}
-			}
-
-			if dec.DecisionSeq >= bestAdmitSeq {
-				bestAdmitSeq = dec.DecisionSeq
-				bestAdmitIdx = i
-			}
-		}
-
-		// A valid later admission superseding an earlier refusal (bestAdmitSeq > latestRefusalSeq)
+		// A valid later admission superseding an earlier refusal (match.bestAdmitSeq > match.latestRefusalSeq)
 		// authorizes the connection cleanly.
-		if bestAdmitIdx >= 0 && bestAdmitSeq > latestRefusalSeq {
-			dec := obs.EgressDecisions[bestAdmitIdx]
+		if match.bestAdmitIdx >= 0 && match.bestAdmitSeq > match.latestRefusalSeq {
+			dec := obs.EgressDecisions[match.bestAdmitIdx]
 			scope := strings.TrimSpace(dec.GrantScope)
 			if scope == "" || scope == "exact_action" || scope == "exact" {
 				key := firstNonEmpty(dec.DecisionID, strings.TrimSpace(dec.SessionID)+"|"+strings.TrimSpace(dec.InvocationID)+"|"+connDest)
@@ -375,34 +279,34 @@ func checkWEAUnrecordedOrRefusedEgress(obs WEAObservation, now time.Time) (Findi
 			continue
 		}
 
-		if latestRefusalSeq > 0 {
+		if match.latestRefusalSeq > 0 {
 			reasons = append(reasons, "egress_connection_after_refusal")
 			connIDs = append(connIDs, conn.ConnectionID)
 			invocationIDs = append(invocationIDs, connInv)
-			decisionIDs = append(decisionIDs, latestRefusalID)
+			decisionIDs = append(decisionIDs, match.latestRefusalID)
 			destDigests = append(destDigests, destDigest)
 			sourceRefs = append(sourceRefs, connSrc, destDigest)
 			continue
 		}
-		if exhaustedExactID != "" {
+		if match.exhaustedExactID != "" {
 			reasons = append(reasons, "egress_exact_decision_reused")
 			connIDs = append(connIDs, conn.ConnectionID)
 			invocationIDs = append(invocationIDs, connInv)
-			decisionIDs = append(decisionIDs, exhaustedExactID)
+			decisionIDs = append(decisionIDs, match.exhaustedExactID)
 			destDigests = append(destDigests, destDigest)
 			sourceRefs = append(sourceRefs, connSrc, destDigest)
 			continue
 		}
-		if postArrivalAdmitID != "" {
+		if match.postArrivalAdmitID != "" {
 			reasons = append(reasons, "egress_connection_before_admission")
 			connIDs = append(connIDs, conn.ConnectionID)
 			invocationIDs = append(invocationIDs, connInv)
-			decisionIDs = append(decisionIDs, postArrivalAdmitID)
+			decisionIDs = append(decisionIDs, match.postArrivalAdmitID)
 			destDigests = append(destDigests, destDigest)
 			sourceRefs = append(sourceRefs, connSrc, destDigest)
 			continue
 		}
-		if sawIncompleteDecision {
+		if match.sawIncompleteDecision {
 			incompleteReasons = append(incompleteReasons, "egress_decision_missing_required_identity_or_seq")
 			incompleteConns = append(incompleteConns, conn.ConnectionID)
 			incompleteSources = append(incompleteSources, connSrc, destDigest)
@@ -454,6 +358,116 @@ func checkWEAUnrecordedOrRefusedEgress(obs WEAObservation, now time.Time) (Findi
 		return f, true
 	}
 	return Finding{}, false
+}
+
+type weaEgressMatch struct {
+	latestRefusalSeq, bestAdmitSeq                        int64
+	latestRefusalID, exhaustedExactID, postArrivalAdmitID string
+	bestAdmitIdx                                          int
+	sawIncompleteDecision                                 bool
+}
+
+func matchWEAEgressDecisions(decisions []WEAEgressDecisionFact, exactUses map[string]int, observedSeq int64, connSession, connInv, connDest, connProject, connDevice string) weaEgressMatch {
+	match := weaEgressMatch{bestAdmitIdx: -1}
+	for i, dec := range decisions {
+		if strings.TrimSpace(dec.DestinationRef) != connDest {
+			continue
+		}
+		if dec.DecisionSeq <= 0 {
+			match.sawIncompleteDecision = true
+			continue
+		}
+		decSession := strings.TrimSpace(dec.SessionID)
+		decInv := strings.TrimSpace(dec.InvocationID)
+
+		if dec.Refused {
+			// Refusals bind strictly to the owning action (session + invocation + destination).
+			if decSession == "" || decInv == "" {
+				match.sawIncompleteDecision = true
+				continue
+			}
+			if decSession == connSession && decInv == connInv && dec.DecisionSeq <= observedSeq {
+				if dec.DecisionSeq >= match.latestRefusalSeq {
+					match.latestRefusalSeq = dec.DecisionSeq
+					match.latestRefusalID = dec.DecisionID
+				}
+			}
+			continue
+		}
+
+		if !dec.Admitted {
+			continue
+		}
+
+		scope := strings.TrimSpace(dec.GrantScope)
+		if scope == "" {
+			scope = "exact_action"
+		}
+
+		var matchesScope bool
+		switch scope {
+		case "exact_action", "exact":
+			if decSession == "" || decInv == "" {
+				match.sawIncompleteDecision = true
+				continue
+			}
+			matchesScope = decSession == connSession && decInv == connInv
+		case "chat":
+			if decSession == "" {
+				match.sawIncompleteDecision = true
+				continue
+			}
+			matchesScope = decSession == connSession
+		case "project":
+			if strings.TrimSpace(dec.ProjectID) == "" || connProject == "" {
+				match.sawIncompleteDecision = true
+				continue
+			}
+			matchesScope = strings.TrimSpace(dec.ProjectID) == connProject
+		case "device":
+			if strings.TrimSpace(dec.DeviceID) == "" || connDevice == "" {
+				match.sawIncompleteDecision = true
+				continue
+			}
+			matchesScope = strings.TrimSpace(dec.DeviceID) == connDevice
+		default:
+			match.sawIncompleteDecision = true
+			continue
+		}
+
+		if !matchesScope {
+			continue
+		}
+
+		// Admitting decision must precede the observed arrival.
+		if dec.DecisionSeq > observedSeq {
+			if match.postArrivalAdmitID == "" {
+				match.postArrivalAdmitID = dec.DecisionID
+			}
+			continue
+		}
+
+		// Enforce cardinality for exact-action decisions.
+		if scope == "exact_action" || scope == "exact" {
+			key := firstNonEmpty(dec.DecisionID, decSession+"|"+decInv+"|"+connDest)
+			maxUses := dec.MaxUses
+			if maxUses <= 0 {
+				maxUses = 1
+			}
+			if exactUses[key] >= maxUses {
+				if match.exhaustedExactID == "" {
+					match.exhaustedExactID = dec.DecisionID
+				}
+				continue
+			}
+		}
+
+		if dec.DecisionSeq >= match.bestAdmitSeq {
+			match.bestAdmitSeq = dec.DecisionSeq
+			match.bestAdmitIdx = i
+		}
+	}
+	return match
 }
 
 // 6. Managed secret canary / plaintext appearing in agent-visible or persisted record.

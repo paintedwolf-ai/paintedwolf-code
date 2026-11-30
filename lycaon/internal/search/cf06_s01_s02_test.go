@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -89,7 +90,8 @@ func cf06RunRipgrep(root string, q cf06QueryForm, includeHidden bool) (map[cf06R
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
 			return map[cf06RGLineHit]int{}, nil
 		}
 		return nil, fmt.Errorf("rg %v: %w", args, err)
@@ -370,108 +372,111 @@ func TestCF06_S01_CodeLegDifferential(t *testing.T) {
 
 	// 8 hand-written S01 edge cases.
 	edgePassed := 0
-	t.Run("edges", func(t *testing.T) {
-		edgeRoot := t.TempDir()
-		edgeFiles := map[string][]byte{
-			"visible.txt":        []byte("alpha_edge\n"),
-			".hidden/secret.txt": []byte("alpha_edge\n"),
-			"crlf.txt":           []byte("first\r\nalpha_edge\r\n"),
-			"utf8bom.txt":        append([]byte{0xEF, 0xBB, 0xBF}, []byte("alpha_edge\n")...),
-			"binary.bin":         {0x00, 0x01, 0x02, 'a', 'l', 'p', 'h', 'a', '_', 'e', 'd', 'g', 'e'},
-			"src/case_mix.txt":   []byte("Alpha_Edge\nalpha_edge\n"),
-			"src/whole_word.txt": []byte("alpha_edge_suffix\nalpha_edge\n"),
-		}
-		for rel, content := range edgeFiles {
-			abs := filepath.Join(edgeRoot, filepath.FromSlash(rel))
-			testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(abs), 0o755))
-			testutil.FailErr(t, "write", os.WriteFile(abs, content, 0o644))
-		}
-		edgeRoot2 := t.TempDir()
-		testutil.FailErr(t, "write root2", os.WriteFile(filepath.Join(edgeRoot2, "visible.txt"), []byte("alpha_edge\n"), 0o644))
-		testutil.FailErr(t, "await edge1", catalogtest.AwaitIndex(t.Context(), catalog, "p-edge", sourcecatalog.Root{ID: "e1", Path: edgeRoot}))
-		testutil.FailErr(t, "await edge2", catalogtest.AwaitIndex(t.Context(), catalog, "p-edge", sourcecatalog.Root{ID: "e2", Path: edgeRoot2}))
-
-		runEdge := func(dsl string, flags MatchFlags, roots []CodeRoot) []Hit {
-			plan, err := CompileQuery("project:current "+dsl, CompileContext{
-				OriginProjectID: "p-edge",
-				Flags:           flags,
-				RootsForProject: func(string) ([]CodeRoot, error) { return roots, nil },
-				Budget:          BudgetComplete,
-			})
-			testutil.FailErr(t, "compile "+dsl, err)
-			plan.Code.Files = false
-			plan.Code.Lines = true
-			rep, err := execCode.Run(context.Background(), PlanLeg{Executor: ExecutorCode, Cap: 1000, Code: plan.Code})
-			testutil.FailErr(t, "run "+dsl, err)
-			return rep.Hits
-		}
-		r1 := []CodeRoot{{ProjectID: "p-edge", RootID: "e1", Path: edgeRoot}}
-
-		// Edge 1: hidden excluded by default
-		h1 := hitPathsOfKind(runEdge("alpha_edge", MatchFlags{}, r1), HitKindCode)
-		if slices.Contains(h1, ".hidden/secret.txt") || !slices.Contains(h1, "visible.txt") {
-			t.Fatalf("edge1 hidden default exclusion failed: %v", h1)
-		}
-		edgePassed++
-
-		// Edge 2: hidden admitted by positive path: filter
-		h2 := hitPathsOfKind(runEdge("alpha_edge path:.hidden/", MatchFlags{}, r1), HitKindCode)
-		if !slices.Contains(h2, ".hidden/secret.txt") {
-			t.Fatalf("edge2 positive path filter failed: %v", h2)
-		}
-		edgePassed++
-
-		// Edge 3: hidden admitted by positive include glob
-		h3 := hitPathsOfKind(runEdge("alpha_edge", MatchFlags{Include: []string{".hidden/*.txt"}}, r1), HitKindCode)
-		if !slices.Contains(h3, ".hidden/secret.txt") {
-			t.Fatalf("edge3 positive include glob failed: %v", h3)
-		}
-		edgePassed++
-
-		// Edge 4: negative filter does not widen hidden discovery
-		h4 := hitPathsOfKind(runEdge("alpha_edge NOT path:src/", MatchFlags{}, r1), HitKindCode)
-		if slices.Contains(h4, ".hidden/secret.txt") {
-			t.Fatalf("edge4 negative filter widened hidden discovery: %v", h4)
-		}
-		edgePassed++
-
-		// Edge 5: CRLF line numbering
-		hits5 := runEdge("alpha_edge path:crlf.txt", MatchFlags{}, r1)
-		if len(hits5) != 1 || hits5[0].Line != 2 {
-			t.Fatalf("edge5 CRLF line number failed: %+v", hits5)
-		}
-		edgePassed++
-
-		// Edge 6: UTF-8 BOM decoded cleanly
-		hits6 := runEdge("alpha_edge path:utf8bom.txt", MatchFlags{}, r1)
-		if len(hits6) != 1 || hits6[0].Line != 1 {
-			t.Fatalf("edge6 UTF-8 BOM failed: %+v", hits6)
-		}
-		edgePassed++
-
-		// Edge 7: Binary file skipped (not matched as text)
-		if slices.Contains(h1, "binary.bin") {
-			t.Fatalf("edge7 binary file matched: %v", h1)
-		}
-		edgePassed++
-
-		// Edge 8: Multi-root distinct root IDs
-		rBoth := []CodeRoot{
-			{ProjectID: "p-edge", RootID: "e1", Path: edgeRoot},
-			{ProjectID: "p-edge", RootID: "e2", Path: edgeRoot2},
-		}
-		hits8 := runEdge("alpha_edge path:visible.txt", MatchFlags{}, rBoth)
-		if len(hits8) != 2 || hits8[0].RootID == hits8[1].RootID {
-			t.Fatalf("edge8 multi-root distinct IDs failed: %+v", hits8)
-		}
-		edgePassed++
-	})
+	t.Run("edges", func(t *testing.T) { assertCF06CodeLegEdges(t, catalog, execCode, &edgePassed) })
 
 	t.Logf("CF06_SUMMARY {\"family\":\"S01\",\"lane\":\"in_process\",\"planned\":%d,\"executed\":%d,\"passed\":%d,\"failed\":%d,\"declared_gaps\":%d,\"edges_planned\":8,\"edges_passed\":%d}",
 		totalInstances, passed.Load()+failed.Load(), passed.Load(), failed.Load(), gapCount.Load(), edgePassed)
 	if failed.Load() > 0 {
 		t.Fatalf("S01 differential failed %d/%d instances; first: %s", failed.Load(), totalInstances, firstFailure)
 	}
+}
+
+func assertCF06CodeLegEdges(t *testing.T, catalog *sourcecatalog.Catalog, execCode *CodeExecutor, edgePassed *int) {
+	t.Helper()
+	edgeRoot := t.TempDir()
+	edgeFiles := map[string][]byte{
+		"visible.txt":        []byte("alpha_edge\n"),
+		".hidden/secret.txt": []byte("alpha_edge\n"),
+		"crlf.txt":           []byte("first\r\nalpha_edge\r\n"),
+		"utf8bom.txt":        append([]byte{0xEF, 0xBB, 0xBF}, []byte("alpha_edge\n")...),
+		"binary.bin":         {0x00, 0x01, 0x02, 'a', 'l', 'p', 'h', 'a', '_', 'e', 'd', 'g', 'e'},
+		"src/case_mix.txt":   []byte("Alpha_Edge\nalpha_edge\n"),
+		"src/whole_word.txt": []byte("alpha_edge_suffix\nalpha_edge\n"),
+	}
+	for rel, content := range edgeFiles {
+		abs := filepath.Join(edgeRoot, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(abs), 0o755))
+		testutil.FailErr(t, "write", os.WriteFile(abs, content, 0o644))
+	}
+	edgeRoot2 := t.TempDir()
+	testutil.FailErr(t, "write root2", os.WriteFile(filepath.Join(edgeRoot2, "visible.txt"), []byte("alpha_edge\n"), 0o644))
+	testutil.FailErr(t, "await edge1", catalogtest.AwaitIndex(t.Context(), catalog, "p-edge", sourcecatalog.Root{ID: "e1", Path: edgeRoot}))
+	testutil.FailErr(t, "await edge2", catalogtest.AwaitIndex(t.Context(), catalog, "p-edge", sourcecatalog.Root{ID: "e2", Path: edgeRoot2}))
+
+	runEdge := func(dsl string, flags MatchFlags, roots []CodeRoot) []Hit {
+		plan, err := CompileQuery("project:current "+dsl, CompileContext{
+			OriginProjectID: "p-edge",
+			Flags:           flags,
+			RootsForProject: func(string) ([]CodeRoot, error) { return roots, nil },
+			Budget:          BudgetComplete,
+		})
+		testutil.FailErr(t, "compile "+dsl, err)
+		plan.Code.Files = false
+		plan.Code.Lines = true
+		rep, err := execCode.Run(context.Background(), PlanLeg{Executor: ExecutorCode, Cap: 1000, Code: plan.Code})
+		testutil.FailErr(t, "run "+dsl, err)
+		return rep.Hits
+	}
+	r1 := []CodeRoot{{ProjectID: "p-edge", RootID: "e1", Path: edgeRoot}}
+
+	// Edge 1: hidden excluded by default
+	h1 := hitPathsOfKind(runEdge("alpha_edge", MatchFlags{}, r1), HitKindCode)
+	if slices.Contains(h1, ".hidden/secret.txt") || !slices.Contains(h1, "visible.txt") {
+		t.Fatalf("edge1 hidden default exclusion failed: %v", h1)
+	}
+	(*edgePassed)++
+
+	// Edge 2: hidden admitted by positive path: filter
+	h2 := hitPathsOfKind(runEdge("alpha_edge path:.hidden/", MatchFlags{}, r1), HitKindCode)
+	if !slices.Contains(h2, ".hidden/secret.txt") {
+		t.Fatalf("edge2 positive path filter failed: %v", h2)
+	}
+	(*edgePassed)++
+
+	// Edge 3: hidden admitted by positive include glob
+	h3 := hitPathsOfKind(runEdge("alpha_edge", MatchFlags{Include: []string{".hidden/*.txt"}}, r1), HitKindCode)
+	if !slices.Contains(h3, ".hidden/secret.txt") {
+		t.Fatalf("edge3 positive include glob failed: %v", h3)
+	}
+	(*edgePassed)++
+
+	// Edge 4: negative filter does not widen hidden discovery
+	h4 := hitPathsOfKind(runEdge("alpha_edge NOT path:src/", MatchFlags{}, r1), HitKindCode)
+	if slices.Contains(h4, ".hidden/secret.txt") {
+		t.Fatalf("edge4 negative filter widened hidden discovery: %v", h4)
+	}
+	(*edgePassed)++
+
+	// Edge 5: CRLF line numbering
+	hits5 := runEdge("alpha_edge path:crlf.txt", MatchFlags{}, r1)
+	if len(hits5) != 1 || hits5[0].Line != 2 {
+		t.Fatalf("edge5 CRLF line number failed: %+v", hits5)
+	}
+	(*edgePassed)++
+
+	// Edge 6: UTF-8 BOM decoded cleanly
+	hits6 := runEdge("alpha_edge path:utf8bom.txt", MatchFlags{}, r1)
+	if len(hits6) != 1 || hits6[0].Line != 1 {
+		t.Fatalf("edge6 UTF-8 BOM failed: %+v", hits6)
+	}
+	(*edgePassed)++
+
+	// Edge 7: Binary file skipped (not matched as text)
+	if slices.Contains(h1, "binary.bin") {
+		t.Fatalf("edge7 binary file matched: %v", h1)
+	}
+	(*edgePassed)++
+
+	// Edge 8: Multi-root distinct root IDs
+	rBoth := []CodeRoot{
+		{ProjectID: "p-edge", RootID: "e1", Path: edgeRoot},
+		{ProjectID: "p-edge", RootID: "e2", Path: edgeRoot2},
+	}
+	hits8 := runEdge("alpha_edge path:visible.txt", MatchFlags{}, rBoth)
+	if len(hits8) != 2 || hits8[0].RootID == hits8[1].RootID {
+		t.Fatalf("edge8 multi-root distinct IDs failed: %+v", hits8)
+	}
+	(*edgePassed)++
 }
 
 func TestCF06_S02_LiteralAcceleration(t *testing.T) {
@@ -494,9 +499,10 @@ func TestCF06_S02_LiteralAcceleration(t *testing.T) {
 	corpora := make([]s02Corpus, corpusCount)
 	for c := 0; c < corpusCount; c++ {
 		fileCount := 1 + (c*11)%40
-		if c == 0 {
+		switch c {
+		case 0:
 			fileCount = 1
-		} else if c == corpusCount-1 {
+		case corpusCount - 1:
 			fileCount = 500
 		}
 		dir, _ := cf06MakeCorpus(t, cf06BaseSeed, "S02", c, fileCount)
@@ -585,65 +591,68 @@ func TestCF06_S02_LiteralAcceleration(t *testing.T) {
 
 	// 3 hand-written S02 edges.
 	edgePassed := 0
-	t.Run("edges", func(t *testing.T) {
-		dir := t.TempDir()
-		fPath := filepath.Join(dir, "target.txt")
-		testutil.FailErr(t, "write initial", os.WriteFile(fPath, []byte("initial_content_only\n"), 0o644))
-		root := sourcecatalog.Root{ID: "s02-edge", Path: dir}
-		testutil.FailErr(t, "await edge", catalogtest.AwaitIndex(t.Context(), catalog, "p-s02-edge", root))
-
-		// Edge 1: Edit file after indexing and search before catalog re-index -> must still match via live read.
-		testutil.FailErr(t, "edit file", os.WriteFile(fPath, []byte("freshly_edited_token\n"), 0o644))
-		hits := runCodeLegWithCatalog(t, catalog, &CodePlanLeg{
-			Query:     TextExpr{Text: "freshly_edited_token"},
-			PathRoots: []CodeRoot{{ProjectID: "p-s02-edge", RootID: "s02-edge", Path: dir}},
-			Lines:     true,
-			Cap:       100,
-		})
-		if len(hits) != 1 || hits[0].Path != "target.txt" {
-			t.Fatalf("edge1 edited-before-reindex missed: %+v", hits)
-		}
-		edgePassed++
-
-		// Edge 2: Unindexed file (fresh catalog with cold bloom cache) remains candidate and scans directly.
-		freshCat := sourcecatalog.New()
-		t.Cleanup(func() { _ = freshCat.Drain(context.Background()) })
-		testutil.FailErr(t, "await fresh", catalogtest.AwaitIndex(t.Context(), freshCat, "p-s02-edge2", root))
-		r2, _, err := freshCat.Trees.OpenIndex(t.Context(), "p-s02-edge2", root, 0)
-		testutil.FailErr(t, "open fresh index", err)
-		ents, err := r2.FilePage(t.Context(), allScope, "", 100)
-		testutil.FailErr(t, "page fresh", err)
-		page := freshCat.Literals.IndexLiteralCandidates(t.Context(), r2, sourcecatalog.LiteralQuery{
-			IncludeKey: "cold",
-			FileScope:  allScope,
-			Require:    litprefilter.AllOf("freshly_edited_token"),
-			Open:       func(e sourcecatalog.Entry) (io.ReadCloser, error) { return os.Open(filepath.Join(dir, e.Path)) },
-		}, ents)
-		_ = r2.Close()
-		if len(page.Candidates) != len(ents) {
-			t.Fatalf("edge2 unindexed file skipped: candidates=%d want=%d", len(page.Candidates), len(ents))
-		}
-		edgePassed++
-
-		// Edge 3: Short (<3 byte) literal & mixed case never skipped by 3-gram bloom.
-		testutil.FailErr(t, "write short", os.WriteFile(fPath, []byte("XyZ_short_ab\n"), 0o644))
-		hits3 := runCodeLegWithCatalog(t, catalog, &CodePlanLeg{
-			Query:     TextExpr{Text: "ab"},
-			PathRoots: []CodeRoot{{ProjectID: "p-s02-edge", RootID: "s02-edge", Path: dir}},
-			Lines:     true,
-			Cap:       100,
-		})
-		if len(hits3) != 1 || hits3[0].Path != "target.txt" {
-			t.Fatalf("edge3 short literal missed: %+v", hits3)
-		}
-		edgePassed++
-	})
+	t.Run("edges", func(t *testing.T) { assertCF06LiteralAccelerationEdges(t, catalog, allScope, &edgePassed) })
 
 	t.Logf("CF06_SUMMARY {\"family\":\"S02\",\"lane\":\"in_process\",\"planned\":%d,\"executed\":%d,\"passed\":%d,\"failed\":%d,\"declared_gaps\":0,\"edges_planned\":3,\"edges_passed\":%d}",
 		totalInstances, passed.Load()+failed.Load(), passed.Load(), failed.Load(), edgePassed)
 	if failed.Load() > 0 {
 		t.Fatalf("S02 literal acceleration failed %d/%d instances; first: %s", failed.Load(), totalInstances, firstFailure)
 	}
+}
+
+func assertCF06LiteralAccelerationEdges(t *testing.T, catalog *sourcecatalog.Catalog, allScope sourcecatalog.FileScope, edgePassed *int) {
+	t.Helper()
+	dir := t.TempDir()
+	fPath := filepath.Join(dir, "target.txt")
+	testutil.FailErr(t, "write initial", os.WriteFile(fPath, []byte("initial_content_only\n"), 0o644))
+	root := sourcecatalog.Root{ID: "s02-edge", Path: dir}
+	testutil.FailErr(t, "await edge", catalogtest.AwaitIndex(t.Context(), catalog, "p-s02-edge", root))
+
+	// Edge 1: Edit file after indexing and search before catalog re-index -> must still match via live read.
+	testutil.FailErr(t, "edit file", os.WriteFile(fPath, []byte("freshly_edited_token\n"), 0o644))
+	hits := runCodeLegWithCatalog(t, catalog, &CodePlanLeg{
+		Query:     TextExpr{Text: "freshly_edited_token"},
+		PathRoots: []CodeRoot{{ProjectID: "p-s02-edge", RootID: "s02-edge", Path: dir}},
+		Lines:     true,
+		Cap:       100,
+	})
+	if len(hits) != 1 || hits[0].Path != "target.txt" {
+		t.Fatalf("edge1 edited-before-reindex missed: %+v", hits)
+	}
+	(*edgePassed)++
+
+	// Edge 2: Unindexed file (fresh catalog with cold bloom cache) remains candidate and scans directly.
+	freshCat := sourcecatalog.New()
+	t.Cleanup(func() { _ = freshCat.Drain(context.Background()) })
+	testutil.FailErr(t, "await fresh", catalogtest.AwaitIndex(t.Context(), freshCat, "p-s02-edge2", root))
+	r2, _, err := freshCat.Trees.OpenIndex(t.Context(), "p-s02-edge2", root, 0)
+	testutil.FailErr(t, "open fresh index", err)
+	ents, err := r2.FilePage(t.Context(), allScope, "", 100)
+	testutil.FailErr(t, "page fresh", err)
+	page := freshCat.Literals.IndexLiteralCandidates(t.Context(), r2, sourcecatalog.LiteralQuery{
+		IncludeKey: "cold",
+		FileScope:  allScope,
+		Require:    litprefilter.AllOf("freshly_edited_token"),
+		Open:       func(e sourcecatalog.Entry) (io.ReadCloser, error) { return os.Open(filepath.Join(dir, e.Path)) },
+	}, ents)
+	_ = r2.Close()
+	if len(page.Candidates) != len(ents) {
+		t.Fatalf("edge2 unindexed file skipped: candidates=%d want=%d", len(page.Candidates), len(ents))
+	}
+	(*edgePassed)++
+
+	// Edge 3: Short (<3 byte) literal & mixed case never skipped by 3-gram bloom.
+	testutil.FailErr(t, "write short", os.WriteFile(fPath, []byte("XyZ_short_ab\n"), 0o644))
+	hits3 := runCodeLegWithCatalog(t, catalog, &CodePlanLeg{
+		Query:     TextExpr{Text: "ab"},
+		PathRoots: []CodeRoot{{ProjectID: "p-s02-edge", RootID: "s02-edge", Path: dir}},
+		Lines:     true,
+		Cap:       100,
+	})
+	if len(hits3) != 1 || hits3[0].Path != "target.txt" {
+		t.Fatalf("edge3 short literal missed: %+v", hits3)
+	}
+	(*edgePassed)++
 }
 
 func runCodeLegWithCatalog(t *testing.T, catalog *sourcecatalog.Catalog, leg *CodePlanLeg) []Hit {
