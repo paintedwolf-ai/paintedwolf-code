@@ -10,11 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/modelstore"
 )
 
+type requestAdmission struct {
+	prepared *preparedPrompt
+	deadline time.Time
+}
+
 // acquireGeneration waits for transient memory pressure without holding the
 // runtime gate, so a person can cancel the turn or change the selection.
-func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, maximum int, priority inference.Priority, timing *attemptTiming, begin func(context.Context, measuredResult) (*progressCursor, error)) (context.Context, func(), *progressCursor, error) {
-	var prepared *preparedPrompt
-	var deadline time.Time
+func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, maximum int, priority inference.Priority, timing *attemptTiming, a *requestAdmission, begin func(context.Context, measuredResult) (*progressCursor, error)) (context.Context, func(), *progressCursor, error) {
 	for {
 		work, release, err := p.acquireRequest(ctx, priority)
 		if err != nil {
@@ -23,12 +26,12 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if timing != nil {
 			timing.acquired = time.Now()
 		}
-		if prepared == nil {
-			prepared, err = p.preflight(work, model, render)
+		if a.prepared == nil {
+			a.prepared, err = p.preflight(work, model, render)
 		} else {
 			var current modelstore.Selection
 			current, err = p.config.ModelStore.Selection()
-			if err == nil && !sameSelection(current, prepared.selection) {
+			if err == nil && !sameSelection(current, a.prepared.selection) {
 				err = ErrSelectionChanged
 			}
 		}
@@ -36,6 +39,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			release()
 			return nil, nil, nil, err
 		}
+		prepared := a.prepared
 		minimum := prepared.measurement.InputTokens + maximum
 		if maximum <= 0 || minimum > p.config.ContextLimit {
 			release()
@@ -77,22 +81,30 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if probeFailed {
 			capacity = &liveLoadError{}
 		}
-		state := p.publishWaitingForMemory(err)
-		release()
-		if deadline.IsZero() {
-			deadline = time.Now().Add(foregroundMemoryWait)
-		}
-		if err := p.waitForLiveMemory(ctx, prepared.selection, capacity, deadline, warning); err != nil {
-			if errors.Is(err, ErrMemoryPressureTimeout) {
-				p.readiness.CompareAndSwap(state, &Readiness{State: "insufficient_memory", Action: "retry", Detail: err.Error()})
-			} else if errors.Is(err, ErrMemoryProbe) {
-				p.readiness.CompareAndSwap(state, &Readiness{State: "unavailable", Action: "retry", Detail: err.Error()})
-			} else {
-				p.readiness.CompareAndSwap(state, &Readiness{State: "idle", Action: "retry", Detail: err.Error()})
-			}
+		if err := a.wait(ctx, p, release, err, capacity, warning); err != nil {
 			return nil, nil, nil, err
 		}
 	}
+}
+
+func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(), reason error, capacity *liveLoadError, warning *warningEnvelope) error {
+	waiting := p.publishWaitingForMemory(reason)
+	release()
+	if a.deadline.IsZero() {
+		a.deadline = time.Now().Add(foregroundMemoryWait)
+	}
+	err := p.waitForLiveMemory(ctx, a.prepared.selection, capacity, a.deadline, warning)
+	if err != nil {
+		state := ReadinessState("idle")
+		switch {
+		case errors.Is(err, ErrMemoryPressureTimeout):
+			state = "insufficient_memory"
+		case errors.Is(err, ErrMemoryProbe):
+			state = "unavailable"
+		}
+		p.readiness.CompareAndSwap(waiting, &Readiness{State: state, Action: "retry", Detail: err.Error()})
+	}
+	return err
 }
 
 const foregroundMemoryWait = 2 * time.Minute
