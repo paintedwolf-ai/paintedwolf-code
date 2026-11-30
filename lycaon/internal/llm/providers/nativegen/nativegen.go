@@ -152,6 +152,7 @@ func (p *Runtime) Close() error {
 }
 
 func (p *Runtime) unload(ctx context.Context) {
+	p.pressureSamples = 0
 	p.prepared = nil
 	if p.loaded != nil {
 		if p.config.Backend == "mlx" {
