@@ -141,6 +141,7 @@ func TestRepairReusesVerifiedPayloadWhenSeedPayloadIsDamaged(t *testing.T) {
 
 func TestKilledMLXRunnerRequiresOneExplicitRepair(t *testing.T) {
 	_, runtime := fixtureProviderBackend(t, "mlx")
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) { return inference.LiveMemory{AvailableBytes: 8 << 30}, nil }
 	testutil.FailErr(t, "warm signed revision", runtime.WarmSelected(t.Context()))
 	child := runtime.loaded.process
 	child.kill()
