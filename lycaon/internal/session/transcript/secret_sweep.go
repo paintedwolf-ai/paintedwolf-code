@@ -5,12 +5,34 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ApplyTrackedUserMessage publishes a managed reference for an unchanged opening message.
+func (m *Service) ApplyTrackedUserMessage(ctx context.Context, sessionID string, before, tracked api.Message) error {
+	existing, err := m.transcriptStore.GetMessage(ctx, sessionID, before.ID)
+	if err != nil {
+		return err
+	}
+	if existing.Origin != api.MessageOriginUser || existing.Content != before.Content ||
+		!slices.Equal(existing.ContentParts, before.ContentParts) {
+		return nil
+	}
+	existing.Content, existing.ContentParts = tracked.Content, tracked.ContentParts
+	existing.HostSecretRedaction = tracked.HostSecretRedaction
+	existing.Seq++
+	stored, err := m.transcriptStore.ReplaceScreenedMessage(ctx, sessionID, existing.ID, existing)
+	if err != nil {
+		return err
+	}
+	m.PublishPatch(ctx, sessionID, stored)
+	return nil
+}
 
 var secretSweepLog = slog.With("component", "secret_sweep")
 

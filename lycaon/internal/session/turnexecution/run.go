@@ -242,6 +242,14 @@ func (m *Service) executePromptRun(
 	}
 	finishPreparing()
 
+	if !hostTurn && in.Recovery == nil && openingMessageID != "" && userPrompt != "" {
+		ctx = llm.WithOpeningUserScreen(ctx, sessionID, sess.ProjectID, api.Message{
+			ID: openingMessageID, Content: strings.TrimSpace(in.Text), ContentParts: in.ContentParts,
+		}, func(ctx context.Context, before, tracked api.Message) error {
+			return m.Transcript.ApplyTrackedUserMessage(ctx, sessionID, before, tracked)
+		})
+	}
+
 	result, err := m.Coordinator.RunPrompt(ctx, promptloop.PromptRunInput{
 		SessionID:    sessionID,
 		TurnID:       turn.Turn.ID,
