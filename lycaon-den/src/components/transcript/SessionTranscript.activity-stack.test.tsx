@@ -506,8 +506,9 @@ describe("SessionTranscript stacked activity groups", () => {
     expect(approvalChicklet?.textContent).toContain("Allowed");
     expect(cards[1]!.querySelector('[data-testid="activity-span-card"]')?.getAttribute("data-status")).toBe("done");
     fireEvent.click(cards[1]!.querySelector<HTMLButtonElement>('[data-testid="activity-span-card"] button')!);
-    expect(cards[1]!.querySelector('[data-tool-call-id="call-122"]')?.getAttribute("data-status")).toBe("error");
-    expect(cards[1]!.textContent).toContain("Failed");
+    const rejectedCommand = cards[1]!.querySelector('[data-tool-call-id="call-122"]');
+    expect(rejectedCommand?.getAttribute("data-status")).toBe("error");
+    expect(rejectedCommand?.textContent).toContain("Did not complete");
 
     expect(cards[2]!.querySelector('[data-testid="activity-span-card"]')?.getAttribute("data-status")).toBe("done");
     expect(cards[2]!.textContent).toContain("1 wait");
