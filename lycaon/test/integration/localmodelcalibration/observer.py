@@ -61,6 +61,11 @@ try:
             record.write(json.dumps(observation) + "\n")
             sys.stdout.buffer.write(response)
             sys.stdout.buffer.flush()
+            if cmd["method"] == "shutdown" and reply["status"] == "ok":
+                break
 finally:
     proc.stdin.close()
-    proc.wait()
+    exit_code = proc.wait()
+
+if exit_code:
+    sys.exit(exit_code if exit_code > 0 else 128 - exit_code)
