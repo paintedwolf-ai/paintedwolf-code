@@ -554,7 +554,7 @@ func (h *nativeWASIHost) handleFdReaddir(mem []byte, args []uint64) uint32 {
 		}
 		return wasiErrnoSuccess
 	}
-	for idx := int(cookie); idx < len(entry.dirEntries); idx++ {
+	for idx := cookie; idx < uint64(len(entry.dirEntries)); idx++ {
 		de := entry.dirEntries[idx]
 		nameBytes := []byte(de.Name)
 		nameSize := uint64(len(nameBytes))
@@ -563,7 +563,7 @@ func (h *nativeWASIHost) handleFdReaddir(mem []byte, args []uint64) uint32 {
 		}
 		nameLength := uint32(nameSize)
 		var hdr [24]byte
-		binary.LittleEndian.PutUint64(hdr[0:8], uint64(idx+1))
+		binary.LittleEndian.PutUint64(hdr[0:8], idx+1)
 		binary.LittleEndian.PutUint64(hdr[8:16], de.Ino)
 		binary.LittleEndian.PutUint32(hdr[16:20], nameLength)
 		ft := wasiFiletypeRegularFile
