@@ -37,15 +37,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	if hostResourceResolution != nil {
-		tc.Host.HostResources = sortedHostResourceIDs(hostResourceResolution.States)
-		tc.Host.HostResourceFamilies = append([]string(nil), hostResourceResolution.Families...)
-		tc.Host.HostResourceAsk = append([]string(nil), hostResourceResolution.Ask...)
-		tc.Host.HostResourcePathExtra = append([]string(nil), hostResourceResolution.PathExtra...)
-		tc.Host.HostResourceEnv = append([]string(nil), hostResourceResolution.ClientEnv...)
-		tc.Host.RealizationWriteRoots = append([]string(nil), hostResourceResolution.WriteRoots...)
-		tc.Host.RealizationSockets = realizationSocketTargets(hostResourceResolution)
-	}
+	applyHostResourceResolution(&tc, hostResourceResolution)
 	if err := e.Boundary.preflightPackageExecution(ctx, tool, profileID, args, &tc); err != nil {
 		return nil, tc, false, err
 	}
@@ -191,6 +183,19 @@ func (e *Executor) applyPreInvokeBoundary(
 		return nil, tc, boundaryApproved, err
 	}
 	return args, tc, boundaryApproved, nil
+}
+
+func applyHostResourceResolution(tc *tools.ToolContext, resolution *hostresources.ActionResolution) {
+	if resolution == nil {
+		return
+	}
+	tc.Host.HostResources = sortedHostResourceIDs(resolution.States)
+	tc.Host.HostResourceFamilies = append([]string(nil), resolution.Families...)
+	tc.Host.HostResourceAsk = append([]string(nil), resolution.Ask...)
+	tc.Host.HostResourcePathExtra = append([]string(nil), resolution.PathExtra...)
+	tc.Host.HostResourceEnv = append([]string(nil), resolution.ClientEnv...)
+	tc.Host.RealizationWriteRoots = append([]string(nil), resolution.WriteRoots...)
+	tc.Host.RealizationSockets = realizationSocketTargets(resolution)
 }
 
 // applyPreInvokePolicy evaluates policy constraints, file access checkpoints, and human approval.
