@@ -61,9 +61,10 @@ class TestTB06SidecarAttribution(unittest.TestCase):
                 with closing(sqlite3.connect(db_path)) as db, db:
                     db.executescript("""
                        CREATE TABLE source_versions (id TEXT, file_id TEXT, project_id TEXT, root_id TEXT, path TEXT,
-                                                     state TEXT, content_sha256 TEXT, seq INTEGER, operation_id TEXT);
+                                                     state TEXT, content_sha256 TEXT, seq INTEGER, operation_id TEXT,
+                                                     landing TEXT NOT NULL DEFAULT 'working_file');
                        CREATE TABLE source_operations (id TEXT, branch_id TEXT, origin TEXT, job_id TEXT, cause TEXT,
-                                                       command_window_id TEXT, tool_name TEXT);
+                                                       command_window_id TEXT, tool_name TEXT, session_id TEXT);
                        CREATE TABLE source_effects (id TEXT, project_id TEXT, operation_id TEXT, file_id TEXT, ordinal INTEGER);
                     """)
                 seq = 0
@@ -75,9 +76,11 @@ class TestTB06SidecarAttribution(unittest.TestCase):
                     seq += 1
                     ident = str(seq)
                     with closing(sqlite3.connect(db_path)) as db, db:
-                        db.execute("INSERT INTO source_versions VALUES (?, 'file', 'project', ?, 'target.txt', 'content', ?, ?, ?)",
+                        db.execute("""INSERT INTO source_versions
+                                   (id, file_id, project_id, root_id, path, state, content_sha256, seq, operation_id)
+                                   VALUES (?, 'file', 'project', ?, 'target.txt', 'content', ?, ?, ?)""",
                                    (ident, root_id, tb06.sha256_bytes(raw), seq, ident))
-                        db.execute("INSERT INTO source_operations VALUES (?, ?, ?, ?, ?, ?, '')",
+                        db.execute("INSERT INTO source_operations VALUES (?, ?, ?, ?, ?, ?, '', 'session')",
                                    (ident, branch, origin, job, cause, window_id))
                         db.execute("INSERT INTO source_effects VALUES (?, 'project', ?, 'file', ?)", (ident, ident, seq))
 

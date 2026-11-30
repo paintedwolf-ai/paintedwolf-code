@@ -32,15 +32,17 @@ class TestTB06SidecarMarks(unittest.TestCase):
                             id TEXT, project_id TEXT, operation_id TEXT, file_id TEXT, walk_visible INTEGER, ordinal INTEGER
                         );
                         CREATE TABLE source_operations (
-                            id TEXT, branch_id TEXT, origin TEXT, job_id TEXT, cause TEXT, command_window_id TEXT, tool_name TEXT
+                            id TEXT, branch_id TEXT, origin TEXT, job_id TEXT, cause TEXT,
+                            command_window_id TEXT, tool_name TEXT, session_id TEXT
                         );
                         CREATE TABLE source_versions (
                             id TEXT, file_id TEXT, project_id TEXT, root_id TEXT, path TEXT, state TEXT,
-                            content_sha256 TEXT, seq INTEGER, operation_id TEXT
+                            content_sha256 TEXT, seq INTEGER, operation_id TEXT,
+                            landing TEXT NOT NULL DEFAULT 'working_file'
                         );
                         CREATE TABLE source_presentation_watermarks (project_id TEXT, file_id TEXT, through_ordinal INTEGER);
                         CREATE TABLE source_agent_presentations (project_id TEXT, file_id TEXT);
-                        INSERT INTO source_operations VALUES ('trunk','', 'agent', '', '', NULL, 'command');
+                        INSERT INTO source_operations VALUES ('trunk','', 'agent', '', '', NULL, 'command', 'session');
                         INSERT INTO source_effects VALUES ('effect','project','trunk','marked-file',1,4);
                         INSERT INTO source_agent_presentations VALUES ('project','marked-file');
                     """)
@@ -84,9 +86,11 @@ class TestTB06SidecarMarks(unittest.TestCase):
                     self.assertEqual(kw["scope_paths"], ["b.txt"])
                     worker_hash = tb06.sha256_bytes(b"two-worker\n")
                     with closing(sqlite3.connect(db_path)) as db, db:
-                        db.execute("INSERT INTO source_operations VALUES ('worker','job','agent','job','',NULL,'command')")
+                        db.execute("INSERT INTO source_operations VALUES ('worker','job','agent','job','',NULL,'command','worker-session')")
                         db.execute("INSERT INTO source_effects VALUES ('worker-effect','project','worker','unpresented-worker',1,5)")
-                        db.execute("INSERT INTO source_versions VALUES ('worker-version','unpresented-worker','project','root','b.txt','content',?,5,'worker')",
+                        db.execute("""INSERT INTO source_versions
+                                   (id, file_id, project_id, root_id, path, state, content_sha256, seq, operation_id)
+                                   VALUES ('worker-version','unpresented-worker','project','root','b.txt','content',?,5,'worker')""",
                                    (worker_hash,))
                     if fault == "worker changed trunk":
                         (project / "b.txt").write_bytes(b"two-worker\n")
