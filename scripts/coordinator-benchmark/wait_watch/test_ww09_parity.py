@@ -1,14 +1,21 @@
 """Unit tests for WW09 mode-parity metrics extraction and comparison."""
 from __future__ import annotations
 
+from contextlib import closing, redirect_stdout
+import io
+import json
 import pathlib
+import sqlite3
 import sys
+import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from wait_watch import suite_ww09_parity as suite  # noqa: E402
 from wait_watch.suite_ww09_parity import compare_parity_runs, extract_parity_metrics  # noqa: E402
 
 
@@ -123,6 +130,91 @@ class TestWW09ModeParity(unittest.TestCase):
         self.assertFalse(res["passed"])
         metrics = [m["metric"] for m in res["mismatches"]]
         self.assertIn("committed_ambient_wake_deliveries", metrics)
+
+
+class WatchBoundaryControls(unittest.TestCase):
+    def test_ambient_wake_requires_structured_progress_before_release(self):
+        for outcome in ("completed", "rejected"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
+                root = pathlib.Path(temp)
+                case = "ww09-watch-ambient-wake"
+                gate = root / "project" / ".ww09-barrier"
+                database = root / "app" / "store.db"
+                database.parent.mkdir()
+                with closing(sqlite3.connect(database)) as db:
+                    db.executescript(
+                        "CREATE TABLE prompt_submissions(session_id TEXT, status TEXT);"
+                        "INSERT INTO prompt_submissions VALUES('sid', 'running');"
+                        "CREATE TABLE watch_deliveries(session_id TEXT, destination_kind TEXT, state TEXT);"
+                    )
+                    app = Mock(process=None)
+                    driver = Mock()
+                    driver.send_calls.return_value = ({}, [("progress", {"outcome": outcome})])
+                    driver.call_watch.return_value = ("watch", {}, {"watch_id": "w1"})
+                    driver.await_pending.side_effect = lambda phase: {"phase": phase}
+
+                    def launch(*_args, **_kwargs):
+                        (gate / "reached").write_text('{"pid": 123}', encoding="utf-8")
+                        return "command", {}, "bg-1"
+
+                    def finish(request, _text):
+                        if request["phase"] == "ww09.wake.finish_registration_turn":
+                            self.assertFalse((gate / "release").exists())
+                            db.execute("UPDATE prompt_submissions SET status='completed'")
+                        else:
+                            self.assertTrue((gate / "release").is_file())
+                            db.execute("INSERT INTO watch_deliveries VALUES('sid', 'ambient_wake', 'committed')")
+                        db.commit()
+
+                    driver.call_command.side_effect = launch
+                    driver.finish_turn.side_effect = finish
+                    with patch.object(suite, "_make_diag_app_factory", return_value=lambda _directory: app), \
+                            patch.object(suite, "SSECollector"), \
+                            patch.object(suite, "create_isolated_session", return_value=("sid", "", "", "")), \
+                            patch.object(suite, "WaitWatchDriver", return_value=driver):
+                        bundle = suite.run_watch_boundary_case(
+                            case, root, diag_enabled=True, diag_file=root / "watch.jsonl", timeout_s=0.1,
+                        )
+
+                driver.send_calls.assert_called_once_with(
+                    [{"name": "update_progress", "args": {
+                        "replace": [{"label": f"Run WW09 {case} watch parity check", "state": "done"}],
+                    }}],
+                    phase="ww09.wake.complete_progress",
+                )
+                app.close.assert_called_once_with(cleanup=False)
+                if outcome == "completed":
+                    self.assertEqual(bundle["checker_verdict"]["verdict"], "pass")
+                    self.assertEqual(extract_parity_metrics(bundle)["committed_ambient_wake_deliveries"], 1)
+                else:
+                    driver.finish_turn.assert_not_called()
+                    self.assertFalse((gate / "release").exists())
+                    self.assertEqual(bundle["checker_verdict"]["verdict"], "fail")
+                    self.assertIn("progress did not complete", bundle["checker_verdict"]["defect_codes"][0])
+
+    def test_parity_cli_retains_exact_diagnostic_mode_failures(self):
+        case = "ww09-watch-collect"
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+            root = pathlib.Path(temp)
+
+            def run(target, directory, *, diag_enabled, diag_file, **_kwargs):
+                self.assertEqual(target, case)
+                self.assertEqual(directory.name, "enabled" if diag_enabled else "disabled")
+                if diag_enabled:
+                    directory.mkdir(parents=True)
+                    diag_file.write_text('{"disposition":"overflow"}\ninvalid JSON\n', encoding="utf-8")
+                return _sample_bundle(directory.name)
+
+            with patch.object(suite, "run_watch_boundary_case", side_effect=run):
+                self.assertEqual(suite.main(["--out", temp, "--cases", case]), 1)
+            report = json.loads((root / "ww09-mode-parity-report.json").read_text())
+            self.assertFalse(report["all_passed"])
+            self.assertEqual(report["cases"], [case])
+            result, = report["results"]
+            self.assertEqual(
+                {m["metric"] for m in result["mismatches"]},
+                {"enabled_diag_overflows", "enabled_diag_parse_errors"},
+            )
 
 
 if __name__ == "__main__":

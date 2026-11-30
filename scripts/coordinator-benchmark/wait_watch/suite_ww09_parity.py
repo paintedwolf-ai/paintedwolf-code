@@ -97,26 +97,6 @@ def _read_diag_jsonl(path: pathlib.Path) -> dict[str, Any]:
     }
 
 
-def _extract_progress_snapshot(res: dict[str, Any] | None) -> dict[str, Any]:
-    if not isinstance(res, dict):
-        return {}
-    candidates = [res]
-    if isinstance(res.get("tool_result"), dict):
-        candidates.append(res["tool_result"])
-    for container in candidates:
-        feedback = container.get("feedback")
-        if isinstance(feedback, list):
-            for entry in feedback:
-                if not isinstance(entry, dict):
-                    continue
-                details = entry.get("details")
-                if isinstance(details, dict) and isinstance(details.get("snapshot"), dict):
-                    return details["snapshot"]
-        if isinstance(container.get("snapshot"), dict):
-            return container["snapshot"]
-    return {}
-
-
 def _poll_storage_predicate(
     db_path: pathlib.Path,
     session_id: str,
@@ -193,10 +173,8 @@ def run_watch_boundary_case(
 
         # 1. Launch gated background command and register a real watch (collect or wake).
         cmd_str = barrier.command_string(relative_to=project_dir, background=True)
-        _, _, handle = driver.call_command(
-            cmd_str,
-            progress_label=f"Run WW09 {case_id} watch parity check",
-        )
+        progress_label = f"Run WW09 {case_id} watch parity check"
+        _, _, handle = driver.call_command(cmd_str, progress_label=progress_label)
         barrier.wait_reached(timeout_s=min(10.0, timeout_s), dump_state=driver._dump_state)
         source_obs.record_event("command_launched", handle=handle)
         _, _, watch_receipt = driver.call_watch(
@@ -229,26 +207,13 @@ def run_watch_boundary_case(
         else:
             # Mark the progress step complete so implement posture settles the turn to idle,
             # then release barrier to trigger ambient wake turn (commitAmbientWakeAdmission).
-            done_content = f"- [x] Run WW09 {case_id} watch parity check"
-            _, probe_results = driver.send_calls(
-                [{"name": "update_progress", "args": {"content": done_content}}],
-                phase="ww09.wake.probe_progress",
+            _, results = driver.send_calls(
+                [{"name": "update_progress", "args": {"replace": [{"label": progress_label, "state": "done"}]}}],
+                phase="ww09.wake.complete_progress",
             )
-            snap = _extract_progress_snapshot(probe_results[0][1] if probe_results else None)
-            if snap.get("revision") and snap.get("item_ids"):
-                driver.send_calls(
-                    [
-                        {
-                            "name": "update_progress",
-                            "args": {
-                                "content": done_content,
-                                "expected_revision": snap["revision"],
-                                "item_ids": snap["item_ids"],
-                            },
-                        }
-                    ],
-                    phase="ww09.wake.complete_progress",
-                )
+            completion = results[0][1] if results else None
+            if not completion or completion.get("outcome") != "completed":
+                raise RuntimeError("registration progress did not complete before ambient wake")
             idle_req = driver.await_pending("ww09.wake.finish_registration_turn")
             driver.finish_turn(idle_req, "Waiting for ambient watch wake.")
             _poll_storage_predicate(
