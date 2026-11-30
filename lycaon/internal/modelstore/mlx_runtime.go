@@ -3,7 +3,6 @@ package modelstore
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -15,7 +14,8 @@ import (
 // ErrInterruptedMLXRuntime means the last host could not record the end of this model's MLX run.
 var ErrInterruptedMLXRuntime = errors.New("the previous local model run ended unexpectedly; use the model repair action to retry")
 
-type mlxRuntimeAttempt struct {
+// MLXRuntimeAttempt holds the profile lock and durable marker for one native process.
+type MLXRuntimeAttempt struct {
 	root   *os.Root
 	lock   *os.File
 	marker string
@@ -45,13 +45,30 @@ func (s *Store) InterruptedMLXRuntime(identity string) (_ bool, resultErr error)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
+	if err != nil {
+		return false, err
+	}
+	lock, err := filelock.Open(filepath.Join(s.root, "mlx-runtime.lock"))
+	if err != nil {
+		return false, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, lock.Close()) }()
+	held, err := filelock.TryExclusive(lock)
+	if err != nil || !held {
+		return false, err
+	}
+	// A healthy runner can release its marker between the first stat and lock acquisition.
+	_, err = root.Lstat(marker)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	return err == nil, err
 }
 
 // BeginMLXRuntime records the attempt before native GPU work. Normal process
 // teardown closes the attempt. A reboot cannot clear the marker, so the same
 // model will wait for a person to retry.
-func (s *Store) BeginMLXRuntime(identity string, retryInterrupted bool) (_ io.Closer, resultErr error) {
+func (s *Store) BeginMLXRuntime(identity string, retryInterrupted bool) (_ *MLXRuntimeAttempt, resultErr error) {
 	marker, err := mlxRuntimeMarker(identity)
 	if err != nil {
 		return nil, err
@@ -104,10 +121,10 @@ func (s *Store) BeginMLXRuntime(identity string, retryInterrupted bool) (_ io.Cl
 			return nil, errors.Join(err, root.Remove(marker))
 		}
 	}
-	return &mlxRuntimeAttempt{root: root, lock: lock, marker: marker}, nil
+	return &MLXRuntimeAttempt{root: root, lock: lock, marker: marker}, nil
 }
 
-func (a *mlxRuntimeAttempt) Close() error {
+func (a *MLXRuntimeAttempt) Close() error {
 	err := a.root.Remove(a.marker)
 	if err == nil {
 		err = fseffect.SyncDirectory(a.root, ".")
@@ -116,4 +133,9 @@ func (a *mlxRuntimeAttempt) Close() error {
 		err = fmt.Errorf("modelstore: finish MLX runtime: %w", err)
 	}
 	return errors.Join(err, a.root.Close(), a.lock.Close())
+}
+
+// Interrupt releases ownership while preserving the marker for explicit recovery.
+func (a *MLXRuntimeAttempt) Interrupt() error {
+	return errors.Join(a.root.Close(), a.lock.Close())
 }

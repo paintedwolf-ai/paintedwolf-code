@@ -143,3 +143,26 @@ func TestRepairReusesVerifiedPayloadWhenSeedPayloadIsDamaged(t *testing.T) {
 	}
 	testutil.FailErr(t, "audit reused payload", runtime.loaded.process.lease.Audit(t.Context()))
 }
+
+func TestKilledMLXRunnerRequiresOneExplicitRepair(t *testing.T) {
+	_, runtime := fixtureProviderBackend(t, "mlx")
+	testutil.FailErr(t, "warm signed revision", runtime.WarmSelected(t.Context()))
+	child := runtime.loaded.process
+	child.kill()
+	<-child.done
+	if got := runtime.Readiness(); got.State != "repair_required" || got.Revision != child.lease.Manifest.Revision {
+		t.Fatalf("lost interruption: %+v", got)
+	}
+	if runtime.config.HostMemory.Snapshot().ReservedBytes != 0 || runtime.config.DeviceMemory.Snapshot().ReservedBytes != 0 {
+		t.Fatal("interrupted runner retained reservations")
+	}
+	if err := runtime.WarmSelected(t.Context()); !errors.Is(err, modelstore.ErrInterruptedMLXRuntime) {
+		t.Fatalf("automatic restart after interrupted run: %v", err)
+	}
+	testutil.FailErr(t, "repair installed revision without a seed", runtime.Repair(t.Context()))
+	if got := runtime.Readiness(); got.State != "ready" || got.Revision != child.lease.Manifest.Revision {
+		t.Fatalf("repair did not restore verified selection: %+v", got)
+	}
+	runtime.unload(t.Context())
+	testutil.FailErr(t, "clean eviction reloads automatically", runtime.WarmSelected(t.Context()))
+}

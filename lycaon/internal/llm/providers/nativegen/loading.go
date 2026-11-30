@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io"
 	"math"
 
 	"github.com/lycaon/lycaon/internal/inference"
@@ -115,7 +114,7 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, m
 		lease.Release()
 		return err
 	}
-	var attempt io.Closer
+	var attempt *modelstore.MLXRuntimeAttempt
 	if runtime.Backend == "mlx" {
 		attempt, err = runtime.ModelStore.BeginMLXRuntime(artifact, retryInterrupted)
 		if err != nil {
