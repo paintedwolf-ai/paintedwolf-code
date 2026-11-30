@@ -37,7 +37,7 @@ func (p *Provider) RequestBudget(ctx context.Context, req modelcall.CompletionRe
 		budget.Err = err
 		return budget
 	}
-	ctx, release, err := p.runtime.acquireGeneration(ctx, p.ResolveModel(req), requestPriority(req))
+	ctx, release, err := p.runtime.acquireGeneration(ctx, p.ResolveModel(req), requestPriority(req), nil)
 	if err != nil {
 		budget.Err = err
 		return budget
