@@ -297,6 +297,21 @@ func TestHostDocumentStoreRealDiskAndEditorDraftLifecycle(t *testing.T) {
 	}
 }
 
+func TestHostDocumentStorePreservesSavedDocumentIdentity(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "write saved document", os.WriteFile(filepath.Join(root, "saved.txt"), []byte("saved"), 0o600))
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "root", Dir: root}}, nil, nil)
+	target := pythonruntime.CanonicalTarget{RootID: "root", RelPath: "saved.txt", DocumentID: "saved-document"}
+
+	snapshot, errno := store.ReadDocument(t.Context(), target)
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("read saved document: %s", errno)
+	}
+	if snapshot.Revision.DocumentID != target.DocumentID {
+		t.Fatalf("saved document revision has ID %q, want %q", snapshot.Revision.DocumentID, target.DocumentID)
+	}
+}
+
 func TestHostDocumentStoreConcurrentDiskModificationConflicts(t *testing.T) {
 	ctx := context.Background()
 	rootDir := t.TempDir()
