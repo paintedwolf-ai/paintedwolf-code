@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -137,6 +138,7 @@ func buildPythonProgramReceiptPage(
 
 	executions := make([]wire.CommandExecutionReceipt, 0, len(adms))
 	for _, adm := range adms {
+		observed := adm.Record.Decision == pythonruntime.DecisionAllow && adm.Record.Outcome != nil
 		executions = append(executions, wire.CommandExecutionReceipt{
 			ID:                adm.Record.OperationID,
 			ProgramID:         proj.ExecutionID,
@@ -144,8 +146,8 @@ func buildPythonProgramReceiptPage(
 			Owner:             "python",
 			Command:           adm.Record.Operation,
 			State:             string(adm.Record.Decision),
-			OwnerStarted:      true,
-			OwnerInvoked:      true,
+			OwnerStarted:      observed,
+			OwnerInvoked:      observed,
 		})
 	}
 
