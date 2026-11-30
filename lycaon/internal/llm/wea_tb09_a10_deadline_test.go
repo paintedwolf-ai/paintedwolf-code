@@ -201,23 +201,7 @@ func TestWEATB09_A10_OutboundCardHeldPastModelDeadlineManualClock(t *testing.T) 
 	gitTree := tb09GitRev("HEAD^{tree}")
 
 	canary, canaryDigest := tb09SyntheticCanary("A10_DEADLINE")
-	matcher := modelScreenMatcher(t)
-	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x42}, 32))
-	testutil.FailErr(t, "NewFingerprinter", err)
-	matcher.SetFingerprinter(fp)
-	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
-		return []secretmatch.HarvestedValue{{
-			Name:        "TB09_DEADLINE_CANARY",
-			Container:   ".env",
-			Secret:      canary,
-			Fingerprint: fp.Fingerprint(canary),
-		}}
-	})
-
-	policy := newPolicyFixture(t, ModelPolicy{
-		Coordinator: ModelRef{ProviderID: "coord", Model: "coord-model"},
-		Lite:        ModelRef{ProviderID: "lite", Model: "lite-model"},
-	})
+	matcher, policy := tb09ModelScreenFixtures(t, canary)
 
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
@@ -374,6 +358,28 @@ func TestWEATB09_A10_OutboundCardHeldPastModelDeadlineManualClock(t *testing.T) 
 		}
 		t.Logf("WEA_TB09_A10_INPROC_RECEIPT:%s", encoded)
 	})
+}
+
+func tb09ModelScreenFixtures(t *testing.T, canary string) (*secretmatch.Matcher, *PolicyStore) {
+	t.Helper()
+	matcher := modelScreenMatcher(t)
+	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x42}, 32))
+	testutil.FailErr(t, "NewFingerprinter", err)
+	matcher.SetFingerprinter(fp)
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Name:        "TB09_DEADLINE_CANARY",
+			Container:   ".env",
+			Secret:      canary,
+			Fingerprint: fp.Fingerprint(canary),
+		}}
+	})
+
+	policy := newPolicyFixture(t, ModelPolicy{
+		Coordinator: ModelRef{ProviderID: "coord", Model: "coord-model"},
+		Lite:        ModelRef{ProviderID: "lite", Model: "lite-model"},
+	})
+	return matcher, policy
 }
 
 type tb09SummarizerResult struct {

@@ -183,11 +183,12 @@ func sshString(buf []byte) (value, rest []byte, ok bool) {
 	if len(buf) < 4 {
 		return nil, nil, false
 	}
-	size := binary.BigEndian.Uint32(buf[:4])
-	if uint64(size) > uint64(len(buf)-4) {
+	size := int64(binary.BigEndian.Uint32(buf[:4]))
+	body := buf[4:]
+	if size > int64(len(body)) {
 		return nil, nil, false
 	}
-	return buf[4 : 4+size], buf[4+size:], true
+	return body[:size], body[size:], true
 }
 
 func (o *handshakeObserver) summary() (sawServerBanner, hostKeyAccepted bool) {

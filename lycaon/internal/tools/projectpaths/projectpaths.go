@@ -285,6 +285,16 @@ func actionRootPaths(tctx tools.ToolContext) []string {
 	return workspaceRoots(tctx)
 }
 
+// IsExactHostSpillRead identifies an absolute path resolved by this invocation's
+// existing project spill namespace. The native file door still verifies the open.
+func IsExactHostSpillRead(tc tools.ToolContext, path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	resolved, ok, err := resolveHostDataRead(tc, path)
+	return err == nil && ok && resolved.Abs == path
+}
+
 // resolveHostDataRead exposes allowlisted host spill paths.
 func resolveHostDataRead(tctx tools.ToolContext, modelPath string) (Resolved, bool, error) {
 	host := strings.TrimSpace(tctx.Host.HostDataDir)

@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,8 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -107,6 +112,37 @@ func TestSpillNativeReadersSeePlainBytes_ACSPILL02(t *testing.T) {
 				t.Fatalf("status=%d stdout=%q stderr=%q", out.Status, out.Stdout, out.Stderr)
 			}
 		})
+	}
+}
+
+func TestSpillNativeReadPreservesExplicitPathDeny(t *testing.T) {
+	f := newSpillFixture(t)
+	spillCommand := "cat -- " + f.quotedAbs()
+	for _, deny := range []bool{false, true} {
+		cfg := settings.ApprovalConfig{}
+		if deny {
+			cfg.Rules = []settings.ApprovalRule{{
+				Category: settings.ApprovalCategoryPath,
+				Pattern:  f.abs,
+				Effect:   settings.ApprovalEffectDeny,
+			}}
+		}
+		raw, err := json.Marshal(cfg)
+		testutil.FailErr(t, "marshal approval policy", err)
+		config := filepath.Join(t.TempDir(), "approvals.yaml")
+		testutil.FailErr(t, "write approval policy", os.WriteFile(config, raw, 0o600))
+		store, err := settings.NewApprovalStoreAt(config)
+		testutil.FailErr(t, "read approval policy", err)
+		gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+		f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary), gate))
+		out := f.run(t, spillCommand)
+		if deny {
+			if out.Status == 0 || out.Stdout != "" || out.Refusal == nil || out.Refusal.Code != "APPROVAL_RULE_DENIED" {
+				t.Fatalf("explicit policy deny did not refuse own spill: %+v", out)
+			}
+		} else if out.Status != 0 || out.Stdout != spillBody {
+			t.Fatalf("own spill requires no separate approval: %+v", out)
+		}
 	}
 }
 

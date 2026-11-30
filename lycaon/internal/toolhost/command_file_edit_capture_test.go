@@ -161,6 +161,7 @@ func numberedLines(count int, needles ...int) string {
 func TestCommandReadsRecordDeliveredLinesOnly(t *testing.T) {
 	for name, tc := range map[string]struct {
 		source string
+		lines  int
 		want   []agentpresence.Span
 	}{
 		"the first lines of a file": {
@@ -175,10 +176,15 @@ func TestCommandReadsRecordDeliveredLinesOnly(t *testing.T) {
 			source: `cat notes.txt | head -n 5`,
 			want:   []agentpresence.Span{{StartLine: 1, EndLine: 5}},
 		},
+		"early consumer close preserves delivered prefix from a large file": {
+			source: `cat notes.txt | head -n 5`,
+			lines:  8000,
+			want:   []agentpresence.Span{{StartLine: 1, EndLine: 5}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCaptureFixture(t)
-			f.seed(t, f.Dir, "notes.txt", numberedLines(20, 3, 17))
+			f.seed(t, f.Dir, "notes.txt", numberedLines(max(20, tc.lines), 3, 17))
 			out := f.run(t, tc.source)
 			if len(out.SourceReads) != 1 {
 				t.Fatalf("recorded %d reads, want one for the file: %+v", len(out.SourceReads), out.SourceReads)
