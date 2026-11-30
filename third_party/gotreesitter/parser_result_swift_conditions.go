@@ -142,6 +142,13 @@ func swiftCollectConditionParenInserts(root *Node, source []byte, lang *Language
 				swiftCollectIfChainParens(source, n.endByte, add)
 			}
 		case typ == "if_statement":
+			// Recovery can retain a complete nested if statement as the
+			// first child of an ERROR where the enclosing body was lost.
+			if parentType == "ERROR" && resultChildAt(parent, 0) == n && resultChildCount(n) > 0 {
+				if keyword := resultChildAt(n, 0); keyword.Type(lang) == "if" {
+					swiftCollectIfChainParens(source, keyword.endByte, add)
+				}
+			}
 			if keywordEnd, ok := swiftIfStatementSwallowedThenBlockKeywordEnd(n, lang); ok {
 				// The condition's last operand absorbed the then-block as a
 				// trailing closure (#560), so the real `else` that follows could
@@ -217,6 +224,18 @@ func swiftCollectIfChainParens(source []byte, keywordEnd uint32, add func(lp, rp
 		bodyOpen, found := swiftFindConditionBodyBrace(source, condStart)
 		if !found {
 			return
+		}
+		// A comma separates conditions, including mixed Boolean and binding
+		// clauses. Only the final expression can absorb the body brace.
+		for {
+			end := swiftFindOptionalBindingRHSEnd(source, condStart, bodyOpen)
+			if end == bodyOpen {
+				break
+			}
+			condStart = swiftSkipSpaceAndComments(source, end+1)
+			if condStart >= bodyOpen {
+				return
+			}
 		}
 		// An optional-binding condition (`if let a = a {`, `if var a = a {`)
 		// cannot be bracketed as a whole: real Swift forbids parenthesizing the
