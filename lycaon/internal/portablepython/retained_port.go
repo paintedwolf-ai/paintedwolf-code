@@ -33,14 +33,14 @@ func NewBlobRetainedStreamPort(store blobstore.Store) *BlobRetainedStreamPort {
 	}
 }
 
-func (p *BlobRetainedStreamPort) StoreScreened(_ context.Context, artifactID string, content tooloutput.ScreenedOutput) (tooloutput.RetainedStreamReference, error) {
+func (p *BlobRetainedStreamPort) StoreScreened(ctx context.Context, artifactID string, content tooloutput.ScreenedOutput) (tooloutput.RetainedStreamReference, error) {
 	name := strings.TrimSpace(artifactID)
 	if name == "" {
 		name = "python-output.txt"
 	} else if !strings.HasSuffix(name, ".txt") {
 		name += ".txt"
 	}
-	blob, err := p.store.Put(name, strings.NewReader(content.String()), p.limit)
+	blob, err := p.store.PutContext(ctx, name, strings.NewReader(content.String()), p.limit)
 	if err != nil {
 		return tooloutput.RetainedStreamReference{}, fmt.Errorf("store retained python stream: %w", err)
 	}

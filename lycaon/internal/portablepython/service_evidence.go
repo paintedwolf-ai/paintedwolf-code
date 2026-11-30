@@ -72,6 +72,7 @@ func (s *Service) finalizeResponse(
 	if resp == nil {
 		return
 	}
+	ctx = context.WithoutCancel(ctx)
 	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID == "" {
 		sessionID = "default"
@@ -89,77 +90,14 @@ func (s *Service) finalizeResponse(
 		parentOpID = resp.ExecutionID
 	}
 
-	budget := req.InlineBudgetBytes
-	if budget <= 0 {
-		budget = s.inlineBudget
+	scope := pythonevidence.ViewerScope{
+		Role:       pythonevidence.RoleCoordinator,
+		SessionID:  sessionID,
+		CheckoutID: req.CheckoutID,
+		Actor:      actor,
+		View:       view,
 	}
-	if budget <= 0 {
-		budget = DefaultInlineBudgetBytes
-	}
-	resp.InlineBudgetBytes = budget
-
-	screenedStdout, redStdout := pythonevidence.ScreenText(s.screener, resp.Stdout)
-	screenedStderr, redStderr := pythonevidence.ScreenText(s.screener, resp.Stderr)
-	redactedTotal := redStdout + redStderr
-
-	if resp.Stop != nil && resp.Stop.Reason != "" {
-		cp := *resp.Stop
-		screenedReason, redStop := pythonevidence.ScreenText(s.screener, cp.Reason)
-		cp.Reason = screenedReason
-		redactedTotal += redStop
-		resp.Stop = &cp
-	}
-
-	// Enforce inline budget and retain overflow in RetainedArtifactStore.
-	if len(screenedStdout) > budget {
-		resp.StdoutTruncated = true
-		if s.retainedStore != nil {
-			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
-				SessionID:         sessionID,
-				CheckoutID:        req.CheckoutID,
-				Actor:             actor,
-				View:              view,
-				ExecutionID:       resp.ExecutionID,
-				ParentOperationID: parentOpID,
-				Producer:          pythonevidence.ProducerPython,
-				MediaType:         "text/plain",
-				Data:              []byte(screenedStdout),
-			}); err == nil {
-				resp.RetainedStdoutArtifactID = summary.ArtifactID
-				if persist, ok := s.receiptSink.(interface {
-					PersistRetainedArtifact(context.Context, pythonevidence.RetainedArtifactSummary) error
-				}); ok {
-					_ = persist.PersistRetainedArtifact(ctx, summary)
-				}
-			}
-		}
-		resp.Stdout = screenedStdout[:budget]
-	} else {
-		resp.Stdout = screenedStdout
-	}
-
-	if len(screenedStderr) > budget {
-		resp.StderrTruncated = true
-		if s.retainedStore != nil {
-			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
-				SessionID:         sessionID,
-				CheckoutID:        req.CheckoutID,
-				Actor:             actor,
-				View:              view,
-				ExecutionID:       resp.ExecutionID,
-				ParentOperationID: parentOpID,
-				Producer:          pythonevidence.ProducerPython,
-				MediaType:         "text/plain",
-				Data:              []byte(screenedStderr),
-			}); err == nil {
-				resp.RetainedStderrArtifactID = summary.ArtifactID
-			}
-		}
-		resp.Stderr = screenedStderr[:budget]
-	} else {
-		resp.Stderr = screenedStderr
-	}
-	resp.RedactedCount = redactedTotal
+	s.screenResponseOutput(ctx, req, resp, scope, parentOpID)
 
 	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.
 	submittedSource := req.Code
@@ -231,13 +169,81 @@ func (s *Service) finalizeResponse(
 	}
 	ledger.RecordCompletion(resp.CleanCompletion, resp.ExitCode, resp.Stop)
 
-	scope := pythonevidence.ViewerScope{
-		Role:       pythonevidence.RoleCoordinator,
-		SessionID:  sessionID,
-		CheckoutID: req.CheckoutID,
-		Actor:      actor,
-		View:       view,
-	}
+
 	proj := pythonevidence.ProjectForDen(ledger, scope)
 	resp.EvidenceSummary = &proj
+}
+
+func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string) {
+	budget := req.InlineBudgetBytes
+	if budget <= 0 {
+		budget = s.inlineBudget
+	}
+	if budget <= 0 {
+		budget = DefaultInlineBudgetBytes
+	}
+	resp.InlineBudgetBytes = budget
+
+	screenedStdout, redStdout := pythonevidence.ScreenText(s.screener, resp.Stdout)
+	screenedStderr, redStderr := pythonevidence.ScreenText(s.screener, resp.Stderr)
+	redactedTotal := redStdout + redStderr
+
+	if resp.Stop != nil && resp.Stop.Reason != "" {
+		cp := *resp.Stop
+		screenedReason, redStop := pythonevidence.ScreenText(s.screener, cp.Reason)
+		cp.Reason = screenedReason
+		redactedTotal += redStop
+		resp.Stop = &cp
+	}
+
+	// Enforce inline budget and retain overflow in RetainedArtifactStore.
+	if len(screenedStdout) > budget {
+		resp.StdoutTruncated = true
+		if s.retainedStore != nil {
+			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
+				SessionID:         scope.SessionID,
+				CheckoutID:        req.CheckoutID,
+				Actor:             scope.Actor,
+				View:              scope.View,
+				ExecutionID:       resp.ExecutionID,
+				ParentOperationID: parentOpID,
+				Producer:          pythonevidence.ProducerPython,
+				MediaType:         "text/plain",
+				Data:              []byte(screenedStdout),
+			}); err == nil {
+				resp.RetainedStdoutArtifactID = summary.ArtifactID
+				if persist, ok := s.receiptSink.(interface {
+					PersistRetainedArtifact(context.Context, pythonevidence.RetainedArtifactSummary) error
+				}); ok {
+					_ = persist.PersistRetainedArtifact(ctx, summary)
+				}
+			}
+		}
+		resp.Stdout = screenedStdout[:budget]
+	} else {
+		resp.Stdout = screenedStdout
+	}
+
+	if len(screenedStderr) > budget {
+		resp.StderrTruncated = true
+		if s.retainedStore != nil {
+			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
+				SessionID:         scope.SessionID,
+				CheckoutID:        req.CheckoutID,
+				Actor:             scope.Actor,
+				View:              scope.View,
+				ExecutionID:       resp.ExecutionID,
+				ParentOperationID: parentOpID,
+				Producer:          pythonevidence.ProducerPython,
+				MediaType:         "text/plain",
+				Data:              []byte(screenedStderr),
+			}); err == nil {
+				resp.RetainedStderrArtifactID = summary.ArtifactID
+			}
+		}
+		resp.Stderr = screenedStderr[:budget]
+	} else {
+		resp.Stderr = screenedStderr
+	}
+	resp.RedactedCount = redactedTotal
 }

@@ -120,25 +120,24 @@ func ParseHTTPServerArgs(args []string) (PreviewCommandSpec, error) {
 	}
 	portSet := false
 
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
 		switch {
 		case arg == "-h" || arg == "--help":
 			spec.Help = true
 		case arg == "-b" || arg == "--bind":
-			if i+1 >= len(args) {
+			if len(args) == 0 {
 				return PreviewCommandSpec{}, fmt.Errorf("%w: %s requires an address", ErrUnsupportedPreviewForm, arg)
 			}
-			i++
-			spec.BindAddress = args[i]
+			spec.BindAddress, args = args[0], args[1:]
 		case strings.HasPrefix(arg, "--bind="):
 			spec.BindAddress = strings.TrimPrefix(arg, "--bind=")
 		case arg == "-d" || arg == "--directory":
-			if i+1 >= len(args) {
+			if len(args) == 0 {
 				return PreviewCommandSpec{}, fmt.Errorf("%w: %s requires a directory", ErrUnsupportedPreviewForm, arg)
 			}
-			i++
-			spec.Directory = args[i]
+			spec.Directory, args = args[0], args[1:]
 		case strings.HasPrefix(arg, "--directory="):
 			spec.Directory = strings.TrimPrefix(arg, "--directory=")
 		case strings.HasPrefix(arg, "-"):
@@ -304,7 +303,8 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 	}
 
 	addr := net.JoinHostPort(spec.BindAddress, strconv.Itoa(spec.Port))
-	ln, err := net.Listen("tcp", addr)
+	var listen net.ListenConfig
+	ln, err := listen.Listen(ctx, "tcp", addr)
 	if err != nil {
 		cfg.Observer.RecordOutcome(ctx, opID, pythonruntime.OperationOutcome{
 			Succeeded: false,
@@ -346,7 +346,7 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 
 	if cfg.StopLatch != nil {
 		cfg.StopLatch.RegisterSealer(func() {
-			_ = pl.Stop(context.Background())
+			_ = pl.Stop(context.WithoutCancel(ctx))
 		})
 	}
 
@@ -516,7 +516,7 @@ func newScopedWorkspaceHandler(
 			http.NotFound(w, r)
 			return
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 
 		if ct := mime.TypeByExtension(path.Ext(targetPath)); ct != "" {
 			w.Header().Set("Content-Type", ct)

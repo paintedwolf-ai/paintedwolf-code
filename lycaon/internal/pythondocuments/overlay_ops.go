@@ -310,10 +310,12 @@ func (a *OverlayAdapter) readDirLocked(ctx context.Context, target pythonruntime
 	}
 
 	var layer map[CanonicalKey]*overlayNode
-	if target.Namespace == pythonruntime.NamespaceScratch {
+	switch target.Namespace {
+	case pythonruntime.NamespaceScratch:
 		layer = a.scratch
-	} else if target.Namespace == pythonruntime.NamespaceWorkspace {
+	case pythonruntime.NamespaceWorkspace:
 		layer = a.overlay
+	case pythonruntime.NamespaceRuntime, pythonruntime.NamespacePackages, pythonruntime.NamespaceNullDevice:
 	}
 	for k, n := range layer {
 		if k.Namespace != target.Namespace || k.RootID != target.RootID || k.Branch != target.Branch || k.RelPath == "" || k.RelPath == dirRel {

@@ -311,7 +311,7 @@ func TestConcurrentParkedGuestsAndIndependentCancellation(t *testing.T) {
 
 	for i := range 3 {
 		ctxs[i], cancels[i] = context.WithCancel(context.Background())
-		defer cancels[i]()
+		t.Cleanup(cancels[i])
 		idx := i
 		obs := NewAdmissionObserver(ObserverConfig{
 			ExecutionID: fmt.Sprintf("exec-conc-%d", idx),

@@ -219,7 +219,6 @@ type memoryEntry struct {
 	isSymlink    bool
 	linkTarget   string
 	inode        uint64
-	deletedRevID string
 }
 
 // MemoryDocumentStore is a thread-safe in-memory DocumentStore modeling saved

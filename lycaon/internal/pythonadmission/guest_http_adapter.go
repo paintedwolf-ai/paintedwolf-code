@@ -136,7 +136,10 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, rawReq []byte) ([]byt
 			gresp.PartialFailure = resp.Record.PartialFailure
 			gresp.BytesReceived = resp.Record.BytesReceived
 		}
-		out, _ := json.Marshal(gresp)
+		out, encodeErr := json.Marshal(gresp)
+		if encodeErr != nil {
+			return nil, errors.Join(err, encodeErr)
+		}
 		return out, err
 	}
 
@@ -206,7 +209,10 @@ func (a *GuestHTTPAdapter) ReadStreamChunk(ctx context.Context, handleID string,
 			PartialFailure: true,
 			Error:          err.Error(),
 		}
-		out, _ := json.Marshal(chunk)
+		out, encodeErr := json.Marshal(chunk)
+		if encodeErr != nil {
+			return nil, errors.Join(err, encodeErr)
+		}
 		return out, err
 	}
 
@@ -226,7 +232,10 @@ func (a *GuestHTTPAdapter) ReadStreamChunk(ctx context.Context, handleID string,
 		chunk.PartialFailure = true
 		chunk.Error = readErr.Error()
 		_ = a.CloseStream(handleID)
-		out, _ := json.Marshal(chunk)
+		out, encodeErr := json.Marshal(chunk)
+		if encodeErr != nil {
+			return nil, errors.Join(readErr, encodeErr)
+		}
 		return out, readErr
 	}
 	out, err := json.Marshal(chunk)
