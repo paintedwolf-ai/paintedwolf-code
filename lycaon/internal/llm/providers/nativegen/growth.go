@@ -11,7 +11,7 @@ func mayGrowKV(method string, target any) bool {
 		return true
 	case "advance":
 		step, ok := target.(*progressResult)
-		return ok && step.expected != nil && step.expected.generated == 0
+		return ok && step.expected != nil && step.expected.generated%64 == 0
 	}
 	return false
 }

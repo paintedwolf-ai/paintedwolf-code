@@ -93,7 +93,7 @@ func TestMeasuredWarningAdmissionRemainsRevisionAndWindowBound(t *testing.T) {
 	}
 	result, err := p.Complete(t.Context(), req)
 	testutil.FailErr(t, "complete foreground generation under calibrated warning", err)
-	if result.Content != "4" || r.ContextWindow() != 4096 {
+	if result.Content != "4" || r.ContextWindow() != 256 {
 		t.Fatalf("warning admission: %q, window=%d", result.Content, r.ContextWindow())
 	}
 	available--
@@ -104,5 +104,23 @@ func TestMeasuredWarningAdmissionRemainsRevisionAndWindowBound(t *testing.T) {
 	pressure = inference.PressureCritical
 	if _, _, err := r.loadBudget(&r.warningEnvelopes[0], 0); !errors.Is(err, inference.ErrCapacity) {
 		t.Fatalf("critical load: %v", err)
+	}
+}
+
+func TestWindowFitsActualRequestAndDefersUncalibratedWarningSize(t *testing.T) {
+	_, r := fixtureProvider(t)
+	r.config.ContextLimit = 65536
+	window, err := r.loadWindow(12993+16384, nil, false)
+	testutil.FailErr(t, "fit the measured request", err)
+	if window != 29440 {
+		t.Fatalf("rounded context=%d", window)
+	}
+	_, err = r.loadWindow(29440, &warningEnvelope{MaxContext: 16384}, true)
+	var transient *liveLoadError
+	if !errors.As(err, &transient) || errors.Is(err, ErrContextCapacityExceeded) {
+		t.Fatalf("warning-only ceiling became permanent: %v", err)
+	}
+	if _, err = r.loadWindow(65537, nil, false); !errors.Is(err, ErrContextCapacityExceeded) {
+		t.Fatalf("outside supported window: %v", err)
 	}
 }
