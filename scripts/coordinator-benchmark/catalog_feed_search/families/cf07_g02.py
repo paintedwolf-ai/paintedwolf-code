@@ -35,10 +35,7 @@ def _claims_empty_repo(payload: dict[str, object], raw_text: str) -> bool:
         return True
     total = payload.get("total")
     entries_exam = payload.get("entries_examined")
-    inv_entries = payload.get("inventory_entries")
-    if total == 0 and entries_exam == 0 and inv_entries == 0:
-        return True
-    return False
+    return total == 0 and entries_exam in (None, 0)
 
 
 def _has_excluded_component(rel_path: str, component: str = ".paintedwolf") -> bool:

@@ -382,8 +382,9 @@ class AgentToolSession:
 
     def _read_tool_result_row(self, call_id: str, timeout_s: float = 30.0) -> dict[str, object]:
         deadline = time.monotonic() + timeout_s
+        uri = self._sidecar.db_path.resolve().as_uri() + "?mode=ro"
         while time.monotonic() < deadline:
-            with contextlib.closing(sqlite3.connect(self._sidecar.db_path)) as db:
+            with contextlib.closing(sqlite3.connect(uri, uri=True)) as db:
                 row = db.execute(
                     "SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?",
                     (self.session_id, call_id),

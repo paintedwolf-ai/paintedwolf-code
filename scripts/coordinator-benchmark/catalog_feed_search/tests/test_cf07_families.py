@@ -405,6 +405,15 @@ class TestCF07G02Controls(unittest.TestCase):
                 self.assertEqual(len(result["issues"]), 1)
                 self.assertIn(f"{route} returned a report from an unsuccessful call", result["issues"][0])
 
+    def test_g02_rejects_empty_scope_when_the_workspace_inventory_is_populated(self) -> None:
+        payload = json.dumps({"bundle": "layout_overview", "path": "tree", "digest": "0 candidates",
+                              "total": 0, "probes_run": 1, "inventory_entries": 100})
+        report = _make_call(stdout=payload)
+        result = evaluate_g02_pair(report, report, ref_entries=[_walk_entry("entry.txt")], scope_prefix="tree")
+        self.assertEqual(result["verdict"], "DEFECT")
+        self.assertTrue(result["empty_claim_violation"])
+        self.assertEqual(len(result["issues"]), 2)
+
     def test_g02_runner_retains_matching_gap_and_rejected_batches(self) -> None:
         calls = []
         launched = []
