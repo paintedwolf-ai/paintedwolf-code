@@ -1,11 +1,14 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -13,6 +16,45 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+func TestBuildScreensWorkflowRequestAndTurnReceiptBeforeStorage(t *testing.T) {
+	testutil.SkipIfShort(t, "assembles the production workflow and session graph")
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	t.Setenv("LYCAON_API_TOKEN", "test-private-turn")
+	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
+	testutil.FailErr(t, "build private turn sources", err)
+	t.Cleanup(func() { _ = app.Close() })
+	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
+	sess, err := app.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	testutil.FailErr(t, "create private turn session", err)
+
+	const token = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
+	const public = "Keep the public instruction"
+	catalog, err := turnload.LoadCatalog()
+	testutil.FailErr(t, "load turn catalog", err)
+	// The raw token straddles the ranking budget, where a truncated token would evade the full-token detector.
+	request := public + strings.Repeat("!", catalog.State.UserTextChars-len(public)-9) + " " + token
+	prepared, _, handled, err := app.Workflows.Manager.Requests.PrepareUserRequest(t.Context(), sess.ID, request)
+	testutil.FailErr(t, "prepare workflow request", err)
+	if handled || prepared != request {
+		t.Fatal("preparing the workflow lost the live user input")
+	}
+	loading := app.Sessions.Manager.Coordinator.Loading
+	decision := loading.Begin(t.Context(), sess, sess.ID, promptinput.Input{Text: prepared}, nil, "implement", "coordinator", "")
+	if decision == nil {
+		t.Fatal("expected a turn-load decision")
+	}
+	loading.Finish(t.Context(), sess, sess.ID, tools.ToolContext{}, decision)
+
+	var workflowRequest, turnUser string
+	testutil.FailErr(t, "read stored workflow request", app.DB.QueryRowContext(t.Context(), "SELECT json_extract(vars_json, '$.workflow_request.text') FROM workflow_runs WHERE session_id = ? AND json_type(vars_json, '$.workflow_request.text') = 'text'", sess.ID).Scan(&workflowRequest))
+	testutil.FailErr(t, "read stored turn receipt", app.DB.QueryRowContext(t.Context(), "SELECT json_extract(state_json, '$.user') FROM turn_load_receipts WHERE session_id = ? AND trigger = 'turn'", sess.ID).Scan(&turnUser))
+	for _, persisted := range []string{workflowRequest, turnUser} {
+		if !strings.HasPrefix(persisted, public) || strings.Contains(persisted, token[:8]) {
+			t.Fatal("the durable copy lost the public text or retained credential bytes")
+		}
+	}
+}
 
 func TestBuildRegisteredTurnToolsUseSessionLoading(t *testing.T) {
 	testutil.SkipIfShort(t, "assembles the production tool and session graph")
