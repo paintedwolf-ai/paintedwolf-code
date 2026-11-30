@@ -115,8 +115,13 @@ func TestResidentPreparationHandsOffAfterFittingToNativeGeneration(t *testing.T)
 	testutil.FailErr(t, "fit the projected request", budget.Err)
 	check("after exact measurement")
 	check("destination screening")
-	result, err := p.Complete(ctx, req)
+	stream, err := p.Stream(ctx, req)
 	testutil.FailErr(t, "dispatch with same resident", err)
+	result, _, err := modelcall.CollectStream(stream)
+	testutil.FailErr(t, "collect complete answer", err)
+	// The terminal chunk precedes the worker's release of the native gate.
+	for range stream {
+	}
 	if result.Content != "4" || r.loaded != initial || modelcall.HasResidentPreparation(ctx) {
 		t.Fatalf("native handoff: %q, same resident=%v, pending=%v", result.Content, r.loaded == initial, modelcall.HasResidentPreparation(ctx))
 	}
