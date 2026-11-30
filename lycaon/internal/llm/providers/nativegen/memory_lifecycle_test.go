@@ -154,14 +154,18 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 func TestForegroundDispatchWaitsForLiveMemory(t *testing.T) {
 	provider, runtime := fixtureProviderBackend(t, "mlx")
 	var pressure atomic.Bool
-	pressure.Store(true)
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
 		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(pressure.Load())}, nil
 	}
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
 	budget := provider.RequestBudget(t.Context(), req)
 	if budget.Err != nil || !budget.Exact || runtime.loaded != nil {
-		t.Fatalf("CPU budget under pressure: %+v", budget)
+		t.Fatalf("CPU budget before pressure: %+v", budget)
+	}
+	pressure.Store(true)
+	cached := provider.RequestBudget(t.Context(), req)
+	if cached.Err != nil || !cached.Exact || cached.Input != budget.Input {
+		t.Fatalf("cached budget during critical pressure: %+v", cached)
 	}
 	result := make(chan error, 1)
 	go func() { _, err := provider.Complete(t.Context(), req); result <- err }()
