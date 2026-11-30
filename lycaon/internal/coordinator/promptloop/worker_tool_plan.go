@@ -10,10 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/webresearch"
@@ -162,7 +164,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 	if ask {
 		plan = clampAskMode(plan, all)
 		if frame.RunContext.RunID == "" {
-			plan = plan.Without("ask_user")
+			plan = plan.Without("ask_user", progress.AuthoringToolID)
 		}
 		all = ProjectAskToolMetas(all)
 	}
@@ -196,6 +198,8 @@ func deferredToolSchemas(plan toolsurface.Plan, all []tools.ToolMeta, taskAllowl
 				proj = guard.ApplySpawnAllowlistSchema(proj, taskAllowlist)
 			case "instruct_worker":
 				proj = guard.ApplySpawnAllowlistSchema(proj, taskAllowlist)
+			case "command":
+				proj = projectCoordinatorCommandProgress(proj, plan)
 			}
 		}
 		if proj.ArgsSchema != nil {
@@ -245,6 +249,8 @@ func trimCoordinatorToolMetasForPlan(plan toolsurface.Plan, all []tools.ToolMeta
 			outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
 		case "instruct_worker":
 			outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
+		case "command":
+			outMeta = projectCoordinatorCommandProgress(outMeta, plan)
 		}
 		out = append(out, outMeta)
 	}
@@ -425,4 +431,13 @@ func (l *promptContext) implementSessionState(ctx context.Context, sess *api.Ses
 		return surface.ImplementSessionState{}
 	}
 	return l.Deps.ImplementSessionState(ctx, sess)
+}
+
+func projectCoordinatorCommandProgress(meta tools.ToolMeta, plan toolsurface.Plan) tools.ToolMeta {
+	if !plan.Immediate(progress.AuthoringToolID) {
+		meta.ArgsSchema = toolschema.NarrowToolSchema(meta.Name, meta.ArgsSchema, toolschema.ProjectOptions{
+			CommandHideProgress: true,
+		})
+	}
+	return meta
 }
