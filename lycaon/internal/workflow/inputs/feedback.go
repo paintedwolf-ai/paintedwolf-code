@@ -346,7 +346,18 @@ func (m *Feedback) advanceAfterFeedback(ctx context.Context, run *api.WorkflowRu
 
 // wakeResolved continues a workflow only after the feedback transition has settled.
 func (m *Feedback) wakeResolved(ctx context.Context, run *api.WorkflowRun) {
-	if run != nil && run.Status == api.WorkflowRunStatusRunning && m.OnFeedbackWake != nil {
+	if run == nil || m.OnFeedbackWake == nil {
+		return
+	}
+	// Feedback can start a child while leaving its parent paused.
+	if run.Status == api.WorkflowRunStatusPausedOnChild {
+		active, err := m.Runs.ActiveBySession(ctx, run.SessionID)
+		if err != nil || active == nil || active.ParentRunID == nil || *active.ParentRunID != run.ID {
+			return
+		}
+		run = active
+	}
+	if run.Status == api.WorkflowRunStatusRunning {
 		m.OnFeedbackWake(ctx, run.SessionID)
 	}
 }
