@@ -66,12 +66,8 @@ func (s *Service) ApplyModelPolicy(ctx context.Context, scope SettingsScope, pro
 	if err := validatePolicyShape(overlay); err != nil {
 		return &PolicyValidationError{Err: err}
 	}
-	effective, err := s.Policy.effectiveWithOverlay(scope, overlay)
-	if err != nil {
-		return &PolicyValidationError{Err: err}
-	}
 	if patch.Coordinator != nil || patch.Lite != nil || patch.AgentPool != nil {
-		if err := s.ValidatePolicyModels(ctx, effective); err != nil {
+		if err := s.ValidatePolicyModels(ctx, applyPolicyPatch(ModelPolicy{}, patch)); err != nil {
 			return &PolicyValidationError{Err: err}
 		}
 	}

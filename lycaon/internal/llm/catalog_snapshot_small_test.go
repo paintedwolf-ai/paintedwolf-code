@@ -160,6 +160,27 @@ func TestModelAssignmentDiscoveryFailure(t *testing.T) {
 	if err = service.ValidateModelRef(t.Context(), ref, PolicySlotCoordinator); !errors.As(err, &unavailable) {
 		t.Fatalf("missing model with failed discovery = %v, want unavailable", err)
 	}
+	store, err := NewPolicyStoreAt(filepath.Join(t.TempDir(), "model-policy.yaml"))
+	testutil.FailErr(t, "create policy store", err)
+	service.Policy = store
+	unavailableLite := ref
+	candidate := ModelRef{ProviderID: "cloud", Model: "candidate"}
+	testutil.FailErr(t, "seed unavailable summarizer", store.PutGlobal(ModelPolicy{
+		Coordinator: candidate,
+		Lite:        unavailableLite,
+	}))
+	project := t.TempDir()
+	testutil.FailErr(t, "change a project default while the inherited summarizer is unavailable",
+		service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{Coordinator: &candidate}))
+	policy, err := store.Overlay(SettingsScopeProject, project)
+	testutil.FailErr(t, "read project assignment", err)
+	if policy.Coordinator != candidate || modelRefSet(policy.Lite) {
+		t.Fatalf("project policy changed unrelated assignments: %+v", policy)
+	}
+	if err := service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{Lite: &unavailableLite}); !errors.As(err, &unavailable) {
+		t.Fatalf("new unavailable assignment must still be rejected: %v", err)
+	}
+
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if err = service.ValidateModelRef(ctx, ref, PolicySlotCoordinator); !errors.Is(err, context.Canceled) {

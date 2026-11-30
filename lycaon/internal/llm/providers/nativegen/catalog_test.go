@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/modelstore"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestDiscoveryUsesAdmittedContextAndRetainsRuntime(t *testing.T) {
@@ -43,6 +47,28 @@ func TestDiscoveryRequiresRuntimeAndSuccessfulAdmission(t *testing.T) {
 	runtime.config.BinaryPath = ""
 	if entries, err := runtime.DiscoverModels(t.Context()); len(entries) != 0 || err == nil {
 		t.Fatalf("invalid runtime advertised a model: %+v, %v", entries, err)
+	}
+}
+
+func TestMLXDiscoveryReadsInstalledModelWhileRuntimeIsBusy(t *testing.T) {
+	_, runtime := fixtureProviderBackend(t, "mlx")
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		t.Error("catalog discovery attempted memory admission")
+		return inference.LiveMemory{UnderPressure: true}, nil
+	}
+	runtime.catalogAdmission.Store(&catalogAdmission{
+		selection: modelstore.Selection{Model: DefaultModelID, Device: "mlx", Revision: "old-revision"}, window: 32,
+	})
+	_, release, err := runtime.acquire(t.Context())
+	testutil.FailErr(t, "occupy the runtime", err)
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	entries, err := runtime.DiscoverModels(ctx)
+	testutil.FailErr(t, "read the installed catalog while the runtime is occupied", err)
+	if len(entries) != 1 || entries[0].ID != DefaultModelID || entries[0].ContextLength != 64 ||
+		entries[0].ContextLengthSource != "native-configured-limit" || runtime.generation != 0 {
+		t.Fatalf("installed catalog = %+v, generation=%d", entries, runtime.generation)
 	}
 }
 
