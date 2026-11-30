@@ -119,6 +119,18 @@ describe("ActivitySpanCard status and failures", () => {
     ).toBe("running");
   });
 
+  it("reports running while any grouped call is active and settles afterward", () => {
+    const [current, setCurrent] = createSignal([withStatus(parts[0]!, "running"), withStatus(parts[1]!, "completed")]);
+    const { container } = render(() => <ActivitySpanCard label="read" entries={current()} layout="chat" />);
+    const card = container.querySelector('[data-testid="activity-span-card"]')!;
+    const indicator = card.querySelector(".den-tool-part-status-dot")!;
+    expect(indicator.getAttribute("data-status")).toBe("running");
+    expect(disclosureToggle(card).getAttribute("aria-label")).toContain("running");
+    setCurrent(entries);
+    expect(indicator.getAttribute("data-status")).toBe("done");
+    expect(disclosureToggle(card).getAttribute("aria-label")).toContain("done");
+  });
+
   it("omits the failure chip when nothing failed", () => {
     const { container } = render(() => (
       <ActivitySpanCard label="read" entries={entries} layout="chat" />

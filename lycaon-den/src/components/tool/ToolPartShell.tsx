@@ -101,7 +101,8 @@ export function ToolPartShell(props: Props) {
   const accessibleSummary = () => {
     const title = summary().title;
     const target = title !== toolName() && title !== toolLabel() ? title : "";
-    return [toolLabel(), target, completion(), statusDot(summary().status)].filter(Boolean).join(", ");
+    const status = statusDot(summary().status);
+    return [toolLabel(), target, completion(), status === "error" ? "did not complete" : status].filter(Boolean).join(", ");
   };
   const completion = () => { processRevision(); return props.outcome ?? toolCompletionLabel(props.part, props.sessionId); };
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);

@@ -150,24 +150,26 @@ flex: 0 1 auto;
 }
 
 @utility den-tool-part-status-dot {
-flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--den-text-muted);
-  opacity: 0.55;
+  display: none;
   &[data-status="running"] {
-    background: var(--den-status-running);
-    opacity: 1;
+    display: inline-block;
+    flex: 0 0 auto;
+    color: var(--den-text-muted);
+    line-height: 1;
+    &::before {
+      content: "\2026";
+      animation: den-tool-activity-ellipsis 1.4s ease-in-out infinite;
+    }
   }
-  &[data-status="done"] {
-    background: var(--den-status-positive);
-    opacity: 1;
-  }
-  &[data-status="error"] {
-    background: var(--den-danger);
-    opacity: 1;
-  }
+}
+
+@keyframes den-tool-activity-ellipsis {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .den-tool-part-status-dot[data-status="running"]::before { animation: none; }
 }
 
 @utility den-workflow-explain-summary {

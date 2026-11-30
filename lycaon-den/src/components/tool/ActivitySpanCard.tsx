@@ -130,7 +130,7 @@ function ActivityFailureChip(props: { failed: number }) {
   return (
     <Show when={props.failed > 0}>
       <span class="den-activity-span-failed" data-testid="activity-span-failed">
-        {props.failed} failed
+        {props.failed} did not complete
       </span>
     </Show>
   );
@@ -233,8 +233,8 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
       <TranscriptDisclosureToggle
         disclosure={disclosure}
         onClick={handleSummaryClick}
-        aria-label={`${label()}, ${summary().status}, ${count()} ${count() === 1 ? "action" : "actions"}${
-          summary().failureCount > 0 ? `, ${summary().failureCount} failed` : ""
+        aria-label={`${label()}, ${summary().status === "error" ? "did not complete" : summary().status}, ${count()} ${count() === 1 ? "action" : "actions"}${
+          summary().failureCount > 0 ? `, ${summary().failureCount} did not complete` : ""
         }`}
       >
         <span class="den-activity-span-chicklet">

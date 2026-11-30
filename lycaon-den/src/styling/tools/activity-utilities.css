@@ -58,7 +58,7 @@ font-size: var(--text-den-caption);
 flex: 0 0 auto;
   font-size: var(--text-den-caption);
   font-weight: 600;
-  color: var(--den-danger-text);
+  color: var(--den-text-muted);
   line-height: 1.5;
   white-space: nowrap;
 }

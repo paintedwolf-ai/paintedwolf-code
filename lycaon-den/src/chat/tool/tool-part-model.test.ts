@@ -564,6 +564,12 @@ describe("folded counts on an activity's outcome", () => {
     expect(toolCompletionLabel(activity({ job_handle: "job" }, { outputReads: 1 }), "counts")).toBe("Exited 0 · 1 output read");
   });
 
+  it("presents generic command outcomes without losing specific exit details", () => {
+    expect(toolCompletionLabel(activity({ state: "failed", outcome: "Failed" }))).toBe("Did not complete");
+    expect(toolCompletionLabel(activity({ state: "refused", outcome: "Refused" }))).toBe("Declined");
+    expect(toolCompletionLabel(activity({ state: "failed", outcome: "Exited 1" }))).toBe("Exited 1");
+  });
+
   it("follows the launch's own process outcome", () => {
     applyBackgroundProcessOutputs("counts", []);
     expect(toolCompletionLabel(activity({ steps: [step("a"), step("b")] }, {}, { process: { handle: "launch", running: true } }), "counts")).toBe("Completed · 2 steps");

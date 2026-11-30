@@ -93,8 +93,8 @@ it.each([
   const headerSequence = () => span.querySelector(".den-activity-span-hint")?.textContent;
   const rows = () => Array.from(span.querySelectorAll('[data-testid="tool-part-card"]'));
   expect(span.getAttribute("data-status")).toBe("error");
-  expect(failureChip()?.textContent).toBe("16 failed");
-  expect(toggle.getAttribute("aria-label")).toContain("16 failed");
+  expect(failureChip()?.textContent).toBe("16 did not complete");
+  expect(toggle.getAttribute("aria-label")).toContain("16 did not complete");
   expect(headerSequence()).toBe("");
 
   fireEvent.click(toggle);
@@ -115,8 +115,8 @@ it.each([
 
   try {
     await saveVerboseMode(true);
-    expect(failureChip()?.textContent).toBe("16 failed");
-    expect(toggle.getAttribute("aria-label")).toContain("16 failed");
+    expect(failureChip()?.textContent).toBe("16 did not complete");
+    expect(toggle.getAttribute("aria-label")).toContain("16 did not complete");
     expect(headerSequence()).toBe(sequence);
     expect(rows()).toHaveLength(17);
     expect(isDisclosureOpen(span)).toBe(true);
