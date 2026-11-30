@@ -289,20 +289,8 @@ func verifyImageInternal(dir string, manifest *ImageManifest, retainWasmBytes bo
 		return nil, err
 	}
 
-	var stdlibDigest string
-	if stdlibIsDir {
-		if stdlibWalkErr != nil {
-			return nil, fmt.Errorf("hash interpreter stdlib: %w", stdlibWalkErr)
-		}
-		stdlibDigest = hashDigestMap(stdlibFiles)
-	} else {
-		stdlibDigest, err = HashFile(stdlibPath)
-		if err != nil {
-			return nil, fmt.Errorf("hash interpreter stdlib: %w", err)
-		}
-	}
-	if !strings.EqualFold(stdlibDigest, manifest.Interpreter.StdlibSHA256) {
-		return nil, fmt.Errorf("interpreter stdlib sha256 mismatch: got %s, want %s", stdlibDigest, manifest.Interpreter.StdlibSHA256)
+	if err := verifyImageStdlib(stdlibPath, manifest.Interpreter.StdlibSHA256, stdlibIsDir, stdlibFiles, stdlibWalkErr); err != nil {
+		return nil, err
 	}
 
 	if pkgRoot != "" {
@@ -356,6 +344,26 @@ func verifyImageInterpreter(absDir, relPath, expectedDigest string, retainWasmBy
 		return "", "", nil, fmt.Errorf("interpreter wasm sha256 mismatch: got %s, want %s", wasmDigest, expectedDigest)
 	}
 	return wasmPath, wasmDigest, wasmBytes, nil
+}
+
+func verifyImageStdlib(stdlibPath, expectedDigest string, stdlibIsDir bool, stdlibFiles map[string]string, stdlibWalkErr error) error {
+	var stdlibDigest string
+	if stdlibIsDir {
+		if stdlibWalkErr != nil {
+			return fmt.Errorf("hash interpreter stdlib: %w", stdlibWalkErr)
+		}
+		stdlibDigest = hashDigestMap(stdlibFiles)
+	} else {
+		var err error
+		stdlibDigest, err = HashFile(stdlibPath)
+		if err != nil {
+			return fmt.Errorf("hash interpreter stdlib: %w", err)
+		}
+	}
+	if !strings.EqualFold(stdlibDigest, expectedDigest) {
+		return fmt.Errorf("interpreter stdlib sha256 mismatch: got %s, want %s", stdlibDigest, expectedDigest)
+	}
+	return nil
 }
 
 func verifyImagePackages(absDir, pkgRoot string, manifest *ImageManifest, pkgFiles map[string]string, pkgWalkErr error) error {

@@ -276,13 +276,11 @@ func (r *NativeEngineRuntime) Close(_ context.Context) error {
 }
 
 type nativeInvocationLease struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
 	lib     *pythonnative.Library
 	release func()
 }
 
-func (r *NativeEngineRuntime) admitInvocation(ctx context.Context, timeout time.Duration) (nativeInvocationLease, error) {
+func (r *NativeEngineRuntime) admitInvocation(cancel context.CancelFunc) (nativeInvocationLease, error) {
 	// Serialize admission against Close so no invocation can touch lib after
 	// Close begins draining, and capture lib locally for the duration of this
 	// invocation (kept alive until r.activeWG.Done()).
@@ -290,13 +288,6 @@ func (r *NativeEngineRuntime) admitInvocation(ctx context.Context, timeout time.
 	if r.closed || r.lib == nil {
 		r.mu.Unlock()
 		return nativeInvocationLease{}, ErrRuntimeClosed
-	}
-	var execCtx context.Context
-	var cancel context.CancelFunc
-	if timeout > 0 {
-		execCtx, cancel = context.WithTimeout(ctx, timeout)
-	} else {
-		execCtx, cancel = context.WithCancel(ctx)
 	}
 	r.nextExecID++
 	execSeq := r.nextExecID
@@ -315,7 +306,7 @@ func (r *NativeEngineRuntime) admitInvocation(ctx context.Context, timeout time.
 		r.mu.Unlock()
 		r.activeWG.Done()
 	}
-	return nativeInvocationLease{ctx: execCtx, cancel: cancel, lib: lib, release: release}, nil
+	return nativeInvocationLease{lib: lib, release: release}, nil
 }
 
 func watchNativeCancellation(execCtx context.Context, inst *pythonnative.Instance) func() {
@@ -356,14 +347,21 @@ func watchNativeCancellation(execCtx context.Context, inst *pythonnative.Instanc
 func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*ExecutionResult, error) {
 	start := r.clock.Now()
 
-	lease, err := r.admitInvocation(ctx, inv.Limits.Timeout)
+	var execCtx context.Context
+	var cancel context.CancelFunc
+	if inv.Limits.Timeout > 0 {
+		execCtx, cancel = context.WithTimeout(ctx, inv.Limits.Timeout)
+	} else {
+		execCtx, cancel = context.WithCancel(ctx)
+	}
+	lease, err := r.admitInvocation(cancel)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	defer lease.release()
-	execCtx, lib := lease.ctx, lease.lib
 
-	latch := NewStopLatch(lease.cancel)
+	latch := NewStopLatch(cancel)
 	latch.now = r.clock.Now
 	if inv.StopLatch != nil {
 		inv.StopLatch.RegisterSealer(func() {
@@ -379,24 +377,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	}
 	meter := NewWorkMeter(inv.Limits.MaxGuestWork, inv.Limits.MaxHostWork, inv.Limits.MaxStagedBytes, latch)
 
-	var argv []string
-	if r.useTrustedBootstrap {
-		cwd := normalizeGuestCWD(r.workspaceMount, inv.CWD)
-		argv, err = BuildBootstrapArgv(BootstrapConfig{
-			Mode:           inv.Mode,
-			Code:           inv.Code,
-			Script:         inv.Script,
-			Module:         inv.Module,
-			CLI:            inv.CLI,
-			CWD:            cwd,
-			Args:           inv.Args,
-			PackagesMount:  DefaultGuestPackagesMount,
-			ScratchMount:   DefaultGuestScratchMount,
-			HTTPBridgePath: inv.HTTPBridgePath,
-		})
-	} else {
-		argv, err = BuildArgv(inv)
-	}
+	argv, err := r.nativeInvocationArgs(inv)
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +430,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 		return r.cancelledNativeInvocation(execCtx, inv, latch, start), nil
 	}
 
-	inst, st := lib.NewInstance(pythonnative.InstanceConfig{
+	inst, st := lease.lib.NewInstance(pythonnative.InstanceConfig{
 		MaxMemoryPages: maxPages,
 		FuelBudget:     inv.Limits.MaxGuestWork,
 	}, wasiHost.dispatch)
@@ -508,6 +489,24 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	settlePythonWorkspace(execCtx, inv.Workspace, res, latch)
 
 	return res, nil
+}
+
+func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation) ([]string, error) {
+	if !r.useTrustedBootstrap {
+		return BuildArgv(inv)
+	}
+	return BuildBootstrapArgv(BootstrapConfig{
+		Mode:           inv.Mode,
+		Code:           inv.Code,
+		Script:         inv.Script,
+		Module:         inv.Module,
+		CLI:            inv.CLI,
+		CWD:            normalizeGuestCWD(r.workspaceMount, inv.CWD),
+		Args:           inv.Args,
+		PackagesMount:  DefaultGuestPackagesMount,
+		ScratchMount:   DefaultGuestScratchMount,
+		HTTPBridgePath: inv.HTTPBridgePath,
+	})
 }
 
 func (r *NativeEngineRuntime) cancelledNativeInvocation(ctx context.Context, inv Invocation, latch *StopLatch, start time.Time) *ExecutionResult {
