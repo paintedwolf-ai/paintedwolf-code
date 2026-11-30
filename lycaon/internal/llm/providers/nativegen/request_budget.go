@@ -41,7 +41,7 @@ func (p *Provider) RequestBudget(ctx context.Context, req modelcall.CompletionRe
 		budget.Err = err
 		return budget
 	}
-	var admission requestAdmission
+	admission := requestAdmission{maximum: budget.Output}
 	_, release, err := admission.acquirePrompt(ctx, p.runtime, p.ResolveModel(req), render, requestPriority(req), nil)
 	if err != nil {
 		budget.Err = err
@@ -124,7 +124,7 @@ func (a *requestAdmission) acquirePrompt(ctx context.Context, p *Runtime, model 
 		}
 		a.selection = measured.selection
 		if capacity == nil {
-			capacity = &liveLoadError{renderer: true, required: startupHostBytes}
+			capacity = &liveLoadError{phase: "measure", renderer: true, required: startupHostBytes}
 		}
 		if err := a.wait(ctx, p, release, err, capacity, nil); err != nil {
 			return nil, nil, err

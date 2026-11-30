@@ -61,7 +61,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	begin := func(work context.Context, measured measuredResult) (*progressCursor, error) {
 		return p.runtime.prepare(work, measured, schema, maximum, req.Composition, priority, contract)
 	}
-	var admission requestAdmission
+	admission := requestAdmission{maximum: maximum}
 	start := func() (context.Context, func(), *progressCursor, error) {
 		return p.runtime.acquireGeneration(ctx, model, render, maximum, priority, &timing, &admission, begin)
 	}
