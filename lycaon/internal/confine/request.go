@@ -189,22 +189,11 @@ func prepareRequest(req Request) (preparedRequest, error) {
 	if trimmed := strings.TrimSpace(req.SessionScratchRoot); trimmed != "" {
 		sessionScratchRoot = filepath.Clean(trimmed)
 		if req.ReadOnlyProject {
-			resolved := fspath.CanonicalPath(trimmed)
-			if !filepath.IsAbs(resolved) {
-				return preparedRequest{}, &WriteRootRefusalError{Path: trimmed, Code: WriteRootCodeNotAbsolute}
+			var err error
+			sessionScratchRoot, err = readOnlyScratchRoot(trimmed)
+			if err != nil {
+				return preparedRequest{}, err
 			}
-			// A session folder is selected by the host. A symlink may not transfer
-			// its authority to another folder or to protected state.
-			if resolved != filepath.Join(fspath.CanonicalPath(filepath.Dir(trimmed)), filepath.Base(trimmed)) {
-				return preparedRequest{}, &WriteRootRefusalError{Path: trimmed, Code: WriteRootCodeControlPlane}
-			}
-			if refused, code := AttachedWriteRootRefused(resolved); refused {
-				owned, _, ok := SessionScratchOwner(resolved)
-				if !ok || owned != resolved {
-					return preparedRequest{}, &WriteRootRefusalError{Path: trimmed, Code: code}
-				}
-			}
-			sessionScratchRoot = resolved
 		}
 	}
 	return preparedRequest{
