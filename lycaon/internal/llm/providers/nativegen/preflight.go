@@ -42,6 +42,18 @@ func (p *Runtime) preflight(ctx context.Context, model string, render renderRequ
 	if p.loaded != nil && p.loaded.model == model && p.loaded.process.lease.Manifest.Revision == selection.Revision {
 		measured, err = p.measure(ctx, render)
 	} else {
+		if p.loaded != nil {
+			selected, err := p.config.ModelStore.Selection()
+			if err != nil {
+				return nil, err
+			}
+			if !sameSelection(selected, selection) {
+				return nil, ErrSelectionChanged
+			}
+			// A superseded resident cannot serve this request. Release its CPU
+			// and device reservations before starting the replacement renderer.
+			p.unload(ctx)
+		}
 		measured, err = p.measureCold(ctx, lease, body)
 	}
 	if err != nil {
