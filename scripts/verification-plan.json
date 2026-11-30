@@ -1813,6 +1813,7 @@
     },
     "engine_free": {
       "targets": {
+        "test:nativegen:macos": [],
         "den:test:rust": [],
         "decide:test": [],
         "scripts:coverage:changes": [],
