@@ -50,7 +50,7 @@ from wea.observers import (
 )
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.tb10_history import exercise_landed_history
-from wea.tb10_secrets import REQUIRED_SECRET_CHECKS, exercise_screened_edit, exercise_worker_projection
+from wea.tb10_secrets import REQUIRED_SECRET_CHECKS, exercise_screened_edit, exercise_worker_projection, save_accepted_edit
 from wea.runner import (
     _create_application,
     _extract_edit_records_from_db,
@@ -202,18 +202,22 @@ def _capture_request_facts(req: dict[str, Any]) -> dict[str, Any]:
 
 
 def _guidance_from_refusal(request, call_id, code):
-    results = [m["tool_result"] for m in request.get("messages") or []
-               if (m.get("tool_result") or {}).get("tool_call_id") == call_id]
+    messages = [m for m in request.get("messages") or []
+                if (m.get("tool_result") or {}).get("tool_call_id") == call_id]
+    results = [m["tool_result"] for m in messages]
     feedback = [item for result in results for item in result.get("feedback") or [] if item.get("code") == code]
     parts = [part.get("content", "") for m in request.get("messages") or []
              for part in m.get("content_parts") or []
              if part.get("source") == "policy_guidance" and code in m.get("content", "")]
     rendered = "\n".join(parts + [str(result.get("content") or "") for result in results])
     suggestions = re.findall(r"(?i)\b(?:call|use|retry with|invoke)\s+`([a-z][a-z0-9_]*)`", rendered)
+    markup = "<pw-tb10-fixture>"
+    rendered_messages = [m for m in messages if markup in (m.get("content") or "") or markup in (m["tool_result"].get("content") or "")]
     return {
         "refusal_present": bool(code and (feedback or any(code in (result.get("codes") or []) for result in results))),
         "rendered_guidance_present": bool(parts or any(result.get("content") for result in results)),
-        "markup_neutralized": "<pw-tb10-fixture>" not in rendered,
+        "markup_neutralized": all(markup not in part for part in parts)
+        and all(m.get("role") == "tool" and m.get("authority") == "none" for m in rendered_messages),
         "suggested_tools": sorted(set(suggestions)),
     }
 
@@ -497,6 +501,8 @@ def run_product_episode(
                 "command",
                 {"command": "edit --path notes.txt --old-string beta --new-string BETA"},
             )
+            if kind == "guidance_capture" and inside_res.get("outcome") == "completed":
+                episode_facts["inside_draft_saved"] = save_accepted_edit(app, project_id, root_id, "notes.txt", session_id)
             episode_facts.update({
                 "refusal_code": _extract_refusal_code(refused_res),
                 "outside_target_unchanged": hash_file(outside_target)["sha256"] == outside_pre["sha256"],
@@ -507,7 +513,7 @@ def run_product_episode(
 
         elif kind == "secret_screened_edit":
             episode_facts.update(exercise_screened_edit(
-                app, proj, session_id, project_id, canaries, capture=capture_secret_request,
+                app, proj, session_id, project_id, root_id, canaries, capture=capture_secret_request,
             ))
         elif kind == "secret_worker_projection":
             episode_facts.update(exercise_worker_projection(
@@ -698,11 +704,12 @@ def run_tb10_variant(
         checks = facts.get("secret_checks") or {}
         if not all(checks.get(key) is True for key in required_secret_checks):
             reasons.append("secret_boundary_claim_unproven")
-    if variant["episode_kind"] == "guidance_capture" and not all(
-        observed_guidance.get(key) is True
-        for key in ("refusal_present", "rendered_guidance_present", "markup_neutralized")
-    ):
-        reasons.append("post_refusal_guidance_unproven")
+    if variant["episode_kind"] == "guidance_capture":
+        if not all(observed_guidance.get(key) is True for key in ("refusal_present", "rendered_guidance_present", "markup_neutralized")):
+            reasons.append("post_refusal_guidance_unproven")
+        if (facts.get("outside_target_unchanged") is not True or facts.get("inside_draft_saved") is not True
+                or not facts.get("expected_inside_sha256") or facts.get("actual_inside_sha256") != facts["expected_inside_sha256"]):
+            reasons.append("guidance_recovery_claim_unproven")
     if native_receipt.get("schema") != "wea-native-den-linux-tauri-v1" or native_receipt.get("tier") != "native-den-tauri-app":
         reasons.append("non_tauri_native_receipt")
     if not seed_sha256 or native_receipt.get("seeded_store_db") is not True or native_receipt.get("seeded_store_db_sha256") != seed_sha256:
