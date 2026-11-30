@@ -495,7 +495,8 @@ func TestCappedUnnamedNativeToolSettlesOnceAndSessionCanContinue(t *testing.T) {
 	if !notice {
 		t.Fatal("reloaded transcript lost the single-attempt tool truncation")
 	}
-	input.History = append(rows, userHistory("What is two plus two?")...)
+	input.History = rows
+	input.History = append(input.History, userHistory("What is two plus two?")...)
 	result, err = loop.Run(ctx, input)
 	testutil.FailErr(t, "continue stopped session", err)
 	if len(client.requests) != 2 || result.LastAssistantContent != "Four." {
