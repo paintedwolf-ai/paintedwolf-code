@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -116,12 +115,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 				testutil.FailErr(t, "concurrent source edit", os.WriteFile(path, []byte("other edit"), 0600))
 				testutil.FailErr(t, "approve once", svc.Broker().Approve(pending.LeaseID, "approved"))
 			}
-			var got reply
-			select {
-			case got = <-done:
-			case <-time.After(time.Minute):
-				t.Fatal("Python did not settle")
-			}
+			got := testutil.Receive(t, "Python settles", done)
 			refusal, ok := guidance.RefusalFromError(got.err)
 			typed := toolrejection.AsToolReject(got.err)
 			var resp portablepython.ToolResponse
