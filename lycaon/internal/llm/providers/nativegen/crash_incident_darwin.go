@@ -22,12 +22,15 @@ func recordCrashIncident(binary string, pid int, revision, phase string, exited 
 		time.Sleep(delay)
 		for _, dir := range dirs {
 			entries, _ := os.ReadDir(dir)
-			for _, entry := range entries {
+			for i := len(entries) - 1; i >= 0; i-- {
+				entry := entries[i]
 				if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), name+"-") || filepath.Ext(entry.Name()) != ".ips" {
 					continue
 				}
-				info, err := entry.Info()
-				if err != nil || info.ModTime().Before(exited.Add(-time.Minute)) {
+				// Apple's report filename includes the local capture date. Check both
+				// sides of midnight before correlating the report's captureTime.
+				day := strings.TrimPrefix(entry.Name(), name+"-")
+				if !strings.HasPrefix(day, exited.Add(-time.Minute).Format("2006-01-02")) && !strings.HasPrefix(day, exited.Add(time.Minute).Format("2006-01-02")) {
 					continue
 				}
 				if id := crashIncident(filepath.Join(dir, entry.Name()), name, pid, exited); id != "" {
