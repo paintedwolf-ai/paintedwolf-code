@@ -19,7 +19,7 @@ type parkedModel struct {
 
 type deferredLoad struct {
 	selection modelstore.Selection
-	required  uint64
+	capacity  *liveLoadError
 	repair    bool
 }
 
@@ -60,7 +60,7 @@ func (p *Runtime) requestLoad(ctx context.Context, selection modelstore.Selectio
 	if p.config.Backend != "mlx" || ctx.Err() != nil || !errors.As(err, &capacity) {
 		return err
 	}
-	p.deferred = &deferredLoad{selection: selection, required: capacity.required, repair: repair}
+	p.deferred = &deferredLoad{selection: selection, capacity: capacity, repair: repair}
 	p.publishWaitingForMemory(err)
 	return nil
 }
@@ -104,7 +104,7 @@ func (p *Runtime) publishWaitingForMemory(err error) *Readiness {
 
 // acquireGeneration waits for transient memory pressure without holding the
 // runtime gate, so a person can cancel the turn or change the selection.
-func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, maximum int, priority inference.Priority, timing *attemptTiming) (context.Context, func(), *preparedPrompt, error) {
+func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, maximum int, priority inference.Priority, timing *attemptTiming, begin func(context.Context, measuredResult) (*progressCursor, error)) (context.Context, func(), *progressCursor, error) {
 	var prepared *preparedPrompt
 	var deadline time.Time
 	for {
@@ -138,11 +138,20 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			warning = p.warningFor(prepared.artifact, minimum)
 		}
 		err = p.ensureWindow(work, model, "", minimum, prepared.artifact, warning)
-		if err == nil && p.loaded.process.beforeGrowth != nil {
-			child := p.loaded.process
-			err = child.beforeGrowth(child.memory, priority)
-			if err != nil && priority == inference.Foreground {
-				// Release our idle weights and prefix before waiting for competing work.
+		var capacity *liveLoadError
+		if err == nil {
+			if timing != nil {
+				timing.loaded = time.Now()
+			}
+			prepared.generation = p.generation
+			p.prepared = prepared
+			var cursor *progressCursor
+			cursor, err = begin(work, prepared.measurement)
+			if err == nil {
+				return work, release, cursor, nil
+			}
+			if priority == inference.Foreground && errors.As(err, &capacity) {
+				// The under-permit guard rejected begin before sending it to the child.
 				smaller, _ := p.loadWindow(minimum, nil, false)
 				resize := p.ContextWindow() > smaller
 				p.unload(work)
@@ -152,15 +161,6 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 				}
 			}
 		}
-		if err == nil {
-			if timing != nil {
-				timing.loaded = time.Now()
-			}
-			prepared.generation = p.generation
-			p.prepared = prepared
-			return work, release, prepared, nil
-		}
-		var capacity *liveLoadError
 		if p.config.Backend != "mlx" || priority != inference.Foreground || !errors.As(err, &capacity) {
 			release()
 			return nil, nil, nil, err
@@ -170,7 +170,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if deadline.IsZero() {
 			deadline = time.Now().Add(foregroundMemoryWait)
 		}
-		if err := p.waitForLiveMemory(ctx, prepared.selection, capacity.required, deadline, warning); err != nil {
+		if err := p.waitForLiveMemory(ctx, prepared.selection, capacity, deadline, warning); err != nil {
 			if errors.Is(err, ErrMemoryPressureTimeout) {
 				p.readiness.CompareAndSwap(state, &Readiness{State: "insufficient_memory", Action: "retry", Detail: err.Error()})
 			} else {
@@ -187,7 +187,7 @@ var ErrMemoryPressureTimeout = errors.New("native generation: memory is still bu
 var ErrSelectionChanged = errors.New("native generation: model selection changed while waiting for memory")
 var ErrMemoryProbe = errors.New("native generation: macOS memory headroom is unavailable")
 
-func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, required uint64, deadline time.Time, warning *warningEnvelope) error {
+func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, capacity *liveLoadError, deadline time.Time, warning *warningEnvelope) error {
 	ticks := time.NewTicker(time.Second)
 	defer ticks.Stop()
 	timer := time.NewTimer(time.Until(deadline))
@@ -212,11 +212,17 @@ func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Se
 			if errors.Is(err, ErrMemoryProbe) {
 				return err
 			}
-			if err == nil && available >= required {
+			if err == nil && p.memoryAvailable(capacity, available) {
 				return nil
 			}
 		}
 	}
+}
+
+func (p *Runtime) memoryAvailable(need *liveLoadError, live uint64) bool {
+	host, device := p.config.HostMemory.Snapshot(), p.config.DeviceMemory.Snapshot()
+	return live >= need.required && need.host <= host.CapacityBytes-host.ReservedBytes &&
+		need.device <= device.CapacityBytes-device.ReservedBytes
 }
 
 func (p *Runtime) maintainMemory(ctx context.Context) {
@@ -278,7 +284,7 @@ func (p *Runtime) resumeLoad(ctx context.Context) {
 		return
 	}
 	available, err := p.liveLoadBudget()
-	if err != nil || available < pending.required {
+	if err != nil || !p.memoryAvailable(pending.capacity, available) {
 		return
 	}
 	if err := p.requestLoad(ctx, selection, pending.repair); errors.Is(err, context.Canceled) && p.lifetime.Err() == nil {

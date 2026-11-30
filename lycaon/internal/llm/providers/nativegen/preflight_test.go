@@ -49,7 +49,7 @@ func TestUserCanRetryMemoryTimeoutWithoutChangingSelection(t *testing.T) {
 	_, r := fixtureProviderBackend(t, "mlx")
 	selection, err := r.config.ModelStore.Selection()
 	testutil.FailErr(t, "read selection", err)
-	if err := r.waitForLiveMemory(t.Context(), selection, 1, time.Now(), nil); !errors.Is(err, ErrMemoryPressureTimeout) || errors.Is(err, inference.ErrCapacity) {
+	if err := r.waitForLiveMemory(t.Context(), selection, &liveLoadError{required: 1}, time.Now(), nil); !errors.Is(err, ErrMemoryPressureTimeout) || errors.Is(err, inference.ErrCapacity) {
 		t.Fatalf("expired wait = %v", err)
 	}
 	current, err := r.config.ModelStore.Selection()

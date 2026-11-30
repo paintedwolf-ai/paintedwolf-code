@@ -97,7 +97,9 @@ impl Renderer {
         if artifact_id.len() != 64 || !artifact_id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Error::Protocol("invalid renderer artifact identity".into()));
         }
-        Self::load(directory)
+        let mut renderer = Self::load(directory)?;
+        renderer.conversation = renderer.conversation.bind_artifact(artifact_id);
+        Ok(renderer)
     }
 
     pub fn load(directory: &Path) -> Result<Self> {
@@ -218,6 +220,13 @@ impl Renderer {
             .map_err(tokenizer_error)?
             .render_captured_to(context, &mut output)
             .map_err(|error| Error::Protocol(error.to_string()))?;
+        if matches!(self.conversation, ConversationFormat::Stock12B)
+            && generation_prompt
+            && request.messages.last().is_some_and(|m| m["role"] == "tool")
+            && output.0.ends_with(b"<tool_response|>")
+        {
+            output.write_all(b"<|channel>thought\n<channel|>")?;
+        }
         String::from_utf8(output.0).map_err(tokenizer_error)
     }
 
