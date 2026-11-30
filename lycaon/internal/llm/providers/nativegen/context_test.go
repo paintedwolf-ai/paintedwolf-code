@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -116,5 +117,58 @@ func TestSharedWorkspaceChargesOnlyTheLargerTransientGrant(t *testing.T) {
 		if host.Snapshot().ReservedBytes != 0 || device.Snapshot().ReservedBytes != 0 {
 			t.Fatal("generation reservation leaked")
 		}
+	}
+}
+
+func TestLiveUnifiedMemoryRefusesBeforeSendingLoad(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		memory   inference.LiveMemory
+		probeErr error
+	}{
+		{name: "pressure", memory: inference.LiveMemory{AvailableBytes: 8 << 30, UnderPressure: true}},
+		{name: "headroom", memory: inference.LiveMemory{AvailableBytes: (2 << 30) - 1}},
+		{name: "unavailable", probeErr: errors.ErrUnsupported},
+		{name: "invalid", memory: inference.LiveMemory{AvailableBytes: 17 << 30}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, runtime := fixtureProvider(t)
+			t.Setenv("PW_NATIVEGEN_FORBID_LOAD", "1")
+			runtime.config.PhysicalBytes = 16 << 30
+			runtime.config.UnifiedMemory = true
+			device, err := runtime.config.Devices.Bind(runtime.config.PhysicalDevice)
+			testutil.FailErr(t, "locate the fake runtime device", err)
+			runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+				active := device.Snapshot().Active
+				if active == nil || active.Step != "load" {
+					t.Fatalf("sampled memory without the load permit: %+v", active)
+				}
+				return tc.memory, tc.probeErr
+			}
+
+			err = runtime.Warm(t.Context(), DefaultModelID)
+			if !errors.Is(err, inference.ErrCapacity) {
+				t.Fatalf("warm error: got %v, want capacity refusal before load", err)
+			}
+			runtime.ReportSelectionError(fmt.Errorf("model activation: %w", err))
+			if got := runtime.Readiness(); got.State != "insufficient_memory" || got.Action != "retry" {
+				t.Fatalf("deferred activation readiness: %+v", got)
+			}
+			if runtime.loaded != nil || runtime.config.DeviceMemory.Snapshot().ReservedBytes != 0 || runtime.config.HostMemory.Snapshot().ReservedBytes != 0 {
+				t.Fatal("deferred activation retained a process or memory reservation")
+			}
+			if status := runtime.config.ModelStore.Status(DefaultModelID, "vulkan"); status.Active == nil || status.Active.Revision != "fixture" {
+				t.Fatalf("deferred activation changed the installed revision: %+v", status)
+			}
+
+			t.Setenv("PW_NATIVEGEN_FORBID_LOAD", "")
+			runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+				return inference.LiveMemory{AvailableBytes: 2 << 30}, nil
+			}
+			testutil.FailErr(t, "retry with recovered memory headroom", runtime.Warm(t.Context(), DefaultModelID))
+			if runtime.ContextWindow() != runtime.config.ContextLimit {
+				t.Fatalf("recovered warm changed the selected context: %d", runtime.ContextWindow())
+			}
+		})
 	}
 }

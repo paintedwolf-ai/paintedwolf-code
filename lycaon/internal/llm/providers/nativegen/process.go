@@ -16,11 +16,15 @@ import (
 	"github.com/lycaon/lycaon/internal/modelstore"
 )
 
-type processSpec struct{ binary, directory, artifact, metallib, pci string }
+type processSpec struct {
+	binary, directory, artifact, metallib, pci string
+	attempt                                    io.Closer
+}
 
 type rpcProcess struct {
 	cmd          *exec.Cmd
 	cleanup      func()
+	attempt      io.Closer
 	input        io.WriteCloser
 	output       io.ReadCloser
 	done         chan struct{}
@@ -33,6 +37,7 @@ type rpcProcess struct {
 	exited       bool
 	lease        *modelstore.Lease
 	reservations []*inference.Reservation
+	beforeLoad   func() error
 }
 
 func startProcess(ctx context.Context, spec processSpec, lease *modelstore.Lease, device *inference.Device, owner string, generation uint64) (*rpcProcess, error) {
@@ -76,13 +81,16 @@ func startProcess(ctx context.Context, spec processSpec, lease *modelstore.Lease
 		lease.Release()
 		return nil, err
 	}
-	child := &rpcProcess{cleanup: cleanup, cmd: cmd, input: input, output: output, done: make(chan struct{}), device: device, owner: owner, generation: generation, lease: lease}
+	child := &rpcProcess{cleanup: cleanup, attempt: spec.attempt, cmd: cmd, input: input, output: output, done: make(chan struct{}), device: device, owner: owner, generation: generation, lease: lease}
 	go child.reap()
 	return child, nil
 }
 
 func (p *rpcProcess) reap() {
 	_ = p.cmd.Wait()
+	if p.attempt != nil {
+		_ = p.attempt.Close()
+	}
 	p.cleanup()
 	_ = p.input.Close()
 	_ = p.output.Close()
@@ -113,6 +121,27 @@ func (p *rpcProcess) retain(reservations ...*inference.Reservation) error {
 func (p *rpcProcess) kill()  { _ = p.cmd.Process.Kill() }
 func (p *rpcProcess) close() { p.kill(); <-p.done }
 
+const modelShutdownTimeout = 2 * time.Second
+
+func (p *rpcProcess) shutdown(ctx context.Context) {
+	if err := p.call(ctx, command{Method: "shutdown"}, "shutdown", inference.Foreground, true, nil); err != nil {
+		p.close()
+	}
+}
+
+func (p *rpcProcess) settleShutdown(ctx context.Context, err error) error {
+	if err == nil {
+		select {
+		case <-p.done:
+			return nil
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+	}
+	p.close()
+	return err
+}
+
 // call settles device work before returning a permit to the shared queue.
 func (p *rpcProcess) call(ctx context.Context, request command, kind string, priority inference.Priority, compute bool, target any) error {
 	p.callMu.Lock()
@@ -134,6 +163,11 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 			return err
 		}
 		defer permit.Complete()
+	}
+	if request.Method == "load" && p.beforeLoad != nil {
+		if err := p.beforeLoad(); err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -179,6 +213,9 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		if checked, ok := target.(interface{ validate() error }); err == nil && ok {
 			err = checked.validate()
 		}
+	}
+	if request.Method == "shutdown" {
+		return p.settleShutdown(ctx, err)
 	}
 	if err != nil {
 		var service *ServiceError
