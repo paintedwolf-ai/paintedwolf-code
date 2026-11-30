@@ -77,7 +77,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		defer close(out)
 		defer release()
 		defer p.runtime.finishRequest(ctx, cursor)
-		settlement := p.generate(ctx, req, model, cursor, out, &timing)
+		settlement := p.generate(ctx, req, contract, model, cursor, out, &timing)
 		timing.log(ctx, req.Debug.CallID, cursor, settlement)
 	}()
 	return out, nil
@@ -136,9 +136,10 @@ func (p *Runtime) finishRequest(ctx context.Context, cursor *progressCursor) {
 	}
 }
 
-func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest, model string, cursor *progressCursor, out chan modelcall.StreamChunk, timing *attemptTiming) attemptSettlement {
+func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest, contract outputContract, model string, cursor *progressCursor, out chan modelcall.StreamChunk, timing *attemptTiming) attemptSettlement {
 	decoder := newOutputDecoder(req)
 	decoder.provider, decoder.model = p.id, model
+	decoder.allowThought = contract.AllowThought
 	sawOutput := false
 	send := func(chunk modelcall.StreamChunk) bool {
 		chunk.ProviderID, chunk.Model = p.id, model
@@ -166,7 +167,11 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 		}
 		text, err := decoder.step(result.Progress.Token, result.Text)
 		if err != nil {
-			send(modelcall.StreamChunk{Err: err, Done: true, FinishReason: "invalid_output", Usage: usage})
+			reason := settlement.stopReason
+			if reason == "" {
+				reason = "invalid_output"
+			}
+			send(modelcall.StreamChunk{Err: err, Done: true, FinishReason: reason, Usage: usage})
 			settlement.outcome = "invalid_output"
 			return settlement
 		}
