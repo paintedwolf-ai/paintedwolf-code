@@ -231,12 +231,14 @@ func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFligh
 	}
 	if request.foreground {
 		lane.foregroundWaiting++
-		if lane.backgroundCancel != nil && ctx.Err() == nil {
-			lane.backgroundCancel()
-			lane.backgroundCancel = nil
-			lane.busy = false
-			lane.notify()
-		}
+	}
+	// Both coordinator turns and requested interactive utilities can displace
+	// an active background call. Queued coordinators still get the next slot.
+	if request.preempt == nil && lane.backgroundCancel != nil && ctx.Err() == nil {
+		lane.backgroundCancel()
+		lane.backgroundCancel = nil
+		lane.busy = false
+		lane.notify()
 	}
 	for {
 		if err := ctx.Err(); err != nil {

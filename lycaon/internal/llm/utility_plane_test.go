@@ -573,3 +573,25 @@ func TestUtilityClassUrgency(t *testing.T) {
 		t.Fatalf("requested utility request urgency=%d", req.Urgency)
 	}
 }
+
+func TestInteractiveUtilityPreemptsAnAdmittedOverlay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &admissionProvider{local: true, scriptedStreamProvider: scriptedStreamProvider{id: "local"}}
+		r := &RegistrySummarizer{Plane: NewUtilityPlane()}
+		overlay, release, err := r.planeAcquire(t.Context(), p, ClassForPurpose("warm_seed"))
+		testutil.FailErr(t, "start overlay", err)
+		defer release()
+		time.Sleep(2 * OverlayLaneWait)
+		if overlay.Err() != nil {
+			t.Fatal("overlay admission deadline expired during execution")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, done, err := r.planeAcquire(ctx, p, ClassForPurpose("file_briefing"))
+		testutil.FailErr(t, "admit requested file briefing", err)
+		defer done()
+		if !errors.Is(overlay.Err(), context.Canceled) {
+			t.Fatal("requested file briefing did not interrupt the overlay")
+		}
+	})
+}
