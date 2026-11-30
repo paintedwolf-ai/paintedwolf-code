@@ -158,12 +158,19 @@ func TestModelSecretScreenKeepsTheStoredOpeningWhenClassificationChanges(t *test
 		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
 	})
 	req := modelcall.CompletionRequest{
-		Messages: []api.Message{stored, {Role: api.MessageRoleTool, Content: modelScreenJWT}},
-		Debug:    modelcall.RequestDebug{SessionID: "sess-1", ProjectID: "project-1"},
+		Messages: []api.Message{stored, {
+			Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{
+				Name: "request", Args: map[string]any{"Authorization": "Bearer " + modelScreenJWT},
+			}},
+		}},
+		Debug: modelcall.RequestDebug{SessionID: "sess-1", ProjectID: "project-1"},
 	}
 	out, err := screen.Screen(ctx, ScreenDestination{ID: "provider"}, req)
 	testutil.FailErr(t, "screen after the opening classification changes", err)
-	if calls != 1 || out.Messages[0].Content != stored.Content {
+	if calls != 1 {
+		t.Fatalf("approval requests = %d, want one for the unrelated credential", calls)
+	}
+	if out.Messages[0].Content != stored.Content {
 		t.Fatal("approval for another message restored the screened opening")
 	}
 	exposure.Absent(t, out.Messages[0].Content, modelScreenGitHubToken)
