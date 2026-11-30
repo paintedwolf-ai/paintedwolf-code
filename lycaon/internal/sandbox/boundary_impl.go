@@ -357,9 +357,27 @@ func (b *Boundary) resolveAbs(projectDir, relPath string, evalSymlinks bool) (st
 	return full, nil
 }
 
-// canonicalizeWithinRoot validates the existing ancestor before resolving the
-// complete identity, so a dangling link is not accepted as a missing tail.
+// canonicalizeWithinRoot resolves the current path before checking containment.
 func canonicalizeWithinRoot(root, full, relPath string) (string, error) {
+	resolved, ok := fspath.CanonicalExistingPath(full)
+	if !ok {
+		var err error
+		resolved, err = canonicalizeWithMissingTail(full, relPath)
+		if err != nil {
+			return "", err
+		}
+	}
+	resolved = filepath.FromSlash(resolved)
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("%w via symlink: %q", ErrPathEscape, relPath)
+	}
+	return resolved, nil
+}
+
+// canonicalizeWithMissingTail validates the existing ancestor before resolving
+// the complete identity so a dangling link does not look like a missing tail.
+func canonicalizeWithMissingTail(full, relPath string) (string, error) {
 	existing := full
 	for {
 		if _, err := os.Lstat(existing); err == nil {
@@ -379,11 +397,6 @@ func canonicalizeWithinRoot(root, full, relPath string) (string, error) {
 	resolved := fspath.CanonicalPath(full)
 	if resolved == "" {
 		return "", fmt.Errorf("path identity unavailable: %q", relPath)
-	}
-	resolved = filepath.FromSlash(resolved)
-	rel, err := filepath.Rel(root, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", fmt.Errorf("%w via symlink: %q", ErrPathEscape, relPath)
 	}
 	return resolved, nil
 }

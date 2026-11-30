@@ -88,6 +88,7 @@ type debounceEntry struct {
 	changes    map[string]WorktreeChangeKind
 	source     Source
 	firstEpoch Epoch
+	epochGap   bool
 	epoch      Epoch
 }
 
@@ -195,8 +196,9 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 	}
 	ent := d.pending[key]
 	if ent == nil {
-		first := Advance(key)
-		ent = &debounceEntry{root: key, projectDir: projectDir, done: make(chan struct{}), changes: map[string]WorktreeChangeKind{}, source: source, firstEpoch: first, epoch: first}
+		done := make(chan struct{})
+		first := beginPublication(key, done)
+		ent = &debounceEntry{root: key, projectDir: projectDir, done: done, changes: map[string]WorktreeChangeKind{}, source: source, firstEpoch: first, epoch: first}
 		d.pending[key] = ent
 		d.active[ent] = struct{}{}
 		// Preserve context values after the mutating call returns.
@@ -206,7 +208,9 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		})
 	}
 	if ent != nil && len(ent.changes) > 0 {
-		ent.epoch = Advance(key)
+		epoch := Advance(key)
+		ent.epochGap = ent.epochGap || epoch.Value != ent.epoch.Value+1
+		ent.epoch = epoch
 	}
 	// Prefer mutation over watcher when a burst mixes sources.
 	if source == SourceMutation || ent.source == "" {
@@ -254,16 +258,21 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 		d.mu.Lock()
 		delete(d.active, ent)
 		d.flushed[key] = time.Now()
-		close(ent.done)
+		finishPublication(key, ent.firstEpoch, ent.done)
 		d.mu.Unlock()
 	}()
 	changes := make([]WorktreeChange, 0, len(ent.changes))
 	for path, kind := range ent.changes {
 		changes = append(changes, WorktreeChange{Path: path, Kind: kind})
 	}
+	first := ent.firstEpoch.Value
+	if ent.epochGap {
+		// The burst cannot attest to intervening generations it did not accept.
+		first = ent.epoch.Value
+	}
 	Notify(ctx, Event{
 		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: changes,
-		Source: ent.source, FirstWorktreeEpoch: ent.firstEpoch.Value,
+		Source: ent.source, FirstWorktreeEpoch: first,
 		WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
 	})
 }

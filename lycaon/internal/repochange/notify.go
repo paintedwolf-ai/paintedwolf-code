@@ -98,6 +98,7 @@ var (
 	epochMu     sync.Mutex
 	epochBoot   = uuid.NewString()
 	epochByDir  = map[string]uint64{}
+	publishing  = map[publicationKey]chan struct{}{}
 )
 
 func RegisterObserver(obs Observer) func() {
@@ -149,7 +150,10 @@ func Notify(ctx context.Context, ev Event) {
 		ev.Paths = pathsFromChanges(changes)
 	}
 	if ev.WorktreeEpoch == 0 || ev.EpochBootID == "" {
-		epoch := Advance(dir)
+		root := physicalDir(dir)
+		done := make(chan struct{})
+		epoch := beginPublication(root, done)
+		defer finishPublication(root, epoch, done)
 		ev.FirstWorktreeEpoch = epoch.Value
 		ev.WorktreeEpoch = epoch.Value
 		ev.EpochBootID = epoch.BootID
@@ -256,6 +260,11 @@ func Advance(root string) Epoch {
 	root = physicalDir(root)
 	epochMu.Lock()
 	defer epochMu.Unlock()
+	return advance(root)
+}
+
+// advance requires epochMu and a physical root.
+func advance(root string) Epoch {
 	epochByDir[root]++
 	return Epoch{BootID: epochBoot, Value: epochByDir[root]}
 }

@@ -150,6 +150,12 @@ func TestSymlinkEscapeThroughMissingIntermediate(t *testing.T) {
 	if err := b.AssertPathAllowed(ctx, root, "inlink/newfile", PathOpWrite); err != nil {
 		t.Fatalf("in-root symlink to in-root dir should be allowed: %v", err)
 	}
+
+	// A dangling symlink must stay denied even when its missing target is inside the root.
+	testutil.FailErr(t, "link missing target", os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "dangling")))
+	if err := b.AssertPathAllowed(ctx, root, "dangling", PathOpRead); err == nil {
+		t.Fatal("dangling in-root symlink was allowed")
+	}
 }
 
 func TestWriteScopeGlobs(t *testing.T) {
