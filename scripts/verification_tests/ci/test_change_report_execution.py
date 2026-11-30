@@ -244,6 +244,7 @@ class ChangedCoverageTests(unittest.TestCase):
         runtime_test, installed_test = measure.call_args_list
         self.assertEqual(runtime_test.args[1:3], ({runtime}, {runtime}))
         self.assertEqual(installed_test.args[1:3], ({runtime}, {app}))
+        self.assertRegex("TestPY14_ImportSurfaceSymbolChangeControl", installed_test.kwargs["selection"][1])
         runtime_env = runtime_test.kwargs["extra_env"]
         installed_env = installed_test.kwargs["extra_env"]
         self.assertTrue(runtime_env["PW_PORTABLE_PYTHON_IMAGE_DIR"].endswith("/portable-python/image"))
