@@ -93,7 +93,7 @@ impl Envelope {
         self.thought.storage_bytes() + self.tools.storage_bytes()
     }
 
-    pub(crate) fn set_terminals(&mut self, tokens: impl Iterator<Item = u32>) {
+    pub fn set_terminals(&mut self, tokens: impl Iterator<Item = u32>) {
         self.terminals = tokens
             .filter(|token| terminal(*token))
             .fold(0, |mask, token| mask | (1u128 << token));

@@ -1,4 +1,5 @@
 mod attention_probe;
+mod reference_sampling;
 mod sampling_probe;
 mod logit_probe;
 
@@ -208,6 +209,9 @@ fn measure(model: &Model, spec: &Specification) -> Result<serde_json::Value> {
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--sample-reference-rows") && args.len() == 3 {
+        return reference_sampling::run(Path::new(&args[2]));
+    }
     if args.get(1).map(String::as_str) == Some("--sampling-probe") {
         if args.len() != 3 {
             return Err("Expected sampling probe model directory".into());
