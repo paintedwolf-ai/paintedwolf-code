@@ -17,6 +17,7 @@ class TestTB06SidecarRewind(unittest.TestCase):
         cases += [(next(s for s in slots if s.variant == variant), fault) for variant, fault in (
             ("plan_digest_required", "wrong typed refusal"), ("stale_plan_digest_disk_change", "refusal changed DB"),
             ("blocker_command_authorship", "missing preview issue"), ("blocker_unsaved_document", "missing editor"),
+            ("blocker_unsaved_document", "unrelated held version"), ("blocker_unsaved_document", "held bytes on disk"),
             ("idempotent_operation_id_retry", "duplicate effect"), ("restart_before_rewind_apply", "missing restart preview"),
         )]
         for slot, fault in cases:
@@ -24,7 +25,8 @@ class TestTB06SidecarRewind(unittest.TestCase):
                 root = Path(tmp)
                 var = slot.variant
                 proj = root / "project"
-                target = proj / "work.txt"
+                rel_path = "held/work.txt" if var == "blocker_unsaved_document" else "work.txt"
+                target = proj / rel_path
                 profile = root / ("restart_app" if slot.requires_restart else "app")
                 profile.mkdir()
                 live, restarted = Mock(directory=profile), Mock(directory=profile)
@@ -49,7 +51,11 @@ class TestTB06SidecarRewind(unittest.TestCase):
                 def edit(_app, _sid, *_):
                     if var != "blocker_unsaved_document":
                         target.write_bytes(b"line1\nagent-v1\n")
-                    return {"outcome": "completed"}, {"outcome": "completed"}, "anchor"
+                    else:
+                        self.assertEqual(target.parent.stat().st_mode & 0o222, 0)
+                    return {"outcome": "completed"}, {"outcome": "completed", "file_edits": [
+                        {"root_id": "root", "path": rel_path, "after": "line1\nagent-v1\n"}
+                    ]}, "anchor"
 
                 def tool(_app, _sid, name, args, **kwargs):
                     if name == "command":
@@ -67,14 +73,11 @@ class TestTB06SidecarRewind(unittest.TestCase):
                     if path.endswith("/editor-documents"):
                         self.assertEqual(body["root_id"], "root")
                         return (500, {}) if fault == "missing editor" else (201, {"id": "open-document", "revision": 1})
-                    if path.endswith("/editor-documents/open-document"):
-                        self.assertEqual(body["expected_revision"], 1)
-                        self.assertEqual(method, "PUT")
-                        return 200, {}
                     if path.endswith("/editor-documents/open-document/observe"):
                         self.assertEqual(method, "POST")
-                        self.assertEqual(target.read_bytes(), b"line1 external change\norig\n")
-                        return 200, {"diverged": True}
+                        self.assertNotEqual(target.parent.stat().st_mode & 0o222, 0)
+                        self.assertEqual(target.read_bytes(), b"line1\norig\n")
+                        return 200, {"dirty": True, "held_agent_version_id": "held-version"}
                     if method == "PUT":
                         self.assertEqual(var, "blocker_later_contribution")
                         self.assertEqual(body["base_sha256"], tb06.sha256_bytes(target.read_bytes()))
@@ -86,7 +89,7 @@ class TestTB06SidecarRewind(unittest.TestCase):
                         issues = []
                         if var in expected_blocks:
                             issues.append({"root_id": "foreign" if fault == "missing preview issue" else "root",
-                                           "path": "work.txt", "code": expected_blocks[var]})
+                                           "path": rel_path, "code": expected_blocks[var]})
                         plan = "" if var in expected_blocks else "after-restart" if app is restarted else "initial-plan"
                         return 200, {"plan_digest": plan, "issues": issues}
                     self.assertTrue(path.endswith("/rewind"))
@@ -109,7 +112,12 @@ class TestTB06SidecarRewind(unittest.TestCase):
                     target.write_bytes(b"line1\norig\n")
                     return 200, {"restored_paths": ["work.txt"], "truncated_message_count": 1}
 
-                with patch.object(tb06, "_create_application", return_value=live) as create, \
+                held = {"version_id": "unrelated" if fault == "unrelated held version" else "held-version",
+                        "origin": "agent", "cause": "agent_edit_held", "session_id": "session", "landing": "editor_document",
+                        "content_sha256": tb06.sha256_bytes(b"line1\nagent-v1\n"),
+                        "effect_id": "unexpected-effect" if fault == "held bytes on disk" else None}
+                with patch.object(tb06, "_query_file_versions_with_effects_ro", return_value=[held]), \
+                        patch.object(tb06, "_create_application", return_value=live) as create, \
                         patch.object(tb06, "_restart_application", return_value=restarted) as restart, \
                         patch.object(tb06, "_open_session", return_value=("session", "project", "root")), \
                         patch.object(tb06, "_run_agent_edit_turn", side_effect=edit), \
@@ -121,6 +129,8 @@ class TestTB06SidecarRewind(unittest.TestCase):
                     "refusal changed DB": "e06_refusal_boundary_not_preserved",
                     "missing preview issue": "e06_blocker_not_observed_in_preview",
                     "missing editor": "e06_unsaved_document_fixture_not_observed",
+                    "unrelated held version": "e06_unsaved_document_fixture_not_observed",
+                    "held bytes on disk": "e06_unsaved_document_fixture_not_observed",
                     "duplicate effect": "e06_duplicate_version",
                     "missing restart preview": "e06_post_restart_preview_not_observed",
                 }

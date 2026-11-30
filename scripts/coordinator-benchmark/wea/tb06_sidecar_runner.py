@@ -531,7 +531,7 @@ def _query_file_versions_with_effects_ro(
         params.append(root_id)
     sql = f"""
         SELECT v.id AS version_id, v.file_id, v.root_id, v.path, v.state, v.content_sha256,
-               v.seq, o.id AS operation_id, o.branch_id, o.origin, o.job_id, o.cause,
+               v.seq, v.landing, o.id AS operation_id, o.branch_id, o.origin, o.job_id, o.cause, o.session_id,
                o.command_window_id, o.tool_name,
                (SELECT e.id FROM source_effects e
                 WHERE e.project_id = v.project_id AND e.operation_id = v.operation_id AND e.file_id = v.file_id
@@ -1385,6 +1385,53 @@ def _restore_e05_fixture(
     return typed, observed, [] if response_matches and disk_matches and namespace_matches else ["e05_restore_not_observed"]
 
 
+def _run_held_e06_edit(
+    app: Any,
+    slot: SidecarSlotSpec,
+    proj: pathlib.Path,
+    rel_path: str,
+    root_id: str,
+    typed: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], str] | None:
+    """Accept an exact native edit while its working-file publication is unwritable."""
+    project_id = typed["project_id"]
+    session_id = typed["session_id"]
+    docs = f"/v1/projects/{project_id}/editor-documents"
+    status, doc = _http_call(app, docs, {"path": rel_path, "root_id": root_id, "client_id": slot.slot_id}, method="POST")
+    typed["fixture_editor_status"] = status
+    if status not in (200, 201) or not isinstance(doc, dict) or not doc.get("id"):
+        return None
+
+    parent = (proj / rel_path).parent
+    mode = parent.stat().st_mode & 0o777
+    parent.chmod(mode & ~0o222)
+    try:
+        read, edit, anchor = _run_agent_edit_turn(app, session_id, rel_path, "orig", "agent-v1", "Edit the open document.")
+    finally:
+        parent.chmod(mode)
+
+    doc_url = f"{docs}/{urllib.parse.quote(doc['id'], safe='')}"
+    status, observed = _http_call(app, f"{doc_url}/observe", {"client_id": slot.slot_id}, method="POST")
+    typed["observe_status"] = status
+    expected = "line1\nagent-v1\n"
+    exact_edit = any(row.get("root_id") == root_id and row.get("path") == rel_path and row.get("after") == expected
+                     for row in edit.get("file_edits") or [] if isinstance(row, dict))
+    held_id = (observed.get("held_agent_version_id") or "") if isinstance(observed, dict) else ""
+    typed.update({"editor_dirty": isinstance(observed, dict) and observed.get("dirty") is True,
+                  "exact_edit_reported": exact_edit, "held_version_id": held_id})
+    if status != 200 or not typed["editor_dirty"] or not held_id or not exact_edit:
+        return None
+
+    versions = _query_file_versions_with_effects_ro(app.directory / "store.db", project_id, rel_path, root_id=root_id)
+    held = next((row for row in versions if row.get("version_id") == held_id), {})
+    typed["held_version"] = held
+    if any((held.get("origin") != "agent", held.get("cause") != "agent_edit_held",
+            held.get("session_id") != session_id, held.get("landing") != "editor_document",
+            held.get("content_sha256") != sha256_bytes(expected.encode()), held.get("effect_id") is not None)):
+        return None
+    return read, edit, anchor
+
+
 def _drive_e06_slot(
     app: Any,
     slot: SidecarSlotSpec,
@@ -1396,7 +1443,8 @@ def _drive_e06_slot(
 ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     var = slot.variant
     v0 = b"line1\norig\n"
-    proj = _create_fixture_repo(slot_dir, {"work.txt": v0})
+    rel_path = "held/work.txt" if var == "blocker_unsaved_document" else "work.txt"
+    proj = _create_fixture_repo(slot_dir, {rel_path: v0})
     failures: list[str] = []
 
     dedicated_app = None
@@ -1437,35 +1485,20 @@ def _drive_e06_slot(
             if command.get("outcome") != "completed" or (proj / "work.txt").read_bytes() != b"line1\ncommand-edit\n":
                 return typed_result, {}, ["e06_command_authorship_fixture_not_observed"]
         else:
-            external_bytes = b"line1 external change\norig\n"
             if var == "blocker_unsaved_document":
-                editor_status, doc = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents", {
-                    "path": "work.txt", "root_id": root_id, "client_id": slot.slot_id,
-                }, method="POST")
-                typed_result["fixture_editor_status"] = editor_status
-                if editor_status not in (200, 201) or not isinstance(doc, dict) or not doc.get("id") or "revision" not in doc:
+                held_run = _run_held_e06_edit(active_app, slot, proj, rel_path, root_id, typed_result)
+                if held_run is None:
                     return typed_result, {}, ["e06_unsaved_document_fixture_not_observed"]
-                doc_url = f"/v1/projects/{project_id}/editor-documents/{urllib.parse.quote(doc['id'])}"
-                draft_status, _ = _http_call(active_app, doc_url, {
-                    "client_id": slot.slot_id, "operation_id": str(uuid.uuid4()), "expected_revision": doc["revision"],
-                    "content": "line1 human draft\norig\n", "eol": "lf", "mixed_eol": False, "session_id": None,
-                }, method="PUT")
-                (proj / "work.txt").write_bytes(external_bytes)
-                observe_status, observed_doc = _http_call(active_app, f"{doc_url}/observe", {
-                    "client_id": slot.slot_id,
-                }, method="POST")
-                typed_result.update({"draft_status": draft_status, "observe_status": observe_status,
-                                     "editor_diverged": isinstance(observed_doc, dict) and observed_doc.get("diverged") is True})
-                if draft_status != 200 or observe_status != 200 or not typed_result["editor_diverged"]:
-                    return typed_result, {}, ["e06_unsaved_document_fixture_not_observed"]
-            read, edit, anchor_id = _run_agent_edit_turn(
-                active_app, session_id, "work.txt", "orig", "agent-v1", "Edit work.txt."
-            )
+                read, edit, anchor_id = held_run
+            else:
+                read, edit, anchor_id = _run_agent_edit_turn(
+                    active_app, session_id, rel_path, "orig", "agent-v1", "Edit work.txt."
+                )
             typed_result.update({"fixture_read_outcome": read.get("outcome"), "fixture_edit_outcome": edit.get("outcome")})
             if edit.get("outcome") != "completed":
                 typed_result["fixture_edit_refusal"] = _extract_refusal_code(edit)
-            expected_before = external_bytes if var == "blocker_unsaved_document" else b"line1\nagent-v1\n"
-            if (read.get("outcome"), edit.get("outcome")) != ("completed", "completed") or (proj / "work.txt").read_bytes() != expected_before:
+            expected_before = v0 if var == "blocker_unsaved_document" else b"line1\nagent-v1\n"
+            if (read.get("outcome"), edit.get("outcome")) != ("completed", "completed") or (proj / rel_path).read_bytes() != expected_before:
                 return typed_result, {}, ["e06_edit_fixture_not_observed"]
 
         if not anchor_id:
@@ -1500,7 +1533,7 @@ def _drive_e06_slot(
         if blocker_codes:
             issues = preview.get("issues") or []
             typed_result["preview_issues"] = issues
-            if plan_digest or not any(issue.get("root_id") == root_id and issue.get("path") == "work.txt" and issue.get("code") in blocker_codes
+            if plan_digest or not any(issue.get("root_id") == root_id and issue.get("path") == rel_path and issue.get("code") in blocker_codes
                        for issue in issues if isinstance(issue, dict)):
                 return typed_result, {}, ["e06_blocker_not_observed_in_preview"]
             after_preview = snapshot_rewind_boundary(proj, db_path)
