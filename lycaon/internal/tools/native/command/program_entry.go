@@ -253,8 +253,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 	}
 	run.executor, run.registry, run.recorder, run.supervisor, run.progress = r.Executor, r.Registry, r.Recorder, r.Supervisor, r.Progress
-	run.sessions = r.Sessions
-	run.custody = r.Provenance
+	run.sessions, run.custody = r.Sessions, r.Provenance
 	run.externalHidden = r.ExternalHidden
 	run.directPythonOffered = resolveDirectPythonOffered(ctx, r, tool, tc)
 	run.pythonRunner = r.PortablePython
