@@ -201,3 +201,37 @@ func TestMLXTimeoutRequiresRepairAtActualPhase(t *testing.T) {
 		})
 	}
 }
+func TestShutdownTimeoutMarksOnlyDispatchedMLXWork(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		holdDevice, wantInterrupted bool
+	}{
+		{name: "occupied_device", holdDevice: true},
+		{name: "stalled_native", wantInterrupted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PW_NATIVEGEN_STALL_COMMAND", "shutdown")
+			_, runtime := fixtureProviderBackend(t, "mlx")
+			runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+				return inference.LiveMemory{AvailableBytes: 8 << 30}, nil
+			}
+			testutil.FailErr(t, "warm revision", runtime.WarmSelected(t.Context()))
+			child := runtime.loaded.process
+			if tc.holdDevice {
+				permit, err := child.device.Acquire(t.Context(), inference.Work{Owner: "decision", Generation: 1, Step: "predict", Priority: inference.Foreground})
+				testutil.FailErr(t, "admit concurrent decision", err)
+				defer permit.Complete()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			defer cancel()
+			child.shutdown(ctx)
+			artifact, err := runtimeArtifactID(child.lease.Manifest)
+			testutil.FailErr(t, "identify revision", err)
+			interrupted, err := runtime.config.ModelStore.InterruptedMLXRuntime(artifact)
+			testutil.FailErr(t, "read interruption marker", err)
+			if interrupted != tc.wantInterrupted || errors.Is(child.exitErr, modelstore.ErrInterruptedMLXRuntime) != tc.wantInterrupted || child.cmd.ProcessState.ExitCode() != -1 {
+				t.Fatalf("shutdown queue=%v: interrupted=%v, exit=%v, state=%v", tc.holdDevice, interrupted, child.exitErr, child.cmd.ProcessState)
+			}
+		})
+	}
+}
