@@ -122,7 +122,7 @@ roots:
 				break roots
 			}
 			started := time.Now()
-			gen, err := resolveRequestedCodeGeneration(legCtx, e.catalog, root, wallEnd, selection.include, selection.paths...)
+			gen, err := resolveSearchCodeGeneration(legCtx, e.catalog, root, wallEnd, leg.Code.Budget, selection)
 			stats.GenerationWait += time.Since(started)
 			warming := errors.Is(err, errCodeCatalogWarming)
 			if warming {

@@ -3,6 +3,7 @@ package nativegen
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/inference"
 )
@@ -47,6 +48,7 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess) (command,
 	if err := reserveLoaded(child, &p.config, selectedPlan); err != nil {
 		return command{}, err
 	}
+	child.beforeLoad = func() error { return p.checkLiveMemory(selectedPlan) }
 	selected.Method = "load"
 	selected.DeviceBudgetBytes, selected.HostBudgetBytes = selectedPlan.DeviceReservationBytes, selectedPlan.HostReservationBytes
 	return selected, nil
@@ -63,4 +65,34 @@ func (p *Runtime) contextFits(plan resourcePlan) (bool, error) {
 		hostBytes += deviceBytes
 	}
 	return hostBytes <= host.CapacityBytes-host.ReservedBytes && deviceBytes <= device.CapacityBytes-device.ReservedBytes, nil
+}
+
+// Leave room for system activity between the sample and the wired allocation.
+const liveLoadHeadroomBytes = 1 << 30
+
+func (p *Runtime) checkLiveMemory(plan resourcePlan) error {
+	if !p.config.UnifiedMemory {
+		return nil
+	}
+	sample := p.config.SystemMemory
+	if sample == nil {
+		if p.config.Backend != "mlx" {
+			return nil
+		}
+		sample = inference.ReadLiveMemory
+	}
+	memory, err := sample()
+	if err != nil || memory.AvailableBytes > p.config.PhysicalBytes {
+		return fmt.Errorf("macOS memory headroom is unavailable: %w", inference.ErrCapacity)
+	}
+	if memory.UnderPressure {
+		return fmt.Errorf("macOS is under memory pressure: %w", inference.ErrCapacity)
+	}
+	// The startup and shared-workspace credits are reservations, not resident
+	// bytes. Require headroom for the full unified load plan.
+	usable := memory.AvailableBytes - min(memory.AvailableBytes, liveLoadHeadroomBytes)
+	if plan.HostReservationBytes > usable || plan.DeviceReservationBytes > usable-plan.HostReservationBytes {
+		return fmt.Errorf("macOS has too little memory headroom to load the model: %w", inference.ErrCapacity)
+	}
+	return nil
 }
