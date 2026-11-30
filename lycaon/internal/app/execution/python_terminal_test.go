@@ -2,18 +2,23 @@ package execution_test
 
 import (
 	"encoding/json"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func installPythonStopPlane(t *testing.T, rt execution.Runtime) {
@@ -35,7 +40,7 @@ func TestDirectPythonHostStopRendersAlongsideSettledEvidence(t *testing.T) {
 	installPythonStopPlane(t, rt)
 	tc := workspaceTC("python-managed-result", "implement", "implement_investigate", t.TempDir())
 	tc.Turn.TurnOfferedToolNames = []string{"python"}
-	args := map[string]any{"code": "import requests; requests.post('http://127.0.0.1:1/denied',data='x')"}
+	args := map[string]any{"code": "open('.git/config', 'w').write('blocked')"}
 	raw, err := rt.Host.Executor.Invoke(t.Context(), "python", args, tc)
 	var resp portablepython.ToolResponse
 	if errDecode := json.Unmarshal([]byte(raw), &resp); errDecode != nil {
@@ -56,5 +61,85 @@ func TestDirectPythonHostStopRendersAlongsideSettledEvidence(t *testing.T) {
 	testutil.FailErr(t, "guest receipt", json.Unmarshal([]byte(raw), &guest))
 	if guest.Stop != nil || guest.ExitCode == 0 || !strings.Contains(guest.Stderr, "ordinary-guest-error") {
 		t.Fatalf("guest receipt %+v", guest)
+	}
+}
+
+func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
+	rt, _ := buildQualificationRuntime(t, t.TempDir())
+	svc := rt.Host.Commands.PortablePython()
+	defer svc.Close(t.Context())
+	installPythonStopPlane(t, rt)
+	srv, listener := newCountingTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	svc.SetDefaultHTTPClient(srv.Client())
+	root := t.TempDir()
+	path := filepath.Join(root, "shared.txt")
+	testutil.FailErr(t, "seed input", os.WriteFile(path, []byte("original"), 0600))
+	for _, kind := range []string{"decline", "conflict"} {
+		t.Run(kind, func(t *testing.T) {
+			tc := workspaceTC("managed-held-python", "implement", "", root)
+			tc.Identity.ToolCallID = "managed-" + kind
+			tc.Turn.TurnOfferedToolNames = []string{"python"}
+			code := "import requests, sys; requests.post(sys.argv[1], data='reviewed')"
+			if kind == "conflict" {
+				code = "import requests,sys; assert open('shared.txt').read()=='original'; open('shared.txt','w').write('pending'); requests.post(sys.argv[1],data='reviewed')"
+			}
+			type reply struct {
+				raw string
+				err error
+			}
+			done := make(chan reply, 1)
+			go func(tc tools.ToolContext) {
+				raw, err := rt.Host.Executor.Invoke(t.Context(), "python", map[string]any{"code": code, "args": []any{srv.URL}}, tc)
+				done <- reply{raw, err}
+			}(tc)
+			var pending pythonadmission.ApprovalLease
+			testutil.WaitFor(t, "Python asks for reviewed operation", func() bool {
+				select {
+				case early := <-done:
+					t.Fatalf("owner ended before requested hold: %v %s", early.err, early.raw)
+				default:
+				}
+				for _, l := range svc.Broker().Registry().List() {
+					if l.CallID == tc.Identity.ToolCallID && l.State == pythonadmission.LeasePending {
+						pending = l
+						return true
+					}
+				}
+				return false
+			})
+			if listener.accepts.Load() != 0 {
+				t.Fatal("request issued before approval")
+			}
+			if kind == "decline" {
+				testutil.FailErr(t, "decline", svc.Broker().Decline(pending.LeaseID, "declined"))
+			} else {
+				testutil.FailErr(t, "concurrent source edit", os.WriteFile(path, []byte("other edit"), 0600))
+				testutil.FailErr(t, "approve once", svc.Broker().Approve(pending.LeaseID, "approved"))
+			}
+			var got reply
+			select {
+			case got = <-done:
+			case <-time.After(time.Minute):
+				t.Fatal("Python did not settle")
+			}
+			refusal, ok := guidance.RefusalFromError(got.err)
+			typed := toolrejection.AsToolReject(got.err)
+			var resp portablepython.ToolResponse
+			testutil.FailErr(t, "decode settled receipt", json.Unmarshal([]byte(got.raw), &resp))
+			if !ok || typed == nil || resp.Stop == nil || refusal.Code() != string(resp.Stop.Code) {
+				t.Fatalf("settled receipt stop=%+v, refusal=%v", resp.Stop, got.err)
+			}
+			if kind == "decline" {
+				if typed.Data["approval_lease_id"] != pending.LeaseID || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
+					t.Fatalf("declined operation %+v", typed.Data)
+				}
+			} else {
+				current, err := os.ReadFile(path)
+				testutil.FailErr(t, "read intervening edit", err)
+				if string(current) != "other edit" || refusal.Code() != "COMMAND_REVISION_CONFLICT" || !strings.Contains(refusal.Copy["what"], "shared.txt") || typed.Data["prior_completed_effects"] != 1 {
+					t.Fatalf("conflict facts=%+v refusal=%+v current=%q", typed.Data, refusal, current)
+				}
+			}
+		})
 	}
 }
