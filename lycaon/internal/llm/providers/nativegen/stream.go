@@ -55,11 +55,11 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	if _, ok := p.ModelEntry(model); !ok {
 		return nil, errors.New("native generation: model is not configured")
 	}
-	admission, err := p.runtime.acquireGeneration(ctx, model, requestPriority(req))
+	var admission generationAdmissionTiming
+	ctx, release, err := p.runtime.acquireGeneration(ctx, model, requestPriority(req), &admission)
 	if err != nil {
 		return nil, err
 	}
-	ctx, release := admission.ctx, admission.release
 	timing := attemptTiming{wait: admission.wait, loading: admission.loading, loaded: admission.readyAt}
 	maximum := outputLimit(req)
 	if maximum <= 0 || maximum >= p.runtime.ContextWindow() {

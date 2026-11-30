@@ -3,8 +3,6 @@ package promptstate
 import (
 	"context"
 	"sync"
-
-	"golang.org/x/sync/semaphore"
 )
 
 // MutexRegistry holds one reference-counted mutex per id, dropped when the
@@ -15,7 +13,7 @@ type MutexRegistry struct {
 }
 
 type mutexEntry struct {
-	gate *semaphore.Weighted
+	gate chan struct{}
 	refs int
 }
 
@@ -35,7 +33,7 @@ func (r *MutexRegistry) Acquire(id string) *Lock {
 	}
 	entry := r.entries[id]
 	if entry == nil {
-		entry = &mutexEntry{gate: semaphore.NewWeighted(1)}
+		entry = &mutexEntry{gate: make(chan struct{}, 1)}
 		r.entries[id] = entry
 	}
 	entry.refs++
@@ -43,28 +41,39 @@ func (r *MutexRegistry) Acquire(id string) *Lock {
 }
 
 func (m *Lock) Lock() {
-	_ = m.entry.gate.Acquire(context.Background(), 1)
+	m.entry.gate <- struct{}{}
 }
 
 // LockContext releases this reference if the context ends before acquisition.
 func (m *Lock) LockContext(ctx context.Context) error {
-	if err := m.entry.gate.Acquire(ctx, 1); err != nil {
-		m.release()
-		return err
+	select {
+	case <-ctx.Done():
+	case m.entry.gate <- struct{}{}:
+		if ctx.Err() == nil {
+			return nil
+		}
+		<-m.entry.gate
 	}
-	return nil
+	m.release()
+	return ctx.Err()
 }
 
 func (m *Lock) TryLock() bool {
-	if m.entry.gate.TryAcquire(1) {
+	select {
+	case m.entry.gate <- struct{}{}:
 		return true
+	default:
+		m.release()
+		return false
 	}
-	m.release()
-	return false
 }
 
 func (m *Lock) Unlock() {
-	m.entry.gate.Release(1)
+	select {
+	case <-m.entry.gate:
+	default:
+		panic("prompt lock released without acquisition")
+	}
 	m.release()
 }
 
