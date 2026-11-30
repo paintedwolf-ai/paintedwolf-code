@@ -201,6 +201,9 @@ func (p *Runtime) loadBudget(warning *memoryEnvelope, resident uint64) (uint64, 
 		}
 		margin = max(margin, warning.MarginBytes)
 		available := memory.AvailableBytes - min(memory.AvailableBytes, margin)
+		if resident == 0 && !warning.ColdWarningQualified {
+			return 0, true, headroomRefusal("cold_load", "cold load has no measured macOS warning admission", available, warning.PeakBytes, true)
+		}
 		required := warning.PeakBytes - min(warning.PeakBytes, resident)
 		if required > available {
 			return 0, true, headroomRefusal("cold_load", "macOS warning headroom is below the measured peak", available, required, true)
