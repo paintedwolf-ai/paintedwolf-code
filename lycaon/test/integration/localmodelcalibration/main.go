@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/localmodels"
 	"github.com/lycaon/lycaon/internal/decide/bialy"
 	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/modelstore"
@@ -59,6 +60,24 @@ func run(root, model string, window int) (resultErr error) {
 	} else if selected.Model != model {
 		return fmt.Errorf("fixture already selected %s", selected.Model)
 	}
+	if err := r.Generation.Close(); err != nil {
+		return err
+	}
+	resources := r.Resources
+	device := resources.Decision
+	r.Generation = nativegen.NewRuntime(nativegen.RuntimeConfig{
+		BinaryPath: filepath.Join(root, "observer"), MetalLibrary: filepath.Join(root, "mlx.metallib"),
+		ModelStore: r.Store, Backend: r.Backend, Devices: resources.Devices, PhysicalDevice: device.PhysicalDevice,
+		PhysicalBytes: hostprocess.PhysicalMemoryBytes(), UnifiedMemory: device.UnifiedMemory,
+		HostMemory: resources.GenerationHost, DeviceMemory: resources.GenerationDevice,
+		DecisionDeviceBytes: device.DeviceBytes, SharedWorkspaceBytes: resources.SharedWorkspaceBytes,
+		ContextLimit: window, PrefillChunk: 128,
+		SystemMemory: func() (inference.LiveMemory, error) {
+			snapshot, err := inference.ReadLiveMemory()
+			log.Printf("live_memory=%+v error=%v", snapshot, err)
+			return snapshot, err
+		},
+	})
 	const output = 8
 	p := nativegen.New("nativegen", nativegen.Options{Runtime: r.Generation})
 	request := modelcall.CompletionRequest{Model: model, Messages: []api.Message{{Role: api.MessageRoleUser}}, ToolProtocol: modelcall.ToolProtocolNative, ToolUse: modelcall.ToolUseForbidden, MaxTokens: output, Think: modelcall.ThinkOff}
@@ -74,10 +93,13 @@ func run(root, model string, window int) (resultErr error) {
 			fmt.Printf("requested window=%d input=%d output=%d\n", window, b.Input, b.Output)
 			response, err := p.Complete(ctx, request)
 			if err != nil {
-				return err
+				return fmt.Errorf("generation: %w readiness=%+v", err, r.Generation.Readiness())
 			}
 			if response == nil {
 				return errors.New("missing completion")
+			}
+			if r.Generation.ContextWindow() != window {
+				return fmt.Errorf("expected window %d, admitted %d", window, r.Generation.ContextWindow())
 			}
 			fmt.Printf("admitted window=%d result_chars=%d\n", r.Generation.ContextWindow(), len(response.Content))
 			return nil
