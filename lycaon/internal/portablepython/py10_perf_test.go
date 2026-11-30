@@ -327,8 +327,6 @@ func TestPY10_PerfAndSizeMatrix(t *testing.T) {
 		t.Fatalf("read workbook.py fixture: %v", err)
 	}
 
-
-
 	specs := []py10WorkloadSpec{
 		{
 			name:    "sympy_solve",
