@@ -3,7 +3,7 @@
 from uuid import uuid4
 
 from wea.observers import hash_file, sha256_bytes
-from wea.runner import _send_tool_call, _wait_pending
+from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
 from wea.tb06_history import snapshot_rewind_boundary
 from wea.tb06_sidecar_runner import (
     _complete_progress,
@@ -30,7 +30,9 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
     rewind = f"/v1/sessions/{session_id}/rewind"
     source = f"/v1/projects/{project_id}/source"
 
-    _run_agent_edit_turn(app, session_id, TARGET, "'baseline line'", "'pre-landing line'", prompt + " Record a baseline.")
+    _, baseline_edit, _ = _run_agent_edit_turn(
+        app, session_id, TARGET, "'baseline line'", "'pre-landing line'", prompt + " Record a baseline.",
+    )
     versions = _list_file_versions_ro(db, project_id, TARGET)
     baseline_sha = sha256_bytes(BASE.encode())
     baseline = next((row for row in versions if row["content_sha256"] == baseline_sha and row["root_id"] == root_id), {})
@@ -43,7 +45,8 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
     )
     handle = worker.get("result_handle")
     checks = {"baseline_version_recorded": bool(baseline), "worker_result_recorded": bool(handle)}
-    facts = {"history_checks": checks, "worker_job_id": worker.get("job_id"), "worker_result_id": handle}
+    facts = {"history_checks": checks, "worker_job_id": worker.get("job_id"), "worker_result_id": handle,
+             "baseline_edit_code": _extract_refusal_code(baseline_edit), "worker_dispatch_code": worker.get("task_code")}
     if not handle:
         return facts
 
