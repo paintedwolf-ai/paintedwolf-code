@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -186,6 +189,55 @@ func TestCredentialIndexPartialEventCannotRepairFailedCapture(t *testing.T) {
 	files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env.local"}})
 	if err := awaitCredentials(t.Context(), files); err == nil {
 		t.Fatal("failed root became ready")
+	}
+}
+
+func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	path := attachCredentialRoot(t, files)
+	rows, err := files.queries.ListProjectRoots(t.Context(), "proj-1")
+	testutil.FailErr(t, "load attached root", err)
+
+	// Drive the watcher notification explicitly so its publication is held
+	// across the next epoch and the credential runner's decision.
+	index := files.index
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+	var scans []string
+	index.onScan = func(_, path string) { scans = append(scans, path) }
+	root := index.reconcileRoots(t.Context(), "proj-1", rows)[0]
+	_, err = index.await(t.Context(), root, nil, time.Time{})
+	testutil.FailErr(t, "index initial root", err)
+
+	restore := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
+	t.Cleanup(restore)
+	testutil.FailErr(t, "write credential", os.WriteFile(filepath.Join(path, ".env.local"), []byte("TOKEN=pending-path-value-9811"), 0600))
+	repochange.NotifyWorktreeDebounced(t.Context(), path, []string{".env.local"}, repochange.SourceWatcher)
+	index.mu.Lock()
+	step, ok := index.next(root)
+	index.mu.Unlock()
+	if !ok || step.publication == nil {
+		t.Fatal("the dirty epoch still has a path event to publish")
+	}
+
+	repochange.Notify(t.Context(), repochange.Event{ProjectDir: path, Kind: repochange.IndexChanged})
+	index.mu.Lock()
+	step, ok = index.next(root)
+	index.mu.Unlock()
+	if !ok || step.publication == nil {
+		t.Fatal("a later event should wait for the in-flight path event")
+	}
+
+	restore()
+	_, err = index.await(t.Context(), root, nil, time.Time{})
+	testutil.FailErr(t, "settle path and later index event", err)
+	if !slices.Equal(scans, []string{".", ".env.local"}) {
+		t.Fatalf("scans = %v, want only the changed path after admission", scans)
+	}
+	values := files.harvest.FileValues("proj-1")
+	if len(values) != 1 || values[0].Secret() != "pending-path-value-9811" {
+		t.Fatal("the delivered path did not refresh the credential evidence")
 	}
 }
 

@@ -44,12 +44,12 @@ type credentialRoot struct {
 	directories, credentialFiles atomic.Int64
 }
 
-// credentialStep is one unit of root work. A step with no paths and no full
-// pass only records its epoch.
+// credentialStep waits for publication, reconciles files, or records an epoch.
 type credentialStep struct {
-	epoch repochange.Epoch
-	full  bool
-	paths []string
+	epoch       repochange.Epoch
+	full        bool
+	paths       []string
+	publication <-chan struct{}
 }
 
 type credentialIndex struct {
@@ -313,11 +313,19 @@ func (i *credentialIndex) run(ctx context.Context, root *credentialRoot) {
 	for {
 		i.mu.Lock()
 		step, ok := i.next(root)
-		if !ok {
+		if !ok || ctx.Err() != nil {
 			root.running, root.cancel = false, nil
 			i.signal(root)
 			i.mu.Unlock()
 			return
+		}
+		if step.publication != nil {
+			i.mu.Unlock()
+			select {
+			case <-step.publication:
+			case <-ctx.Done():
+			}
+			continue
 		}
 		root.applying = true
 		i.mu.Unlock()
@@ -346,19 +354,27 @@ func (i *credentialIndex) next(root *credentialRoot) (credentialStep, bool) {
 			if repochange.EpochCurrent(root.path, root.epoch) {
 				return credentialStep{}, false
 			}
+			if publication := repochange.PublicationAfter(root.path, root.epoch); publication != nil {
+				return credentialStep{publication: publication}, true
+			}
 			root.full = true
 			continue
 		}
 		event := root.queue[0]
-		root.queue = root.queue[1:]
 		epoch := eventEpoch(event)
 		if epoch.BootID == root.epoch.BootID && epoch.Value <= root.epoch.Value {
+			root.queue = root.queue[1:]
 			continue
 		}
 		if !event.ContiguousAfter(root.epoch) {
+			if publication := repochange.PublicationAfter(root.path, root.epoch); publication != nil {
+				return credentialStep{publication: publication}, true
+			}
+			root.queue = root.queue[1:]
 			root.full = true
 			continue
 		}
+		root.queue = root.queue[1:]
 		switch {
 		case event.Kind == repochange.IndexChanged:
 			return credentialStep{epoch: epoch}, true
