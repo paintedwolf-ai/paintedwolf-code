@@ -192,6 +192,31 @@ class WatchBoundaryControls(unittest.TestCase):
                     self.assertEqual(bundle["checker_verdict"]["verdict"], "fail")
                     self.assertIn("progress did not complete", bundle["checker_verdict"]["defect_codes"][0])
 
+    def test_direct_wait_parity_uses_the_selected_engine_in_both_modes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            binary = root / "explicit-engine"
+            starts = []
+
+            def application(directory):
+                starts.append((
+                    suite.smoke.engine_path(root),
+                    suite.smoke.application_environment()["LYCAON_DEV_WATCH_DIAGNOSTICS"],
+                ))
+                return directory
+
+            def run(_case, directory, *, engine_bin, app_factory, **_kwargs):
+                self.assertEqual(engine_bin, binary)
+                app_factory(directory)
+                return _sample_bundle(directory.name)
+
+            with patch.object(suite, "resolve_engine_binary", return_value=(binary, "explicit")), \
+                    patch.object(suite, "WaitWatchApplication", side_effect=application), \
+                    patch.object(suite, "run_case", side_effect=run):
+                report = suite.run_parity_suite(root, cases=("c01-fast-exit",), engine_bin=binary)
+            self.assertTrue(report["all_passed"])
+            self.assertEqual(starts, [(binary, "0"), (binary, "1")])
+
     def test_parity_cli_retains_exact_diagnostic_mode_failures(self):
         case = "ww09-watch-collect"
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):

@@ -810,24 +810,25 @@ def run_slot_c12(
         _, q_res, q_handle = driver.call_command("printf 'quoted & literal\\n'", progress_label="C12 bash command handoff")
         q_parsed = parse_content_json(q_res)
         details["quoted_ampersand"] = {"handle": q_handle, "outcome": (q_res or {}).get("outcome"), "bg_jobs": q_parsed.get("background_jobs")}
-        if not q_parsed.get("background_jobs") and (q_res or {}).get("outcome") != "rejected":
-            checks["quoted_ampersand_stays_foreground"] = True
+        checks["quoted_ampersand_stays_foreground"] = (
+            not q_handle and not q_parsed.get("background_jobs")
+            and q_parsed.get("status") == 0 and q_parsed.get("stdout") == "quoted & literal\n"
+        )
 
         # 2. Fast-exit background command using Bash brace group `{ ...; } &`.
         _, fast_res, fast_handle = driver.call_command('{ echo fast_bg_done; } & echo "pid=$!"')
         fast_parsed = parse_content_json(fast_res)
         fast_stdout = str(fast_parsed.get("stdout") or "")
         fast_bg_jobs = fast_parsed.get("background_jobs") or []
-        fast_exit_code = fast_parsed.get("exit_code")
+        fast_status = fast_parsed.get("status")
         details["fast_bg"] = {
             "handle": fast_handle,
             "outcome": (fast_res or {}).get("outcome"),
-            "exit_code": fast_exit_code,
+            "status": fast_status,
             "stdout": fast_stdout,
             "bg_jobs": fast_bg_jobs,
         }
-        if (fast_res or {}).get("outcome") != "rejected" and (bool(fast_handle) or bool(fast_bg_jobs)):
-            checks["fast_exit_bg_handled"] = True
+        checks["fast_exit_bg_handled"] = bool(fast_handle and fast_bg_jobs) and fast_status == 0
 
         # 3. Two background jobs launched via real Bash brace groups `{ ...; } & { ...; } &`.
         _, two_res, two_handle = driver.call_command(
@@ -872,9 +873,8 @@ def run_slot_c12(
             )
         }
         fg_status_clean = (
-            (fast_res or {}).get("outcome") != "rejected"
-            and (fast_exit_code in (0, None))
-            and ("pid=" in fast_stdout or "pid=" in json.dumps(fast_res, default=str))
+            fast_status == 0
+            and "pid=" in fast_stdout
             and ("watch-" not in fast_stdout)
         )
         details["shell_status_separation"] = {

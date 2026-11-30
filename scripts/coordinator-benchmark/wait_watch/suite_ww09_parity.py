@@ -429,7 +429,7 @@ def run_parity_suite(
                 engine_bin=engine_bin,
                 seed=seed,
                 timeout_s=timeout_s,
-                app_factory=_make_diag_app_factory(False, off_diag_file),
+                app_factory=_make_diag_app_factory(False, off_diag_file, engine_bin),
             )
             on_bundle = run_case(
                 case_id,
@@ -437,7 +437,7 @@ def run_parity_suite(
                 engine_bin=engine_bin,
                 seed=seed,
                 timeout_s=timeout_s,
-                app_factory=_make_diag_app_factory(True, on_diag_file),
+                app_factory=_make_diag_app_factory(True, on_diag_file, engine_bin),
             )
         results.append(
             compare_parity_runs(

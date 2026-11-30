@@ -80,12 +80,14 @@ def _resolve_root_label(
             for root in proj.get("roots") or []:
                 if not isinstance(root, dict):
                     continue
-                label = str(root.get("label") or "").strip().lstrip("@")
-                if label:
-                    return label
                 rid = str(root.get("id") or "").strip()
-                if rid:
-                    return rid
+                if root_id and rid != root_id:
+                    continue
+                if not root_id and root.get("path") != str(project_dir):
+                    continue
+                label = str(root.get("label") or "").strip().lstrip("@")
+                if label or rid:
+                    return label or rid
     except Exception:
         pass
     if root_id:
@@ -1025,10 +1027,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-
+    slots_to_run = tuple(args.slot) if args.slot else WW05_SLOTS
+    if len(set(slots_to_run)) != len(slots_to_run):
+        parser.error("each WW05 sidecar slot may be selected only once")
     out_root = args.out.resolve()
     out_root.mkdir(parents=True, exist_ok=True)
-    slots_to_run = tuple(args.slot) if args.slot else WW05_SLOTS
 
     results: list[dict[str, Any]] = []
     all_passed = True

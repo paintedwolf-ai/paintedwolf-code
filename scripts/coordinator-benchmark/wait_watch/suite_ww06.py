@@ -182,7 +182,7 @@ def _wait_session_idle(
         snap = StorageObserver(app.directory / "store.db", clock_domain="system").snapshot(session_id)
         subs = snap.get("tables", {}).get("prompt_submissions") or []
         if not subs:
-            return True
+            return False
         active = [
             s
             for s in subs
@@ -1084,6 +1084,8 @@ def run_suite(
     slots: list[str] | tuple[str, ...] = WW06_SIDECAR_SLOTS,
     timeout_s: float = 30.0,
 ) -> dict[str, Any]:
+    if not slots or len(set(slots)) != len(slots):
+        raise ValueError("select at least one WW06 sidecar slot, each only once")
     out_path = pathlib.Path(out_dir).resolve()
     out_path.mkdir(parents=True, exist_ok=True)
     engine_bin, engine_meta = resolve_engine_binary(REPO_ROOT, engine)
@@ -1142,6 +1144,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     slots = args.slot if args.slot else list(WW06_SIDECAR_SLOTS)
+    if len(set(slots)) != len(slots):
+        parser.error("each WW06 sidecar slot may be selected only once")
     summary = run_suite(engine=args.engine, out_dir=args.out, slots=slots, timeout_s=args.timeout)
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0 if summary["all_passed"] else 1

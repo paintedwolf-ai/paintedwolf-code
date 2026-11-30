@@ -36,6 +36,8 @@ import urllib.request
 import uuid
 from typing import Any
 
+import yaml
+
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 REPO_ROOT = BENCHMARK_DIR.parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
@@ -198,67 +200,34 @@ class ProjectSSEClient:
 
 
 def _parse_prompt_budgets(path: pathlib.Path = PROMPT_BUDGETS_PATH) -> dict[str, Any]:
-    """Parse shipped prompt-budgets.yaml limits and exception caps using stdlib only."""
-    text = path.read_text(encoding="utf-8")
-    limits: dict[str, dict[str, int]] = {}
-    exceptions: dict[str, dict[str, int]] = {}
-    max_prompt_request_bytes = 4_194_304
+    """Read the shipped budget policy and reject absent or invalid ceilings."""
+    policy = yaml.safe_load(path.read_text(encoding="utf-8"))
+    try:
+        limits = policy["sizes"]["limits"]
+        exceptions = {
+            group: {name: rule["cap"] for name, rule in rules.items()}
+            for group, rules in policy["sizes"].get("exceptions", {}).items()
+        }
+        ceilings = {
+            group: max([limits[group]["limit"], *exceptions.get(group, {}).values()])
+            for group in ("coordinator_tripartite", "coordinator_tool_surfaces",
+                          "worker_tool_surfaces", "coordinator_injects", "kicks")
+        }
+        ceilings["max_prompt_request_bytes"] = policy["prompt_attachments"]["transport"]["max_prompt_request_bytes"]
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"invalid prompt budget policy at {path}") from exc
 
-    section = ""
-    exc_group = ""
-    exc_name = ""
-    for raw_line in text.splitlines():
-        line = raw_line.split("#", 1)[0].rstrip()
-        if not line.strip():
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        stripped = line.strip()
-        if indent == 4 and stripped == "limits:":
-            section = "limits"
-            continue
-        if indent == 4 and stripped == "exceptions:":
-            section = "exceptions"
-            continue
-        if indent == 0 and stripped.endswith(":"):
-            section = stripped[:-1]
-            continue
-
-        if section == "limits":
-            m = re.match(r"^([a-zA-Z0-9_-]+):\s*\{warn:\s*(\d+),\s*limit:\s*(\d+)\}$", stripped)
-            if m:
-                limits[m.group(1)] = {"warn": int(m.group(2)), "limit": int(m.group(3))}
-        elif section == "exceptions":
-            if indent == 8 and stripped.endswith(":"):
-                exc_group = stripped[:-1]
-                exceptions.setdefault(exc_group, {})
-            elif indent == 12 and stripped.endswith(":"):
-                exc_name = stripped[:-1]
-            elif indent == 16 and stripped.startswith("cap:"):
-                cap_val = int(stripped.split(":", 1)[1].strip())
-                if exc_group and exc_name:
-                    exceptions[exc_group][exc_name] = cap_val
-        elif section == "prompt_attachments":
-            if stripped.startswith("max_prompt_request_bytes:"):
-                max_prompt_request_bytes = int(stripped.split(":", 1)[1].strip())
-
-    def _effective_cap(group: str, default: int) -> int:
-        base = limits.get(group, {}).get("limit", default)
-        exc_vals = list(exceptions.get(group, {}).values())
-        return max([base, *exc_vals])
-
+    agreed_bounds = [limits[group]["limit"] for group in ceilings if group in limits]
+    agreed_bounds += [cap for rules in exceptions.values() for cap in rules.values()]
+    agreed_bounds += [ceilings["max_prompt_request_bytes"]]
+    if any(type(bound) is not int or bound <= 0 for bound in agreed_bounds):
+        raise ValueError(f"prompt budget ceilings must be positive integers in {path}")
     return {
         "source_path": str(path),
         "source_sha256": _file_sha256(path),
         "limits": limits,
         "exceptions": exceptions,
-        "effective_ceilings": {
-            "coordinator_tripartite": _effective_cap("coordinator_tripartite", 36_000),
-            "coordinator_tool_surfaces": _effective_cap("coordinator_tool_surfaces", 40_000),
-            "worker_tool_surfaces": _effective_cap("worker_tool_surfaces", 40_000),
-            "coordinator_injects": _effective_cap("coordinator_injects", 6_000),
-            "kicks": _effective_cap("kicks", 3_000),
-            "max_prompt_request_bytes": max_prompt_request_bytes,
-        },
+        "effective_ceilings": ceilings,
     }
 
 

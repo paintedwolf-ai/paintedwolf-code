@@ -812,6 +812,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if len(set(args.slots)) != len(args.slots):
+        parser.error("each WW07 sidecar slot may be selected only once")
     out_root = args.out.resolve()
     out_root.mkdir(parents=True, exist_ok=True)
     engine_bin, engine_meta = resolve_engine_binary(REPO_ROOT, args.engine)
