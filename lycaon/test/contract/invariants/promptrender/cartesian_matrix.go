@@ -78,7 +78,7 @@ var cartesianInvariants = []invariants.Invariant{
 	{
 		Name: "python-routing-follows-projected-authority",
 		Anchors: []invariants.Anchor{
-			invariants.Func("internal/pythoncatalog", "CheckBareInterpreterRouting"),
+			invariants.Func("internal/toolfeedback", "publishPythonOARFacts"),
 		},
 		Check: func(r *invariants.Run) {
 			for _, v := range cartesianSummary(r).PythonRoutingViolations {

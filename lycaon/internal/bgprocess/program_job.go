@@ -28,6 +28,7 @@ type ProgramJobSpec struct {
 	OriginTool    string
 	ToolCallID    string
 	StartedAt     time.Time
+	Continued     bool // The foreground evaluator is continuing its original invocation.
 	// History is the confinement a continued program gathered in the foreground.
 	History ProgramHistory
 	// OnStop runs synchronously before an explicit Stop acknowledgment returns,
@@ -77,7 +78,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 	runCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	proc := &Process{
 		Handle: handle, SessionID: sessionID, ProjectID: strings.TrimSpace(spec.ProjectID), RootSessionID: strings.TrimSpace(spec.RootSessionID),
-		running: true, mode: JobModeBackground, kind: processKindProgram,
+		running: true, continued: spec.Continued, mode: JobModeBackground, kind: processKindProgram,
 		processRuntimeState:     processRuntimeState{done: make(chan struct{}), cancelCause: cancel, onStop: spec.OnStop, startedAt: startedAt},
 		processIOState:          processIOState{buffer: NewRingBuffer(r.ringBufferBytes), originTool: strings.TrimSpace(spec.OriginTool), toolCallID: strings.TrimSpace(spec.ToolCallID)},
 		processConfinementState: processConfinementState{cwd: spec.Cwd},
@@ -88,6 +89,11 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		proc.RootSessionID = sessionID
 	}
 	r.jobs.mu.Lock()
+	if spec.Continued && ctx.Err() != nil {
+		r.jobs.mu.Unlock()
+		cancel(nil)
+		return "", context.Cause(ctx)
+	}
 	if r.jobs.closed || r.jobs.drains[sessionID] != nil {
 		r.jobs.mu.Unlock()
 		cancel(nil)

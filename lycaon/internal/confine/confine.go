@@ -219,6 +219,11 @@ type sessionSocketOwner struct {
 
 // DefaultConfinement builds the boundary for a valid rooted request.
 func DefaultConfinement(req Request) (*Confinement, bool) {
+	return ConfinementFor(req, "launch")
+}
+
+// ConfinementFor prepares the shared boundary and attributes preparation failures.
+func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 	if req.HostExecution {
 		if len(req.ControlPlanePermits) != 0 {
 			return nil, false
@@ -227,10 +232,11 @@ func DefaultConfinement(req Request) (*Confinement, bool) {
 	}
 	prepared, err := prepareRequest(req)
 	if err != nil {
-		logConfinementPrepareError(err)
+		logConfinementPrepareError(caller, req, err)
 		return nil, false
 	}
-	if !confinementRequired() || !Available() || (len(prepared.Roots) == 0 && req.ActionWorkspace.Path() == "") {
+	scratchOnly := req.ReadOnlyProject && prepared.SessionScratchRoot != ""
+	if !confinementRequired() || !Available() || (len(prepared.Roots) == 0 && req.ActionWorkspace.Path() == "" && !scratchOnly) {
 		return nil, false
 	}
 	c := &Confinement{

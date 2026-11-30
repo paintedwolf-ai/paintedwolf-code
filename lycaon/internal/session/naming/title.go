@@ -22,17 +22,40 @@ func NameSession(ctx context.Context, namer llm.UtilityNamer, firstUserMessage s
 		return trimSessionTitle(text)
 	}
 	if namer == nil {
-		return ""
+		return promptTitle(text)
 	}
 	system, err := prompts.RenderUtilityPrompt(ctx, guidance.UtilitySessionTitleSystemRef, nil)
 	if err != nil {
-		return ""
+		return promptTitle(text)
 	}
 	raw, err := namer.Name(ctx, system, text)
-	if err != nil || strings.TrimSpace(raw) == "" {
+	if ctx.Err() != nil {
 		return ""
 	}
-	return trimSessionTitle(raw)
+	if err == nil && usableTitle(raw) {
+		return trimSessionTitle(raw)
+	}
+	return promptTitle(text)
+}
+
+func promptTitle(text string) string {
+	return trimSessionTitle(strings.Join(strings.Fields(text), " "))
+}
+
+// Validate the whole response before trimming it to a display label.
+func usableTitle(raw string) bool {
+	candidate := strings.Trim(strings.TrimSpace(raw), `"'`)
+	if strings.ContainsAny(candidate, "\r\n") || len([]rune(candidate)) > maxSessionTitleRunes ||
+		strings.IndexFunc(candidate, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0 {
+		return false
+	}
+	folded := strings.ToLower(candidate)
+	for _, prefix := range []string{"i ", "i'm ", "i’m ", "sorry", "as an ai", "here is ", "here's ", "here’s ", "sure,", "certainly,"} {
+		if strings.HasPrefix(folded, prefix) {
+			return false
+		}
+	}
+	return true
 }
 
 func trimSessionTitle(s string) string {

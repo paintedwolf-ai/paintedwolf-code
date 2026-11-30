@@ -166,7 +166,7 @@ func (e *Secrets) actionCanEgress(ctx context.Context, tc tools.ToolContext) boo
 		req.Egress = confine.EgressDirectIP
 		req.SocksProxyEnv = false
 	}
-	return hitl.ContainedForRequest(req).Egress != hitl.ContainedEgressDeny
+	return hitl.ContainedFromConfinement(confine.ConfinementFor(req, "secret_screen")).Egress != hitl.ContainedEgressDeny
 }
 
 func argvSecretFinding(

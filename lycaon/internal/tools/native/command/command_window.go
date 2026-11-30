@@ -145,7 +145,7 @@ func (w commandWindow) fact() *hostcmd.SourceWindow {
 		}
 		return nil
 	}
-	return &hostcmd.SourceWindow{ID: w.open.ID, Settled: w.open.IsSettled(), Coverage: coverageFact(w.open.Coverage())}
+	return &hostcmd.SourceWindow{ID: w.open.ID, Settled: w.open.PrepareReceipt(), Coverage: coverageFact(w.open.Coverage())}
 }
 
 // closeOnExit ends the window when a promoted or background process exits.

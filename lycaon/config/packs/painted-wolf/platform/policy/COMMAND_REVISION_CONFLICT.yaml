@@ -8,7 +8,7 @@ when: paintedwolf.rejection_code == "COMMAND_REVISION_CONFLICT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_revision_pin
-message: command stopped to preserve a file revision
+message: '{{ tool }} stopped to preserve a file revision'
 what: '{% if paintedwolf.revision_change_observed %}{{ paintedwolf.path }} no longer matches its captured revision.{% else %}The captured revision could not be used{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %}.{% endif %} Publication at this path was refused.'
 cause: '{% if paintedwolf.revision_change_observed %}Expected revision: {{ paintedwolf.expected_revision }}. Observed revision: {{ paintedwolf.observed_revision }}.{% endif %}'
 why: ''

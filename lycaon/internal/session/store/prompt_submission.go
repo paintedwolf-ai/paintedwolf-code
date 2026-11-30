@@ -11,6 +11,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// ErrPromptSubmissionClaimLost means the conditional finish did not own the row.
+var ErrPromptSubmissionClaimLost = errors.New("prompt submission claim lost")
+
 var ErrPromptSubmissionNotFound = errors.New("prompt submission not found")
 
 // ErrPromptSubmissionAuthorship rejects a user prompt without a sender or a

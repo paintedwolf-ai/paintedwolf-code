@@ -33,7 +33,7 @@ function enqueue(work: Work): void {
 
 async function prepareStep(client: LycaonClient, projectId: string, sessionId: string, step: WalkStep | undefined): Promise<void> {
   if (step?.kind === "effect") await loadSourceComparison(client, projectId, { effectId: step.effect.id }, sessionId);
-  if (step?.kind === "git") await loadWalkGitReview(client, projectId, step.change.id, { sessionId });
+  if (step?.kind === "git" && step.change.to_commit) await loadWalkGitReview(client, projectId, step.change.id, { sessionId });
 }
 
 /** Warms comparisons for adjacent steps without changing selection. */

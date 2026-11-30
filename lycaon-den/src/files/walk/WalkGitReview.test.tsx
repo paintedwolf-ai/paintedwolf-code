@@ -7,6 +7,7 @@ import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
 import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { walkEffectFixture } from "./walk-fixtures.ts";
 import { WalkGitReview } from "./WalkGitReview.tsx";
 import { gitReview, gitReviewComparison, gitReviewFile, gitReviewStep } from "../review/git-review-fixtures.ts";
 import type { SourceComparison, SourceGitReview } from "../../api/types.ts";
@@ -36,6 +37,41 @@ function reviewRow(path: string) {
 }
 
 describe("Git walk review", () => {
+  it("reopens an unborn repository as a movement with its observed effects", async () => {
+    const list = vi.fn().mockResolvedValue(gitReview());
+    const open = vi.fn();
+    const client = stubClient({ getProjectSourceGitReview: list });
+    const step = gitReviewStep();
+    const [selection, setSelection] = createSignal<GitReviewSelection>({});
+    step.change = { ...step.change, kind: "repo_appeared", from_commit: "", to_commit: "", detail: "" };
+    const mount = () => render(() => <WalkGitReview projectId="p1" rootLabel="Application" step={step}
+      selection={selection()} client={client} onOpenGitFile={vi.fn()} onOpenFile={open} />);
+    const view = mount();
+    expect(screen.getByText("No destination commit was recorded.")).toBeTruthy();
+    expect(screen.getByTestId("walk-page-title").textContent).toBe("Git repo appeared");
+    expect(screen.queryByTestId("git-review-observed-toggle")).toBeNull();
+    view.unmount();
+    step.effects = [walkEffectFixture("observed", 1, 1)];
+    mount();
+    setSelection({ movement: true });
+    fireEvent.click(screen.getByTestId("git-review-observed-file"));
+    await Promise.resolve();
+    expect(open).toHaveBeenCalledWith(step, step.effects[0]);
+    expect(screen.getByText(/Application/)).toBeTruthy();
+    expect(list).not.toHaveBeenCalled();
+    expect(noticeRows()).toEqual([]);
+  });
+
+  it("reviews a first commit against the empty tree", async () => {
+    const step = gitReviewStep();
+    step.change.from_commit = "";
+    const list = vi.fn().mockResolvedValue(gitReview([], { before_commit: "" }));
+    render(() => <WalkGitReview projectId="p1" step={step} client={stubClient({ getProjectSourceGitReview: list })}
+      onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
+    expect((await screen.findByTestId("git-review-basis")).textContent).toContain("Empty tree");
+    expect(list).toHaveBeenCalledOnce();
+  });
+
   it("lists committed files when the movement recorded no working-tree effects", async () => {
     const open = vi.fn();
     const compare = vi.fn(async () => gitReviewComparison());

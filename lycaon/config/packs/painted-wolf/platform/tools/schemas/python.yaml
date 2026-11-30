@@ -1,7 +1,7 @@
 tags: [process]
 description: >-
-  Run helper scripts here with the standard library and fixed packages. Run
-  project code and tests in the project environment.
+  Run Python in the bundled WASI runtime with the standard library and fixed packages.
+  Subprocess creation is unavailable.
 schema:
   type: object
   properties:

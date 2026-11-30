@@ -2,7 +2,6 @@ package submissions
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -15,7 +14,7 @@ func (m *Service) DrainQueue(ctx context.Context, id string) {
 	}
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
-	if _, err := m.dispatchPromptSubmissions(ctx, id, ""); err != nil && !errors.Is(err, lifecycle.ErrStopping) {
+	if _, err := m.dispatchPromptSubmissions(ctx, id, ""); err != nil && lifecycle.CancellationSource(err) == "" {
 		slog.ErrorContext(ctx, "drain prompt submissions", "session_id", id, "error", err)
 	}
 }

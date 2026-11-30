@@ -81,7 +81,7 @@ func runOARNextStepsMatrix(
 	if err != nil {
 		return err
 	}
-	runPythonRoutingMatrix(ctx, s, harness, cells, sum)
+	runPythonRoutingMatrix(cells, sum)
 	hookOutcomes, err := harness.RunLifecycleHookProducers(ctx, cells)
 	if err != nil {
 		return err
