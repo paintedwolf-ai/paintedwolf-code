@@ -181,6 +181,14 @@ func runtimeFixtureProgress(active beginRequest, method string, generated, reuse
 			stop = &value
 		}
 	}
+	// The signed tokenizer encodes "count += 1\n" as these five tokens.
+	if method == "advance" && fault == "long_source" && generated <= 5000 {
+		ids := [...]uint32{2861, 3323, 236743, 236770, 107}
+		pieces := [...]string{"count", " +=", " ", "1", "\n"}
+		index := (generated - 1) % len(ids)
+		id := ids[index]
+		token, text, stop = &id, pieces[index], nil
+	}
 	processed := reused
 	if generated > 0 {
 		processed = len(active.PromptTokens)
