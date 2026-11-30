@@ -92,6 +92,14 @@ fn environment(template: String) -> Result<Environment<'static>> {
 }
 
 impl Renderer {
+    /// Load renderer assets for a host-verified manifest without materializing model weights.
+    pub fn load_for_artifact(directory: &Path, artifact_id: &str) -> Result<Self> {
+        if artifact_id.len() != 64 || !artifact_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::Protocol("invalid renderer artifact identity".into()));
+        }
+        Self::load(directory)
+    }
+
     pub fn load(directory: &Path) -> Result<Self> {
         let config: Value = serde_json::from_slice(&read_bounded(
             &directory.join("tokenizer_config.json"),

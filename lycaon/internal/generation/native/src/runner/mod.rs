@@ -83,7 +83,7 @@ impl<B: Backend, F: FnMut(&Path, usize, usize, u64) -> Result<B>> Runner<B, F> {
                     ));
                 }
                 let settings = settings::Settings::load(&self.directory)?;
-                let renderer = Renderer::load(&self.directory)?;
+                let renderer = Renderer::load_for_artifact(&self.directory, &self.identity.artifact_id)?;
                 let backend = (self.factory)(
                     &self.directory,
                     context_tokens,
