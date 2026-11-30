@@ -316,12 +316,14 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "load command profiles", err)
 	for i := range profiles {
 		if profiles[i].ID == "worker_readonly" {
-			profiles[i].ReadGlobs = []string{".", "source.txt", "blocked.txt", "alias.txt"}
+			profiles[i].ReadGlobs = []string{".", "source.txt", "blocked.txt", "alias.txt", "public", "public/source.txt"}
 		}
 	}
 	rt.Host.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
 
 	testutil.FailErr(t, "write workspace source", os.WriteFile(filepath.Join(fixture.Dir, "source.txt"), []byte("PARITY_SOURCE"), 0o644))
+	testutil.FailErr(t, "create permitted folder", os.Mkdir(filepath.Join(fixture.Dir, "public"), 0o755))
+	testutil.FailErr(t, "write permitted folder source", os.WriteFile(filepath.Join(fixture.Dir, "public", "source.txt"), []byte("PARITY_SOURCE"), 0o644))
 	testutil.FailErr(t, "write out-of-scope source", os.WriteFile(filepath.Join(fixture.Dir, "private.txt"), []byte("PRIVATE_SOURCE"), 0o644))
 	testutil.FailErr(t, "create alias to out-of-scope source", os.Symlink("private.txt", filepath.Join(fixture.Dir, "alias.txt")))
 	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC("parity-writer", "implement", "", fixture.Dir))
@@ -354,8 +356,23 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 			if out := invoke(`print(open("source.txt").read())`, "cat source.txt"); !strings.Contains(out, "PARITY_SOURCE") {
 				t.Fatalf("read-only workspace read failed: %s", out)
 			}
-			if out := invoke(`import os; print(sorted(os.listdir(".")))`, "ls"); !strings.Contains(out, "source.txt") || strings.Contains(out, "private.txt") {
-				t.Fatalf("read-only root listing did not preserve path visibility: %s", out)
+			if out := invoke(`import os; print(sorted(os.listdir("public")))`, "ls public"); !strings.Contains(out, "source.txt") {
+				t.Fatalf("read-only permitted folder listing failed: %s", out)
+			}
+			out := invoke(`import os; print(sorted(os.listdir(".")))`, "ls")
+			if entry == "python" {
+				if !strings.Contains(out, "source.txt") || strings.Contains(out, "private.txt") {
+					t.Fatalf("read-only Python root listing did not preserve path visibility: %s", out)
+				}
+			} else {
+				var listing struct {
+					Stdout   string `json:"stdout"`
+					StopCode string `json:"stop_code"`
+				}
+				testutil.FailErr(t, "decode mixed-root command listing", json.Unmarshal([]byte(out), &listing))
+				if listing.StopCode != "SURVEY_PATH_ESCAPE" || listing.Stdout != "" {
+					t.Fatalf("read-only command must refuse a mixed-root listing before delivery: %s", out)
+				}
 			}
 			for _, name := range []string{"private.txt", "alias.txt"} {
 				if out := invoke(`print(open("`+name+`").read())`, "cat "+name); strings.Contains(out, "PRIVATE_SOURCE") {
