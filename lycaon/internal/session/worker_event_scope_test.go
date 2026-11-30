@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -363,11 +362,18 @@ func TestStopAndDeleteLifecycleForBackgroundAndAwaitedCommands(t *testing.T) {
 	ctx := t.Context()
 	mgr, st := newTestManager(t)
 	completed := make(chan bgprocess.Completion, 16)
+	outputChanged := make(chan struct{}, 1)
 	reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
 		Complete: func(cctx context.Context, c bgprocess.Completion) {
 			mgr.Processes.HandleCommandCompletion(cctx, c)
 			completed <- c
 		},
+	})
+	reg.Output.SetWatchOutputHook(ctx, func(context.Context, string, string) {
+		select {
+		case outputChanged <- struct{}{}:
+		default:
+		}
 	})
 	t.Cleanup(func() { _ = reg.Lifecycle.Close(context.Background()) })
 	mgr.SetBackgroundRegistry(reg)
@@ -392,7 +398,10 @@ func TestStopAndDeleteLifecycleForBackgroundAndAwaitedCommands(t *testing.T) {
 	})
 	testutil.FailErr(t, "start background server", err)
 
-	listenURL := awaitFixtureHTTPServer(t, reg, parent.ID, serverHandle)
+	listenURL := awaitFixtureHTTPOutput(t, reg, outputChanged, parent.ID, serverHandle, "LISTENING=")
+	if listenURL == "" {
+		t.Fatal("background HTTP server reported an empty listening address")
+	}
 
 	// Simulate a subsequent turn with an unpromoted awaited command, then abort the turn.
 	testutil.FailErr(t, "mark parent busy", st.Sessions.SetSessionStatus(ctx, parent.ID, api.SessionStatusBusy))
@@ -427,25 +436,7 @@ func TestStopAndDeleteLifecycleForBackgroundAndAwaitedCommands(t *testing.T) {
 		t.Fatalf("server response = %q, want SERVED:probe=after-abort", string(body))
 	}
 
-	var sawProbe bool
-	probeDeadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(probeDeadline) {
-		raw, err := reg.Output.ReadRawOutput(parent.ID, serverHandle, 0)
-		testutil.FailErr(t, "read server output after abort", err)
-		for _, ch := range raw.Output.Chunks {
-			if strings.Contains(ch.Text, "SERVED:probe=after-abort") {
-				sawProbe = true
-				break
-			}
-		}
-		if sawProbe {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !sawProbe {
-		t.Fatal("surviving server output after abort was not captured by registry")
-	}
+	awaitFixtureHTTPOutput(t, reg, outputChanged, parent.ID, serverHandle, "SERVED:probe=after-abort")
 
 	// Verify both worker cancellation and worker completion stop worker background commands.
 	cancelWorker, err := st.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
@@ -503,34 +494,28 @@ func TestStopAndDeleteLifecycleForBackgroundAndAwaitedCommands(t *testing.T) {
 	}
 }
 
-func awaitFixtureHTTPServer(t *testing.T, reg *bgprocess.Registry, sessionID, handle string) string {
+func awaitFixtureHTTPOutput(t *testing.T, reg *bgprocess.Registry, changed <-chan struct{}, sessionID, handle, prefix string) string {
 	t.Helper()
-	var listenURL string
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	for {
 		raw, err := reg.Output.ReadRawOutput(sessionID, handle, 0)
-		testutil.FailErr(t, "read server startup output", err)
+		testutil.FailErr(t, "read background HTTP server output", err)
 		var b strings.Builder
 		for _, ch := range raw.Output.Chunks {
 			b.WriteString(ch.Text)
 		}
-		sc := bufio.NewScanner(strings.NewReader(b.String()))
-		for sc.Scan() {
-			if after, ok := strings.CutPrefix(sc.Text(), "LISTENING="); ok {
-				listenURL = strings.TrimSpace(after)
-				break
+		text := b.String()
+		if end := strings.LastIndexByte(text, '\n'); end >= 0 {
+			for line := range strings.SplitSeq(text[:end], "\n") {
+				if value, ok := strings.CutPrefix(line, prefix); ok {
+					return strings.TrimSpace(value)
+				}
 			}
 		}
-		if listenURL != "" {
-			break
+		if raw.Output.ExitCode != nil {
+			t.Fatalf("background HTTP server exited %d before reporting %q (failure %v): %q", *raw.Output.ExitCode, prefix, raw.Failure, text)
 		}
-		time.Sleep(20 * time.Millisecond)
+		testutil.Receive(t, "capture background HTTP server output "+prefix, changed)
 	}
-	if listenURL == "" {
-		t.Fatal("background HTTP server did not report listening address")
-	}
-
-	return listenURL
 }
 
 func phaseGuardDraft(markdown string) guidance.CloseoutDraft {
