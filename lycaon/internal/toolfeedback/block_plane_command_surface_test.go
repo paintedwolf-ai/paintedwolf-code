@@ -67,6 +67,13 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 			want:   []string{"The HTTP destination was not authorized"},
 		},
 		{
+			tool: "wait", reject: &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{
+				"tool": "wait", "argument_schema_tool": "wait", "field": "conditions", "reason": "watch-1 is a watch handle",
+				"replacement_args_json": `{"until_complete":true,"conditions":[{"kind":"watch_match","handles":["watch-1"]}]}`,
+			}},
+			want: []string{"watch_match", "watch-1", "until_complete"},
+		},
+		{
 			tool:   "wait",
 			reject: &toolrejection.ToolReject{Code: "WAIT_CONDITION_NOT_ALLOWED", Data: map[string]any{"condition": "process_done", "profile": "implement", "wait_allowed_conditions": []string{"timer"}}},
 			want:   []string{"process_done", "implement", "timer"},
