@@ -79,8 +79,8 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 				}
 			}
 		}
-		if request.reuse && errors.As(err, &capacity) && capacity.phase == "load" {
-			// Headroom can drop after inspect, before the final compute permit.
+		if request.reuse && errors.As(err, &capacity) && capacity.window > (minimum+255)/256*256 {
+			// OS headroom or app reservations can change after inspection.
 			// Retry the exact minimum without waiting for optional cache space.
 			a.exactWindow = true
 			release()
@@ -133,7 +133,7 @@ func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(),
 		state := ReadinessState("idle")
 		switch {
 		case errors.Is(err, ErrMemoryPressureTimeout):
-			err = fmt.Errorf("%w (%s)", err, reason)
+			err = fmt.Errorf("%w (%s)", err, reason.Error())
 			state = "insufficient_memory"
 		case errors.Is(err, ErrMemoryProbe):
 			state = "unavailable"

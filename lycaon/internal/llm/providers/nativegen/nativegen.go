@@ -157,7 +157,7 @@ func (p *Runtime) unload(ctx context.Context) {
 		if p.config.Backend == "mlx" {
 			// Run bounded device cleanup even after the caller or runtime is canceled.
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelShutdownTimeout)
-			p.loaded.process.shutdown(ctx)
+			_ = p.loaded.process.shutdown(ctx) // The process is reaped even when graceful shutdown fails.
 			cancel()
 		} else {
 			p.loaded.process.close()

@@ -276,3 +276,34 @@ func TestForegroundResamplesAnUnavailableProbeOutsideTheGate(t *testing.T) {
 		t.Fatalf("resumed reply %q", result.Content)
 	}
 }
+
+func TestForegroundRecoversStartupMemoryTakenAfterPromptMeasurement(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	var competitor *inference.Reservation
+	released := false
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		switch runtime.Readiness().State {
+		case "loading":
+			if competitor == nil {
+				host := runtime.config.HostMemory.Snapshot()
+				var err error
+				competitor, err = runtime.config.HostMemory.Reserve(host.CapacityBytes - host.ReservedBytes)
+				if err != nil {
+					return inference.LiveMemory{}, err
+				}
+			}
+		case "insufficient_memory":
+			if competitor != nil {
+				competitor.Release()
+				released = true
+			}
+		}
+		return inference.LiveMemory{AvailableBytes: 3 << 30}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	result, err := provider.Complete(t.Context(), req)
+	testutil.FailErr(t, "resume the original measured turn after startup memory clears", err)
+	if !released || result.Content != "4" {
+		t.Fatalf("released=%v, reply=%q", released, result.Content)
+	}
+}
