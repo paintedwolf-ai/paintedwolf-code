@@ -7,6 +7,11 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// ToolExecutionClasses classifies the invoking tool for execution guidance.
+func ToolExecutionClasses(tool string) (python, program bool) {
+	return tool == "python", tool == "command" || tool == "verify"
+}
+
 // PublishInvocationRecovery binds remedies to actual tool identity and arguments.
 func PublishInvocationRecovery(facts map[string]any, tool string, args map[string]any, snapshot *toolcontract.ToolCapabilitySnapshot) {
 	facts["paintedwolf.command_surface"] = tool == "command"

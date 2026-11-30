@@ -41,6 +41,29 @@ func setupGuidanceRenderer(t *testing.T) {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
 }
 
+func TestStaticEffectRefusalFollowsInvokingTool(t *testing.T) {
+	setupGuidanceRenderer(t)
+	formatter := guidance.NewStaticRejectFormatter(loadValidatedHints(t))
+	for _, tc := range []struct {
+		tool string
+		want string
+	}{
+		{tool: "command", want: "profile **worker_readonly**"},
+		{tool: "verify", want: "profile **worker_readonly**"},
+		{tool: "python", want: "The bundled Python runtime refused"},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			block, err := formatter.Format("COMMAND_EFFECT_NOT_ALLOWED", map[string]any{
+				"tool": tc.tool, "profile": "worker_readonly", "class": "mutation",
+			})
+			testutil.FailErr(t, "format effect refusal", err)
+			if !strings.Contains(block, tc.want) {
+				t.Fatalf("effect refusal for %s lacks %q:\n%s", tc.tool, tc.want, block)
+			}
+		})
+	}
+}
+
 func TestEveryRejectCodeHasScenario(t *testing.T) {
 	cfg := loadValidatedHints(t)
 	setupGuidanceRenderer(t)

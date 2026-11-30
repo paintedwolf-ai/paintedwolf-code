@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -259,8 +260,7 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 	}
 	t := gc.Invocation.Tool
 	gc.Invocation.ToolIsTask = t == "task"
-	gc.Invocation.ToolIsPython = t == "python"
-	gc.Invocation.ToolIsProgram = t == "command" || t == "verify"
+	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = oarcopy.ToolExecutionClasses(t)
 	gc.Invocation.ToolIsDelegation = t == "plan_from_blueprint" || t == "instruct_worker"
 	if contract, ok := toolcontract.Lookup(t); ok {
 		gc.Invocation.ToolIsState = contract.Owner == "workflow_state"
