@@ -165,7 +165,7 @@ type SettlementReport struct {
 type GuestFile interface {
 	Read(p []byte) (int, Errno)
 	Write(p []byte) (int, Errno)
-	Seek(offset int64, whence int) (int64, Errno)
+	SeekGuest(offset int64, whence int) (int64, Errno)
 	Truncate(size int64) Errno
 	Sync() Errno
 	Stat() (StatInfo, Errno)

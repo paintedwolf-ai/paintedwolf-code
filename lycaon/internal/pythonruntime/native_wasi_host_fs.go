@@ -188,6 +188,7 @@ func (hf *hostOSFile) Pwrite(buf []byte, off int64) (int, experimentalsys.Errno)
 	return n, osErrToSysErrno(err)
 }
 
+//nolint:govet // The Wazero filesystem interface returns a WASI errno.
 func (hf *hostOSFile) Seek(off int64, whence int) (int64, experimentalsys.Errno) {
 	pos, err := hf.f.Seek(off, whence)
 	return pos, osErrToSysErrno(err)

@@ -1,6 +1,7 @@
 package pythonruntime
 
 import (
+	"math"
 	"path"
 	"strings"
 
@@ -25,19 +26,22 @@ func (h *nativeWASIHost) handlePathOpen(mem []byte, args []uint64) uint32 {
 	if len(args) < 9 {
 		return wasiErrnoInval
 	}
-	dirEntry, ok := h.getFD(uint32(args[0]))
+	dirEntry, ok := h.getFD(wasiWord(args[0]))
 	if !ok || !dirEntry.isDir {
 		return wasiErrnoBadf
 	}
-	dirflags := uint32(args[1])
-	pathBytes, ok := memSlice(mem, uint32(args[2]), uint32(args[3]))
+	dirflags := wasiWord(args[1])
+	pathBytes, ok := memSlice(mem, wasiWord(args[2]), wasiWord(args[3]))
 	if !ok {
 		return wasiErrnoFault
 	}
-	oflags := uint32(args[4])
+	oflags := wasiWord(args[4])
 	rightsBase := args[5]
-	fdflags := uint32(args[7])
-	outFDPtr := uint32(args[8])
+	fdflags := wasiWord(args[7])
+	if fdflags > math.MaxUint16 {
+		return wasiErrnoInval
+	}
+	outFDPtr := wasiWord(args[8])
 
 	rel, valid := resolveDirRelPath(dirEntry, string(pathBytes))
 	if !valid {
@@ -108,12 +112,12 @@ func (h *nativeWASIHost) handlePathFilestatGet(mem []byte, args []uint64) uint32
 	if len(args) < 5 {
 		return wasiErrnoInval
 	}
-	dirEntry, ok := h.getFD(uint32(args[0]))
+	dirEntry, ok := h.getFD(wasiWord(args[0]))
 	if !ok || !dirEntry.isDir {
 		return wasiErrnoBadf
 	}
-	flags := uint32(args[1])
-	pathBytes, ok := memSlice(mem, uint32(args[2]), uint32(args[3]))
+	flags := wasiWord(args[1])
+	pathBytes, ok := memSlice(mem, wasiWord(args[2]), wasiWord(args[3]))
 	if !ok {
 		return wasiErrnoFault
 	}
@@ -133,7 +137,7 @@ func (h *nativeWASIHost) handlePathFilestatGet(mem []byte, args []uint64) uint32
 	if errno != 0 {
 		return sysErrnoToWASI(errno)
 	}
-	if !writeFilestat(mem, uint32(args[4]), st) {
+	if !writeFilestat(mem, wasiWord(args[4]), st) {
 		return wasiErrnoFault
 	}
 	return wasiErrnoSuccess
@@ -143,11 +147,11 @@ func (h *nativeWASIHost) handlePathFilestatSetTimes(mem []byte, args []uint64) u
 	if len(args) < 7 {
 		return wasiErrnoInval
 	}
-	dirEntry, ok := h.getFD(uint32(args[0]))
+	dirEntry, ok := h.getFD(wasiWord(args[0]))
 	if !ok || !dirEntry.isDir {
 		return wasiErrnoBadf
 	}
-	pathBytes, ok := memSlice(mem, uint32(args[2]), uint32(args[3]))
+	pathBytes, ok := memSlice(mem, wasiWord(args[2]), wasiWord(args[3]))
 	if !ok {
 		return wasiErrnoFault
 	}
@@ -155,7 +159,7 @@ func (h *nativeWASIHost) handlePathFilestatSetTimes(mem []byte, args []uint64) u
 	if !valid {
 		return wasiErrnoInval
 	}
-	atim, mtim := resolveWasiTimes(h.clock, int64(args[4]), int64(args[5]), uint32(args[6]))
+	atim, mtim := resolveWasiTimes(h.clock, wasiDuration(args[4]).Nanoseconds(), wasiDuration(args[5]).Nanoseconds(), wasiWord(args[6]))
 	return sysErrnoToWASI(dirEntry.fs.Utimens(rel, atim, mtim))
 }
 
@@ -163,11 +167,11 @@ func (h *nativeWASIHost) handlePathSimple(mem []byte, args []uint64, op string) 
 	if len(args) < 3 {
 		return wasiErrnoInval
 	}
-	dirEntry, ok := h.getFD(uint32(args[0]))
+	dirEntry, ok := h.getFD(wasiWord(args[0]))
 	if !ok || !dirEntry.isDir {
 		return wasiErrnoBadf
 	}
-	pathBytes, ok := memSlice(mem, uint32(args[1]), uint32(args[2]))
+	pathBytes, ok := memSlice(mem, wasiWord(args[1]), wasiWord(args[2]))
 	if !ok {
 		return wasiErrnoFault
 	}
@@ -191,22 +195,22 @@ func (h *nativeWASIHost) handlePathRename(mem []byte, args []uint64) uint32 {
 	if len(args) < 6 {
 		return wasiErrnoInval
 	}
-	oldDir, ok := h.getFD(uint32(args[0]))
+	oldDir, ok := h.getFD(wasiWord(args[0]))
 	if !ok || !oldDir.isDir {
 		return wasiErrnoBadf
 	}
-	newDir, ok := h.getFD(uint32(args[3]))
+	newDir, ok := h.getFD(wasiWord(args[3]))
 	if !ok || !newDir.isDir {
 		return wasiErrnoBadf
 	}
 	if oldDir.fs != newDir.fs {
 		return wasiErrnoXdev
 	}
-	oldBytes, ok := memSlice(mem, uint32(args[1]), uint32(args[2]))
+	oldBytes, ok := memSlice(mem, wasiWord(args[1]), wasiWord(args[2]))
 	if !ok {
 		return wasiErrnoFault
 	}
-	newBytes, ok := memSlice(mem, uint32(args[4]), uint32(args[5]))
+	newBytes, ok := memSlice(mem, wasiWord(args[4]), wasiWord(args[5]))
 	if !ok {
 		return wasiErrnoFault
 	}
@@ -236,11 +240,11 @@ func (h *nativeWASIHost) handlePathReadlink(mem []byte, args []uint64) uint32 {
 	if len(args) < 6 {
 		return wasiErrnoInval
 	}
-	dirEntry, ok := h.getFD(uint32(args[0]))
+	dirEntry, ok := h.getFD(wasiWord(args[0]))
 	if !ok || !dirEntry.isDir {
 		return wasiErrnoBadf
 	}
-	pathBytes, ok := memSlice(mem, uint32(args[1]), uint32(args[2]))
+	pathBytes, ok := memSlice(mem, wasiWord(args[1]), wasiWord(args[2]))
 	if !ok {
 		return wasiErrnoFault
 	}
@@ -252,12 +256,13 @@ func (h *nativeWASIHost) handlePathReadlink(mem []byte, args []uint64) uint32 {
 	if errno != 0 {
 		return sysErrnoToWASI(errno)
 	}
-	dst, ok := memSlice(mem, uint32(args[3]), uint32(args[4]))
+	dst, ok := memSlice(mem, wasiWord(args[3]), wasiWord(args[4]))
 	if !ok {
 		return wasiErrnoFault
 	}
 	n := copy(dst, target)
-	if !putU32(mem, uint32(args[5]), uint32(n)) {
+	copied := uint32(0)
+	if !addWASIBytes(&copied, n, wasiWord(args[4])) || !putU32(mem, wasiWord(args[5]), copied) {
 		return wasiErrnoFault
 	}
 	return wasiErrnoSuccess
@@ -267,22 +272,22 @@ func (h *nativeWASIHost) handlePathLink(mem []byte, args []uint64) uint32 {
 	if len(args) < 7 {
 		return wasiErrnoInval
 	}
-	oldDir, ok := h.getFD(uint32(args[0]))
+	oldDir, ok := h.getFD(wasiWord(args[0]))
 	if !ok || !oldDir.isDir {
 		return wasiErrnoBadf
 	}
-	newDir, ok := h.getFD(uint32(args[4]))
+	newDir, ok := h.getFD(wasiWord(args[4]))
 	if !ok || !newDir.isDir {
 		return wasiErrnoBadf
 	}
 	if oldDir.fs != newDir.fs {
 		return wasiErrnoXdev
 	}
-	oldBytes, ok := memSlice(mem, uint32(args[2]), uint32(args[3]))
+	oldBytes, ok := memSlice(mem, wasiWord(args[2]), wasiWord(args[3]))
 	if !ok {
 		return wasiErrnoFault
 	}
-	newBytes, ok := memSlice(mem, uint32(args[5]), uint32(args[6]))
+	newBytes, ok := memSlice(mem, wasiWord(args[5]), wasiWord(args[6]))
 	if !ok {
 		return wasiErrnoFault
 	}
@@ -298,15 +303,15 @@ func (h *nativeWASIHost) handlePathSymlink(mem []byte, args []uint64) uint32 {
 	if len(args) < 5 {
 		return wasiErrnoInval
 	}
-	dirEntry, ok := h.getFD(uint32(args[2]))
+	dirEntry, ok := h.getFD(wasiWord(args[2]))
 	if !ok || !dirEntry.isDir {
 		return wasiErrnoBadf
 	}
-	oldBytes, ok := memSlice(mem, uint32(args[0]), uint32(args[1]))
+	oldBytes, ok := memSlice(mem, wasiWord(args[0]), wasiWord(args[1]))
 	if !ok {
 		return wasiErrnoFault
 	}
-	newBytes, ok := memSlice(mem, uint32(args[3]), uint32(args[4]))
+	newBytes, ok := memSlice(mem, wasiWord(args[3]), wasiWord(args[4]))
 	if !ok {
 		return wasiErrnoFault
 	}
