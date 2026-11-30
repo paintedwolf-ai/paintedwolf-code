@@ -8,6 +8,9 @@ import (
 
 func runtimeFixture() {
 	if len(os.Args) > 1 && os.Args[1] == "--measure-only" {
+		if marker := os.Getenv("PW_NATIVEGEN_MEASUREMENT_GATE"); marker != "" {
+			waitForMeasurementRelease(marker)
+		}
 		var render renderRequest
 		if json.NewDecoder(os.Stdin).Decode(&render) != nil {
 			os.Exit(4)
