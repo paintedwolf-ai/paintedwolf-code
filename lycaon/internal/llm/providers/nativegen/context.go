@@ -8,16 +8,27 @@ import (
 	"github.com/lycaon/lycaon/internal/inference"
 )
 
-func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64, requested int, warning *warningEnvelope, underWarning bool) (command, error) {
-	highest, err := p.loadWindow(requested, warning, underWarning)
+type windowRequest struct {
+	minimum int
+	reuse   bool
+}
+
+func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64, request windowRequest, warning *warningEnvelope, underWarning bool) (command, error) {
+	highest, err := p.loadWindow(request.minimum, warning, underWarning)
 	if err != nil {
 		return command{}, err
 	}
-	limits := command{Method: "inspect", ContextTokens: highest, PrefillChunk: p.config.PrefillChunk}
 	minimum := min(4096, highest)
-	if requested > 0 {
+	if request.minimum > 0 {
 		minimum = highest
+		if request.reuse && warning != nil {
+			// A calibrated 4K context increment costs at most 64 MiB of global
+			// KV on this checkpoint, and can retain tool and follow-up prefixes.
+			highest = min(((minimum+4095)/4096)*4096, warning.MaxContext, p.config.ContextLimit)
+			highest = max(minimum, highest)
+		}
 	}
+	limits := command{Method: "inspect", ContextTokens: highest, PrefillChunk: p.config.PrefillChunk}
 	low, high := (minimum+255)/256, (highest-1)/256
 	var selected command
 	var selectedPlan resourcePlan
@@ -47,6 +58,13 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 				break
 			}
 			low = limits.ContextTokens/256 + 1
+		}
+		if request.minimum > 0 {
+			if selected.ContextTokens != 0 || limits.ContextTokens == minimum {
+				break
+			}
+			limits.ContextTokens = minimum
+			continue
 		}
 		if err != nil && limits.ContextTokens != highest {
 			high = limits.ContextTokens/256 - 1

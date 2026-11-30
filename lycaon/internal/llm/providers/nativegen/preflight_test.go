@@ -96,7 +96,7 @@ func TestMeasuredWarningAdmissionRemainsRevisionAndWindowBound(t *testing.T) {
 	}
 	result, err := p.Complete(t.Context(), req)
 	testutil.FailErr(t, "complete foreground generation under calibrated warning", err)
-	if result.Content != "4" || r.ContextWindow() != 256 {
+	if result.Content != "4" || r.ContextWindow() != 4096 {
 		t.Fatalf("warning admission: %q, window=%d", result.Content, r.ContextWindow())
 	}
 	available--
