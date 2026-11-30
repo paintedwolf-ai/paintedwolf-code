@@ -20,14 +20,14 @@ func TestOutputContractCarriesExactOfferedNames(t *testing.T) {
 	testutil.FailErr(t, "prepare contract", err)
 	encoded, err := json.Marshal(contract)
 	testutil.FailErr(t, "encode contract", err)
-	if string(encoded) != `{"allowed_tools":["read","namespace tool"]}` {
+	if string(encoded) != `{"allowed_tools":["read","namespace tool"],"allow_thought":false}` {
 		t.Fatalf("contract = %s", encoded)
 	}
 	contract, err = requestOutputContract(modelcall.CompletionRequest{})
 	testutil.FailErr(t, "prepare empty contract", err)
 	encoded, err = json.Marshal(contract)
 	testutil.FailErr(t, "encode empty contract", err)
-	if string(encoded) != `{"allowed_tools":[]}` {
+	if string(encoded) != `{"allowed_tools":[],"allow_thought":false}` {
 		t.Fatalf("empty contract = %s", encoded)
 	}
 }

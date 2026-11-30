@@ -42,7 +42,7 @@ func runtimeFixture() {
 				result["physical_device"] = map[string]string{"kind": "apple_silicon"}
 			}
 			if os.Getenv("PW_NATIVEGEN_OLD_PROTOCOL") == "1" {
-				result["protocol"] = 1
+				result["protocol"] = protocolVersion - 1
 			}
 		case "inspect":
 			plan := resourcePlan{ResidentWeightsBytes: 128 << 20, MappedPLEBytes: 2 << 30, KVCapacityBytes: 64 << 20, WorkspaceBytes: 64 << 20, DeviceReservationBytes: 256 << 20, HostReservationBytes: 768 << 20}

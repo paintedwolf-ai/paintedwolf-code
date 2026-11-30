@@ -48,7 +48,7 @@ func TestStreamRefusesOldNativeProtocolBeforeBegin(t *testing.T) {
 	provider, runtime := fixtureProvider(t)
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, MaxTokens: 2}
 	if _, err := provider.Stream(t.Context(), req); err == nil {
-		t.Fatal("accepted protocol version 1")
+		t.Fatal("accepted previous protocol version")
 	}
 	if runtime.loaded != nil || runtime.config.HostMemory.Snapshot().ReservedBytes != 0 {
 		t.Fatal("old protocol retained model")
@@ -78,5 +78,20 @@ func TestRejectedOrCappedEnvelopeDiscardsBufferedCalls(t *testing.T) {
 				t.Fatal("missing terminal failure")
 			}
 		})
+	}
+}
+
+func TestNativeVisibleTokenLimitCarriesPartialTextAndStopReason(t *testing.T) {
+	provider, _ := fixtureProvider(t)
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, MaxTokens: 1}
+	completion, err := provider.Complete(t.Context(), req)
+	var truncated *failure.ProviderOutputTruncatedError
+	if !errors.As(err, &truncated) || truncated.FinishReason != "max_tokens" || completion.FinishReason != truncated.FinishReason || completion.Content != "4" {
+		t.Fatalf("capped reply = %+v, %v", completion, err)
+	}
+	req.MaxTokens = 2
+	completion, err = provider.Complete(t.Context(), req)
+	if err != nil || completion.FinishReason != "eos" || completion.Content != "4" {
+		t.Fatalf("complete reply = %+v, %v", completion, err)
 	}
 }

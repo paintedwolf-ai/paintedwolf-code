@@ -140,6 +140,7 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 	decoder := newOutputDecoder(req)
 	decoder.provider, decoder.model = p.id, model
 	sawOutput := false
+	var repetition proseRepetition
 	send := func(chunk modelcall.StreamChunk) bool {
 		chunk.ProviderID, chunk.Model = p.id, model
 		return sendGenerationChunk(ctx, out, chunk)
@@ -165,8 +166,11 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 			return settlement
 		}
 		text, err := decoder.step(result.Progress.Token, result.Text)
+		if err == nil && !decoder.schema && !decoder.inCall && !decoder.channel && repetition.repeated(result.Progress.Token, text) {
+			err = decoder.protocolError("repeated_prose")
+		}
 		if err != nil {
-			send(modelcall.StreamChunk{Err: err, Done: true, Usage: usage})
+			send(modelcall.StreamChunk{Err: err, Done: true, FinishReason: "invalid_output", Usage: usage})
 			settlement.outcome = "invalid_output"
 			return settlement
 		}
@@ -174,17 +178,16 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 		chunk := modelcall.StreamChunk{Content: text, Reasoning: decoder.reasoning, Usage: usage, Done: cursor.terminal}
 		decoder.reasoning = ""
 		if cursor.terminal {
-			capped := result.Progress.StopReason != nil && *result.Progress.StopReason == "max_tokens"
+			chunk.FinishReason = settlement.stopReason
+			capped := settlement.stopReason == "max_tokens"
+			incomplete := decoder.channel || decoder.inCall
 			chunk.ToolCalls, chunk.Err = decoder.finish(capped)
-			if chunk.Err == nil && !capped && !sawOutput && len(chunk.ToolCalls) == 0 {
-				chunk.Err = &failure.ProviderEmptyCompletionError{ProviderID: p.id, Model: model, Reason: "native_eos_without_output", Retryable: true}
+			if chunk.Err == nil && capped && (incomplete || len(chunk.ToolCalls) == 0) {
+				chunk.ToolCalls = nil
+				chunk.Err = &failure.ProviderOutputTruncatedError{ProviderID: p.id, Model: model, FinishReason: settlement.stopReason, MaxTokens: cursor.maximum, PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens}
 			}
-			if chunk.Err == nil && capped {
-				chunk.Err = modelcall.OutputTruncation(req, p.id, model, "length", usage, len(chunk.ToolCalls) > 0)
-				if decoder.channel || decoder.inCall {
-					chunk.ToolCalls = nil
-					chunk.Err = &failure.ProviderOutputTruncatedError{ProviderID: p.id, Model: model, FinishReason: "length", PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens}
-				}
+			if chunk.Err == nil && !capped && !sawOutput && len(chunk.ToolCalls) == 0 {
+				chunk.Err = &failure.ProviderEmptyCompletionError{ProviderID: p.id, Model: model, Reason: "native_eos_without_output", Retryable: false}
 			}
 		}
 		if !send(chunk) {
