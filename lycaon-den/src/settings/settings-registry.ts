@@ -87,6 +87,7 @@ const SETTING_SPECS = [
   { ...DISPLAY, id: "text-size", label: "Text size", group: "Type", keywords: ["font size", "zoom", "scale", "bigger text", "smaller text", "accessibility"] },
   { ...DISPLAY, id: "interface-font", label: "Interface font", group: "Type", keywords: ["font", "ui font", "typeface", "app font"] },
   { ...DISPLAY, id: "code-font", label: "Code font", group: "Type", keywords: ["font", "monospace", "mono font", "typeface"] },
+  { ...DISPLAY, id: "default-chat-mode", label: "Default chat mode", keywords: ["agent", "ask", "new chat"] },
   { ...DISPLAY, id: "message-times", label: "Message times", keywords: ["timestamps", "time sent", "clock"] },
   { ...DISPLAY, id: "collapse-diffs", label: "Collapse diffs by default", keywords: ["diff preview", "file edits", "expand diffs"] },
   { ...DISPLAY, id: "file-summaries", label: "Summaries", keywords: ["ai summaries", "summarize files", "file summaries", "activity summaries"] },

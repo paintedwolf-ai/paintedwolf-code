@@ -64,7 +64,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   };
 
   /** Restores the last saved composition into an empty Home; never sends it. */
-  const restore = async (saved: CompositionRecord | undefined) => {
+  const restore = async (saved: CompositionRecord | undefined, restoreMode?: (mode: SessionMode) => void) => {
     if (!saved || text() || attachments().length > 0) return;
     const restored: HomeIdeaAttachment[] = [];
     for (const chip of saved.chips) {
@@ -88,6 +88,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       setText(saved.text);
       setAttachments(restored);
       setRevision(saved.revision);
+      if (saved.mode) restoreMode?.(saved.mode);
     });
   };
 

@@ -241,7 +241,7 @@ export function HomeView(props: Props) {
   });
 
   createEffect(on(() => props.restoredComposition?.(), (saved) => {
-    void composition.restore(saved);
+    void composition.restore(saved, ideaMode.select);
   }));
 
   onMount(() => {
@@ -262,7 +262,7 @@ export function HomeView(props: Props) {
     batch(() => {
       const frozen = composition.take();
       props.onSubmitIdea({ ...frozen, text: frozen.text.trim(), mode });
-      ideaMode.accept(mode);
+      ideaMode.clear();
     });
   };
 

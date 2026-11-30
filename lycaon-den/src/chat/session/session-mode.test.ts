@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
-import { lastStartedModePref, syncChatPrefsFromSnapshot } from "../../settings/chat/chat-prefs.ts";
+import { defaultSessionModePref, syncChatPrefsFromSnapshot } from "../../settings/chat/chat-prefs.ts";
 import { resetAppStateSnapshotForTests, setAppStateSnapshot } from "../../store/app-state-snapshot.ts";
 import { clearPendingArmWorkflow, requestArmWorkflow } from "../workflow/pending-arm.ts";
 import { LycaonApiError } from "../../api/http.ts";
@@ -24,25 +24,30 @@ describe("session mode intent", () => {
     syncChatPrefsFromSnapshot();
   });
 
-  it("uses the last confirmed first admission as the default for the next chat", () => {
+  it.each([
+    ["agent", "ask"],
+    ["ask", "agent"],
+  ] as const)("keeps the %s default after starting a chat in %s", (defaultSessionMode, selection) => {
+    setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, chat: { defaultSessionMode } });
+    syncChatPrefsFromSnapshot();
     const store = createAppStore();
     store.actions.setCurrentSession({ ...session, mode: "agent", started: false });
     captureInitialSessionMode(store, session.id);
-    setDraftSessionMode(store, session.id, "ask");
-    expect(lastStartedModePref()).toBe("agent");
+    setDraftSessionMode(store, session.id, selection);
+    expect(defaultSessionModePref()).toBe(defaultSessionMode);
 
     const admission = beginSessionModeAdmission(store, session.id);
-    expect(admission.mode).toBe("ask");
+    expect(admission.mode).toBe(selection);
     admission.confirm();
     admission.finish();
-    expect(lastStartedModePref()).toBe("ask");
+    expect(defaultSessionModePref()).toBe(defaultSessionMode);
 
     const id = "next";
     store.actions.setCurrentSession({ ...session, id, root_session_id: id, mode: "agent", started: false });
     captureInitialSessionMode(store, id);
-    expect(sessionModeView(store, id).mode).toBe("ask");
+    expect(sessionModeView(store, id).mode).toBe(defaultSessionMode);
     const next = beginSessionModeAdmission(store, id);
-    expect(next.mode).toBe("ask");
+    expect(next.mode).toBe(defaultSessionMode);
     next.finish();
   });
 
@@ -51,7 +56,7 @@ describe("session mode intent", () => {
     store.actions.setCurrentSession({ ...session, mode: "agent", started: false });
     captureInitialSessionMode(store, session.id);
 
-    setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, chat: { lastStartedMode: "ask" } });
+    setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, chat: { defaultSessionMode: "ask" } });
     syncChatPrefsFromSnapshot();
     expect(sessionModeView(store, session.id).mode).toBe("agent");
     const admission = beginSessionModeAdmission(store, session.id);
@@ -59,29 +64,8 @@ describe("session mode intent", () => {
     admission.finish();
   });
 
-  it("keeps a later chat's default when a second response arrives for the first chat", () => {
-    const store = createAppStore();
-    store.actions.setCurrentSession({ ...session, started: false });
-    setDraftSessionMode(store, session.id, "ask");
-    const first = beginSessionModeAdmission(store, session.id);
-    const overlap = beginSessionModeAdmission(store, session.id);
-    first.confirm();
-    first.finish();
-    expect(lastStartedModePref()).toBe("ask");
-
-    const id = "next";
-    store.actions.setCurrentSession({ ...session, id, root_session_id: id, started: false });
-    setDraftSessionMode(store, id, "agent");
-    const next = beginSessionModeAdmission(store, id);
-    next.confirm();
-    next.finish();
-    overlap.confirm();
-    overlap.finish();
-    expect(lastStartedModePref()).toBe("agent");
-  });
-
-  it("defaults a pre-armed Agent workflow to Agent even when the last start used Ask", () => {
-    setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, chat: { lastStartedMode: "ask" } });
+  it("defaults a pre-armed Agent workflow to Agent even when Ask is the default", () => {
+    setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, chat: { defaultSessionMode: "ask" } });
     syncChatPrefsFromSnapshot();
     const store = createAppStore();
     store.actions.setCurrentSession({ ...session, mode: "agent", started: false });
@@ -93,7 +77,7 @@ describe("session mode intent", () => {
     try {
       captureInitialSessionMode(store, session.id);
       expect(sessionModeView(store, session.id).mode).toBe("agent");
-      expect(lastStartedModePref()).toBe("ask");
+      expect(defaultSessionModePref()).toBe("ask");
       const admission = beginSessionModeAdmission(store, session.id);
       expect(admission.mode).toBe("agent");
       admission.finish();
@@ -103,7 +87,7 @@ describe("session mode intent", () => {
   });
 
   it("keeps the default when a started Ask chat upgrades to Agent", async () => {
-    setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, chat: { lastStartedMode: "ask" } });
+    setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, chat: { defaultSessionMode: "ask" } });
     syncChatPrefsFromSnapshot();
     const store = createAppStore();
     store.actions.setCurrentSession(session);
@@ -111,7 +95,7 @@ describe("session mode intent", () => {
     const client = stubClient({ updateSession: async () => ({ ...session, mode: "agent" }) });
     expect(await upgradeSessionMode(store, client, session.id)).toBe(true);
     expect(session.mode).toBe("ask");
-    expect(lastStartedModePref()).toBe("ask");
+    expect(defaultSessionModePref()).toBe("ask");
   });
 
   it("hides until hydration and keeps the started Agent switch closed after rewind", () => {

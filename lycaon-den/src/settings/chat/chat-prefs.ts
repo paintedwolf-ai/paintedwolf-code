@@ -9,22 +9,22 @@ import { persistAppStateInBackground } from "../../store/app-state-background-wr
 const DEFAULT_MESSAGE_TIMES: DenMessageTimes = "hover";
 
 const [messageTimes, setMessageTimes] = createSignal<DenMessageTimes>(DEFAULT_MESSAGE_TIMES);
-const [lastStartedMode, setLastStartedMode] = createSignal<SessionMode>("agent");
+const [defaultSessionMode, setDefaultSessionMode] = createSignal<SessionMode>("agent");
 const [prefsReady, setPrefsReady] = createSignal(false);
 
 export function chatPrefsReady(): boolean {
   return prefsReady();
 }
 
-export function lastStartedModePref(): SessionMode {
-  return lastStartedMode();
+export function defaultSessionModePref(): SessionMode {
+  return defaultSessionMode();
 }
 
-export function rememberStartedMode(mode: SessionMode): void {
-  if (lastStartedMode() === mode) return;
-  setLastStartedMode(mode);
-  void persistAppStateInBackground({
-    chat: { ...getAppStateSnapshot().chat, lastStartedMode: mode },
+export async function saveDefaultSessionMode(mode: SessionMode): Promise<void> {
+  if (defaultSessionMode() === mode) return;
+  setDefaultSessionMode(mode);
+  await persistAppStateInBackground({
+    chat: { ...getAppStateSnapshot().chat, defaultSessionMode: mode },
   });
 }
 
@@ -40,7 +40,7 @@ export function resolveMessageTimes(prefs?: DenChatPrefs): DenMessageTimes {
 export function syncChatPrefsFromSnapshot(): void {
   const prefs = getAppStateSnapshot().chat;
   setMessageTimes(resolveMessageTimes(prefs));
-  setLastStartedMode(prefs?.lastStartedMode === "ask" ? "ask" : "agent");
+  setDefaultSessionMode(prefs?.defaultSessionMode === "ask" ? "ask" : "agent");
   setPrefsReady(true);
 }
 

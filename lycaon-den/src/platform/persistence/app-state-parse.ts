@@ -359,8 +359,8 @@ function parseChat(value: unknown): DenChatPrefs | undefined {
   if (row.messageTimes === "hover" || row.messageTimes === "always") {
     chat.messageTimes = row.messageTimes;
   }
-  if (row.lastStartedMode === "agent" || row.lastStartedMode === "ask") {
-    chat.lastStartedMode = row.lastStartedMode;
+  if (row.defaultSessionMode === "agent" || row.defaultSessionMode === "ask") {
+    chat.defaultSessionMode = row.defaultSessionMode;
   }
   return Object.keys(chat).length > 0 ? chat : undefined;
 }

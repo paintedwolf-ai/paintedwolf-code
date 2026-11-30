@@ -30,8 +30,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function reflectStartedMode(mode: SessionMode) {
-  setAppStateSnapshot({ ...getAppStateSnapshot(), chat: { lastStartedMode: mode } });
+function setDefaultMode(mode: SessionMode) {
+  setAppStateSnapshot({ ...getAppStateSnapshot(), chat: { defaultSessionMode: mode } });
   syncChatPrefsFromSnapshot();
 }
 
@@ -109,10 +109,8 @@ describe("HomeView missing provider config", () => {
 });
 
 describe("HomeView idea submission", () => {
-  it("submits and keeps Ask, and an untouched Home uses it on its next show", async () => {
-    const onSubmitIdea = vi.fn((draft: Submitted) => {
-      reflectStartedMode(draft.mode);
-    });
+  it("resets Home to the configured mode after sending an idea", async () => {
+    const onSubmitIdea = vi.fn((_draft: Submitted) => undefined);
     const [presence, setPresence] = createSignal<ResidentPresence>("active");
     render(() => <ResidentPresenceProvider presence={presence()}>
       <HomeView summaries={[]} section="recents" registry={loaded(null)} {...homeHandlers} onSubmitIdea={onSubmitIdea} />
@@ -123,20 +121,20 @@ describe("HomeView idea submission", () => {
     fireEvent.input(input, { target: { value: "First question" } });
     fireEvent.click(screen.getByTestId("home-idea-send"));
     await vi.waitFor(() => expect(input.value).toBe(""));
-    expect(ask.getAttribute("aria-checked")).toBe("true");
+    expect(ask.getAttribute("aria-checked")).toBe("false");
     fireEvent.input(input, { target: { value: "Second question" } });
     fireEvent.click(screen.getByTestId("home-idea-send"));
     await vi.waitFor(() => expect(input.value).toBe(""));
-    expect(onSubmitIdea.mock.calls.map(([draft]) => draft.mode)).toEqual(["ask", "ask"]);
+    expect(onSubmitIdea.mock.calls.map(([draft]) => draft.mode)).toEqual(["ask", "agent"]);
 
     setPresence("idle");
-    reflectStartedMode("agent");
+    setDefaultMode("ask");
     setPresence("active");
-    expect(screen.getByRole("radio", { name: "Agent" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "Ask" }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("keeps a typed draft's mode across preference changes until it is sent", () => {
-    reflectStartedMode("ask");
+    setDefaultMode("ask");
     const [presence, setPresence] = createSignal<ResidentPresence>("active");
     const onSubmitIdea = vi.fn((_draft: Submitted) => undefined);
     render(() => <ResidentPresenceProvider presence={presence()}>
@@ -146,12 +144,37 @@ describe("HomeView idea submission", () => {
     const ask = screen.getByRole("radio", { name: "Ask" });
     fireEvent.input(input, { target: { value: "Keep this draft" } });
     setPresence("idle");
-    reflectStartedMode("agent");
+    setDefaultMode("agent");
     setPresence("active");
     expect(ask.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByTestId("home-idea-send"));
     expect(onSubmitIdea).toHaveBeenCalledOnce();
     expect(onSubmitIdea.mock.calls[0]?.[0]).toMatchObject({ text: "Keep this draft", mode: "ask", attachments: [] });
+    expect(input.value).toBe("");
+    expect(screen.getByRole("radio", { name: "Agent" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("restores a saved idea's mode before handing it to a chat", async () => {
+    const onSubmitIdea = vi.fn((_draft: Submitted) => undefined);
+    render(() => (
+      <HomeView
+        summaries={[]}
+        section="recents"
+        registry={loaded(null)}
+        {...homeHandlers}
+        restoredComposition={() => ({
+          id: "saved-idea", revision: 1, text: "Saved question", mode: "ask", chips: [], updatedAt: 1,
+        })}
+        onSubmitIdea={onSubmitIdea}
+      />
+    ));
+
+    const input = screen.getByTestId("home-idea-input") as HTMLTextAreaElement;
+    await vi.waitFor(() => expect(input.value).toBe("Saved question"));
+    expect(screen.getByRole("radio", { name: "Ask" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByTestId("home-idea-send"));
+    expect(onSubmitIdea.mock.calls[0]?.[0]).toMatchObject({ compositionId: "saved-idea", text: "Saved question", mode: "ask" });
+    expect(screen.getByRole("radio", { name: "Agent" }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("keeps pointer focus and the input node while fading the empty hint", () => {

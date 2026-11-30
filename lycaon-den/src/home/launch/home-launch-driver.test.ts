@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "solid-js/store";
 import { LycaonApiError } from "../../api/http.ts";
-import type { HomeStart, PromptRequest } from "../../api/types.ts";
+import type { HomeStart, PromptRequest, SessionMode } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { configureLaunchDriver, driveLaunch, haltLaunch, wakeLaunch } from "./home-launch-driver.ts";
@@ -110,21 +110,22 @@ afterEach(() => {
   for (const record of homeLaunches.pending()) haltLaunch(record.launchId);
 });
 
-function launch(text: string, chips: LaunchChip[] = []): string {
+function launch(text: string, chips: LaunchChip[] = [], mode: SessionMode = "agent"): string {
   return submitHomeLaunch(
-    { text, mode: "agent", chips, compositionId: crypto.randomUUID(), compositionRevision: 1 },
+    { text, mode, chips, compositionId: crypto.randomUUID(), compositionRevision: 1 },
     () => undefined,
   );
 }
 
 describe("home launch driver", () => {
-  it("reserves, waits for the bound chat, sends the exact idea once and hands off", async () => {
-    const id = launch("Build a tic tac game with AI I can beat");
+  it.each(["agent", "ask"] as const)("reserves and sends the exact %s idea once before handoff", async (mode) => {
+    const id = launch("Build a tic tac game with AI I can beat", [], mode);
     driveLaunch(id);
     await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
     expect(host.puts).toBe(1);
+    expect(client?.reserveHomeStart).toHaveBeenCalledExactlyOnceWith(id, { choices: { mode } });
     expect(host.prompts).toEqual([
-      expect.objectContaining({ operation_id: id, text: "Build a tic tac game with AI I can beat", mode: "agent" }),
+      expect.objectContaining({ operation_id: id, text: "Build a tic tac game with AI I can beat", mode }),
     ]);
   });
 
