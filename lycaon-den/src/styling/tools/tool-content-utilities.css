@@ -157,27 +157,6 @@ flex: 0 1 auto;
   font-variant-numeric: tabular-nums;
 }
 
-@utility den-tool-part-status-dot {
-flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--den-text-muted);
-  opacity: 0.55;
-  &[data-status="running"] {
-    background: var(--den-status-running);
-    opacity: 1;
-  }
-  &[data-status="done"] {
-    background: var(--den-status-positive);
-    opacity: 1;
-  }
-  &[data-status="error"] {
-    background: var(--den-danger);
-    opacity: 1;
-  }
-}
-
 @utility den-workflow-explain-summary {
 flex: 0 1 auto;
   min-width: 0;

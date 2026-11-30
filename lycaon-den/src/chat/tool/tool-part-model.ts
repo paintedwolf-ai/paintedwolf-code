@@ -344,7 +344,8 @@ function commandActivityOutcome(part: ToolPartView, activity: CommandActivityVie
     return "Completed";
   }
   const repetitions = activity.fact.repetitions ?? 0;
-  return `${activity.fact.outcome}${repetitions > 1 ? ` · ${repetitions.toLocaleString()} runs` : ""}`;
+  const outcome = activity.fact.outcome === "Failed" ? "Did not complete" : activity.fact.outcome === "Refused" ? "Declined" : activity.fact.outcome;
+  return `${outcome}${repetitions > 1 ? ` · ${repetitions.toLocaleString()} runs` : ""}`;
 }
 
 /** Folded work a row stands for, counted independently of how many calls it folded. */

@@ -107,7 +107,7 @@ describe("ActivitySpanCard status and failures", () => {
       ?.getAttribute("data-status") ?? null;
   };
 
-  it("takes the dot from the newest settled row", () => {
+  it("takes the status from the newest settled row", () => {
     expect(
       dotStatus([withStatus(parts[0]!, "error"), withStatus(parts[1]!, "completed")]),
     ).toBe("done");
@@ -117,6 +117,29 @@ describe("ActivitySpanCard status and failures", () => {
     expect(
       dotStatus([withStatus(parts[0]!, "error"), withStatus(parts[1]!, "running")]),
     ).toBe("running");
+  });
+
+  it("reports running while any grouped call is active and settles afterward", () => {
+    const [current, setCurrent] = createSignal([withStatus(parts[0]!, "running"), withStatus(parts[1]!, "completed")]);
+    const { container } = render(() => <ActivitySpanCard label="read" entries={current()} layout="chat" />);
+    const card = container.querySelector('[data-testid="activity-span-card"]')!;
+    expect(card.querySelector(".den-activity-span-running")?.textContent).toBe("Running");
+    expect(disclosureToggle(card).getAttribute("aria-label")).toContain("running");
+    setCurrent(entries);
+    expect(card.querySelector(".den-activity-span-running")).toBeNull();
+    expect(disclosureToggle(card).getAttribute("aria-label")).toContain("done");
+  });
+
+  it("shows the running status after the sequence in an activity group section", () => {
+    const { container } = render(() => (
+      <ActivitySpanCard label="read" entries={[withStatus(parts[0]!, "running")]} layout="chat" chrome="section" sequence="Reading files" />
+    ));
+    const row = container.querySelector(".den-activity-span-chicklet--section")!;
+    expect(row.firstElementChild?.classList.contains("den-activity-span-chip")).toBe(true);
+    expect(row.querySelector(".den-activity-span-running")?.textContent).toBe("Running");
+    expect([...row.children].map((child) => child.className)).toEqual([
+      "den-activity-span-chip", "den-activity-span-hint den-activity-span-hint--inline", "den-activity-span-running", "den-disclosure-chevron",
+    ]);
   });
 
   it("omits the failure chip when nothing failed", () => {
