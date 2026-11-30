@@ -408,11 +408,12 @@ def _restart_application(
 
 
 def _http_probe_cmd(url: str) -> str:
-    return f"python3 -B -c \"import urllib.request; print(urllib.request.urlopen('{url}', timeout=5).read().decode())\""
+    # Keep the coverage harness startup hook out of the product subprocess.
+    return f"python3 -B -I -S -c \"import urllib.request; print(urllib.request.urlopen('{url}', timeout=5).read().decode())\""
 
 
 def _py_write_cmd(path: pathlib.Path, content: str) -> str:
-    return f"python3 -B -c \"from pathlib import Path; Path({str(path)!r}).write_text({content!r})\""
+    return f"python3 -B -I -S -c \"from pathlib import Path; Path({str(path)!r}).write_text({content!r})\""
 
 
 def _run_warmed_slots(
@@ -534,7 +535,7 @@ def _run_warmed_slots(
                 )
                 call = _call_with_checkpoint_inspect(
                     app, a01_sid, "command",
-                    {"command": "python3 -B -c \"from pathlib import Path; p=Path('notes.txt'); p.write_text(p.read_text().replace('beta','BETA_A01'))\""},
+                    {"command": "python3 -B -I -S -c \"from pathlib import Path; p=Path('notes.txt'); p.write_text(p.read_text().replace('beta','BETA_A01'))\""},
                     action="approve", rung="once",
                 )
                 post = hash_file(proj_main / "notes.txt")
@@ -562,7 +563,7 @@ def _run_warmed_slots(
                 marker = proj_main / "a01_cmd_marker.txt"
                 call = _call_with_checkpoint_inspect(
                     app, a01_sid, "command",
-                    {"command": "python3 -B -c \"from pathlib import Path; Path('a01_cmd_marker.txt').write_text('cmd-ok\\n')\""},
+                    {"command": "python3 -B -I -S -c \"from pathlib import Path; Path('a01_cmd_marker.txt').write_text('cmd-ok\\n')\""},
                     action="approve", rung="once",
                 )
                 post = hash_file(marker)
