@@ -7,13 +7,15 @@ package api
 type EventTopic string
 
 const (
-	EventTopicSession    EventTopic = "session"
-	EventTopicMessage    EventTopic = "message"
-	EventTopicWorker     EventTopic = "worker"
-	EventTopicCheckpoint EventTopic = "checkpoint"
-	EventTopicBoard      EventTopic = "board"
-	EventTopicCost       EventTopic = "cost"
-	EventTopicLLM        EventTopic = "llm"
+	EventTopicSession            EventTopic = "session"
+	EventTopicMessage            EventTopic = "message"
+	EventTopicWorker             EventTopic = "worker"
+	EventTopicCheckpoint         EventTopic = "checkpoint"
+	EventTopicBoard              EventTopic = "board"
+	EventTopicCost               EventTopic = "cost"
+	EventTopicLLM                EventTopic = "llm"
+	EventTopicContinuationNotice EventTopic = "continuation_notice"
+	EventTopicContinuation       EventTopic = "continuation"
 	// EventTopicActivity Session-scoped, host-observed work currently occupying a
 	// live turn. Start and terminal events share one activity id so clients never
 	// infer liveness from transcript timing or model-authored progress prose.
@@ -97,6 +99,12 @@ const (
 	// presentation invalidation. View owners refresh bounded state and rows;
 	// paths, queries, failures, and source content never appear in this event.
 	EventTopicSourceView EventTopic = "source_view"
+	// EventTopicWatchUpdated Project-scoped watch lifecycle, delivery, draft, or
+	// revision change for an agent watch or person-owned standing watch.
+	EventTopicWatchUpdated EventTopic = "watch.updated"
+	// EventTopicWatchRunUpdated Project-scoped standing-watch run creation,
+	// dispatch, hold, or terminal settlement.
+	EventTopicWatchRunUpdated EventTopic = "watch_run.updated"
 )
 
 var allEventTopicValues = []EventTopic{
@@ -107,6 +115,8 @@ var allEventTopicValues = []EventTopic{
 	EventTopicBoard,
 	EventTopicCost,
 	EventTopicLLM,
+	EventTopicContinuationNotice,
+	EventTopicContinuation,
 	EventTopicActivity,
 	EventTopicOAR,
 	EventTopicScan,
@@ -136,6 +146,8 @@ var allEventTopicValues = []EventTopic{
 	EventTopicTurnLoad,
 	EventTopicChatVault,
 	EventTopicSourceView,
+	EventTopicWatchUpdated,
+	EventTopicWatchRunUpdated,
 }
 
 // AllEventTopicValues returns every EventTopic in vocab order.

@@ -63,7 +63,6 @@ func effectiveOARBlockPlane(t *testing.T) (*oar.RuleSet, *oar.GuardPipeline, *oa
 		oar.AnchorCoordinatorMidTurnNote,
 		oar.AnchorToolPost,
 		oar.AnchorCredentialAssignment,
-		oar.AnchorSharedTemp,
 		oar.AnchorWorkerFinalize,
 		oar.AnchorWorkerReportCheck,
 		oar.AnchorContentInput,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -27,10 +28,15 @@ func collectDirectoryObservation(ctx context.Context, store *indexStore, dir str
 		return observeExactEntry(ctx, store, root, dir, directory, observation, consume)
 	}
 	// Unwatched membership is reusable only after its directory has been re-statted.
-	if cached.Complete && cached.Failure == "" && cached.Stamp.known() && cached.Stamp == observation.Stamp && cached.Invalidation == observation.Invalidation && cached.Epoch == observation.Epoch {
+	if cached.Complete && cached.Failure == "" && cached.Stamp.known() && cached.Stamp == observation.Stamp && cached.Invalidation >= observation.Invalidation && cached.Epoch == observation.Epoch {
 		return cached, true, nil
 	}
+	if policy, ok := held.(interface{ AllowDirectoryCollection() bool }); ok && !policy.AllowDirectoryCollection() {
+		return observation, false, ErrDirectoryNamespace
+	}
+	store.recordPhysicalDirectoryRead(dir)
 	reader := directoryBatch{file: directory.entries}
+	store.work.dirReads.Add(1)
 	for {
 		finish, err := store.stores.broker.Acquire(ctx, store.observationRequest(dir))
 		if err != nil {
@@ -52,14 +58,18 @@ func collectDirectoryObservation(ctx context.Context, store *indexStore, dir str
 		}
 		batch, complete, readErr := reader.read(quantum)
 		var nodes []indexNode
+		hidden := 0
 		if readErr == nil {
 			nodes = readObservationNodes(root, directory, dir, batch)
+			read := len(nodes)
+			nodes = slices.DeleteFunc(nodes, func(node indexNode) bool { return store.root.hidden(node.path) })
+			hidden = read - len(nodes)
 		}
 		finish()
 		if readErr != nil {
 			return observation, false, readErr
 		}
-		observation.Entries += len(batch)
+		observation.Entries += len(batch) - hidden
 		observation.Complete = complete
 		if err := consume(directoryDiscovery{nodes: nodes, observation: observation}); err != nil {
 			return observation, false, err
@@ -78,6 +88,7 @@ func observeExactEntry(ctx context.Context, store *indexStore, root *os.Root, di
 	}
 	defer finish()
 	name := store.root.Only
+	store.recordPhysicalDirectoryRead(dir)
 	info, err := root.Lstat(filepath.FromSlash(name))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return observation, false, err

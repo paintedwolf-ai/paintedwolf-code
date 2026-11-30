@@ -107,11 +107,11 @@ func TestObserveConfinePublishesPostInvokeRefusalData(t *testing.T) {
 	}
 }
 
-func TestSharedTempRefusalsKeepEveryOtherCapability(t *testing.T) {
+func TestTemporaryPathRefusalsPreserveOtherCapabilities(t *testing.T) {
 	items := []confine.SandboxRefusal{
 		{Operation: "file-read-data", Target: "/key", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath, Grant: "/key"},
 		{Operation: "file-write-data", Target: "/work/file", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Grant: "/work"},
-		{Operation: "file-write-create", Target: "/tmp/slot", Layer: confine.FloorSharedTemp, Recovery: confine.RecoverWriteRoot, Grant: "/tmp"},
+		{Operation: "file-write-create", Target: "/tmp/slot", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Grant: "/tmp"},
 		{Operation: "file-write-create", Target: "/state/file", Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone},
 		{Operation: "file-read-data", Target: "/credential", Layer: confine.FloorReadCredentialStore, Recovery: confine.RecoverCredentialStore},
 		{Operation: "network-outbound", Target: "/socket", Recovery: confine.RecoverSocketPath, Grant: "/socket"},
@@ -130,9 +130,13 @@ func TestSharedTempRefusalsKeepEveryOtherCapability(t *testing.T) {
 		}
 		gc := oar.NewGuardContext()
 		ObserveConfine(gc, confine.Observation{Applied: true, Refusals: subset})
-		groups := [][]string{gc.Refusals.RefusedReadGrants, gc.Refusals.OrdinaryWriteGrants, subset.SharedTempRoots(), gc.Refusals.RefusedTerminalWritePaths, gc.Refusals.RefusedCredentialStorePaths, gc.Refusals.RefusedSocketPaths, gc.Refusals.RefusedSignals, gc.Refusals.UnsandboxedRefusals, gc.Refusals.RefusedListenPorts, gc.Refusals.RefusedConnectPorts, gc.Refusals.RefusedTerminalReadPaths}
+		groups := [][]string{gc.Refusals.RefusedReadGrants, gc.Refusals.OrdinaryWriteGrants, gc.Refusals.OrdinaryWriteGrants, gc.Refusals.RefusedTerminalWritePaths, gc.Refusals.RefusedCredentialStorePaths, gc.Refusals.RefusedSocketPaths, gc.Refusals.RefusedSignals, gc.Refusals.UnsandboxedRefusals, gc.Refusals.RefusedListenPorts, gc.Refusals.RefusedConnectPorts, gc.Refusals.RefusedTerminalReadPaths}
 		for i, group := range groups {
-			if (len(group) > 0) != (mask&(1<<i) != 0) {
+			want := mask&(1<<i) != 0
+			if i == 1 || i == 2 {
+				want = mask&(1<<1|1<<2) != 0
+			}
+			if (len(group) > 0) != want {
 				t.Fatalf("subset %b group %d=%v", mask, i, group)
 			}
 		}
@@ -140,8 +144,64 @@ func TestSharedTempRefusalsKeepEveryOtherCapability(t *testing.T) {
 		if slices.Contains(gc.Refusals.RefusedWritePaths, "/tmp/slot") != hasTemp || slices.Contains(gc.Refusals.RefusedWriteGrants, "/tmp") != hasTemp {
 			t.Fatalf("published write observation missing from subset %b", mask)
 		}
-		if slices.Contains(gc.Refusals.OrdinaryWritePaths, "/tmp/slot") || slices.Contains(gc.Refusals.OrdinaryWriteGrants, "/tmp") {
-			t.Fatalf("temp leaked into ordinary writes in subset %b", mask)
+		if slices.Contains(gc.Refusals.OrdinaryWritePaths, "/tmp/slot") != hasTemp || slices.Contains(gc.Refusals.OrdinaryWriteGrants, "/tmp") != hasTemp {
+			t.Fatalf("ordinary temporary write observation missing in subset %b", mask)
 		}
+	}
+}
+
+func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *testing.T) {
+	gc := oar.NewGuardContext()
+	gc.Invocation.Tool = "command"
+	ObserveConfine(gc, confine.Observation{
+		Applied:         true,
+		FailedStages:    []string{"GH_HOST=github.com external -- /usr/local/bin/gh api user"},
+		SucceededStages: []string{"git status"},
+		Refusals: confine.SandboxRefusals{
+			Refusals: []confine.SandboxRefusal{
+				{Operation: "file-read-data", Target: "/Users/person/Library/Keychains/login.keychain-db", Layer: confine.FloorReadCredentialStore, Recovery: confine.RecoverCredentialStore},
+			},
+		},
+		GitTransports: []confine.GitTransportObservation{
+			{ExitCode: 0, Cause: confine.GitTransportCauseEstablished},
+			{
+				ExitCode:     128,
+				Command:      "git push",
+				Cause:        confine.GitTransportCauseEndpointDenied,
+				Stage:        "policy",
+				Destination:  "ssh://127.0.0.1:2222/repo.git",
+				Host:         "127.0.0.1",
+				Port:         2222,
+				PolicyReason: "loopback_port_ungranted",
+				ErrorClass:   "denied",
+			},
+		},
+		SSHRecoveries: []confine.SSHRecoveryObservation{
+			{Cause: ""},
+			{
+				Cause:       confine.SSHFailureHostKeyChanged,
+				Stage:       "git fetch origin",
+				Client:      "git",
+				Destination: "github.com:22",
+				TrustPath:   "/Users/person/.ssh/known_hosts",
+				ProbedPaths: []string{"/Users/person/.ssh/id_ed25519"},
+			},
+		},
+	})
+	if !gc.Execution.GHCredentialStoreRefused {
+		t.Fatal("expected GHCredentialStoreRefused for failed gh stage with credential store refusal")
+	}
+	if !gc.Execution.GitTransportLoopbackRetryable || gc.Execution.GitTransportPort != "2222" {
+		t.Fatalf("git transport facts = %+v", gc.Execution)
+	}
+	if gc.Execution.SSHFailureCause != string(confine.SSHFailureHostKeyChanged) || !gc.Execution.SSHClientIsNativeGit || gc.Execution.SSHTrustPath != "/Users/person/.ssh/known_hosts" {
+		t.Fatalf("ssh recovery facts = %+v", gc.Execution)
+	}
+	data := gc.RejectData[isolation.CodeSSHHostKeyChanged]
+	if data["gh_credential_store_refused"] != true || data["ssh_failure_cause"] != string(confine.SSHFailureHostKeyChanged) || data["git_transport_port"] != "2222" {
+		t.Fatalf("reject data = %+v", data)
+	}
+	if hasFailedExecutableStage([]string{"FOO=1 external -- /usr/bin/curl https://example.com"}, "gh") {
+		t.Fatal("non-gh stage matched gh")
 	}
 }

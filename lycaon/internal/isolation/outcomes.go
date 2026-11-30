@@ -56,8 +56,6 @@ const (
 	CodeLocalNetworkDenied                 = "SANDBOX_LOCAL_NETWORK_DENIED"
 	CodeLoopbackConnectDenied              = "SANDBOX_LOOPBACK_CONNECT_DENIED"
 	CodeLoopbackConnectRequestInvalid      = "SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID"
-	CodeSharedTempRefused                  = "SANDBOX_SHARED_TEMP_REFUSED"
-	CodeSharedTempTolerated                = "SANDBOX_SHARED_TEMP_TOLERATED"
 	CodeReadPathDenied                     = "SANDBOX_READ_PATH_DENIED"
 	CodeSocketPathDenied                   = "SANDBOX_SOCKET_PATH_DENIED"
 	CodeSocketPermitRequired               = "SANDBOX_SOCKET_PERMIT_REQUIRED"
@@ -82,6 +80,11 @@ const (
 	CodeRemotePackageCapabilityDenied      = "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED"
 	CodeRemotePackageDestinationDenied     = "REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED"
 	CodeRemotePackageRequiresFreshBoundary = "REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY"
+	CodeSSHHostKeyChanged                  = "SSH_HOST_KEY_CHANGED"
+	CodeSSHHostKeyUnverified               = "SSH_HOST_KEY_UNVERIFIED"
+	CodeSSHAgentIdentitiesRequested        = "SSH_AGENT_IDENTITIES_REQUESTED"
+	CodeSSHAgentUnavailable                = "SSH_AGENT_UNAVAILABLE"
+	CodeSSHRemoteAuthRejected              = "SSH_REMOTE_AUTH_REJECTED"
 )
 
 var outcomes = [...]Outcome{
@@ -101,8 +104,6 @@ var outcomes = [...]Outcome{
 	{CodeLocalNetworkDenied, DispositionHumanDecision},
 	{CodeLoopbackConnectDenied, DispositionHumanDecision},
 	{CodeLoopbackConnectRequestInvalid, DispositionRetry},
-	{CodeSharedTempRefused, DispositionObservation},
-	{CodeSharedTempTolerated, DispositionObservation},
 	{CodeReadPathDenied, DispositionHumanDecision},
 	{CodeSocketPathDenied, DispositionHumanDecision},
 	{CodeSocketPathChanged, DispositionRetry},
@@ -127,6 +128,11 @@ var outcomes = [...]Outcome{
 	{CodeRemotePackageCapabilityDenied, DispositionRetry},
 	{CodeRemotePackageDestinationDenied, DispositionRetry},
 	{CodeRemotePackageRequiresFreshBoundary, DispositionRetry},
+	{CodeSSHHostKeyChanged, DispositionRetry},
+	{CodeSSHHostKeyUnverified, DispositionRetry},
+	{CodeSSHAgentIdentitiesRequested, DispositionRetry},
+	{CodeSSHAgentUnavailable, DispositionRetry},
+	{CodeSSHRemoteAuthRejected, DispositionRetry},
 }
 
 // Outcomes returns the closed isolation outcome inventory.

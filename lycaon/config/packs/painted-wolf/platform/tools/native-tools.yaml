@@ -6,7 +6,6 @@ native:
   meta:
     - summarize
     - survey_repo
-    - inspect_source
     - request_tools
     - verify
     - skills_read
@@ -16,6 +15,8 @@ native:
     - secret_generate
     - secret_list
     - secret_revoke
+    - watch
+    - watch_control
   visual:
     - render_view
     - view_image
@@ -46,7 +47,6 @@ grant_target_scope:
 # Codegen: ./task codegen:native-tool-contracts
 multi_root:
   path:
-    - inspect_source
     - code_rewrite
     - restore_version
     - scan_pack
@@ -68,6 +68,8 @@ multi_root:
     - recall
     - task
     - wait
+    - watch
+    - watch_control
     # skills_read addresses a host resource through the selected skill.
     - skills_read
     - workflow_transition
@@ -193,6 +195,8 @@ execution_capabilities:
   restore_version: [file_change]
   wait:
     - loopback_connect
+  watch:
+    - loopback_connect
   # A url-mode page target is a local service with http_request's reach, so it
   # takes the same port-narrowed grant. project_dir captures open no socket.
   capture_page:
@@ -263,6 +267,8 @@ families:
     - page_act
     - page_snapshot
     - page_close
+  watch:
+    - watch_control
 
 resource_implied:
   command_jobs:
@@ -272,6 +278,9 @@ resource_implied:
   held_calls:
     - held_result
     - held_stop
+    - wait
+  watches:
+    - watch_control
     - wait
   terminals:
     - terminal_send
@@ -415,6 +424,8 @@ approval_reversibility:
   view_image: reversible
   view_video: reversible
   wait: reversible
+  watch: reversible
+  watch_control: reversible
   web_search: recoverable
   worker_cancel: reversible
   worker_history: reversible
@@ -425,7 +436,6 @@ approval_reversibility:
   workflow_persist: reversible
   workflow_transition: reversible
   code_rewrite: reversible
-  inspect_source: reversible
   summarize: reversible
   survey_repo: reversible
 
@@ -489,6 +499,8 @@ owner:
   view_image: visual
   view_video: visual
   wait: loop_wake
+  watch: watches
+  watch_control: watches
   web_search: web_research
   worker_cancel: workers
   worker_history: workers
@@ -499,7 +511,6 @@ owner:
   workflow_persist: workflows
   workflow_transition: workflows
   code_rewrite: filesystem
-  inspect_source: source_ledger
   summarize: summarization
   survey_repo: survey
 
@@ -563,6 +574,8 @@ batch_policy:
   view_image: shared
   view_video: shared
   wait: serial
+  watch: serial
+  watch_control: serial
   web_search: same_tool
   worker_cancel: serial
   worker_history: shared
@@ -573,7 +586,6 @@ batch_policy:
   workflow_persist: serial
   workflow_transition: serial
   code_rewrite: serial
-  inspect_source: shared
   summarize: same_tool
   survey_repo: shared
 
@@ -659,6 +671,8 @@ lifecycle:
   view_image: read_only
   view_video: read_only
   wait: db_transaction
+  watch: db_transaction
+  watch_control: db_transaction
   web_search: effect_attempt
   worker_cancel: effect_attempt
   worker_history: read_only
@@ -669,7 +683,6 @@ lifecycle:
   workflow_persist: effect_attempt
   workflow_transition: db_transaction
   code_rewrite: effect_attempt
-  inspect_source: read_only
   summarize: read_only
   survey_repo: read_only
 
@@ -677,12 +690,14 @@ lifecycle:
 ask_allowed:
   - answer_decision
   - ask_user
+  - command
+  - command_output
+  - command_stop
   - complete_leg
   - fanout_plan
   - fetch_url
   - held_result
   - held_stop
-  - inspect_source
   - instruct_worker
   - message_coordinator
   - pack_board
@@ -704,6 +719,8 @@ ask_allowed:
   - task
   - update_progress
   - wait
+  - watch
+  - watch_control
   - web_search
   - worker_cancel
   - worker_history

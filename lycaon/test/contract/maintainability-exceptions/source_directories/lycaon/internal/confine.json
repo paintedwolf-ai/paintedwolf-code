@@ -1,0 +1,6 @@
+{
+  "category": "source_directories",
+  "artifact": "lycaon/internal/confine",
+  "cap": 77,
+  "reason": "The OS adapters, policy construction, and launch and refusal bindings share one confinement contract. Separate files keep platform-specific enforcement and shared fallback behavior visible."
+}

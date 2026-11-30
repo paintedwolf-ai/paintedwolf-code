@@ -392,7 +392,7 @@ func TestParseCapabilityRequestWriteRootIsClosedAndCanonical(t *testing.T) {
 	if reject != nil {
 		t.Fatalf("write_root reject = %+v", reject)
 	}
-	if req == nil || req.WriteRoot != filepath.Join(base, "cache") {
+	if req == nil || (len(req.WriteRoots) != 1 || req.WriteRoots[0] != filepath.Join(base, "cache")) {
 		t.Fatalf("write roots = %+v", req)
 	}
 	_, reject = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{
@@ -415,12 +415,12 @@ func TestParseCapabilityRequestWriteRootDeclaresProtectedLocations(t *testing.T)
 		if reject != nil {
 			t.Fatalf("declaring %q rejected: %+v; protected locations ask, they are not silently denied", root, reject)
 		}
-		if req == nil || req.WriteRoot != filepath.Clean(root) {
+		if req == nil || (len(req.WriteRoots) != 1 || req.WriteRoots[0] != filepath.Clean(root)) {
 			t.Fatalf("declared %q, parsed %+v", root, req)
 		}
 	}
 	req, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"write_root": "/"}})
-	if reject != nil || req == nil || req.WriteRoot != "/" {
+	if reject != nil || req == nil || (len(req.WriteRoots) != 1 || req.WriteRoots[0] != "/") {
 		t.Fatalf("filesystem root declaration = %+v, rejection = %+v", req, reject)
 	}
 }
@@ -460,11 +460,11 @@ func TestCapabilityPathAuthorityReadRefusesControlPlane(t *testing.T) {
 	}
 }
 
-func TestCapabilityPathAuthorityWriteRefusesControlPlane(t *testing.T) {
+func TestCapabilityPathAuthorityWriteRefusesControlPlaneDirectory(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", cfg)
 	reject := tools.ValidateCapabilityPathAuthority(map[string]any{"capability_request": map[string]any{
-		"write_root": filepath.Join(cfg, "credential-vault.age"),
+		"write_root": cfg + string(filepath.Separator),
 	}}, "", "")
 	if reject == nil || reject.Code != "SANDBOX_CONTROL_PLANE_DENIED" {
 		t.Fatalf("control-plane write root reject = %+v", reject)
@@ -483,7 +483,7 @@ func TestCapabilityRequestAllowsPolicyWriteApproval(t *testing.T) {
 	request, reject = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{
 		"write_root": agents,
 	}})
-	if reject != nil || request == nil || request.WriteRoot != agents {
+	if reject != nil || request == nil || (len(request.WriteRoots) != 1 || request.WriteRoots[0] != agents) {
 		t.Fatalf("policy write request = %+v reject=%+v", request, reject)
 	}
 }
@@ -550,8 +550,10 @@ func TestCapabilityPathAuthorityLeavesOnlyInvokingScratch(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", cfg)
 	scratch := filepath.Join(cfg, "scratch", "own")
+	other := filepath.Join(cfg, "scratch", "other")
+	testutil.FailErr(t, "create sibling scratch", os.MkdirAll(other, 0o700))
 	for _, field := range []string{"read_path", "write_root"} {
-		for _, path := range []string{filepath.Join(scratch, "file"), filepath.Join(cfg, "scratch", "other", "file"), filepath.Join(cfg, "store.db")} {
+		for _, path := range []string{filepath.Join(scratch, "file"), other + string(filepath.Separator), cfg + string(filepath.Separator)} {
 			reject := tools.ValidateCapabilityPathAuthority(map[string]any{"capability_request": map[string]any{field: path}}, scratch, "")
 			own := path == filepath.Join(scratch, "file")
 			if (reject == nil) != own {

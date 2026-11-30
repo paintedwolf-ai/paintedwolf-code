@@ -407,9 +407,6 @@ export type CachedProject = {
     label: string;
     added_at: string;
     kind: "draft" | "attached";
-    /** Absent in caches written before roots could be editor-only, when every root was admitted. */
-    admitted?: boolean;
-    admission_code?: "write_root_under_secret_store" | "write_root_contains_control_plane" | null;
   }>;
   /** Absent in caches written before projects named their outside namespace. */
   outside_root_id?: string;
@@ -448,6 +445,9 @@ export type DenFilesHotExitBuffer = {
   path: string;
   kind: "text" | "image" | "info";
   rootLabel?: string;
+  branchId?: string;
+  checkoutId?: string;
+  checkoutLabel?: string;
   pinned?: boolean;
   preview?: boolean;
   decodeAs?: "utf-16le" | "utf-16be";
@@ -563,6 +563,8 @@ export type DenAppStateV1 = {
   draftPromoteDismissed?: string[];
   /** Persistent no-folder dismissals by project id. */
   nofolderDismissed?: string[];
+  /** Hidden proposal overflow watermarks: session id -> newest hidden watch handle. */
+  hiddenProposalOverflows?: Record<string, string>;
   /** Per-file editor view state that survives close and restart (LRU-capped). */
   editorViewState?: DenEditorViewStateStore;
   /** Reopen-closed-tab ring per project (cap 20, most-recent first). */

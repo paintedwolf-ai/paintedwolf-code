@@ -92,7 +92,7 @@ func TestResolveAmbiguousDifferingBytesAndBoundStaleOrdinal(t *testing.T) {
 		}
 	})
 
-	t.Run("best_handle_fallback_with_mismatched_hint_stays_traced", func(t *testing.T) {
+	t.Run("stale_hint_distinguishes_unmatched_excerpt_from_path_only", func(t *testing.T) {
 		t.Parallel()
 		ev := AssembleLedger([]Record{
 			{
@@ -106,10 +106,13 @@ func TestResolveAmbiguousDifferingBytesAndBoundStaleOrdinal(t *testing.T) {
 				Body:       []string{"20\tfunc Valid() bool {", "21\t\treturn true", "22\t}"},
 			},
 		})
-		// Unmatched excerpt falls back to bestHandleForPath: must stay traced, never bound.
-		res := Resolve(roots, Triple{Path: "internal/auth/token.go", Line: 21, Excerpt: "paraphrased summary"}, ev, "read#99")
-		if res.Verdict != VerdictTraced || res.Handle != "read#1" {
-			t.Fatalf("fallback with mismatched hint = %+v, want traced on read#1", res)
+		contradicted := Resolve(roots, Triple{Path: "internal/auth/token.go", Line: 21, Excerpt: "paraphrased summary"}, ev, "read#99")
+		if contradicted.Verdict != VerdictUnverifiable || contradicted.Reason != VerifyReasonSourceExcerpt {
+			t.Fatalf("unmatched excerpt = %+v, want unverifiable with %q", contradicted, VerifyReasonSourceExcerpt)
+		}
+		pathOnly := Resolve(roots, Triple{Path: "internal/auth/token.go"}, ev, "read#99")
+		if pathOnly.Verdict != VerdictTraced || pathOnly.Handle != "read#1" {
+			t.Fatalf("path-only fallback = %+v, want traced on read#1", pathOnly)
 		}
 	})
 

@@ -265,15 +265,6 @@ anchors:
     envelope:
       vars: {}
 
-  - id: edit.follow_up.repeat
-    title: Edit follow-up repeat
-    description: Two consecutive user-visible turns each answered with coordinator inline file edits.
-    trigger_class: observed_history
-    surface: coordinator
-    planes: [inform]
-    envelope:
-      vars: {}
-
   - id: coordinator.closeout
     title: Coordinator closeout
     description: Investigate/synthesis final turn forced to the final report (no tools).
@@ -645,6 +636,8 @@ anchors:
         has_running: { type: "bool", required: true }
         has_exited: { type: "bool", required: true }
         has_held: { type: "bool", required: true }
+        has_watched: { type: "bool", required: true }
+        has_unwatched_wait: { type: "bool", required: true }
 
   - id: inject.worker_messages
     title: Worker messages inject
@@ -851,16 +844,6 @@ anchors:
   - id: tool.post_invoke
     title: Tool post-invoke
     description: Complete tool results, including failures, before logging and delivery.
-    trigger_class: post_tool
-    surface: coordinator
-    planes: [block]
-    envelope:
-      vars:
-        tool: { type: string }
-
-  - id: sandbox.shared_temp
-    title: Shared temporary directory write
-    description: A command encountered a refused write to a shared temporary directory.
     trigger_class: post_tool
     surface: coordinator
     planes: [block]

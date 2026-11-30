@@ -1,0 +1,6 @@
+{
+  "category": "test_directories",
+  "artifact": "lycaon/internal/session",
+  "cap": 102,
+  "reason": "The session tests exercise private fixtures for delivered turns, capability reviews and persisted checkpoints. Keep the scenarios independently runnable beside the code that binds those lifetimes."
+}

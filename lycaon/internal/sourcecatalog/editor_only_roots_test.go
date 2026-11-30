@@ -16,7 +16,7 @@ func TestEditorOnlyRootIsObservedOnDemand(t *testing.T) {
 	facts := rootfacts.Install(t)
 	c := New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain index discovery", c.Drain(context.Background())) })
-	for _, root := range facts.EditorOnly() {
+	for _, root := range facts.Protected() {
 		t.Run(root.Name, func(t *testing.T) {
 			writeIndexFile(t, root.Path, "notes/a.txt", "a")
 			writeIndexFile(t, root.Path, "deep/er/b.txt", "b")

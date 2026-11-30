@@ -44,7 +44,7 @@ func runAskFirstAndResumedScenario(t *testing.T, oracle *reachOracle) {
 		Fallback: func(_ context.Context, _ llmtest.Snapshot) modelcall.Completion {
 			switch round.Add(1) {
 			case 1:
-				return askRoundToolCall("r1-read", "inspect_source", map[string]any{"operation": "read", "path": "note.txt"})
+				return askRoundToolCall("r1-read", "command", map[string]any{"command": "cat note.txt"})
 			case 2:
 				return askRoundToolCall("r2-write", "write", map[string]any{"path": "bad.txt", "content": "denied"})
 			case 3:
@@ -52,7 +52,7 @@ func runAskFirstAndResumedScenario(t *testing.T, oracle *reachOracle) {
 			case 4:
 				return modelcall.Completion{Content: "First Ask turn settled without mutations."}
 			case 5:
-				return askRoundToolCall("r5-read", "inspect_source", map[string]any{"operation": "read", "path": "note.txt"})
+				return askRoundToolCall("r5-read", "command", map[string]any{"command": "cat note.txt"})
 			default:
 				return modelcall.Completion{Content: "Resumed Ask turn settled cleanly."}
 			}
@@ -111,12 +111,12 @@ func runMidTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 			}
 			switch round.Add(1) {
 			case 1:
-				return askRoundToolCall("ask-read", "inspect_source", map[string]any{"operation": "read", "path": "note.txt"})
+				return askRoundToolCall("ask-read", "command", map[string]any{"command": "cat note.txt"})
 			case 2:
 				if _, err := h.Sessions.Manager.Chats.SetMode(ctx, sessID, api.SessionModeAgent); err != nil {
 					t.Errorf("mid-turn SetMode(Agent): %v", err)
 				}
-				return askRoundToolCall("read-before-refresh", "inspect_source", map[string]any{"operation": "read", "path": "note.txt"})
+				return askRoundToolCall("read-before-refresh", "command", map[string]any{"command": "cat note.txt"})
 			case 3:
 				return askRoundToolCall("plan", "update_progress", h.ProgressUpdateArgs(t, ctx, sessID, "## Progress\n- [ ] write upgraded.txt\n"))
 			case 4:
@@ -363,8 +363,8 @@ func verifyAskUpgradeInvariants(
 	return out
 }
 
-// Ask requests withhold command, offer task only for read-only agents, and
-// project ask_user without secret responses.
+// Ask requests expose the read-only command schema, offer task only for read-only
+// agents, and project ask_user without secret responses.
 func TestAskModeProjectedRequests(t *testing.T) {
 	oracle := newReachOracle(t)
 	var round atomic.Int32
@@ -392,8 +392,18 @@ func TestAskModeProjectedRequests(t *testing.T) {
 		t.Fatalf("expected >= 2 requests in the Ask turn, got %d", len(reqs))
 	}
 	postLoadReq := reqs[len(reqs)-1]
-	if _, hasCmd := toolMetaSchemaInRequest(postLoadReq, "command"); hasCmd {
-		t.Fatal("Ask request offered command")
+	commandSchema, hasCommand := toolMetaSchemaInRequest(postLoadReq, "command")
+	if !hasCommand {
+		t.Fatal("Ask request omitted read-only command")
+	}
+	fields := argFields(commandSchema)
+	for _, hidden := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture", "verification"} {
+		if fields[hidden] {
+			t.Fatalf("Ask request exposed command.%s", hidden)
+		}
+	}
+	if _, retired := toolMetaSchemaInRequest(postLoadReq, "inspect_source"); retired {
+		t.Fatal("Ask request offered retired inspect_source")
 	}
 	taskSchema, hasTask := toolMetaSchemaInRequest(postLoadReq, "task")
 	if !hasTask {

@@ -35,6 +35,7 @@ func programOutcomeFacts(p invocation.ProgramProjection) (map[string]any, error)
 		"program_id":                                 p.Program.ID,
 		"program_completed_effects":                  p.CompletedEffects,
 		"program_uncertain_effects":                  p.UncertainEffects,
+		"program_has_effect_operations":              p.ExecutedChildren > p.ExecutedReads || p.CompletedEffects > 0 || p.UncertainEffects > 0,
 		"program_executed_children":                  p.ExecutedChildren,
 		"program_executed_reads":                     p.ExecutedReads,
 		"program_static_not_started":                 p.StaticNotStarted,

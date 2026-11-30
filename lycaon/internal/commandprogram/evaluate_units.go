@@ -184,7 +184,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		if trapErr := runExitTrap(jobCtx, job, err); trapErr != nil && err == nil {
 			err = trapErr
 		}
-		result := ordinaryResult(job.state.control.Status())
+		result := job.state.control.producerResult()
 		if stop, ok := job.state.latch.Stop(); ok {
 			result = stop.Result
 		}

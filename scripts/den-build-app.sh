@@ -93,5 +93,16 @@ if [[ "${DEVTOOLS}" == "1" ]]; then
 fi
 
 if [[ "${OPEN_APP}" == "1" ]]; then
-  open "${APP_PATH}"
+  if [[ "${APP_BUILD_PROFILE}" == "debug" ]]; then
+    APP_PATH="$(cd "${APP_PATH}" && pwd -P)"
+    APP_BINARY="${APP_PATH}/Contents/MacOS/painted-wolf-code"
+    if ps -axw -o comm= | grep -Fx -- "${APP_BINARY}" >/dev/null; then
+      open -a "${APP_PATH}"
+    else
+      CONFIG_DIR="${LYCAON_CONFIG_DIR:-${HOME}/.config/paintedwolf-dev}"
+      open -n -a "${APP_PATH}" --env "LYCAON_CONFIG_DIR=${CONFIG_DIR}" --env LYCAON_ATTACH_ONLY=
+    fi
+  else
+    open "${APP_PATH}"
+  fi
 fi

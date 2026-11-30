@@ -378,7 +378,6 @@ func TestCommandProgramRefusalsKeepEarlierEffects(t *testing.T) {
 		{"sed unsupported command", "echo before > saved.txt; sed 'e' notes.txt", "COMMAND_OPTION_UNSUPPORTED", "sed", "e"},
 		{"grep unsupported regex", "echo before > saved.txt; grep -P '(?R)' notes.txt", "GREP_REGEX_UNSUPPORTED", "grep", "(?R)"},
 		{"kill pid", "echo before > saved.txt; kill 9999999", "COMMAND_JOB_UNKNOWN", "kill", "9999999"},
-		{"redirect escape", "echo before > saved.txt; echo hi > /outside-root-escape.txt", "SURVEY_PATH_ESCAPE", "redirect >", "/outside-root-escape.txt"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rs := p.program(t, c.program, "")
@@ -392,6 +391,29 @@ func TestCommandProgramRefusalsKeepEarlierEffects(t *testing.T) {
 			}
 		})
 	}
+	t.Run("declined outside redirect", func(t *testing.T) {
+		outside := filepath.Join(outsideCommandFolder(t), "declined.txt")
+		rs := p.program(t, "echo before > saved.txt; echo hi > '"+outside+"'", "")
+		cards := runCommandWithApprovals(t, rs, "decline")
+		plan := cards[0].ToolApproval.Plan
+		if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet || len(plan.Subject.Targets) != 1 ||
+			plan.Subject.Targets[0].Label != outside {
+			t.Fatalf("unexpected redirect review: %+v", plan)
+		}
+		out := rs.result(t)
+		for _, want := range []string{"SANDBOX_WRITE_ROOT_DENIED", outside, `"completed_effects": 1`} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("declined redirect missing %q in %s", want, out)
+			}
+		}
+		saved, err := os.ReadFile(filepath.Join(rs.dir, "saved.txt"))
+		if err != nil || string(saved) != "before\n" {
+			t.Fatalf("earlier output = %q, error %v", saved, err)
+		}
+		if _, err := os.Stat(outside); !os.IsNotExist(err) {
+			t.Fatalf("declined redirect touched its target: %v", err)
+		}
+	})
 	t.Run("grep invalid regex utility error", func(t *testing.T) {
 		rs := p.program(t, "echo before > saved.txt; grep '[' notes.txt; echo after:$?", "")
 		testutil.FailErr(t, "prompt", rs.prompt(t.Context()))
@@ -477,7 +499,7 @@ func TestCommandProgramTeeAndRedirectShareTheProgressGate(t *testing.T) {
 			s := p.programWithoutProgress(t, c.program, "")
 			state, err := s.h.Sessions.Manager.Coordinator.Guards.ProgramProgressState(t.Context(), s.session)
 			testutil.FailErr(t, "progress state", err)
-			if !progress.PrerequisiteMissing(state.Content, state.WorkerChild, state.ReviewLoopActive) {
+			if !progress.PrerequisiteMissing(state.Missing, state.WorkerChild, state.ReviewLoopActive) {
 				t.Fatal("expected root session to start without progress")
 			}
 			testutil.FailErr(t, "prompt", s.prompt(t.Context()))

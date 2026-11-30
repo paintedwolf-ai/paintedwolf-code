@@ -138,6 +138,7 @@ func implementBatchSeq(t *testing.T, h *Harness, ctx context.Context, sessionID 
 // coordinator reads pending-overlay state out of.
 func TestRewindPastAWorkerDispatchLeavesNoGhostState(t *testing.T) {
 	h := BuildForTest(t)
+	h.Start(t)
 	ctx := h.OwnerCtx(t, context.Background())
 	projectDir := t.TempDir()
 	WriteTestProjectApprovalsAllowWrite(t, projectDir)
@@ -151,6 +152,8 @@ func TestRewindPastAWorkerDispatchLeavesNoGhostState(t *testing.T) {
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "first ask")
 	testutil.FailErr(t, "prompt", err)
 	anchor := visibleUserMessageIDs(t, mustMessages(t, h, ctx, sess.ID))[0]
+	// Finish the real prompt before adding the synthetic dispatch to its history.
+	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
 	jobID, err := h.Workers.Queue.Enqueue(ctx, api.WorkerTask{
 		ParentSessionID: sess.ID,
@@ -162,13 +165,13 @@ func TestRewindPastAWorkerDispatchLeavesNoGhostState(t *testing.T) {
 		Status:          api.WorkerStatusComplete,
 	})
 	testutil.FailErr(t, "enqueue worker", err)
+	// A terminal worker still belongs to the live cycle until its outcome is acknowledged.
+	testutil.FailErr(t, "acknowledge completed fixture worker", h.Workers.Queue.MarkOutcomeDelivered(ctx, jobID))
 	touches := h.Sessions.Manager.Workers.Workspaces.Touches
 	touches.RecordTouch(jobID, "src/leg.go")
 	if len(h.Sessions.Manager.Workers.Workspaces.Touches.Paths(jobID)) == 0 {
 		t.Fatal("touch-ledger setup failed")
 	}
-	// The prompt's follow-up loop wake takes the turn lock after Prompt returns;
-	// the preview's idle gate must see it released.
 	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
 	if _, err := h.Sessions.Manager.Chats.Rewinds.RewindToPrompt(ctx, uuid.NewString(), sess.ID, anchor, rewindDigest(t, h.Sessions.Manager, ctx, sess.ID, anchor)); err != nil {

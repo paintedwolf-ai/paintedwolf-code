@@ -173,12 +173,16 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 	for _, oar := range []string{"block:APPROVAL_RULE_DENIED", "warn:SANDBOX_TRY_READ_PATH", "nudge:AMBIENT_GROUNDING_ESCALATED"} {
 		labels = append(labels, "oar:"+oar)
 	}
-	knobs := []casegen.Knob{indexKnob("source", []string{casegen.AnyFact}, labels)}
+	knobs := []casegen.Knob{
+		indexKnob("rep", []string{casegen.AnyFact}, labels),
+		{Name: "command_state", Facts: []string{"execution", "execution.not_started", "execution.active", "execution.observed"}, Values: []any{"", "not_started", "active", "observed"}},
+		{Name: "command_effects", Facts: []string{"execution.has_effects"}, Values: []any{1, 0}},
+	}
 	formatter := guidance.NewStaticRejectFormatter(hints)
 	return []guidanceCase{{
 		unit: "guidance/reject/_reject.md", recipient: unscopedRecipient, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
-			label := labels[knobValue[int](knobs, set, "source")]
+			label := labels[knobValue[int](knobs, set, "rep")]
 			if code, ok := strings.CutPrefix(label, "hint:"); ok {
 				text, err := formatter.Format(code, map[string]any{})
 				if err != nil {
@@ -187,7 +191,18 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 				return guidanceRender{text: text, recipientless: true}, nil
 			}
 			effect, code, _ := strings.Cut(strings.TrimPrefix(label, "oar:"), ":")
-			text, err := guidance.RenderPolicyCopy(ctx, code, effect, map[string]string{"what": "The call was refused.", "cause": "A rule matched.", "fix": "Adjust the call."}, nil)
+			var details map[string]any
+			if state := knobValue[string](knobs, set, "command_state"); state != "" {
+				started, completed := 1, knobValue[int](knobs, set, "command_effects")
+				if state == "not_started" {
+					started, completed = 0, 0
+				}
+				details = map[string]any{
+					"tool": "command", "command_execution": state, "program_executed_children": started,
+					"program_completed_effects": completed, "program_uncertain_effects": 0,
+				}
+			}
+			text, err := guidance.RenderPolicyCopy(ctx, code, effect, map[string]string{"what": "The call was refused.", "cause": "A rule matched.", "fix": "Adjust the call."}, details)
 			if err != nil {
 				return guidanceRender{}, err
 			}
@@ -302,7 +317,7 @@ func boolOrder(b bool) int {
 // coordinator's authority is projected with the live resources, which
 // promote the resources' control tools.
 func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	shapes := []string{"running", "exited", "held", "running-held"}
+	shapes := []string{"running", "watched", "exited", "exited-refused", "held", "running-held"}
 	jobsFor := func(shape string) ([]bgprocess.JobSnapshot, []heldcall.Running) {
 		running := bgprocess.JobSnapshot{Handle: "cmd-run", Mode: bgprocess.JobModeAwaited, OriginTool: "command", StartedAt: e.now.Add(-30 * time.Second), Timeout: 2 * time.Minute, Stages: []hostcmd.StageResult{{Command: "go test ./..."}}}
 		exited := bgprocess.JobSnapshot{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: e.now.Add(-2 * time.Minute), Exited: true, ExitCode: 1}
@@ -310,15 +325,23 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		switch shape {
 		case "running":
 			return []bgprocess.JobSnapshot{running}, nil
+		case "watched":
+			running.WatchHandle = "watch-1"
+			running.Mode = bgprocess.JobModeBackground
+			running.Timeout = 0
+			return []bgprocess.JobSnapshot{running}, nil
 		case "exited":
+			return []bgprocess.JobSnapshot{exited}, nil
+		case "exited-refused":
+			exited.Refusals = 2
 			return []bgprocess.JobSnapshot{exited}, nil
 		case "held":
 			return nil, held
 		}
 		return []bgprocess.JobSnapshot{running}, held
 	}
-	jobFacts := []string{"has_running", "has_exited", "has_held"}
-	repFacts := []string{"wait_process_done_allowed", casegen.AnyFact}
+	jobFacts := []string{"has_running", "has_exited", "has_held", "has_watched", "has_unwatched_wait", "jobs"}
+	repFacts := []string{"wait_process_done_allowed", "wait_watch_match_allowed", "watch_control_offered", casegen.AnyFact}
 
 	coords := coordinatorRepsBy(e.cReps,
 		func(cr coordRep) bool { return slices.Contains(cr.auth.Offered, "command") },
@@ -326,8 +349,8 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 			return offers(cr.auth, "wait", "command_output", "command_stop", "held_result", "held_stop")
 		})
 	type authKey struct {
-		rep        int
-		jobs, held bool
+		rep                 int
+		jobs, held, watched bool
 	}
 	auths := map[authKey]hoststate.TurnAuthority{}
 	coordKnobs := []casegen.Knob{
@@ -338,7 +361,8 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	seen := map[string]bool{}
 	for _, wr := range e.wReps {
 		key := offers(wr.auth, "wait", "command_output", "command_stop", "held_result", "held_stop")
-		if wr.ws.Overlay.ID == "stock" && slices.Contains(wr.auth.Offered, "command") && !seen[key] {
+		commandReachable := slices.Contains(wr.auth.Offered, "command") || slices.Contains(wr.auth.Reader.Requestable(), "command")
+		if commandReachable && !seen[key] {
 			seen[key] = true
 			workers = append(workers, wr)
 		}
@@ -353,10 +377,12 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 				idx := knobValue[int](coordKnobs, set, "rep")
 				jobs, held := jobsFor(shapes[knobValue[int](coordKnobs, set, "jobs")])
-				key := authKey{idx, len(jobs) > 0, len(held) > 0}
+				watched := slices.ContainsFunc(jobs, func(job bgprocess.JobSnapshot) bool { return job.WatchHandle != "" })
+				key := authKey{idx, len(jobs) > 0, len(held) > 0, watched}
 				auth, ok := auths[key]
 				if !ok {
-					a, err := hoststate.FreezeTurnAuthorityWithResources(ctx, coords[idx].state, toolcontract.ResourcePresence{CommandJobs: key.jobs, HeldCalls: key.held})
+					resources := toolcontract.ResourcePresence{CommandJobs: key.jobs, HeldCalls: key.held, Watches: key.watched}
+					a, err := hoststate.FreezeTurnAuthorityWithResources(ctx, coords[idx].state, resources)
 					if err != nil {
 						return guidanceRender{}, err
 					}

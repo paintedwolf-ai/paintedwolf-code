@@ -1,3 +1,5 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: project }
+context_schema:
+  optional: [reason]
 use_defaults: true

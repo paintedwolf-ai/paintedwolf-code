@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+title: Home submission not found
+message: There is no Home submission under this launch ID.
+suggested_action: Return to Home and start a new submission.
+scenarios:
+  - id: default
+    vars: {}

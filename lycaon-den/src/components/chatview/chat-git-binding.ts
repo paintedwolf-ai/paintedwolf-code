@@ -3,6 +3,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { createProjectsStore } from "../../store/projects-store.ts";
 import { projectIdForPath } from "../../store/app-state.ts";
+import { resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
 import { valueOf } from "../../store/load-state.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { resolveScope, type GitScope } from "../git-repo-scope.ts";
@@ -16,6 +17,7 @@ import {
   initRepo,
   landWorktree,
   listBranches,
+  listWorktrees,
   pullChanges,
   pushChanges,
   refreshWorktree,
@@ -23,6 +25,8 @@ import {
   unbindWorktree,
 } from "../../chat/actions/git-actions.ts";
 import { refreshGitStatus } from "../../chat/actions/git-status-reads.ts";
+import { setFilesStagePaneMode } from "../../files/review/review-pane.ts";
+import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 
 type ChatGitOptions = {
   appStore: Accessor<AppStore>;
@@ -178,12 +182,14 @@ export function createChatGitBinding(options: ChatGitOptions) {
     const projectId = gitProjectId();
     const repoId = gitScopedRepoId();
     if (!projectId || !repoId) return "";
+    const worktreeId = resolveGitWorktreeTarget(appStore().state, projectId, repoId);
     try {
       return await draftCommitMessage(
         clientOrThrow(),
         projectId,
         repoId,
         gitSessionId(),
+        worktreeId,
       );
     } catch (err) {
       chatNotices().reportError(err);
@@ -194,7 +200,8 @@ export function createChatGitBinding(options: ChatGitOptions) {
     const projectId = gitProjectId();
     const repoId = gitScopedRepoId();
     if (!projectId || !repoId) return [];
-    return listBranches(clientOrThrow(), projectId, repoId, gitSessionId());
+    const worktreeId = resolveGitWorktreeTarget(appStore().state, projectId, repoId);
+    return listBranches(clientOrThrow(), projectId, repoId, gitSessionId(), worktreeId);
   },
   onCheckout: async (branch, create) => {
     const projectId = gitProjectId();
@@ -326,6 +333,43 @@ export function createChatGitBinding(options: ChatGitOptions) {
     } finally {
       setGitBusy(false);
     }
+  },
+  onListWorktrees: async (repoId) => {
+    const projectId = gitProjectId();
+    if (!projectId || !repoId.trim() || !getLycaonClient()) return undefined;
+    return listWorktrees(clientOrThrow(), projectId, repoId, gitSessionId());
+  },
+  onSelectWorktree: async (repoId, entry) => {
+    const projectId = gitProjectId();
+    if (!projectId || !repoId.trim() || !getLycaonClient()) return;
+    try {
+      await refreshGitStatus(appStore(), clientOrThrow(), projectId, gitSessionId(), {
+        repoId,
+        worktreeId: entry.worktree_id,
+        refreshSet: false,
+      });
+    } catch (err) {
+      chatNotices().reportError(err);
+    }
+  },
+  onClearWorktreePin: async (repoId, nextWorktreeId) => {
+    const projectId = gitProjectId();
+    if (!projectId || !repoId.trim() || !getLycaonClient()) return;
+    try {
+      await refreshGitStatus(appStore(), clientOrThrow(), projectId, gitSessionId(), {
+        repoId,
+        worktreeId: nextWorktreeId,
+        refreshSet: false,
+      });
+    } catch (err) {
+      chatNotices().reportError(err);
+    }
+  },
+  onOpenInFiles: () => {
+    const pid = gitProjectId();
+    if (!pid) return;
+    setFilesStagePaneMode(pid, "files");
+    openFilesSurface({ kind: "stage", projectId: pid });
   },
 });
   return binding;

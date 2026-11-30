@@ -12,6 +12,8 @@ components:
       - $ref: '#/components/schemas/EventEnvelopeBoard'
       - $ref: '#/components/schemas/EventEnvelopeCost'
       - $ref: '#/components/schemas/EventEnvelopeLlm'
+      - $ref: '#/components/schemas/EventEnvelopeContinuationNotice'
+      - $ref: '#/components/schemas/EventEnvelopeContinuation'
       - $ref: '#/components/schemas/EventEnvelopeActivity'
       - $ref: '#/components/schemas/EventEnvelopeOar'
       - $ref: '#/components/schemas/EventEnvelopeScan'
@@ -41,6 +43,8 @@ components:
       - $ref: '#/components/schemas/EventEnvelopeTurnLoad'
       - $ref: '#/components/schemas/EventEnvelopeChatVault'
       - $ref: '#/components/schemas/EventEnvelopeSourceView'
+      - $ref: '#/components/schemas/EventEnvelopeWatchUpdated'
+      - $ref: '#/components/schemas/EventEnvelopeWatchRunUpdated'
       discriminator:
         propertyName: topic
         mapping:
@@ -51,6 +55,8 @@ components:
           board: '#/components/schemas/EventEnvelopeBoard'
           cost: '#/components/schemas/EventEnvelopeCost'
           llm: '#/components/schemas/EventEnvelopeLlm'
+          continuation_notice: '#/components/schemas/EventEnvelopeContinuationNotice'
+          continuation: '#/components/schemas/EventEnvelopeContinuation'
           activity: '#/components/schemas/EventEnvelopeActivity'
           oar: '#/components/schemas/EventEnvelopeOar'
           scan: '#/components/schemas/EventEnvelopeScan'
@@ -80,6 +86,8 @@ components:
           turn_load: '#/components/schemas/EventEnvelopeTurnLoad'
           chat_vault: '#/components/schemas/EventEnvelopeChatVault'
           source_view: '#/components/schemas/EventEnvelopeSourceView'
+          watch.updated: '#/components/schemas/EventEnvelopeWatchUpdated'
+          watch_run.updated: '#/components/schemas/EventEnvelopeWatchRunUpdated'
     EventEnvelopeSession:
       allOf:
       - $ref: 'events.yaml#/components/schemas/EventEnvelopeBase'
@@ -164,6 +172,30 @@ components:
             const: llm
           data:
             $ref: 'events.yaml#/components/schemas/LLMCallEvent'
+    EventEnvelopeContinuationNotice:
+      allOf:
+      - $ref: 'events.yaml#/components/schemas/EventEnvelopeBase'
+      - type: object
+        required:
+        - topic
+        - data
+        properties:
+          topic:
+            const: continuation_notice
+          data:
+            $ref: 'session/continuations.yaml#/components/schemas/ContinuationNotice'
+    EventEnvelopeContinuation:
+      allOf:
+      - $ref: 'events.yaml#/components/schemas/EventEnvelopeBase'
+      - type: object
+        required:
+        - topic
+        - data
+        properties:
+          topic:
+            const: continuation
+          data:
+            $ref: 'session/continuations.yaml#/components/schemas/ActionContinuation'
     EventEnvelopeActivity:
       allOf:
       - $ref: 'events.yaml#/components/schemas/EventEnvelopeBase'
@@ -512,3 +544,27 @@ components:
             const: source_view
           data:
             $ref: 'source-views/views.yaml#/components/schemas/SourceViewEvent'
+    EventEnvelopeWatchUpdated:
+      allOf:
+      - $ref: 'events.yaml#/components/schemas/EventEnvelopeBase'
+      - type: object
+        required:
+        - topic
+        - data
+        properties:
+          topic:
+            const: watch.updated
+          data:
+            $ref: 'watches.yaml#/components/schemas/WatchEvent'
+    EventEnvelopeWatchRunUpdated:
+      allOf:
+      - $ref: 'events.yaml#/components/schemas/EventEnvelopeBase'
+      - type: object
+        required:
+        - topic
+        - data
+        properties:
+          topic:
+            const: watch_run.updated
+          data:
+            $ref: 'watches.yaml#/components/schemas/WatchRunEvent'

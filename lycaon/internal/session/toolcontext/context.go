@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,6 +54,17 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		if err != nil {
 			return tools.ToolContext{}, err
 		}
+		if len(base.SourceRoots()) > 0 {
+			projectID := tctx.Identity.ProjectID
+			tctx.Files.ResolveProtectedAttachment = func(ctx context.Context, name string) (string, error) {
+				current, err := m.projects.Get(ctx, projectID)
+				if err != nil {
+					return "", err
+				}
+				path, _, err := projectpaths.ResolveProtectedAttachmentPath(current.SourceRoots(), name, false)
+				return path, err
+			}
+		}
 		if outside, ok := base.OutsideRef(); ok {
 			tctx.Source.OutsideRoot = outside
 		}
@@ -86,9 +98,13 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Source.GitMutations = m.gitMutations
 		tctx.Source.Observations = m.observations
 		tctx.Source.SourceMutations = m.sourceMutations
+		tctx.Source.CheckoutUsage = m.checkoutUsage
 		tctx.Source.EditorDocuments = m.editorDocuments
 		tctx.Effects.CredentialFiles = m.CredentialFiles
-		directories := m.execution.SessionDirectories(ctx, sess)
+		directories, err := m.execution.SessionDirectories(ctx, sess)
+		if err != nil {
+			return tools.ToolContext{}, err
+		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
 	}
 	m.attachRepoSizeFact(ctx, &tctx)

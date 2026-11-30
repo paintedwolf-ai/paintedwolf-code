@@ -45,6 +45,8 @@ type ReferenceDeps struct {
 	ReadImage func(projectID, rootID, path string) (bytes []byte, mime string, err error)
 	// MaxImageBytes is the maximum image size admitted.
 	MaxImageBytes int64
+	// PersonSelectedExternalFiles is set at the authenticated prompt boundary.
+	PersonSelectedExternalFiles bool
 }
 
 type ReferenceEvidence struct {
@@ -256,7 +258,8 @@ func ingestExternalFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget,
 		return FramedPart{}, nil, attacherr.OutOfJail(fmt.Sprintf("references[%d]: external path must be absolute", i))
 	}
 	abs := filepath.Clean(fspath.CanonicalPath(rawPath))
-	if confine.ControlPlanePathDenied(abs, false, "", "") {
+	protected := confine.ControlPlanePathDenied(abs, false, "", "")
+	if protected && (!deps.PersonSelectedExternalFiles || confine.ClassifyBlockedWrite(abs).Kind != confine.WriteSubjectOrdinary) {
 		return FramedPart{}, nil, attacherr.OutOfJail(fmt.Sprintf("references[%d]: %s is a protected path", i, abs))
 	}
 	info, err := os.Stat(abs)
@@ -288,7 +291,7 @@ func ingestExternalFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget,
 	}
 
 	peek := make([]byte, format.PeekBytes)
-	f, err := fseffect.OpenRead(fseffect.Location{Root: filepath.Dir(abs), Rel: filepath.Base(abs)})
+	f, err := openExternalReferenceFile(abs, protected)
 	if err != nil {
 		return FramedPart{}, nil, attacherr.Unsupported(fmt.Sprintf("references[%d]: open %s: %v", i, abs, err))
 	}
@@ -359,6 +362,18 @@ func ingestExternalFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget,
 	}
 
 	return part, nil, nil
+}
+
+func openExternalReferenceFile(path string, protected bool) (*os.File, error) {
+	location := fseffect.Location{Root: filepath.Dir(path), Rel: filepath.Base(path)}
+	if !protected {
+		return fseffect.OpenRead(location)
+	}
+	binding, err := confine.CaptureControlPlaneAccess(path, confine.AccessRead, confine.ControlPlaneAccessScope{})
+	if err != nil {
+		return nil, err
+	}
+	return fseffect.OpenApprovedFileRead(location, binding.ParentIdentity, binding.EntryIdentity)
 }
 
 func ingestExternalFolderRef(deps ReferenceDeps, i int, ref api.PromptReferenceExternalFolderPart) (FramedPart, error) {

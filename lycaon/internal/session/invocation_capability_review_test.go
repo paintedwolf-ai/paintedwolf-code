@@ -105,6 +105,7 @@ type capabilityReviewFixture struct {
 	wantPaths   bool
 	onlyRead    bool
 	readPaths   []string
+	writeRoots  []string
 }
 
 func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFixture {
@@ -128,7 +129,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 		listen: approvalstate.NewSandboxPortGrantRuntime(), loopback: approvalstate.NewSandboxPortGrantRuntime(),
 	}
 	broker := &WriteRootCheckpointBroker{Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
-	f := &capabilityReviewFixture{checkpoints: c, wantPaths: true, readPaths: []string{read}, context: tools.ToolContext{
+	f := &capabilityReviewFixture{checkpoints: c, wantPaths: true, readPaths: []string{read}, writeRoots: []string{write}, context: tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "cap-session",
 			ProjectID:  "cap-project",
 			ToolCallID: "cap-call",
@@ -156,8 +157,15 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 				approvedReads = append(approvedReads, grant.ApprovedPath)
 			}
 			slices.Sort(approvedReads)
-			if !slices.Equal(approvedReads, f.readPaths) || (!f.onlyRead && !slices.Contains(request.GrantedWriteRoots, write)) {
+			if !slices.Equal(approvedReads, f.readPaths) {
 				return "", fmt.Errorf("execution missed reviewed paths: %+v", request)
+			}
+			if !f.onlyRead {
+				for _, root := range f.writeRoots {
+					if !slices.Contains(request.GrantedWriteRoots, root) {
+						return "", fmt.Errorf("execution missed reviewed write root %s", root)
+					}
+				}
 			}
 		}
 		return "verified", nil
@@ -195,13 +203,26 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 
 func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	f := newCapabilityReviewFixture(t, true)
+	secondRoot := filepath.Join(filepath.Dir(f.writeRoots[0]), "logs")
+	f.writeRoots = append(f.writeRoots, secondRoot)
+	f.args["capability_request"].(map[string]any)["write_root"] = []any{secondRoot, f.writeRoots[0]}
 	_, err := f.executor.Invoke(t.Context(), "command", f.args, f.context)
 	testutil.FailErr(t, "invoke combined capabilities", err)
 	if len(f.checkpoints.requests) != 1 || f.invocations != 1 {
 		t.Fatalf("reviews=%d executions=%d, want one each", len(f.checkpoints.requests), f.invocations)
 	}
 	plan := f.checkpoints.requests[0].ApprovalPlan
-	for _, kind := range []string{"write_root", "read_path", "socket", "local_listen", "loopback_connect"} {
+	var reviewedWriteRoots []string
+	for _, target := range plan.Subject.Targets {
+		if target.Kind == "write_root" {
+			reviewedWriteRoots = append(reviewedWriteRoots, target.Label)
+		}
+	}
+	slices.Sort(reviewedWriteRoots)
+	if !slices.Equal(reviewedWriteRoots, f.writeRoots) {
+		t.Fatalf("reviewed roots = %v, want %v", reviewedWriteRoots, f.writeRoots)
+	}
+	for _, kind := range []string{"read_path", "socket", "local_listen", "loopback_connect"} {
 		if !slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == kind }) {
 			t.Errorf("combined review omitted %s", kind)
 		}
@@ -358,5 +379,65 @@ func TestProtectedReadSetSharesOneReview(t *testing.T) {
 	slices.Sort(reviewed)
 	if !slices.Equal(reviewed, f.readPaths) {
 		t.Fatalf("approved paths = %v, want %v", reviewed, f.readPaths)
+	}
+}
+
+func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
+	f := newCapabilityReviewFixture(t, false)
+	broker := &WriteRootCheckpointBroker{
+		Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read,
+		ApprovalsDisabled: func(string) bool { return true },
+	}
+	write := filepath.Join(f.writeRoots[0], "report")
+	read := f.readPaths[0]
+	in := command.PathRefusalReview{
+		SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+			SessionID: f.context.Identity.SessionID, ProjectID: f.context.Identity.ProjectID,
+			ToolCallID: "finished-call", ProjectDir: f.context.ActiveRootPath(), ToolName: "command", Command: "build",
+		},
+		ActionID:      "finished-action",
+		ReadDenyPaths: []string{read},
+		Observation: confine.Observation{
+			Applied: true, TerminationReason: "exited",
+			Refusals: confine.SandboxRefusals{
+				Witness: confine.WitnessKernel,
+				Refusals: []confine.SandboxRefusal{
+					{Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Target: write, Count: 1},
+					{Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Target: write, Count: 1},
+					{Operation: "file-read-data", Layer: confine.FloorReadConfigured, Recovery: confine.RecoverReadPath, Target: read, Count: 1},
+				},
+			},
+		},
+	}
+	broker.ReviewPathRefusals(t.Context(), in)
+	if len(f.checkpoints.requests) != 0 {
+		t.Fatalf("a successful action caused %d reviews", len(f.checkpoints.requests))
+	}
+	in.Observation.FailedStages = []string{"build"}
+	broker.ReviewPathRefusals(t.Context(), in)
+	if len(f.checkpoints.requests) != 1 || f.invocations != 0 {
+		t.Fatalf("reviews = %d, executions = %d", len(f.checkpoints.requests), f.invocations)
+	}
+	req := f.checkpoints.requests[0]
+	if req.ToolCallID != in.ToolCallID || req.ProposedAction.Invocation.ActionID != in.ActionID {
+		t.Fatalf("review lost the finished action identity: %+v", req.ProposedAction.Invocation)
+	}
+	targets := map[string]string{}
+	for _, target := range req.ApprovalPlan.Subject.Targets {
+		targets[target.Kind] = target.Label
+	}
+	if len(req.ApprovalPlan.Subject.Targets) != 2 || targets["read_path"] != read || targets["write_root"] != filepath.Dir(write) {
+		t.Fatalf("review targets = %+v", req.ApprovalPlan.Subject.Targets)
+	}
+	in.ActionID = "detached-job"
+	broker.ReviewPathRefusals(t.Context(), in)
+	if len(f.checkpoints.requests) != 1 {
+		t.Fatalf("overlapping observations created %d reviews for one call", len(f.checkpoints.requests))
+	}
+	if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+		t.Fatalf("pending approval installed write roots: %v", roots)
+	}
+	if paths := f.checkpoints.read.SessionWriteRoots(in.SessionID); len(paths) != 0 {
+		t.Fatalf("pending approval installed read paths: %v", paths)
 	}
 }

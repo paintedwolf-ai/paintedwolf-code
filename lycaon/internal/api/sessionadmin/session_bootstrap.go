@@ -40,11 +40,11 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 		transcript.Messages = []wire.Message{}
 	}
 	root := sessiontree.RootID(r.Context(), s.SessionStore, id)
-	progressContent := ""
+	var progressSnapshot progress.Snapshot
 	if s.ProgressStore != nil {
-		progressContent = s.ProgressStore.Get(r.Context(), root)
+		progressSnapshot, _ = s.ProgressStore.Snapshot(r.Context(), root)
 	}
-	progressDigest := progress.BuildDigest(progressContent, root)
+	progressDigest := progress.BuildDigest(progressSnapshot)
 	rows, err := s.Sessions.Workers.Notes.ListFindings(r.Context(), root, findings.DefaultListCap)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
@@ -68,10 +68,13 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 			previews = []wire.PreviewAttachment{}
 		}
 	}
+	outcomes := s.Sessions.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(id)
 	httpio.WriteJSON(w, http.StatusOK, wire.SessionBootstrap{
-		EventCursor: eventCursor,
-		Activities:  s.EventPublisher.SessionActivities(id),
-		Session:     *sess, Transcript: transcript,
+		EventCursor:        eventCursor,
+		ContinuationNotice: outcomes.Notices.Snapshot(),
+		Continuations:      outcomes.Actions.Snapshot(),
+		Activities:         s.EventPublisher.SessionActivities(id),
+		Session:            *sess, Transcript: transcript,
 		Progress: progressDigest, TurnClock: s.Sessions.Runner.Clocks.Read(r.Context(), root), Findings: findingsDigest, Queue: queue,
 		Coordinator: coordinator, Workers: workers, Checkpoints: checkpoints,
 		BackgroundOutputs: background, Previews: previews,

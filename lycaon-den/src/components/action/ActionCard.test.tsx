@@ -1,9 +1,10 @@
 import { createSignal } from "solid-js";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
-import type { ActionDescriptor } from "../../api/types.ts";
+import type { ActionDescriptor, BackgroundProcessEvent } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { ACTION_FACT_LABELS, formatActionRow, formatFact } from "../../chat/action/action-format.ts";
+import { applyBackgroundProcessEvent, applyBackgroundProcessOutputs, resetBackgroundProcessStoreForTests } from "../../chat/tool/background-process-store.ts";
 import { pendingAction } from "../../chat/action/part-action.ts";
 import { retiredToolNames } from "../../chat/tool/tool-catalog-tools.ts";
 import { searchToolPart, toolPartFindCorpus } from "../../chat/tool/tool-part-find.ts";
@@ -12,6 +13,7 @@ import type { CardAction } from "../../chat/action/action-merge.ts";
 import { NetworkActionContext } from "../../chat/network-action-context.ts";
 import { invalidateSourceQueries } from "../../files/source/source-invalidation.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { briefingRecordLinks } from "../../briefing/briefing-evidence.ts";
 import { ActionCard } from "./ActionCard.tsx";
 
 function part(): ToolPartView {
@@ -45,6 +47,34 @@ describe("ActionCard", () => {
     expect(row.textContent).toContain(descriptor.label);
     expect(row.textContent).toContain(formatActionRow(descriptor));
     expect(container.querySelector('[data-testid="action-card"]')?.getAttribute("data-status")).toBe("done");
+  });
+
+  it("renders the host outcome for the exact background handle", () => {
+    const sessionId = "action-process-settlement";
+    const job = { ...part(), status: "running" as const, process: { handle: "p1", running: true } };
+    const action: ActionDescriptor = { ...descriptor, status: "running", facts: [], row: [] };
+    const card = render(() => <ActionCard part={job} action={action} layout="chat" sessionId={sessionId} />);
+    const shell = card.getByTestId("action-card");
+    const exit: BackgroundProcessEvent = { session_id: sessionId, process_id: "p1", stream: "exit", end_offset: 0, running: false, exit_code: 1 };
+    applyBackgroundProcessEvent({ ...exit, process_id: "unrelated", activity: { state: "failed", outcome: "Failed · exit 1" } });
+    expect(shell.getAttribute("data-status")).toBe("running");
+
+    applyBackgroundProcessEvent({ ...exit, activity: { state: "completed", outcome: "Completed · exit 1" } });
+    expect(shell.getAttribute("data-status")).toBe("done");
+    expect(shell.textContent).toContain("Completed · exit 1");
+
+    applyBackgroundProcessOutputs(sessionId, [{ process_id: "p1", chunks: [], running: false, exit_code: 2, activity: { state: "failed", outcome: "Failed · exit 2" } }]);
+    expect(shell.getAttribute("data-status")).toBe("error");
+    expect(shell.textContent).toContain("Failed · exit 2");
+
+    applyBackgroundProcessEvent({ ...exit, termination_reason: "stopped_by_user", activity: { state: "interrupted", outcome: "Interrupted" } });
+    expect(shell.getAttribute("data-status")).toBe("done");
+    expect(shell.textContent).toContain("Stopped by you");
+
+    applyBackgroundProcessEvent({ ...exit, termination_reason: "timed_out", activity: { state: "failed", outcome: "Timed out" } });
+    expect(shell.getAttribute("data-status")).toBe("error");
+    expect(shell.textContent).toContain("Timed out");
+    resetBackgroundProcessStoreForTests();
   });
 
   it("shows incomplete file observation on the row and explains the covered folder in the card", () => {
@@ -107,7 +137,7 @@ describe("ActionCard", () => {
 
   it("opens to what ran, the summary, facts, preview and records, in that order and nothing else", () => {
     const summary = <div data-testid="supplied-summary">supplied summary</div>;
-    const evidence = <button type="button" data-testid="supplied-evidence">supplied evidence</button>;
+    const evidence = { project_id: "project", record_id: "record" };
     const { container } = render(() => <ActionCard part={part()} action={descriptor} layout="chat" slots={{ summary, evidence }} />);
     open(container);
     const body = container.querySelector('[data-testid="action-card-body"]')!;
@@ -118,7 +148,21 @@ describe("ActionCard", () => {
     expect(facts.map((row) => row.querySelector("dd")?.textContent)).toEqual(descriptor.facts.map(formatFact));
     expect(facts.at(-1)?.getAttribute("data-tone")).toBe("danger");
     const links = [...body.querySelectorAll('[data-testid="action-links"] > *')].map((node) => node.getAttribute("data-testid") ?? node.querySelector("[data-testid]")?.getAttribute("data-testid"));
-    expect(links).toEqual(["action-link-input", "action-link-output", "supplied-evidence", "action-opener"]);
+    expect(links).toEqual(["action-link-input", "action-link-output", "briefing-evidence-link", "action-opener"]);
+  });
+
+  it("hands the evidence page the documents its own links open, and only those that exist", () => {
+    const withOutput = render(() => <ActionCard part={part()} action={descriptor} layout="chat" projectId="project" slots={{ evidence: { project_id: "project", record_id: "with-output" } }} />);
+    open(withOutput.container);
+    fireEvent.click(withOutput.getByTestId("briefing-evidence-link"));
+    expect(briefingRecordLinks("with-output").map((link) => [link.label, link.document.pane])).toEqual([["Input", "action:row:input"], ["Output", "action:row:output"]]);
+    withOutput.unmount();
+
+    const silent = { ...part(), output: undefined };
+    const withoutOutput = render(() => <ActionCard part={silent} action={descriptor} layout="chat" projectId="project" slots={{ evidence: { project_id: "project", record_id: "without-output" } }} />);
+    open(withoutOutput.container);
+    fireEvent.click(withoutOutput.getByTestId("briefing-evidence-link"));
+    expect(briefingRecordLinks("without-output").map((link) => link.label)).toEqual(["Input"]);
   });
 
   it("shows nothing in its body that the descriptor and slots did not supply", () => {

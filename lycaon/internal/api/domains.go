@@ -1,10 +1,9 @@
 package api
 
 import (
-	"time"
-
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/agentpresence"
@@ -37,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/visual"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/webindex"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -45,6 +45,7 @@ import (
 )
 
 type Activity struct {
+	sessions               *session.Host
 	attachmentCaps         promptattach.Caps
 	ShuttingDown           func() <-chan struct{}
 	editorClients          *editordoc.ClientLiveness
@@ -154,6 +155,13 @@ type Storage struct {
 	storePath          string
 }
 
+type Watches struct {
+	projectRegistry project.Registry
+	responses       *httpio.Responder
+	sessionStore    sessionstore.SessionRepository
+	watches         *watch.Store
+}
+
 type Workers struct {
 	Git             *gitadmin.Handler
 	board           *board.SnapshotBuilder
@@ -166,7 +174,7 @@ type Workers struct {
 }
 
 func composeDomains(s *Server, deps Dependencies) {
-	s.Routes.Activity = &Activity{attachmentCaps: s.Admin.Prompt.Submission.Caps, ShuttingDown: s.ShuttingDown, editorClients: s.Sources.Editor.EditorClients, agentPresence: deps.Source.AgentPresence, attention: deps.Host.Attention, costTracker: deps.Providers.CostTracker, dataDir: s.dataDir, events: s.events, eventHeartbeatInterval: deps.Host.EventHeartbeatInterval, healthPayload: s.healthPayload, hostIdentity: deps.Host.HostIdentity, hostResources: deps.Host.HostResources, preflightEnv: deps.Host.PreflightEnv, projectLiveness: deps.Source.ProjectLiveness, projectRegistry: deps.Core.Projects, responses: &s.responses, scheduleSourceWatch: s.Sources.Watch.ScheduleSourceWatch, sessionStore: deps.Core.Store.Sessions, settingsSvc: deps.Core.Settings}
+	s.Routes.Activity = &Activity{sessions: s.sessions, attachmentCaps: s.Admin.Prompt.Submission.Caps, ShuttingDown: s.ShuttingDown, editorClients: s.Sources.Editor.EditorClients, agentPresence: deps.Source.AgentPresence, attention: deps.Host.Attention, costTracker: deps.Providers.CostTracker, dataDir: s.dataDir, events: s.events, eventHeartbeatInterval: deps.Host.EventHeartbeatInterval, healthPayload: s.healthPayload, hostIdentity: deps.Host.HostIdentity, hostResources: deps.Host.HostResources, preflightEnv: deps.Host.PreflightEnv, projectLiveness: deps.Source.ProjectLiveness, projectRegistry: deps.Core.Projects, responses: &s.responses, scheduleSourceWatch: s.Sources.Watch.ScheduleSourceWatch, sessionStore: deps.Core.Store.Sessions, settingsSvc: deps.Core.Settings}
 	s.Routes.Artifacts = &Artifacts{projectRegistry: deps.Core.Projects, responses: &s.responses, sessionStore: deps.Core.Store.Sessions, transcriptStore: deps.Core.Store.Transcript, visualStore: deps.Source.VisualStore}
 	s.Routes.Conversation = &Conversation{ShuttingDown: s.ShuttingDown, preview: deps.Host.Preview, progressStore: deps.Source.ProgressStore, responses: &s.responses, sessionStore: deps.Core.Store.Sessions, transcriptStore: deps.Core.Store.Transcript, sessions: s.sessions}
 	var findingIgnores *scancadence.IgnoreService
@@ -179,6 +187,7 @@ func composeDomains(s *Server, deps Dependencies) {
 	s.Routes.HarnessProviders = &HarnessProviders{costTracker: deps.Providers.CostTracker, llmSvc: deps.Providers.LLM, responses: &s.responses}
 	s.Routes.LocalData = &LocalData{branches: deps.Workflow.Branches, extensionOwner: s.Admin.Extensions.Mutations.Owner, dataDir: s.dataDir, responses: &s.responses, sessions: s.sessions, sourceLedger: s.Sources.Workspace.SourceLedger, webIndex: deps.External.WebIndex, workerBranchRoot: s.workerBranchRoot, workers: deps.Workflow.Workers}
 	s.Routes.Storage = &Storage{dataDir: s.dataDir, database: deps.Core.Database, markRestorePending: s.markRestorePending, recovery: s.recovery, responses: &s.responses, storePath: s.storePath}
+	s.Routes.Watches = &Watches{projectRegistry: deps.Core.Projects, responses: &s.responses, sessionStore: deps.Core.Store.Sessions, watches: s.watches}
 	s.Routes.Workers = &Workers{Git: &s.Admin.Git, board: deps.Workflow.Board, projectRegistry: deps.Core.Projects, responses: &s.responses, sessionStore: deps.Core.Store.Sessions, workerCancel: deps.Workflow.WorkerCancel, workerOps: buildWorkerOps(deps), workers: deps.Workflow.Workers}
 	s.Routes.HarnessControl.HarnessPreparation = s.Routes.HarnessPreparation
 	s.Routes.HarnessControl.HarnessProviders = s.Routes.HarnessProviders

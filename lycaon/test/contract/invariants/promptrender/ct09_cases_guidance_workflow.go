@@ -358,6 +358,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	knobs := []casegen.Knob{
 		repKnob([]string{"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_has_preview_overlay", "profile_has_worker_history", "profile_has_update_progress", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handle", []string{"worker_result.result_handle"}, []string{"named", "none"}),
+		{Name: "progress_open", Facts: []string{"progress_closure_armed"}, Values: []any{1, 0}},
 		indexKnob("changed", []string{"worker_result.changed", "worker_result.changed_omitted"}, []string{"bounded", "shown", "none"}),
 		indexKnob("not_applied", []string{"worker_result.not_applied"}, []string{"none", "one"}),
 		// The roster counts results awaiting landing and partial reports
@@ -397,6 +398,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			engine.TakePendingKickIDUnless("sess-finished", nil)
 			text, _, _, err := engine.RenderPendingNudge(ctx, "sess-finished", kick.CoordinatorKickRenderContext{
 				Reader: cr.auth.Reader, PendingOverlays: pending, PartialWorkers: partial,
+				ProgressClosureArmed: true, ProgressOpenItems: knobValue[int](knobs, set, "progress_open"),
 			})
 			if err != nil {
 				return guidanceRender{}, err

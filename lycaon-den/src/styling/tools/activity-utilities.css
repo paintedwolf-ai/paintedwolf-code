@@ -31,6 +31,10 @@ display: grid;
   background: transparent;
   box-shadow: none;
 
+  &:has(> .den-activity-span-running) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
   &:has(> .den-activity-span-hint) {
     min-height: max(48px, calc(var(--text-den-compact) * 2.7 + 1em));
   }

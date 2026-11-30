@@ -3,11 +3,15 @@ package confine
 import (
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 func writeNetworkRules(b *strings.Builder, c Confinement) error {
@@ -16,6 +20,9 @@ func writeNetworkRules(b *strings.Builder, c Confinement) error {
 		if root == "" || !filepath.IsAbs(root) || filepath.Dir(root) == root {
 			return fmt.Errorf("invalid session scratch directory %q", c.Workspaces.SessionScratch)
 		}
+		b.WriteString("(allow network-bind network-inbound (subpath " + sbplString(root) + "))\n")
+	}
+	for _, root := range reviewedSocketDirectories(c) {
 		b.WriteString("(allow network-bind network-inbound (subpath " + sbplString(root) + "))\n")
 	}
 	if c.Network == NetworkDirectIP || c.Browser {
@@ -163,4 +170,45 @@ func ListenPortsLabel(ports []uint16) string {
 		parts = append(parts, strconv.Itoa(int(p)))
 	}
 	return "local port " + strings.Join(parts, ", ")
+}
+
+// reviewedSocketDirectories selects directory grants that can carry named
+// listeners without including a protected area.
+func reviewedSocketDirectories(c Confinement) []string {
+	if len(c.GrantedWriteRoots) == 0 {
+		return nil
+	}
+	protected := resolveEach(slices.Concat(
+		SecretReadDenyRoots(), keyMaterialTreeRoots(), CredentialStorePaths(),
+		c.ReadRoots, c.ReadDenyPaths, c.View.DeniedPaths, c.HostServicePaths, []string{"/dev"},
+	))
+	plane := CurrentControlPlane()
+	scratch := fspath.CanonicalPath(c.Workspaces.SessionScratch)
+	sharedTemp := HostTemporaryLocations()
+	var reserved *regexp.Regexp
+	if pattern := socketref.ControlPlanePathPattern(); pattern != "" {
+		reserved = regexp.MustCompile(pattern)
+	}
+	var out []string
+	for _, root := range resolveEach(c.GrantedWriteRoots) {
+		if root == scratch || !filepath.IsAbs(root) || filepath.Dir(root) == root || plane.Meets(root) || slices.Contains(out, root) {
+			continue
+		}
+		if reserved != nil && reserved.MatchString(root) {
+			continue
+		}
+		if containsSharedTempRoot(root, sharedTemp) || slices.ContainsFunc(protected, func(path string) bool {
+			return PathAtOrUnder(path, root) || PathAtOrUnder(root, path)
+		}) {
+			continue
+		}
+		if info, err := os.Stat(root); err == nil && info.IsDir() {
+			out = append(out, root)
+		}
+	}
+	return out
+}
+
+func containsSharedTempRoot(root string, locations []string) bool {
+	return slices.ContainsFunc(locations, func(location string) bool { return PathAtOrUnder(location, root) })
 }

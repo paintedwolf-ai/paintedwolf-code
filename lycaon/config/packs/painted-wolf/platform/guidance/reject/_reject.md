@@ -3,8 +3,8 @@
 {% else %}Rejected: {{ what }}
 {% endif %}
 {% if execution.not_started %}State: No command operation ran or changed files.
-{% elif execution.active %}State: Program is not finished. Operations started: {{ execution.started }}. Completed effects: {{ execution.completed }}. Uncertain effects: {{ execution.uncertain }}. Inspect its jobs before starting replacement work.
-{% elif execution.observed %}State: Operations started: {{ execution.started }}. Completed effects: {{ execution.completed }}. Uncertain effects: {{ execution.uncertain }}.
+{% elif execution.active %}State: Program is not finished. Operations started: {{ execution.started }}.{% if execution.has_effects %} Completed effects: {{ execution.completed }}. Uncertain effects: {{ execution.uncertain }}.{% endif %} Inspect its jobs before starting replacement work.
+{% elif execution.observed %}State: Operations started: {{ execution.started }}.{% if execution.has_effects %} Completed effects: {{ execution.completed }}. Uncertain effects: {{ execution.uncertain }}.{% endif %}
 {% endif %}
 {% if cause and cause != what %}Cause: {{ cause }}
 {% endif %}

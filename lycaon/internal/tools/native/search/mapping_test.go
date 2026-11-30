@@ -32,7 +32,7 @@ func (h *harness) execMapped(argv ...string) (string, []toolcontract.StreamSourc
 	return stdout.String(), stdout.mappings
 }
 
-// TestPrintedRecordsMapToTheirCaptures checks that each printed line's text
+// TestPrintedRecordsMapToTheirCaptures checks that each printed input record
 // (and each -o match) maps to its exact source bytes, prefixes stay unmapped,
 // and replaced text carries no mapping.
 func TestPrintedRecordsMapToTheirCaptures(t *testing.T) {
@@ -42,9 +42,9 @@ func TestPrintedRecordsMapToTheirCaptures(t *testing.T) {
 		argv   []string
 		ranges [][2]int // source ranges in output order
 	}{
-		{[]string{"grep", "-n", "alpha", "a.txt"}, [][2]int{{4, 13}, {30, 39}}},
+		{[]string{"grep", "-n", "alpha", "a.txt"}, [][2]int{{4, 14}, {30, 40}}},
 		{[]string{"grep", "-o", "alpha", "a.txt"}, [][2]int{{8, 13}, {34, 39}}},
-		{[]string{"grep", "-B", "1", "six", "a.txt"}, [][2]int{{25, 29}, {30, 39}}},
+		{[]string{"grep", "-B", "1", "six", "a.txt"}, [][2]int{{25, 40}}},
 		{[]string{"rg", "-r", "X", "alpha", "a.txt"}, nil},
 	} {
 		out, mappings := h.execMapped(c.argv...)

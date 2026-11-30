@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/people/personactions"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/projectliveness"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -56,6 +57,7 @@ func (b *serveBuilder) wireRuntimeServices() error {
 		return err
 	}
 	b.sessions.Manager.SetBackgroundRegistry(b.interactions.Processes)
+	wireProcessOutputWatchProducer(b, b.watchStore())
 	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
 	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool); err != nil {
@@ -78,7 +80,7 @@ func (b *serveBuilder) wireServer() error {
 	extensionJournal := extensionstate.NewSQLJournal(b.storage.Database)
 	deps := api.Dependencies{Core: api.CoreDependencies{
 		Database: b.storage.Database, Store: b.storage.Sessions, PersonActions: personactions.New(b.storage.Database), Projects: b.storage.Projects, Sessions: b.sessions.Manager, Settings: b.settings.Service,
-		Invocations: b.sessions.Invocations, MutationGate: project.NewMutationGate()}, Providers: api.ProvidersDependencies{LLM: b.providers.Service, CostTracker: b.providers.Costs, Rerank: b.decisions.Rerank}, Host: api.HostDependencies{
+		Invocations: b.sessions.Invocations, MutationGate: project.NewMutationGate(), Watches: b.watchStore()}, Providers: api.ProvidersDependencies{LLM: b.providers.Service, CostTracker: b.providers.Costs, Rerank: b.decisions.Rerank}, Host: api.HostDependencies{
 		Events: b.events.Hub, EventPublisher: b.events.Publisher, EventOutbox: b.events.Outbox, Presence: b.events.Presence, HostIdentity: b.identity.Host,
 		HostResources: b.settings.HostResources, HostPower: b.settings.Power, Pricing: b.providers.Pricing, Preview: b.interactions.Preview,
 		PreflightEnv: readiness.New(b.providers.Service, b.decisions.Decider, b.processes.Path).Environment()}, Storage: api.StorageDependencies{
@@ -230,14 +232,20 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	if err := b.registerRecovery(bootrecovery.Entry{
-		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
-		Run: b.server.Server.Admin.Project.Promotion.RecoverPromotions,
+		Name: "preparing-sessions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		Run: b.server.Server.Admin.SessionAdmin.Lifecycle.ResumePreparingSessions,
 	}); err != nil {
 		return err
 	}
 	if err := b.registerRecovery(bootrecovery.Entry{
-		Name: "editor-only-root-chats", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseBuild,
-		After: []string{"project-promotions"}, Run: b.sessions.Manager.ProjectControl.ReassignSessionsOffEditorOnlyRoots,
+		Name: "home-starts", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		After: []string{"preparing-sessions"}, Run: b.server.Server.Admin.HomeStart.ResumeUnfinished,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
+		Run: b.server.Server.Admin.Project.Promotion.RecoverPromotions,
 	}); err != nil {
 		return err
 	}
@@ -291,7 +299,14 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		deps.Source.FileOperations.HoldBeforeWorkForTest(hold)
 	}
 	b.sessions.Manager.ToolContext.SetSourceMutations(sourceMutations)
-	editorDocuments := editordoc.New(editordoc.NewStore(b.storage.Database), b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects)
+	worktreeInventory := worktrees.New(b.storage.Database, worktrees.Options{Git: b.git.mgr})
+	deps.Source.Worktrees = worktreeInventory
+	b.sessions.Manager.ToolContext.SetCheckoutUsage(worktrees.NewToolUsageRecorder(worktreeInventory))
+	editorStore := editordoc.NewStoreAt(b.storage.Database, b.storage.Directory)
+	if err := db.MigrateRecoveryStorage(b.startup.ctx, b.storage.Database, "editor-v1", editorStore.SealLegacyRecovery); err != nil {
+		return err
+	}
+	editorDocuments := editordoc.New(editorStore, b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects)
 	if b.worker.merge != nil {
 		b.worker.merge.Documents = editorDocuments
 	}
@@ -384,6 +399,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 		return err
 	}
 	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Loop: b.sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: b.sessions.Manager.Workers.Results, State: b.sessions.Manager.Workers.State, Closure: b.sessions.Manager.Coordinator.ProgressClosure}
+	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor
 	if configdir.IsHarnessChannel() {
 		scripted, err := harnessfixture.NewWorkers(b.storage.Directory, b.storage.Sessions, b.workerRuntime.Queue, b.workerRuntime.Queue.Branches, b.sessions.Manager.Workers.Harness.Verify, b.sessions.Manager.Workers.Harness.Read, b.sessions.Decisions, b.workerRuntime.Executor)

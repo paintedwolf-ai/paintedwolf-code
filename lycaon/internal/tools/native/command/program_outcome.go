@@ -1,11 +1,20 @@
 package command
 
 import (
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ProgramBackgroundJob carries the session handle, derived watch, and output cursor for an unjoined job.
+type ProgramBackgroundJob struct {
+	Handle        string                `json:"handle"`
+	WatchHandle   string                `json:"watch_handle,omitempty"`
+	WaitCondition *awaitstore.Condition `json:"wait_condition,omitempty"`
+	OutputCursor  int64                 `json:"output_cursor"`
+}
 
 // ProgramOutcome is the command tool's result for a settled program.
 type ProgramOutcome struct {
@@ -15,6 +24,7 @@ type ProgramOutcome struct {
 	DetailRef                string                           `json:"detail_ref"`
 	State                    string                           `json:"state"`
 	Verification             *ProgramVerification             `json:"verification,omitempty"`
+	BackgroundJobs           []ProgramBackgroundJob           `json:"background_jobs,omitempty"`
 	NonzeroExecutions        []ProgramExecutionOutcome        `json:"nonzero_executions,omitempty"`
 	OmittedNonzeroExecutions int                              `json:"omitted_nonzero_executions,omitempty"`
 	Status                   int                              `json:"status"`
@@ -65,17 +75,19 @@ type ProgramVerification struct {
 
 // ProgramExecutionOutcome identifies a child without repeating its output body.
 type ProgramExecutionOutcome struct {
-	EvidenceKind      string                   `json:"evidence_kind,omitempty"`
-	ExecutionID       string                   `json:"execution_id"`
-	SourceUnitID      string                   `json:"source_unit_id"`
-	Span              toolcontract.SourceSpan  `json:"span"`
-	State             string                   `json:"state"`
-	StatusCode        *int                     `json:"status_code,omitempty"`
-	OwnerStarted      bool                     `json:"owner_started"`
-	OwnerInvoked      bool                     `json:"owner_invoked"`
-	OutputPublishable bool                     `json:"output_publishable"`
-	DetailRef         string                   `json:"detail_ref"`
-	Outputs           []ProgramExecutionOutput `json:"outputs,omitempty"`
+	EvidenceKind      string                         `json:"evidence_kind,omitempty"`
+	ExecutionID       string                         `json:"execution_id"`
+	SourceUnitID      string                         `json:"source_unit_id"`
+	Span              toolcontract.SourceSpan        `json:"span"`
+	State             string                         `json:"state"`
+	StatusCode        *int                           `json:"status_code,omitempty"`
+	EffectCertainty   string                         `json:"effect_certainty,omitempty"`
+	OwnerStarted      bool                           `json:"owner_started"`
+	OwnerInvoked      bool                           `json:"owner_invoked"`
+	OutputPublishable bool                           `json:"output_publishable"`
+	DetailRef         string                         `json:"detail_ref"`
+	Outputs           []ProgramExecutionOutput       `json:"outputs,omitempty"`
+	Transport         *api.CommandExecutionTransport `json:"transport,omitempty"`
 }
 
 // ProgramExecutionOutput exposes retained diagnostics without copying their body.

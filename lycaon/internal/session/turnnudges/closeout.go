@@ -24,6 +24,17 @@ func (m *Service) RenderWithReader(
 	id anchor.ID,
 	data map[string]any,
 ) promptloop.HostNudge {
+	return m.renderBinding(ctx, sess, reader, id, data, false)
+}
+
+func (m *Service) renderBinding(
+	ctx context.Context,
+	sess *api.Session,
+	reader prompts.Reader,
+	id anchor.ID,
+	data map[string]any,
+	requireFullCopy bool,
+) promptloop.HostNudge {
 	if m == nil || sess == nil {
 		return promptloop.HostNudge{}
 	}
@@ -31,9 +42,38 @@ func (m *Service) RenderWithReader(
 	if sess.IsWorkerChild() {
 		surf = "worker"
 	}
-	stem := anchor.InformRenderFor(ctx, id, anchor.MatchContext{Surface: surf, SessionID: sess.ID})
+	resolved, ok := anchor.ResolveInformTarget(ctx, id, anchor.MatchContext{Surface: surf, SessionID: sess.ID})
+	if !ok || resolved.Binding == nil {
+		return promptloop.HostNudge{}
+	}
+	stem := strings.TrimSpace(resolved.Binding.Render)
 	if stem == "" {
 		return promptloop.HostNudge{}
+	}
+	if text, isHint, found := resolved.RenderHint(); isHint {
+		if requireFullCopy && !found {
+			return promptloop.HostNudge{}
+		}
+		hintRender := func(context.Context, prompts.Reader, string, map[string]any) (string, error) {
+			return text, nil
+		}
+		return promptloop.HostNudge{
+			Content:  workercloseout.RenderWorkerKick(ctx, hintRender, reader, stem, data),
+			SignalID: string(id),
+		}
+	}
+	if requireFullCopy {
+		if !reader.Valid() {
+			return promptloop.HostNudge{}
+		}
+		rendered, err := m.renderKick(ctx, reader, stem, data)
+		if err != nil || strings.TrimSpace(rendered) == "" {
+			return promptloop.HostNudge{}
+		}
+		return promptloop.HostNudge{
+			Content:  strings.TrimSpace(rendered),
+			SignalID: string(id),
+		}
 	}
 	return promptloop.HostNudge{
 		Content:  workercloseout.RenderWorkerKick(ctx, m.renderKick, reader, stem, data),

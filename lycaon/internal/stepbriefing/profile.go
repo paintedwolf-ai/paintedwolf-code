@@ -49,9 +49,9 @@ func decodeTarget(raw json.RawMessage) (wire.SourceStepBriefingTarget, error) {
 	if strings.TrimSpace(target.TargetKey) == "" {
 		return target, fmt.Errorf("%w: target_key is required", briefing.ErrInvalidTarget)
 	}
-	switch target.Kind {
-	case "effect", "command", "git":
-	case "outside":
+	switch briefing.TargetKind(target.Kind) {
+	case briefing.TargetEffect, briefing.TargetCommand, briefing.TargetGit:
+	case briefing.TargetOutside:
 		if len(target.EffectIds) < 2 {
 			return target, fmt.Errorf("%w: an outside group names at least two effects", briefing.ErrInvalidTarget)
 		}
@@ -106,7 +106,7 @@ func (p *Profile) Resolve(ctx context.Context, target briefing.Target) (briefing
 	}
 	return briefing.Request{
 		ProjectID: target.ProjectID, ProjectDir: target.ProjectDir, ProfileID: ProfileID, Version: profileVersion,
-		TargetKey: wanted.TargetKey, TargetKind: wanted.Kind, TargetJSON: string(canonical), ScopeFingerprint: wanted.ScopeFingerprint,
+		TargetKey: wanted.TargetKey, TargetKind: briefing.TargetKind(wanted.Kind), TargetJSON: string(canonical), ScopeFingerprint: wanted.ScopeFingerprint,
 		Manual: target.Manual, Policy: p.Policy(), Sections: sections, Action: resolved.action(),
 	}, nil
 }
@@ -114,12 +114,12 @@ func (p *Profile) Resolve(ctx context.Context, target briefing.Target) (briefing
 func (p *Profile) read(ctx context.Context, projectID string, target wire.SourceStepBriefingTarget) (step, error) {
 	out := step{target: target}
 	var err error
-	switch target.Kind {
-	case "effect":
+	switch briefing.TargetKind(target.Kind) {
+	case briefing.TargetEffect:
 		out.effects, err = p.ledger.EffectsByID(ctx, projectID, []string{target.TargetKey})
-	case "outside":
+	case briefing.TargetOutside:
 		out.effects, err = p.ledger.EffectsByID(ctx, projectID, target.EffectIds)
-	case "command":
+	case briefing.TargetCommand:
 		id := strings.TrimPrefix(target.TargetKey, "command:")
 		windows, readErr := p.ledger.CommandWindows(ctx, []string{id})
 		if readErr != nil {
@@ -134,7 +134,7 @@ func (p *Profile) read(ctx context.Context, projectID string, target wire.Source
 		}
 		out.window, out.session, out.call = &window, window.SessionID, window.ToolCallID
 		out.effects, err = p.ledger.EffectsInGroup(ctx, projectID, id, "")
-	case "git":
+	case briefing.TargetGit:
 		id := strings.TrimPrefix(target.TargetKey, "git:")
 		changes, readErr := p.ledger.GitTransitionsByIDs(ctx, []string{id})
 		if readErr != nil {
@@ -173,8 +173,8 @@ func (s step) action() *briefing.ActionRef {
 
 // fingerprint recomputes the frozen scope the rail listed.
 func (s step) fingerprint() string {
-	switch s.target.Kind {
-	case "effect":
+	switch briefing.TargetKind(s.target.Kind) {
+	case briefing.TargetEffect:
 		return fingerprint(s.effects[0].ID, s.effects[0].AfterVersionID)
 	default:
 		ids := make([]string, len(s.effects))

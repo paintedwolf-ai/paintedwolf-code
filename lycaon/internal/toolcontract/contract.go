@@ -146,20 +146,36 @@ const (
 	CapabilityHostExecution
 )
 
-// capabilityRequestFields is the closed capability_request object key set.
-var capabilityRequestFields = []string{
-	"host_resources", "socket_paths", "process_control", "credential_store", "host_execution", "direct_ip", "local_listen", "loopback_connect", "write_root", "read_path",
+// capabilityRequestFieldTable defines the ordered request keys and their owners.
+var capabilityRequestFieldTable = [...]struct {
+	field      string
+	capability Capability
+}{
+	{"host_resources", CapabilityHostResource},
+	{"socket_paths", CapabilitySocket},
+	{"process_control", CapabilityProcessControl},
+	{"credential_store", CapabilityCredentialStore},
+	{"host_execution", CapabilityHostExecution},
+	{"direct_ip", CapabilityDirectIP},
+	{"local_listen", CapabilityLocalListen},
+	{"loopback_connect", CapabilityLoopbackConnect},
+	{"write_root", CapabilityWriteRoot},
+	{"read_path", CapabilityReadPath},
 }
 
 // CapabilityRequestFields returns the structured capability_request keys.
 func CapabilityRequestFields() []string {
-	return append([]string(nil), capabilityRequestFields...)
+	fields := make([]string, 0, len(capabilityRequestFieldTable))
+	for _, entry := range capabilityRequestFieldTable {
+		fields = append(fields, entry.field)
+	}
+	return fields
 }
 
 // IsCapabilityRequestField reports whether name is a capability_request key.
 func IsCapabilityRequestField(name string) bool {
-	for _, field := range capabilityRequestFields {
-		if field == name {
+	for _, entry := range capabilityRequestFieldTable {
+		if entry.field == name {
 			return true
 		}
 	}
@@ -238,21 +254,7 @@ func (c Contract) Supports(capability Capability) bool {
 // CapabilityRequestFields returns only the request fields this execution contract supports.
 func (c Contract) CapabilityRequestFields() []string {
 	var fields []string
-	for _, entry := range []struct {
-		field      string
-		capability Capability
-	}{
-		{"host_resources", CapabilityHostResource},
-		{"socket_paths", CapabilitySocket},
-		{"direct_ip", CapabilityDirectIP},
-		{"process_control", CapabilityProcessControl},
-		{"credential_store", CapabilityCredentialStore},
-		{"host_execution", CapabilityHostExecution},
-		{"local_listen", CapabilityLocalListen},
-		{"loopback_connect", CapabilityLoopbackConnect},
-		{"write_root", CapabilityWriteRoot},
-		{"read_path", CapabilityReadPath},
-	} {
+	for _, entry := range capabilityRequestFieldTable {
 		if c.Supports(entry.capability) {
 			fields = append(fields, entry.field)
 		}

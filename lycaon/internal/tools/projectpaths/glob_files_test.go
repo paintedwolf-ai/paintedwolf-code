@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -47,9 +48,7 @@ func TestGlobFilesMatchConfinedLogicalPaths(t *testing.T) {
 		{"@ws/*.go", nil},
 		{"./p*/b.go", []string{"./pkg/b.go"}},
 		{filepath.ToSlash(root) + "/*.go", []string{filepath.ToSlash(root) + "/a.go"}},
-		// The walk applies exactly the invocation's read authority, which
-		// admits ordinary host reads when no boundary narrows it.
-		{filepath.ToSlash(outside) + "/*.go", []string{filepath.ToSlash(outside) + "/o.go"}},
+		{filepath.ToSlash(outside) + "/*.go", nil},
 		{"@scratch/*", nil},
 		{"missing/*.go", nil},
 	}
@@ -62,6 +61,18 @@ func TestGlobFilesMatchConfinedLogicalPaths(t *testing.T) {
 				t.Fatalf("%s matched %q, want %q", c.pattern, got, c.want)
 			}
 		})
+	}
+	tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{
+		{Path: fspath.CanonicalPath(outside)},
+		{Path: fspath.CanonicalPath(filepath.Join(outside, "o.go"))},
+	}
+	paths, err = projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
+	testutil.FailErr(t, "program paths with reviewed read paths", err)
+	budget := commandsurface.GlobBudget{Matches: 100, Visits: 100}
+	got, err := commandsurface.MatchGlob(t.Context(), projectpaths.GlobFiles{Paths: paths}, filepath.ToSlash(outside)+"/*.go", &budget)
+	testutil.FailErr(t, "match under reviewed directory", err)
+	if !reflect.DeepEqual(got, []string{filepath.ToSlash(outside) + "/o.go"}) {
+		t.Fatalf("reviewed exact read paths matched %q", got)
 	}
 }
 

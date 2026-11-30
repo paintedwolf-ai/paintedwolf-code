@@ -72,8 +72,8 @@ func (s SourceIndexSnapshot) Close() {
 
 type SourceIndexCache struct{ catalog *sourcecatalog.Catalog }
 
-func NewSourceIndexCache() *SourceIndexCache {
-	return &SourceIndexCache{catalog: sourcecatalog.Process()}
+func NewSourceIndexCache(catalog *sourcecatalog.Catalog) *SourceIndexCache {
+	return &SourceIndexCache{catalog: catalog}
 }
 
 // Files and quick open include hidden paths.

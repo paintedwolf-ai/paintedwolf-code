@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -21,6 +22,7 @@ type programFrameFacts struct {
 	identity   tools.InvocationIdentity
 	roots      map[string]programRoot
 	workerRoot string
+	scratch    string
 	surfaceID  string
 }
 
@@ -49,6 +51,9 @@ func FreezeProgramFrame(ctx context.Context, parent toolcontract.OperationInvoca
 		}
 	}()
 	lifetime.facts = programFrameFacts{parent: parent, identity: tc.Identity, roots: map[string]programRoot{}, workerRoot: tc.Source.WorkerBranchRoot, surfaceID: tc.Turn.TurnSurfaceID}
+	if parent.Scope.RootID == "" && len(tc.Source.Roots) == 0 && tc.Files.ResolveProtectedAttachment != nil && tc.Source.WorkerBranchRoot == "" {
+		lifetime.facts.scratch = tc.Host.SessionScratchDir
+	}
 	frame := ProgramFrame{lifetime: lifetime}
 	for _, root := range tc.Source.Roots {
 		if root.ID == "" || root.Path == "" {
@@ -84,6 +89,13 @@ func (f ProgramFrame) validateScope(scope toolcontract.OperationScope, tc tools.
 	}
 	if scope.Kind == toolcontract.SessionOperationScope {
 		return nil
+	}
+	if scratch := f.lifetime.facts.scratch; scratch != "" {
+		if scope.RootID == "" && scope.BranchID == "" && tc.Host.SessionScratchDir == scratch &&
+			confine.WithinSessionDirectory(scope.Directory, scratch) {
+			return nil
+		}
+		return fmt.Errorf("program scratch directory changed")
 	}
 	pinned, ok := f.lifetime.facts.roots[scope.RootID]
 	if !ok {

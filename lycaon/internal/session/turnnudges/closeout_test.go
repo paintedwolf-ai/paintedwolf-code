@@ -42,7 +42,7 @@ func (r *failingSpendKick) RenderKick(context.Context, prompts.Reader, string, m
 
 // A failed spend render grants no wind-down round and delivers no partial text.
 func TestFailedSpendSoftStopDoesNotDeliverPartialGuidance(t *testing.T) {
-	setupanchor.Install()
+	useSpendSoftStopTemplate(t)
 	r := &failingSpendKick{}
 	s := New(turnload.NewLedger(), nil)
 	s.SetPrompts(r)

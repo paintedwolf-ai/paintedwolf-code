@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -79,7 +80,11 @@ func FinalProcessEnvironment(opts ExecOpts, stageEnv map[string]string) ([]strin
 			if err != nil {
 				return nil, fmt.Errorf("prepare SSH host keys: %w", err)
 			}
-			env = overlayProcessEnv(env, confine.GitSSHEnv(boundary, self, knownHosts))
+			if socket := strings.TrimSpace(opts.Launch.ManagedGitSSHSocket); socket != "" {
+				env = overlayProcessEnv(env, confine.ManagedGitSSHEnv(boundary, self, knownHosts, socket))
+			} else {
+				env = overlayProcessEnv(env, confine.GitSSHEnv(boundary, self, knownHosts))
+			}
 		}
 	}
 	return env, nil
@@ -384,7 +389,7 @@ func stageSinkWriter(sink argv.Sink, pipe *os.File, call callStreams, files *sta
 	}
 }
 
-func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, dir string, started func(pid int)) error {
+func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, dir string, firstStage int, started func(pid int)) error {
 	record := plan.startRecorder(dir)
 	for i := range wired {
 		err := confine.ValidateProcessInputs(ctx, wired[i].cmd)
@@ -406,7 +411,7 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			err = record(wired[i].cmd.Process.Pid)
 		}
 		if err == nil {
-			err = confine.ConfirmProcessLaunch(ctx, wired[i].cmd)
+			err = plan.confirmStage(ctx, wired[i].cmd, firstStage+i)
 		}
 		if err != nil {
 			killWired(wired[:i+1])
@@ -445,13 +450,17 @@ func waitWiredStages(runCtx context.Context, wired []wiredStage) (timedOut bool,
 	waitErrs = make([]error, len(wired))
 	waitDone := make(chan struct{})
 	go func() {
+		var stages sync.WaitGroup
 		for i := range wired {
-			if wired[i].guard != nil {
-				waitErrs[i] = wired[i].guard.wait(wired[i].cmd)
-			} else {
-				waitErrs[i] = wired[i].cmd.Wait()
-			}
+			stages.Go(func() {
+				if wired[i].guard != nil {
+					waitErrs[i] = wired[i].guard.wait(wired[i].cmd)
+				} else {
+					waitErrs[i] = wired[i].cmd.Wait()
+				}
+			})
 		}
+		stages.Wait()
 		close(waitDone)
 	}()
 	select {

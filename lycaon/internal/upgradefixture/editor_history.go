@@ -3,6 +3,7 @@ package upgradefixture
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 )
 
 type EditorEvidence struct {
+	CredentialFreeRestore  bool   `json:"credential_free_restore,omitempty"`
 	DocumentID             string `json:"document_id"`
 	ClientID               string `json:"client_id"`
 	Epoch                  int64  `json:"epoch"`
@@ -39,20 +41,9 @@ func VerifyEditorHistory(ctx context.Context, database db.Handle, dataDir, proje
 	if err := editoroutbox.Validate(ctx, dataDir); err != nil {
 		return err
 	}
-	store := editordoc.NewStore(database)
-	document, err := store.Get(ctx, evidence.DocumentID)
-	if err != nil {
+	store := editordoc.NewStoreAt(database, dataDir)
+	if err := verifyEditorRows(ctx, database, store, projectID, evidence); err != nil {
 		return err
-	}
-	if document.ProjectID != projectID || document.Draft != evidence.AcceptedText || document.BaseContent != evidence.SavedText || !document.Dirty {
-		return fmt.Errorf("retained editor draft or saved base changed")
-	}
-	mutation, err := store.Mutation(ctx, evidence.SaveOperationID)
-	if err != nil {
-		return err
-	}
-	if mutation.Status != "complete" || mutation.DraftRevision != evidence.SaveRevision || mutation.DocumentID != evidence.DocumentID || mutation.ClientID != evidence.ClientID {
-		return fmt.Errorf("retained save replay changed")
 	}
 	var revision int64
 	var client string
@@ -69,7 +60,46 @@ func VerifyEditorHistory(ctx context.Context, database db.Handle, dataDir, proje
 	if contributions == 0 {
 		return fmt.Errorf("retained editor authorship is missing")
 	}
-	return verifyEditorCore(ctx, database, dataDir, evidence)
+	return verifyEditorCore(ctx, store, dataDir, evidence)
+}
+
+func verifyEditorRows(ctx context.Context, database db.Handle, store *editordoc.Store, projectID string, evidence EditorEvidence) error {
+	document, err := store.Get(ctx, evidence.DocumentID)
+	if evidence.CredentialFreeRestore {
+		if !errors.Is(err, editordoc.ErrRecoveryUnavailable) {
+			return fmt.Errorf("credential-free fixture did not refuse editor draft recovery")
+		}
+		var id string
+		var dirty bool
+		if err := database.QueryRowContext(ctx, "SELECT project_id,dirty FROM editor_documents WHERE id=?", evidence.DocumentID).Scan(&id, &dirty); err != nil {
+			return err
+		}
+		if id != projectID || !dirty {
+			return fmt.Errorf("protected editor metadata changed")
+		}
+	} else {
+		if err != nil {
+			return err
+		}
+		if document.ProjectID != projectID || document.Draft != evidence.AcceptedText || document.BaseContent != evidence.SavedText || !document.Dirty {
+			return fmt.Errorf("retained editor draft or saved base changed")
+		}
+	}
+	mutation, err := store.Mutation(ctx, evidence.SaveOperationID)
+	if evidence.CredentialFreeRestore {
+		if !errors.Is(err, editordoc.ErrRecoveryUnavailable) {
+			return fmt.Errorf("credential-free fixture did not refuse editor save replay")
+		}
+		mutation = &editordoc.Mutation{}
+		err = database.QueryRowContext(ctx, "SELECT status,draft_revision,document_id,client_id FROM editor_mutations WHERE id=?", evidence.SaveOperationID).Scan(&mutation.Status, &mutation.DraftRevision, &mutation.DocumentID, &mutation.ClientID)
+	}
+	if err != nil {
+		return err
+	}
+	if mutation.Status != "complete" || mutation.DraftRevision != evidence.SaveRevision || mutation.DocumentID != evidence.DocumentID || mutation.ClientID != evidence.ClientID {
+		return fmt.Errorf("retained save replay changed")
+	}
+	return nil
 }
 
 type outboxRecord struct {
@@ -119,7 +149,7 @@ func preservedRecords(dataDir string, evidence EditorEvidence) ([]outboxRecord, 
 	return records, nil
 }
 
-func verifyEditorCore(ctx context.Context, database db.Handle, dataDir string, evidence EditorEvidence) error {
+func verifyEditorCore(ctx context.Context, store *editordoc.Store, dataDir string, evidence EditorEvidence) error {
 	records, err := preservedRecords(dataDir, evidence)
 	if err != nil {
 		return err
@@ -129,38 +159,12 @@ func verifyEditorCore(ctx context.Context, database db.Handle, dataDir string, e
 		return err
 	}
 	defer func() { _ = engine.Close(context.WithoutCancel(ctx)) }()
-	var checkpoint []byte
-	var revision, epoch int64
-	if err := database.QueryRowContext(ctx, `SELECT checkpoint,checkpoint_revision,epoch FROM editor_replica_heads WHERE document_id=?`, evidence.DocumentID).Scan(&checkpoint, &revision, &epoch); err != nil {
-		return err
-	}
-	if epoch != evidence.Epoch {
-		return fmt.Errorf("retained editor epoch changed")
-	}
-	accepted, err := engine.Call(ctx, documentcore.Request{Action: "open", Handle: 1, Client: 1, Update: checkpoint})
-	if err != nil {
-		return err
-	}
-	rows, err := database.QueryContext(ctx, `SELECT update_bytes FROM editor_replica_updates WHERE document_id=? AND revision>? ORDER BY revision`, evidence.DocumentID, revision)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var update []byte
-		if err := rows.Scan(&update); err != nil {
-			return err
+	if evidence.CredentialFreeRestore {
+		if _, _, err := store.RecoveryReplica(ctx, evidence.DocumentID); !errors.Is(err, editordoc.ErrRecoveryUnavailable) {
+			return fmt.Errorf("credential-free fixture did not refuse editor replica recovery")
 		}
-		accepted, err = engine.Call(ctx, documentcore.Request{Action: "apply", Handle: 1, Update: update})
-		if err != nil {
-			return err
-		}
-	}
-	if err := rows.Err(); err != nil {
+	} else if err := verifyHostReplica(ctx, engine, store, evidence); err != nil {
 		return err
-	}
-	if accepted.Text != evidence.AcceptedText {
-		return fmt.Errorf("host CRDT checkpoint changed")
 	}
 	pendingFound, checkpointFound := false, false
 	for _, record := range records {
@@ -174,7 +178,11 @@ func verifyEditorCore(ctx context.Context, database db.Handle, dataDir string, e
 			}
 			checkpointFound = true
 		}
-		if record.Kind == "update" && record.OperationID == evidence.PendingOperationID {
+		if record.Kind == "update" && record.OperationID == evidence.PendingOperationID && len(record.Update) > 0 {
+			pendingFound = true
+			if evidence.CredentialFreeRestore {
+				continue
+			}
 			local, err := engine.Call(ctx, documentcore.Request{Action: "apply", Handle: 1, Update: record.Update})
 			if err != nil {
 				return err
@@ -182,11 +190,34 @@ func verifyEditorCore(ctx context.Context, database db.Handle, dataDir string, e
 			if local.Text != evidence.LocalText {
 				return fmt.Errorf("pending update no longer joins host CRDT")
 			}
-			pendingFound = true
 		}
 	}
 	if !pendingFound || !checkpointFound {
 		return fmt.Errorf("editor pending work is missing")
+	}
+	return nil
+}
+
+func verifyHostReplica(ctx context.Context, engine *documentcore.Engine, store *editordoc.Store, evidence EditorEvidence) error {
+	head, updates, err := store.RecoveryReplica(ctx, evidence.DocumentID)
+	if err != nil {
+		return err
+	}
+	if head.Epoch != evidence.Epoch {
+		return fmt.Errorf("retained editor epoch changed")
+	}
+	accepted, err := engine.Call(ctx, documentcore.Request{Action: "open", Handle: 1, Client: 1, Update: head.Checkpoint})
+	if err != nil {
+		return err
+	}
+	for _, update := range updates {
+		accepted, err = engine.Call(ctx, documentcore.Request{Action: "apply", Handle: 1, Update: update})
+		if err != nil {
+			return err
+		}
+	}
+	if accepted.Text != evidence.AcceptedText {
+		return fmt.Errorf("host CRDT checkpoint changed")
 	}
 	return nil
 }

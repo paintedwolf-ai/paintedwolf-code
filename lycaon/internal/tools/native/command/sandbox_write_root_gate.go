@@ -3,25 +3,34 @@ package command
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/confine"
+
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 )
 
 // SandboxWriteRootAsk is the structured pre-spawn input for write authority.
 type SandboxWriteRootAsk struct {
+	// ReviewExecutionID separates reached redirects within one model call.
+	ReviewExecutionID string
+	// AfterRefusal requires an explicit review for a future attempt.
+	AfterRefusal    bool
 	SessionID       string
 	ParentSessionID string
 	ProjectID       string
 	ToolCallID      string
+	ExecutionID     string
 	ProjectDir      string
 	// ToolName is the argv-running tool.
 	ToolName          string
 	Command           string
 	ProposedWriteRoot string
+	DeclaredDirectory bool
 	// SessionScratchRoot is the invoking session's scratch folder, the same
 	// fact its confinement and control-plane verdict carry.
 	SessionScratchRoot string
 	SessionOutputRoot  string
+	ControlPlaneScope  confine.ControlPlaneAccessScope
 }
 
 // SandboxWriteRootResult is the gate outcome after optional HITL.
@@ -41,15 +50,20 @@ type SandboxWriteRootResult struct {
 	// ProposedWriteRoot is the approved root.
 	ProposedWriteRoot string
 	// UserGuidance is explicit composer direction attached to a denial.
-	UserGuidance string
+	UserGuidance       string
+	ControlPlanePermit *confine.ControlPlanePermit
 }
 
 // SandboxReadPathAsk is the structured pre-spawn input for read authority.
 type SandboxReadPathAsk struct {
+	NativeRead bool
+	// AfterRefusal requires an explicit review for a future attempt.
+	AfterRefusal    bool
 	SessionID       string
 	ParentSessionID string
 	ProjectID       string
 	ToolCallID      string
+	ExecutionID     string
 	ProjectDir      string
 	// ToolName is the argv-running tool.
 	ToolName           string
@@ -58,7 +72,8 @@ type SandboxReadPathAsk struct {
 	SessionScratchRoot string
 	SessionOutputRoot  string
 	// ReadDenyPaths are additional host-resolved exclusions for this action.
-	ReadDenyPaths []string
+	ReadDenyPaths     []string
+	ControlPlaneScope confine.ControlPlaneAccessScope
 }
 
 // SandboxReadPathResult is the gate outcome after optional HITL.
@@ -70,6 +85,7 @@ type SandboxReadPathResult struct {
 	// ApprovalResolvedBy names who ended a rejected approval no person decided.
 	ApprovalResolvedBy string
 	DeniedRules        []hitl.ApprovalRuleMatch
+	ControlPlanePermit *confine.ControlPlanePermit
 	// ProposedReadPath is the approved path.
 	ProposedReadPath string
 	// UserGuidance is explicit composer direction attached to a denial.
@@ -80,7 +96,7 @@ type SandboxReadPathResult struct {
 // exposes the chat-scoped overlays used by command confinement. Write roots
 // and read paths are separate namespaces: a grant in one never covers the other.
 type SandboxWriteRootGate interface {
-	SharedTempReviewer
+	PathRefusalReviewer
 	Authorize(ctx context.Context, in SandboxWriteRootAsk) (SandboxWriteRootResult, error)
 	SessionWriteRoots(ctx context.Context, sessionID, parentSessionID string) []string
 	AuthorizeRead(ctx context.Context, in SandboxReadPathAsk) (SandboxReadPathResult, error)

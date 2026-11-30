@@ -127,28 +127,34 @@ func TestCredentialDeniedNamesTheKeptRecipient(t *testing.T) {
 	}
 }
 
-// TestWithheldAgentRefusesTheUngrantedAgent checks the socket refusal a
-// failed SSH network command settles with when the user's agent was never
-// granted, and that HTTP remotes and granted agents never refuse.
-func TestWithheldAgentRefusesTheUngrantedAgent(t *testing.T) {
+func TestEvaluateGitSSHRecoveryRequiresSigningWitness(t *testing.T) {
 	socket := shortSocket(t)
 	t.Setenv("SSH_AUTH_SOCK", socket)
-	sshURL := "ssh://git@example.test/org/repo.git"
-
-	if refusal := withheldAgent(t.Context(), []string{"https://example.test/org/repo.git"}, false); refusal != nil {
-		t.Fatalf("an HTTP remote needs no agent: %+v", refusal)
-	}
-	if refusal := withheldAgent(t.Context(), []string{sshURL}, true); refusal != nil {
-		t.Fatalf("a granted agent never refuses: %+v", refusal)
-	}
-	refusal := withheldAgent(t.Context(), []string{sshURL}, false)
-	if refusal == nil || len(refusal) != 1 {
-		t.Fatalf("want one ungranted agent refusal, got %+v", refusal)
-	}
-	if refusal[0].Operation != "network-outbound" || refusal[0].Process != "ssh" ||
-		refusal[0].Target != socket || refusal[0].Grant != socket ||
-		refusal[0].Count != 1 || refusal[0].Recovery != confine.RecoverSocketPath {
-		t.Fatalf("unexpected refusal: %+v", refusal[0])
+	for _, cause := range []confine.GitTransportCause{
+		confine.GitTransportCauseEndpointDenied,
+		confine.GitTransportCauseUnknown,
+		confine.GitTransportCauseEstablished,
+	} {
+		launch := gitSSHLaunchInput{
+			commandLine: "git ls-remote origin", dest: "fixture.example:22",
+			mediated: true, exitCode: 128, failed: true,
+			transport: confine.GitTransportObservation{
+				Cause: cause, Attempts: []confine.GitTransportAttempt{{
+					Ordinal: 1, Outcome: cause, SawServerBanner: true, HostKeyAccepted: true,
+				}},
+			},
+		}
+		obs, refusals, suppress := evaluateGitSSHRecovery(t.Context(), launch)
+		if refusals != nil || !suppress {
+			t.Fatalf("%s: refusals=%+v suppress=%v without a signing witness", cause, refusals, suppress)
+		}
+		if cause == confine.GitTransportCauseEstablished {
+			if obs == nil || obs.Cause != confine.SSHFailureRemoteOperation || obs.AgentSocket != "" {
+				t.Fatalf("established transport: want generic remote failure without an agent hint, got %+v", obs)
+			}
+		} else if obs != nil {
+			t.Fatalf("%s: pre-authentication failure yielded SSH recovery %+v", cause, obs)
+		}
 	}
 }
 
@@ -205,6 +211,7 @@ func TestALaunchRefusalSettlesTheNetworkCommandAsFailed(t *testing.T) {
 	h := newHarness(t)
 	origin := h.bareRemote(t, "origin.git")
 	h.git("remote", "add", "origin", origin)
+	h.approveLocalPaths(false, origin)
 	h.owners.Launch = func(context.Context, tools.ToolContext, string, string, []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
 		return exec.LaunchPlan{}, nil, errors.New("launch refused")
 	}

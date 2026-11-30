@@ -1,10 +1,16 @@
-import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { transcriptRowsForActiveCall } from "../../chat/session/transcript-tool-call-rows.ts";
+import { createMemo, createSignal, onCleanup } from "solid-js";
 import { softPauseWorkerHint } from "../../chat/composer/composer-rules.ts";
 import { subscribeBackgroundProcessStore } from "../../chat/tool/background-process-store.ts";
 import { isBackendReachable } from "../../platform/connection/sidecar-status.ts";
 import { isPromptStarting, isChatActivityLive, llmTurnFor, sessionActivityFor } from "../../chat/session/session-activity.ts";
-import { resolveThinkingActivityLabel } from "../../chat/session/thinking-activity-label.ts";
+import type { Message } from "../../api/types.ts";
+import {
+  findCurrentUserTurnStart,
+  resolveThinkingActivityLabel,
+} from "../../chat/session/thinking-activity-label.ts";
 import { createThinkingLabelHold } from "../../chat/session/thinking-label-hold.ts";
+import { hasImmediateWaitTransition } from "../../chat/session/wait-target-activity.ts";
 import { sameSessionWorkers, sessionWorkers } from "../../chat/actions/chat-actions.ts";
 import { plainMessageRows } from "../../chat/transcript/projection/plain-message-rows.ts";
 import { buildChatTranscriptBlocks } from "../../chat/workflow/workflow-spans.ts";
@@ -19,13 +25,11 @@ export function createChatViewActivity(props: ChatViewProps) {
   const [backgroundProcessRevision, setBackgroundProcessRevision] =
     createSignal(0);
 
-  onMount(() => {
-    onCleanup(
-      subscribeBackgroundProcessStore(() => {
-        setBackgroundProcessRevision((n) => n + 1);
-      }, () => ({ sessionId: props.sessionId, statusOnly: true })),
-    );
-  });
+  onCleanup(
+    subscribeBackgroundProcessStore(() => {
+      setBackgroundProcessRevision((n) => n + 1);
+    }, () => ({ sessionId: props.sessionId, statusOnly: true })),
+  );
 
   const offline = () => !isBackendReachable(props.appStore.state.sidecarStatus);
 
@@ -39,12 +43,69 @@ export function createChatViewActivity(props: ChatViewProps) {
     sessionActivityFor(props.appStore, props.sessionId).stopping === true;
   const llmTurn = () => llmTurnFor(props.appStore, props.sessionId);
 
+  let prevTurnSnapshot: Message[] | undefined;
+  let prevFullSnapshot: Message[] | undefined;
+  const composerMessages = createMemo<readonly Message[]>(() => {
+    const raw = props.appStore.state.messages;
+    const len = raw.length;
+    const transcript = props.appStore.state.transcript;
+    const activities = Object.values(
+      sessionActivityFor(props.appStore, props.sessionId).activities ?? {},
+    );
+    if (len === 0) {
+      prevTurnSnapshot = undefined;
+      if (prevFullSnapshot?.length === 0) return prevFullSnapshot;
+      prevFullSnapshot = [];
+      return prevFullSnapshot;
+    }
+    if (!transcript.hasTailGap) {
+      const turnStart = findCurrentUserTurnStart(raw);
+      if (turnStart >= 0) {
+        const turnSlice = raw.slice(turnStart);
+        const currentIDs = new Set(turnSlice.map(row => row.id));
+        const older = new Map<string, Message>();
+        for (const activity of activities) {
+          const callId = activity.tool_call_id?.trim();
+          const toolName = activity.tool_name?.trim().toLowerCase();
+          if (activity.status !== "active" || !callId || !toolName) continue;
+          const rows = transcriptRowsForActiveCall(props.appStore.state.transcriptToolCallRows, callId, toolName);
+          if (rows.some(row => row.role === "assistant" && currentIDs.has(row.id))) continue;
+          for (const row of rows) {
+            if (!currentIDs.has(row.id)) older.set(row.id, row);
+          }
+        }
+        const next = older.size ? [...older.values(), ...turnSlice] : turnSlice;
+        prevFullSnapshot = undefined;
+        if (
+          prevTurnSnapshot &&
+          prevTurnSnapshot.length === next.length &&
+          prevTurnSnapshot.every((row, index) => row === next[index])
+        ) {
+          return prevTurnSnapshot;
+        }
+        prevTurnSnapshot = next;
+        return next;
+      }
+    }
+    prevTurnSnapshot = undefined;
+    const fullSlice = raw.slice();
+    if (
+      prevFullSnapshot &&
+      prevFullSnapshot.length === fullSlice.length &&
+      prevFullSnapshot.every((m, idx) => m === fullSlice[idx])
+    ) {
+      return prevFullSnapshot;
+    }
+    prevFullSnapshot = fullSlice;
+    return fullSlice;
+  });
+
   const resolvedThinkingLabel = () => {
     backgroundProcessRevision();
     const sessionActivity = sessionActivityFor(props.appStore, props.sessionId);
     return resolveThinkingActivityLabel({
       sessionId: props.sessionId,
-      messages: props.appStore.state.messages,
+      messages: composerMessages(),
       activities: Object.values(sessionActivity.activities ?? {}),
       coordinatorLoop: props.appStore.state.coordinatorLoopProgress,
       progressSteps: props.appStore.state.progress?.steps,
@@ -62,9 +123,14 @@ export function createChatViewActivity(props: ChatViewProps) {
   const thinkingLabel = createThinkingLabelHold({
     visible: chatLive,
     resolveLabel: resolvedThinkingLabel,
-    immediate: () => Object.values(
-      sessionActivityFor(props.appStore, props.sessionId).activities ?? {},
-    ).some((activity) => activity.status === "active" && activity.kind === "running_tool" && activity.progress !== undefined),
+    immediate: () => {
+      backgroundProcessRevision();
+      const activities = Object.values(sessionActivityFor(props.appStore, props.sessionId).activities ?? {});
+      return (
+        activities.some((a) => a.status === "active" && a.kind === "running_tool" && a.progress !== undefined) ||
+        hasImmediateWaitTransition(props.sessionId, activities)
+      );
+    },
   });
 
   const activeRun = () => props.appStore.state.activeWorkflowRun;

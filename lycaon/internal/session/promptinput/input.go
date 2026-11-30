@@ -11,12 +11,15 @@ import (
 
 // HostSignal is the machine identity persisted on a host turn receipt.
 type HostSignal struct {
-	Kind api.MessageKind `json:"kind"`
-	ID   string          `json:"id"`
+	Kind              api.MessageKind `json:"kind"`
+	ID                string          `json:"id"`
+	TranscriptVisible bool            `json:"transcript_visible,omitempty"`
+	AuthorPersonID    string          `json:"author_person_id,omitempty"`
 }
 
 // Input is one user-facing or host-authored turn.
 type Input struct {
+	RecoveryContinuationID string `json:"recovery_continuation_id,omitempty"`
 	// ModeIntent applies only when the user submission is admitted.
 	ModeIntent    *api.SessionMode   `json:"-"`
 	SourceContext *api.SourceContext `json:"source_context,omitempty"`
@@ -41,6 +44,14 @@ type Input struct {
 	// Continuation delivers explicit user direction inside the open visible turn.
 	Continuation bool                `json:"continuation,omitempty"`
 	Recovery     *api.PromptRecovery `json:"recovery,omitempty"`
+}
+
+// ReadJournal restores the input for replay or asks for re-entry on a new device.
+func (in *Input) ReadJournal(data string) error {
+	if data == store.RecoveryReentryJSON {
+		return store.ErrRecoveryInputUnavailable
+	}
+	return json.Unmarshal([]byte(data), in)
 }
 
 func (in Input) HostSignalID() string {
@@ -91,14 +102,14 @@ func (in Input) RidesQueue() bool {
 		strings.TrimSpace(in.ToolProfile) == "" &&
 		strings.TrimSpace(in.WritePinRootID) == "" &&
 		len(in.WritePinGlobs) == 0 &&
-		in.HostSignal == nil &&
+		in.RecoveryContinuationID == "" && in.HostSignal == nil &&
 		!in.ProseFinish && in.Recovery == nil
 }
 
 // FromSubmission rejects fields the text draft cannot preserve.
 func FromSubmission(row *store.PromptSubmission) (Input, error) {
 	var in Input
-	if err := json.Unmarshal([]byte(row.InputJSON), &in); err != nil {
+	if err := in.ReadJournal(row.InputJSON); err != nil {
 		return Input{}, fmt.Errorf("stored prompt input is invalid: %w", err)
 	}
 	if !in.RidesQueue() {

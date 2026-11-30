@@ -20,9 +20,11 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretspan"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecomparison"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -49,11 +51,13 @@ type Deps struct {
 	// and platform watch policy; nil uses the process defaults.
 	CatalogSnapshot CatalogSnapshotFunc
 	WatchNeedsSeed  func(rootPath string) bool
-	EditorClients   *editordoc.ClientLiveness
-	ProjectViews    *viewstate.Service
-	EditorDocuments *editordoc.Service
-	Events          events.ReplayHub
-	Briefings       briefingadmin.Services
+	// StartCredentialIndex begins a project's credential-file index.
+	StartCredentialIndex func(projectID string)
+	EditorClients        *editordoc.ClientLiveness
+	ProjectViews         *viewstate.Service
+	EditorDocuments      *editordoc.Service
+	Events               events.ReplayHub
+	Briefings            briefingadmin.Services
 	// FileOperations journals file requests.
 	FileOperations  *fileops.Service
 	ManagedSecrets  *secretcap.Service
@@ -61,6 +65,7 @@ type Deps struct {
 	ScanCadence     *scancadence.Service
 	SecretSpans     *secretspan.Screener
 	SessionStore    *sessionstore.Repositories
+	ScratchFolders  *scratch.Folders
 	// SourceInventory tracks workspace drift; nil leaves inventory to callers.
 	SourceInventory InventoryService
 	SourceLedger    *sourceledger.Store
@@ -206,20 +211,22 @@ type Views struct {
 }
 
 type Watch struct {
-	CatalogSnapshot  CatalogSnapshotFunc
-	EditorDocuments  *editordoc.Service
-	ProjectRegistry  project.Registry
-	ScanCadence      *scancadence.Service
-	SourceInventory  InventoryService
-	WatchNeedsSeed   func(rootPath string) bool
-	background       *taskgroup.Group
-	responses        *httpio.Responder
-	watches          sourcefeed.WatchLifetime
-	watchWork        workscope.Group
-	watchBindingMu   sync.Mutex
-	suspendedWatches map[string]int
-	sourceWatchJobs  map[string]*sourceWatchJob
-	sourceWatchMu    sync.Mutex
+	CatalogSnapshot      CatalogSnapshotFunc
+	EditorDocuments      *editordoc.Service
+	Git                  *gitadmin.Handler
+	ProjectRegistry      project.Registry
+	ScanCadence          *scancadence.Service
+	SourceInventory      InventoryService
+	WatchNeedsSeed       func(rootPath string) bool
+	StartCredentialIndex func(projectID string)
+	background           *taskgroup.Group
+	responses            *httpio.Responder
+	watches              sourcefeed.WatchLifetime
+	watchWork            workscope.Group
+	watchBindingMu       sync.Mutex
+	suspendedWatches     map[string]int
+	sourceWatchJobs      map[string]*sourceWatchJob
+	sourceWatchMu        sync.Mutex
 }
 
 type Workspace struct {
@@ -229,6 +236,7 @@ type Workspace struct {
 	ProjectRegistry project.Registry
 	SecretSpans     *secretspan.Screener
 	SessionQueries  requestscope.Sessions
+	ScratchFolders  *scratch.Folders
 	SourceLedger    *sourceledger.Store
 	Watch           *Watch
 	Workers         worker.WorkerQueue
@@ -269,7 +277,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	sourceReaders := sourcecomparison.NewCache(nil)
 	warmupPolls := newWarmupClock()
 	h := Handler{Editor: editor}
-	h.Analysis = &Analysis{ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, responses: responses, sourceIndexes: projectsource.NewSourceIndexCache(), warmupPolls: warmupPolls}
+	h.Analysis = &Analysis{ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, responses: responses, sourceIndexes: projectsource.NewSourceIndexCache(sourcecatalog.Process()), warmupPolls: warmupPolls}
 	h.ComparisonViews = &ComparisonViews{ManagedSecrets: deps.ManagedSecrets, SecretSpans: deps.SecretSpans, background: background, sourceReaders: sourceReaders, sourceViews: sourceViews}
 	h.Comparisons = &Comparisons{EditorDocuments: deps.EditorDocuments, Git: deps.Git, ManagedSecrets: deps.ManagedSecrets, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, TranscriptQueries: deps.SessionStore.Transcript, SourceLedger: deps.SourceLedger, responses: responses, sourceReaders: sourceReaders}
 	h.History = &History{AttachmentStore: deps.AttachmentStore, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, TranscriptQueries: deps.SessionStore.Transcript, AttachmentBlobs: deps.SessionStore.Attachments, SourceLedger: deps.SourceLedger, VisualStore: deps.VisualStore, Workers: deps.Workers, Briefings: deps.Briefings.Host, responses: responses}
@@ -278,8 +286,8 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	h.Review = &Review{Git: deps.Git, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, ArrivalAnchorTimeBound: arrivalAnchorTimeBound, responses: responses}
 	h.Trees = &Trees{ProjectRegistry: deps.ProjectRegistry, SourceLedger: deps.SourceLedger, background: background, responses: responses, sourceViews: sourceViews}
 	h.Views = &Views{Events: deps.Events, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, background: background, responses: responses, sourceReaders: sourceReaders, sourceViews: sourceViews}
-	h.Watch = &Watch{CatalogSnapshot: deps.CatalogSnapshot, EditorDocuments: deps.EditorDocuments, ProjectRegistry: deps.ProjectRegistry, ScanCadence: deps.ScanCadence, SourceInventory: deps.SourceInventory, WatchNeedsSeed: deps.WatchNeedsSeed, background: background, responses: responses, sourceWatchJobs: make(map[string]*sourceWatchJob)}
-	h.Workspace = &Workspace{Branches: deps.Branches, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, Workers: deps.Workers, responses: responses}
+	h.Watch = &Watch{CatalogSnapshot: deps.CatalogSnapshot, EditorDocuments: deps.EditorDocuments, Git: deps.Git, ProjectRegistry: deps.ProjectRegistry, ScanCadence: deps.ScanCadence, SourceInventory: deps.SourceInventory, WatchNeedsSeed: deps.WatchNeedsSeed, StartCredentialIndex: deps.StartCredentialIndex, background: background, responses: responses, sourceWatchJobs: make(map[string]*sourceWatchJob)}
+	h.Workspace = &Workspace{Branches: deps.Branches, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, ScratchFolders: deps.ScratchFolders, SourceLedger: deps.SourceLedger, Workers: deps.Workers, responses: responses}
 	h.Analysis.Workspace = h.Workspace
 	h.ComparisonViews.Comparisons = h.Comparisons
 	h.ComparisonViews.Views = h.Views

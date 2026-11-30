@@ -15,6 +15,17 @@ type object struct {
 	ino uint64
 }
 
+// ChatScope is the host identity associated with the launch's private scratch.
+type ChatScope struct {
+	ProjectID string
+	ChatID    string
+}
+
+type sessionKey struct {
+	chat ChatScope
+	root object
+}
+
 func identify(fd int, kind uint32) (object, error) {
 	var stat unix.Stat_t
 	if err := unix.Fstat(fd, &stat); err != nil {
@@ -29,18 +40,21 @@ func identify(fd int, kind uint32) (object, error) {
 // Registry holds socket inodes while their creating commands are active.
 type Registry struct {
 	mu     sync.Mutex
-	groups map[object]*group
+	groups map[sessionKey]*group
 }
 
 // Channel pins the session directory and ties registrations to the launch.
-func (r *Registry) Channel(root string) (*os.File, error) {
+func (r *Registry) Channel(chat ChatScope, root string) (*os.File, error) {
+	if chat.ProjectID == "" || chat.ChatID == "" {
+		return nil, unix.EINVAL
+	}
 	dir, err := unix.Openat2(unix.AT_FDCWD, root, &unix.OpenHow{
 		Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS,
 	})
 	if err != nil {
 		return nil, err
 	}
-	session, err := identify(dir, unix.S_IFDIR)
+	rootID, err := identify(dir, unix.S_IFDIR)
 	if err != nil {
 		_ = unix.Close(dir)
 		return nil, err
@@ -61,12 +75,12 @@ func (r *Registry) Channel(root string) (*os.File, error) {
 	go func() {
 		defer func() { _ = unix.Close(dir) }()
 		defer func() { _ = channel.Close() }()
-		r.serve(channel.(*net.UnixConn), session)
+		r.serve(channel.(*net.UnixConn), sessionKey{chat: chat, root: rootID})
 	}()
 	return os.NewFile(uintptr(pair[1]), "session sockets"), nil
 }
 
-func (r *Registry) serve(channel *net.UnixConn, session object) {
+func (r *Registry) serve(channel *net.UnixConn, session sessionKey) {
 	owned := &launch{pins: make(map[object]int)}
 	defer r.release(session, owned)
 	var data [1]byte
@@ -95,7 +109,7 @@ func (r *Registry) serve(channel *net.UnixConn, session object) {
 	}
 }
 
-func (r *Registry) request(session object, owned *launch, op byte, fd int) unix.Errno {
+func (r *Registry) request(session sessionKey, owned *launch, op byte, fd int) unix.Errno {
 	switch op {
 	case reserve:
 		return r.reserve(session, owned)
@@ -148,14 +162,14 @@ type endpoint struct {
 	owner *launch
 }
 
-func (r *Registry) reserve(session object, owner *launch) unix.Errno {
+func (r *Registry) reserve(session sessionKey, owner *launch) unix.Errno {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if owner.reserved {
 		return unix.EBUSY
 	}
 	if r.groups == nil {
-		r.groups = make(map[object]*group)
+		r.groups = make(map[sessionKey]*group)
 	}
 	g := r.groups[session]
 	if g == nil {
@@ -184,7 +198,7 @@ func (g *group) prune() {
 	}
 }
 
-func (r *Registry) cancel(session object, owner *launch) {
+func (r *Registry) cancel(session sessionKey, owner *launch) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if owner.reserved {
@@ -193,7 +207,7 @@ func (r *Registry) cancel(session object, owner *launch) {
 	}
 }
 
-func (r *Registry) retain(session object, owner *launch, fd int) unix.Errno {
+func (r *Registry) retain(session sessionKey, owner *launch, fd int) unix.Errno {
 	id, err := identify(fd, unix.S_IFSOCK)
 	if err != nil {
 		_ = unix.Close(fd)
@@ -217,7 +231,7 @@ func (r *Registry) retain(session object, owner *launch, fd int) unix.Errno {
 	return 0
 }
 
-func (r *Registry) release(session object, owner *launch) {
+func (r *Registry) release(session sessionKey, owner *launch) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	g := r.groups[session]

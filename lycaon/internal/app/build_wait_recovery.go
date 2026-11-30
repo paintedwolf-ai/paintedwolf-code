@@ -17,6 +17,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 	if commands := b.execution.Host.Commands; commands != nil {
 		commands.SetProgramParking(loopwake.ProgramParking{Subscriptions: subscriptions})
 		commands.SetProgramEffects(b.sessions.Manager.Runner.Transcript)
+		commands.SetProgramPostTool(b.sessions.Manager.ToolPolicy.AfterTool)
 		subscriptions.SetLostProgramResult(commands.ProgramReceiptResult)
 		publications := bootrecovery.Entry{
 			Name: "command-output-publications", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
@@ -41,7 +42,11 @@ func (b *serveBuilder) programOutputDirectory(ctx context.Context, sessionID str
 	if sess == nil || sess.ID != sessionID {
 		return "", fmt.Errorf("command output session %q is unavailable", sessionID)
 	}
-	output := b.sessions.Manager.Runner.Execution.SessionDirectories(ctx, sess).Output
+	directories, err := b.sessions.Manager.Runner.Execution.SessionDirectories(ctx, sess)
+	if err != nil {
+		return "", err
+	}
+	output := directories.Output
 	if output == "" {
 		return "", fmt.Errorf("command output directory for session %q is unavailable", sessionID)
 	}

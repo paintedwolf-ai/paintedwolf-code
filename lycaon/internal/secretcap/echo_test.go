@@ -22,28 +22,24 @@ func TestReferenceEchoesRewritesEveryEncodedEcho(t *testing.T) {
 	escaped := strings.Trim(string(quoted), `"`)
 	nested, err := json.Marshal("token=" + escaped)
 	testutil.FailErr(t, "json.Marshal failed", err)
-	for name, echo := range map[string]string{
-		"plain":            value,
-		"query":            url.QueryEscape(value),
-		"path":             url.PathEscape(value),
-		"json":             escaped,
-		"json in json":     string(nested),
-		"base64":           "b64 " + base64.StdEncoding.EncodeToString([]byte(value)),
-		"base64 raw url":   base64.RawURLEncoding.EncodeToString([]byte(value)),
-		"basic credential": "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("user:"+value)),
-		"escaped newline":  `line\n` + base64.StdEncoding.EncodeToString([]byte(value)),
+	ref := secretmatch.ReferenceToken(id)
+	for _, tc := range []struct{ name, echo, expected string }{
+		{"plain", value, ref},
+		{"query", url.QueryEscape(value), ref},
+		{"path", url.PathEscape(value), ref},
+		{"json", escaped, ref},
+		{"json-in-json", string(nested), `"token=` + ref + `"`},
+		{"base64", "b64 " + base64.StdEncoding.EncodeToString([]byte(value)), "b64 " + ref},
+		{"base64url", base64.RawURLEncoding.EncodeToString([]byte(value)), ref},
+		{"basic-embedded", "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("user:"+value)), "Authorization: Basic ***"},
+		{"escaped-newline", `line\n` + base64.StdEncoding.EncodeToString([]byte(value)), `line\n` + ref},
 	} {
-		got := r.ReferenceEchoes(echo)
-		if strings.Contains(got, value) || strings.Contains(got, escaped) ||
-			strings.Contains(got, base64.StdEncoding.EncodeToString([]byte(value))) ||
-			strings.Contains(got, base64.RawURLEncoding.EncodeToString([]byte(value))) ||
-			strings.Contains(got, url.QueryEscape(value)) || strings.Contains(got, url.PathEscape(value)) ||
-			strings.Contains(got, base64.StdEncoding.EncodeToString([]byte("user:"+value))) {
-			t.Errorf("%s: echo survived: %q", name, got)
-		}
-		if name != "basic credential" && !strings.Contains(got, secretmatch.ReferenceToken(id)) {
-			t.Errorf("%s: echo was not written as its reference: %q", name, got)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			const prefix, suffix = "public before | ", " | public after"
+			if got := r.ReferenceEchoes(prefix + tc.echo + suffix); got != prefix+tc.expected+suffix {
+				t.Fatal("echo projection changed the public text or used the wrong replacement")
+			}
+		})
 	}
 	const unrelated = "build ok: Y2FjaGUtaGl0cw== plain text"
 	if got := r.ReferenceEchoes(unrelated); got != unrelated {

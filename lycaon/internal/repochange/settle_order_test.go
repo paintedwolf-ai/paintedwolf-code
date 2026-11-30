@@ -63,8 +63,9 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	}
 
 	// Immediately inspect debouncer.pending: every burst file must already be recorded.
+	debounceKey := physicalDir(root)
 	r.debounce.mu.Lock()
-	ent := r.debounce.pending[key]
+	ent := r.debounce.pending[debounceKey]
 	var changes map[string]WorktreeChangeKind
 	if ent != nil {
 		changes = make(map[string]WorktreeChangeKind, len(ent.changes))
@@ -75,7 +76,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	r.debounce.mu.Unlock()
 
 	if len(changes) == 0 {
-		t.Fatalf("debouncer pending[%s] is empty immediately after w.flush acknowledged", key)
+		t.Fatalf("debouncer pending[%s] is empty immediately after w.flush acknowledged", debounceKey)
 	}
 	for p := range changes {
 		if strings.Contains(p, "pw-fsevents-barrier-") || strings.Contains(p, "pw-inotify-barrier-") || strings.HasPrefix(filepath.Base(p), "s-") {

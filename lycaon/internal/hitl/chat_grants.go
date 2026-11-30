@@ -48,7 +48,7 @@ func (d ApprovalAuthorityDelta) ChatLifetime() (chat, id string, ok bool) {
 		if d.AskQuiet != nil {
 			chat, id = d.ChatSession(), d.AskQuiet.ID
 		}
-	case AuthorityCurrentAction, AuthoritySocketPermit, AuthorityDirectIPPermit, AuthorityTrustDestination:
+	case AuthorityCurrentAction, AuthoritySocketPermit, AuthorityDirectIPPermit, AuthorityControlPlanePermit, AuthorityTrustDestination:
 	}
 	chat, id = strings.TrimSpace(chat), strings.TrimSpace(id)
 	return chat, id, chat != "" && id != ""
@@ -194,6 +194,14 @@ func (s *SQLStore) forgetChatGrant(ctx context.Context, id string) (bool, error)
 	return rows > 0, err
 }
 
+type restoringChatGrantKey struct{}
+
+// RestoringChatGrant marks replay of committed chat authority without new effects.
+func RestoringChatGrant(ctx context.Context) bool {
+	restoring, _ := ctx.Value(restoringChatGrantKey{}).(bool)
+	return restoring
+}
+
 // RestoreChatGrants replays each chat's live approvals into the runtime
 // stores at boot. Object-bound socket intent remains unavailable when its live
 // reference is gone; restoring it never reopens a pathname.
@@ -247,7 +255,7 @@ func (m *ApprovalAuthority) restoreChatGrant(ctx context.Context, grant ChatGran
 			return restorer.RestoreUnavailableSocketIntent(ctx, grant)
 		}
 	}
-	if _, err := m.authorityInstaller.InstallApprovalOption(ctx, grant.CheckpointID, option); err != nil {
+	if _, err := m.authorityInstaller.InstallApprovalOption(context.WithValue(ctx, restoringChatGrantKey{}, true), grant.CheckpointID, option); err != nil {
 		slog.WarnContext(ctx, "chat grant no longer installs", "chat_session_id", grant.ChatSessionID, "grant_id", grant.ID, "error", err)
 		if _, forgetErr := m.store.forgetChatGrant(ctx, grant.ID); forgetErr != nil {
 			return forgetErr

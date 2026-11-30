@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -105,6 +106,7 @@ func (w *indexWalk) commit(ctx context.Context) (TreeStatus, bool, error) {
 		return TreeStatus{}, false, err
 	}
 	w.pending, w.lastPublish = 0, time.Now()
+	w.store.work.publishedBatches.Add(1)
 	return status, true, nil
 }
 
@@ -130,7 +132,12 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 	}
 	w.store.mu.Lock()
 	w.store.publishFinalLocked(status, epoch)
+	beforeAdmit := w.store.diagBeforeAdmit
 	w.store.mu.Unlock()
+	if beforeAdmit != nil {
+		beforeAdmit()
+	}
+	w.store.scheduleDiagnostic(ctx, status)
 	return nil
 }
 
@@ -192,6 +199,11 @@ func (w *indexWalk) prepare(ctx context.Context, full bool, changed []string) er
 	for _, rel := range paths {
 		if skippedIndexPath(rel) {
 			continue
+		}
+		if !wholeTree {
+			if symPrefix, isSym := symlinkBoundaryPrefix(w.root, rel); isSym {
+				rel = symPrefix
+			}
 		}
 		if err := w.enqueueDir(ctx, rel); err != nil {
 			return err
@@ -338,7 +350,15 @@ func (w *indexWalk) writeLeaf(ctx context.Context, rel string, info os.FileInfo)
 		return err
 	}
 	defer writer.close()
-	if err := writer.write(ctx, w.node(rel, info)); err != nil {
+	node := w.node(rel, info)
+	if node.isSymlink {
+		if targetPath, targetErr := observationPath(w.root, rel); targetErr == nil {
+			if target, statErr := w.root.Stat(filepath.FromSlash(targetPath)); statErr == nil {
+				node.isDir = target.IsDir()
+			}
+		}
+	}
+	if err := writer.write(ctx, node); err != nil {
 		return err
 	}
 	if _, err := w.tx.ExecContext(ctx, "DELETE FROM faults WHERE path=?", rel); err != nil {

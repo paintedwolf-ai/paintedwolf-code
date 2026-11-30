@@ -98,6 +98,36 @@ describe("Composer", () => {
     expect(JSON.stringify(onSend.mock.calls)).not.toContain('"x"');
   });
 
+  it("revokes a pending mark when the selected draft changes", async () => {
+    let finishMint!: () => void;
+    const minted = new Promise<void>((resolve) => { finishMint = resolve; });
+    const id = "123e4567-e89b-12d3-a456-426614174000";
+    const createComposerSecret = vi.fn().mockImplementation(async () => {
+      await minted;
+      return { reference: `{{paintedwolf-secret:${id}}}`, name: "sample", scope: "chat" };
+    });
+    const revokeProjectManagedSecret = vi.fn().mockResolvedValue({});
+    setLycaonClientForTest(stubClient({ createComposerSecret, revokeProjectManagedSecret }));
+    render(() => <Composer sidecarStatus="connected" sessionId="sess-1" onSend={vi.fn()} />);
+    const input = screen.getByTestId("chat-composer") as HTMLTextAreaElement;
+    typeDraft(input, "public note");
+    input.setSelectionRange(0, 6);
+    fireEvent.contextMenu(input, { clientX: 12, clientY: 12 });
+    fireEvent.click(await screen.findByTestId("composer-mark-secret"));
+    await screen.findByTestId("mark-secret-dialog");
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "sample" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "editing" } });
+    const submit = screen.getByTestId("mark-secret-submit") as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(createComposerSecret).toHaveBeenCalledOnce());
+    typeDraft(input, "new public note");
+    finishMint();
+    await waitFor(() => expect(revokeProjectManagedSecret).toHaveBeenCalledWith("proj-1", id));
+    expect(input.value).toBe("new public note");
+    expect(screen.queryByTestId("composer-attachment-chips")).toBeNull();
+  });
+
   it("removes the marked bytes through an undoable edit the draft follows", async () => {
     const createComposerSecret = vi.fn().mockResolvedValue({
       reference: "{{paintedwolf-secret:123e4567-e89b-12d3-a456-426614174000}}",

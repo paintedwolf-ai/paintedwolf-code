@@ -78,8 +78,13 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	defer bound.close(context.WithoutCancel(ctx))
 	boundary := confine.BoundaryOf(bound.confinement)
 	report := CommandConfinementReport(boundary, "", tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution)
-	settleJob := attachJobStage(ctx, bgprocess.ProgramStage{Boundary: boundary, Report: report, Lease: bound.lease})
-	defer settleJob(confine.SandboxRefusals{}, nil) // Detach stage even if process never starts.
+	stage := bgprocess.ProgramStage{Boundary: boundary, Report: report}
+	if bound.lease != nil {
+		stage.Lease = bound.lease
+	}
+	settleJob := attachProgramStage(ctx, stage)
+	// A launch that never starts its process still detaches the stage.
+	defer settleJob(confine.SandboxRefusals{}, nil)
 	launch := agentCommandLaunch(tctx, "command", bound.confinement, bound.lease, commandLine).WithTrustedEnvironment(l.BaseEnvironment)
 	opts, err := lycexec.AgentLaunchOptions(launch, cwd, request.Environment, tctx.Host.HostResourcePathExtra)
 	if err != nil {
@@ -98,7 +103,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if err := tctx.CheckPolicyTargets(ctx, policyTargets); err != nil {
 		return externalLaunchFailure(err, refusedResult("POLICY_CONTEXT_CHANGED")), err
 	}
-	if err := tctx.Effects.Secrets.HandOff(ctx, nil); err != nil {
+	if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
 		}
@@ -122,6 +127,15 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	defer release()
 	if res, err := l.declareLaunchInputs(ctx, tctx, request.Invocation.Identity.ExecutionID, cwd, launchArgv); err != nil {
 		return res, err
+	}
+	if tctx.Effects.Secrets.HasBoundValues() {
+		opts.Launch.PrepareStage = func(ctx context.Context, _ int) (confine.ProcessDelivery, error) {
+			delivery, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx)
+			if err != nil {
+				return nil, toolrejection.HeldHandOffReject("command", err)
+			}
+			return delivery, nil
+		}
 	}
 	opts.Started = func(pid int) { noteJobProcess(ctx, pid, launchArgv) }
 	async, err := lycexec.StartPipelineAsync(ctx, []lycexec.Stage{{Name: launchArgv[0], Args: launchArgv[1:]}}, opts, nonNilWriter(streams.Output), nonNilWriter(streams.Error))
@@ -158,7 +172,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	}
 	run, waitErr := async.Wait()
 	detach()
-	l.settleStageConfine(ctx, tctx, bound, boundary, report, settleJob, commandLine, run)
+	l.settleStageConfine(ctx, tctx, bound, boundary, report, settleJob, commandLine, launchArgv, request.Environment, run)
 	if run != nil && len(run.Stages) == 1 {
 		request.Process.Times.Add(run.Stages[0].UserTime, run.Stages[0].SystemTime)
 	}
@@ -323,16 +337,27 @@ type launchClosure struct{ lycexec.StageRun }
 
 func (launchClosure) Error() string { return "external producer stopped after its consumer closed" }
 
-func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, report confine.Report, settleJob func(confine.SandboxRefusals, []confine.EgressHost), commandLine string, run *lycexec.PipelineResult) {
+func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, report confine.Report, settleJob stageSettler, commandLine string, launchArgv, stageEnv []string, run *lycexec.PipelineResult) {
 	settleCtx := context.WithoutCancel(ctx)
 	refusals := bound.lease.SettledRefusals(settleCtx)
 	network := bound.close(settleCtx)
+	exitCode := 127
+	if run != nil {
+		exitCode = run.ExitCode
+		if len(run.Stages) == 1 {
+			exitCode = run.Stages[0].ExitStatus()
+		}
+	}
+	var sshRecoveries []confine.SSHRecoveryObservation
+	if boundary.Applied {
+		refusals, sshRecoveries = evaluateDirectSSHStage(settleCtx, tctx, boundary, commandLine, launchArgv, stageEnv, exitCode, network, refusals)
+	}
 	settleJob(refusals, network)
 	if !boundary.Applied {
 		return
 	}
 	termination := string(bgprocess.TerminationExited)
-	var failed []string
+	var failed, succeeded []string
 	switch {
 	case ctx.Err() != nil:
 		termination = string(bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationStoppedByAgent))
@@ -341,16 +366,24 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	case len(run.Stages) == 1:
 		if run.Stages[0].Failed {
 			failed = []string{commandLine}
+		} else if commandLine != "" {
+			succeeded = []string{commandLine}
 		}
 	case run.ExitCode != 0:
 		failed = []string{commandLine}
+	default:
+		if commandLine != "" {
+			succeeded = []string{commandLine}
+		}
 	}
 	stamped := confine.StampRefusal("command", tctx.Identity.SessionID, boundary, confine.RefusalContext{
 		MediatedNetwork:        network,
 		RemotePackageExecution: report.RemotePackageExecution,
 		FailedStages:           failed,
+		SucceededStages:        succeeded,
 		TerminationReason:      termination,
 		Refusals:               refusals,
+		SSHRecoveries:          sshRecoveries,
 	})
 	if l.ObserveStage != nil {
 		l.ObserveStage(tctx, stamped, network, bound.directIPApplied)

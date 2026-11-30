@@ -30,6 +30,9 @@ const (
 	VerifyDetectFileName      = "verify-detect.json"
 	ScratchDirName            = "scratch"
 	SessionOutputDirName      = "session-output"
+	// ProgramTempDirName is the folder inside session scratch that programs
+	// receive as TMPDIR.
+	ProgramTempDirName = ".tmp"
 )
 
 // SSHRootUnder returns host-managed SSH reference data.
@@ -152,8 +155,25 @@ func ScratchRootUnder(stateRoot string) string {
 
 // SessionScratchUnder returns one session's private scratch folder. Every
 // session, coordinator or worker, has its own folder directly under the root.
-func SessionScratchUnder(stateRoot, sessionID string) string {
-	return filepath.Join(ScratchRootUnder(stateRoot), strings.TrimSpace(sessionID))
+func SessionScratchUnder(stateRoot, folderName string) string {
+	return filepath.Join(ScratchRootUnder(stateRoot), strings.TrimSpace(folderName))
+}
+
+// ProgramTempUnder returns the temporary folder programs receive inside one
+// session's scratch. Its files are throwaway and never enter source history.
+func ProgramTempUnder(sessionScratch string) string {
+	return filepath.Join(strings.TrimSpace(sessionScratch), ProgramTempDirName)
+}
+
+// SessionScratchOwner reports the scratch folder holding path and its basename.
+// Both paths are compared as given, so callers pass canonical forms.
+func SessionScratchOwner(stateRoot, path string) (scratch, folderName string, ok bool) {
+	rel, err := filepath.Rel(ScratchRootUnder(stateRoot), filepath.Clean(path))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", "", false
+	}
+	folderName, _, _ = strings.Cut(rel, string(filepath.Separator))
+	return SessionScratchUnder(stateRoot, folderName), folderName, true
 }
 
 // SessionOutputRootUnder holds host-published command copies outside writable scratch.
@@ -162,8 +182,8 @@ func SessionOutputRootUnder(stateRoot string) string {
 }
 
 // SessionOutputUnder returns the host-owned output folder for one session.
-func SessionOutputUnder(stateRoot, sessionID string) string {
-	return filepath.Join(SessionOutputRootUnder(stateRoot), strings.TrimSpace(sessionID))
+func SessionOutputUnder(stateRoot, folderName string) string {
+	return filepath.Join(SessionOutputRootUnder(stateRoot), strings.TrimSpace(folderName))
 }
 
 // AgentWorkspaceRootsUnder returns state subtrees granted to confined commands.

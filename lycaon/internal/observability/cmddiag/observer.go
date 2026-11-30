@@ -49,6 +49,7 @@ type Observer struct {
 	wg               sync.WaitGroup
 	closeOnce        sync.Once
 	seen             map[dedupKey]int
+	weaCache         *weaCorrelator
 	enqueued         atomic.Int64
 	dropped          atomic.Int64
 	emitted          atomic.Int64
@@ -90,10 +91,27 @@ func NewObserver(cfg Config) *Observer {
 		workerCancel: workerCancel,
 		queue:        make(chan Task, capacity),
 		seen:         make(map[dedupKey]int),
+		weaCache:     newWEACorrelator(),
 	}
 	obs.wg.Add(1)
 	go obs.run()
 	return obs
+}
+
+// Submit enqueues an immutable observation without blocking.
+func (o *Observer) Submit(obs Observation) bool {
+	if o == nil || !o.enabled {
+		return false
+	}
+	snapshot := obs
+	return o.SubmitTask(Task{
+		SessionID:  obs.SessionID,
+		ProgramID:  obs.ProgramID,
+		ToolCallID: obs.ToolCallID,
+		Fetch: func(context.Context) (Observation, error) {
+			return snapshot, nil
+		},
+	})
 }
 
 // SubmitTask enqueues a deferred fetch task without blocking. When the queue
@@ -175,6 +193,10 @@ func (o *Observer) run() {
 				Reason:        "receipt_read_failed",
 			}))
 			continue
+		}
+		if obs.WEA != nil && o.weaCache != nil {
+			correlated := o.weaCache.correlate(*obs.WEA)
+			obs.WEA = &correlated
 		}
 		for _, finding := range Evaluate(obs, o.now()) {
 			o.emitDedup(finding)

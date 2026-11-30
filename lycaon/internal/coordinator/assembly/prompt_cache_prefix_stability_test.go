@@ -180,7 +180,7 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 		t.Fatalf("build ask surface: %v", err)
 	}
 	first := eng.Cache().LoadTurn(sess.ID)
-	if !strings.Contains(first.StablePrompt, "`local-db`") || !strings.Contains(first.StablePrompt, "`local-db` ask") {
+	if !strings.Contains(first.StablePrompt, "`local-db`") || !strings.Contains(first.StablePrompt, "`local-db` (ask)") {
 		t.Fatalf("capability projection missing from stable prompt: %q", first.StablePrompt)
 	}
 	firstKey := first.StablePromptKey
@@ -192,7 +192,7 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 		t.Fatalf("build deny surface: %v", err)
 	}
 	second := eng.Cache().LoadTurn(sess.ID)
-	if second.StablePromptKey == firstKey || !strings.Contains(second.StablePrompt, "`local-db` deny") {
+	if second.StablePromptKey == firstKey || !strings.Contains(second.StablePrompt, "`local-db` (blocked)") {
 		t.Fatalf("effective policy change left a stale stable prompt: first=%q second=%q", firstKey, second.StablePromptKey)
 	}
 }
@@ -378,7 +378,7 @@ func TestPromptCacheMidTurnGateFlipsPreservePrefixCache(t *testing.T) {
 			var turnStateBlock string
 			for idx := historyIdx + 1; idx < len(out); idx++ {
 				content := out[idx].Content
-				if strings.Contains(content, "No checklist is stored") ||
+				if strings.Contains(content, "No progress rows are stored") ||
 					strings.Contains(content, "`roster-worker`") ||
 					strings.Contains(content, "test-evidence gate") {
 					turnStateBlock = content
@@ -386,8 +386,8 @@ func TestPromptCacheMidTurnGateFlipsPreservePrefixCache(t *testing.T) {
 				}
 			}
 
-			if tc.missingProgress && !strings.Contains(turnStateBlock, "No checklist is stored") {
-				t.Fatalf("expected checklist warning in turn-state block: %q", turnStateBlock)
+			if tc.missingProgress && !strings.Contains(turnStateBlock, "No progress rows are stored") {
+				t.Fatalf("expected missing-progress warning in turn-state block: %q", turnStateBlock)
 			}
 			if tc.roster && !strings.Contains(turnStateBlock, "`result-roster-1`") {
 				t.Fatalf("expected the roster's result handle in turn-state block: %q", turnStateBlock)

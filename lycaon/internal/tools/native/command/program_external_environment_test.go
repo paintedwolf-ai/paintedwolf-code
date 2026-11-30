@@ -162,7 +162,7 @@ func TestProgramExternalOutsideWriteAndSessionTemp(t *testing.T) {
 	}
 
 	f.Runtime.Executor.Boundary.SetSessionWriteRootOverlay(func(context.Context, string, string) []string {
-		return []string{confine.SharedTempLocation(hostTarget)}
+		return []string{filepath.Dir(hostTarget)}
 	})
 	t.Cleanup(func() { _ = os.Remove(hostTarget) })
 	out, err = f.call(t, t.Context(), "external -- /bin/sh -c 'printf ok > \"$1\"' sh "+hostTarget)

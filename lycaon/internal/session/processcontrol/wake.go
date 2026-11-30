@@ -6,14 +6,17 @@ import (
 	"strings"
 	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/observability/watchdiag"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,14 +26,20 @@ func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string
 		return false
 	}
 	waits, nudges := m.waits, m.nudges
-	if waits == nil || nudges == nil || !waits.SessionSleepingOnProcess(sessionID, handle) {
+	if waits == nil || nudges == nil {
 		return false
 	}
 	if wake == anchor.ProcessRefused {
+		if !waits.SessionSleepingOnRefusal(sessionID, handle) {
+			return false
+		}
 		nudges.NudgeProcessRefused(ctx, sessionID, handle, env)
-	} else {
-		nudges.NudgeProcessFinished(ctx, sessionID, handle, env)
+		return true
 	}
+	if !waits.SessionSleepingOnProcess(sessionID, handle) {
+		return false
+	}
+	nudges.NudgeProcessFinished(ctx, sessionID, handle, env)
 	return true
 }
 
@@ -46,6 +55,11 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if !completion.TerminationReason.DeliversToSession() {
 		return
 	}
+	if waits, ok := m.waits.(interface {
+		WaitReportPending(context.Context, string, string)
+	}); ok {
+		waits.WaitReportPending(ctx, completion.SessionID, completion.Handle)
+	}
 	sess, err := m.store.Get(ctx, completion.SessionID)
 	if err == nil && sess != nil && len(completion.Stages) > 0 &&
 		(completion.OriginTool == verification.ProducerVerify || completion.OriginTool == verification.ProducerCommand) {
@@ -54,6 +68,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 			Command: hostcmd.CommandLine(completion.Stages), ExitCode: completion.ExitCode,
 			Verdict: verification.BackgroundOutcome(completion), Cwd: completion.Cwd,
 			SourceRevision: completion.SourceRevision, SourceRootDigest: completion.SourceRootDigest,
+			UserIntentID: completion.UserIntentID, WorkflowRunID: completion.WorkflowRunID,
 		}, completion.FinishedAt)
 	}
 	digest := CommandCompletionDigest(completion)
@@ -62,23 +77,136 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 			Confine: completion.Observation, IndexWatch: completion.IndexWatch,
 		})
 	}
-	m.processReports.publish(completion.SessionID, completion.Handle, processReport{digest: digest, exit: completion.ExitObservation})
+	if m.Background != nil {
+		safe, err := m.Background.Output.ProjectCapturedText(ctx, completion.ProjectID, completion.RootSessionID, completion.SessionID, "command completion", digest)
+		if err != nil {
+			digest = fmt.Sprintf("handle=%s termination=%s exit_code=%d\nCommand details unavailable.", completion.Handle, completion.TerminationReason, completion.ExitCode)
+		} else {
+			digest = safe
+		}
+	}
+	publishedAt := time.Now().UTC()
+	handle := strings.TrimSpace(completion.Handle)
+	occID := strings.TrimSpace(completion.RunID)
+	if occID == "" {
+		occID = "process_done:" + handle + ":" + completion.FinishedAt.UTC().Format(time.RFC3339Nano)
+	}
+	outcome := "satisfied"
+	if completion.ExitCode != 0 || completion.Failure != nil || completion.BoundaryRefusal != "" {
+		outcome = "failed"
+	}
+	fact := watch.ProcessCompletionFact{
+		OccurrenceID: occID,
+		Handle:       handle,
+		Outcome:      outcome,
+		Code:         completion.ProgramStop.Code,
+		Report:       digest,
+	}
+	observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
+	if err != nil {
+		return
+	}
+	observeProcessReportDelivery(completion.SessionID, handle, occID, completion.ToolCallID, publishedAt)
+	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
+		SessionID:  completion.SessionID,
+		ToolCallID: completion.ToolCallID,
+		Handle:     handle,
+		Tool:       completion.OriginTool,
+		Phase:      "process_report_published",
+		Outcome:    string(completion.TerminationReason),
+		RecordedAt: publishedAt,
+	})
 	env := anchor.Envelope{
-		Subject:                 strings.TrimSpace(completion.Handle),
+		Subject:                 handle,
 		CommandCompletionDigest: digest,
 	}
 	if completion.ExitObservation != nil {
 		env.CommandExitObservation = completion.ExitObservation
 	}
-	if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) {
-		return
+
+	if m.waits != nil && m.nudges != nil && m.waits.SessionSleepingOnProcess(completion.SessionID, completion.Handle) {
+		m.claimDirectProcessWait(ctx, completion.SessionID, occID, handle, fact)
+		if m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, env) {
+			return
+		}
 	}
-	if completion.TerminationReason == bgprocess.TerminationStoppedByAgent ||
-		completion.ExitObservation.Observed() {
+
+	if m.watches != nil {
+		pres, _ := m.watches.RecordProcessCompletion(ctx, completion.SessionID, fact)
+		if pres.TransferredKick {
+			m.dropQueuedProcessKick(completion.SessionID, handle)
+		}
+		if pres.Claimed {
+			completion.ExitObservation.Observe()
+			m.Observe(completion.SessionID, handle)
+			return
+		}
+	}
+
+	// A stop reports the exit, not refusals the job met before it.
+	stoppedQuietly := completion.TerminationReason == bgprocess.TerminationStoppedByAgent && completion.UnshownRefusals == 0
+	if stoppedQuietly || observed || completion.ExitObservation.Observed() {
 		return
 	}
 	if sess == nil || !sess.IsWorkerChild() {
+		if m.watches != nil {
+			dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(completion.SessionID), occID, watch.ClaimFallbackKick, false, "")
+			if err == nil && !dec.Granted {
+				return
+			}
+		}
 		m.Guidance.Emit(ctx, completion.SessionID, anchor.ProcessFinished, env)
+	}
+}
+
+func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, publishedAt time.Time) {
+	if !watchdiag.Enabled() {
+		return
+	}
+	watchdiag.Observe(watchdiag.Observation{
+		SessionID:   sessionID,
+		Handle:      handle,
+		ClockDomain: watchdiag.ClockDomainSystem,
+		OwningSource: watchdiag.OwningSource{
+			Component:   "processcontrol",
+			Phase:       watchdiag.PhaseProcessReportPublished,
+			ClockDomain: watchdiag.ClockDomainSystem,
+			EvidenceRef: evidenceRef,
+		},
+		PublicationPhases: []watchdiag.PublicationPhaseFact{
+			{
+				SessionID:    sessionID,
+				Handle:       handle,
+				OccurrenceID: occID,
+				Phase:        watchdiag.PhaseProcessReportPublished,
+				RecordedAt:   publishedAt,
+				ClockDomain:  watchdiag.ClockDomainSystem,
+				OwningSource: watchdiag.OwningSource{
+					Component:   "processcontrol",
+					Phase:       watchdiag.PhaseProcessReportPublished,
+					ClockDomain: watchdiag.ClockDomainSystem,
+					EvidenceRef: evidenceRef,
+				},
+				EvidenceRef: evidenceRef,
+			},
+		},
+	})
+}
+
+func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, handle string, fact watch.ProcessCompletionFact) {
+	if m.watches == nil {
+		return
+	}
+	dec, _ := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(sessionID), occID, watch.ClaimDirectWait, true, "direct_wait:"+handle)
+	if dec.TransferredKick {
+		m.dropQueuedProcessKick(sessionID, handle)
+	}
+	_, _ = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
+}
+
+func (m *Service) dropQueuedProcessKick(sessionID, handle string) {
+	if dropper, ok := m.Guidance.(SubjectDropper); ok {
+		dropper.DropSubject(sessionID, anchor.ProcessFinished, handle)
 	}
 }
 
@@ -137,6 +265,20 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 			digest += "\n" + truncateUTF8Head(stop.Feedback, maxTailBytes)
 		}
 	}
+	if receipt := completion.ProgramReceipt; receipt != nil {
+		if receipt.ProgramID != "" {
+			digest += "\nprogram_id=" + receipt.ProgramID
+		}
+		if receipt.StdoutRef != "" {
+			digest += "\nstdout_ref=" + receipt.StdoutRef
+		}
+		if receipt.StderrRef != "" {
+			digest += "\nstderr_ref=" + receipt.StderrRef
+		}
+		if receipt.EffectCertainty != "" {
+			digest += "\neffect_certainty=" + receipt.EffectCertainty
+		}
+	}
 	if completion.Failure != nil {
 		digest += "\nexec_failure=" + string(completion.Failure.Kind) + ": " + truncateUTF8Head(completion.Failure.Detail, maxCommandBytes)
 	}
@@ -147,6 +289,7 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 		digest += "\ncodes=" + strings.Join(completion.GuidanceCodes, ",")
 	}
 	digest += sandboxRefusalLines(completion.Observation)
+	digest += gitTransportLines(completion.Observation)
 	if tail != "" {
 		digest += "\ntail:\n" + tail
 	}
@@ -185,6 +328,32 @@ func sandboxRefusalLines(obs confine.Observation) string {
 	}
 	if refusals.Witness != "" && refusals.Witness != confine.WitnessKernel {
 		b.WriteString("\nsandbox_refusal_witness=" + string(refusals.Witness))
+	}
+	return b.String()
+}
+
+func gitTransportLines(obs confine.Observation) string {
+	if len(obs.GitTransports) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, tr := range obs.GitTransports {
+		if tr.Cause == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "\ngit_transport=%s", tr.Cause)
+		if tr.Stage != "" {
+			b.WriteString(" stage=" + tr.Stage)
+		}
+		if tr.Destination != "" {
+			b.WriteString(" destination=" + tr.Destination)
+		}
+		if tr.PolicyReason != "" {
+			b.WriteString(" policy_reason=" + tr.PolicyReason)
+		}
+		if tr.ErrorClass != "" {
+			b.WriteString(" error_class=" + tr.ErrorClass)
+		}
 	}
 	return b.String()
 }

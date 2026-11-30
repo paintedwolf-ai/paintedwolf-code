@@ -76,7 +76,9 @@ func newReachFixture(t *testing.T, rootPath string) *reachFixture {
 	testutil.FailErr(t, "CreateWithRoot", err)
 	mgr.SetProjectRegistry(reg)
 	// Command programs publish output beneath the host's per-session folders.
-	mgr.SetScratchFolders(scratch.New(t.TempDir()))
+	folders := scratch.New(t.TempDir())
+	folders.BindNames(sessionStore.Sessions)
+	mgr.SetScratchFolders(folders)
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
 		Posture:   api.SessionPostureBuild,
 		ProjectID: p.ID,
@@ -120,12 +122,27 @@ func sameReachPath(a, b string) bool {
 	if a == b {
 		return true
 	}
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	if errA != nil || errB != nil {
-		return false
+	return evalExistingReachAncestors(a) == evalExistingReachAncestors(b)
+}
+
+func evalExistingReachAncestors(p string) string {
+	cur := filepath.Clean(p)
+	var tail []string
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.Clean(resolved)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(p)
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
 	}
-	return filepath.Clean(ra) == filepath.Clean(rb)
 }
 
 func writeBoundary(t *testing.T) *sandbox.Boundary {

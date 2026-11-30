@@ -530,8 +530,8 @@ it("shows a background activity's observed process outcome rather than its launc
  resetBackgroundProcessStoreForTests();
  const part:ToolPartView={id:"activity",toolCallId:"launch",assistantMessageId:"assistant",messageId:"result",tool:"command",kind:"command",status:"completed",process:{handle:"job",running:true},commandActivity:{fact:{id:"process",group:"Running programs",phase:"execute",label:"Run process",subject:"helper",state:"completed",outcome:"Exited 0",execution_ids:[],spans:[]},members:[],calls:[],receiptScopes:[]}};
  expect(toolCompletionLabel(part,"activity-job")).toBe("Running");
- applyBackgroundProcessEvent({session_id:"activity-job",process_id:"job",stream:"exit",end_offset:0,running:false,exit_code:7});
- expect(toolCompletionLabel(part,"activity-job")).toBe("Exited 7");
+ applyBackgroundProcessEvent({session_id:"activity-job",process_id:"job",stream:"exit",end_offset:0,running:false,exit_code:7,activity:{state:"failed",outcome:"Failed · exit 7"}});
+ expect(toolCompletionLabel(part,"activity-job")).toBe("Failed · exit 7");
  expect(toolPartDisplayStatus(part,"activity-job")).toBe("error");
  part.status="error";part.commandActivity!.fact.outcome="Output read failed";
  expect(toolCompletionLabel(part,"activity-job")).toBe("Output read failed");
@@ -560,8 +560,8 @@ describe("folded counts on an activity's outcome", () => {
     const running = activity({ job_handle: "job", steps: [step("a"), step("b")] }, { outputReads: 3 });
     applyBackgroundProcessEvent({ session_id: "counts", process_id: "job", stream: "stdout", end_offset: 1, running: true });
     expect(toolCompletionLabel(running, "counts")).toBe("Running · 3 output reads");
-    applyBackgroundProcessEvent({ session_id: "counts", process_id: "job", stream: "exit", end_offset: 1, running: false, exit_code: 0 });
-    expect(toolCompletionLabel(activity({ job_handle: "job" }, { outputReads: 1 }), "counts")).toBe("Exited 0 · 1 output read");
+    applyBackgroundProcessEvent({ session_id: "counts", process_id: "job", stream: "exit", end_offset: 1, running: false, exit_code: 0, activity: { state: "completed", outcome: "Completed · exit 0" } });
+    expect(toolCompletionLabel(activity({ job_handle: "job" }, { outputReads: 1 }), "counts")).toBe("Completed · exit 0 · 1 output read");
   });
 
   it("presents generic command outcomes without losing specific exit details", () => {
