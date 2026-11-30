@@ -1,0 +1,72 @@
+package nativegen
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/lycaon/lycaon/internal/modelstore"
+)
+
+func (p *rpcProcess) notePhase(method string, target any) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.phase = method
+	if progress, ok := target.(*progressResult); method == "advance" && ok && progress.expected != nil {
+		p.phase = "decode"
+		if progress.expected.processed < progress.expected.prompt {
+			p.phase = "prefill"
+		}
+	}
+	if method == "load" {
+		p.gpuStarted = true
+	}
+}
+
+// cancelKill records an intentional cancellation before terminating the child.
+func (p *rpcProcess) cancelKill(err error) {
+	p.mu.Lock()
+	p.canceled = errors.Is(err, context.Canceled)
+	p.mu.Unlock()
+	p.kill()
+}
+
+func (p *rpcProcess) exitFailure() error {
+	if p.exitErr != nil {
+		return p.exitErr
+	}
+	return errors.New("native generation: process is closed")
+}
+
+func (p *rpcProcess) reap() {
+	waitErr := p.cmd.Wait()
+	p.cleanup()
+	_ = p.input.Close()
+	_ = p.output.Close()
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.exited = true
+	if p.attempt != nil {
+		if p.gpuStarted && !p.canceled && (p.phase != "shutdown" || waitErr != nil) {
+			p.exitErr = errors.Join(fmt.Errorf("native generation interrupted during %s: %w", p.phase, modelstore.ErrInterruptedMLXRuntime), p.attempt.Interrupt())
+		} else {
+			p.exitErr = p.attempt.Close()
+		}
+	}
+	if p.exitErr != nil || waitErr != nil {
+		revision := ""
+		if p.lease != nil {
+			revision = p.lease.Manifest.Revision
+		}
+		slog.Warn("native generation process ended", "revision", revision, "phase", p.phase,
+			"pid", p.cmd.Process.Pid, "exit", p.cmd.ProcessState.String(), "interrupted", errors.Is(p.exitErr, modelstore.ErrInterruptedMLXRuntime))
+	}
+	for _, reservation := range p.reservations {
+		reservation.Release()
+	}
+	p.reservations = nil
+	p.lease.Release()
+	close(p.done)
+}

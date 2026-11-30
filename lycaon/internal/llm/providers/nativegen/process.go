@@ -18,13 +18,13 @@ import (
 
 type processSpec struct {
 	binary, directory, artifact, metallib, pci string
-	attempt                                    io.Closer
+	attempt                                    *modelstore.MLXRuntimeAttempt
 }
 
 type rpcProcess struct {
 	cmd          *exec.Cmd
 	cleanup      func()
-	attempt      io.Closer
+	attempt      *modelstore.MLXRuntimeAttempt
 	input        io.WriteCloser
 	output       io.ReadCloser
 	done         chan struct{}
@@ -35,6 +35,10 @@ type rpcProcess struct {
 	callMu       sync.Mutex
 	mu           sync.Mutex
 	exited       bool
+	canceled     bool
+	gpuStarted   bool
+	phase        string
+	exitErr      error
 	lease        *modelstore.Lease
 	reservations []*inference.Reservation
 	beforeLoad   func() error
@@ -86,25 +90,6 @@ func startProcess(ctx context.Context, spec processSpec, lease *modelstore.Lease
 	return child, nil
 }
 
-func (p *rpcProcess) reap() {
-	_ = p.cmd.Wait()
-	if p.attempt != nil {
-		_ = p.attempt.Close()
-	}
-	p.cleanup()
-	_ = p.input.Close()
-	_ = p.output.Close()
-	p.mu.Lock()
-	p.exited = true
-	for _, reservation := range p.reservations {
-		reservation.Release()
-	}
-	p.reservations = nil
-	p.lease.Release()
-	close(p.done)
-	p.mu.Unlock()
-}
-
 func (p *rpcProcess) retain(reservations ...*inference.Reservation) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -151,7 +136,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 	}
 	select {
 	case <-p.done:
-		return errors.New("native generation: process is closed")
+		return p.exitFailure()
 	default:
 	}
 	if compute {
@@ -181,6 +166,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		return err
 	}
 	step := request.Method == "advance" || request.Method == "advance_preparation" || request.Method == "prepare" || request.Method == "measure"
+	p.notePhase(request.Method, target)
 	stop := p.watchCancellation(ctx, step)
 	defer stop()
 	if err = writeProtocolFrame(p.input, payload); err != nil {
@@ -188,7 +174,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return err
+		return errors.Join(err, p.exitErr)
 	}
 	reply, err := readProtocolFrame(p.output)
 	if err != nil {
@@ -196,7 +182,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return err
+		return errors.Join(err, p.exitErr)
 	}
 	if stop() {
 		p.close()
@@ -225,7 +211,8 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 	}
 	if ctx.Err() != nil {
 		if !step {
-			p.close()
+			p.cancelKill(ctx.Err())
+			<-p.done
 		}
 		return ctx.Err()
 	}
