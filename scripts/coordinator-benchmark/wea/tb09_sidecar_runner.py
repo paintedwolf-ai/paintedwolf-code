@@ -1163,12 +1163,14 @@ def run_tb09_sidecar_slots(
                 {"operation_id": str(uuid.uuid4()), "text": "Run TB09 secret screening and custody checks."},
             )
             # Establish progress checklist so file writes and tool calls proceed cleanly.
-            _send_tool_call(
+            _, progress, _ = _send_tool_call(
                 app,
                 sess_a1,
                 "update_progress",
-                {"content": "## Progress\n- [ ] Run TB09 secret screening and custody checks\n"},
+                {"replace": [{"label": "Run TB09 secret screening and custody checks"}]},
             )
+            if progress.get("outcome") != "completed":
+                raise RuntimeError(f"TB09 progress was not accepted: {_extract_refusal_code(progress)}")
 
             # Seed project A & B managed secrets via real sidecar API.
             st_a, sec_a = _api_call(

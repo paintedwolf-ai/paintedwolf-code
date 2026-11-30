@@ -124,6 +124,7 @@ class TestTB09SidecarControls(unittest.TestCase):
                         rejected = sid == "sibling" or arguments["reference"] == REFS["lifecycle"]
                         return "revoke", {"outcome": "rejected" if rejected else "completed"}, {}
                     if name == "update_progress":
+                        self.assertEqual(arguments, {"replace": [{"label": "Run TB09 secret screening and custody checks"}]})
                         return "progress", {"outcome": "completed"}, {}
                     command = arguments["command"]
                     if "not-a-valid-uuid" in command:
