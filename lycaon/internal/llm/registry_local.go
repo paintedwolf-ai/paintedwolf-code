@@ -53,9 +53,12 @@ func (r *registryCatalog) projectLocalRuntime(in []api.ProviderMeta) []api.Provi
 		}
 		status := r.LocalGenerationStatus()
 		out[i].LocalRuntime = &status
-		out[i].Configured = status.State == "ready"
-		if !out[i].Configured {
-			out[i].ReadyToAssign = false
+		out[i].Configured = r.localRuntime != nil && status.SelectionState == "selected" && status.State != "stopped" && status.State != "unavailable"
+		out[i].ReadyToAssign = false
+		for _, model := range out[i].Models {
+			if model.ID == status.SelectedModel && out[i].Configured {
+				out[i].ReadyToAssign = model.Eligibility.Coordinator.Selectable || model.Eligibility.Lite.Selectable
+			}
 		}
 	}
 	return out

@@ -493,6 +493,8 @@ paths:
     $ref: paths/providers.yaml#/paths/~1v1~1providers~1{provider_id}~1local-model~1select
   /v1/providers/{provider_id}/local-model/cancel:
     $ref: paths/providers.yaml#/paths/~1v1~1providers~1{provider_id}~1local-model~1cancel
+  /v1/providers/{provider_id}/local-model/load:
+    $ref: paths/providers.yaml#/paths/~1v1~1providers~1{provider_id}~1local-model~1load
   /v1/providers/{provider_id}/repair:
     $ref: paths/providers.yaml#/paths/~1v1~1providers~1{provider_id}~1repair
   /v1/providers/{provider_id}/refresh:

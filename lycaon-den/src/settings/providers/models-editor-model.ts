@@ -357,7 +357,9 @@ export function modelAssignmentOptions(
   const out: ModelAssignmentOption[] = [];
   for (const provider of providers) {
     if (!providerPlatformsSupported(provider.platforms)) continue;
-    const installed = provider.configured ? undefined : installedMLXAssignmentModel(provider);
+    const installed = provider.configured && isIncludedProvider(provider)
+      ? provider.local_runtime?.selected_model
+      : installedMLXAssignmentModel(provider);
     if (!provider.configured && !installed) continue;
     const models = filter
       ? providerModelsVisibleForRoleSlot(
@@ -368,10 +370,12 @@ export function modelAssignmentOptions(
       : provider.models;
     for (const model of models) {
       if (installed && model.id !== installed) continue;
+      const name = localModelDisplayName(provider, model.id) ?? shortModelId(model.id);
+      const state = installed && provider.local_runtime?.state !== "ready" ? localGenerationView(provider).label : "";
       out.push({
         provider_id: provider.id,
         model: model.id,
-        title: `${providerDisplayName(provider)} — ${localModelDisplayName(provider, model.id) ?? shortModelId(model.id)}`,
+        title: `${providerDisplayName(provider)} — ${name}${state ? ` (${state})` : ""}`,
         rates: modelTokenRatesLabel(model),
         disabled: filter ? !modelEligibilityForSlot(model, filter.slot).selectable : false,
         reason: filter ? modelEligibilityForSlot(model, filter.slot).reason : undefined,

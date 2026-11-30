@@ -16,6 +16,14 @@ func (s *Handler) Registry() *llm.Registry {
 	return s.service.Registry
 }
 
+func (s *Handler) LoadLocalGeneration(w http.ResponseWriter, r *http.Request) {
+	if s.localProvider(w, r) {
+		err := s.service.Registry.LoadLocalGeneration(r.Context(), llm.IncludedProviderID)
+		s.publishProviderEvent(r.Context(), "models_refreshed", llm.IncludedProviderID)
+		s.modelOperationResponse(w, err)
+	}
+}
+
 func (s *Handler) RepairLocalGeneration(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "provider_id")
 	entry, exists := s.service.Catalog.Get(id)

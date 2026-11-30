@@ -46,6 +46,30 @@ func (p *Runtime) SelectionStatus(status *api.LocalGenerationStatus) {
 	}
 	status.SelectionState = selection.State
 	status.SelectedModel = selection.Model
+	if selection.Model != "" {
+		status.Revision = selection.Revision
+		if status.State == "idle" {
+			installed := p.config.ModelStore.Status(selection.Model, selection.Device)
+			if installed.State != modelstore.StateReady {
+				status.State, status.RecoveryAction, status.Detail = "repair_required", "retry", installed.Reason
+				if p.seedModel() == selection.Model {
+					status.RecoveryAction = "repair"
+				}
+			} else if selection.Device == "mlx" {
+				artifact, err := runtimeArtifactID(*installed.Active)
+				if err == nil {
+					var interrupted bool
+					interrupted, err = p.config.ModelStore.InterruptedMLXRuntime(artifact)
+					if interrupted {
+						status.State, status.RecoveryAction, status.Detail = "repair_required", "repair", modelstore.ErrInterruptedMLXRuntime.Error()
+					}
+				}
+				if err != nil {
+					status.State, status.RecoveryAction, status.Detail = "unavailable", "retry", err.Error()
+				}
+			}
+		}
+	}
 	if selection.State == "opted_out" && status.State != "unavailable" {
 		status.State = "opted_out"
 		status.RecoveryAction = "none"
@@ -149,20 +173,8 @@ func (p *Runtime) importSelection(ctx context.Context, req api.LocalModelSelecti
 	if err != nil {
 		return err
 	}
-	p.transfers.Lock()
-	if p.transfers.removing {
-		p.transfers.Unlock()
-		return context.Canceled
-	}
-	activation, cancel := context.WithCancel(p.lifetime)
-	job.phase, job.cancel = "activating", cancel
-	p.transfers.Unlock()
-	defer cancel()
-	selection, err := p.config.ModelStore.Selection()
-	if err != nil {
-		return err
-	}
-	return p.requestLoad(activation, selection, false) //nolint:contextcheck // Committed revisions activate under the runtime lifetime.
+	p.publishReadiness("idle", "retry")
+	return nil
 }
 
 func (p *Runtime) CancelTransfer(ctx context.Context) error {
@@ -171,10 +183,6 @@ func (p *Runtime) CancelTransfer(ctx context.Context) error {
 	}
 	p.transfers.Lock()
 	job := p.transfers.active
-	if job != nil && job.phase == "activating" && !p.transfers.removing && p.lifetime.Err() == nil {
-		p.transfers.Unlock()
-		return nil
-	}
 	if job != nil {
 		job.cancel()
 	}
