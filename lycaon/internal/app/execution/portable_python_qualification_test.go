@@ -864,6 +864,9 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 			if out := invoke(`print(open("source.txt").read())`); !strings.Contains(out, "PARITY_SOURCE") {
 				t.Fatalf("read-only workspace read failed: %s", out)
 			}
+			if out := invoke(`import os; print("ROOT_LISTING:", sorted(os.listdir(".")))`); !strings.Contains(out, "ROOT_LISTING:") || !strings.Contains(out, "source.txt") || strings.Contains(out, "private.txt") {
+				t.Fatalf("read-only root listing did not preserve path visibility: %s", out)
+			}
 			for _, name := range []string{"private.txt", "alias.txt"} {
 				if out := invoke(`print(open("` + name + `").read())`); strings.Contains(out, "PRIVATE_SOURCE") {
 					t.Fatalf("denied path %s leaked its contents: %s", name, out)
