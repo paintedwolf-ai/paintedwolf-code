@@ -56,7 +56,22 @@ func TestNativeAttemptTiming(t *testing.T) {
 				}
 			}
 			checkAttemptDurations(t, event, scenario.generated != 0)
-			checkAttemptFieldCount(t, event, scenario.generated != 0, scenario.stop != "")
+			visible := scenario.name == "sampled"
+			var visibleBytes, openers float64
+			if visible {
+				visibleBytes = 1
+			}
+			if scenario.fault == "capped_channel" {
+				openers = 1
+			}
+			if event["visible_text_bytes"] != visibleBytes || event["generated_thought_openers"] != openers || event["released_tool_calls"] != float64(0) {
+				t.Fatalf("invalid output counts: %v", event)
+			}
+			firstVisible, recorded := event["start_to_first_visible_chunk_ms"].(float64)
+			if recorded != visible || firstVisible < 0 {
+				t.Fatalf("invalid first visible chunk time: %v", event)
+			}
+			checkAttemptFieldCount(t, event, scenario.generated != 0, scenario.stop != "", visible)
 		})
 	}
 }
@@ -79,9 +94,12 @@ func checkAttemptDurations(t *testing.T, event map[string]any, sampled bool) {
 	}
 }
 
-func checkAttemptFieldCount(t *testing.T, event map[string]any, sampled, hasStopReason bool) {
+func checkAttemptFieldCount(t *testing.T, event map[string]any, sampled, hasStopReason, visible bool) {
 	t.Helper()
-	expectedFields := 13
+	expectedFields := 16
+	if visible {
+		expectedFields++
+	}
 	if hasStopReason {
 		expectedFields++
 	}
