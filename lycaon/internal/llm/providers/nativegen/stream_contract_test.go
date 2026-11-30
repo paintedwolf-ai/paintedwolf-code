@@ -48,7 +48,7 @@ func TestStreamRefusesOldNativeProtocolBeforeBegin(t *testing.T) {
 	provider, runtime := fixtureProvider(t)
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, MaxTokens: 2}
 	if _, err := provider.Stream(t.Context(), req); err == nil {
-		t.Fatal("accepted protocol version 1")
+		t.Fatal("accepted previous protocol version")
 	}
 	if runtime.loaded != nil || runtime.config.HostMemory.Snapshot().ReservedBytes != 0 {
 		t.Fatal("old protocol retained model")
