@@ -125,6 +125,12 @@
       "exclude": "/test/(contract|integration|security|smoke|wiring)(/|$)",
       "report_all_failures": true
     },
+    "test:nativegen:macos": {
+      "options": [],
+      "packages": [
+        "./internal/llm/providers/nativegen"
+      ]
+    },
     "test:wiring": {
       "options": [],
       "packages": [
@@ -1641,6 +1647,7 @@
     },
     "native-macos": {
       "targets": [
+        "test:nativegen:macos",
         "den:test:rust",
         "decide:test"
       ],
@@ -1654,7 +1661,8 @@
       "platform": "macos",
       "runner": "macos-15",
       "changes": [
-        "updater-native"
+        "updater-native",
+        "nativegen-macos"
       ]
     }
   },
