@@ -31,7 +31,7 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 		return err
 	}
 	defer releaseResources()
-	w := &indexWalk{store: s, db: db, root: root, budget: indexBudget{limits: s.policy.budgets}}
+	w := newIndexWalk(s, db, root)
 	defer w.discard()
 	if err := w.prepare(ctx, full, changed); err != nil {
 		return err
@@ -59,6 +59,7 @@ type indexWalk struct {
 	store         *indexStore
 	db            *sql.DB
 	root          *os.Root
+	policy        walkPolicy
 	budget        indexBudget
 	tx            *sql.Tx
 	releaseWriter func()
@@ -67,6 +68,11 @@ type indexWalk struct {
 	lastPublish time.Time
 	// Subtree passes retain coverage; root passes gain it on completion.
 	covering bool
+}
+
+func newIndexWalk(store *indexStore, db *sql.DB, root *os.Root) *indexWalk {
+	policy := store.walkPolicy()
+	return &indexWalk{store: store, db: db, root: root, policy: policy, budget: indexBudget{limits: policy.budgets}}
 }
 
 func (w *indexWalk) begin(ctx context.Context) error {
@@ -230,11 +236,11 @@ func (w *indexWalk) nextDir(ctx context.Context) (string, error) {
 }
 
 func (w *indexWalk) enqueueDir(ctx context.Context, rel string) error {
-	if !w.store.policy.selects(rel, true) || w.store.policy.boundaryPath(rel, true) != "" {
+	if !w.policy.selects(rel, true) || w.policy.boundaryPath(rel, true) != "" {
 		return nil
 	}
 	_, err := w.tx.ExecContext(ctx, "INSERT OR IGNORE INTO frontier(path,deferred) VALUES(?,?)",
-		rel, w.store.policy.deferDir(rel))
+		rel, w.policy.deferDir(rel))
 	return err
 }
 

@@ -64,7 +64,7 @@ func (w *indexWalk) checkAdmittedDir(ctx context.Context, dir string) (os.FileIn
 
 // Filesystem waits release the writer transaction.
 func (w *indexWalk) visitDir(ctx context.Context, dir string) error {
-	if reason := w.store.policy.boundaryPath(dir, true); reason != "" {
+	if reason := w.policy.boundaryPath(dir, true); reason != "" {
 		if err := w.begin(ctx); err != nil {
 			return err
 		}
@@ -281,10 +281,10 @@ func (w *indexWalk) admitObservedNodes(ctx context.Context, nodes []indexNode, s
 	var directories []any
 	var directoryValues []string
 	for _, node := range nodes {
-		if !w.store.policy.selects(node.path, node.isDir) {
+		if !w.policy.selects(node.path, node.isDir) {
 			continue
 		}
-		if node.isDir && w.store.policy.boundaryDir(node.path) != "" {
+		if node.isDir && w.policy.boundaryDir(node.path) != "" {
 			node.refused = sandbox.BoundaryLazy
 		}
 		if node.name == "" {
@@ -295,7 +295,7 @@ func (w *indexWalk) admitObservedNodes(ctx context.Context, nodes []indexNode, s
 		}
 		if node.isDir && !node.isSymlink && node.refused != sandbox.BoundaryLazy {
 			directoryValues = append(directoryValues, "(?,?)")
-			directories = append(directories, node.path, w.store.policy.deferDir(node.path))
+			directories = append(directories, node.path, w.policy.deferDir(node.path))
 		}
 	}
 	if len(directories) > 0 {

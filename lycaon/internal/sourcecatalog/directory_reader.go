@@ -68,9 +68,10 @@ func (r *DirectoryReader) ReadDirectory(ctx context.Context, dir string, maximum
 	if err != nil && !errors.Is(err, pagedview.ErrMissing) {
 		return DirectoryListing{}, err
 	}
+	policy := r.store.walkPolicy()
 	// Watched freshness needs no live scan. Unwatched directories are checked
 	// against the supplied descriptor's stamp by the observation collector.
-	if held == nil && r.store.policy.boundaryPath(dir, true) == "" && r.store.observationFresh(cached) {
+	if held == nil && policy.boundaryPath(dir, true) == "" && r.store.observationFresh(cached) {
 		return readDirectoryNamespace(ctx, r.store, dir, cached, maximum, true)
 	}
 	limit := 0
@@ -94,7 +95,7 @@ func (r *DirectoryReader) ReadDirectory(ctx context.Context, dir string, maximum
 			return err
 		}
 		for _, node := range discovery.nodes {
-			listing.Entries = append(listing.Entries, Entry{RootID: r.root.ID, Path: node.path, Parent: node.parent, Name: node.name, Depth: node.depth, IsDir: node.isDir, IsSymlink: node.isSymlink, Boundary: node.isDir && r.store.policy.boundaryDir(node.path) != ""})
+			listing.Entries = append(listing.Entries, Entry{RootID: r.root.ID, Path: node.path, Parent: node.parent, Name: node.name, Depth: node.depth, IsDir: node.isDir, IsSymlink: node.isSymlink, Boundary: node.isDir && policy.boundaryDir(node.path) != ""})
 		}
 		return nil
 	})

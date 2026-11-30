@@ -83,7 +83,7 @@ type storeCore struct {
 	lastUsed time.Time
 	// touched records the last retention timestamp written to the file.
 	touched time.Time
-	// policy bounds and orders every walk of this store.
+	// policy is the initial walk policy and is immutable once the store opens.
 	policy walkPolicy
 }
 
@@ -425,9 +425,10 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string) {
 			continue
 		}
 		if index, ok := s.(*indexStore); ok {
+			policy := index.walkPolicy()
 			filtered := changed[:0]
 			for _, rel := range changed {
-				if index.policy.boundaryPath(rel, false) == "" {
+				if policy.boundaryPath(rel, false) == "" {
 					filtered = append(filtered, rel)
 				}
 			}

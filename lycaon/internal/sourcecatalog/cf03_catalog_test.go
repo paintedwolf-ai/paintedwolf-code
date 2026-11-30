@@ -640,7 +640,7 @@ func TestCF03_K03_GenerationsAndRestart(t *testing.T) {
 			testutil.FailErr(t, "openTreeDB 2", err)
 			osRoot2, err := os.OpenRoot(root.Path)
 			testutil.FailErr(t, "openRoot 2", err)
-			w2 := &indexWalk{store: s2, db: db2, root: osRoot2, budget: indexBudget{limits: s2.policy.budgets}}
+			w2 := newIndexWalk(s2, db2, osRoot2)
 			testutil.FailErr(t, "resume prepare", w2.prepare(t.Context(), false, nil))
 			for {
 				d := stepIndexDir(t, w2)

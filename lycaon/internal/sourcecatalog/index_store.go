@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -83,6 +84,7 @@ type indexStore struct {
 	pins            generationPins
 	collapse        collapseCache
 	storeCore
+	updatedPolicy        atomic.Pointer[walkPolicy]
 	observations         pagedview.Preparation[string, DirectoryObservation]
 	observationInterests observationInterests
 	// content holds the per-projection bloom builds this index feeds.
@@ -98,6 +100,14 @@ type indexStore struct {
 	diagDone        chan struct{}
 	diagHook        func()
 	diagBeforeAdmit func()
+}
+
+// walkPolicy snapshots the latest policy without taking the store's lifecycle lock.
+func (s *indexStore) walkPolicy() walkPolicy {
+	if policy := s.updatedPolicy.Load(); policy != nil {
+		return *policy
+	}
+	return s.policy
 }
 
 func (s *indexStore) schema() string { return indexSchema }
@@ -124,9 +134,10 @@ func (s *indexStore) scopeChanges(changed []string) ([]string, bool) {
 	if !valid {
 		return nil, true
 	}
+	policy := s.walkPolicy()
 	kept := paths[:0]
 	for _, rel := range paths {
-		if s.policy.boundaryPath(rel, true) == "" && !skippedIndexPath(rel) && validateObservationDirectory(s.root, rel) == nil {
+		if policy.boundaryPath(rel, true) == "" && !skippedIndexPath(rel) && validateObservationDirectory(s.root, rel) == nil {
 			kept = append(kept, rel)
 		}
 	}

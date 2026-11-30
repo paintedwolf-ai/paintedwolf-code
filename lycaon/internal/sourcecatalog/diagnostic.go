@@ -492,7 +492,7 @@ func sampleStoreDiagnosticWithHook(
 	beforeStatus.Instance = s.instance
 	beforeStatus.Refreshing = s.refreshingLocked()
 	beforeSettledEpoch := s.epoch
-	policy := s.policy
+	policy := s.walkPolicy()
 	projectID := s.projectID
 	root := s.root
 	s.mu.Unlock()

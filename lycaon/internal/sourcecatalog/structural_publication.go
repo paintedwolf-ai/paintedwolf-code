@@ -546,7 +546,7 @@ func (c *Directories) AwaitSubtree(ctx context.Context, project string, root Roo
 	if err != nil {
 		return err
 	}
-	if store.policy.boundaryPath(dir, true) != "" {
+	if store.walkPolicy().boundaryPath(dir, true) != "" {
 		if err := c.observeDisclosedSubtree(ctx, store, normalizeDir(dir)); err != nil {
 			return err
 		}

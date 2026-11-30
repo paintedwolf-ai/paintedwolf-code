@@ -34,7 +34,7 @@ type sharedStructureFlight struct {
 func (c *sharedStructureCoordinator) beginOrJoin(ctx context.Context, s *indexStore) (*sharedStructureFlight, walkPolicy, bool) {
 	key, policy, ok := s.structureShareKey(ctx)
 	if !ok {
-		return nil, s.policy, false
+		return nil, s.walkPolicy(), false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -165,13 +165,11 @@ func (s *indexStore) isDrainedOrRetired() bool {
 }
 
 func (s *indexStore) refreshWalkPolicy(ctx context.Context) {
-	if s == nil || s.stores == nil || s.policy.includeDependencies || len(s.policy.selectedPaths) > 0 || !s.policy.isRootBase() {
+	if s == nil || s.stores == nil || !s.walkPolicy().followsRootPolicy() {
 		return
 	}
 	policy := s.stores.policyFor(ctx, s.root.Path).forRoot(s.root)
-	s.mu.Lock()
-	s.policy = policy
-	s.mu.Unlock()
+	s.updatedPolicy.Store(&policy)
 }
 
 func (s *indexStore) prepareSharedFullBuild(ctx context.Context, expected int64) (bool, *sharedStructureFlight, error) {
@@ -180,10 +178,8 @@ func (s *indexStore) prepareSharedFullBuild(ctx context.Context, expected int64)
 		return true, nil, err
 	}
 	flight, policy, leader := s.stores.sharedStructure.beginOrJoin(ctx, s)
-	if !s.policy.includeDependencies && len(s.policy.selectedPaths) == 0 && s.policy.isRootBase() {
-		s.mu.Lock()
-		s.policy = policy
-		s.mu.Unlock()
+	if s.walkPolicy().followsRootPolicy() {
+		s.updatedPolicy.Store(&policy)
 	}
 	if flight == nil {
 		return false, nil, nil

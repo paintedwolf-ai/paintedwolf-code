@@ -31,6 +31,7 @@ var (
 type structuralScanOptions struct {
 	explicitRoot       string
 	store              *indexStore
+	policy             walkPolicy
 	broker             *backgroundwork.Broker
 	spoolDir           string
 	epoch              repochange.Epoch
@@ -87,6 +88,9 @@ func scanStructure(ctx context.Context, root *os.Root, start string, options str
 	cache := newStructuralScanDirectoryCache(root, maxStructuralScanCachedDirectories)
 	defer cache.close()
 	options.directoryCache = cache
+	if options.store != nil {
+		options.policy = options.store.walkPolicy()
+	}
 	queue := newStructuralScanFrontier(ctx, root.Name(), options)
 	defer queue.close()
 	if err := queue.push([]string{start}); err != nil {
@@ -346,7 +350,7 @@ func structuralScanObservation(dir string, options structuralScanOptions) Direct
 }
 
 func structuralScanDescend(options structuralScanOptions, dir string) (bool, error) {
-	if options.store != nil && (!options.store.policy.selects(dir, true) || dir != options.explicitRoot && (options.store.policy.boundaryDir(dir) != "" || options.store.policy.rootOnDemand())) {
+	if options.store != nil && (!options.policy.selects(dir, true) || dir != options.explicitRoot && (options.policy.boundaryDir(dir) != "" || options.policy.rootOnDemand())) {
 		return false, nil
 	}
 	if options.descend == nil {

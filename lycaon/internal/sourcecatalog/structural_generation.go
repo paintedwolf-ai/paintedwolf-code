@@ -88,7 +88,7 @@ func newStructuralBuilder(store *indexStore, base *structuralGeneration) (*struc
 	if err != nil {
 		return nil, err
 	}
-	b := &structuralBuilder{policy: store.policy, metrics: store.structuralMetrics(), base: base, comparison: base, writer: writer,
+	b := &structuralBuilder{policy: store.walkPolicy(), metrics: store.structuralMetrics(), base: base, comparison: base, writer: writer,
 		cache: pagedview.NewCache[uint64, pagedview.RangePage[TreeItem]](256, 4<<20)}
 	var previous structuralDirectoryIndex
 	if base != nil {
