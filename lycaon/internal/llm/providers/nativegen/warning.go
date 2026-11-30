@@ -7,6 +7,7 @@ type memoryEnvelope struct {
 	PhysicalBytes              uint64
 	MaxContext, PrefillChunk   int
 	PeakBytes, MarginBytes     uint64
+	ColdWarningQualified       bool
 }
 
 func (p *Runtime) envelopesFor(artifact string, required int) (reuse, warning *memoryEnvelope) {
