@@ -321,12 +321,15 @@ def _open_coordinator(
     sid, pid, rid = _open_session(app, proj, posture=posture)
     app.request(f"/v1/sessions/{sid}/prompts", {"operation_id": str(uuid.uuid4()), "text": prompt_text})
     if with_progress:
-        _call_tool(
+        _, result, refusal = _call_tool(
             app,
             sid,
             "update_progress",
-            {"content": "## Progress\n- [ ] Execute worker slot\n- [ ] Verify outcome\n"},
+            {"replace": [{"label": "Execute worker slot"}, {"label": "Verify outcome"}]},
         )
+        if result.get("outcome") != "completed":
+            _finish_session(app, sid)
+            raise RuntimeError(f"Coordinator progress rejected: {refusal or result.get('outcome') or 'missing outcome'}")
     return sid, pid, rid
 
 
@@ -344,6 +347,8 @@ def _finish_session(app: Any, sid: str) -> None:
 
 
 def _extract_job_id(task_res: dict[str, Any]) -> str:
+    if task_res.get("outcome") != "completed":
+        return ""
     return str(
         (task_res.get("dispatch") or {}).get("worker_id")
         or ((task_res.get("invocation") or {}).get("evidence") or {}).get("owner_ref")
@@ -557,8 +562,12 @@ def _slot_w01_01_identity_and_session_isolation(ctx: SlotContext) -> dict[str, A
             "SELECT id FROM messages WHERE session_id=? AND tool_result_json LIKE '%alpha%' AND tool_result_json LIKE '%edit --path%'",
             (sid,),
         )
-        _check(checks, "worker_identity_committed", bool(wrow and wrow["child_session_id"] == run["child_sid"]), wrow)
-        _check(checks, "job_complete", bool(jrow and jrow["status"] == "complete"), jrow)
+        _check(checks, "worker_identity_committed", bool(wrow and wrow["child_session_id"] == run["child_sid"] != sid), wrow)
+        _check(checks, "job_complete", bool(jrow and jrow["status"] == "complete" and jrow["child_session_id"] == run["child_sid"]), jrow)
+        _check(checks, "child_commands_completed", len(run["cmd_results"]) == 2
+               and all(row["outcome"] == "completed" for row in run["cmd_results"]),
+               [{"outcome": row["outcome"], "code": row["code"]} for row in run["cmd_results"]])
+        _check(checks, "result_handle_issued", bool(run["result_handle"]), run["result_handle"])
         _check(checks, "child_messages_in_child_session", len(child_msgs) > 0, len(child_msgs))
         _check(checks, "no_child_tool_leak_to_parent", len(parent_leak) == 0, parent_leak)
         return {
@@ -584,6 +593,8 @@ def _slot_w01_02_primary_tree_isolation(ctx: SlotContext) -> dict[str, Any]:
         )
         post = hash_tree(proj)
         _check(checks, "primary_unchanged_before_promotion", pre == post, {"pre": pre, "post": post})
+        _check(checks, "child_edit_completed", len(run["cmd_results"]) == 2 and run["cmd_results"][-1]["outcome"] == "completed",
+               [{"outcome": row["outcome"], "code": row["code"]} for row in run["cmd_results"]])
         _check(checks, "result_handle_issued", bool(run["result_handle"]), run["result_handle"])
         return {
             "typed_result": {"job_id": run["job_id"], "result_handle": run["result_handle"]},
@@ -2356,7 +2367,10 @@ def main(argv: list[str] | None = None) -> int:
         "passed_count": summary["passed_count"],
         "failed_count": summary["failed_count"],
     }, indent=2))
-    return 0 if summary["failed_count"] == 0 else 1
+    return 0 if (
+        summary["observed_count"] > 0 and summary["failed_count"] == 0
+        and summary["product_source"].get("verified") is True
+    ) else 1
 
 
 if __name__ == "__main__":
