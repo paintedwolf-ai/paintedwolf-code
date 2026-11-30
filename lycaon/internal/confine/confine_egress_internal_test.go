@@ -647,6 +647,35 @@ func TestEgressPolicyReleasePreservesReplacementDeny(t *testing.T) {
 	}
 }
 
+func TestEgressResolverNilClearsHookWithoutOwningLaterResolver(t *testing.T) {
+	allow := func(context.Context, EgressCommand, egressproxy.Endpoint, *EgressDetectionCitation) bool {
+		return true
+	}
+	install := func(fn EgressResolver) func(context.Context) error {
+		release := SetEgressResolver(fn)
+		t.Cleanup(func() { testutil.FailErr(t, "clean up resolver registration", release(context.Background())) })
+		return release
+	}
+	oldRelease := install(allow)
+	if !HasEgressResolver() {
+		t.Fatal("active approval hook was not reported")
+	}
+	clearRelease := install(nil)
+	if HasEgressResolver() {
+		t.Fatal("clearing the approval hook left an active resolver")
+	}
+	currentRelease := install(allow)
+	testutil.FailErr(t, "drain old resolver", oldRelease(t.Context()))
+	testutil.FailErr(t, "drain clear registration", clearRelease(t.Context()))
+	if !HasEgressResolver() {
+		t.Fatal("draining earlier registrations cleared the replacement")
+	}
+	testutil.FailErr(t, "drain current resolver", currentRelease(t.Context()))
+	if HasEgressResolver() {
+		t.Fatal("draining the current registration left an active resolver")
+	}
+}
+
 func TestEgressResolverReleasePreservesReplacementAndDrainsApproval(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
