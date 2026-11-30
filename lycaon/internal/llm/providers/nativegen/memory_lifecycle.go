@@ -143,7 +143,13 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			err = child.beforeGrowth(child.memory, priority)
 			if err != nil && priority == inference.Foreground {
 				// Release our idle weights and prefix before waiting for competing work.
+				smaller, _ := p.loadWindow(minimum, nil, false)
+				resize := p.ContextWindow() > smaller
 				p.unload(work)
+				if resize {
+					release()
+					continue
+				}
 			}
 		}
 		if err == nil {
@@ -182,7 +188,7 @@ var ErrSelectionChanged = errors.New("native generation: model selection changed
 var ErrMemoryProbe = errors.New("native generation: macOS memory headroom is unavailable")
 
 func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, required uint64, deadline time.Time, warning *warningEnvelope) error {
-	ticks := time.NewTicker(memoryCheckInterval)
+	ticks := time.NewTicker(time.Second)
 	defer ticks.Stop()
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()

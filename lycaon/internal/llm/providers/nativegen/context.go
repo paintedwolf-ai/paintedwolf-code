@@ -9,16 +9,15 @@ import (
 )
 
 func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64, requested int, warning *warningEnvelope, underWarning bool) (command, error) {
-	minimum := min(4096, p.config.ContextLimit)
-	limits := command{Method: "inspect", ContextTokens: p.config.ContextLimit, PrefillChunk: p.config.PrefillChunk}
-	if underWarning && warning != nil {
-		limits.ContextTokens = min(limits.ContextTokens, warning.MaxContext)
+	highest, err := p.loadWindow(requested, warning, underWarning)
+	if err != nil {
+		return command{}, err
 	}
-	highest := limits.ContextTokens
-	if requested > highest {
-		return command{}, ErrContextCapacityExceeded
+	limits := command{Method: "inspect", ContextTokens: highest, PrefillChunk: p.config.PrefillChunk}
+	minimum := min(4096, highest)
+	if requested > 0 {
+		minimum = highest
 	}
-	minimum = min(highest, max(minimum, requested))
 	low, high := (minimum+255)/256, (highest-1)/256
 	var selected command
 	var selectedPlan resourcePlan
@@ -53,13 +52,7 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 			break
 		}
 		// Cache reservations increase monotonically in 256-token blocks.
-		if requested > 0 && limits.ContextTokens == highest {
-			// A cold generation only needs this request's rounded window.
-			limits.ContextTokens = low * 256
-			high = low
-		} else {
-			limits.ContextTokens = ((low + high) / 2) * 256
-		}
+		limits.ContextTokens = ((low + high) / 2) * 256
 	}
 	if selected.ContextTokens == 0 {
 		if minimumLiveBytes != 0 {
@@ -87,6 +80,25 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 	selected.Method = "load"
 	selected.DeviceBudgetBytes, selected.HostBudgetBytes = selectedPlan.DeviceReservationBytes, selectedPlan.HostReservationBytes
 	return selected, nil
+}
+
+// Explicit warming probes the largest feasible context. A measured request uses
+// its own rounded window because touching weights can change pressure before prefill.
+func (p *Runtime) loadWindow(requested int, warning *warningEnvelope, underWarning bool) (int, error) {
+	highest := p.config.ContextLimit
+	if requested > highest {
+		return 0, ErrContextCapacityExceeded
+	}
+	if underWarning && warning != nil {
+		highest = min(highest, warning.MaxContext)
+		if requested > highest {
+			return 0, &liveLoadError{reason: "the request exceeds the context measured under memory warning"}
+		}
+	}
+	if requested > 0 {
+		highest = min(highest, ((requested+255)/256)*256)
+	}
+	return highest, nil
 }
 
 func (p *Runtime) contextFits(plan resourcePlan) (bool, error) {
