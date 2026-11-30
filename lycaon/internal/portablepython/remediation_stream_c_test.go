@@ -274,7 +274,7 @@ func checkPythonEditorDraftAndAttachedRoot(t *testing.T, svc *portablepython.Ser
 		Identity: tools.InvocationIdentity{
 			ProjectID:  "proj-live-editor",
 			SessionID:  "sess-live-editor",
-			Agent:      "agent:coder",
+			Agent:      "implement",
 			ToolCallID: "call-live-editor",
 		},
 		Source: tools.InvocationSource{

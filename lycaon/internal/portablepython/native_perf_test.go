@@ -560,6 +560,12 @@ func TestPY06NativePerfWorkbookMatrix(t *testing.T) {
 		Summary:            summary,
 	}
 
+	recordWorkbookBenchReceipt(t, receipt)
+}
+
+func recordWorkbookBenchReceipt(t *testing.T, receipt workbookBenchReceipt) {
+	t.Helper()
+	summary := receipt.Summary
 	outJSON, err := json.MarshalIndent(receipt, "", "  ")
 	if err != nil {
 		t.Fatalf("marshal receipt: %v", err)
