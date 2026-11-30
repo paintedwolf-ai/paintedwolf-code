@@ -37,7 +37,7 @@ func checkRegistryAliasCapacity(t *testing.T) {
 		t.Fatal("registry decorators lost shared runtime identity")
 	}
 	plane := NewUtilityPlane()
-	ctx, release, err := plane.lanes.acquireBackground(t.Context(), modelcall.CapacityKey(background), true)
+	ctx, release, err := plane.lanes.acquire(t.Context(), modelcall.CapacityKey(background), true, UtilityClassBackground)
 	testutil.FailErr(t, "start background work", err)
 	defer release()
 	foregroundRelease, err := plane.acquireForeground(t.Context(), foreground)
