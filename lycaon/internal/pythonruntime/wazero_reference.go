@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -43,7 +44,7 @@ func newProcExitListenerFactory() experimental.FunctionListenerFactory {
 			if tr, ok := ctx.Value(procExitContextKey{}).(*procExitTracker); ok && tr != nil {
 				tr.called.Store(true)
 				if len(params) > 0 {
-					tr.code.Store(uint32(params[0]))
+					tr.code.Store(wasiWord(params[0]))
 				}
 			}
 		})
@@ -157,14 +158,14 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	}, nil
 }
 
-func (r *WazeroRuntime) meteredModule(_ context.Context) (wazero.CompiledModule, error) {
+func (r *WazeroRuntime) meteredModule(ctx context.Context) (wazero.CompiledModule, error) {
 	r.meteredOnce.Do(func() {
 		instrumented, err := InstrumentWasmFuel(r.wasmBytes)
 		if err != nil {
 			r.compiledMeteredErr = err
 			return
 		}
-		r.compiledMetered, r.compiledMeteredErr = r.rt.CompileModule(context.Background(), instrumented)
+		r.compiledMetered, r.compiledMeteredErr = r.rt.CompileModule(context.WithoutCancel(ctx), instrumented)
 	})
 	return r.compiledMetered, r.compiledMeteredErr
 }
@@ -249,7 +250,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	if err != nil {
 		return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
 	}
-	defer os.RemoveAll(invScratch)
+	defer func() { _ = os.RemoveAll(invScratch) }()
 
 	var stderrCapture bytes.Buffer
 	stderrTarget := io.Writer(&stderrCapture)
@@ -287,14 +288,18 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 				_, runErr = startFn.Call(execCtx)
 			}
 			if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
-				rem := int64(g.Get())
+				rem := signedWASI64(g.Get())
 				if rem < 0 {
-					meter.SetGuestWork(inv.Limits.MaxGuestWork + 1)
+					fuelUsed := inv.Limits.MaxGuestWork
+					if fuelUsed < math.MaxUint64 {
+						fuelUsed++
+					}
+					meter.SetGuestWork(fuelUsed)
 					latch.Trigger(TerminalStop{
 						Code:   StopWorkLimitExceeded,
 						Reason: fmt.Sprintf("guest work fuel exhausted (limit %d)", inv.Limits.MaxGuestWork),
 					})
-				} else {
+				} else if uint64(rem) <= inv.Limits.MaxGuestWork {
 					meter.SetGuestWork(inv.Limits.MaxGuestWork - uint64(rem))
 				}
 			}
@@ -312,7 +317,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		if mem := mod.Memory(); mem != nil {
 			peakPages = mem.Size() / 65536
 		}
-		_ = mod.Close(context.Background())
+		_ = mod.Close(context.WithoutCancel(execCtx))
 	}
 
 	res := &ExecutionResult{
@@ -349,8 +354,14 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("guest exited with %d unclosed workspace write descriptor(s)", unclosedWriteDescs))
 	}
 
-	if inv.Workspace != nil {
-		report, settleErr := inv.Workspace.Settle(context.Background(), res.CleanCompletion)
+	settleWazeroWorkspace(execCtx, inv.Workspace, res, latch)
+
+	return res, nil
+}
+
+func settleWazeroWorkspace(ctx context.Context, workspace WorkspaceAdapter, res *ExecutionResult, latch *StopLatch) {
+	if workspace != nil {
+		report, settleErr := workspace.Settle(context.WithoutCancel(ctx), res.CleanCompletion)
 		res.Settlement = report
 		if settleErr != nil {
 			res.CleanCompletion = false
@@ -372,8 +383,10 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 			}
 		}
 	}
+}
 
-	return res, nil
+func wasiClockResolution(nanos int64) sys.ClockResolution {
+	return sys.ClockResolution(min(max(1, nanos), math.MaxUint32)) // #nosec G115 -- Clamp to the supported ABI range.
 }
 
 func (r *WazeroRuntime) buildModuleConfig(
@@ -393,11 +406,11 @@ func (r *WazeroRuntime) buildModuleConfig(
 		WithRandSource(r.entropy.Reader()).
 		WithWalltime(func() (sec int64, nsec int32) {
 			now := r.clock.Now()
-			return now.Unix(), int32(now.Nanosecond())
-		}, sys.ClockResolution(r.clock.WallResolutionNanos())).
+			return now.Unix(), int32(now.Nanosecond()) // #nosec G115 -- A time.Time nanosecond field is always below 1e9.
+		}, wasiClockResolution(r.clock.WallResolutionNanos())).
 		WithNanotime(func() int64 {
 			return r.clock.MonotonicNanos()
-		}, sys.ClockResolution(r.clock.MonotonicResolutionNanos())).
+		}, wasiClockResolution(r.clock.MonotonicResolutionNanos())).
 		WithNanosleep(func(ns int64) {
 			if ns <= 0 {
 				return
@@ -532,7 +545,7 @@ func AuditModuleImports(ctx context.Context, wasmBytes []byte, policy []WasmImpo
 		return nil, fmt.Errorf("audit module imports: empty wasm binary")
 	}
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter())
-	defer rt.Close(ctx)
+	defer func() { _ = rt.Close(context.WithoutCancel(ctx)) }()
 
 	compiled, err := rt.CompileModule(ctx, wasmBytes)
 	if err != nil {
