@@ -79,10 +79,9 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
       );
     case "outside-section":
       return (
-        <p class="den-files-tree__section" data-testid="files-tree-outside-section"
-          style={{ "padding-left": treeIndent(props.row.depth, ctx.fold()) }}>
-          Outside project
-        </p>
+        <h3 class="den-files-tree__section" data-testid="files-tree-outside-section">
+          <span>Outside project</span>
+        </h3>
       );
   }
 }

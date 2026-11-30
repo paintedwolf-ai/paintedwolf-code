@@ -296,16 +296,29 @@
 
 /* Heads the chat's locations after the project's folders. */
 .den-files-tree__section {
+  box-sizing: border-box;
   height: 26px;
   margin: 0;
+  padding: 6px 4px 0;
   display: flex;
   align-items: center;
-  box-shadow: inset 0 1px 0 var(--den-border);
+  gap: 8px;
   color: var(--den-text-muted);
-  font-size: var(--text-den-hint);
-  white-space: nowrap;
+  font-size: var(--text-den-caption);
+  font-weight: 600;
+}
+
+.den-files-tree__section > span {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.den-files-tree__section::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--den-line);
 }
 
 /* Pills yield before a location's name does. */
