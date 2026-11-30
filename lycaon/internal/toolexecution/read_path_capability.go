@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func (e *Boundary) preflightReadPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
@@ -133,27 +134,25 @@ func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[
 }
 
 func (e *Boundary) preflightNativeControlPlaneReads(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
-	if !tc.NativeControlPlaneReadIdentity().NativeRead || len(tc.Invocation.NativeStages) != 1 {
-		return nil
-	}
-	argv := tc.Invocation.NativeStages[0].Argv
-	if len(argv) < 2 {
+	if e.readPathPreflight == nil {
 		return nil
 	}
 	named := map[string]bool{}
-	for _, operand := range argv[1:] {
-		if path := tc.ExactControlPlaneReadPath(ctx, operand); path != "" {
+	for _, path := range exactNativeReadOperands(ctx, *tc) {
+		if !projectpaths.IsExactHostSpillRead(*tc, path) {
 			named[path] = true
 		}
 	}
-	seen := map[string]bool{}
+	if len(named) == 0 {
+		return nil
+	}
 	for _, target := range nativePathTargetsFromArgs(args) {
 		path := target.Path
-		if target.Write || seen[path] || !named[path] ||
+		if target.Write || !named[path] ||
 			!confine.ControlPlanePathDenied(path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
 			continue
 		}
-		seen[path] = true
+		delete(named, path)
 		if err := e.authorizeReadPath(ctx, tool, args, tc, path); err != nil {
 			return err
 		}
@@ -161,11 +160,35 @@ func (e *Boundary) preflightNativeControlPlaneReads(ctx context.Context, tool st
 	return nil
 }
 
+func exactNativeReadOperands(ctx context.Context, tc tools.ToolContext) []string {
+	if !tc.NativeControlPlaneReadIdentity().NativeRead || len(tc.Invocation.NativeStages) != 1 {
+		return nil
+	}
+	argv := tc.Invocation.NativeStages[0].Argv
+	if len(argv) < 2 {
+		return nil
+	}
+	var paths []string
+	for _, operand := range argv[1:] {
+		if path := tc.ExactControlPlaneReadPath(ctx, operand); path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
 func withReviewedNativeControlPlaneReads(ctx context.Context, tc tools.ToolContext) context.Context {
 	identity := tc.NativeControlPlaneReadIdentity()
 	var paths []string
 	for _, permit := range tc.Files.ControlPlanePermits {
 		if path := permit.NativeReadPath(identity); path != "" {
+			paths = append(paths, path)
+		}
+	}
+	// Project spills have their own exact native read door. The approval
+	// gate still evaluates explicit deny rules against the original action.
+	for _, path := range exactNativeReadOperands(ctx, tc) {
+		if projectpaths.IsExactHostSpillRead(tc, path) {
 			paths = append(paths, path)
 		}
 	}
