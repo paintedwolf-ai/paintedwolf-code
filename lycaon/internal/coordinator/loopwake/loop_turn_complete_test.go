@@ -228,8 +228,19 @@ func containsWaitTrigger(triggers []WaitTrigger, want WaitTrigger) bool {
 	return false
 }
 
+func stopObligationRetryTimers(t *testing.T, waits *Waits) {
+	t.Helper()
+	t.Cleanup(func() {
+		waits.StopSleepTimers()
+		if err := waits.WaitSleepTimers(context.Background()); err != nil {
+			t.Errorf("drain workflow obligation timers: %v", err)
+		}
+	})
+}
+
 func TestOnTurnCompleteObligationsOpenArmsWorkflowRetry(t *testing.T) {
 	loop := NewLoopEngine()
+	stopObligationRetryTimers(t, loop.Waits)
 	loop.SetDeps(LoopDeps{
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-oblig"}, nil
@@ -262,6 +273,7 @@ func TestOnTurnCompleteObligationsOpenArmsWorkflowRetry(t *testing.T) {
 
 func TestOnTurnCompleteObligationsOpenAppliesToUserTurns(t *testing.T) {
 	loop := NewLoopEngine()
+	stopObligationRetryTimers(t, loop.Waits)
 	loop.SetDeps(LoopDeps{
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-oblig-user"}, nil
