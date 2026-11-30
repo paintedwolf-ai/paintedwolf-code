@@ -11,33 +11,21 @@ import (
 )
 
 type requestAdmission struct {
-	prepared *preparedPrompt
-	deadline time.Time
+	selection modelstore.Selection
+	prepared  *preparedPrompt
+	deadline  time.Time
 }
 
 // acquireGeneration waits for transient memory pressure without holding the
 // runtime gate, so a person can cancel the turn or change the selection.
 func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, maximum int, priority inference.Priority, timing *attemptTiming, a *requestAdmission, begin func(context.Context, measuredResult) (*progressCursor, error)) (context.Context, func(), *progressCursor, error) {
 	for {
-		work, release, err := p.acquireRequest(ctx, priority)
+		work, release, err := a.acquirePrompt(ctx, p, model, render, priority)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		if timing != nil {
 			timing.acquired = time.Now()
-		}
-		if a.prepared == nil {
-			a.prepared, err = p.preflight(work, model, render)
-		} else {
-			var current modelstore.Selection
-			current, err = p.config.ModelStore.Selection()
-			if err == nil && !sameSelection(current, a.prepared.selection) {
-				err = ErrSelectionChanged
-			}
-		}
-		if err != nil {
-			release()
-			return nil, nil, nil, err
 		}
 		prepared := a.prepared
 		minimum := prepared.measurement.InputTokens + maximum
@@ -88,13 +76,16 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 }
 
 func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(), reason error, capacity *liveLoadError, warning *warningEnvelope) error {
+	prior := p.readiness.Load()
 	waiting := p.publishWaitingForMemory(reason)
 	release()
 	if a.deadline.IsZero() {
 		a.deadline = time.Now().Add(foregroundMemoryWait)
 	}
-	err := p.waitForLiveMemory(ctx, a.prepared.selection, capacity, a.deadline, warning)
-	if err != nil {
+	err := p.waitForLiveMemory(ctx, a.selection, capacity, a.deadline, warning)
+	if err == nil {
+		p.readiness.CompareAndSwap(waiting, prior)
+	} else {
 		state := ReadinessState("idle")
 		switch {
 		case errors.Is(err, ErrMemoryPressureTimeout):
@@ -135,7 +126,12 @@ func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Se
 			if !sameSelection(current, selection) {
 				return ErrSelectionChanged
 			}
-			available, _, err := p.loadBudget(warning, 0)
+			var available uint64
+			if capacity.renderer {
+				available, err = p.rendererBudget()
+			} else {
+				available, _, err = p.loadBudget(warning, 0)
+			}
 			if errors.Is(err, ErrMemoryProbe) {
 				probeFailures++
 				if probeFailures >= 3 {

@@ -3,6 +3,7 @@ package nativegen
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,7 +131,7 @@ func TestWindowFitsActualRequestAndDefersUncalibratedWarningSize(t *testing.T) {
 func TestWaitingForegroundRejectsReplacementDuringSustainedPressure(t *testing.T) {
 	p, r := fixtureProviderBackend(t, "mlx")
 	r.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{Pressure: inference.PressureCritical}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: inference.PressureCritical}, nil
 	}
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
 	done := make(chan error, 1)
@@ -185,5 +186,29 @@ func TestPrefillReleasesModelAndResumesOnceBeforeSampling(t *testing.T) {
 				t.Fatalf("repeated failure left a resident or stale readiness: %v, %+v", err, r.Readiness())
 			}
 		})
+	}
+}
+
+func TestColdRendererWaitsForCPUHeadroomAndMeasuresDuringWarning(t *testing.T) {
+	p, r := fixtureProviderBackend(t, "mlx")
+	var available atomic.Uint64
+	available.Store(liveLoadHeadroomBytes + startupHostBytes - 1)
+	r.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: available.Load(), Pressure: inference.PressureWarning}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	result := make(chan modelcall.RequestBudget, 1)
+	go func() { result <- p.RequestBudget(t.Context(), req) }()
+	testutil.WaitFor(t, "defer the CPU renderer", func() bool { return r.Readiness().State == "insufficient_memory" })
+	_, release, err := r.acquire(t.Context())
+	testutil.FailErr(t, "acquire runtime gate during CPU wait", err)
+	if r.config.HostMemory.Snapshot().ReservedBytes != 0 || r.loaded != nil {
+		t.Fatal("waiting renderer retained resources")
+	}
+	release()
+	available.Add(1)
+	budget := <-result
+	if budget.Err != nil || !budget.Exact || budget.Input != 3 || r.generation != 0 || r.Readiness().State != "idle" {
+		t.Fatalf("cold CPU measurement under a persistent warning: %+v, runtime=%+v", budget, r.Readiness())
 	}
 }

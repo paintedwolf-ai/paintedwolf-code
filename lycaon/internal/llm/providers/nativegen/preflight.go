@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/inference/driverenv"
 	"github.com/lycaon/lycaon/internal/modelstore"
 )
@@ -61,15 +63,26 @@ func (p *Runtime) preflight(ctx context.Context, model string, render renderRequ
 		measured, err = p.measureCold(ctx, lease, artifact, body)
 	}
 	if err != nil {
-		return nil, err
+		return &preparedPrompt{selection: selection}, err
 	}
 	p.prepared = &preparedPrompt{artifact: artifact, selection: selection, key: key, generation: p.generation, measurement: measured}
 	return p.prepared, nil
 }
 
 func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, artifact string, body []byte) (measuredResult, error) {
+	need := &liveLoadError{reason: "waiting for memory to measure the prompt", renderer: true, host: startupHostBytes, required: startupHostBytes}
+	available, err := p.rendererBudget()
+	if err != nil {
+		return measuredResult{}, err
+	}
+	if available < need.required {
+		return measuredResult{}, need
+	}
 	reservation, err := p.config.HostMemory.Reserve(startupHostBytes)
 	if err != nil {
+		if errors.Is(err, inference.ErrCapacity) && startupHostBytes <= p.config.HostMemory.Snapshot().CapacityBytes {
+			return measuredResult{}, need
+		}
 		return measuredResult{}, err
 	}
 	defer reservation.Release()
@@ -95,4 +108,14 @@ func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, arti
 		return measuredResult{}, err
 	}
 	return measured, measured.validate()
+}
+
+// Cold measurement touches CPU pages and exits before model admission. It can
+// run during a pressure warning when those pages leave the emergency margin.
+func (p *Runtime) rendererBudget() (uint64, error) {
+	if p.config.Backend != "mlx" {
+		return math.MaxUint64, nil
+	}
+	m, err := p.systemMemory()
+	return m.AvailableBytes - min(m.AvailableBytes, liveLoadHeadroomBytes), err
 }
