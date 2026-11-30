@@ -77,3 +77,28 @@ func TestTransientWarningAfterLoadKeepsWeightsWithoutAllocating(t *testing.T) {
 		t.Fatalf("reply=%q, generations=%d, begin checks=%d", res.Content, r.generation, begins)
 	}
 }
+
+func TestResidentWarningTurnUsesTheLoadedRevision(t *testing.T) {
+	p, r := fixtureProviderBackend(t, "mlx")
+	active, err := r.config.ModelStore.Active()
+	testutil.FailErr(t, "read selected artifact", err)
+	id, err := runtimeArtifactID(active[DefaultModelID+"/mlx"])
+	testutil.FailErr(t, "identify selected artifact", err)
+	r.memoryEnvelopes = []memoryEnvelope{{Artifact: id, PrefillChunk: r.config.PrefillChunk,
+		MaxContext: 4096, PeakBytes: 256 << 20, MarginBytes: 1 << 30}}
+	pressure := inference.PressureNormal
+	r.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: pressure}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	_, err = p.Complete(t.Context(), req)
+	testutil.FailErr(t, "load under normal pressure", err)
+	r.loaded.process.memory = memoryObservation{AllocatedDeviceBytes: 128 << 20}
+	pressure = inference.PressureWarning
+	req.Messages = append(req.Messages, api.Message{Role: api.MessageRoleAssistant, Content: "4"}, api.Message{Role: api.MessageRoleUser, Content: "Repeat"})
+	result, err := p.Complete(t.Context(), req)
+	testutil.FailErr(t, "answer follow-up under warning", err)
+	if result.Content != "4" || r.generation != 1 {
+		t.Fatalf("follow-up=%q, generations=%d", result.Content, r.generation)
+	}
+}
