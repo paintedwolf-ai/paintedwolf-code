@@ -15,6 +15,7 @@ import os
 import pathlib
 import platform
 import subprocess
+import tempfile
 import time
 import urllib.request
 from typing import Any
@@ -110,7 +111,14 @@ def _send_owned_keystrokes(owned_pid: int, key_codes: list[int]) -> list[dict[st
     time.sleep(0.4)
 
     for code in key_codes:
-        rc, _, err = _osascript(f'tell application "System Events" to key code {int(code)}')
+        script = (
+            'tell application "System Events"\n'
+            f'  set ownedProcess to first process whose unix id is {owned_pid}\n'
+            '  if not (frontmost of ownedProcess) then error "Owned process lost focus"\n'
+            f'  key code {int(code)}\n'
+            'end tell'
+        )
+        rc, _, err = _osascript(script)
         executed.append({"step": "key_code", "code": int(code), "returncode": rc, "stderr": err})
         if rc != 0:
             raise RuntimeError(f"failed to send key code {code} to owned process {owned_pid}: {err}")
@@ -121,24 +129,27 @@ def _send_owned_keystrokes(owned_pid: int, key_codes: list[int]) -> list[dict[st
 def capture_owned_window_screenshot(window_id: int, dest_path: pathlib.Path, *, timeout: float = 15.0) -> dict[str, Any]:
     """Capture ONLY the owned CGWindowID (`screencapture -l <window_id> -o -x`)."""
     dest_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        proc = subprocess.run(
-            ["screencapture", "-l", str(int(window_id)), "-o", "-x", str(dest_path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=timeout,
-        )
-        stderr = proc.stderr.strip()
-        rc = proc.returncode
-    except subprocess.TimeoutExpired:
-        stderr = "screencapture_timeout"
-        rc = -1
+    size = 0
+    with tempfile.TemporaryDirectory(dir=dest_path.parent, prefix=".native-screenshot-") as temp:
+        captured = pathlib.Path(temp) / dest_path.name
+        try:
+            proc = subprocess.run(
+                ["screencapture", "-l", str(int(window_id)), "-o", "-x", str(captured)],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+            stderr = proc.stderr.strip()
+            if proc.returncode == 0 and captured.is_file() and (size := captured.stat().st_size) > 0:
+                captured.replace(dest_path)
+        except subprocess.TimeoutExpired:
+            stderr = "screencapture_timeout"
     return {
         "window_id": int(window_id),
         "path": str(dest_path),
-        "captured": rc == 0 and dest_path.is_file() and dest_path.stat().st_size > 0,
-        "bytes": dest_path.stat().st_size if dest_path.is_file() else 0,
+        "captured": size > 0,
+        "bytes": size,
         "stderr": stderr,
     }
 
@@ -206,13 +217,14 @@ def run_macos_native_den(
             env["LYCAON_E2E_API_URL"] = api_url
             env["LYCAON_E2E_TOKEN"] = token
             # Use documented `./task den:app -- --debug --no-devtools --open` isolated launch route.
-            den_proc = subprocess.Popen(
-                ["./task", "den:app", "--", "--debug", "--no-devtools", "--open"],
-                cwd=str(REPO_ROOT),
-                env=env,
-                stdout=(out / "den-app.log").open("wb"),
-                stderr=subprocess.STDOUT,
-            )
+            with (out / "den-app.log").open("wb") as log:
+                den_proc = subprocess.Popen(
+                    ["./task", "den:app", "--", "--debug", "--no-devtools", "--open"],
+                    cwd=str(REPO_ROOT),
+                    env=env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                )
             owned_pid = den_proc.pid
             time.sleep(5.0)
 
@@ -251,7 +263,22 @@ def run_macos_native_den(
             })
 
         # Verify target fixture session exists on the attached API before driving input.
-        session_before = _api_readback(api_url, token, f"/v1/sessions/{session_id}")
+        try:
+            session_before = _api_readback(api_url, token, f"/v1/sessions/{session_id}")
+        except (OSError, ValueError):
+            session_before = None
+        if not isinstance(session_before, dict) or session_before.get("id") != session_id:
+            return _write_receipt(out, {
+                "schema": "wea-native-den-macos-v1",
+                "seat": "macos-native-den",
+                "status": "blocked",
+                "blocked_reason": "fixture_session_readback_mismatch",
+                "owned_pid": owned_pid,
+                "owned_window_id": window_id,
+                "fixture_session_id": session_id,
+                "provenance": prov,
+                "passed": False,
+            })
         focus_before = _read_focused_element(owned_pid)
         try:
             keyboard_log = _send_owned_keystrokes(owned_pid, [48, 48, 53])  # Tab, Tab, Escape
@@ -276,7 +303,6 @@ def run_macos_native_den(
         focus_transition_observed = bool(focus_before and focus_after and focus_after != focus_before)
         passed = bool(
             screenshot["captured"]
-            and session_before.get("id") == session_id
             and session_after.get("id") == session_id
             and focus_transition_observed
         )
@@ -384,14 +410,14 @@ def run_macos_tauri_native(
         env["LYCAON_E2E_TOKEN"] = token
         env["LYCAON_API_TOKEN"] = token
 
-    log_fh = (out / "tauri-app.log").open("w", encoding="utf-8")
-    proc = subprocess.Popen(
-        [str(app_path)],
-        cwd=str(REPO_ROOT),
-        env=env,
-        stdout=log_fh,
-        stderr=subprocess.STDOUT,
-    )
+    with (out / "tauri-app.log").open("w", encoding="utf-8") as log:
+        proc = subprocess.Popen(
+            [str(app_path)],
+            cwd=str(REPO_ROOT),
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
     try:
         deadline = time.monotonic() + startup_timeout_s
         window_id: int | None = None
@@ -513,4 +539,3 @@ def run_macos_tauri_native(
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-        log_fh.close()
