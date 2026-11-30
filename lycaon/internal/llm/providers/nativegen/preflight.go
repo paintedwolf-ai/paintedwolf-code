@@ -124,5 +124,15 @@ func (p *Runtime) rendererBudget() (uint64, error) {
 		return math.MaxUint64, nil
 	}
 	m, err := p.systemMemory()
-	return m.AvailableBytes - min(m.AvailableBytes, liveLoadHeadroomBytes), err
+	if err != nil {
+		return 0, err
+	}
+	available := m.AvailableBytes - min(m.AvailableBytes, liveLoadHeadroomBytes)
+	if m.Pressure == inference.PressureCritical {
+		return 0, &liveLoadError{
+			phase: "measure", pressure: "critical", reason: "macOS is under critical memory pressure; waiting to measure the prompt",
+			renderer: true, host: startupHostBytes, required: startupHostBytes, available: &available,
+		}
+	}
+	return available, nil
 }
