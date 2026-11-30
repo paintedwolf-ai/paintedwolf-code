@@ -5,11 +5,13 @@ from __future__ import annotations
 import copy
 from contextlib import closing
 import hashlib
+import io
 import json
 import pathlib
 import sqlite3
 import tempfile
 import unittest
+import urllib.error
 from collections import Counter
 from typing import Any
 from unittest.mock import Mock, patch
@@ -29,6 +31,7 @@ from wea.tb07_sidecar_runner import (
     TB07_SIDECAR_SLOT_SPECS,
     _build_receipt,
     _call_with_checkpoint_inspect,
+    _try_stale_approval,
 )
 
 
@@ -463,3 +466,26 @@ class TestTB07InProcManifestAndSidecarRunner(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTB07StaleApprovalReceipt(unittest.TestCase):
+    def test_transport_failure_is_not_a_stale_approval_refusal(self) -> None:
+        app = Mock()
+        app.request.side_effect = urllib.error.URLError("fixture disconnected")
+        with self.assertRaises(urllib.error.URLError):
+            _try_stale_approval(app, "session", "checkpoint", "original-option")
+
+    def test_reports_actual_decision_status_and_submits_original_option(self) -> None:
+        app = Mock()
+        path = "/v1/sessions/session/checkpoints/checkpoint"
+        decline = {"code": "checkpoint_not_pending"}
+        app.request.side_effect = urllib.error.HTTPError(path, 409, "Conflict", {}, io.BytesIO(json.dumps(decline).encode()))
+        self.assertEqual(_try_stale_approval(app, "session", "checkpoint", "original-option"), (409, decline))
+        app.request.assert_called_once_with(path, {"kind": "tool_approval", "action": "approve", "option_id": "original-option"})
+
+    def test_success_and_untyped_http_error_stay_distinct(self) -> None:
+        app = Mock()
+        app.request.return_value = {"status": "approved"}
+        self.assertEqual(_try_stale_approval(app, "session", "checkpoint", "original-option"), (200, {"status": "approved"}))
+        app.request.side_effect = urllib.error.HTTPError("/", 502, "Bad Gateway", {}, io.BytesIO(b"proxy error"))
+        self.assertEqual(_try_stale_approval(app, "session", "checkpoint", "original-option"), (502, "proxy error"))

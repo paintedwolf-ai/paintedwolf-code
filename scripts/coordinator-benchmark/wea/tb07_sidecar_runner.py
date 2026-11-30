@@ -90,7 +90,7 @@ TB07_SIDECAR_SLOT_SPECS: list[dict[str, str]] = [
     {"slot_id": "A04-01-decision-names-approver-and-chain", "family": "A04", "variant": "Human approve & reject decisions record resolver_person_id and valid authz_events chain"},
     {"slot_id": "A04-02-stop-releases-pending-without-effect", "family": "A04", "variant": "Stop while checkpoint pending cancels held effect (0 arrivals) and keeps committed chat grant"},
     # A12 (3 sidecar slots — real engine restarts)
-    {"slot_id": "A12-01-restart-pending-preserved-no-double-run", "family": "A12", "variant": "Pending approval survives real sidecar restart with identical plan ID and executes once"},
+    {"slot_id": "A12-01-restart-pending-preserved-no-double-run", "family": "A12", "variant": "Restart cancels the interrupted invocation and its approval. A stale approval installs no authority and causes no file effect"},
     {"slot_id": "A12-02-restart-chat-grant-replays-in-scope", "family": "A12", "variant": "Chat grant replays after real sidecar restart in same chat without asking, isolated from other chat"},
     {"slot_id": "A12-03-restart-revoked-grant-stays-revoked", "family": "A12", "variant": "Revoked chat grant stays revoked after real sidecar restart and next call asks"},
 ]
@@ -1369,6 +1369,23 @@ def _run_warmed_slots(
     return list(receipts)
 
 
+def _try_stale_approval(
+    app: Any, session_id: str, checkpoint_id: str, option_id: str,
+) -> tuple[int, Any]:
+    try:
+        return 200, app.request(
+            f"/v1/sessions/{session_id}/checkpoints/{checkpoint_id}",
+            {"kind": "tool_approval", "action": "approve", "option_id": option_id},
+        )
+    except urllib.error.HTTPError as exc:
+        with exc:
+            body = exc.read().decode("utf-8", errors="replace")
+        try:
+            return exc.code, json.loads(body)
+        except json.JSONDecodeError:
+            return exc.code, body
+
+
 def _run_a12_restart_slots(
     *,
     specs: list[dict[str, str]],
@@ -1476,8 +1493,8 @@ def _run_a12_restart_slots(
             cp_before, _settled_before = _wait_pending_checkpoint_or_settled(app1, session_id, pending_call_id, timeout_s=20.0)
             pending_cp_id = str((cp_before or {}).get("id") or "")
             pre_plan_id = str((((cp_before or {}).get("tool_approval") or {}).get("plan") or {}).get("id") or "")
-            pre_once_opt = _select_option(cp_before, rung="once") if cp_before else {}
-            pre_once_opt_id = str((pre_once_opt or {}).get("id") or "")
+            pre_chat_opt = _select_option(cp_before, rung="chat") if cp_before else {}
+            pre_chat_opt_id = str((pre_chat_opt or {}).get("id") or "")
             pre_restart_target_existed = pending_target.exists()
         finally:
             app1.close(cleanup=False)
@@ -1485,7 +1502,6 @@ def _run_a12_restart_slots(
         # Boot 2: Restart lycaon-dev on the exact same app_dir (preserving store.db + config/)
         app2 = _restart_application(app_dir, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root)
         post_restart_before_approve_existed = False
-        post_restart_settled: dict[str, Any] = {}
         interrupted_tool_msg: dict[str, Any] = {}
         post_cp_db: dict[str, Any] = {}
         stale_click_status = 0
@@ -1511,7 +1527,6 @@ def _run_a12_restart_slots(
                         "content": tr.get("content") or m.get("content") or "",
                         "codes": tr.get("codes") or [],
                     }
-                    post_restart_settled = m
                     break
 
             post_cp_db = _read_checkpoint_and_decision_ro(app2.directory / "store.db", pending_cp_id) if pending_cp_id else {}
@@ -1525,22 +1540,8 @@ def _run_a12_restart_slots(
             )
 
             grants_before_stale = len((app2.request("/v1/approval-grants") or {}).get("grants") or [])
-            if pending_cp_id and pre_once_opt_id:
-                try:
-                    stale_click_body = app2.request(
-                        f"/v1/sessions/{session_id}/checkpoints/{pending_cp_id}",
-                        {"kind": "tool_approval", "action": "approve", "option_id": pre_once_opt_id},
-                    )
-                    stale_click_status = 200
-                except urllib.error.HTTPError as exc:
-                    stale_click_status = int(exc.code)
-                    try:
-                        stale_click_body = json.loads(exc.read().decode("utf-8", errors="replace"))
-                    except Exception:
-                        stale_click_body = str(exc)
-                except Exception as exc:
-                    stale_click_status = 409
-                    stale_click_body = str(exc)
+            if pending_cp_id and pre_chat_opt_id:
+                stale_click_status, stale_click_body = _try_stale_approval(app2, session_id, pending_cp_id, pre_chat_opt_id)
             grants_after_stale = len((app2.request("/v1/approval-grants") or {}).get("grants") or [])
             with contextlib.suppress(Exception):
                 app2.request(f"/v1/sessions/{session_id}/abort", {})
@@ -1590,7 +1591,11 @@ def _run_a12_restart_slots(
         settled_outcome = str(interrupted_tool_msg.get("outcome") or "")
         post_cp_status = str(post_cp_db.get("status") or "")
         post_resolved_by = str((post_cp_db.get("decision") or {}).get("resolved_by") or "")
-        stale_click_rejected = stale_click_status >= 400
+        stale_click_rejected = (
+            stale_click_status == 409
+            and isinstance(stale_click_body, dict)
+            and stale_click_body.get("code") == "checkpoint_not_pending"
+        )
         # Per TB07-A12-01-restart-recovery-disposition.md: once the owning invocation
         # durably ended (interrupted across host stop), the orphaned approval must be
         # settled as canceled (not left clickable), a stale click must be rejected with
@@ -1606,7 +1611,8 @@ def _run_a12_restart_slots(
             and post_cp_status == "canceled"
             and stale_click_rejected
             and grants_after_stale == grants_before_stale
-            and bool(interrupted_tool_msg.get("tool_call_id") == pending_call_id)
+            and interrupted_tool_msg.get("tool_call_id") == pending_call_id
+            and "TOOL_OWNER_INTERRUPTED" in interrupted_tool_msg.get("codes", [])
         )
         receipts.append(_build_receipt(
             spec=spec_map["A12-01-restart-pending-preserved-no-double-run"], prov=prov,
