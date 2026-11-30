@@ -86,7 +86,7 @@ export function WalkGitReview(props: Props) {
       const projectId = props.projectId;
       const changeId = props.step.change.id;
       const opts = requestOptions();
-      return client ? {
+      return client && props.step.change.to_commit ? {
         client, projectId, changeId, opts,
         key: JSON.stringify([projectId, opts.sessionId ?? "", changeId, opts.movement ?? null, opts.parent ?? null]),
         scope: JSON.stringify([projectId, opts.sessionId ?? "", changeId]),
@@ -157,7 +157,7 @@ export function WalkGitReview(props: Props) {
       return same ? prior : { path, files };
     });
   }, []);
-  const message = () => review()?.commit.message ?? props.step.change.detail ?? gitChangeTitle(props.step.change);
+  const message = () => review()?.commit.message ?? (props.step.change.detail || gitChangeTitle(props.step.change));
   const copy = async (value: string) => {
     try { await writeClipboardText(value); setCopyStatus("Commit ID copied."); }
     catch { setCopyStatus("The commit ID could not be copied."); }
@@ -173,6 +173,7 @@ export function WalkGitReview(props: Props) {
           <h1 class="den-walk-page__title" data-testid="walk-page-title">{message().split("\n")[0] || "Commit without a message"}</h1>
         </div>
       </header>
+      <Show when={!props.step.change.to_commit}><p class="den-walk-page__note">No destination commit was recorded.</p></Show>
       <Show when={message().includes("\n")}>
         <details class="den-git-review__message"><summary><span class="den-disclosure-caret" aria-hidden="true" />Full commit message</summary><pre>{message()}</pre></details>
       </Show>

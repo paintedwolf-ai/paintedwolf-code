@@ -38,6 +38,16 @@ func TestProgressNotesKeepTheirReceiptHandle(t *testing.T) {
 	}
 }
 
+func TestPathlessNotePresentationKeepsGroundedHandlesInPlace(t *testing.T) {
+	got := guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
+		Text:     "Results (reported by [command#4, task#1]) refer to [read#3:42].",
+		Evidence: midTurnLedger(), CitationsRequired: true,
+	})
+	if got.Content != "Results (reported by command#4, task#1) refer to [a.go:42](a.go#L42)." {
+		t.Fatalf("note = %q", got.Content)
+	}
+}
+
 func TestAuditMidTurnNote(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("Worker one finished its survey. ", 40) + "\n\n" + strings.Repeat("Worker two is still running. ", 40)
@@ -62,7 +72,7 @@ func TestAuditMidTurnNote(t *testing.T) {
 		{name: "AC-MID-04 uncited after observations withholds", text: "Still looking.", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: guidance.MidTurnNoteUngroundedCode},
 		{name: "AC-MID-05 invalid citation withholds and charges", text: "See [read#99:1].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: guidance.MidTurnNoteHandleUngroundCode, friction: true},
 		{name: "AC-MID-05 uncovered range withholds", text: "See [read#3:42-99].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: guidance.MidTurnNoteHandleUngroundCode, friction: true},
-		{name: "AC-MID-06 dispatch receipt after reads, no length cap", text: "Dispatched the worker [task#1].\n\n" + long, ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "Worker two", absent: "task#1", traced: true},
+		{name: "AC-MID-06 dispatch receipt after reads, no length cap", text: "Dispatched the worker [task#1].\n\n" + long, ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "worker task#1.", traced: true},
 		{name: "AC-MID-06 survey handle keeps existence semantics", text: "The package exists [list#2].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
 		{name: "AC-MID-06 command receipt", text: "Tests ran [command#4].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
 		{name: "AC-MID-12 unknown artifact withholds without friction", text: "Screenshot [read#3:42] [artifact:" + midTurnArtifact + "].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: guidance.MidTurnNoteArtifactCode},

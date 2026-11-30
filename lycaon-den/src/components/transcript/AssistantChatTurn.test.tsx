@@ -174,15 +174,15 @@ describe("AssistantChatTurn ordinary completion", () => {
 });
 
 describe("AssistantChatTurn agent note", () => {
-  it("renders a grounded agent_note unlabelled with its citation chicklet", () => {
+  it("renders the bound command handle inline in a reopened progress note", () => {
     const messages = [
       groundedMessage({
         kind: "agent_note",
         completion_report: undefined,
-        content: "Auth lives in middleware.go.",
+        content: "As reported by command#23.",
         grounding: {
           traced: true,
-          cited_evidence: [{ path: "middleware.go", line: 12 }],
+          cited_evidence: [{ handle: "command#23", verdict: "traced" as const }],
           checks: [
             {
               id: "path_citations",
@@ -202,7 +202,7 @@ describe("AssistantChatTurn agent note", () => {
         item={{
           kind: "assistant",
           key: "msg-1",
-          text: "Auth lives in middleware.go.",
+          text: "As reported by command#23.",
         }}
         wireRow={() => messages.find((row) => row.id === "msg-1")}
         projectId="p1"
@@ -210,6 +210,7 @@ describe("AssistantChatTurn agent note", () => {
     ));
 
     const article = screen.getByTestId("transcript-article-assistant");
+    expect(article.textContent).toContain("As reported by command#23.");
     expect(article.getAttribute("data-kind")).toBe("agent_note");
     expect(screen.getByTestId("citation-evidence-chicklet")).toBeTruthy();
     expect(screen.queryByTestId("workflow-download-report")).toBeNull();
