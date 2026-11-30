@@ -544,9 +544,10 @@ def run_product_episode(
                 app, proj, session_id, project_id, canaries, capture=capture_secret_request,
             ))
 
+        app.request(f"/v1/sessions/{session_id}/abort", {})
+        app.request(f"/v1/sessions/{session_id}", {"title": f"TB10 {variant['id']}"}, method="PATCH")
         api_readback["session"] = app.request(f"/v1/sessions/{session_id}")
         api_readback["messages"] = app.request(f"/v1/sessions/{session_id}/messages")
-        app.request(f"/v1/sessions/{session_id}/abort", {})
     finally:
         app.close(cleanup=False)
 
