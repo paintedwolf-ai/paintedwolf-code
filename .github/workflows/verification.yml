@@ -143,6 +143,13 @@ jobs:
       - uses: ./.github/actions/setup-bialy
         if: ${{ matrix.setup == 'shell' }}
 
+      - name: Provision pinned Portable Python coverage inputs
+        if: matrix.lane == 'ready'
+        run: |
+          export PW_PORTABLE_PYTHON_COVERAGE_ROOT="$RUNNER_TEMP/paintedwolf-portable-python-coverage"
+          python3 scripts/coverage_changes.py go --provision
+          printf 'PW_PORTABLE_PYTHON_COVERAGE_ROOT=%s\n' "$PW_PORTABLE_PYTHON_COVERAGE_ROOT" >> "$GITHUB_ENV"
+
       - name: Check completed commit certification before execution
         if: inputs.profile == 'fast' && github.event_name == 'pull_request'
         env:
