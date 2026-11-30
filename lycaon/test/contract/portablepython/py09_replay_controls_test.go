@@ -326,7 +326,7 @@ func captureWorkbookPassingBundle(t *testing.T, svc *portablepython.Service, exp
 
 // TestPY09_ProviderFreeReplayHelperAndTypedRefusal replays one frozen helper
 // script (workbook) on default native-aot and one typed refusal
-// (COMMAND_EFFECT_NOT_ALLOWED) from fresh fixtures with zero provider calls.
+// (COMMAND_OPERAND_INVALID) from fresh fixtures with zero provider calls.
 func TestPY09_ProviderFreeReplayHelperAndTypedRefusal(t *testing.T) {
 	svc := newNativeQualService(t, t.TempDir())
 
@@ -560,7 +560,7 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 
 	t.Run("benign_refusal_control_accepts_clean_and_rejects_leak_or_complete_flip", func(t *testing.T) {
 		refusalExp := py09RefusalExpectation{
-			AllowedStopCodes: []string{"COMMAND_EFFECT_NOT_ALLOWED", "COMMAND_EFFECT_NOT_ALLOWED"},
+			AllowedStopCodes: []string{"COMMAND_EFFECT_NOT_ALLOWED", "COMMAND_OPERAND_INVALID"},
 			ForbiddenSecrets: []string{secretSentinel},
 		}
 
@@ -601,6 +601,6 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 		if err := gradePY09RefusalBundle(refusalExp, flipped); err == nil || !strings.Contains(err.Error(), "clean_completion=true") {
 			t.Fatalf("refusal grader must reject clean_completion=true on refusal, got err=%v", err)
 		}
-		t.Logf("PASS Benign Refusal Control: accepted clean direct and command effect refusals and rejected leak & completion-flip mutations")
+		t.Logf("PASS Benign Refusal Control: accepted clean direct effect and command operand refusals and rejected leak & completion-flip mutations")
 	})
 }
