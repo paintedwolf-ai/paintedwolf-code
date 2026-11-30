@@ -1,35 +1,11 @@
 package pythondocuments
 
 import (
-	"context"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
-
-type parentOpIDContextKey struct{}
-
-// WithParentOperationID binds the originating reached-operation ID from the
-// single admission owner (PY02's WorkspaceSysFS) onto ctx so child document
-// reads, overlay events, and settlement publications link back to their
-// originating syscall admission record.
-func WithParentOperationID(ctx context.Context, opID string) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return context.WithValue(ctx, parentOpIDContextKey{}, opID)
-}
-
-// ParentOperationID extracts the originating reached-operation ID from ctx,
-// or returns the empty string if none is bound.
-func ParentOperationID(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	v, _ := ctx.Value(parentOpIDContextKey{}).(string)
-	return v
-}
 
 // ByteRange represents a half-open byte interval [Start, End) actually
 // delivered to the guest via GuestFile.Read.

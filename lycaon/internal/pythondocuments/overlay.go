@@ -41,7 +41,7 @@ type overlayNode struct {
 
 // OverlayConfig configures an OverlayAdapter for one Portable Python execution.
 // Reached-operation admission is owned exclusively by PY02's WorkspaceSysFS,
-// which passes its operation ID via WithParentOperationID(ctx, opID).
+// which passes its operation ID via pythonruntime.WithParentOperationID(ctx, opID).
 type OverlayConfig struct {
 	ExecutionID string
 	Store       DocumentStore

@@ -1,6 +1,7 @@
 package pythonevidence
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"sort"
@@ -284,7 +285,7 @@ func groupReads(reads []LedgerDocumentRead) []ReadGroup {
 		grp.FileCount = len(filesByKey[k])
 		grp.Members = append(grp.Members, ReadMemberProjection{
 			OperationID:           r.Record.OperationID,
-			ParentOperationID:     r.ParentOperationID,
+			ParentOperationID:     cmp.Or(r.Record.ParentOperationID, r.ParentOperationID),
 			Target:                r.Record.Target,
 			Revision:              r.Record.Revision,
 			BytesDeliveredToGuest: r.Record.BytesDeliveredToGuest,

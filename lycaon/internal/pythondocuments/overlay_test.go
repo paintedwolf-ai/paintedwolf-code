@@ -386,7 +386,7 @@ func TestBytesDeliveredToGuestSemanticsAndParentOperationID(t *testing.T) {
 	})
 
 	// (a) Defective-control regression: Open + Close with zero Read calls MUST deliver 0 bytes.
-	f0, errno := adapter.Open(WithParentOperationID(ctx, "sysfs-op-open-close"), pythonruntime.OpenRequest{
+	f0, errno := adapter.Open(pythonruntime.WithParentOperationID(ctx, "sysfs-op-open-close"), pythonruntime.OpenRequest{
 		Path:  "secret.txt",
 		Flags: pythonruntime.OpenRead,
 	})
@@ -398,7 +398,7 @@ func TestBytesDeliveredToGuestSemanticsAndParentOperationID(t *testing.T) {
 	}
 
 	// (b) Defective-control regression: Open + 1-byte Read MUST deliver 1 byte (never len(snap.Bytes)=16).
-	f1, errno := adapter.Open(WithParentOperationID(ctx, "sysfs-op-one-byte"), pythonruntime.OpenRequest{
+	f1, errno := adapter.Open(pythonruntime.WithParentOperationID(ctx, "sysfs-op-one-byte"), pythonruntime.OpenRequest{
 		Path:  "secret.txt",
 		Flags: pythonruntime.OpenRead,
 	})
@@ -413,7 +413,7 @@ func TestBytesDeliveredToGuestSemanticsAndParentOperationID(t *testing.T) {
 	_ = f1.Close()
 
 	// (c) Non-contiguous seek + read records exact delivered bytes and distinct ranges.
-	f2, errno := adapter.Open(WithParentOperationID(ctx, "sysfs-op-ranges"), pythonruntime.OpenRequest{
+	f2, errno := adapter.Open(pythonruntime.WithParentOperationID(ctx, "sysfs-op-ranges"), pythonruntime.OpenRequest{
 		Path:  "secret.txt",
 		Flags: pythonruntime.OpenRead,
 	})
@@ -442,7 +442,7 @@ func TestBytesDeliveredToGuestSemanticsAndParentOperationID(t *testing.T) {
 	}
 
 	// Verify ParentOperationID propagation onto OverlayEventRecord and PublicationRecord.
-	w, errno := adapter.Open(WithParentOperationID(ctx, "sysfs-op-write"), pythonruntime.OpenRequest{
+	w, errno := adapter.Open(pythonruntime.WithParentOperationID(ctx, "sysfs-op-write"), pythonruntime.OpenRequest{
 		Path:  "secret.txt",
 		Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
 	})
@@ -452,7 +452,7 @@ func TestBytesDeliveredToGuestSemanticsAndParentOperationID(t *testing.T) {
 	_, _ = w.Write([]byte("updated"))
 	_ = w.Close()
 
-	_, err := adapter.Settle(WithParentOperationID(ctx, "sysfs-op-settle"), true)
+	_, err := adapter.Settle(pythonruntime.WithParentOperationID(ctx, "sysfs-op-settle"), true)
 	testutil.FailErr(t, "Settle with parent op", err)
 
 	events := evidence.OverlayEvents()

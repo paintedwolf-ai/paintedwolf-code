@@ -33,7 +33,7 @@ func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest
 			mode:    0o444,
 			modTime: a.now().UTC(),
 		}
-		return &overlayFile{adapter: a, node: node, flags: req.Flags, parentOpID: ParentOperationID(ctx), writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
+		return &overlayFile{adapter: a, node: node, flags: req.Flags, parentOpID: pythonruntime.ParentOperationID(ctx), writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 	}
 
 	a.mu.Lock()
@@ -45,7 +45,7 @@ func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest
 		return nil, symErrno
 	}
 	target = resolved
-	parentOpID := ParentOperationID(ctx)
+	parentOpID := pythonruntime.ParentOperationID(ctx)
 
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		return a.openScratchLocked(ctx, parentOpID, target, req)
@@ -368,7 +368,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 	if perm == 0 {
 		perm = 0o755
 	}
-	parentOpID := ParentOperationID(ctx)
+	parentOpID := pythonruntime.ParentOperationID(ctx)
 	node := &overlayNode{
 		kind:             nodeDir,
 		target:           target,
@@ -417,7 +417,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		delete(a.scratch, k)
 		return pythonruntime.ErrnoSuccess
 	}
-	parentOpID := ParentOperationID(ctx)
+	parentOpID := pythonruntime.ParentOperationID(ctx)
 	if a.existedInHostLocked(ctx, target) {
 		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
 		a.overlay[k] = &overlayNode{
@@ -462,7 +462,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 		delete(a.scratch, k)
 		return pythonruntime.ErrnoSuccess
 	}
-	parentOpID := ParentOperationID(ctx)
+	parentOpID := pythonruntime.ParentOperationID(ctx)
 	if a.existedInHostLocked(ctx, target) {
 		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
 		a.overlay[k] = &overlayNode{
@@ -516,7 +516,7 @@ func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) py
 	if oldTarget.Namespace == pythonruntime.NamespaceScratch {
 		return a.renameScratchLocked(oldKey, newKey, newTarget)
 	}
-	return a.renameWorkspaceLocked(ctx, ParentOperationID(ctx), oldKey, newKey, oldTarget, newTarget)
+	return a.renameWorkspaceLocked(ctx, pythonruntime.ParentOperationID(ctx), oldKey, newKey, oldTarget, newTarget)
 }
 
 func (a *OverlayAdapter) renameScratchLocked(oldKey, newKey CanonicalKey, newTarget pythonruntime.CanonicalTarget) pythonruntime.Errno {
