@@ -37,6 +37,10 @@ func runtimeFixture() {
 		switch request.Command.Method {
 		case "hello":
 			result = map[string]any{"kind": "hello", "protocol": protocolVersion, "artifact_id": artifact, "backend": "vulkan", "physical_device": map[string]string{"kind": "pci", "address": "0000:03:00.0"}}
+			if os.Getenv("PW_NATIVEGEN_TEST_BACKEND") == "mlx" {
+				result["backend"] = "mlx"
+				result["physical_device"] = map[string]string{"kind": "apple_silicon"}
+			}
 			if os.Getenv("PW_NATIVEGEN_OLD_PROTOCOL") == "1" {
 				result["protocol"] = 1
 			}

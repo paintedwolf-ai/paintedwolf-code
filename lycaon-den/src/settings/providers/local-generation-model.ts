@@ -18,9 +18,14 @@ export function localGenerationView(provider: Pick<ProviderMeta, "local_runtime"
   const state = status?.state ?? "unavailable";
   const replace = state === "repair_required" && status?.recovery_action !== "repair";
   const action = replace ? "none" : status?.recovery_action ?? "none";
+  const waitingForMemory = state === "insufficient_memory" && action === "none";
+  const presentation = waitingForMemory
+    ? { label: "Waiting for memory", detail: "The included model will load when enough memory is available." }
+    : STATES[state];
   return {
-    ...STATES[state],
-    detail: replace ? "Download the model again or import a signed offline bundle." : STATES[state].detail,
+    ...presentation,
+    detail: replace ? "Download the model again or import a signed offline bundle." : presentation.detail,
+    waitingForMemory,
     ready: state === "ready",
     action,
     actionLabel: action === "repair" ? "Repair model" : state === "idle" ? "Load model" : "Try again",

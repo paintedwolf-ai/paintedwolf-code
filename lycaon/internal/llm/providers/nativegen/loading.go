@@ -15,10 +15,10 @@ import (
 const startupHostBytes = 512 << 20
 
 func (p *Runtime) ensureLoaded(ctx context.Context, model string) error {
-	return p.ensureLoadedWithRecovery(ctx, model, false)
+	return p.ensureLoadedWithRecovery(ctx, model, "")
 }
 
-func (p *Runtime) ensureLoadedWithRecovery(ctx context.Context, model string, retryInterrupted bool) (err error) {
+func (p *Runtime) ensureLoadedWithRecovery(ctx context.Context, model, repairRevision string) (err error) {
 	if p.loaded != nil && p.loaded.model != model {
 		selection, selectionErr := p.config.ModelStore.Selection()
 		if selectionErr != nil {
@@ -28,11 +28,21 @@ func (p *Runtime) ensureLoadedWithRecovery(ctx context.Context, model string, re
 			return errors.New("native generation: requested tier is not selected")
 		}
 	}
-	defer func() { p.settleReadiness(err) }()
-	return p.loadModel(ctx, model, retryInterrupted)
+	defer func() {
+		if pending := p.deferred; pending != nil && pending.selection.Model == model {
+			if err == nil {
+				p.deferred = nil
+			} else if errors.Is(err, inference.ErrCapacity) {
+				p.publishWaitingForMemory(err)
+				return
+			}
+		}
+		p.settleReadiness(err)
+	}()
+	return p.loadModel(ctx, model, repairRevision)
 }
 
-func (p *Runtime) loadModel(ctx context.Context, model string, retryInterrupted bool) error {
+func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
@@ -71,6 +81,7 @@ func (p *Runtime) loadModel(ctx context.Context, model string, retryInterrupted 
 		lease.Release()
 		return err
 	}
+	retryInterrupted := repairRevision != "" && repairRevision == lease.Manifest.Revision
 	if runtime.Backend == "mlx" && !retryInterrupted {
 		interrupted, err := runtime.ModelStore.InterruptedMLXRuntime(artifact)
 		if err != nil {
@@ -81,6 +92,11 @@ func (p *Runtime) loadModel(ctx context.Context, model string, retryInterrupted 
 			lease.Release()
 			return modelstore.ErrInterruptedMLXRuntime
 		}
+	}
+	available, err := p.liveLoadBudget()
+	if err != nil {
+		lease.Release()
+		return err
 	}
 	if err := lease.Audit(ctx); err != nil {
 		lease.Release()
@@ -114,12 +130,13 @@ func (p *Runtime) loadModel(ctx context.Context, model string, retryInterrupted 
 		child.close()
 		return err
 	}
-	loaded, err := p.initialize(ctx, child, artifact)
+	loaded, err := p.initialize(ctx, child, artifact, available)
 	if err != nil {
 		child.close()
 		return err
 	}
 	p.loaded = &loadedProcess{process: child, model: model, sampling: loaded.Sampling}
+	p.yielded = modelstore.Selection{}
 	return nil
 }
 
@@ -132,7 +149,7 @@ func runtimeArtifactID(manifest modelstore.Manifest) (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
-func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact string) (loadedResult, error) {
+func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact string, available uint64) (loadedResult, error) {
 	runtime := &p.config
 	var hello helloResult
 	if err := child.call(ctx, command{Method: "hello"}, "hello", inference.Foreground, false, &hello); err != nil {
@@ -145,7 +162,7 @@ func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact st
 	if err != nil || actual != child.device {
 		return loadedResult{}, errors.New("native generation: physical device mismatch")
 	}
-	limits, err := p.admitContext(ctx, child)
+	limits, err := p.admitContext(ctx, child, available)
 	if err != nil {
 		return loadedResult{}, err
 	}

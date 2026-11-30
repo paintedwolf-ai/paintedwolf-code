@@ -128,6 +128,8 @@ func (p *Runtime) importSelection(ctx context.Context, req api.LocalModelSelecti
 		return err
 	}
 	defer release()
+	p.deferred = nil
+	p.yielded = modelstore.Selection{}
 	p.unload(ctx)
 	p.publishReadiness("idle", "none")
 	phase := "downloading"
@@ -156,7 +158,11 @@ func (p *Runtime) importSelection(ctx context.Context, req api.LocalModelSelecti
 	job.phase, job.cancel = "activating", cancel
 	p.transfers.Unlock()
 	defer cancel()
-	return p.ensureLoaded(activation, req.Model) //nolint:contextcheck // Committed revisions activate under the runtime lifetime.
+	selection, err := p.config.ModelStore.Selection()
+	if err != nil {
+		return err
+	}
+	return p.requestLoad(activation, selection, false) //nolint:contextcheck // Committed revisions activate under the runtime lifetime.
 }
 
 func (p *Runtime) CancelTransfer(ctx context.Context) error {
@@ -206,6 +212,8 @@ func (p *Runtime) RemoveModel(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	p.deferred = nil
+	p.yielded = modelstore.Selection{}
 	p.unload(ctx)
 	if err := p.config.ModelStore.PurgeAll(); err != nil {
 		return err

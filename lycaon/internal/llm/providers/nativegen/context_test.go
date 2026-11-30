@@ -140,8 +140,8 @@ func TestLiveUnifiedMemoryRefusesBeforeSendingLoad(t *testing.T) {
 			testutil.FailErr(t, "locate the fake runtime device", err)
 			runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
 				active := device.Snapshot().Active
-				if active == nil || active.Step != "load" {
-					t.Fatalf("sampled memory without the load permit: %+v", active)
+				if active != nil && active.Step != "load" {
+					t.Fatalf("sampled memory during another GPU operation: %+v", active)
 				}
 				return tc.memory, tc.probeErr
 			}
