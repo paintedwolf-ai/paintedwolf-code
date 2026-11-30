@@ -212,3 +212,31 @@ func TestColdRendererWaitsForCPUHeadroomAndMeasuresDuringWarning(t *testing.T) {
 		t.Fatalf("cold CPU measurement under a persistent warning: %+v, runtime=%+v", budget, r.Readiness())
 	}
 }
+
+func TestColdRendererWaitsThroughCriticalWithEnoughReclaimableBytes(t *testing.T) {
+	p, r := fixtureProviderBackend(t, "mlx")
+	var critical atomic.Bool
+	critical.Store(true)
+	r.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: 4 << 30, Pressure: testPressure(critical.Load())}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: r.config.ContextLimit}
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.Complete(t.Context(), req)
+		done <- err
+	}()
+	testutil.WaitFor(t, "defer the CPU allocation during critical pressure", func() bool {
+		return r.Readiness().State == "insufficient_memory"
+	})
+	_, release, err := r.acquire(t.Context())
+	testutil.FailErr(t, "take the gate while the renderer waits", err)
+	if r.prepared != nil || r.loaded != nil || r.generation != 0 || r.config.HostMemory.Snapshot().ReservedBytes != 0 {
+		t.Fatal("critical pressure allowed the cold renderer to measure or reserve memory")
+	}
+	release()
+	critical.Store(false)
+	if err := <-done; !errors.Is(err, ErrContextCapacityExceeded) || r.generation != 0 {
+		t.Fatalf("oversized request after pressure cleared: %v, generation %d", err, r.generation)
+	}
+}
