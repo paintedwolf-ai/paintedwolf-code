@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -41,7 +42,7 @@ func (p *Provider) RequestBudget(ctx context.Context, req modelcall.CompletionRe
 		return budget
 	}
 	var admission requestAdmission
-	_, release, err := admission.acquirePrompt(ctx, p.runtime, p.ResolveModel(req), render, requestPriority(req))
+	_, release, err := admission.acquirePrompt(ctx, p.runtime, p.ResolveModel(req), render, requestPriority(req), nil)
 	if err != nil {
 		budget.Err = err
 		return budget
@@ -91,11 +92,14 @@ func (m *measuredResult) validate() error {
 
 // acquirePrompt returns the measured revision under the runtime gate. A cold
 // renderer waiting for RAM owns neither a model lease nor a compute permit.
-func (a *requestAdmission) acquirePrompt(ctx context.Context, p *Runtime, model string, render renderRequest, priority inference.Priority) (context.Context, func(), error) {
+func (a *requestAdmission) acquirePrompt(ctx context.Context, p *Runtime, model string, render renderRequest, priority inference.Priority, timing *attemptTiming) (context.Context, func(), error) {
 	for {
 		work, release, err := p.acquireRequest(ctx, priority)
 		if err != nil {
 			return nil, nil, err
+		}
+		if timing != nil {
+			timing.acquired = time.Now()
 		}
 		if a.selection.Model != "" {
 			current, err := p.config.ModelStore.Selection()
