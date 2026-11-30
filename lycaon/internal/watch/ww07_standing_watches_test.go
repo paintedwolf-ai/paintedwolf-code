@@ -955,34 +955,7 @@ func TestWW07C26SpendOwnerLifecycle(t *testing.T) {
 	h := newWW07StandingHarness(t, start)
 	ctx := t.Context()
 
-	// 1. Unpriced model refused without allow_unpriced, allowed with allow_unpriced=true.
-	var spendErr *SpendUnenforceableError
-	if _, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{
-		ProjectID:  h.projectID,
-		Name:       "Unpriced refused",
-		Prompt:     "check",
-		ModelID:    "custom:unpriced",
-		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
-	}); !errors.As(err, &spendErr) {
-		t.Fatalf("expected SpendUnenforceableError, got %v", err)
-	}
-	allowTrue := true
-	unpricedSW, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{
-		ProjectID:     h.projectID,
-		Name:          "Unpriced allowed",
-		Prompt:        "check",
-		ModelID:       "custom:unpriced",
-		AllowUnpriced: &allowTrue,
-		Conditions:    []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}},
-	})
-	testutil.FailErr(t, "create allow_unpriced watch", err)
-	unpricedRun, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, unpricedSW.WatchID)
-	testutil.FailErr(t, "run unpriced watch", err)
-	if limit, ok := h.engine.ActiveRunSpendLimit(ctx, unpricedRun.SessionID); ok || limit != 0 {
-		t.Fatalf("allow_unpriced run should have no enforced spend limit, got limit=%v ok=%v", limit, ok)
-	}
-	testutil.FailErr(t, "settle unpriced run", h.engine.SettleRun(ctx, unpricedRun.SessionID, RunCompleted))
-	_, _ = h.engine.Pause(ctx, h.projectID, unpricedSW.WatchID, unpricedSW.Revision)
+	checkWW07UnpricedOptIn(t, h)
 
 	// 2. Priced watch with spend fence (1.50 USD), daily cap=2, 3 consecutive failures auto-pause.
 	limit150 := 1.50
@@ -1123,6 +1096,39 @@ func TestWW07C26SpendOwnerLifecycle(t *testing.T) {
 		"surviving_chat_session":  survivingSessionID,
 		"provenance_watch_exists": watchStillExists,
 	})
+}
+
+func checkWW07UnpricedOptIn(t *testing.T, h *ww07StandingHarness) {
+	t.Helper()
+	ctx := t.Context()
+	// 1. Unpriced model refused without allow_unpriced, allowed with allow_unpriced=true.
+	var spendErr *SpendUnenforceableError
+	if _, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{
+		ProjectID:  h.projectID,
+		Name:       "Unpriced refused",
+		Prompt:     "check",
+		ModelID:    "custom:unpriced",
+		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
+	}); !errors.As(err, &spendErr) {
+		t.Fatalf("expected SpendUnenforceableError, got %v", err)
+	}
+	allowTrue := true
+	unpricedSW, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{
+		ProjectID:     h.projectID,
+		Name:          "Unpriced allowed",
+		Prompt:        "check",
+		ModelID:       "custom:unpriced",
+		AllowUnpriced: &allowTrue,
+		Conditions:    []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}},
+	})
+	testutil.FailErr(t, "create allow_unpriced watch", err)
+	unpricedRun, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, unpricedSW.WatchID)
+	testutil.FailErr(t, "run unpriced watch", err)
+	if limit, ok := h.engine.ActiveRunSpendLimit(ctx, unpricedRun.SessionID); ok || limit != 0 {
+		t.Fatalf("allow_unpriced run should have no enforced spend limit, got limit=%v ok=%v", limit, ok)
+	}
+	testutil.FailErr(t, "settle unpriced run", h.engine.SettleRun(ctx, unpricedRun.SessionID, RunCompleted))
+	_, _ = h.engine.Pause(ctx, h.projectID, unpricedSW.WatchID, unpricedSW.Revision)
 }
 
 func checkWW07EditAndDeleteWhileRunning(t *testing.T, h *ww07StandingHarness, swPausedQueued StandingWatch) (prompt, sessionID string, watchExists bool) {

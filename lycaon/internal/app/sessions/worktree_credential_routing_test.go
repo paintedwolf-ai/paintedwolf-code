@@ -59,22 +59,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	runSessionGit(t, primary, "add", "src/item.go")
 	runSessionGit(t, primary, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "seed")
 
-	home := os.Getenv("PW_TEST_HOST_HOME")
-	if home == "" {
-		var err error
-		home, err = os.UserHomeDir()
-		testutil.FailErr(t, "home dir", err)
-	}
-	//nolint:usetesting // Linked checkout must reside outside auto-admitted temp locations.
-	extParent, err := os.MkdirTemp(home, "paintedwolf-tp04-*")
-	testutil.FailErr(t, "mkdir extParent", err)
-	t.Cleanup(func() { _ = os.RemoveAll(extParent) })
-	extParent = gitrepo.CanonicalDir(extParent)
-
-	siblingWT := filepath.Join(extParent, "sibling-wt")
-	unrelatedDir := filepath.Join(extParent, "unrelated")
-	testutil.FailErr(t, "mkdir unrelated", os.MkdirAll(unrelatedDir, 0o755))
-	runSessionGit(t, primary, "worktree", "add", "-q", "-b", "feat/tp04", siblingWT)
+	siblingWT, unrelatedDir := siblingCredentialWorkspaces(t, primary)
 
 	ledger := f.AttachLedger(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time {
 		ch := make(chan time.Time)
@@ -82,7 +67,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		return ch
 	}})
 	var outsideRootID string
-	err = f.Database.QueryRowContext(t.Context(),
+	err := f.Database.QueryRowContext(t.Context(),
 		`SELECT id FROM project_roots WHERE project_id = ? AND kind = 'outside'`, testdbseed.DefaultProjectID,
 	).Scan(&outsideRootID)
 	testutil.FailErr(t, "lookup outside root row", err)
@@ -262,6 +247,27 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	}
 
 	assertPrimaryCredentialRefresh(t, f, writeTool, files, &scanMu, &scannedPaths, primary, unrelatedDir)
+}
+
+func siblingCredentialWorkspaces(t *testing.T, primary string) (string, string) {
+	t.Helper()
+	home := os.Getenv("PW_TEST_HOST_HOME")
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		testutil.FailErr(t, "home dir", err)
+	}
+	//nolint:usetesting // Linked checkout must reside outside auto-admitted temp locations.
+	extParent, err := os.MkdirTemp(home, "paintedwolf-tp04-*")
+	testutil.FailErr(t, "mkdir extParent", err)
+	t.Cleanup(func() { _ = os.RemoveAll(extParent) })
+	extParent = gitrepo.CanonicalDir(extParent)
+
+	siblingWT := filepath.Join(extParent, "sibling-wt")
+	unrelatedDir := filepath.Join(extParent, "unrelated")
+	testutil.FailErr(t, "mkdir unrelated", os.MkdirAll(unrelatedDir, 0o755))
+	runSessionGit(t, primary, "worktree", "add", "-q", "-b", "feat/tp04", siblingWT)
+	return siblingWT, unrelatedDir
 }
 
 func assertPrimaryCredentialRefresh(t *testing.T, f *programtest.Fixture, writeTool *native.WriteTool, files *credentialFiles, scanMu *sync.Mutex, scannedPaths *[]string, primary, unrelatedDir string) {

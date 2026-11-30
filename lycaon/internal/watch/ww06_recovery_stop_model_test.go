@@ -1229,6 +1229,15 @@ type ww06Divergence struct {
 	SourceFacts map[string]any `json:"source_facts"`
 }
 
+func wireWW06ReplayCallbacks(st *Store) {
+	st.SetLeaseWakeHandler(func(context.Context, awaitstore.Lease, awaitstore.Condition) {})
+	st.SetAmbientWakeGate(AmbientWakeGate{
+		DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
+			return onAdmitted()
+		},
+	})
+}
+
 func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(step int, op ww06Op) string) *ww06Divergence {
 	t.Helper()
 	start := time.Date(2026, 11, 27, 18, 0, 0, 0, time.UTC)
@@ -1236,15 +1245,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 	model := newWW06RefModel(start)
 	ctx := t.Context()
 
-	wireCallbacks := func(st *Store) {
-		st.SetLeaseWakeHandler(func(context.Context, awaitstore.Lease, awaitstore.Condition) {})
-		st.SetAmbientWakeGate(AmbientWakeGate{
-			DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
-				return onAdmitted()
-			},
-		})
-	}
-	wireCallbacks(store)
+	wireWW06ReplayCallbacks(store)
 
 	sessionIDs := []string{"session-1", "session-2"}
 
@@ -1448,7 +1449,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 
 		case opRestart:
 			store = NewStore(database, clock)
-			wireCallbacks(store)
+			wireWW06ReplayCallbacks(store)
 			if err := store.Recover(ctx); err != nil {
 				return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("Recover error: %v", err), Choices: ops, SourceFacts: map[string]any{"session": sid}}
 			}
