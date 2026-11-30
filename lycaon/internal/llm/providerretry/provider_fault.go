@@ -37,7 +37,8 @@ const (
 
 // Fault is the outcome of one provider attempt.
 type Fault struct {
-	Kind FaultKind
+	Delivery DeliveryProgress
+	Kind     FaultKind
 	// Status is the HTTP status, or 0 for a fault that never got one.
 	Status int
 	// Header carries Retry-After and related headers for the backoff.

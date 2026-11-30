@@ -25,7 +25,7 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 		if code, ok := noticeerr.CodeOf(runErr); ok {
 			failure.Code = string(code)
 		}
-		if ctx.Err() != nil || errors.Is(runErr, lifecycle.ErrStopping) {
+		if lifecycle.CancellationSource(runErr) != "" {
 			status = store.PromptSubmissionInterrupted
 		}
 	}
@@ -39,7 +39,7 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 	}
 	hostCtx := context.WithoutCancel(ctx)
 	err := m.submissionStore.FinishPromptSubmission(hostCtx, row.ID, row.ClaimToken, status, resultJSON, failure)
-	if err != nil {
+	if errors.Is(err, store.ErrPromptSubmissionClaimLost) {
 		// Stop may settle the same claim before the provider unwinds.
 		current, readErr := m.submissionStore.GetPromptSubmission(hostCtx, row.ID)
 		if readErr == nil && current != nil && row.ClaimToken != "" &&

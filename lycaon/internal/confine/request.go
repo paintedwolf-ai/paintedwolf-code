@@ -62,6 +62,8 @@ type SocketGrantDrop struct {
 
 // Request is the intentional boundary input for DefaultConfinement.
 type Request struct {
+	// ReadOnlyProject keeps the session-owned workspace distinct from project write authority.
+	ReadOnlyProject bool
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
@@ -186,6 +188,13 @@ func prepareRequest(req Request) (preparedRequest, error) {
 	var sessionScratchRoot string
 	if trimmed := strings.TrimSpace(req.SessionScratchRoot); trimmed != "" {
 		sessionScratchRoot = filepath.Clean(trimmed)
+		if req.ReadOnlyProject {
+			var err error
+			sessionScratchRoot, err = readOnlyScratchRoot(trimmed)
+			if err != nil {
+				return preparedRequest{}, err
+			}
+		}
 	}
 	return preparedRequest{
 		Roots:                 roots,

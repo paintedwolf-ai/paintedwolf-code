@@ -17,6 +17,8 @@ type InvocationFacts struct {
 	ToolIsState                     bool
 	ToolIsDelegation                bool
 	ToolIsTask                      bool
+	ToolIsPython                    bool
+	ToolIsProgram                   bool
 	ToolPayloadChunkable            bool
 	ToolIsHandoff                   bool
 	CommandNotArgv                  bool

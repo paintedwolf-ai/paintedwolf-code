@@ -13,6 +13,10 @@ import (
 // metadata. An observed link stays; an unvalidated one keeps only its label.
 // Literal zones and surrounding prose are untouched.
 func PresentCloseoutMarkdown(draft CloseoutDraft, resolved DraftCitationResolution) string {
+	return presentDraft(draft, resolved, false)
+}
+
+func presentDraft(draft CloseoutDraft, resolved DraftCitationResolution, showPathless bool) string {
 	outcomes := make(map[int]OccurrenceResolution, len(resolved.Occurrences))
 	for _, outcome := range resolved.Occurrences {
 		outcomes[outcome.OccurrenceIndex] = outcome
@@ -24,6 +28,9 @@ func PresentCloseoutMarkdown(draft CloseoutDraft, resolved DraftCitationResoluti
 		case citationmd.KindCitation:
 			if path := presentablePath(outcome.Resolution.Path); accepted && path != "" {
 				return citationmd.Rendition{Text: citationmd.FileLink(path, outcome.Resolution.Line, outcome.Resolution.EndLine)}
+			}
+			if showPathless && accepted && outcome.Resolution.Handle != "" {
+				return citationmd.Rendition{Text: outcome.Resolution.Handle}
 			}
 		case citationmd.KindWebLink, citationmd.KindWorkspaceLink:
 			// A schemeless link keeps the scheme that was actually observed.

@@ -2,7 +2,9 @@ package syntaxhealth
 
 import (
 	"context"
+	"github.com/odvcencio/gotreesitter"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -34,5 +36,34 @@ func TestSwiftConditionRecoveryPreservesSourceErrors(t *testing.T) {
 				t.Fatalf("control-flow recovery hid an incomplete initializer: %+v", report)
 			}
 		})
+	}
+}
+
+func TestSwiftMixedConditionPreservesNestedStatements(t *testing.T) {
+	const first = "if h.ok { use(h) }"
+	const second = "if let v = h.value { use(v) }"
+	const outer = "if flag, let h = hint { " + first + "; " + second + " }"
+	src := []byte("func f() {\n" + outer + "\n}\n")
+	lang := resolveEntry(t.Context(), "swift", "mixed.swift", src).Language()
+	tree, err := tsparse.Parse(t.Context(), lang, src, tsparse.Validation)
+	testutil.FailErr(t, "parse mixed Swift condition", err)
+	defer tree.Release()
+	root := tree.RootNode()
+	if root.HasError() {
+		t.Fatal(root.SExpr(lang))
+	}
+	var spans []string
+	var visit func(*gotreesitter.Node)
+	visit = func(n *gotreesitter.Node) {
+		if n.Type(lang) == "if_statement" {
+			spans = append(spans, string(src[n.StartByte():n.EndByte()]))
+		}
+		for i := 0; i < n.ChildCount(); i++ {
+			visit(n.Child(i))
+		}
+	}
+	visit(root)
+	if !slices.Equal(spans, []string{outer, first, second}) {
+		t.Fatalf("if statement spans = %q", spans)
 	}
 }

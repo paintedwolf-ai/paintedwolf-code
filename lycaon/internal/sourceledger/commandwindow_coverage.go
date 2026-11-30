@@ -143,8 +143,14 @@ func (s *Commands) finishWindow(ctx context.Context, w *openCommandWindow, admis
 	if err := q.DeleteSourceCommandWindowObjects(ctx, w.id); err != nil {
 		return err
 	}
-	if _, err := q.DeleteSourceCommandWindowIfUnreferenced(ctx, w.id); err != nil {
-		return err
+	w.receiptMu.Lock()
+	defer w.receiptMu.Unlock()
+	var pruned int64
+	if !w.receiptRequested {
+		pruned, err = q.DeleteSourceCommandWindowIfUnreferenced(ctx, w.id)
+		if err != nil {
+			return err
+		}
 	}
 	var signal *sourcefeed.StagedDelivery
 	if len(coverage) > 0 {
@@ -156,6 +162,7 @@ func (s *Commands) finishWindow(ctx context.Context, w *openCommandWindow, admis
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	w.receiptPruned = pruned != 0
 	committedSignal = signal
 	return nil
 }

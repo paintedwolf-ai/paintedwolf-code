@@ -129,7 +129,7 @@ func TestAskHermeticGitReadsLinkedWorktreeUnbornBranchAndManagedView(t *testing.
 		if len(conf.DirectIPPermits) != 0 || conf.SocksProxyEnv {
 			t.Fatalf("launch[%d] unexpected egress grants: directIP=%v socks=%t", i, conf.DirectIPPermits, conf.SocksProxyEnv)
 		}
-		if len(conf.GrantedWriteRoots) != 0 || len(conf.Roots) != 1 || fspath.CanonicalPath(conf.Roots[0]) != wantScratch {
+		if len(conf.GrantedWriteRoots) != 0 || len(conf.Roots) != 0 || fspath.CanonicalPath(conf.Workspaces.SessionScratch) != wantScratch {
 			t.Fatalf("launch[%d] write roots = %v (granted=%v), want only scratch %q", i, conf.Roots, conf.GrantedWriteRoots, wantScratch)
 		}
 	}

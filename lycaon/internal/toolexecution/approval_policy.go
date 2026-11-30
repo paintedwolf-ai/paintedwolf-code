@@ -107,7 +107,7 @@ func normalizedPolicyConfineRequestFromParts(
 	projectDir string,
 	directIPRequested, authorizedDirectIP bool,
 ) confine.Request {
-	if len(confReq.Roots) == 0 && strings.TrimSpace(projectDir) != "" {
+	if !confReq.ReadOnlyProject && len(confReq.Roots) == 0 && strings.TrimSpace(projectDir) != "" {
 		confReq.Roots = []string{projectDir}
 	}
 	if (directIPRequested || authorizedDirectIP) && confReq.Egress != confine.EgressDirectIP {
@@ -253,14 +253,7 @@ func pairFilesFromArgs(args map[string]any) []string {
 // proposedActionFromPolicy builds the gate input, stamping Contained from the
 // same confine request the executor's spawn path will apply.
 func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
-	confReq := eval.ConfineRequest
-	if len(confReq.Roots) == 0 && strings.TrimSpace(eval.ProjectDir) != "" {
-		confReq.Roots = []string{eval.ProjectDir}
-	}
-	if (eval.DirectIPRequested || eval.AuthorizedDirectIP) && confReq.Egress != confine.EgressDirectIP {
-		confReq.Egress = confine.EgressDirectIP
-		confReq.SocksProxyEnv = false
-	}
+	confReq := normalizedPolicyConfineRequestFromParts(eval.ConfineRequest, eval.ProjectDir, eval.DirectIPRequested, eval.AuthorizedDirectIP)
 	return hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: policyWriteTargets(confReq, eval.ProjectDir),

@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -76,6 +77,13 @@ func newAskComposedFixture(t *testing.T) *askComposedFixture {
 		"git_ref", "git_compare", "git_stash_list", "git_commit", "git_checkout", "git_restore", "git_merge", "git_stash",
 	}
 	base := programtest.New(t, programtest.Options{Tools: toolList})
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	base.ScratchDir = enginepaths.SessionScratchUnder(state, base.Session)
+	base.OutputDir = enginepaths.SessionOutputUnder(state, base.Session)
+	for _, dir := range []string{enginepaths.ProgramTempUnder(base.ScratchDir), base.OutputDir} {
+		testutil.FailErr(t, "create session directory", os.MkdirAll(dir, 0700))
+	}
 	allowedTools := map[string]bool{"command": true, "verify": true}
 	for _, name := range toolList {
 		allowedTools[name] = true

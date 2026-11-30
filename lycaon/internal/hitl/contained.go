@@ -84,6 +84,7 @@ func (c Contained) Active() bool {
 
 // ActionConfineInputs describes one process boundary.
 type ActionConfineInputs struct {
+	ReadOnlyProject bool
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
@@ -124,7 +125,8 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		reads = append(reads, confine.NewProtectedPathGrant(p))
 	}
 	req := confine.Request{
-		ProcessControl: in.ProcessControl, CredentialStore: in.CredentialStore, HostExecution: in.HostExecution,
+		ReadOnlyProject: in.ReadOnlyProject,
+		ProcessControl:  in.ProcessControl, CredentialStore: in.CredentialStore, HostExecution: in.HostExecution,
 		ProjectID:            in.ProjectID,
 		Roots:                append([]string(nil), in.Roots...),
 		SessionScratchRoot:   in.SessionScratchRoot,
@@ -164,7 +166,7 @@ func ContainedForAction(in ActionConfineInputs) Contained {
 
 // ContainedForRequest derives the gate fact from applied confinement.
 func ContainedForRequest(req confine.Request) Contained {
-	return ContainedFromConfinement(confine.DefaultConfinement(req))
+	return ContainedFromConfinement(confine.ConfinementFor(req, "policy"))
 }
 
 // ContainedFromConfinement reuses an existing confinement result.

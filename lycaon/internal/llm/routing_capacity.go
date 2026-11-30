@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
 )
 
 func (c *RoutingClient) openWithCapacity(ctx context.Context, sel *ModelSelection, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, *ModelSelection, error) {
@@ -18,6 +19,7 @@ func (c *RoutingClient) openWithCapacity(ctx context.Context, sel *ModelSelectio
 			return nil, sel, err
 		}
 	}
+	ctx = providerretry.WithDeliveryBudget(ctx)
 	ch, adm, err := c.openOnce(ctx, sel, req)
 	for hold := 0; adm.Dispatched() && c.capacity.ShouldHold(err, hold); hold++ {
 		if holdErr := c.capacity.Hold(ctx, hold); holdErr != nil {

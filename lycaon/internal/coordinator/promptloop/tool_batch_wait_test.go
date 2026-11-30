@@ -645,6 +645,7 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 		published                bool
 	}{
 		{name: "redaction shifts the citation's span", secret: "s3cret", text: "The key s3cret lives at [read#1:2].", want: "The key [redacted] lives at [a.go:2](a.go#L2).", published: true},
+		{name: "screened command citation in running prose", secret: "s3cret", text: "The key s3cret was reported by [command#23].", want: "The key [redacted] was reported by command#23.", published: true},
 		{name: "redaction removes the citation", secret: "read#1:2", text: "The key lives at [read#1:2]."},
 	}
 	for _, tc := range cases {
@@ -653,7 +654,7 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 			h.ledger.records = []evidence.Record{{
 				Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go",
 				Body: []string{"1|one", "2|two"}, LineRanges: []evidence.LineRange{{Start: 1, End: 2}},
-			}}
+			}, {Handle: "command#23", Kind: "command", Shape: evidence.ShapeCommand, Body: []string{"ok"}}}
 			h.loop.Projection.Deps.RedactMessageForStorage = func(_ context.Context, msg api.Message) (api.Message, bool) {
 				if !strings.Contains(msg.Content, tc.secret) {
 					return msg, false

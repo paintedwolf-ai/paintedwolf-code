@@ -1,14 +1,12 @@
 import { expect, type Locator, type Page, type Response } from "@playwright/test";
 import type { CommandProgramReceiptPage, CommandReceiptDocumentPage, Message } from "../src/api/types.ts";
 import {
-  activateProject,
   apiJson,
   apiPostPrompt,
   apiSeedSessionTranscript,
   bootstrapChatSession,
   expectShellReady,
   liveChatStage,
-  openSessionRow,
   settledChatSessionId,
   transcriptMessages,
   waitForSessionReady,
@@ -230,34 +228,25 @@ webE2e.describe("portable command M10 live edges", () => {
       },
     ]));
 
-    await page.reload();
-    await expectShellReady(page);
-    await activateProject(page, project.id);
-    await openSessionRow(page, sessionId);
-
     const stream = liveChatStage(page).locator(`[data-testid="chat-stream"][data-session-id="${sessionId}"]`);
     const span = stream.getByTestId("activity-span-card").last();
-    await expandDisclosure(span);
     const card = stream.locator('[data-testid="action-card"][data-tool-call-id="call_pruned_win"]');
-    await expect(card).toBeVisible({ timeout: 30_000 });
-
-    // Real sidecar returns 404 source_history_not_found for the pruned window.
-    await expect.poll(async () => {
+    const windowHits = () => recorder.windows.filter((entry) => entry.windowId === prunedWindowId);
+    const expectUnavailable = async (expectedHits: number) => {
+      await expandDisclosure(span);
+      await expandDisclosure(card);
+      await expect(card.getByText("File observation unavailable for a recorded command.", { exact: true })).toBeVisible();
       await recorder.drain();
-      return recorder.windows.filter((entry) => entry.windowId === prunedWindowId).length;
-    }, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+      expect(windowHits()).toHaveLength(expectedHits);
+      expect(windowHits().at(-1)).toMatchObject({ status: 404, errorCode: "source_history_not_found" });
+    };
 
-    await expect(card).toBeVisible();
-    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    await recorder.drain();
-    const initialHits = recorder.windows.filter((entry) => entry.windowId === prunedWindowId);
-    expect(initialHits.length).toBeGreaterThanOrEqual(1);
-    expect(initialHits.length).toBeLessThanOrEqual(2);
-    for (const hit of initialHits) {
-      expect(hit.status).toBe(404);
-      expect(hit.errorCode).toBe("source_history_not_found");
-    }
-    const settledCount = initialHits.length;
+    await expectUnavailable(1);
+    await page.reload();
+    await expectShellReady(page);
+    // Reload restores the selected chat and creates a new API client.
+    await expect(stream).toBeVisible({ timeout: 30_000 });
+    await expectUnavailable(2);
 
     // Dispatch repeated source invalidations, confirm listeners processed them, and assert no re-poll.
     const deliveredInvalidations = await page.evaluate(async (projectId: string) => {
@@ -281,7 +270,7 @@ webE2e.describe("portable command M10 live edges", () => {
     await recorder.drain();
 
     const prunedHits = recorder.windows.filter((entry) => entry.windowId === prunedWindowId);
-    expect(prunedHits).toHaveLength(settledCount);
+    expect(prunedHits).toHaveLength(2);
     await expect(card).toBeVisible();
 
     console.log("M10_EDGES_EVIDENCE:" + JSON.stringify({
@@ -290,8 +279,9 @@ webE2e.describe("portable command M10 live edges", () => {
       prunedWindowId,
       deliveredInvalidations,
       prunedWindowRequestCount: prunedHits.length,
-      status: initialHits[0]?.status ?? null,
-      errorCode: initialHits[0]?.errorCode ?? null,
+      terminalMissesPerClient: [1, prunedHits.length - 1],
+      status: prunedHits[0]?.status ?? null,
+      errorCode: prunedHits[0]?.errorCode ?? null,
     }));
   });
 });

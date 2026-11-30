@@ -37,7 +37,8 @@ type Process struct {
 	mode          JobMode
 	running       bool
 	// silent jobs count only against the awaited concurrency ceiling.
-	silent bool
+	silent    bool
+	continued bool // The foreground program handed execution to a job.
 
 	processRuntimeState
 	processIOState
