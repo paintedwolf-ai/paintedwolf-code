@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, closing, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
 import shlex
+import sqlite3
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from catalog_feed_search.families import cf07_g01, cf07_g02, cf07_g03, cf07_g04, cf07_runner
+from catalog_feed_search.families import cf07_g01, cf07_g02, cf07_g03, cf07_g04, cf07_harness, cf07_runner
 from catalog_feed_search.families.cf07_g01 import evaluate_g01_observation
 from catalog_feed_search.families.cf07_g02 import evaluate_g02_pair, parse_survey_json
 from catalog_feed_search.families.cf07_g03 import evaluate_g03_refusal, inspect_model_facing_completeness
@@ -23,7 +24,7 @@ from catalog_feed_search.families.cf07_g04 import (
     is_async_detached_handle,
     parse_rg_path_lines,
 )
-from catalog_feed_search.families.cf07_harness import CapturedToolCall, parse_captured_tool_call
+from catalog_feed_search.families.cf07_harness import AgentToolSession, CapturedToolCall, parse_captured_tool_call
 from catalog_feed_search.families.cf07_runner import compute_gap_rate, write_sha256sums
 from catalog_feed_search.references import WalkEntry
 
@@ -121,6 +122,102 @@ class TestCF07RunnerReceipts(unittest.TestCase):
 
 
 class TestCF07HarnessParsing(unittest.TestCase):
+    def test_sidecar_launch_isolated_configuration_and_records_the_exact_process(self) -> None:
+        provenance = SimpleNamespace(
+            product=SimpleNamespace(binary_sha256="binary-sha", go_buildid="binary-build-id"),
+            harness_commit="harness-head", host="test-host", filesystem="test-fs", case_sensitive=True,
+            rg_version="test-rg",
+        )
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp)
+            metadata = stack.enter_context(patch.object(cf07_harness, "collect_run_provenance", return_value=provenance))
+            popen = stack.enter_context(patch.object(cf07_harness.subprocess, "Popen"))
+            transport = stack.enter_context(patch.object(cf07_harness, "HTTPTransport"))
+            popen.return_value.pid = 101
+            popen.return_value.poll.return_value = None
+            binary = root / "binary"
+            sidecar = cf07_harness.D1SidecarProcess(binary, root, root / "run", d1_commit="product-head")
+            with sidecar:
+                command, = popen.call_args.args
+                self.assertEqual(command, [str(binary), "serve", "--db", str(root / "run" / "store.db")])
+                kwargs = popen.call_args.kwargs
+                self.assertEqual(kwargs["cwd"], str(root))
+                self.assertEqual(kwargs["env"]["LYCAON_CONFIG_DIR"], str(root / "run" / "config"))
+                self.assertEqual(kwargs["env"]["LYCAON_CONFIG_ROOT"], str(root / "lycaon"))
+                self.assertEqual(kwargs["env"]["LYCAON_DISABLE_KEYCHAIN"], "1")
+                self.assertEqual(kwargs["env"]["LYCAON_API_TOKEN"], sidecar.token)
+                self.assertEqual(metadata.call_args.kwargs["d1_commit"], "product-head")
+                self.assertEqual(sidecar.launch_receipt["binary_sha256"], "binary-sha")
+                self.assertEqual(sidecar.launch_receipt["harness_commit"], "harness-head")
+                self.assertEqual(sidecar.launch_receipt["pid"], 101)
+                self.assertTrue((root / "run" / "config").is_dir())
+                self.assertFalse(kwargs["stdout"].closed)
+            self.assertTrue(kwargs["stdout"].closed)
+            popen.return_value.terminate.assert_called_once_with()
+            popen.return_value.wait.assert_called_once_with(timeout=10)
+            self.assertEqual([args.args[0] for args in transport.return_value.request.call_args_list],
+                             ["/health", "/harness/llm/auto"])
+            self.assertEqual(transport.return_value.request.call_args.args[1], {"enabled": False})
+
+    def test_manual_session_binds_tool_result_and_model_message_to_the_same_call(self) -> None:
+        requests = []
+        pending = [
+            {"pending": False},
+            {"pending": True, "session_id": "owned", "id": "initial", "tools": ["request_tools"]},
+            {"pending": True, "session_id": "owned", "id": "loaded", "tools": ["command"]},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "messages.db"
+            with closing(sqlite3.connect(db_path)) as db:
+                db.execute("CREATE TABLE messages (session_id TEXT, tool_result_call_id TEXT, tool_result_json TEXT)")
+
+            def request(path, body=None, *, method):
+                requests.append((path, body, method))
+                if path == "/v1/sessions":
+                    self.assertEqual(body, {"project_id": "project", "posture": "build"})
+                    return {"id": "owned"}
+                if path == "/v1/sessions/owned":
+                    reads = sum(item[0] == path for item in requests)
+                    return {"status": "preparing" if reads == 1 else "idle"}
+                if path.startswith("/harness/llm/pending?"):
+                    self.assertIn("session_id=owned", path)
+                    return pending.pop(0)
+                if path == "/harness/llm/respond":
+                    call, = body["tool_calls"]
+                    with closing(sqlite3.connect(db_path)) as db, db:
+                        db.executemany(
+                            "INSERT INTO messages VALUES (?, ?, ?)",
+                            [
+                                ("foreign", call["id"], '{"outcome":"rejected"}'),
+                                ("owned", call["id"], '{"outcome":"completed","stdout":"actual candidate"}'),
+                            ],
+                        )
+                    if call["name"] == "command":
+                        pending.append({
+                            "pending": True, "session_id": "owned", "id": "returned",
+                            "messages": [
+                                {"role": "tool", "tool_result": {"tool_call_id": call["id"]}, "content": "actual feedback"},
+                                {"role": "tool", "tool_result": {"tool_call_id": "other-call"}, "content": "GREP_MATCH_BUDGET"},
+                            ],
+                        })
+                return {}
+
+            sidecar = SimpleNamespace(db_path=db_path, transport=SimpleNamespace(request=request))
+            session = AgentToolSession(sidecar, "project")
+            try:
+                captured = session.invoke_tool("command", {"command": "repo-map"})
+            finally:
+                session.close()
+
+        frames = [body for path, body, _ in requests if path == "/harness/llm/respond"]
+        self.assertEqual([frame["id"] for frame in frames], ["initial", "loaded"])
+        self.assertEqual(frames[0]["tool_calls"][0]["args"], {"need": "command"})
+        self.assertEqual(captured.call_id, frames[1]["tool_calls"][0]["id"])
+        self.assertEqual(captured.stdout, "actual candidate")
+        self.assertEqual(captured.model_facing_message, "actual feedback")
+        self.assertIsNone(captured.rejection_code)
+        self.assertEqual(requests[-1], ("/v1/sessions/owned/abort", {}, "POST"))
+
     def test_parse_captured_tool_call_extracts_rejection_and_coverage_gaps(self) -> None:
         raw = {
             "outcome": "completed",

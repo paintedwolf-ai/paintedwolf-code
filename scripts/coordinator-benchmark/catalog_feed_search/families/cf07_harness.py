@@ -399,9 +399,10 @@ class AgentToolSession:
         messages = pending_req.get("messages") or []
         if isinstance(messages, list):
             for msg in reversed(messages):
-                if not isinstance(msg, dict):
+                if not isinstance(msg, dict) or msg.get("role") != "tool":
                     continue
-                if msg.get("tool_call_id") == call_id or msg.get("role") == "tool":
+                result = msg.get("tool_result")
+                if isinstance(result, dict) and result.get("tool_call_id") == call_id:
                     content = msg.get("content")
                     if isinstance(content, str):
                         return content
