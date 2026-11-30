@@ -217,6 +217,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		Revision: DocumentRevision{
 			RootID:           target.RootID,
 			Branch:           target.Branch,
+			DocumentID:       target.DocumentID,
 			DocumentRevision: "disk:" + sha,
 			DiskSHA256:       sha,
 		},
