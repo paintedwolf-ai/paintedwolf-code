@@ -35,7 +35,7 @@ func (policy GenerationPolicy) validateNixSelection() error {
 		hash, derivation, ok := strings.Cut(name, "-")
 		if !inside || filepath.Clean(path) != path || !ok || derivation == "" || len(hash) != 32 || suffix == "" ||
 			strings.Trim(hash, "0123456789abcdfghijklmnpqrsvwxyz") != "" {
-			return errors.New("nix launch root must select a path inside a named store output")
+			return errors.New("the Nix launch root must select a path inside a named store output")
 		}
 	}
 	return nil
@@ -59,7 +59,7 @@ func (policy GenerationPolicy) openSelected(path string, directory bool) (*os.Fi
 		selected = selected || path == executable
 	}
 	if !selected {
-		return nil, errors.New("nix launch path is outside selected code roots")
+		return nil, errors.New("the Nix launch path is outside selected code roots")
 	}
 	parent, err := openRootControlled(filepath.Dir(nixStoreDirectory), true)
 	if err != nil {
@@ -85,7 +85,7 @@ func trustedNixStore(info os.FileInfo) error {
 	facts, ok := info.Sys().(*syscall.Stat_t)
 	mode := info.Mode()
 	if !ok || facts.Uid != trustedOwner || !info.IsDir() || mode.Perm()&0o002 != 0 || (mode.Perm()&0o020 != 0 && mode&os.ModeSticky == 0) {
-		return errors.New("nix store must be root-owned and sticky when group-writable")
+		return errors.New("the Nix store must be root-owned and sticky when group-writable")
 	}
 	return nil
 }
@@ -95,7 +95,7 @@ func immutableNixObject(info os.FileInfo) error {
 		return err
 	}
 	if info.Mode().Perm()&0o222 != 0 {
-		return errors.New("nix launch path contains a mutable object")
+		return errors.New("the Nix launch path contains a mutable object")
 	}
 	return nil
 }

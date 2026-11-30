@@ -180,8 +180,9 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 		t.Fatalf("build ask surface: %v", err)
 	}
 	first := eng.Cache().LoadTurn(sess.ID)
-	if !strings.Contains(first.StablePrompt, "`local-db`") || !strings.Contains(first.StablePrompt, "`local-db` (ask)") {
-		t.Fatalf("capability projection missing from stable prompt: %q", first.StablePrompt)
+	const askRow = "`local-db` ask (ask)"
+	if !strings.Contains(first.StablePrompt, askRow) {
+		t.Fatalf("stable prompt does not show host resource access %q", askRow)
 	}
 	firstKey := first.StablePromptKey
 
@@ -192,8 +193,11 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 		t.Fatalf("build deny surface: %v", err)
 	}
 	second := eng.Cache().LoadTurn(sess.ID)
-	if second.StablePromptKey == firstKey || !strings.Contains(second.StablePrompt, "`local-db` (blocked)") {
-		t.Fatalf("effective policy change left a stale stable prompt: first=%q second=%q", firstKey, second.StablePromptKey)
+	if second.StablePromptKey == firstKey {
+		t.Fatalf("effective policy change reused stable prompt key %q", firstKey)
+	}
+	if !strings.Contains(second.StablePrompt, "`local-db` deny (blocked)") || strings.Contains(second.StablePrompt, askRow) {
+		t.Fatal("stable prompt did not replace the prior host resource access with deny (blocked)")
 	}
 }
 

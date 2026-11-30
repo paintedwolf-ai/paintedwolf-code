@@ -18,7 +18,7 @@ import (
 // refusalsOf collects kernel reports for one confined action.
 func refusalsOf(t *testing.T, self string, roots []string, name string, args ...string) (confine.SandboxRefusals, string) {
 	t.Helper()
-	c := &confine.Confinement{Roots: roots, Network: confine.NetworkDeny}
+	c := &confine.Confinement{Roots: liveBoundaryRoots(roots...), Network: confine.NetworkDeny}
 	lease, err := confine.BindAction(c, confine.EgressCommand{SessionID: "refusal-live", ToolName: "command", CommandLine: name})
 	testutil.FailErr(t, "bind action", err)
 	cmd, cleanup, err := confinetest.Command(context.Background(), self, name, args, *c)
@@ -70,7 +70,7 @@ func TestFloorRefusalOfAWriteReachesItsAction(t *testing.T) {
 	testutil.FailErr(t, "resolve project", err)
 	target := filepath.Join(project, "AGENTS.md")
 
-	refusals, out := refusalsOf(t, self, liveBoundaryRoots(project), "/usr/bin/touch", target)
+	refusals, out := refusalsOf(t, self, []string{project}, "/usr/bin/touch", target)
 	if _, ok := findRefusal(refusals, "file-write-create", target); !ok {
 		t.Fatalf("the floor's refusal of %s did not reach the action: %+v\noutput: %s", target, refusals.Refusals, out)
 	}
@@ -90,7 +90,7 @@ func TestKernelRefusalOfAUnixListenerNeedsHostExecution(t *testing.T) {
 	testutil.FailErr(t, "resolve project", err)
 	socket := filepath.Join(project, "l.sock")
 
-	refusals, out := refusalsOf(t, self, liveBoundaryRoots(project), nc, "-lU", socket)
+	refusals, out := refusalsOf(t, self, []string{project}, nc, "-lU", socket)
 	refused, ok := findRefusal(refusals, "network-bind", socket)
 	if !ok {
 		t.Fatalf("the refused listener did not reach the action: %+v\noutput: %s", refusals.Refusals, out)
@@ -160,7 +160,7 @@ func TestTemporaryWriteRefusalNamesItsContainingDirectory(t *testing.T) {
 			testutil.FailErr(t, "close temp sentinel", file.Close())
 			t.Cleanup(func() { _ = os.Remove(file.Name()) })
 			target := fspath.CanonicalPath(file.Name())
-			refusals, out := refusalsOf(t, self, liveBoundaryRoots(project), "/bin/sh", "-c", `printf x > "$1"`, "sh", target)
+			refusals, out := refusalsOf(t, self, []string{project}, "/bin/sh", "-c", `printf x > "$1"`, "sh", target)
 			for _, refused := range refusals.Refusals {
 				if refused.Target == target && refused.Layer == confine.FloorOutsideWriteRoots && refused.Recovery == confine.RecoverWriteRoot && refused.Grant == fspath.CanonicalPath(location) {
 					info, err := os.Stat(target)

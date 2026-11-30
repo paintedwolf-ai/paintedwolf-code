@@ -222,6 +222,9 @@ func TestWEATB09_A10_OutboundCardHeldPastModelDeadlineManualClock(t *testing.T) 
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		const modelDeadlineWindow = 15 * time.Second
+		advancePastDeadline := func() {
+			time.Sleep(modelDeadlineWindow + 5*time.Second)
+		}
 		t0 := time.Now().UTC()
 		initialModelDeadline := t0.Add(modelDeadlineWindow)
 
@@ -285,7 +288,7 @@ func TestWEATB09_A10_OutboundCardHeldPastModelDeadlineManualClock(t *testing.T) 
 			t.Fatalf("primary transport received %d requests while secret card was held", primaryRT.requests.Load())
 		}
 		// Advance the REAL synctest virtual clock past initialModelDeadline (15s + 5s = 20s).
-		time.Sleep(modelDeadlineWindow + 5*time.Second)
+		advancePastDeadline()
 		t1 := time.Now().UTC()
 		if !t1.After(initialModelDeadline) {
 			t.Fatalf("synctest clock t1=%v did not cross initial model deadline %v", t1, initialModelDeadline)
@@ -320,7 +323,7 @@ func TestWEATB09_A10_OutboundCardHeldPastModelDeadlineManualClock(t *testing.T) 
 			t.Fatalf("unexpected alert metadata: surface=%q dest=%q", alertSurface, alertDestLabel)
 		}
 
-		t2, res2 := assertTB09UnansweredPreventsFallback(t, ctx, matcher, policy, primaryRT, secondaryRT, canary, canaryDigest, modelDeadlineWindow)
+		t2, res2 := assertTB09UnansweredPreventsFallback(t, ctx, matcher, policy, primaryRT, secondaryRT, canary, canaryDigest, advancePastDeadline)
 
 		tAfterExpiry, budgetExpired := assertTB09DispatchedBudgetExpires(t, ctx, modelDeadlineWindow)
 
@@ -378,7 +381,7 @@ type tb09SummarizerResult struct {
 	err error
 }
 
-func assertTB09UnansweredPreventsFallback(t *testing.T, ctx context.Context, matcher *secretmatch.Matcher, policy *PolicyStore, primaryRT, secondaryRT *tb09InMemoryRoundTripper, canary, canaryDigest string, modelDeadlineWindow time.Duration) (time.Time, tb09SummarizerResult) {
+func assertTB09UnansweredPreventsFallback(t *testing.T, ctx context.Context, matcher *secretmatch.Matcher, policy *PolicyStore, primaryRT, secondaryRT *tb09InMemoryRoundTripper, canary, canaryDigest string, advancePastDeadline func()) (time.Time, tb09SummarizerResult) {
 	t.Helper()
 	// --- Phase 2: Card held past model deadline -> ends Unanswered -> blocks failover & truncation ---
 	gate2 := newTB09Barrier()
@@ -415,7 +418,7 @@ func assertTB09UnansweredPreventsFallback(t *testing.T, ctx context.Context, mat
 
 	<-gate2.entered
 	synctest.Wait()
-	time.Sleep(modelDeadlineWindow + 5*time.Second)
+	advancePastDeadline()
 	t2 := time.Now().UTC()
 	gate2.Release()
 

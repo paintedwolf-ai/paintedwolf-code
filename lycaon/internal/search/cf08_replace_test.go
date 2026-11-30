@@ -1172,7 +1172,7 @@ func TestCF08_R03_ReplacementDifferential(t *testing.T) {
 						if l%2 == 1 {
 							t1 = strings.ToUpper(tok)
 						}
-						fmt.Fprintf(sb, "row_%d: %s_%d pre%s %s.%s", l, t1, l+1, tok, tok, lineEOL)
+						fmt.Fprintf(&sb, "row_%d: %s_%d pre%s %s.%s", l, t1, l+1, tok, tok, lineEOL)
 					}
 					rel := fmt.Sprintf("d%d/f_%03d.txt", f%4, f)
 					files[rel] = cf08EncodeWithBOM(sb.String(), enc)
