@@ -390,25 +390,6 @@ func applyPolicyPatch(base ModelPolicy, patch ModelPolicyPatch) ModelPolicy {
 	return normalizePolicy(out)
 }
 
-// effectiveWithOverlay projects one prospective overlay without persisting it.
-func (s *PolicyStore) effectiveWithOverlay(scope SettingsScope, overlay ModelPolicy) (ModelPolicy, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	base := s.bundled
-	switch scope {
-	case SettingsScopeGlobal:
-		return mergePolicy(base, overlay), nil
-	case SettingsScopeProject:
-		if s.global != nil {
-			base = mergePolicy(base, *s.global)
-		}
-		return mergePolicy(base, overlay), nil
-	default:
-		return ModelPolicy{}, fmt.Errorf("unknown settings scope %q", scope)
-	}
-}
-
 // PutGlobal persists global user policy overlay fields.
 func (s *PolicyStore) PutGlobal(p ModelPolicy) error {
 	if err := validatePolicyShape(p); err != nil {

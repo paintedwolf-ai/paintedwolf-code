@@ -1,7 +1,9 @@
 package nativegen
 
 import (
+	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/inference"
@@ -48,6 +50,11 @@ func TestLiveMemoryChoosesSmallerContextAndRechecksUnderPermit(t *testing.T) {
 			if got := runtime.ContextWindow(); got != 8192 {
 				t.Fatalf("admitted %d tokens, want 8192", got)
 			}
+			entries, err := runtime.DiscoverModels(t.Context())
+			testutil.FailErr(t, "discover the admitted MLX model", err)
+			if len(entries) != 1 || entries[0].ContextLength != 8192 || entries[0].ContextLengthSource != "native-runtime" {
+				t.Fatalf("catalog lost the admitted MLX context: %+v", entries)
+			}
 		})
 	}
 }
@@ -66,8 +73,8 @@ func TestDeferredLoadWaitsWithoutAProcessAndResumesOnHeadroom(t *testing.T) {
 	if runtime.loaded != nil || runtime.config.HostMemory.Snapshot().ReservedBytes != 0 {
 		t.Fatal("waiting retained a model or its memory reservation")
 	}
-	if entries, err := runtime.DiscoverModels(t.Context()); err != nil || len(entries) != 0 {
-		t.Fatalf("discovery tried to activate the waiting model: %v, %v", entries, err)
+	if entries, err := runtime.DiscoverModels(t.Context()); err != nil || len(entries) != 1 || entries[0].ID != DefaultModelID || runtime.loaded != nil || runtime.deferred == nil {
+		t.Fatalf("discovery changed the waiting model: %v, %v", entries, err)
 	}
 	pressure = false
 	runtime.checkModelMemory(t.Context())
@@ -130,7 +137,7 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 	pressure = false
 	runtime.checkModelMemory(t.Context())
 	entries, err := runtime.DiscoverModels(t.Context())
-	if err != nil || len(entries) != 0 || runtime.loaded != nil || runtime.deferred != nil {
+	if err != nil || len(entries) != 1 || entries[0].ID != DefaultModelID || runtime.loaded != nil || runtime.deferred != nil {
 		t.Fatalf("canceled model restarted: %v, %v", entries, err)
 	}
 	selection, err := runtime.config.ModelStore.Selection()
@@ -141,5 +148,66 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 	testutil.FailErr(t, "request model again", runtime.WarmSelected(t.Context()))
 	if got := runtime.Readiness(); got.State != "ready" {
 		t.Fatalf("explicit retry = %+v", got)
+	}
+}
+
+func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	var pressure atomic.Bool
+	pressure.Store(true)
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure.Load()}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	result := make(chan modelcall.RequestBudget, 1)
+	go func() { result <- provider.RequestBudget(t.Context(), req) }()
+	testutil.WaitFor(t, "foreground sees memory pressure", func() bool {
+		return runtime.Readiness().State == "insufficient_memory"
+	})
+	_, release, err := runtime.acquire(t.Context())
+	testutil.FailErr(t, "acquire while foreground is waiting", err)
+	if runtime.loaded != nil || runtime.config.HostMemory.Snapshot().ReservedBytes != 0 {
+		t.Fatal("waiting foreground retained model memory")
+	}
+	release()
+	select {
+	case budget := <-result:
+		t.Fatalf("returned before memory was available: %+v", budget)
+	default:
+	}
+	pressure.Store(false)
+	select {
+	case budget := <-result:
+		if budget.Err != nil || !budget.Exact {
+			t.Fatalf("resumed budget = %+v", budget)
+		}
+	case <-t.Context().Done():
+		t.Fatal("foreground did not resume after pressure cleared")
+	}
+}
+
+func TestForegroundStreamMemoryWaitIsCancelableAndBackgroundYields(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: true}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := provider.Stream(ctx, req)
+		result <- err
+	}()
+	testutil.WaitFor(t, "foreground stream sees memory pressure", func() bool {
+		return runtime.Readiness().State == "insufficient_memory"
+	})
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled foreground stream: %v", err)
+	}
+	req.Urgency = modelcall.UrgencyBackground
+	if budget := provider.RequestBudget(t.Context(), req); !errors.Is(budget.Err, inference.ErrCapacity) {
+		t.Fatalf("background work did not yield: %+v", budget)
 	}
 }
