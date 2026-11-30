@@ -254,7 +254,7 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 	if root.AdmitPath != nil && root.AdmitPath(ctx, rel, false, true) != nil {
 		return nil, pythonruntime.ErrnoEACCES
 	}
-	dir, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)})
+	dir, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(path.Join(".", rel))})
 	if err != nil {
 		return nil, mapOSErrno(err)
 	}
