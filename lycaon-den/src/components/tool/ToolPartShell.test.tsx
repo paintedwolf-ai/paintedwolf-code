@@ -53,6 +53,19 @@ describe("ToolPartShell open-state persistence", () => {
 
   });
 
+  it("shows a running label at the outcome position when no result is available", () => {
+    const item = { ...part("tc-running"), status: "running" as const };
+    const { getByTestId } = render(() => (
+      <TranscriptViewportProvider value={controller}>
+        <ToolPartShell part={item} layout="chat" sessionId="s1">body</ToolPartShell>
+      </TranscriptViewportProvider>
+    ));
+    const card = getByTestId("tool-part-card");
+    expect(getByTestId("tool-part-completion").textContent).toBe("Running");
+    expect(card.querySelector(".den-tool-part-chicklet-main")?.firstElementChild?.classList.contains("den-tool-part-name")).toBe(true);
+    expect(rowSpokenLabel(card)).toContain("running");
+  });
+
   it("starts closed for a fresh chicklet", () => {
     const { container } = render(() => (
       <TranscriptViewportProvider value={controller}>

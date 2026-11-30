@@ -54,13 +54,13 @@ function mount(phase: string, security: SecurityOverview) {
 describe("WorkflowExplainChicklet", () => {
   beforeEach(() => resetSurfaceQueriesForTests());
 
-  it("draws the tool chicklet with a running dot and the pass's scanner count", async () => {
+  it("draws the tool chicklet with the pass's scanner count", async () => {
     const { client } = mount("ingest", overview({ running: runningPass }));
     const chicklet = screen.getByTestId("workflow-explain-chicklet");
     expect(chicklet.classList.contains("den-tool-part")).toBe(true);
     expect(chicklet.getAttribute("data-expanded") === "true").toBe(false);
     expect(chicklet.querySelector(".den-tool-part-name")?.textContent).toBe(WORKFLOW_EXPLAIN_NAME);
-    expect(chicklet.querySelector(".den-tool-part-status-dot")?.getAttribute("data-status")).toBe("running");
+    expect(chicklet.getAttribute("data-status")).toBe("running");
     await waitFor(() => expect(screen.getByTestId("workflow-explain-state").textContent).toBe("1 of 2 scanners done"));
     expect(client.getProjectSecurity).toHaveBeenCalledWith("project-1");
   });
@@ -77,7 +77,7 @@ describe("WorkflowExplainChicklet", () => {
   it("settles when the run leaves the phase and stops reading progress while closed", () => {
     const { client } = mount("plan", overview({ last_full: runningPass }));
     const chicklet = screen.getByTestId("workflow-explain-chicklet");
-    expect(chicklet.querySelector(".den-tool-part-status-dot")?.getAttribute("data-status")).toBe("done");
+    expect(chicklet.getAttribute("data-status")).toBe("done");
     expect(client.getProjectSecurity).not.toHaveBeenCalled();
   });
 

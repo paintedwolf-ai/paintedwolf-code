@@ -107,7 +107,7 @@ describe("ActivitySpanCard status and failures", () => {
       ?.getAttribute("data-status") ?? null;
   };
 
-  it("takes the dot from the newest settled row", () => {
+  it("takes the status from the newest settled row", () => {
     expect(
       dotStatus([withStatus(parts[0]!, "error"), withStatus(parts[1]!, "completed")]),
     ).toBe("done");
@@ -123,11 +123,10 @@ describe("ActivitySpanCard status and failures", () => {
     const [current, setCurrent] = createSignal([withStatus(parts[0]!, "running"), withStatus(parts[1]!, "completed")]);
     const { container } = render(() => <ActivitySpanCard label="read" entries={current()} layout="chat" />);
     const card = container.querySelector('[data-testid="activity-span-card"]')!;
-    const indicator = card.querySelector(".den-tool-part-status-dot")!;
-    expect(indicator.getAttribute("data-status")).toBe("running");
+    expect(card.querySelector(".den-activity-span-running")?.textContent).toBe("Running");
     expect(disclosureToggle(card).getAttribute("aria-label")).toContain("running");
     setCurrent(entries);
-    expect(indicator.getAttribute("data-status")).toBe("done");
+    expect(card.querySelector(".den-activity-span-running")).toBeNull();
     expect(disclosureToggle(card).getAttribute("aria-label")).toContain("done");
   });
 

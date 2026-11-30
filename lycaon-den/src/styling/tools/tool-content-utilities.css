@@ -149,29 +149,6 @@ flex: 0 1 auto;
   font-variant-numeric: tabular-nums;
 }
 
-@utility den-tool-part-status-dot {
-  display: none;
-  &[data-status="running"] {
-    display: inline-block;
-    flex: 0 0 auto;
-    color: var(--den-text-muted);
-    line-height: 1;
-    &::before {
-      content: "\2026";
-      animation: den-tool-activity-ellipsis 1.4s ease-in-out infinite;
-    }
-  }
-}
-
-@keyframes den-tool-activity-ellipsis {
-  0%, 100% { opacity: 0.4; }
-  50% { opacity: 1; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .den-tool-part-status-dot[data-status="running"]::before { animation: none; }
-}
-
 @utility den-workflow-explain-summary {
 flex: 0 1 auto;
   min-width: 0;

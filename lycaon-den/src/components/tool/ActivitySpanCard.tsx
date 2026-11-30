@@ -239,16 +239,14 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
       >
         <span class="den-activity-span-chicklet">
           <span class="den-activity-span-chip">
-            <span
-              class="den-tool-part-status-dot"
-              data-status={summary().status}
-              aria-hidden="true"
-            />
             <span class="den-activity-span-name">{label()}</span>
             <Show when={count() > 1}>
               <span class="den-activity-span-count">×{count()}</span>
             </Show>
             <ActivityFailureChip failed={summary().failureCount} />
+            <Show when={summary().status === "running"}>
+              <span class="den-activity-span-running">Running</span>
+            </Show>
           </span>
           <span class="den-tool-chicklet-caret" aria-hidden="true" />
           <Show when={props.sequence !== undefined}>

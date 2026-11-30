@@ -76,11 +76,6 @@ export function IndexWarmingChicklet(props: Props) {
         label={[indexWarmingToolName, indexWarmingChickletTitle(props.meta), outcome()].join(", ")}
         accordion={!!accordion}
       >
-        <span
-          class="den-tool-part-status-dot"
-          data-status="done"
-          aria-hidden="true"
-        />
         <span class="den-tool-part-name">{indexWarmingToolName}</span>
         <span data-testid="tool-part-completion" class="den-tool-part-outcome">{outcome()}</span>
       </TranscriptChickletSummary>

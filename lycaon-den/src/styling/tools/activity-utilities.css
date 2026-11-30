@@ -46,6 +46,13 @@ display: inline-flex;
 }
 
 
+@utility den-activity-span-running {
+  margin-left: auto;
+  color: var(--den-text-muted);
+  font-size: var(--text-den-hint);
+  flex: 0 0 auto;
+}
+
 @utility den-activity-span-count {
 font-size: var(--text-den-caption);
   font-weight: 600;
