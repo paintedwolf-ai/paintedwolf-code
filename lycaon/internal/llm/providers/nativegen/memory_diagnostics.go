@@ -14,6 +14,14 @@ func headroomRefusal(phase, reason string, available, required uint64, underWarn
 	return &liveLoadError{phase: phase, reason: reason, available: &available, required: required, pressure: level}
 }
 
+func withMemoryWindow(err error, window int) error {
+	var capacity *liveLoadError
+	if errors.As(err, &capacity) {
+		capacity.window = window
+	}
+	return err
+}
+
 func atMemoryPhase(err error, phase string, required uint64) error {
 	var capacity *liveLoadError
 	if errors.As(err, &capacity) {
@@ -41,9 +49,9 @@ func (a *requestAdmission) logWait(ctx context.Context, p *Runtime, need *liveLo
 		input := a.prepared.measurement.InputTokens
 		minimum := input + a.maximum
 		fields = append(fields, slog.Int("input_count", input), slog.Int("minimum_context", minimum))
-		if window, err := p.loadWindow(minimum, nil, false); err == nil {
-			fields = append(fields, slog.Int("request_window", window))
-		}
+	}
+	if need.window > 0 {
+		fields = append(fields, slog.Int("request_window", need.window))
 	}
 	if need.available != nil {
 		fields = append(fields, slog.Uint64("available_after_margin_bytes", *need.available))
