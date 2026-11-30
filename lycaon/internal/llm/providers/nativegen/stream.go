@@ -55,12 +55,8 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	if _, ok := p.ModelEntry(model); !ok {
 		return nil, errors.New("native generation: model is not configured")
 	}
-	ctx, release, err := p.runtime.acquire(ctx)
+	ctx, release, err := p.runtime.acquireGeneration(ctx, model, requestPriority(req))
 	if err != nil {
-		return nil, err
-	}
-	if err := p.runtime.ensureLoaded(ctx, model); err != nil {
-		release()
 		return nil, err
 	}
 	maximum := outputLimit(req)
