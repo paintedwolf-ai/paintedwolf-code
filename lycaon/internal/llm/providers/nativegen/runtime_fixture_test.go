@@ -33,6 +33,10 @@ func runtimeFixture() {
 		if json.Unmarshal(payload, &request) != nil || request.Version != protocolVersion {
 			os.Exit(2)
 		}
+		if stalled := os.Getenv("PW_NATIVEGEN_STALL_COMMAND"); stalled != "" && stalled == request.Command.Method {
+			_, _ = readProtocolFrame(os.Stdin)
+			return
+		}
 		var result map[string]any
 		switch request.Command.Method {
 		case "shutdown":
