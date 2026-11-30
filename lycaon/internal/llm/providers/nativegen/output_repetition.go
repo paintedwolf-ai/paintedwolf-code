@@ -6,8 +6,8 @@ import (
 )
 
 // The guard checks ordinary visible prose in 32-token strides. Four or more
-// exact repeats of a cycle of at most 64 tokens must fill the entire window.
-const repetitionWindow = 256
+// exact repeats of a cycle of at most 128 tokens must fill the entire window.
+const repetitionWindow = 512
 
 type proseSample struct {
 	token uint32
@@ -95,9 +95,17 @@ func (r *proseRepetition) inSourceBlock(text string) bool {
 }
 
 func naturalProse(cycle string) bool {
-	if strings.ContainsAny(cycle, "{}[]();=<>`\\#") || !strings.ContainsAny(cycle, ".!?") {
+	if strings.ContainsAny(cycle, "{}[]();=<>`\\#") || strings.Contains(cycle, "//") {
 		return false
 	}
 	words := strings.FieldsFunc(cycle, func(r rune) bool { return !unicode.IsLetter(r) })
-	return len(words) >= 4
+	if len(words) > 1 {
+		return true
+	}
+	for _, r := range cycle {
+		if unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana, unicode.Thai) {
+			return true
+		}
+	}
+	return false
 }
