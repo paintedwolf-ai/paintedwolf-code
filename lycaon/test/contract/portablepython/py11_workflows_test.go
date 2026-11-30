@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -159,9 +160,10 @@ func TestPY11_PurePackageWorkflows(t *testing.T) {
 			cmd := exec.Command("git", "check-ignore", "-q", "--", rel)
 			cmd.Dir = repoDir
 			err := cmd.Run()
+			var exitErr *exec.ExitError
 			if err == nil {
 				gitIgnored[rel] = true
-			} else if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+			} else if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 				gitIgnored[rel] = false
 			} else {
 				t.Fatalf("git check-ignore %q unexpected error: %v", rel, err)
@@ -724,7 +726,7 @@ print("GROUP5_OK")
 		var curTag string
 		for {
 			tok, err := dec.Token()
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			contractcheck.FailErr(t, "parse rendered.html XML", err)
@@ -937,7 +939,7 @@ print("GROUP6_OK")
 		var textContent []string
 		for {
 			tok, err := dec.Token()
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			contractcheck.FailErr(t, "parse chart.svg as XML", err)

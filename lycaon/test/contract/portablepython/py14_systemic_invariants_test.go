@@ -356,7 +356,7 @@ func TestPY14_ImportSurfaceSymbolChangeControl(t *testing.T) {
 
 	// Negative control 1: exact same count (43), 1 symbol renamed -> MUST FAIL.
 	renamed := append([]pythonruntime.WasmImportSpec(nil), observed...)
-	renamed[0].Name = renamed[0].Name + "_undeclared_mutated"
+	renamed[0].Name += "_undeclared_mutated"
 	if len(renamed) != 43 {
 		t.Fatalf("mutated import count = %d, want 43", len(renamed))
 	}
