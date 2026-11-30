@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -57,9 +58,18 @@ func processFixture() {
 		case "capacity":
 			delete(reply, "result")
 			reply["status"], reply["code"], reply["message"] = "error", "capacity", "fixture capacity"
+		case "shutdown":
+			reply["result"] = map[string]any{"kind": "shutdown"}
+			if os.Getenv("PW_NATIVEGEN_SHUTDOWN_FIXTURE") == "reject" {
+				delete(reply, "result")
+				reply["status"], reply["code"], reply["message"] = "error", "capacity", "fixture shutdown rejected"
+			}
 		}
 		payload, err = json.Marshal(reply)
 		if err != nil || writeProtocolFrame(os.Stdout, payload) != nil {
+			return
+		}
+		if request.Command.Method == "shutdown" && os.Getenv("PW_NATIVEGEN_SHUTDOWN_FIXTURE") == "" {
 			return
 		}
 	}
@@ -118,6 +128,40 @@ func TestProcessMalformedResultReapsBeforeReleasingAdmission(t *testing.T) {
 	}
 	if device.Snapshot().Active != nil || budget.Snapshot().ReservedBytes != 0 {
 		t.Fatal("reaped process retained admission")
+	}
+}
+
+func TestMLXUnloadShutsDownAndReapsProcess(t *testing.T) {
+	child, device, budget := fixtureProcess(t)
+	runtime := Runtime{config: RuntimeConfig{Backend: "mlx"}, loaded: &loadedProcess{process: child}}
+	runtime.unload(t.Context())
+	if runtime.loaded != nil || !child.cmd.ProcessState.Success() {
+		t.Fatalf("unload did not allow the fixture to exit after shutdown: %v", child.cmd.ProcessState)
+	}
+	if device.Snapshot().Active != nil || budget.Snapshot().ReservedBytes != 0 {
+		t.Fatal("unload retained admission")
+	}
+}
+
+func TestProcessShutdownKillsAfterRejectionOrStalledExit(t *testing.T) {
+	for _, mode := range []string{"reject", "stall"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("PW_NATIVEGEN_SHUTDOWN_FIXTURE", mode)
+			child, device, budget := fixtureProcess(t)
+			input := &notifyingInput{WriteCloser: child.input, wrote: make(chan struct{})}
+			child.input = input
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			child.shutdown(ctx)
+			select {
+			case <-input.wrote:
+			default:
+				t.Fatal("shutdown never sent the command")
+			}
+			if child.cmd.ProcessState.ExitCode() != -1 || device.Snapshot().Active != nil || budget.Snapshot().ReservedBytes != 0 {
+				t.Fatalf("shutdown did not kill and reap process: %v", child.cmd.ProcessState)
+			}
+		})
 	}
 }
 

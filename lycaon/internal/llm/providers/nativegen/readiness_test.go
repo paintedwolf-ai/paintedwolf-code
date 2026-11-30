@@ -48,7 +48,7 @@ func TestReadinessDistinguishesCapacityAndRepair(t *testing.T) {
 	t.Run("repair", func(t *testing.T) {
 		runtime := repairFixture(t)
 		directory := runtime.loaded.process.lease.Dir
-		runtime.unload()
+		runtime.unload(t.Context())
 		testutil.FailErr(t, "remove installed payload", os.Remove(filepath.Join(directory, "model.gguf")))
 		if err := runtime.Warm(t.Context(), DefaultModelID); err == nil {
 			t.Fatal("loaded missing payload")

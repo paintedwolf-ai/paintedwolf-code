@@ -94,7 +94,7 @@ func TestExplicitSeedImportRetriesFailedInstallation(t *testing.T) {
 	for _, damaged := range []bool{false, true} {
 		t.Run(map[bool]string{false: "valid", true: "retry"}[damaged], func(t *testing.T) {
 			runtime := repairFixture(t)
-			runtime.unload()
+			runtime.unload(t.Context())
 			runtime.config.ModelStore = modelstore.New(t.TempDir(), fixtureAuthority{})
 			runtime.config.DeviceMemory, _ = inference.NewMemoryBudget(8 << 30)
 			runtime.config.PhysicalBytes = 16 << 30
