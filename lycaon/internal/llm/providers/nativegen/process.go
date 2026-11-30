@@ -159,7 +159,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 				callErr = errors.Join(callErr, err)
 				return
 			}
-			callErr = &liveLoadError{reason: service.Message}
+			callErr = &liveLoadError{phase: request.Method, reason: service.Message}
 		}
 	}()
 	p.callMu.Lock()
@@ -189,7 +189,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 	}
 	if p.beforeGrowth != nil && mayGrowKV(request.Method, target) {
 		if err := p.beforeGrowth(p.memory, priority); err != nil {
-			return err
+			return atMemoryPhase(err, request.Method, 0)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)

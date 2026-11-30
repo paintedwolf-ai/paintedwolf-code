@@ -33,7 +33,7 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 		}
 		err := p.contextFits(plan)
 		if err == nil && !plan.fitsLiveBudget(available) {
-			err = &liveLoadError{reason: "macOS has too little memory headroom to load the model", required: plan.HostReservationBytes + plan.DeviceReservationBytes}
+			err = headroomRefusal("inspect", "macOS has too little memory headroom to load the model", available, plan.HostReservationBytes+plan.DeviceReservationBytes, underWarning)
 		}
 		if err != nil && !errors.Is(err, inference.ErrCapacity) {
 			return command{}, err
@@ -98,7 +98,7 @@ func (p *Runtime) loadWindow(requested int, warning *warningEnvelope, underWarni
 	if underWarning && warning != nil {
 		highest = min(highest, warning.MaxContext)
 		if requested > highest {
-			return 0, &liveLoadError{reason: "the request exceeds the context measured under memory warning"}
+			return 0, &liveLoadError{phase: "inspect", pressure: "warning", reason: "the request exceeds the context measured under memory warning"}
 		}
 	}
 	if requested > 0 {
@@ -113,7 +113,7 @@ func (p *Runtime) ledgerRequirement(plan resourcePlan) *liveLoadError {
 	if p.config.UnifiedMemory {
 		host += device
 	}
-	return &liveLoadError{reason: "another local model holds memory needed for this request", host: host, device: device}
+	return &liveLoadError{phase: "reservation", reason: "another local model holds memory needed for this request", host: host, device: device}
 }
 
 func (p *Runtime) contextFits(plan resourcePlan) error {
@@ -136,10 +136,12 @@ func (p *Runtime) contextFits(plan resourcePlan) error {
 const liveLoadHeadroomBytes = 1 << 30
 
 type liveLoadError struct {
-	renderer     bool
-	reason       string
-	required     uint64
-	host, device uint64
+	renderer        bool
+	phase, pressure string
+	available       *uint64
+	reason          string
+	required        uint64
+	host, device    uint64
 }
 
 func (e *liveLoadError) Error() string { return e.reason + ": " + inference.ErrCapacity.Error() }
@@ -167,27 +169,29 @@ func (p *Runtime) loadBudget(warning *warningEnvelope, resident uint64) (uint64,
 	case inference.PressureNormal:
 	case inference.PressureWarning:
 		if warning == nil {
-			return 0, true, &liveLoadError{reason: "macOS is under memory pressure"}
+			available := memory.AvailableBytes - min(memory.AvailableBytes, margin)
+			return 0, true, headroomRefusal("cold_load", "macOS is under memory pressure", available, 0, true)
 		}
 		margin = max(margin, warning.MarginBytes)
 		available := memory.AvailableBytes - min(memory.AvailableBytes, margin)
 		required := warning.PeakBytes - min(warning.PeakBytes, resident)
 		if required > available {
-			return 0, true, &liveLoadError{reason: "macOS warning headroom is below the measured peak", required: required}
+			return 0, true, headroomRefusal("cold_load", "macOS warning headroom is below the measured peak", available, required, true)
 		}
 	default:
-		return 0, false, &liveLoadError{reason: "macOS is under critical memory pressure"}
+		available := memory.AvailableBytes - min(memory.AvailableBytes, margin)
+		return 0, false, &liveLoadError{phase: "cold_load", pressure: "critical", available: &available, reason: "macOS is under critical memory pressure"}
 	}
 	return memory.AvailableBytes - min(memory.AvailableBytes, margin), memory.Pressure == inference.PressureWarning, nil
 }
 
 func (p *Runtime) checkLiveMemory(plan resourcePlan, warning *warningEnvelope) error {
-	available, _, err := p.loadBudget(warning, 0)
+	available, underWarning, err := p.loadBudget(warning, 0)
 	if err != nil {
-		return err
+		return atMemoryPhase(err, "load", plan.HostReservationBytes+plan.DeviceReservationBytes)
 	}
 	if !plan.fitsLiveBudget(available) {
-		return &liveLoadError{reason: "macOS has too little memory headroom to load the model", required: plan.HostReservationBytes + plan.DeviceReservationBytes}
+		return headroomRefusal("load", "macOS has too little memory headroom to load the model", available, plan.HostReservationBytes+plan.DeviceReservationBytes, underWarning)
 	}
 	return nil
 }

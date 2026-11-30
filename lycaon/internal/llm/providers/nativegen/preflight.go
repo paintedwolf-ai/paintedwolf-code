@@ -70,12 +70,13 @@ func (p *Runtime) preflight(ctx context.Context, model string, render renderRequ
 }
 
 func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, artifact string, body []byte) (measuredResult, error) {
-	need := &liveLoadError{reason: "waiting for memory to measure the prompt", renderer: true, host: startupHostBytes, required: startupHostBytes}
+	need := &liveLoadError{phase: "measure", reason: "waiting for memory to measure the prompt", renderer: true, host: startupHostBytes, required: startupHostBytes}
 	available, err := p.rendererBudget()
 	if err != nil {
 		return measuredResult{}, err
 	}
 	if available < need.required {
+		need.available = &available
 		return measuredResult{}, need
 	}
 	reservation, err := p.config.HostMemory.Reserve(startupHostBytes)
