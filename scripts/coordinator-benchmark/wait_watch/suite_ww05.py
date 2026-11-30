@@ -106,9 +106,9 @@ def _assert_watch_accepted(
     outcome = (watch_res or {}).get("outcome")
     watch_id = str(watch_parsed.get("watch_id") or "").strip()
     watch_handle = str(watch_parsed.get("handle") or "").strip()
-    if outcome == "rejected" or not watch_id:
+    if outcome == "rejected" or not watch_id or not watch_handle:
         raise BarrierTimeoutError(
-            f"watch registration rejected or missing watch_id during {phase}: {json.dumps(watch_res)[:500]}",
+            f"watch registration rejected or missing watch identity during {phase}: {json.dumps(watch_res)[:500]}",
             phase=phase,
             verdict="incomplete",
             diagnostics={"watch_result": watch_res, "watch_parsed": watch_parsed, **driver._dump_state()},
@@ -125,14 +125,16 @@ def _extract_watch_match_text(pending_payload: dict[str, Any]) -> str:
     return ""
 
 
-def _parse_watch_match_rows(storage_snap: dict[str, Any], watch_id: str = "") -> list[dict[str, Any]]:
+def _parse_watch_match_rows(storage_snap: dict[str, Any], watch_id: str) -> list[dict[str, Any]]:
+    if not watch_id:
+        return []
     tables = storage_snap.get("tables") or {}
     rows = tables.get("watch_matches") or []
     out: list[dict[str, Any]] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
-        if watch_id and row.get("watch_id") != watch_id:
+        if row.get("watch_id") != watch_id:
             continue
         ev_raw = row.get("evidence_json")
         ev: dict[str, Any] = {}
@@ -425,7 +427,9 @@ def run_c14_cursor_burst_wrap(
     final_storage = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
     live_matches = _parse_watch_match_rows(final_storage, watch_id=watch_id)
     has_burst_range = any(
-        isinstance(m["evidence"].get("end_cursor"), (int, float))
+        m["evidence"].get("kind") == "process_output"
+        and m["evidence"].get("handle") == cmd_handle
+        and isinstance(m["evidence"].get("end_cursor"), int)
         and m["evidence"]["end_cursor"] > len(pre_reg_line)
         for m in live_matches
     )
@@ -587,7 +591,12 @@ def run_c15_file_attribution(
     final_storage = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
     file_matches = _parse_watch_match_rows(final_storage, watch_id=watch_id)
     matched_watched_txt = any(m["evidence"].get("path") == "watched.txt" for m in file_matches)
-    has_actor_label = any(bool(m["evidence"].get("actor_class")) for m in file_matches)
+    external_attribution = any(
+        m["evidence"].get("kind") == "file_change"
+        and m["evidence"].get("path") == "watched.txt"
+        and m["evidence"].get("actor_class") == "unattributed"
+        for m in file_matches
+    )
 
     return _finalize_slot_bundle(
         slot_id=slot_id,
@@ -610,7 +619,7 @@ def run_c15_file_attribution(
         extra_assertions={
             "file_change_matched": len(file_matches) >= 1,
             "matched_exact_path": matched_watched_txt,
-            "attribution_label_present": has_actor_label,
+            "external_file_is_unattributed": external_attribution,
         },
         barrier_error=barrier_error,
         instrumentation_gaps=instrumentation_gaps,
@@ -746,8 +755,11 @@ def run_c16_git_ref(
     ).stdout.strip()
     final_storage = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
     git_matches = _parse_watch_match_rows(final_storage, watch_id=watch_id)
-    oid_parity = any(
-        m["evidence"].get("before_oid") == oid1 and m["evidence"].get("after_oid") == independent_oid
+    oid_parity = bool(oid2) and independent_oid == oid2 != oid1 and any(
+        m["evidence"].get("kind") == "git_ref"
+        and m["evidence"].get("ref") == "refs/heads/main"
+        and m["evidence"].get("before_oid") == oid1
+        and m["evidence"].get("after_oid") == independent_oid
         for m in git_matches
     )
 
@@ -965,6 +977,11 @@ def run_c17_timer_sidecar_restart(
         if r.get("watch_id") == watch_id
     ]
     completed_once = bool(regs and regs[-1].get("state") == "terminal" and regs[-1].get("terminal_outcome") == "completed")
+    fired_once = (
+        len(timer_matches) == 1
+        and timer_matches[0]["evidence"].get("kind") == "timer"
+        and timer_matches[0]["evidence"].get("tick_count") == 1
+    )
 
     return _finalize_slot_bundle(
         slot_id=slot_id,
@@ -988,7 +1005,7 @@ def run_c17_timer_sidecar_restart(
         },
         extra_assertions={
             "real_sidecar_restart": pre_pid > 0 and post_pid > 0 and pre_pid != post_pid,
-            "timer_fired_exactly_once": len(timer_matches) == 1,
+            "timer_fired_exactly_once": fired_once,
             "timer_completed_terminal": completed_once,
         },
         barrier_error=barrier_error,
