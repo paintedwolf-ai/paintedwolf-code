@@ -154,7 +154,8 @@ def birth(pid):
         try:
             # comm can contain spaces and parentheses; fields after its final ')' are numeric.
             return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # An open proc descriptor can outlive the task it describes.
             return None
     return identity(pid)
 

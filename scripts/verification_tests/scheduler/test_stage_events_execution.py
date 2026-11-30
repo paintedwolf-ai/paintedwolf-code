@@ -14,6 +14,7 @@ from unittest.mock import patch
 from ci_policy import resources
 from verification_execute import StageEvents, read_events
 from verification_history import package_durations, record_package_durations
+from verification_lifecycle import custody
 
 WRAPPER = Path(__file__).resolve().parents[2] / "go-test-exec.py"
 
@@ -82,10 +83,6 @@ printf '=== RUN   TestFixture\\n'
 if [ "$FIXTURE_MODE" = orphan ]; then
   python3 -c 'import subprocess; subprocess.Popen(["/bin/sleep", "300"], close_fds=False, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)'
 fi
-if [ "$FIXTURE_MODE" = settle ]; then
-  # A supervised child that settles once the engine exits: it outlives the binary briefly.
-  python3 -c 'import subprocess, time; subprocess.Popen(["/bin/sleep", "1"], close_fds=False, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(0.3)'
-fi
 if [ "$FIXTURE_MODE" = holder ]; then /bin/sleep 300 & fi
 if [ "$FIXTURE_MODE" = daemon ]; then
   python3 -c 'import os; os.fork() or (os.setsid(), os.closerange(0, 256), os.execv("/bin/sleep", ["sleep", "300"]))'
@@ -93,6 +90,17 @@ fi
 if [ "$FIXTURE_MODE" = fail ]; then printf -- '--- FAIL: TestFixture (0.00s)\\nFAIL\\n'; exit 1; fi
 printf -- '--- PASS: TestFixture (0.00s)\\nPASS %s\\n' "$value"
 printf 'GOMEMLIMIT %s RACE %s\\n' "$GOMEMLIMIT" "${PW_TEST_RACE:-unset}"
+if [ "$FIXTURE_MODE" = settle ]; then
+  # The child inherits custody and exits when its parent's lifetime pipe closes.
+  exec python3 -c '
+import os, subprocess, sys
+read_end, write_end = os.pipe()
+os.set_inheritable(read_end, True)
+subprocess.Popen([sys.executable, "-c", "import os, sys; os.read(int(sys.argv[1]), 1)", str(read_end)],
+                 close_fds=False, start_new_session=True, stdin=subprocess.DEVNULL,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+'
+fi
 ''')
         self.binary.chmod(0o755)
 
@@ -103,7 +111,11 @@ printf 'GOMEMLIMIT %s RACE %s\\n' "$GOMEMLIMIT" "${PW_TEST_RACE:-unset}"
         result = subprocess.run([sys.executable, str(WRAPPER), str(self.binary), "-test.paniconexit0",
                                  "-test.timeout=10m0s", "-test.v=test2json"], cwd=self.package, env=env,
                                 capture_output=True)
-        return result, read_events(self.events)["fixture/pkg"]
+        events = read_events(self.events)
+        self.assertIn("fixture/pkg", events,
+                      f"wrapper exited {result.returncode} without a package outcome\n"
+                      f"stdout: {result.stdout.decode(errors='replace')}\nstderr: {result.stderr.decode(errors='replace')}")
+        return result, events["fixture/pkg"]
 
     def test_outside_a_stage_the_binary_runs_unchanged(self):
         result = subprocess.run([sys.executable, str(WRAPPER), str(self.binary)], cwd=self.package,
@@ -160,6 +172,18 @@ printf 'GOMEMLIMIT %s RACE %s\\n' "$GOMEMLIMIT" "${PW_TEST_RACE:-unset}"
         self.assertIn(b"PASS one", result.stdout)
         self.assertIn(b"package left child processes: fixture/pkg: sleep (pid ", result.stdout)
         self.assertEqual(event["exit_code"], 1)
+
+    @unittest.skipUnless(sys.platform == "linux", "open proc stat files can outlive a Linux process")
+    def test_birth_handles_exit_between_opening_and_reading_proc_stat(self):
+        with subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as child:
+            def read_after_exit(path):
+                with path.open() as stat:
+                    child.stdin.close()
+                    child.wait(timeout=5)
+                    return stat.read()
+
+            with patch.object(Path, "read_text", read_after_exit):
+                self.assertIsNone(custody.birth(child.pid))
 
     def test_a_process_gone_before_it_is_named_is_not_a_leak(self):
         spec = importlib.util.spec_from_file_location("go_test_exec", WRAPPER)
