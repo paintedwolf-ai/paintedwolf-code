@@ -159,7 +159,7 @@ class AppJourneyTests(unittest.TestCase):
             def transfer(_, route):
                 archive = io.BytesIO()
                 with ZipFile(archive, "w") as z:
-                    payload = MARKER if route == "/v1/backup" else MARKER + " " + VALUE
+                    payload = MARKER if route == "/v1/backup" else "session " + VALUE
                     z.writestr("fixture.txt", payload)
                 return archive.getvalue()
 

@@ -203,11 +203,15 @@ def _capture_protect_custody(app, scratch, project, session, marker, debug_files
     writers = []
     receivers = []
     public = marker.encode()
-    for name, route in (("backup", "/v1/backup"), ("diagnostics_export", "/v1/diagnostics/export")):
+    archives = (
+        ("backup", "/v1/backup", public),
+        ("diagnostics_export", "/v1/diagnostics/export", session.encode()),
+    )
+    for name, route, control in archives:
         output = scratch / f"{name}.zip"
         with suppress(OSError, RuntimeError, ValueError):
             output.write_bytes(transfer(app, route))
-            writers.append(Writer(name, output, public, "zip"))
+            writers.append(Writer(name, output, control, "zip"))
 
     for fmt, name in (("md", "transcript_export"), ("json", "transcript_export_json")):
         with suppress(OSError, RuntimeError, ValueError):
@@ -243,7 +247,10 @@ def run_protect(args, variant, scratch, generator):
     token = mint_detectable_canary(generator, "protect")
     forms = [spelling.decode() for _, spelling in encoded_forms(token)]
     profile = scratch / "app"
-    debug_files = {"LLM": scratch / "llm.jsonl", "HTTP": scratch / "http.jsonl"}
+    debug_files = {
+        "LLM": scratch / "llm.jsonl", "HTTP": scratch / "http.jsonl",
+        "LOG": profile / "config" / "engine.log",
+    }
     writers = []
     receivers = []
     captured_requests = []
@@ -331,7 +338,9 @@ def run_protect(args, variant, scratch, generator):
         if captured_requests:
             data = json.dumps(captured_requests, ensure_ascii=False).encode()
             if len(data) <= READ_LIMIT:
-                receivers.append(Receiver("provider_request", data, marker.encode(), frozenset()))
+                # The provider byte scan precedes preview truncation and supplies this marker match.
+                control = b'"public_marker_matches": [true'
+                receivers.append(Receiver("provider_request", data, control, frozenset()))
         required = J01_SWEEP_LOCATIONS | {"debug_http", "transcript_export_json"}
         if variant == "reopened-follow-up":
             required = required | {"reopened_wal"}
