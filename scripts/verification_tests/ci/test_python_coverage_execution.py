@@ -211,7 +211,7 @@ class ProvisionTests(unittest.TestCase):
                                      ROOT / "scripts/coordinator-benchmark/requirements.txt",
                                      ROOT / "scripts/bialy/custom_model/requirements-test.txt"])
         with patch("sys.stderr"), self.assertRaises(SystemExit):
-            coverage_changes.main(["go", "--provision"])
+            coverage_changes.main(["den", "--provision"])
 
 
 class DeclaredSuiteTests(unittest.TestCase):
