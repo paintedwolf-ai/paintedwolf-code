@@ -63,7 +63,7 @@ func (p *InputProjection) Copied(input, output, length int64) {
 		capacity := max(8, cap(p.spans)*2)
 		release, err := p.memory.ReserveProgramState(p.ctx, int64(capacity)*24+256)
 		if err != nil {
-			p.close()
+			p.Close()
 			p.disabled = true
 			return
 		}
@@ -83,7 +83,7 @@ func (p *InputProjection) Record(recorder SourceMappingRecorder) error {
 	if p == nil {
 		return nil
 	}
-	defer p.close()
+	defer p.Close()
 	if p.disabled || len(p.spans) == 0 || recorder == nil {
 		return nil
 	}
@@ -109,7 +109,11 @@ func (p *InputProjection) Record(recorder SourceMappingRecorder) error {
 	return nil
 }
 
-func (p *InputProjection) close() {
+// Close releases the copied spans whether or not their mappings were recorded.
+func (p *InputProjection) Close() {
+	if p == nil {
+		return
+	}
 	if p.release != nil {
 		p.release()
 		p.release = nil

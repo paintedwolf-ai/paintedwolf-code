@@ -75,6 +75,7 @@ func TestHeadAndTailCarryPipedStdinMappings(t *testing.T) {
 type limitedMappingOutput struct {
 	mappingBuffer
 	remaining int
+	failure   error
 }
 
 func (out *limitedMappingOutput) Write(data []byte) (int, error) {
@@ -82,7 +83,7 @@ func (out *limitedMappingOutput) Write(data []byte) (int, error) {
 	n, _ := out.mappingBuffer.Write(data[:allowed])
 	out.remaining -= n
 	if n != len(data) {
-		return n, commandprogram.ErrConsumerClosed
+		return n, out.failure
 	}
 	return n, nil
 }
@@ -92,7 +93,7 @@ func TestHeadMapsOnlyThePrefixTheNextStageAccepts(t *testing.T) {
 	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1 << 20, State: 1 << 20})
 	testutil.FailErr(t, "program memory", err)
 	h.owners.Revisions.Memory = memory
-	stdout := limitedMappingOutput{remaining: len("alpha\nbe")}
+	stdout := limitedMappingOutput{remaining: len("alpha\nbe"), failure: commandprogram.ErrConsumerClosed}
 	streams := commandprogram.Streams{Input: newPipedStdin("alpha\nbeta\ngamma\n"), Output: &stdout, Error: &bytes.Buffer{}}
 	result, err := h.owners.Invoke(t.Context(), h.tc, mustPaths(t, h), requestFor(h, "head", "-n", "2"), streams)
 	if !errors.Is(err, commandprogram.ErrConsumerClosed) || result.PublicationEligible {
@@ -139,5 +140,21 @@ func TestLiteralDoesNotPublishWhenTheOutputRejectsSourceMappings(t *testing.T) {
 				t.Fatalf("mapping state not released: %+v", used)
 			}
 		})
+	}
+}
+
+func TestHeadReleasesStdinMappingsWhenWritingFails(t *testing.T) {
+	h := newHarness(t, nil)
+	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1 << 20, State: 1 << 20})
+	testutil.FailErr(t, "program memory", err)
+	h.owners.Revisions.Memory = memory
+	stdout := limitedMappingOutput{remaining: len("alpha\n"), failure: io.ErrUnexpectedEOF}
+	streams := commandprogram.Streams{Input: newPipedStdin("alpha\nbeta\n"), Output: &stdout, Error: &bytes.Buffer{}}
+	result, err := h.owners.Invoke(t.Context(), h.tc, mustPaths(t, h), requestFor(h, "head", "-n", "2"), streams)
+	if !errors.Is(err, stdout.failure) || result.PublicationEligible || stdout.String() != "alpha\n" || len(stdout.mappings) != 0 {
+		t.Fatalf("failed write returned %+v, %v, output %q and mappings %v", result, err, stdout.String(), stdout.mappings)
+	}
+	if used := memory.InUse(); used != (toolcontract.ProgramMemoryUsage{}) {
+		t.Fatalf("mapping state not released: %+v", used)
 	}
 }
