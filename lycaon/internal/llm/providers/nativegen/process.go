@@ -179,7 +179,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 	if err = writeProtocolFrame(p.input, payload); err != nil {
 		p.close()
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(ctx.Err(), p.exitErr)
 		}
 		return errors.Join(err, p.exitErr)
 	}
@@ -187,7 +187,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 	if err != nil {
 		p.close()
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(ctx.Err(), p.exitErr)
 		}
 		return errors.Join(err, p.exitErr)
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	providercredentials "github.com/lycaon/lycaon/internal/llm/credentials"
@@ -177,10 +178,19 @@ func TestModelAssignmentDiscoveryFailure(t *testing.T) {
 	if policy.Coordinator != candidate || modelRefSet(policy.Lite) {
 		t.Fatalf("project policy changed unrelated assignments: %+v", policy)
 	}
-	if err := service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{Lite: &unavailableLite}); !errors.As(err, &unavailable) {
+	testutil.FailErr(t, "seed unavailable project summarizer", store.PutProject(project, ModelPolicy{Coordinator: candidate, Lite: unavailableLite}))
+	// A full-form save can repeat an unchanged unavailable assignment.
+	testutil.FailErr(t, "save unchanged unavailable summarizer", service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{Lite: &unavailableLite, Coordinator: &candidate}))
+	newlyUnavailable := ModelRef{ProviderID: ref.ProviderID, Model: "also-absent-from-feed"}
+	if err := service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{Lite: &newlyUnavailable}); !errors.As(err, &unavailable) || !strings.Contains(err.Error(), PolicySlotLite) {
 		t.Fatalf("new unavailable assignment must still be rejected: %v", err)
 	}
 
+	saved, err := store.Overlay(SettingsScopeProject, project)
+	testutil.FailErr(t, "read unchanged policy after rejected update", err)
+	if saved.Lite != unavailableLite || saved.Coordinator != candidate {
+		t.Fatalf("rejected update changed policy: %+v", saved)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if err = service.ValidateModelRef(ctx, ref, PolicySlotCoordinator); !errors.Is(err, context.Canceled) {
