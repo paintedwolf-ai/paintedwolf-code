@@ -106,7 +106,6 @@ func TestFileReceiptStoreAmbiguousLegacyIDsFailClosedAndPropagateErrors(t *testi
 }
 
 func TestFileReceiptStoreReopensScopedActivity(t *testing.T) {
-	ctx := t.Context()
 	dir := t.TempDir()
 	store, err := portablepython.NewFileReceiptStore(dir)
 	testutil.FailErr(t, "create receipt store", err)
