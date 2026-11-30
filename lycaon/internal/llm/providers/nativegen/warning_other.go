@@ -2,4 +2,4 @@
 
 package nativegen
 
-func hostMemoryEnvelopes(RuntimeConfig) []memoryEnvelope { return nil }
+func hostMemoryIdentity() (string, string) { return "", "" }
