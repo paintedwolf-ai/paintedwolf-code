@@ -1249,7 +1249,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     out_dir = args.out.resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     if args.native_den_guest:
         res = run_native_den_guest(
@@ -1260,13 +1259,21 @@ def main(argv: list[str] | None = None) -> int:
             gui_uid=args.gui_uid,
         )
         print(json.dumps(res, indent=2, sort_keys=True))
-        den_status = (res.get("den") or {}).get("status")
-        return 0 if den_status in {"passed", "blocked", "not_run"} else 1
+        qualified = (
+            args.surface == "native"
+            and (res.get("den") or {}).get("status") == "passed"
+            and res.get("satisfies_native_slot") is True
+            and res.get("scenario_verified") is True
+        )
+        return 0 if qualified else 1
 
     requested = [s.strip() for s in args.slots.split(",") if s.strip()]
     unknown = [s for s in requested if s not in SIDECAR_SLOTS]
     if unknown:
         parser.error(f"unknown WW08 sidecar slots: {unknown}; supported: {SIDECAR_SLOTS}")
+    if not requested or len(set(requested)) != len(requested):
+        parser.error("select at least one WW08 sidecar slot, without duplicates")
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     runners = {
         "C28-api-sse-reconnect": run_slot_c28,

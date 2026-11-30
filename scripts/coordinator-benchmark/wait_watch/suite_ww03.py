@@ -1187,14 +1187,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--engine", type=pathlib.Path, required=True, help="Path to built lycaon-dev binary.")
     parser.add_argument("--out", type=pathlib.Path, required=True, help="Output directory for evidence bundles and ww03-summary.json.")
-    parser.add_argument("--slots", nargs="*", choices=WW03_SIDECAR_SLOTS, default=list(WW03_SIDECAR_SLOTS), help="Subset of WW03 sidecar slots to run.")
+    parser.add_argument("--slots", nargs="+", choices=WW03_SIDECAR_SLOTS, default=list(WW03_SIDECAR_SLOTS), help="Subset of WW03 sidecar slots to run.")
     parser.add_argument("--seed", type=int, default=1, help="Deterministic fixture seed (default: 1).")
     parser.add_argument("--timeout", type=float, default=30.0, help="Per-slot timer guard in seconds (default: 30).")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if len(set(args.slots)) != len(args.slots):
+        parser.error("each WW03 sidecar slot may be selected only once")
     out_root = args.out.resolve()
     out_root.mkdir(parents=True, exist_ok=True)
     started = time.monotonic() * 1000.0
