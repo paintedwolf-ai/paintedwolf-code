@@ -3,6 +3,9 @@
 -- name: GetScanSeries :one
 SELECT * FROM scan_series WHERE canonical_path = ? AND scanner_id = ?;
 
+-- name: ListScanSeriesRoots :many
+SELECT DISTINCT canonical_path FROM scan_series ORDER BY canonical_path;
+
 -- name: ListScanSeriesForPath :many
 SELECT * FROM scan_series WHERE canonical_path = ? ORDER BY scanner_id;
 

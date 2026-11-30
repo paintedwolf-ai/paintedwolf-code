@@ -125,6 +125,10 @@ func (s *SeriesStore) GetSeries(ctx context.Context, canonicalPath, scannerID st
 	return &out, nil
 }
 
+func (s *SeriesStore) ListRoots(ctx context.Context) ([]string, error) {
+	return s.tx.queries.ListScanSeriesRoots(ctx)
+}
+
 func (s *SeriesStore) ListSeriesForPath(ctx context.Context, canonicalPath string) ([]SeriesRow, error) {
 	rows, err := s.tx.queries.ListScanSeriesForPath(ctx, canonicalPath)
 	if err != nil {

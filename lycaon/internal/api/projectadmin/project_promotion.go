@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -79,6 +80,10 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string
 	} else if !project.SamePath(before.Promotion.DestinationPath, destPath) || before.Promotion.InitGit != initGit {
 		return nil, project.ErrPromotionConflict
 	}
+	sourcePath := project.AttachedPrimaryPath(before)
+	if before.Promotion != nil {
+		sourcePath = before.Promotion.SourcePath
+	}
 	p, err := engine.Run(ctx, id)
 	if err != nil {
 		return nil, err
@@ -86,6 +91,7 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string
 	if s.sourceViews != nil {
 		s.sourceViews.InvalidateProjectSourceViews(id)
 	}
+	s.Roots.releaseUnattachedSourceRoots(ctx, []string{sourcePath})
 	s.Roots.afterRootAttached(ctx, id, project.AttachedPrimaryPath(p))
 	s.Verification.detectVerifyAsync(ctx, id)
 	s.Sessions.Chats.ReopenOrientation(ctx, id, s.Roots.Sessions.Coordinator.Runtime.Board())
@@ -113,5 +119,5 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 		}
 		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	}
-	return recoveryErr
+	return errors.Join(recoveryErr, s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached))
 }
