@@ -69,3 +69,25 @@ func TestUnavailableGenerationReportsSavedSelection(t *testing.T) {
 		t.Fatalf("unavailable runtime: %+v", out)
 	}
 }
+
+func TestResidentCoordinatorRouteTracksRemappedPolicy(t *testing.T) {
+	local := ModelRef{ProviderID: IncludedProviderID, Model: nativegen.DefaultModelID}
+	remote := ModelRef{ProviderID: "remote", Model: "other"}
+	store := newPolicyFixture(t, ModelPolicy{Coordinator: local})
+	router := NewStaticModelRouter(store)
+	ctx := t.Context()
+	model, valid := router.residentCoordinatorRoute(ctx, &api.Session{})
+	if model != local.Model || valid == nil || !valid(ctx) {
+		t.Fatal("failed to resolve local coordinator")
+	}
+	testutil.FailErr(t, "remap coordinator", store.PutGlobal(ModelPolicy{Coordinator: remote}))
+	if valid(ctx) {
+		t.Fatal("old preparation kept a remapped local coordinator")
+	}
+	if _, check := router.residentCoordinatorRoute(ctx, &api.Session{}); check != nil {
+		t.Fatal("remote coordinator received local retention")
+	}
+	if _, check := router.residentCoordinatorRoute(ctx, &api.Session{ProviderID: local.ProviderID, Model: local.Model}); check == nil || !check(ctx) {
+		t.Fatal("lost explicit local session override")
+	}
+}

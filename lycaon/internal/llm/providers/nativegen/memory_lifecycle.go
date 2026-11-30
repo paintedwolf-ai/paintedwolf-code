@@ -140,6 +140,10 @@ func (p *Runtime) checkModelMemory(ctx context.Context) {
 		p.pressureSamples = 0
 		return
 	}
+	if memory.Pressure == inference.PressureWarning && p.preparingResident(ctx) {
+		p.pressureSamples = 0
+		return
+	}
 	p.pressureSamples++
 	if p.pressureSamples < 2 {
 		return
