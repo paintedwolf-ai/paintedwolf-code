@@ -362,6 +362,26 @@ def _click_x11_window_point(xid: int, x: int, y: int) -> dict[str, Any]:
     }
 
 
+def _advance_layout_choice(target_pid: int, xid: int) -> list[dict[str, Any]]:
+    layout = _activate_atspi_match(target_pid, ["How do you want to work?"], invoke=False)
+    if not layout.get("found"):
+        return []
+    choice = _activate_atspi_match(target_pid, ["Files and chat"], invoke=True)
+    events = [{"step": "choose_files_and_chat", **choice}]
+    if not choice.get("invoked"):
+        if not isinstance(choice.get("center"), list):
+            return events
+        click = _click_x11_window_point(xid, *choice["center"])
+        events.append({"step": "choose_files_and_chat_click", **click})
+        if not click.get("sent"):
+            return events
+    next_button = _activate_atspi_button(target_pid, "Continue", invoke=True)
+    events.append({"step": "continue_layout", **next_button})
+    if not next_button.get("invoked") and isinstance(next_button.get("center"), list):
+        events.append({"step": "continue_layout_click", **_click_x11_window_point(xid, *next_button["center"])})
+    return events
+
+
 def _collect_atspi_nodes(target_pid: int, *, max_nodes: int = 300) -> list[dict[str, Any]]:
     """Collect visible named AT-SPI nodes (role, name, center) under `target_pid` for UI surface verification."""
     try:
@@ -1063,6 +1083,10 @@ def run_linux_tauri_native(
         onboarding_step2_sha256 = ""
         onboarding_dismiss_confirmed = False
         if dismiss_onboarding:
+            layout_actions = _advance_layout_choice(proc.pid, xid)
+            onboarding_dismiss_events.extend(layout_actions)
+            if layout_actions:
+                time.sleep(2.0)
             step2_path = out / "linux-native-den-tauri-step2.png"
             shot_step2 = _capture_x11_window_png(xid, step2_path)
             onboarding_step2_sha256 = str(shot_step2.get("sha256") or "")

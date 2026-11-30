@@ -26,6 +26,22 @@ def _minimal_png_bytes(width: int = 1280, height: int = 800) -> bytes:
 
 
 class TestTB02DesktopDrivers(unittest.TestCase):
+    def test_tauri_layout_onboarding_requires_a_delivered_mode_choice(self) -> None:
+        layout = {"found": True}
+        choice = {"found": True, "invoked": False, "center": [15, 20]}
+        for sent in (False, True):
+            with self.subTest(sent=sent), \
+                    mock.patch.object(native_den_linux, "_activate_atspi_match", side_effect=[layout, choice]), \
+                    mock.patch.object(native_den_linux, "_activate_atspi_button", return_value={"invoked": True}) as next_step, \
+                    mock.patch.object(native_den_linux, "_click_x11_window_point", return_value={"sent": sent}) as click:
+                events = native_den_linux._advance_layout_choice(92, 81)
+                click.assert_called_once_with(81, 15, 20)
+                self.assertEqual(events[1], {"step": "choose_files_and_chat_click", "sent": sent})
+                if sent:
+                    next_step.assert_called_once_with(92, "Continue", invoke=True)
+                else:
+                    next_step.assert_not_called()
+
     def test_tauri_attach_validates_seeded_daemon_ownership_before_authenticated_readback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
