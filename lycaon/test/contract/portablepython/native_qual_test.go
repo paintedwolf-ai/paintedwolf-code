@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -359,7 +360,7 @@ except OSError as e:
 			detSvc, err := portablepython.NewService(ctx, portablepython.ServiceConfig{
 				Backend:     backend,
 				ScratchRoot: t.TempDir(),
-				Clock:       pythonruntime.NewFixedClock(time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)),
+				Clock:       testutil.NewFixedClock(time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)),
 				Entropy:     zeroEntropy{},
 			})
 			contractcheck.FailErr(t, "create deterministic service "+label, err)

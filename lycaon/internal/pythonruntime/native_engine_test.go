@@ -252,9 +252,9 @@ func TestVerifyNativeEngineHandshakeFailClosed(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 	wasmSHA := sha256Hex(wasmBytes)
-	stdlibSHA, err := HashTree(filepath.Join(imgDir, "lib"))
+	stdlibSHA, err := testutil.HashTree(filepath.Join(imgDir, "lib"))
 	testutil.FailErr(t, "HashTree failed", err)
-	pkgSHA, err := HashTree(filepath.Join(imgDir, "packages"))
+	pkgSHA, err := testutil.HashTree(filepath.Join(imgDir, "packages"))
 	testutil.FailErr(t, "HashTree failed", err)
 
 	// Align bundled manifest & staged artifact-manifest.json cpython digest to wasmSHA for clean baseline test.
@@ -404,8 +404,8 @@ func TestVerifyImageBytecodeCheckedHash(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 
-	stdlibSHA, _ := HashTree(filepath.Join(imgDir, "lib"))
-	pkgSHA, _ := HashTree(filepath.Join(imgDir, "packages"))
+	stdlibSHA, _ := testutil.HashTree(filepath.Join(imgDir, "lib"))
+	pkgSHA, _ := testutil.HashTree(filepath.Join(imgDir, "packages"))
 	pycTreeSHA, _ := hashRelativeFiles(imgDir, []string{"packages/__pycache__/mod.cpython-312.pyc"})
 
 	im := &ImageManifest{
@@ -439,7 +439,7 @@ func TestVerifyImageBytecodeCheckedHash(t *testing.T) {
 	if err := os.WriteFile(pycPath, timestampPyc, 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	im.PackagesTreeSHA256, _ = HashTree(filepath.Join(imgDir, "packages"))
+	im.PackagesTreeSHA256, _ = testutil.HashTree(filepath.Join(imgDir, "packages"))
 	im.Bytecode.PycTreeSHA256, _ = hashRelativeFiles(imgDir, []string{"packages/__pycache__/mod.cpython-312.pyc"})
 	if err := VerifyImage(imgDir, im); err == nil {
 		t.Fatal("expected VerifyImage to reject timestamp-based .pyc")

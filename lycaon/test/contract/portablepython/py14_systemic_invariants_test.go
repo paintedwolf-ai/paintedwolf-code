@@ -332,15 +332,9 @@ func admissionsToPY09Effects(store *pythonadmission.MemoryEvidenceStore) []py09E
 
 func TestPY14_ImportSurfaceSymbolChangeControl(t *testing.T) {
 	svc := newPY10Service(t, t.TempDir())
-	manifest, err := pythonruntime.LoadImageManifest(filepath.Join(svc.ImageDir(), "image-manifest.json"))
-	contractcheck.FailErr(t, "load staged image-manifest.json", err)
-	wasmBytes, err := os.ReadFile(filepath.Join(svc.ImageDir(), filepath.FromSlash(manifest.Interpreter.WasmPath)))
-	contractcheck.FailErr(t, "read staged python.wasm", err)
-
 	policy := pythonruntime.DefaultWASIImportPolicy()
-	liveReport, err := pythonruntime.AuditModuleImports(context.Background(), wasmBytes, policy)
-	contractcheck.FailErr(t, "audit staged python.wasm imports", err)
-	if !liveReport.Passed || len(liveReport.Undeclared) != 0 || len(liveReport.Denied) != 0 {
+	liveReport := svc.Runtime().ImportAudit()
+	if liveReport == nil || !liveReport.Passed || len(liveReport.Undeclared) != 0 || len(liveReport.Denied) != 0 {
 		t.Fatalf("staged python.wasm import audit failed: %+v", liveReport)
 	}
 	observed := liveReport.Observed

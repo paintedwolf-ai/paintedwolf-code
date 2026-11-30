@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ func legacyVerifyImageReference(dir string, manifest *ImageManifest) error {
 	if err != nil {
 		return err
 	}
-	stdlibDigest, err := HashPath(stdlibPath)
+	stdlibDigest, err := testutil.HashPath(stdlibPath)
 	if err != nil {
 		return err
 	}
@@ -54,7 +55,7 @@ func legacyVerifyImageReference(dir string, manifest *ImageManifest) error {
 		if err != nil {
 			return err
 		}
-		pkgTree, err := HashTree(pkgRoot)
+		pkgTree, err := testutil.HashTree(pkgRoot)
 		if err != nil {
 			return err
 		}
@@ -203,9 +204,9 @@ func buildSyntheticVerifiedImage(t *testing.T) (string, *ImageManifest, []byte) 
 	}
 
 	wasmSum := sha256.Sum256(wasmBytes)
-	stdlibSHA, err := HashTree(stdlibDir)
+	stdlibSHA, err := testutil.HashTree(stdlibDir)
 	testutil.FailErr(t, "HashTree failed", err)
-	pkgSHA, err := HashTree(pkgRoot)
+	pkgSHA, err := testutil.HashTree(pkgRoot)
 	testutil.FailErr(t, "HashTree failed", err)
 	distSHA, err := hashRelativeFiles(pkgRoot, []string{"alpha/__init__.py", "alpha/data.txt", "alpha-1.0.0.dist-info/RECORD"})
 	testutil.FailErr(t, "hashRelativeFiles failed", err)
@@ -289,7 +290,7 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(dir, "packages", "alpha", "data.txt"), []byte("tampered\n"), 0o644); err != nil {
 					testutil.FailErr(t, "write file", err)
 				}
-				im.PackagesTreeSHA256, _ = HashTree(filepath.Join(dir, "packages"))
+				im.PackagesTreeSHA256, _ = testutil.HashTree(filepath.Join(dir, "packages"))
 			},
 			wantSubstr: "distribution alpha tree sha256 mismatch",
 		},
@@ -302,7 +303,7 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 				if err := os.WriteFile(pycPath, bad, 0o644); err != nil {
 					testutil.FailErr(t, "write file", err)
 				}
-				im.PackagesTreeSHA256, _ = HashTree(filepath.Join(dir, "packages"))
+				im.PackagesTreeSHA256, _ = testutil.HashTree(filepath.Join(dir, "packages"))
 				im.Bytecode.PycTreeSHA256, _ = hashRelativeFiles(dir, []string{
 					"stdlib/__pycache__/os.cpython-312.pyc",
 					"packages/alpha/__pycache__/__init__.cpython-312.pyc",
@@ -317,7 +318,7 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 				if err := os.WriteFile(pycPath, makeCheckedHashPyc([]byte("tampered-bytecode")), 0o644); err != nil {
 					testutil.FailErr(t, "write file", err)
 				}
-				im.PackagesTreeSHA256, _ = HashTree(filepath.Join(dir, "packages"))
+				im.PackagesTreeSHA256, _ = testutil.HashTree(filepath.Join(dir, "packages"))
 			},
 			wantSubstr: "pyc_tree_sha256 mismatch",
 		},
@@ -470,4 +471,38 @@ func TestPrivateVerificationReuseAndAlternateEntryControls(t *testing.T) {
 	if err := VerifyImage(dirA, imA); err == nil || !strings.Contains(err.Error(), "packages_root tree sha256 mismatch") {
 		t.Fatalf("standalone VerifyImage after tamper must fail closed, got: %v", err)
 	}
+}
+
+func hashRelativeFiles(root string, rels []string) (string, error) {
+	seen := make(map[string]struct{}, len(rels))
+	unique := make([]string, 0, len(rels))
+	for _, r := range rels {
+		r = filepath.ToSlash(r)
+		if _, ok := seen[r]; ok {
+			continue
+		}
+		seen[r] = struct{}{}
+		unique = append(unique, r)
+	}
+	sort.Strings(unique)
+	outer := sha256.New()
+	for _, rel := range unique {
+		full, err := resolveInsideDir(root, filepath.FromSlash(rel))
+		if err != nil {
+			return "", err
+		}
+		info, err := os.Stat(full)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		digest, err := HashFile(full)
+		if err != nil {
+			return "", fmt.Errorf("hash %s: %w", rel, err)
+		}
+		_, _ = io.WriteString(outer, rel)
+		_, _ = outer.Write([]byte{0})
+		_, _ = io.WriteString(outer, digest)
+		_, _ = outer.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(outer.Sum(nil)), nil
 }

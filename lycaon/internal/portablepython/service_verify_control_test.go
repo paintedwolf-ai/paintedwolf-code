@@ -49,9 +49,9 @@ func buildSyntheticServiceImage(t *testing.T) string {
 	}
 
 	wasmSum := sha256.Sum256(wasmBytes)
-	stdlibSHA, err := pythonruntime.HashTree(stdlibDir)
+	stdlibSHA, err := testutil.HashTree(stdlibDir)
 	testutil.FailErr(t, "pythonruntime.HashTree failed", err)
-	pkgSHA, err := pythonruntime.HashTree(pkgRoot)
+	pkgSHA, err := testutil.HashTree(pkgRoot)
 	testutil.FailErr(t, "pythonruntime.HashTree failed", err)
 
 	im := pythonruntime.ImageManifest{

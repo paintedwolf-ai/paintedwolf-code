@@ -389,19 +389,6 @@ var formTools = []struct {
 	{"code_rewrite", toolreach.CodeRewriteArgv},
 }
 
-func registerCommandTools(
-	reg *tools.DefaultRegistry,
-	runner *hostcmd.Runner,
-	boundary *sandbox.Boundary,
-	commandTool **command.CommandTool,
-	verifyTool **native.VerifyTool,
-	commandOutputTool **command.CommandOutputTool,
-	commandStopTool **command.CommandStopTool,
-) error {
-	var pyRunner *portablePythonRunner
-	return registerCommandToolsWithPython(reg, runner, boundary, nil, commandTool, verifyTool, commandOutputTool, commandStopTool, &pyRunner)
-}
-
 func registerCommandToolsWithPython(
 	reg *tools.DefaultRegistry,
 	runner *hostcmd.Runner,

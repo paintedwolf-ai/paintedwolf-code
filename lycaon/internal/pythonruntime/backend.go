@@ -97,24 +97,6 @@ func resolveWazeroBackend(requested BackendKind) (BackendKind, error) {
 	}
 }
 
-// NewConfiguredRuntime constructs the explicitly requested backend (or
-// DefaultBackendKind when cfg.Backend is empty). It NEVER silently falls back
-// between backends.
-func NewConfiguredRuntime(ctx context.Context, cfg RuntimeConfig) (Runtime, error) {
-	backend := cfg.Backend
-	if backend == "" {
-		backend = DefaultBackendKind()
-	}
-	switch backend {
-	case BackendNativeAOT:
-		return NewNativeEngineRuntime(ctx, cfg)
-	case BackendWazeroCompiler, BackendWazeroInterpreter:
-		return newReferenceRuntime(ctx, cfg)
-	default:
-		return nil, fmt.Errorf("unsupported portable python runtime backend %q", backend)
-	}
-}
-
 // NewVerifiedRuntime verifies cfg.ImageDir against cfg.Manifest once inside
 // pythonruntime, privately consumes the verified image and python.wasm bytes
 // to construct the requested backend, and never caches or exposes any reusable

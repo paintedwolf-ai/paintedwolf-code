@@ -15,7 +15,7 @@ import (
 )
 
 func TestLiveHeldApprovalExactOnceAndOneUseLease(t *testing.T) {
-	clk := pythonruntime.NewFixedClock(time.Date(2026, 11, 26, 13, 0, 0, 0, time.UTC))
+	clk := testutil.NewFixedClock(time.Date(2026, 11, 26, 13, 0, 0, 0, time.UTC))
 	tracker := pythonruntime.NewParkedGuestTracker(pythonruntime.ParkedGuestBudget{
 		MaxParkedGuests:        2,
 		MaxRetainedMemoryBytes: 64 * 1024 * 1024,
@@ -385,7 +385,7 @@ func TestDurableRestartReconciliation(t *testing.T) {
 	store1, err := NewFileContinuationStore(dir, "continuation.json")
 	testutil.FailErr(t, "create file continuation store 1", err)
 
-	clk := pythonruntime.NewFixedClock(time.Date(2026, 11, 26, 14, 0, 0, 0, time.UTC))
+	clk := testutil.NewFixedClock(time.Date(2026, 11, 26, 14, 0, 0, 0, time.UTC))
 	leasePersisted := make(chan ApprovalLease, 1)
 	broker1 := NewApprovalBroker(ApprovalBrokerConfig{
 		Store: store1,
