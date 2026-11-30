@@ -225,7 +225,7 @@ func (s *ModelSecretScreen) ScreenWithBasis(
 	classification := s.matcher.ClassificationSnapshot(ctx)
 	classificationRev := s.matcher.ClassificationRevision(ctx)
 	ctx = s.matcher.WithClassifications(ctx, classification)
-	req, openingIndex := restoreOpeningUser(ctx, req)
+	req, openingIndex := restoreOpeningUser(ctx, s.matcher, req)
 	req = redactModelRequest(ctx, s.matcher, req, keepOnlyReferences)
 	hits := inspectModelRequest(ctx, s.matcher, req)
 	if len(hits) == 0 {

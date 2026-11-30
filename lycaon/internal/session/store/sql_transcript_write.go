@@ -190,15 +190,21 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 
 // UpdateMessage replaces one message.
 func (s *sqlTranscript) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil)
 }
 
 // ReplaceScreenedMessage supersedes undelivered projections of this row before publishing the patch.
 func (s *sqlTranscript) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, nil)
 }
 
-func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool) (api.Message, error) {
+// ReplaceScreenedMessageIfCurrent reshapes a screened row only at its observed sequence.
+// A zero message means a newer mutation won.
+func (s *sqlTranscript) ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, &msg.Seq)
+}
+
+func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool, expectedSeq *int64) (api.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Message{}, err
 	}
@@ -221,8 +227,14 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 		SessionID: sessionID,
 		ID:        messageID,
 	})
+	if expectedSeq != nil && err == sql.ErrNoRows {
+		return api.Message{}, nil
+	}
 	if err != nil {
 		return api.Message{}, err
+	}
+	if expectedSeq != nil && existing.Seq != *expectedSeq {
+		return api.Message{}, nil
 	}
 	msg.Ord = existing.Ord
 	msg.WorkerID = db.StringFromNull(existing.WorkerJobID)
