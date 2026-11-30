@@ -16,11 +16,11 @@ func mayGrowKV(method string, target any) bool {
 	return false
 }
 
-func (p *Runtime) checkGrowth(plan resourcePlan, m memoryObservation) error {
+func (p *Runtime) checkGrowth(plan resourcePlan, m memoryObservation, warning *warningEnvelope) error {
 	if m.AllocatedDeviceBytes > plan.DeviceReservationBytes || m.KVBytes > plan.KVCapacityBytes {
 		return errors.New("native generation: measured allocation exceeds admitted memory")
 	}
-	available, err := p.liveLoadBudget()
+	available, _, err := p.loadBudget(warning, m.AllocatedDeviceBytes)
 	if err != nil {
 		return err
 	}

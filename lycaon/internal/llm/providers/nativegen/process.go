@@ -38,7 +38,7 @@ type rpcProcess struct {
 	lease        *modelstore.Lease
 	reservations []*inference.Reservation
 	beforeLoad   func() error
-	beforeGrowth func(memoryObservation) error
+	beforeGrowth func(memoryObservation, inference.Priority) error
 	memory       memoryObservation
 }
 
@@ -172,7 +172,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		}
 	}
 	if p.beforeGrowth != nil && mayGrowKV(request.Method, target) {
-		if err := p.beforeGrowth(p.memory); err != nil {
+		if err := p.beforeGrowth(p.memory, priority); err != nil {
 			return err
 		}
 	}
