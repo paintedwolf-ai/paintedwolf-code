@@ -128,12 +128,13 @@ def changed_editor_revision(args, scratch, tokens):
         updated = _api(app, route, (200,), {"client_id": client, "operation_id": str(uuid4()),
                        "expected_revision": doc["revision"], "content": changed, "eol": "lf"}, method="PUT")
         start = original.index("First")
-        _api(app, route + "/secret-spans/mark", (409,), {
+        refusal = _api(app, route + "/secret-spans/mark", (409,), {
             "operation_id": str(uuid4()), "name": "old selection", "purpose": "public selection",
             "range": {"revision": doc["revision"], "start": start, "end": start + len("First"), "trim": False},
         })
         items = _api(app, base + "/secrets", (200,))["secrets"]
-        facts = {"newer_revision": updated.get("revision", 0) > doc["revision"], "refused": True,
+        facts = {"newer_revision": updated.get("revision", 0) > doc["revision"],
+                 "refused": refusal.get("code") == "editor_revision_conflict",
                  "only_control_remains": [i["reference"] for i in items] == [control["reference"]],
                  "disk_preserved": source.read_text(encoding="utf-8") == original}
     expected = dict.fromkeys(facts, True)
