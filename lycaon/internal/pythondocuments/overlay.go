@@ -154,7 +154,7 @@ func (a *OverlayAdapter) allocInodeLocked() uint64 {
 	return a.nextInode
 }
 
-func (a *OverlayAdapter) recordOverlayEventLocked(parentOpID, op string, target pythonruntime.CanonicalTarget, prev *pythonruntime.CanonicalTarget, bytesAffected int64, writeOrigin, flushClose *pythonruntime.DeclaredFrame) {
+func (a *OverlayAdapter) recordOverlayEventLocked(parentOpID, op string, target pythonruntime.CanonicalTarget, prev *pythonruntime.CanonicalTarget, bytesAffected int64, writeOrigin *pythonruntime.DeclaredFrame) {
 	if a.evidence == nil {
 		return
 	}
@@ -175,7 +175,6 @@ func (a *OverlayAdapter) recordOverlayEventLocked(parentOpID, op string, target 
 		PreviousTarget:    prevCopy,
 		BytesAffected:     bytesAffected,
 		WriteOriginFrame:  writeOrigin,
-		FlushCloseFrame:   flushClose,
 		RecordedAt:        a.now().UTC(),
 	})
 }

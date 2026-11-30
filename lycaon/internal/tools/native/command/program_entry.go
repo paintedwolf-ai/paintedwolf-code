@@ -464,7 +464,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		"sleep":       sleepOperation(run.commands["sleep"]),
 		"python":      pythonNativeOperation(run.commands["python"], run.pythonRunner, run),
 		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
-		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner, run),
+		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner),
 	}
 	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: commandprogram.CatalogBinder{}, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections, declareLaunch: owners.DeclareLaunch}
 	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], dispatcher, r.clock())
