@@ -62,7 +62,7 @@ func readResponse(payload []byte, id uint64, kind string, observed *memoryObserv
 			return nil, errors.New("native generation: mixed response states")
 		}
 		switch reply.Code {
-		case "capacity", "device", "artifact", "invalid_request":
+		case "allocation", "capacity", "device", "artifact", "invalid_request":
 			return nil, &ServiceError{Code: reply.Code, Message: reply.Message}
 		}
 	case "ok":
