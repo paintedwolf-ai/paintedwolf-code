@@ -98,6 +98,9 @@ func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, arti
 	out, _, code, err := execpkg.RunSeparate(ctx, p.config.BinaryPath, []string{"--measure-only", lease.CheckpointDir(), "--artifact-id", artifact}, execpkg.ExecOpts{
 		Launch: execpkg.HostLaunch("generation_engine"), Timeout: 2 * time.Minute, AppendEnv: environment, MaxOutputBytes: maxFrameBytes, Stdin: &execpkg.StdinSpec{Reader: io.NopCloser(bytes.NewReader(body))},
 	})
+	if canceled := ctx.Err(); canceled != nil {
+		return measuredResult{}, canceled
+	}
 	if err != nil {
 		return measuredResult{}, err
 	}
