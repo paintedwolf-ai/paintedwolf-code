@@ -91,14 +91,12 @@ jobs:
           engine_root="$GITHUB_WORKSPACE/lycaon-den/src-tauri/engine-root"
           bash scripts/portable-python/stage-bundled.sh --root "$engine_root"
           echo "engine-root=$engine_root" >> "$GITHUB_OUTPUT"
-          echo "document-core=$(python3 scripts/artifact_paths.py build "$GITHUB_WORKSPACE")/pw-document-core" >> "$GITHUB_OUTPUT"
 
       - name: Portable Python installed application and contracts
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
         timeout-minutes: 15
         env:
           LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
-          LYCAON_DOCUMENT_CORE_BINARY: ${{ steps.portable-python.outputs.document-core }}
           PW_REQUIRE_NATIVE_QUAL: '1'
         run: |
           ./task test:digest -- ./internal/app/execution ./test/contract/portablepython \
@@ -109,7 +107,6 @@ jobs:
         timeout-minutes: 15
         env:
           LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
-          LYCAON_DOCUMENT_CORE_BINARY: ${{ steps.portable-python.outputs.document-core }}
           PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/image
           PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
         run: |
