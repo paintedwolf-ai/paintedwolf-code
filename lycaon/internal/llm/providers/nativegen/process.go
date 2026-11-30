@@ -38,6 +38,8 @@ type rpcProcess struct {
 	lease        *modelstore.Lease
 	reservations []*inference.Reservation
 	beforeLoad   func() error
+	beforeGrowth func(memoryObservation) error
+	memory       memoryObservation
 }
 
 func startProcess(ctx context.Context, spec processSpec, lease *modelstore.Lease, device *inference.Device, owner string, generation uint64) (*rpcProcess, error) {
@@ -169,6 +171,11 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 			return err
 		}
 	}
+	if p.beforeGrowth != nil && mayGrowKV(request.Method, target) {
+		if err := p.beforeGrowth(p.memory); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	p.sequence++
@@ -202,7 +209,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		p.close()
 		return ctx.Err()
 	}
-	result, err := decodeResponse(reply, p.sequence, kind)
+	result, err := readResponse(reply, p.sequence, kind, &p.memory)
 	if err == nil {
 		if target == nil {
 			target = &struct {

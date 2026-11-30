@@ -132,3 +132,14 @@ func TestEightGiBMacAdmitsSixHeadsAndFortyEightKGenerationContext(t *testing.T) 
 		held.Release()
 	}
 }
+
+func TestUnifiedWorkingSetRecommendationDoesNotCapPhysicalAdmission(t *testing.T) {
+	facts := inference.DeviceFacts{PhysicalDevice: inference.PhysicalDevice{Kind: "apple_silicon"}, UnifiedMemory: true, TotalBytes: 16 << 30, RecommendedBytes: 6 << 30}
+	decision := bialy.MemoryPlan{HostBytes: 512 << 20, DeviceBytes: 2 << 30, MaxRows: 2}
+	r, err := localmodels.AllocateResources(16<<30, facts, decision)
+	testutil.FailErr(t, "allocate unified host", err)
+	defer r.Close()
+	if got := r.GenerationDevice.Snapshot().CapacityBytes; got != 10<<30 {
+		t.Fatalf("device capacity=%d", got)
+	}
+}

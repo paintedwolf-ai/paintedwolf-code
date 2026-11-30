@@ -3,6 +3,7 @@ package nativegen
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/inference"
@@ -95,67 +96,104 @@ func (p *Runtime) CancelModelWork(ctx context.Context) error {
 	return nil
 }
 
-func (p *Runtime) publishWaitingForMemory(err error) {
-	p.readiness.Store(&Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()})
+func (p *Runtime) publishWaitingForMemory(err error) *Readiness {
+	state := &Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()}
+	p.readiness.Store(state)
+	return state
 }
 
 // acquireGeneration waits for transient memory pressure without holding the
 // runtime gate, so a person can cancel the turn or change the selection.
-func (p *Runtime) acquireGeneration(ctx context.Context, model string, priority inference.Priority, timing *attemptTiming) (context.Context, func(), error) {
-	var waitingFor modelstore.Selection
+func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, maximum int, priority inference.Priority, timing *attemptTiming) (context.Context, func(), *preparedPrompt, error) {
+	var prepared *preparedPrompt
+	var deadline time.Time
 	for {
 		work, release, err := p.acquire(ctx)
 		if err != nil {
-			return nil, nil, err
-		}
-		if waitingFor.Model != "" {
-			selection, err := p.config.ModelStore.Selection()
-			if err != nil {
-				release()
-				return nil, nil, err
-			}
-			if !sameSelection(selection, waitingFor) {
-				release()
-				return nil, nil, errors.New("native generation: model selection changed while waiting for memory")
-			}
+			return nil, nil, nil, err
 		}
 		if timing != nil {
 			timing.acquired = time.Now()
 		}
-		err = p.ensureLoaded(work, model)
+		if prepared == nil {
+			prepared, err = p.preflight(work, model, render)
+		} else {
+			var current modelstore.Selection
+			current, err = p.config.ModelStore.Selection()
+			if err == nil && !sameSelection(current, prepared.selection) {
+				err = ErrSelectionChanged
+			}
+		}
+		if err != nil {
+			release()
+			return nil, nil, nil, err
+		}
+		minimum := prepared.measurement.InputTokens + maximum
+		if maximum <= 0 || minimum > p.config.ContextLimit {
+			release()
+			return nil, nil, nil, fmt.Errorf("%w: need %d tokens, supported window %d", ErrContextCapacityExceeded, minimum, p.config.ContextLimit)
+		}
+		err = p.ensureWindow(work, model, "", minimum, prepared.selection.Revision)
 		if err == nil {
 			if timing != nil {
 				timing.loaded = time.Now()
 			}
-			return work, release, nil
+			prepared.generation = p.generation
+			p.prepared = prepared
+			return work, release, prepared, nil
 		}
 		var capacity *liveLoadError
 		if p.config.Backend != "mlx" || priority != inference.Foreground || !errors.As(err, &capacity) {
 			release()
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		waitingFor, err = p.config.ModelStore.Selection()
+		state := p.publishWaitingForMemory(err)
 		release()
-		if err != nil {
-			return nil, nil, err
+		if deadline.IsZero() {
+			deadline = time.Now().Add(foregroundMemoryWait)
 		}
-		if err := p.waitForLiveMemory(ctx, capacity.required); err != nil {
-			return nil, nil, err
+		if err := p.waitForLiveMemory(ctx, prepared.selection, capacity.required, deadline); err != nil {
+			if errors.Is(err, ErrMemoryPressureTimeout) {
+				p.readiness.CompareAndSwap(state, &Readiness{State: "insufficient_memory", Action: "retry", Detail: err.Error()})
+			} else {
+				p.readiness.CompareAndSwap(state, &Readiness{State: "idle", Action: "retry", Detail: err.Error()})
+			}
+			return nil, nil, nil, err
 		}
 	}
 }
 
-func (p *Runtime) waitForLiveMemory(ctx context.Context, required uint64) error {
+const foregroundMemoryWait = 2 * time.Minute
+
+var ErrMemoryPressureTimeout = errors.New("native generation: memory is still busy; retry the request")
+var ErrSelectionChanged = errors.New("native generation: model selection changed while waiting for memory")
+var ErrMemoryProbe = errors.New("native generation: macOS memory headroom is unavailable")
+
+func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, required uint64, deadline time.Time) error {
 	ticks := time.NewTicker(memoryCheckInterval)
 	defer ticks.Stop()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-p.lifetime.Done():
 			return p.lifetime.Err()
+		case <-timer.C:
+			return ErrMemoryPressureTimeout
 		case <-ticks.C:
+			current, err := p.config.ModelStore.Selection()
+			if err != nil {
+				return err
+			}
+			if !sameSelection(current, selection) {
+				return ErrSelectionChanged
+			}
 			available, err := p.liveLoadBudget()
+			if errors.Is(err, ErrMemoryProbe) {
+				return err
+			}
 			if err == nil && available >= required {
 				return nil
 			}
@@ -195,7 +233,7 @@ func (p *Runtime) checkModelMemory(ctx context.Context) {
 		sample = inference.ReadLiveMemory
 	}
 	memory, err := sample()
-	if err != nil || !memory.UnderPressure {
+	if err != nil || memory.Pressure == inference.PressureNormal {
 		p.pressureSamples = 0
 		return
 	}

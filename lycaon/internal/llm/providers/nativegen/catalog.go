@@ -50,8 +50,8 @@ func (p *Provider) ModelEntry(model string) (modelinfo.Entry, bool) {
 		ok = true
 	}
 	if ok && p.runtime != nil {
-		window := p.runtime.ContextWindow()
-		if entry.ContextLength <= 0 || entry.ContextLength > window {
+		window := p.runtime.config.ContextLimit
+		if entry.ContextLength <= 0 || entry.ContextLength > window || entry.ContextLengthSource == "native-runtime" {
 			entry.ContextLength = window
 		}
 	}

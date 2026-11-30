@@ -23,9 +23,13 @@ func TestBudgetThenDispatchReusesExactTokenization(t *testing.T) {
 	if err != nil || result.Content != "4" {
 		t.Fatalf("reuse measured request: %+v, %v", result, err)
 	}
+	// Consume the resident fixture's one measurement. The earlier one ran in a CPU-only process.
+	if _, err := runtime.measure(t.Context(), renderRequest{Messages: []renderMessage{{Role: "user", Content: "Different"}}}); err != nil {
+		t.Fatalf("measure resident: %v", err)
+	}
 	cached := runtime.prepared
 	runtime.generation++
-	if _, err := runtime.measure(t.Context(), renderRequest{Messages: []renderMessage{{Role: "user", Content: "Question"}}, Tools: []renderTool{}}); err == nil {
+	if _, err := runtime.measure(t.Context(), renderRequest{Messages: []renderMessage{{Role: "user", Content: "Different"}}}); err == nil {
 		t.Fatal("reused tokenization from a different runtime generation")
 	}
 	if runtime.prepared != cached {

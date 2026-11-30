@@ -11,7 +11,16 @@ import (
 )
 
 // Audit hashes the pinned revision. The caller must retain its lease until completion.
-func (l *Lease) Audit(ctx context.Context) (resultErr error) {
+func (l *Lease) Audit(ctx context.Context) error {
+	return l.audit(ctx, nil)
+}
+
+// AuditFiles verifies a named subset of the signed payload before reading it.
+func (l *Lease) AuditFiles(ctx context.Context, names ...string) error {
+	return l.audit(ctx, names)
+}
+
+func (l *Lease) audit(ctx context.Context, names []string) (resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -26,7 +35,19 @@ func (l *Lease) Audit(ctx context.Context) (resultErr error) {
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
-	for name, artifact := range manifestFiles(l.Manifest) {
+	files := manifestFiles(l.Manifest)
+	if names != nil {
+		subset := make(map[string]Artifact, len(names))
+		for _, name := range names {
+			artifact, ok := files[name]
+			if !ok {
+				return fmt.Errorf("modelstore: missing signed file %s", name)
+			}
+			subset[name] = artifact
+		}
+		files = subset
+	}
+	for name, artifact := range files {
 		if err := auditFile(ctx, root, name, artifact); err != nil {
 			return fmt.Errorf("modelstore: audit %s: %w", name, err)
 		}

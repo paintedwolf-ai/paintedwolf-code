@@ -24,6 +24,11 @@ func repairFixture(t *testing.T) *Runtime {
 	runtime.config.SeedDirectory = t.TempDir()
 	testutil.FailErr(t, "write seed manifest", os.WriteFile(filepath.Join(runtime.config.SeedDirectory, "manifest.json"), raw, 0o600))
 	testutil.FailErr(t, "write seed payload", os.WriteFile(filepath.Join(runtime.config.SeedDirectory, "model.gguf"), []byte("fixture weights"), 0o600))
+	for _, asset := range manifest.Files {
+		raw, err := os.ReadFile(filepath.Join(runtime.loaded.process.lease.Dir, asset.Name))
+		testutil.FailErr(t, "read fixture seed asset", err)
+		testutil.FailErr(t, "write fixture seed asset", os.WriteFile(filepath.Join(runtime.config.SeedDirectory, asset.Name), raw, 0o600))
+	}
 	return runtime
 }
 

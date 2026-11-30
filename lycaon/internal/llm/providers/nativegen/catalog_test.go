@@ -59,7 +59,7 @@ func TestMLXDiscoveryReadsInstalledModelWhileRuntimeIsBusy(t *testing.T) {
 	_, runtime := fixtureProviderBackend(t, "mlx")
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
 		t.Error("catalog discovery attempted memory admission")
-		return inference.LiveMemory{UnderPressure: true}, nil
+		return inference.LiveMemory{Pressure: inference.PressureCritical}, nil
 	}
 	_, release, err := runtime.acquire(t.Context())
 	testutil.FailErr(t, "occupy the runtime", err)

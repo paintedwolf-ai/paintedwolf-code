@@ -134,6 +134,14 @@ impl Mlx {
 }
 
 impl Backend for Mlx {
+    fn memory_observation(&self) -> Result<Option<crate::resources::Observation>> {
+        Ok(Some(crate::resources::Observation {
+            kv_bytes: self.cache_bytes() as u64,
+            allocated_device_bytes: self.allocated_bytes()? as u64,
+            peak_device_bytes: memory::peak_memory().map_err(device_error)? as u64,
+        }))
+    }
+
     fn plan(directory: &Path, context: usize, chunk: usize) -> Result<crate::resources::Plan> {
         let config =
             super::config::read(directory).map_err(|e| Error::Checkpoint(e.to_string()))?;

@@ -23,11 +23,12 @@ type command struct {
 }
 
 type response struct {
-	Status  string          `json:"status"`
-	ID      uint64          `json:"id"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Code    string          `json:"code,omitempty"`
-	Message string          `json:"message,omitempty"`
+	Memory  *memoryObservation `json:"memory,omitempty"`
+	Status  string             `json:"status"`
+	ID      uint64             `json:"id"`
+	Result  json.RawMessage    `json:"result,omitempty"`
+	Code    string             `json:"code,omitempty"`
+	Message string             `json:"message,omitempty"`
 }
 
 // ServiceError preserves the runtime's structured failure category.
@@ -38,6 +39,16 @@ func (e *ServiceError) Error() string {
 }
 
 func decodeResponse(payload []byte, id uint64, kind string) (json.RawMessage, error) {
+	return readResponse(payload, id, kind, nil)
+}
+
+type memoryObservation struct {
+	KVBytes              uint64 `json:"kv_bytes"`
+	AllocatedDeviceBytes uint64 `json:"allocated_device_bytes"`
+	PeakDeviceBytes      uint64 `json:"peak_device_bytes"`
+}
+
+func readResponse(payload []byte, id uint64, kind string, observed *memoryObservation) (json.RawMessage, error) {
 	var reply response
 	if err := decodeStrict(payload, &reply); err != nil {
 		return nil, err
@@ -66,6 +77,9 @@ func decodeResponse(payload []byte, id uint64, kind string) (json.RawMessage, er
 		}
 		if tag.Kind != kind {
 			return nil, errors.New("native generation: unexpected response kind")
+		}
+		if reply.Memory != nil && observed != nil {
+			*observed = *reply.Memory
 		}
 		return reply.Result, nil
 	}

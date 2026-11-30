@@ -31,7 +31,7 @@ func TestLiveMemoryChoosesSmallerContextAndRechecksUnderPermit(t *testing.T) {
 				if active := device.Snapshot().Active; active != nil && active.Step == "load" {
 					finalCheck = true
 					if pressureAtLoad {
-						return inference.LiveMemory{UnderPressure: true}, nil
+						return inference.LiveMemory{Pressure: inference.PressureCritical}, nil
 					}
 				}
 				return inference.LiveMemory{AvailableBytes: liveLoadHeadroomBytes + (768+192)<<20 + 8192*(16<<10)}, nil
@@ -63,7 +63,7 @@ func TestDeferredLoadWaitsWithoutAProcessAndResumesOnHeadroom(t *testing.T) {
 	_, runtime := fixtureProviderBackend(t, "mlx")
 	pressure := true
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(pressure)}, nil
 	}
 	testutil.FailErr(t, "request model under pressure", runtime.WarmSelected(t.Context()))
 	if got := runtime.Readiness(); got.State != "insufficient_memory" || got.Action != "none" {
@@ -87,7 +87,7 @@ func TestSustainedPressureReleasesIdleModelAndReloadsOnDemand(t *testing.T) {
 	provider, runtime := fixtureProviderBackend(t, "mlx")
 	pressure := false
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(pressure)}, nil
 	}
 	testutil.FailErr(t, "warm before pressure", runtime.Warm(t.Context(), DefaultModelID))
 	pressure = true
@@ -130,7 +130,7 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 	_, runtime := fixtureProviderBackend(t, "mlx")
 	pressure := true
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(pressure)}, nil
 	}
 	testutil.FailErr(t, "queue model load", runtime.WarmSelected(t.Context()))
 	testutil.FailErr(t, "cancel queued model load", runtime.CancelModelWork(t.Context()))
@@ -151,16 +151,20 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 	}
 }
 
-func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
+func TestForegroundDispatchWaitsForLiveMemory(t *testing.T) {
 	provider, runtime := fixtureProviderBackend(t, "mlx")
 	var pressure atomic.Bool
 	pressure.Store(true)
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure.Load()}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(pressure.Load())}, nil
 	}
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
-	result := make(chan modelcall.RequestBudget, 1)
-	go func() { result <- provider.RequestBudget(t.Context(), req) }()
+	budget := provider.RequestBudget(t.Context(), req)
+	if budget.Err != nil || !budget.Exact || runtime.loaded != nil {
+		t.Fatalf("CPU budget under pressure: %+v", budget)
+	}
+	result := make(chan error, 1)
+	go func() { _, err := provider.Complete(t.Context(), req); result <- err }()
 	testutil.WaitFor(t, "foreground sees memory pressure", func() bool {
 		return runtime.Readiness().State == "insufficient_memory"
 	})
@@ -177,10 +181,8 @@ func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
 	}
 	pressure.Store(false)
 	select {
-	case budget := <-result:
-		if budget.Err != nil || !budget.Exact {
-			t.Fatalf("resumed budget = %+v", budget)
-		}
+	case err := <-result:
+		testutil.FailErr(t, "resume waiting dispatch", err)
 	case <-t.Context().Done():
 		t.Fatal("foreground did not resume after pressure cleared")
 	}
@@ -189,7 +191,7 @@ func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
 func TestForegroundStreamMemoryWaitIsCancelableAndBackgroundYields(t *testing.T) {
 	provider, runtime := fixtureProviderBackend(t, "mlx")
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: true}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: inference.PressureCritical}, nil
 	}
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -207,7 +209,14 @@ func TestForegroundStreamMemoryWaitIsCancelableAndBackgroundYields(t *testing.T)
 		t.Fatalf("canceled foreground stream: %v", err)
 	}
 	req.Urgency = modelcall.UrgencyBackground
-	if budget := provider.RequestBudget(t.Context(), req); !errors.Is(budget.Err, inference.ErrCapacity) {
-		t.Fatalf("background work did not yield: %+v", budget)
+	if _, err := provider.Stream(t.Context(), req); !errors.Is(err, inference.ErrCapacity) {
+		t.Fatalf("background work did not yield: %+v", err)
 	}
+}
+
+func testPressure(high bool) inference.MemoryPressure {
+	if high {
+		return inference.PressureCritical
+	}
+	return inference.PressureNormal
 }
