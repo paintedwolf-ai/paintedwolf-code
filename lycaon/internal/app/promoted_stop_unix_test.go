@@ -1,0 +1,103 @@
+//go:build unix
+
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	hostapi "github.com/lycaon/lycaon/internal/api"
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/watch"
+)
+
+func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
+	ctx := t.Context()
+	f := programtest.New(t, programtest.Options{})
+	cluster := store.NewSQL(f.Database)
+	mgr := session.NewHost(cluster, session.Models{Limits: settings.DefaultSessionLimits()}, nil)
+	mgr.SetBackgroundRegistry(f.Background)
+	watches := watch.NewStore(f.Database, nil)
+	mgr.Stops.SetWatchStop(watchTreeStopAdapter{store: watches})
+	srv := contractfixture.NewServerForTest(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Database: f.Database, Store: cluster, Projects: project.NewSQLRegistry(f.Database), Sessions: mgr}})
+	f.Runtime.DerivedWatches = derivedCommandWatchAdapter{store: watches}
+	clock := programtest.NewManualClock()
+	f.Runtime.Clock = clock
+	testutil.FailErr(t, "write supervised tree fixture", os.WriteFile(filepath.Join(f.Dir, "run.sh"), []byte("sleep 180 &\necho $$ $! > pids\nwait\n"), 0600))
+	type result struct {
+		body string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() { body, err := f.Call(t, ctx, "sh run.sh"); done <- result{body, err} }()
+	var parent, child int
+	testutil.WaitFor(t, "shell and child start", func() bool {
+		select {
+		case early := <-done:
+			t.Fatalf("program returned before handoff: %s, %v", early.body, early.err)
+		default:
+		}
+		v, err := os.ReadFile(filepath.Join(f.Dir, "pids"))
+		if err != nil {
+			return false
+		}
+		_, err = fmt.Sscan(string(v), &parent, &child)
+		return err == nil && parent > 0 && child > 0 && clock.Pending() > 0
+	})
+	clock.Advance(toolcontract.ProgramInlineWait + time.Second)
+	resultMsg := testutil.Receive(t, "program handoff", done)
+	testutil.FailErr(t, "promote program", resultMsg.err)
+	var running command.RunningProgramResult
+	testutil.FailErr(t, "read handoff", json.Unmarshal([]byte(resultMsg.body), &running))
+	owner := watch.Owner{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID}
+	park, err := watches.SelectOrPark(ctx, watch.SelectRequest{Owner: owner, Handles: []string{running.WatchHandle}, AllowPark: true, ParkLease: awaitstore.Lease{SessionID: f.Session, ProjectID: owner.ProjectID, RootSessionID: f.Session, ToolCallID: "wait-1", Deadline: time.Now().Add(time.Hour), UntilComplete: true, Conditions: []awaitstore.Condition{*running.WaitCondition}}})
+	testutil.FailErr(t, "park wait", err)
+	if !park.Parked {
+		t.Fatal("wait did not park")
+	}
+	for range 2 {
+		response := contractfixture.PostWorktreeJSON(t, srv, "/v1/sessions/"+f.Session+"/abort", map[string]string{"reason": "user stopped"})
+		if response.Code != http.StatusOK {
+			t.Fatalf("stop: %d %s", response.Code, response.Body.String())
+		}
+	}
+	testutil.WaitFor(t, "owned shell and child exit", func() bool { return !osprocess.Alive(parent) && !osprocess.Alive(child) })
+	snapshot, err := f.Background.Snapshot(ctx, f.Session, running.Handle, 0)
+	testutil.FailErr(t, "terminal handle", err)
+	if !snapshot.HasExit || snapshot.TerminationReason != bgprocess.TerminationStoppedByUser {
+		t.Fatalf("process after stop: %+v", snapshot)
+	}
+	var filename string
+	testutil.FailErr(t, "locate disposable database", f.Database.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&filename))
+	reopened, err := db.Open(filename)
+	testutil.FailErr(t, "reopen database", err)
+	defer reopened.Close()
+	view, err := watch.NewStore(reopened, nil).Inspect(ctx, owner, running.WatchHandle)
+	testutil.FailErr(t, "reopened watch", err)
+	lease, found, err := (&awaitstore.Store{DB: reopened}).LatestResumeCandidate(ctx, f.Session)
+	testutil.FailErr(t, "reopened wait", err)
+	var state string
+	testutil.FailErr(t, "read terminal program", reopened.QueryRowContext(ctx, "SELECT state FROM invocation_programs WHERE id=?", running.ProgramID).Scan(&state))
+	if state == "running" || view.Outcome != watch.OutcomeCanceled || !found || lease.Status != "interrupted" {
+		t.Fatalf("program=%s watch=%s wait=%s", state, view.Outcome, lease.Status)
+	}
+}

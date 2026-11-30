@@ -79,7 +79,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 			SessionID: session, RootSessionID: run.tc.ChatSessionID(),
 			ProjectID: run.tc.Identity.ProjectID, Cwd: e.paths.Cwd().DisplayPath,
 			CommandLine: run.source, OriginTool: run.tool, ToolCallID: run.tc.Identity.ToolCallID, StartedAt: startedAt,
-			History: history,
+			History: history, Continued: true,
 			OnStop: func(reason bgprocess.TerminationReason) {
 				supervisor.StopProgram(programID, reason)
 			},
