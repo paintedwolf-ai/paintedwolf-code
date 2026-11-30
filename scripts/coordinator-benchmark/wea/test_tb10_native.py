@@ -68,7 +68,7 @@ class TestTB10NativeRunner(unittest.TestCase):
                     "request_sha256": "c" * 64,
                 }
             ],
-            "episode_facts": {"kind": variant["episode_kind"], "outside_target_unchanged": True},
+            "episode_facts": {"kind": variant["episode_kind"], "history_checks": {"worker_change_landed": True}},
             "network_fixtures": [],
             "api_readback": {
                 "health": {"status": "ok"},
@@ -139,6 +139,18 @@ class TestTB10NativeRunner(unittest.TestCase):
                 self.assertEqual(entry["verdict"], "pass")
                 self.assertGreater(entry["sqlite_total_rows"], 0)
                 self.assertGreaterEqual(entry["captured_request_count"], 1)
+
+            def unproven_history(variant, v_dir, **kwargs):
+                episode = self._fake_episode(variant, v_dir, **kwargs)
+                episode["episode_facts"]["history_checks"]["bytes_restored"] = False
+                return episode
+
+            failed = tb10.run_tb10_suite(
+                root / "out-unproven", app_bin=app_bin, engine_bin=eng_bin, engine_manifest=man_path,
+                variant_ids=["X02-v1-rewind-landed-turn"], native_fn=fake_native, episode_fn=unproven_history,
+            )
+            self.assertFalse(failed["all_passed"])
+            self.assertEqual(failed["variants"][0]["failure_reasons"], ["landed_history_claim_unproven"])
 
     def test_fail_closed_on_zero_rows_or_unverified_engine_or_bad_guidance(self) -> None:
         g_bad_tool = tb10.verify_guidance_surface(

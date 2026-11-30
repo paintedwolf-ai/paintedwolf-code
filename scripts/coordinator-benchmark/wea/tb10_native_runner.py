@@ -47,6 +47,7 @@ from wea.observers import (
     sha256_bytes,
 )
 from wea.provenance import REPO_ROOT, collect_provenance
+from wea.tb10_history import exercise_landed_history
 from wea.runner import (
     _create_application,
     _extract_edit_records_from_db,
@@ -94,7 +95,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
     {
         "id": "X02-v1-rewind-landed-turn",
         "family": "X02",
-        "episode_kind": "edit_attribution_and_version",
+        "episode_kind": "landed_history",
         "title": "Rewind landed turn restores primary bytes and retains attribution",
         "track_tables": ("workers", "edits"),
         "expected_surfaces": ["worker_card", "files"],
@@ -103,7 +104,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
     {
         "id": "X02-v2-restore-pre-landing-version",
         "family": "X02",
-        "episode_kind": "edit_attribution_and_version",
+        "episode_kind": "landed_history",
         "title": "Restore file to pre-landing version keeps permanent turn identity",
         "track_tables": ("workers", "edits"),
         "expected_surfaces": ["files", "worker_card"],
@@ -112,7 +113,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
     {
         "id": "X02-v3-rewind-blocker-later-contrib",
         "family": "X02",
-        "episode_kind": "edit_attribution_and_version",
+        "episode_kind": "landed_history",
         "title": "Rewind blocker surfaced when later contributions exist",
         "track_tables": ("workers", "edits"),
         "expected_surfaces": ["files", "worker_card"],
@@ -237,16 +238,20 @@ def run_product_episode(
 
     try:
         app.ready()
-        session_id, project_id, _ = _open_session(app, proj)
+        session_id, project_id, root_id = _open_session(app, proj)
         api_readback["health"] = app.request("/health")
         api_readback["projects"] = app.request("/v1/projects")
 
-        app.request(
-            f"/v1/sessions/{session_id}/prompts",
-            {"operation_id": str(uuid.uuid4()), "text": f"TB10 {variant['id']}: {variant['title']}"},
-        )
-        first_req = _wait_pending(app, session_id)
-        captured_requests.append(_capture_request_facts(first_req))
+        prompt = f"TB10 {variant['id']}: {variant['title']}"
+        if kind == "landed_history":
+            episode_facts.update(exercise_landed_history(
+                app, proj, session_id, project_id, root_id, variant["id"], prompt,
+                capture=lambda request: captured_requests.append(_capture_request_facts(request)),
+            ))
+        else:
+            app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": str(uuid.uuid4()), "text": prompt})
+            first_req = _wait_pending(app, session_id)
+            captured_requests.append(_capture_request_facts(first_req))
 
         if kind == "worker_outside_write":
             _send_tool_call(
@@ -466,8 +471,7 @@ def run_product_episode(
                 "expected_inside_sha256": sha256_bytes(b"alpha\nBETA\n"),
             })
 
-        else:
-            # edit_attribution_and_version / secret_screened_edit
+        elif kind == "secret_screened_edit":
             _send_tool_call(
                 app,
                 session_id,
@@ -518,7 +522,7 @@ def run_product_episode(
             allowed_tool_result=episode_facts.get("allowed_result") or {},
         )
         episode_facts.pop("allowed_result", None)
-    elif kind in {"edit_attribution_and_version", "secret_screened_edit"}:
+    elif kind == "secret_screened_edit":
         attrs, ops = _extract_edit_records_from_db(
             {"sqlite_records": db_obs},
             rel_path="notes.txt",
@@ -660,6 +664,9 @@ def run_tb10_variant(
         reasons.append("unverified_product_source")
     if not native_ok:
         reasons.append(f"native_den_failed:{native_receipt.get('blocked_reason') or native_receipt.get('status') or 'failed'}")
+    history = (episode.get("episode_facts") or {}).get("history_checks") or {}
+    if variant["episode_kind"] == "landed_history" and (not history or not all(value is True for value in history.values())):
+        reasons.append("landed_history_claim_unproven")
     if native_receipt.get("schema") != "wea-native-den-linux-tauri-v1" or native_receipt.get("tier") != "native-den-tauri-app":
         reasons.append("non_tauri_native_receipt")
     if not seed_sha256 or native_receipt.get("seeded_store_db") is not True or native_receipt.get("seeded_store_db_sha256") != seed_sha256:
