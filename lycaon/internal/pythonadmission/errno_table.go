@@ -201,14 +201,6 @@ var errnoOutcomeIndex = func() map[AdmissionCondition]ErrnoOutcomeEntry {
 	return idx
 }()
 
-// DefaultErrnoOutcomeTable returns a copy of the complete errno/host-outcome
-// mapping table.
-func DefaultErrnoOutcomeTable() []ErrnoOutcomeEntry {
-	out := make([]ErrnoOutcomeEntry, len(defaultErrnoOutcomeEntries))
-	copy(out, defaultErrnoOutcomeEntries)
-	return out
-}
-
 // LookupOutcome looks up the disposition for cond in the canonical table.
 func LookupOutcome(cond AdmissionCondition) (ErrnoOutcomeEntry, bool) {
 	entry, ok := errnoOutcomeIndex[cond]
