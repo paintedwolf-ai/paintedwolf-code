@@ -139,8 +139,7 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 		m.Cards.PersistCoordinatorAskAnswer(ctx, sessionID, ask)
 	}
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, response, answererID)
-	m.NotifyResolved(ctx, sessionID, runID, phaseID, response)
-	return m.Phases.TryAutoAdvance(runstate.WithExpectedRevision(ctx, stamped.Revision), runID)
+	return m.advanceAfterFeedback(ctx, stamped, phaseID, response)
 }
 func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessionID string, def workflowdef.PhaseDef, run *api.WorkflowRun, phaseID, response string) (*api.WorkflowRun, error) {
 	var key string
@@ -170,8 +169,7 @@ func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessio
 	}
 	m.Cards.AppendAnnouncement(ctx, sessionID, card)
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, stamped.ID, key, response, answererID)
-	m.NotifyResolved(ctx, sessionID, stamped.ID, key, response)
-	return m.Phases.TryAutoAdvance(runstate.WithExpectedRevision(ctx, stamped.Revision), stamped.ID)
+	return m.advanceAfterFeedback(ctx, stamped, key, response)
 }
 func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, phaseID string, choices []string, comment string) (*api.WorkflowRun, error) {
 	if m == nil {
@@ -247,8 +245,8 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	}
 	answer := runstate.ComposeChoiceAnswer(cleaned, comment)
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, answer, answerer.ID)
-	m.NotifyResolved(ctx, sessionID, runID, phaseID, answer)
 	if len(cleaned) == 1 && runstate.IsRejectChoice(cleaned[0]) {
+		m.NotifyResolved(ctx, sessionID, runID, phaseID, answer)
 		if ctrl := manifest.Controls.OnDecisionReject; ctrl != nil {
 			if ctrl.Cancel {
 				return m.Controls.Cancel(runstate.WithExpectedRevision(ctx, stamped.Revision), runID, "decision_rejected")
@@ -257,9 +255,10 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 				return m.Controls.Pause(runstate.WithExpectedRevision(ctx, stamped.Revision), runID, "decision_rejected")
 			}
 		}
+		m.wakeResolved(ctx, stamped)
 		return stamped, nil
 	}
-	return m.Phases.TryAutoAdvance(runstate.WithExpectedRevision(ctx, stamped.Revision), runID)
+	return m.advanceAfterFeedback(ctx, stamped, phaseID, answer)
 }
 func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID, sessionID, runID, phaseID string, choices []string, comment string) (*api.WorkflowRun, error) {
 	run, err := m.Runs.Get(ctx, runID)
@@ -334,9 +333,24 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 	actionoutcome.MarkAskAnswer(ctx)
 	m.Cards.PersistCoordinatorAskAnswer(ctx, sessionID, ask)
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, runstate.ComposeChoiceAnswer(cleaned, comment), answererID)
-	m.NotifyResolved(ctx, sessionID, runID, phaseID, choiceAnswer)
-	return m.Phases.TryAutoAdvance(runstate.WithExpectedRevision(ctx, stamped.Revision), runID)
+	return m.advanceAfterFeedback(ctx, stamped, phaseID, choiceAnswer)
 }
+func (m *Feedback) advanceAfterFeedback(ctx context.Context, run *api.WorkflowRun, phaseID, response string) (*api.WorkflowRun, error) {
+	m.NotifyResolved(ctx, run.SessionID, run.ID, phaseID, response)
+	advanced, err := m.Phases.TryAutoAdvance(runstate.WithExpectedRevision(ctx, run.Revision), run.ID)
+	if err == nil {
+		m.wakeResolved(ctx, advanced)
+	}
+	return advanced, err
+}
+
+// wakeResolved continues a workflow only after the feedback transition has settled.
+func (m *Feedback) wakeResolved(ctx context.Context, run *api.WorkflowRun) {
+	if run != nil && run.Status == api.WorkflowRunStatusRunning && m.OnFeedbackWake != nil {
+		m.OnFeedbackWake(ctx, run.SessionID)
+	}
+}
+
 func (m *Feedback) NotifyResolved(ctx context.Context, sessionID, runID, phaseID, response string) {
 	if m == nil {
 		return
@@ -384,8 +398,7 @@ func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessio
 	m.Cards.AppendAnnouncement(ctx, sessionID, card)
 	answer := cleaned[0]
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, stamped.ID, intakeKey, answer, answererID)
-	m.NotifyResolved(ctx, sessionID, stamped.ID, intakeKey, answer)
-	return m.Phases.TryAutoAdvance(runstate.WithExpectedRevision(ctx, stamped.Revision), stamped.ID)
+	return m.advanceAfterFeedback(ctx, stamped, intakeKey, answer)
 }
 func (m *Feedback) NotifyPending(ctx context.Context, sessionID string, vars map[string]any) {
 	if m == nil || m.OnFeedbackPending == nil {
@@ -411,6 +424,7 @@ type Feedback struct {
 	Publication        *publication.Runs
 	OnFeedbackPending  func(context.Context, string, string)
 	OnFeedbackResolved func(context.Context, string, string, string, string)
+	OnFeedbackWake     func(context.Context, string)
 }
 
 func (m *Feedback) NotifyPhasePending(ctx context.Context, sessionID, phaseID string) {

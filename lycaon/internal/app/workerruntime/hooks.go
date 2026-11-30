@@ -247,10 +247,14 @@ func (r *Runtime) OnWorkflowToolAskOpened(ctx context.Context, sessionID, _ stri
 	}
 }
 
-// OnWorkflowFeedbackResolved clears pending kick and nudges coordinator with received feedback.
+// OnWorkflowFeedbackResolved replaces pending guidance with the received feedback.
 func (r *Runtime) OnWorkflowFeedbackResolved(ctx context.Context, sessionID, _, _, _ string) {
 	r.deps.Sessions.Manager.Coordinator.Guidance.Drop(sessionID, anchor.FeedbackPending)
 	r.deps.Sessions.Manager.Coordinator.Guidance.Emit(ctx, sessionID, anchor.FeedbackReceived, anchor.Envelope{})
+}
+
+// WakeWorkflowFeedback continues the coordinator after the feedback transition.
+func (r *Runtime) WakeWorkflowFeedback(ctx context.Context, sessionID string) {
 	_ = r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, anchor.FeedbackReceived, "", anchor.Envelope{})
 }
 

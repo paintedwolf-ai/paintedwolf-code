@@ -66,6 +66,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Workflows.Manager.Feedback.OnFeedbackPending = r.OnWorkflowFeedbackPending
 	deps.Workflows.Manager.Asks.OnToolAskOpened = r.OnWorkflowToolAskOpened
 	deps.Workflows.Manager.Feedback.OnFeedbackResolved = r.OnWorkflowFeedbackResolved
+	deps.Workflows.Manager.Feedback.OnFeedbackWake = r.WakeWorkflowFeedback
 	deps.Workflows.Manager.Verdicts.OnReviewLoopHeld = r.OnWorkflowReviewLoopHeld
 
 	deps.Sessions.Manager.SetCoordinatorTurnFrameSource(&workflowruntime.CoordinatorFrames{
