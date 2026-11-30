@@ -257,10 +257,7 @@ def _select_option(cp: dict[str, Any], *, rung: str) -> dict[str, Any]:
     for o in options:
         if o.get("decision_action") == "approve" and not o.get("disabled") and o.get("rung") == rung:
             return o
-    for o in options:
-        if o.get("decision_action") == "approve" and not o.get("disabled"):
-            return o
-    raise RuntimeError(f"no enabled approve option found on checkpoint {cp.get('id')}: {options!r}")
+    raise RuntimeError(f"checkpoint {cp.get('id')} has no enabled {rung!r} approval option")
 
 
 def _read_checkpoint_and_decision_ro(db_path: pathlib.Path, checkpoint_id: str) -> dict[str, Any]:
@@ -286,7 +283,9 @@ def _read_checkpoint_and_decision_ro(db_path: pathlib.Path, checkpoint_id: str) 
         try:
             detail = json.loads(ev["detail_json"] or "{}")
         except ValueError:
-            detail = {}
+            continue
+        if not isinstance(detail, dict):
+            continue
         if detail.get("checkpoint_id") == checkpoint_id:
             decision_ev = {
                 "action": ev["action"],

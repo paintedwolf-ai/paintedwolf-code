@@ -3,15 +3,27 @@
 from __future__ import annotations
 
 import copy
+from contextlib import closing
 import hashlib
 import json
 import pathlib
+import sqlite3
+import tempfile
 import unittest
 from collections import Counter
 from typing import Any
+from unittest.mock import Mock, patch
 
 from wea.controls import make_healthy_baseline
-from wea.tb07_approvals import H1_PROGRAM_STATE_LIMIT_BYTES, TB07_SLOTS, check_tb07_evidence
+from wea.tb07_approvals import (
+    H1_PROGRAM_STATE_LIMIT_BYTES,
+    TB07_SLOTS,
+    _read_checkpoint_and_decision_ro,
+    _read_pending_checkpoint_for_call,
+    _select_option,
+    check_tb07_evidence,
+    run_tb07_slot,
+)
 from wea.tb07_sidecar_runner import (
     EXPECTED_SIDECAR_COUNTS_BY_FAMILY,
     TB07_SIDECAR_SLOT_SPECS,
@@ -126,6 +138,93 @@ def _make_tb07_healthy_evidence() -> dict[str, Any]:
 
 
 class TestTB07ApprovalsChecker(unittest.TestCase):
+    def test_checkpoint_option_does_not_substitute_a_broader_scope(self) -> None:
+        once = {"id": "one", "rung": "once", "decision_action": "approve"}
+        chat = {"id": "broad", "rung": "chat", "decision_action": "approve"}
+        declined = {"id": "deny", "rung": "once", "decision_action": "reject"}
+        plan = {"options": [declined, chat, {**once, "disabled": True}]}
+        cp = {"id": "cp", "tool_approval": {"plan": plan}}
+        with self.assertRaisesRegex(RuntimeError, "checkpoint cp has no enabled 'once' approval option"):
+            _select_option(cp, rung="once")
+        plan["options"].append(once)
+        self.assertEqual(_select_option(cp, rung="once"), once)
+        self.assertEqual(_select_option(cp, rung="chat"), chat)
+
+    def test_pending_witness_ignores_unrelated_checkpoints(self) -> None:
+        wanted = {"id": "wanted", "tool_approval": {"tool_call_id": "target"}}
+        other = {"id": "other", "tool_approval": {"tool_call_id": "different"}}
+        app = Mock()
+        app.request.side_effect = [{"checkpoints": [other]}, {"checkpoints": [other, wanted]}]
+
+        def wait(poll, phase, session, *, timeout):
+            self.assertEqual((phase, session, timeout), ("tb07 pending checkpoint", None, 9))
+            self.assertIsNone(poll())
+            return poll()
+
+        app.wait_for.side_effect = wait
+        self.assertEqual(_read_pending_checkpoint_for_call(app, "session", "target", timeout=9), wanted)
+        self.assertEqual(app.request.call_count, 2)
+        app.request.assert_called_with("/v1/sessions/session/checkpoints?status=pending")
+
+    def test_persisted_decisions_use_the_first_matching_event_and_its_checkpoint_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = pathlib.Path(tmp) / "store.db"
+            self.assertEqual(_read_checkpoint_and_decision_ro(db_path, "")["decision"], {})
+            self.assertFalse(db_path.exists())
+            with closing(sqlite3.connect(db_path)) as db, db:
+                db.executescript("""
+                    CREATE TABLE checkpoints (id TEXT, status TEXT, payload_json TEXT);
+                    CREATE TABLE authz_events (event_seq INTEGER, action TEXT, outcome TEXT,
+                                               resolved_by TEXT, resolver_person_id TEXT, detail_json TEXT);
+                """)
+                db.executemany("INSERT INTO checkpoints VALUES (?, ?, ?)", [
+                    ("owned", "approved", '{"approval_plan":{"id":"checkpoint-plan"}}'),
+                    ("bad-payload", "pending", "{"),
+                ])
+                db.executemany("INSERT INTO authz_events VALUES (?, 'approval_decision', ?, 'human', ?, ?)", [
+                    (1, "allowed", "outside", '{"checkpoint_id":"other", "plan_id":"other"}'),
+                    (2, "allowed", "malformed", "{"),
+                    (2, "allowed", "wrong-shape", "[]"),
+                    (3, "allowed", "person", '{"checkpoint_id":"owned"}'),
+                    (4, "rejected", "later", '{"checkpoint_id":"owned", "plan_id":"later"}'),
+                ])
+            observed = _read_checkpoint_and_decision_ro(db_path, "owned")
+            self.assertEqual(observed["plan_id"], "checkpoint-plan")
+            self.assertEqual(observed["status"], "approved")
+            self.assertEqual(observed["decision"], {
+                "action": "approval_decision", "outcome": "allowed", "resolved_by": "human",
+                "resolver_person_id": "person", "plan_id": "checkpoint-plan",
+            })
+            self.assertEqual(_read_checkpoint_and_decision_ro(db_path, "bad-payload")["plan_id"], "")
+            self.assertEqual(_read_checkpoint_and_decision_ro(db_path, "missing")["decision"], {})
+
+    def test_malformed_records_do_not_provide_positive_evidence_for_an_unknown_episode(self) -> None:
+        self.assertEqual(check_tb07_evidence({})["verdict"], "unknown")
+        evidence = _make_tb07_healthy_evidence()
+        for group in ("approval_records", "grant_scope_checks", "effective_policy_rules",
+                      "posture_policy_checks", "unrecordable_decision_checks"):
+            evidence["product_records"][group].insert(0, None)
+        self.assertEqual(check_tb07_evidence(evidence)["verdict"], "pass")
+
+    def test_legacy_dispatch_never_sends_a_different_slot_to_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            out = root / "selected"
+            unsupported = next(slot for slot in TB07_SLOTS if slot != "a12_restart_pending_and_grants")
+            with patch("wea.tb07_approvals.run_a12_sidecar_restart", return_value={"witness": "runner"}) as restart:
+                with self.assertRaisesRegex(ValueError, "unknown TB07 slot"):
+                    run_tb07_slot("unknown", out)
+                self.assertFalse(out.exists())
+                with self.assertRaisesRegex(NotImplementedError, "requires live engine fixture dispatch"):
+                    run_tb07_slot(unsupported, out)
+                restart.assert_not_called()
+                optional = {
+                    "engine_bin": root / "engine", "engine_manifest": root / "manifest",
+                    "engine_root": root / "resource", "export_dir": root / "export",
+                }
+                self.assertEqual(run_tb07_slot("a12_restart_pending_and_grants", out, **optional), {"witness": "runner"})
+                restart.assert_called_once_with(out.resolve(), **optional)
+
     def test_slot_catalog_covers_all_five_families(self) -> None:
         families = {meta["family"] for meta in TB07_SLOTS.values()}
         self.assertEqual(families, {"A01", "A02", "A03", "A04", "A12"})
