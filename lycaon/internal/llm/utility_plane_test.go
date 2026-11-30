@@ -595,3 +595,16 @@ func TestInteractiveUtilityPreemptsAnAdmittedOverlay(t *testing.T) {
 		}
 	})
 }
+
+func TestUtilityCallCannotReleaseCoordinatorPreparation(t *testing.T) {
+	ctx := modelcall.WithResidentPreparation(t.Context(), func() {})
+	defer modelcall.ReleaseResidentPreparation(ctx)
+	var summarizer RegistrySummarizer
+	work, release, err := summarizer.planeAcquire(ctx, nil, UtilityClassOverlay)
+	testutil.FailErr(t, "enter overlay lane", err)
+	defer release()
+	modelcall.ReleaseResidentPreparation(work)
+	if !modelcall.HasResidentPreparation(ctx) || modelcall.HasResidentPreparation(work) {
+		t.Fatal("background overlay shared coordinator residency ownership")
+	}
+}
