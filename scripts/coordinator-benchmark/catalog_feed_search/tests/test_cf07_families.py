@@ -414,6 +414,10 @@ class TestCF07G02Controls(unittest.TestCase):
         def attach(roots):
             project = len([call for call in calls if call[0] == "attach"])
             calls.append(("attach", roots[0].name))
+            if roots[0].name == "batch_000":
+                tree = roots[0] / "tree_000"
+                self.assertFalse((tree / ".git").exists())
+                self.assertTrue((tree / "subrepo" / ".git").is_dir())
             return project, [f"root-{project}"]
 
         def open_session(_sidecar, project):

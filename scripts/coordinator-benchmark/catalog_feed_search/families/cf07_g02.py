@@ -257,6 +257,7 @@ def run_g02_sidecar(
                     TreeGenOptions(
                         entry_count=10 + (idx % 16),
                         max_depth=5,
+                        include_vcs=False,
                         include_boundaries=True,
                         include_nested_checkouts=(idx % 5 == 0),
                         include_paintedwolf=(idx % 3 == 0),
