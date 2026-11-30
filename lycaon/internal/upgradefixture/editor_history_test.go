@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/people/peoplestore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -46,12 +47,14 @@ func TestRetainedEditorHistoryWithAndWithoutItsRecoveryCredential(t *testing.T) 
 		Content:         accepted, EOL: "lf",
 	})
 	testutil.FailErr(t, "accept editor draft", err)
+	owner, err := peoplestore.New(database).HostOwner(ctx)
+	testutil.FailErr(t, "load the editor fixture author", err)
 	mutation := editordoc.Mutation{
 		ID: uuid.NewString(), DocumentID: document.ID, ProjectID: projectID, FileID: document.FileID, RootID: rootID, Path: path,
 		InputDigest: digest([]byte("save request")), ExpectedSHA256: digest([]byte(saved)), AfterSHA256: digest([]byte(accepted)),
 		Encoding: "utf-8", Content: accepted, BeforeBytes: []byte(saved), AfterBytes: []byte(accepted),
 		Status: "complete", CreatedAt: document.CreatedAt, UpdatedAt: document.UpdatedAt,
-		DraftRevision: document.Revision, EOL: "lf", Origin: api.SourceChangeOriginUser, ClientID: client,
+		DraftRevision: document.Revision, EOL: "lf", Origin: api.SourceChangeOriginUser, ClientID: client, PersonID: owner.ID,
 	}
 	testutil.FailErr(t, "write retained save fixture", store.InsertMutation(ctx, &mutation))
 
