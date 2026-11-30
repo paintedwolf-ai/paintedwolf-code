@@ -20,12 +20,12 @@ type requestAdmission struct {
 // runtime gate, so a person can cancel the turn or change the selection.
 func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, maximum int, priority inference.Priority, timing *attemptTiming, a *requestAdmission, begin func(context.Context, measuredResult) (*progressCursor, error)) (context.Context, func(), *progressCursor, error) {
 	for {
-		work, release, err := a.acquirePrompt(ctx, p, model, render, priority)
+		work, release, err := a.acquirePrompt(ctx, p, model, render, priority, timing)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		if timing != nil {
-			timing.acquired = time.Now()
+			timing.measured = time.Now()
 		}
 		prepared := a.prepared
 		minimum := prepared.measurement.InputTokens + maximum
