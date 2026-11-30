@@ -13,12 +13,16 @@ const STATES = {
   stopped: { label: "Stopped", detail: "The local model service has stopped." },
 } satisfies Record<LocalGenerationStatus["state"], { label: string; detail: string }>;
 
+export function localModelWaitingForMemory(status?: LocalGenerationStatus): boolean {
+  return status?.state === "insufficient_memory" && status.recovery_action === "none";
+}
+
 export function localGenerationView(provider: Pick<ProviderMeta, "local_runtime">) {
   const status = provider.local_runtime;
   const state = status?.state ?? "unavailable";
   const replace = state === "repair_required" && status?.recovery_action !== "repair";
   const action = replace ? "none" : status?.recovery_action ?? "none";
-  const waitingForMemory = state === "insufficient_memory" && action === "none";
+  const waitingForMemory = localModelWaitingForMemory(status);
   const presentation = waitingForMemory
     ? { label: "Waiting for memory", detail: "The included model will load when enough memory is available." }
     : STATES[state];
