@@ -20,7 +20,10 @@ func TestCalibratedReuseBandYieldsToMinimumAtInspectAndAtLoad(t *testing.T) {
 			testutil.FailErr(t, "read revision", err)
 			id, err := runtimeArtifactID(active[DefaultModelID+"/mlx"])
 			testutil.FailErr(t, "identify revision", err)
-			r.warningEnvelopes = []warningEnvelope{{Artifact: id, PrefillChunk: r.config.PrefillChunk, MaxContext: 32768, PeakBytes: 1 << 30, MarginBytes: 1 << 30}}
+			r.memoryEnvelopes = []memoryEnvelope{{Artifact: id, PrefillChunk: r.config.PrefillChunk, MaxContext: 32768}}
+			if r.warningFor(id, 512) != nil {
+				t.Fatal("normal-pressure measurements authorized warning admission")
+			}
 			device, err := r.config.Devices.Bind(r.config.PhysicalDevice)
 			testutil.FailErr(t, "bind device", err)
 			const exactWindow = 512
