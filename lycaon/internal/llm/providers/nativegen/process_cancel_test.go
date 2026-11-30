@@ -57,7 +57,7 @@ func TestCanceledStepSettlesProgressBeforeRequestCleanup(t *testing.T) {
 	defer cancel()
 	runtime.loaded.process.output = &cancelOnRead{ReadCloser: runtime.loaded.process.output, cancel: cancel}
 	out := make(chan modelcall.StreamChunk, 1)
-	provider.generate(ctx, req, DefaultModelID, cursor, out, &attemptTiming{})
+	provider.generate(ctx, req, outputContract{}, DefaultModelID, cursor, out, &attemptTiming{})
 	if terminal := <-out; !terminal.Done || !errors.Is(terminal.Err, context.Canceled) {
 		t.Fatalf("canceled generation: %+v", terminal)
 	}

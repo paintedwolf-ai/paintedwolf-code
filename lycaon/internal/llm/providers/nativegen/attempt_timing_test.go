@@ -20,8 +20,8 @@ func TestNativeAttemptTiming(t *testing.T) {
 		{name: "sampled", outcome: "completed", stop: "eos", limit: 2, processed: 3, generated: 2},
 		{name: "interrupted before sampling", fault: "before_output", outcome: "interrupted", limit: 2, processed: 1},
 		{name: "empty EOS", fault: "empty_eos", outcome: "empty_output", stop: "eos", limit: 2, processed: 3, generated: 1},
-		{name: "open channel at EOS", fault: "capped_channel", outcome: "invalid_output", stop: "eos", limit: 2, processed: 3, generated: 2},
-		{name: "capped channel", fault: "capped_channel", outcome: "truncated_output", stop: "max_tokens", limit: 1, processed: 3, generated: 1},
+		{name: "unexpected channel opener", fault: "capped_channel", outcome: "invalid_output", limit: 2, processed: 3, generated: 1},
+		{name: "capped channel", fault: "capped_channel", outcome: "invalid_output", stop: "max_tokens", limit: 1, processed: 3, generated: 1},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Setenv("PW_NATIVEGEN_REUSED_TOKENS", "1")
@@ -56,7 +56,22 @@ func TestNativeAttemptTiming(t *testing.T) {
 				}
 			}
 			checkAttemptDurations(t, event, scenario.generated != 0)
-			checkAttemptFieldCount(t, event, scenario.generated != 0, scenario.stop != "")
+			visible := scenario.name == "sampled"
+			var visibleBytes, openers float64
+			if visible {
+				visibleBytes = 1
+			}
+			if scenario.fault == "capped_channel" {
+				openers = 1
+			}
+			if event["visible_text_bytes"] != visibleBytes || event["generated_thought_openers"] != openers || event["released_tool_calls"] != float64(0) {
+				t.Fatalf("invalid output counts: %v", event)
+			}
+			firstVisible, recorded := event["start_to_first_visible_chunk_ms"].(float64)
+			if recorded != visible || firstVisible < 0 {
+				t.Fatalf("invalid first visible chunk time: %v", event)
+			}
+			checkAttemptFieldCount(t, event, scenario.generated != 0, scenario.stop != "", visible)
 		})
 	}
 }
@@ -79,9 +94,12 @@ func checkAttemptDurations(t *testing.T, event map[string]any, sampled bool) {
 	}
 }
 
-func checkAttemptFieldCount(t *testing.T, event map[string]any, sampled, hasStopReason bool) {
+func checkAttemptFieldCount(t *testing.T, event map[string]any, sampled, hasStopReason, visible bool) {
 	t.Helper()
-	expectedFields := 13
+	expectedFields := 16
+	if visible {
+		expectedFields++
+	}
 	if hasStopReason {
 		expectedFields++
 	}

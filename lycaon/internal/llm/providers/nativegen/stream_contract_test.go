@@ -7,25 +7,33 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestStreamCappedEnvelopeCannotFinishAsSuccess(t *testing.T) {
-	for _, fault := range []string{"capped_channel", "capped_tool"} {
-		t.Run(fault, func(t *testing.T) {
-			t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", fault)
-			provider, _ := fixtureProvider(t)
-			req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, Tools: []tools.ToolMeta{{Name: "read"}}, MaxTokens: 1}
-			completion, err := provider.Complete(t.Context(), req)
-			var truncated *failure.ProviderOutputTruncatedError
-			if !errors.As(err, &truncated) || truncated.CompletionTokens != 1 {
-				t.Fatalf("cap = %+v, %v", completion, err)
-			}
-			if completion != nil && len(completion.ToolCalls) != 0 {
-				t.Fatal("capped header produced calls")
-			}
-		})
+func TestStreamCappedToolCannotFinishAsSuccess(t *testing.T) {
+	t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", "capped_tool")
+	provider, _ := fixtureProvider(t)
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, Tools: []tools.ToolMeta{{Name: "read"}}, MaxTokens: 1}
+	completion, err := provider.Complete(t.Context(), req)
+	var truncated *failure.ProviderOutputTruncatedError
+	if !errors.As(err, &truncated) || truncated.CompletionTokens != 1 {
+		t.Fatalf("cap = %+v, %v", completion, err)
+	}
+	if completion != nil && len(completion.ToolCalls) != 0 {
+		t.Fatal("capped header produced calls")
+	}
+}
+
+func TestThinkingOffRejectsFirstGeneratedThoughtOpener(t *testing.T) {
+	t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", "capped_channel")
+	provider, _ := fixtureProvider(t)
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, MaxTokens: 2}
+	completion, err := provider.Complete(t.Context(), req)
+	var diagnostic *OutputProtocolError
+	if !errors.As(err, &diagnostic) || diagnostic.Reason != "thinking_disabled" || completion.Usage.CompletionTokens != 1 {
+		t.Fatalf("unexpected thought opener: %+v, %v", completion, err)
 	}
 }
 
@@ -99,15 +107,14 @@ func TestNativeVisibleTokenLimitCarriesPartialTextAndStopReason(t *testing.T) {
 
 func TestLongRepeatedSourceReachesNaturalEOS(t *testing.T) {
 	t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", "long_source")
-	provider, _ := fixtureProvider(t)
+	provider, runtime := fixtureProvider(t)
+	runtime.config.ContextLimit = 16384
 	req := modelcall.CompletionRequest{
 		Messages:  []api.Message{{Role: api.MessageRoleUser, Content: "Expand the counter program."}},
 		MaxTokens: 8192,
 	}
 	completion, err := provider.Complete(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "complete long native source", err)
 	if completion.Content != strings.Repeat("count += 1\n", 1000) ||
 		completion.FinishReason != "eos" || completion.Usage.CompletionTokens != 5001 {
 		t.Fatalf("got %d bytes, %s, %d tokens", len(completion.Content), completion.FinishReason, completion.Usage.CompletionTokens)

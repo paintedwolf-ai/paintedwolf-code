@@ -49,7 +49,7 @@ func TestSettlementPreservesReasoningAndPresentationBoundaries(t *testing.T) {
 				Streams: &testMessageStreams{cachereplay: func(_ string, content string, _ []string) { replay = content }},
 			}})
 			completion := &modelcall.Completion{
-				ProviderID: "fixture", Model: "fixture-model", Content: tc.content, Reasoning: private,
+				ProviderID: "fixture", Model: "fixture-model", Content: tc.content, Reasoning: private, FinishReason: "eos",
 				ReasoningDetails: []json.RawMessage{json.RawMessage(`{"type":"reasoning.encrypted","data":"opaque"}`)}, ToolCalls: tc.calls,
 			}
 			state := &promptLoopTurnState{attemptID: execution.Attempt.ID}
@@ -63,6 +63,9 @@ func TestSettlementPreservesReasoningAndPresentationBoundaries(t *testing.T) {
 			output := pending[0].Output
 			var reasoning api.ModelReasoning
 			testutil.FailErr(t, "decode canonical reasoning", json.Unmarshal([]byte(output.ReasoningJSON), &reasoning))
+			if output.FinishReason != "eos" {
+				t.Fatalf("canonical finish reason = %q", output.FinishReason)
+			}
 			if output.Content != tc.content || reasoning.Text != private || len(reasoning.Details) != 1 || reasoning.ProviderID != "fixture" {
 				t.Fatalf("canonical channels changed: content=%q reasoning=%+v", output.Content, reasoning)
 			}

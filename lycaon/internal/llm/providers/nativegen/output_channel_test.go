@@ -10,6 +10,7 @@ import (
 
 func TestThoughtChannelSeparatesReasoningFromAnswerAndTools(t *testing.T) {
 	d := newOutputDecoder(modelcall.CompletionRequest{Tools: []tools.ToolMeta{{Name: "command"}}})
+	d.allowThought = true
 	for _, part := range []struct {
 		id   uint32
 		text string
@@ -46,6 +47,7 @@ func TestThoughtChannelRejectsMalformedBoundaries(t *testing.T) {
 		{100, "<|channel>"}, {500, "analysis\n"}, {101, "<channel|>"}, {48, "<|tool_call>"},
 	} {
 		d := newOutputDecoder(modelcall.CompletionRequest{})
+		d.allowThought = true
 		start := uint32(100)
 		_, err := d.step(&start, "<|channel>")
 		testutil.FailErr(t, "start thought", err)
@@ -54,6 +56,7 @@ func TestThoughtChannelRejectsMalformedBoundaries(t *testing.T) {
 		}
 	}
 	d := newOutputDecoder(modelcall.CompletionRequest{})
+	d.allowThought = true
 	start := uint32(100)
 	_, err := d.step(&start, "<|channel>")
 	testutil.FailErr(t, "start unfinished thought", err)

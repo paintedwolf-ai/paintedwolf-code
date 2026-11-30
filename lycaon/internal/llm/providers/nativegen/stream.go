@@ -75,7 +75,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	go func() {
 		defer close(out)
 		for retried := false; ; retried = true {
-			settlement := p.generate(work, req, model, cursor, out, &timing)
+			settlement := p.generate(work, req, contract, model, cursor, out, &timing)
 			p.runtime.finishRequest(work, cursor)
 			timing.log(work, req.Debug.CallID, cursor, settlement)
 			if settlement.memory == nil {
@@ -160,9 +160,10 @@ func (p *Runtime) finishRequest(ctx context.Context, cursor *progressCursor) {
 	}
 }
 
-func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest, model string, cursor *progressCursor, out chan modelcall.StreamChunk, timing *attemptTiming) attemptSettlement {
+func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest, contract outputContract, model string, cursor *progressCursor, out chan modelcall.StreamChunk, timing *attemptTiming) attemptSettlement {
 	decoder := newOutputDecoder(req)
 	decoder.provider, decoder.model = p.id, model
+	decoder.allowThought = contract.AllowThought
 	sawOutput := false
 	send := func(chunk modelcall.StreamChunk) bool {
 		chunk.ProviderID, chunk.Model = p.id, model
@@ -192,9 +193,16 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 			}
 			return settlement
 		}
+		if token := result.Progress.Token; token != nil && *token == 100 {
+			timing.thoughtOpeners++
+		}
 		text, err := decoder.step(result.Progress.Token, result.Text)
 		if err != nil {
-			send(modelcall.StreamChunk{Err: err, Done: true, FinishReason: "invalid_output", Usage: usage})
+			reason := settlement.stopReason
+			if reason == "" {
+				reason = "invalid_output"
+			}
+			send(modelcall.StreamChunk{Err: err, Done: true, FinishReason: reason, Usage: usage})
 			settlement.outcome = "invalid_output"
 			return settlement
 		}
@@ -218,6 +226,11 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 			settlement.outcome = "canceled"
 			return settlement
 		}
+		timing.visibleBytes += len(chunk.Content)
+		if chunk.Content != "" && timing.firstVisible.IsZero() {
+			timing.firstVisible = time.Now()
+		}
+		timing.toolCalls += len(chunk.ToolCalls)
 		if chunk.Done {
 			settlement.outcome = terminalOutputOutcome(chunk.Err)
 			return settlement
