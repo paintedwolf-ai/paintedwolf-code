@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -124,4 +125,28 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 			t.Fatalf("identity(%s) failed: %v", target, err)
 		}
 	}
+}
+
+func TestPortablePythonArtifactInstalledBundle(t *testing.T) {
+	source := os.Getenv(configlayout.EnvEngineRoot)
+	image := pythonruntime.StagedImageDir(source)
+	_, err := os.Stat(filepath.Join(image, "image-manifest.json"))
+	if source == "" || os.IsNotExist(err) {
+		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
+			t.Fatal("artifact qualification requires a staged Portable Python pair")
+		}
+		t.Skip("a staged Portable Python pair is required")
+	}
+	testutil.FailErr(t, "locate staged image", err)
+	engine := pythonruntime.StagedEngineDir(source)
+	stage := t.TempDir()
+	testutil.FailErr(t, "stage the installed Python image",
+		run([]string{"-mode", "stage-image", "-image-source", image, "-root", stage}))
+	testutil.FailErr(t, "verify the installed Python image",
+		run([]string{"-mode", "verify-image", "-root", stage}))
+	bundle := t.TempDir()
+	testutil.FailErr(t, "stage the installed Python engine and image",
+		run([]string{"-mode", "stage-bundle", "-image-source", image, "-cache-dir", engine, "-root", bundle}))
+	testutil.FailErr(t, "verify the staged Python bundle",
+		run([]string{"-mode", "verify-bundle", "-root", bundle}))
 }

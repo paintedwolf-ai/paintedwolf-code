@@ -205,6 +205,7 @@ def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None):
 
 
 PORTABLE_PYTHON_COVERAGE_PACKAGES = {
+    "cmd/portable-python-artifact",
     "internal/portablepython",
     "internal/pythonadmission",
     "internal/pythoncatalog",
@@ -219,6 +220,7 @@ PORTABLE_PYTHON_ENGINE_ENV = "PW_PORTABLE_PYTHON_ENGINE_DIR"
 
 def portable_python_coverage_runs(packages, targets, module):
     recipes = [
+        ("artifact-cli", ("cmd/portable-python-artifact",), "^TestPortablePythonArtifactInstalledBundle$"),
         ("runtime", ("internal/pythonruntime", "internal/portablepython"),
          "^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation)"),
         ("installed", ("internal/app/execution", "test/contract/portablepython"),

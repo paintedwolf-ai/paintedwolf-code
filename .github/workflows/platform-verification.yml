@@ -100,8 +100,8 @@ jobs:
           PW_QUAL_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
           PW_REQUIRE_NATIVE_QUAL: '1'
         run: |
-          ./task test:digest -- ./internal/app/execution ./test/contract/portablepython \
-            -run '^(TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
+          ./task test:digest -- ./cmd/portable-python-artifact ./internal/app/execution ./test/contract/portablepython \
+            -run '^(TestPortablePythonArtifactInstalledBundle|TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
 
       - name: Portable Python native runtime and protected effects
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
