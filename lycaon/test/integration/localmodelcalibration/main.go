@@ -26,17 +26,18 @@ import (
 func main() {
 	root := flag.String("fixture", "", "absolute directory containing wrapper, signed bundle, authority, and Metal library")
 	window := flag.Int("window", 4096, "window to fill, rounded to 256 tokens")
+	bundle := flag.String("bundle", "", "directory with the signed model manifest and its weights")
 	model := flag.String("model", "gemma4-12b-paintedwolf", "model ID in the signed bundle")
 	flag.Parse()
-	if !filepath.IsAbs(*root) || *window < 256 || *window > 65536 || *window%256 != 0 {
-		log.Fatal("an absolute fixture directory and a supported 256-token-aligned window are required")
+	if !filepath.IsAbs(*root) || !filepath.IsAbs(*bundle) || *window < 256 || *window > 65536 || *window%256 != 0 {
+		log.Fatal("absolute fixture and signed bundle directories and a supported 256-token-aligned window are required")
 	}
-	if err := run(*root, *model, *window); err != nil {
+	if err := run(*root, *bundle, *model, *window); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(root, model string, window int) (resultErr error) {
+func run(root, bundle, model string, window int) (resultErr error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
 	r, err := localmodels.Build(ctx, localmodels.Options{
@@ -54,7 +55,7 @@ func run(root, model string, window int) (resultErr error) {
 		return err
 	}
 	if selected.Model == "" {
-		if err := r.Store.ImportFromBundlePath(ctx, filepath.Join(root, "stock12"), modelstore.Slot{Model: model, Device: r.Backend}, nil); err != nil {
+		if err := r.Store.ImportFromBundlePath(ctx, bundle, modelstore.Slot{Model: model, Device: r.Backend}, nil); err != nil {
 			return err
 		}
 	} else if selected.Model != model {
@@ -95,8 +96,8 @@ func run(root, model string, window int) (resultErr error) {
 			if err != nil {
 				return fmt.Errorf("generation: %w readiness=%+v", err, r.Generation.Readiness())
 			}
-			if response == nil {
-				return errors.New("missing completion")
+			if response == nil || strings.TrimSpace(response.Content) != "12" {
+				return errors.New("arithmetic control did not return 12")
 			}
 			if r.Generation.ContextWindow() != window {
 				return fmt.Errorf("expected window %d, admitted %d", window, r.Generation.ContextWindow())
