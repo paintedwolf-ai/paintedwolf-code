@@ -56,14 +56,7 @@ func TestWorktreeDirectoryReuseFourDirectoryFixtureAndMutations(t *testing.T) {
 		}
 	}
 
-	// Verify zero full snapshot inventory was started in Catalog.
-	status, err := catalog.Trees.IndexStatus(t.Context(), h.tc.Identity.ProjectID, sourcecatalog.Root{ID: h.tc.Source.ActiveRootID, Path: wt})
-	testutil.FailErr(t, "check index status", err)
-	if status.State == sourcecatalog.StateReady {
-		t.Fatalf("directory lookup unexpectedly built full SQLite file index: %+v", status)
-	}
-
-	// Mutate only "src": add, rename, and remove entries; the other 3 directories must still reuse.
+	// Mutate only src. The other three directories can still reuse their observations.
 	testutil.FailErr(t, "add descendant", os.WriteFile(filepath.Join(wt, "src/added-target.go"), []byte("added"), 0o644))
 	testutil.FailErr(t, "rename descendant", os.Rename(filepath.Join(wt, "src/target.go"), filepath.Join(wt, "src/moved.go")))
 	afterMut := h.exec("", "find", ".", "-name", "*target.go")
@@ -71,6 +64,28 @@ func TestWorktreeDirectoryReuseFourDirectoryFixtureAndMutations(t *testing.T) {
 	mutWork := logs.records[afterMut.execution]
 	if mutWork["directory_reuses"] != 3 || mutWork["directory_preparations"] != 1 {
 		t.Fatalf("expected 3 reuses and 1 rebuild after single-dir mutation, got %v", mutWork)
+	}
+
+	// Another reader may publish the changed membership before find reaches src.
+	root := sourcecatalog.Root{ID: h.tc.Source.ActiveRootID, Path: wt}
+	project := h.tc.Identity.ProjectID
+	testutil.FailErr(t, "rename published descendant", os.Rename(filepath.Join(wt, "src/added-target.go"), filepath.Join(wt, "src/refreshed-target.go")))
+	observation, err := catalog.Directories.ObserveDirectory(t.Context(), project, root, "src", sourcecatalog.DirectoryRead{})
+	testutil.FailErr(t, "publish changed src membership", err)
+	if !observation.Complete {
+		t.Fatalf("src membership is incomplete: %+v", observation)
+	}
+	refreshed := h.exec("", "find", ".", "-name", "*target.go")
+	refreshed.expect(t, "after published src mutation", "./.hidden/target.go\n./pkg/target.go\n./src/refreshed-target.go\n", "", 0)
+	if work := logs.records[refreshed.execution]; work["directory_reuses"] != 4 || work["directory_preparations"] != 0 {
+		t.Fatalf("expected 4 reuses after src membership was published, got %v", work)
+	}
+
+	// Reading counters does not start the full SQLite inventory.
+	work, err := catalog.Trees.ProductWorkCounters(t.Context(), project, root)
+	testutil.FailErr(t, "read catalog work counters", err)
+	if work.DirReads != 6 || work.PublishedBatches != 0 {
+		t.Fatalf("expected six directory reads and no full inventory batches, got %+v", work)
 	}
 }
 
