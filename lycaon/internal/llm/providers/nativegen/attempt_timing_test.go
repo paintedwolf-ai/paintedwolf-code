@@ -20,8 +20,8 @@ func TestNativeAttemptTiming(t *testing.T) {
 		{name: "sampled", outcome: "completed", stop: "eos", limit: 2, processed: 3, generated: 2},
 		{name: "interrupted before sampling", fault: "before_output", outcome: "interrupted", limit: 2, processed: 1},
 		{name: "empty EOS", fault: "empty_eos", outcome: "empty_output", stop: "eos", limit: 2, processed: 3, generated: 1},
-		{name: "open channel at EOS", fault: "capped_channel", outcome: "invalid_output", stop: "eos", limit: 2, processed: 3, generated: 2},
-		{name: "capped channel", fault: "capped_channel", outcome: "truncated_output", stop: "max_tokens", limit: 1, processed: 3, generated: 1},
+		{name: "unexpected channel opener", fault: "capped_channel", outcome: "invalid_output", limit: 2, processed: 3, generated: 1},
+		{name: "capped channel", fault: "capped_channel", outcome: "invalid_output", stop: "max_tokens", limit: 1, processed: 3, generated: 1},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Setenv("PW_NATIVEGEN_REUSED_TOKENS", "1")

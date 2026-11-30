@@ -11,21 +11,28 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestStreamCappedEnvelopeCannotFinishAsSuccess(t *testing.T) {
-	for _, fault := range []string{"capped_channel", "capped_tool"} {
-		t.Run(fault, func(t *testing.T) {
-			t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", fault)
-			provider, _ := fixtureProvider(t)
-			req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, Tools: []tools.ToolMeta{{Name: "read"}}, MaxTokens: 1}
-			completion, err := provider.Complete(t.Context(), req)
-			var truncated *failure.ProviderOutputTruncatedError
-			if !errors.As(err, &truncated) || truncated.CompletionTokens != 1 {
-				t.Fatalf("cap = %+v, %v", completion, err)
-			}
-			if completion != nil && len(completion.ToolCalls) != 0 {
-				t.Fatal("capped header produced calls")
-			}
-		})
+func TestStreamCappedToolCannotFinishAsSuccess(t *testing.T) {
+	t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", "capped_tool")
+	provider, _ := fixtureProvider(t)
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, Tools: []tools.ToolMeta{{Name: "read"}}, MaxTokens: 1}
+	completion, err := provider.Complete(t.Context(), req)
+	var truncated *failure.ProviderOutputTruncatedError
+	if !errors.As(err, &truncated) || truncated.CompletionTokens != 1 {
+		t.Fatalf("cap = %+v, %v", completion, err)
+	}
+	if completion != nil && len(completion.ToolCalls) != 0 {
+		t.Fatal("capped header produced calls")
+	}
+}
+
+func TestThinkingOffRejectsFirstGeneratedThoughtOpener(t *testing.T) {
+	t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", "capped_channel")
+	provider, _ := fixtureProvider(t)
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, MaxTokens: 2}
+	completion, err := provider.Complete(t.Context(), req)
+	var diagnostic *OutputProtocolError
+	if !errors.As(err, &diagnostic) || diagnostic.Reason != "thinking_disabled" || completion.Usage.CompletionTokens != 1 {
+		t.Fatalf("unexpected thought opener: %+v, %v", completion, err)
 	}
 }
 

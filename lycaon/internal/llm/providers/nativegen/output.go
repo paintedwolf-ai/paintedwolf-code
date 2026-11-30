@@ -10,21 +10,22 @@ import (
 )
 
 type outputDecoder struct {
-	allowed   map[string]bool
-	calls     []api.ToolCall
-	body      strings.Builder
-	literal   strings.Builder
-	inCall    bool
-	quoted    bool
-	bytes     int
-	channel   bool
-	header    string
-	reasoning string
-	position  int
-	controls  []OutputControl
-	provider  string
-	model     string
-	schema    bool
+	allowed      map[string]bool
+	calls        []api.ToolCall
+	body         strings.Builder
+	literal      strings.Builder
+	inCall       bool
+	quoted       bool
+	bytes        int
+	allowThought bool
+	channel      bool
+	header       string
+	reasoning    string
+	position     int
+	controls     []OutputControl
+	provider     string
+	model        string
+	schema       bool
 }
 
 func newOutputDecoder(req modelcall.CompletionRequest) *outputDecoder {
