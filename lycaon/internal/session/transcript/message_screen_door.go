@@ -48,6 +48,14 @@ func (m *Service) ScreenText(ctx context.Context, text string) string {
 	return screened.Content
 }
 
+// ScreenSessionText applies the durable policy to text owned by a session.
+func (m *Service) ScreenSessionText(ctx context.Context, sessionID, text string) string {
+	if m == nil || m.redactMessageForStorage == nil || text == "" {
+		return text
+	}
+	return m.ScreenText(m.SecretContext(ctx, sessionID), text)
+}
+
 func (m *Service) SecretContext(ctx context.Context, sessionID string) context.Context {
 	if sess, err := m.sessionStore.Get(ctx, sessionID); err == nil {
 		attr := secretmatch.AskAttributionFrom(ctx)

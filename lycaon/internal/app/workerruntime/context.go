@@ -36,6 +36,8 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Workflows.Manager.Starts.Barrier = deps.Sessions.Manager.Chats.Gate
 	deps.Workflows.Manager.Controls.SessionExit = deps.Sessions.Manager.Stops
 	deps.Workflows.Manager.Requests.OnRequestAccepted = deps.Sessions.Manager.Runner.Curation.AcceptedWorkflowRequest
+	deps.Workflows.Manager.Requests.RequestTextScreen = deps.Sessions.Manager.Runner.Transcript.ScreenSessionText
+	deps.Workflows.Manager.Children.ScreenRequest = deps.Workflows.Manager.Requests.ScreenRequest
 	if deps.Execution.Hints == nil {
 		return fmt.Errorf("hint registry: not loaded")
 	}

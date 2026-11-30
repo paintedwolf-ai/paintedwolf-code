@@ -41,6 +41,7 @@ type Children struct {
 	Registry          *conditions.ConditionRegistry
 	ReviewSpawnFilter func(context.Context, string, string, []string) []string
 	OnRunCompleted    func(context.Context, *api.WorkflowRun)
+	ScreenRequest     func(context.Context, string, string) string
 }
 
 func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec workflowdef.InvokeWorkflowSpec) (*api.WorkflowRun, error) {
@@ -118,6 +119,9 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 			if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
 				inherited = parentRequest.Text
 			}
+		}
+		if m.ScreenRequest != nil {
+			inherited = m.ScreenRequest(ctx, parent.SessionID, inherited)
 		}
 		vars = runstate.SetRequestState(vars, childManifest.Request, runstate.RequestStatusResolved, inherited, "inherited", 1, true)
 	}
