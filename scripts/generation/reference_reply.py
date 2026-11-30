@@ -21,7 +21,12 @@ def cycle(tokens):
     if len(tokens) < 64:
         return False
     tail = tokens[-64:]
-    return any(tail[size:] == tail[:-size] for size in range(1, 17))
+    if any(tail[size:] == tail[:-size] for size in range(1, 17)):
+        return True
+    if len(tokens) < 512 or len(tokens) % 32:
+        return False
+    tail = tokens[-512:]
+    return any(tail[size:] == tail[:-size] for size in range(17, 129))
 
 
 def frame(stream, payload):
