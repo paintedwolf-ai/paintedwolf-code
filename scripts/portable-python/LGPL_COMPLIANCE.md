@@ -19,8 +19,9 @@ Every release distributing a Portable Python image containing `fpdf2` and/or `py
 python3 scripts/portable-python/build-lgpl-compliance-pack.py \
   --lock scripts/portable-python/lock.json \
   --bundled-manifest lycaon/config/runtime/portable-python/bundled-manifest.yaml \
-  --cache-dir ~/.cache/pw-py11-build \
-  --out-dir results/PY11/lgpl-compliance/pack
+  --cache-dir ~/.cache/paintedwolf/portable-python-rebuild \
+  --reconcile-image /path/to/engine-root/portable-python/image \
+  --out-dir /tmp/portable-python-lgpl-pack
 ```
 
 The compliance pack contains:
@@ -39,28 +40,34 @@ Under LGPL-3.0 Sections 4(d) and 4(e), a recipient may modify `fpdf2` or `pygal`
 ### Step 1: Modify the LGPL Library
 1. Unpack the corresponding upstream source archive (`fpdf2-2.9.0.tar.gz` or `pygal-3.1.3.tar.gz`) and apply your modifications (for `fpdf2`, preserve the WASI `image_parsing.py` compatibility patch if running in `wasm32-wasi`).
 2. Build a pure-Python wheel from your modified source tree (`python3 -m pip wheel --no-deps --no-build-isolation -w /tmp/custom-wheels .`).
-3. Compute its SHA-256 (`sha256sum /tmp/custom-wheels/*.whl`) and update the corresponding `filename`, `source_sha256`, and `source_url` (or place the wheel in `--cache-dir/packages/`) in `scripts/portable-python/lock.json`.
+3. Update the distribution's `filename` and `source_sha256` in `scripts/portable-python/lock.json`. Place the wheel
+   in `/tmp/custom-cache/packages/` under that filename, or set `source_url` to the URL of the rebuilt wheel.
 
 ### Step 2: Rebuild the Deterministic Checked-Hash `.pyc` Image
-Run `build-image.py` against the matching WASI CPython interpreter archive (`python-3.12.0-wasi-py10.tar.gz`, same `v0.2.0` engine):
+Run `build-image.py` with the cumulative WASI archive `python-3.12.0-wasi-cumulative.tar.gz` from the
+[pinned v0.5.0 engine release](https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/tag/pw-cpython-wasi-engine-v0.5.0).
+The builder downloads and verifies the archive using `lock.json`.
 
 ```bash
-SOURCE_DATE_EPOCH=1764201600 python3 scripts/portable-python/build-image.py \
+python3 scripts/portable-python/build-image.py \
   --lock scripts/portable-python/lock.json \
   --cache-dir /tmp/custom-cache \
   --out-dir /tmp/custom-image-out \
-  --interpreter-archive /path/to/python-3.12.0-wasi-py10.tar.gz \
-  --with-pyc \
+  --with-stdlib-pyc \
   --pyc-python /path/to/python3.12
 ```
 
-Rename `portable-python-image.tar.gz` to `portable-python-image-pyc.tar.gz` and record the new `image_id`, `archive_sha256`, `archive_bytes`, `manifest_sha256`, `packages_tree_sha256`, and `pyc_tree_sha256` from `/tmp/custom-image-out/image-manifest.json`.
+Rename the rebuilt archive to `portable-python-image-pyc.tar.gz`. Take the archive and manifest SHA-256 digests from
+`/tmp/custom-image-out/SHA256SUMS` and measure the archive's size in bytes. Take the image ID, package tree digest,
+bytecode count, and bytecode tree digest from `/tmp/custom-image-out/image-manifest.json`.
 
 ### Step 3: Re-Pair Your Product Build (Why Stock Rejects Mixed Identities)
 The stock Painted Wolf binary verifies the staged image against the exact digests pinned in `lycaon/config/runtime/portable-python/bundled-manifest.yaml`. If a modified image is substituted into an **unmodified stock product** without updating the manifest, staging and runtime verification **fail closed** with a digest/identity mismatch.
 
 To run your modified LGPL library in your own product build:
-1. Update the `portable_python_image` fields in `lycaon/config/runtime/portable-python/bundled-manifest.yaml` with the new digests from Step 2 (keeping the `portable_python_engine` `v0.2.0` section unchanged).
+1. Update `image_id`, `archive_sha256`, `archive_bytes`, `manifest_sha256`, `packages_tree_sha256`, `pyc_count`, and
+   `pyc_tree_sha256` under `portable_python_image` in `lycaon/config/runtime/portable-python/bundled-manifest.yaml`.
+   Keep the interpreter and engine pins for the v0.5.0 pair.
 2. Stage the paired engine and rebuilt image:
    ```bash
    scripts/portable-python/stage-bundled.sh \
@@ -68,10 +75,15 @@ To run your modified LGPL library in your own product build:
      --image-source /tmp/custom-image-out/portable-python-image-pyc.tar.gz \
      --root /tmp/custom-stage
    ```
-3. Build and run your product binary (`CGO_ENABLED=1`) pointing at `/tmp/custom-stage/portable-python`.
+3. Build your product binary with `CGO_ENABLED=1` and run it with `LYCAON_ENGINE_ROOT=/tmp/custom-stage`.
 
 ## 4. Automated Relink & Mixed-Identity Rejection Proof
 
-Use `build-lgpl-compliance-pack.py --relink-demo` to reproduce both halves of the LGPL relink verification on macOS arm64 and Linux amd64:
-1. **Harmless visible change:** Injects a harmless visible marker into `fpdf2` and `pygal`, rebuilds the `.pyc` image, updates a temporary `bundled-manifest.yaml`, stages, and runs the packaged tool to confirm both the PDF (`fpdf2`) and SVG (`pygal`) outputs contain the visible marker.
-2. **Stock-product mixed-identity rejection:** Attempts to stage/verify the modified image against the unmodified stock `bundled-manifest.yaml` and confirms non-zero fail-closed rejection.
+Populate the unmodified wheel cache by building the stock image in Step 2. Run the compliance-pack command with that
+cache and `--relink-demo-dir /tmp/portable-python-relink`. The command writes a modified lock and wheel cache with
+`LGPL-RELINK-VERIFIED` added to the PDF producer metadata and SVG generator comment.
+
+1. Build and stage the modified image as in Steps 2 and 3, using the lock and cache reported by the command. Generate a
+   PDF with `fpdf2` and an SVG with `pygal` in your product build and check both for the marker.
+2. Stage the same modified archive into a separate directory using the original stock manifest. Staging must reject the
+   archive with a size or SHA-256 mismatch.
