@@ -64,16 +64,6 @@
   line-height: 1.35;
 }
 
-.den-browse-segmented.den-sidebar-scope-picker__segment {
-  flex-wrap: nowrap;
-  padding: 2px;
-}
-
-.den-sidebar-scope-picker__segment .den-browse-segment {
-  padding: 2px 8px;
-  font-size: var(--text-den-compact);
-}
-
 .den-sidebar-scope-picker__menu-item--off {
   color: var(--den-text-muted);
 }
