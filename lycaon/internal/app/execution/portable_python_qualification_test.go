@@ -474,7 +474,7 @@ func checkInstalledApprovalLifecycle(t *testing.T, ctx context.Context) {
 		t.Fatalf("declined POST connected: bodies=%d accepts=%d (before=%d)", bodyCount.Load(), srvLn.accepts.Load(), acceptsBeforeDecline)
 	}
 
-	// 2c. Cancel / Stop while held through rt1.Host.Registry.Run("python") -> 0 additional bodies, 0 additional TCP accepts.
+	// Cancel the held call through the Python tool without connecting to the receiver.
 	acceptsBeforeCancel := srvLn.accepts.Load()
 	cancelCtx, cancelHold := context.WithCancel(ctx)
 	cancelDone := make(chan struct{})
@@ -505,7 +505,7 @@ func checkInstalledApprovalLifecycle(t *testing.T, ctx context.Context) {
 		}, holdTC("call-qual-hold-restart"))
 	}()
 	lostLease := waitForPendingLeaseByCall(broker1, "call-qual-hold-restart")
-	// Simulate host process restart by constructing a fresh execution.Build against the same cfgDir BEFORE cancelling old goroutine.
+	// Reopen the same configuration before cancelling the old call to simulate a restart.
 	rt2, _ := buildQualificationRuntime(t, cfgDir)
 	svc2 := rt2.Host.Commands.PortablePython()
 	defer func() { _ = svc2.Close(ctx) }()

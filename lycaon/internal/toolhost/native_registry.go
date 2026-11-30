@@ -24,12 +24,12 @@ import (
 )
 
 type buildDeps struct {
-	boundary      *sandbox.Boundary
-	git           *git.Manager
-	privateGit    *privategit.Manager
-	command       *hostcmd.Runner
-	nativeConfig  nativemanifest.Config
-	toolSchemas   *toolschema.Config
+	boundary       *sandbox.Boundary
+	git            *git.Manager
+	privateGit     *privategit.Manager
+	command        *hostcmd.Runner
+	nativeConfig   nativemanifest.Config
+	toolSchemas    *toolschema.Config
 	surveyCatalog  *survey.Catalog
 	rerank         decide.Reranker
 	portablePython *portablepython.Service

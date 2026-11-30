@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func buildTestTarGz(t *testing.T, name string, content []byte) []byte {
@@ -62,10 +64,10 @@ func createEngineTestFixture(t *testing.T) engineTestFixture {
 	darwinArcName := "pw-cpython-wasi-engine-v0.1.0-darwin-arm64.tar.gz"
 	linuxArcName := "pw-cpython-wasi-engine-v0.1.0-linux-amd64.tar.gz"
 	if err := os.WriteFile(filepath.Join(dir, darwinArcName), darwinArc, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, linuxArcName), linuxArc, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	commit := "914f9f69fa94f5f2d84182808d4f989b74f070b9"
@@ -112,12 +114,10 @@ func createEngineTestFixture(t *testing.T) engineTestFixture {
 	}
 
 	raw, err := json.MarshalIndent(desc, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "json.MarshalIndent failed", err)
 	descPath := filepath.Join(dir, "manifest.json")
 	if err := os.WriteFile(descPath, raw, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	return engineTestFixture{
 		releaseDir:     dir,
@@ -198,7 +198,7 @@ func TestSelectFetchStageVerifyEngineRelease(t *testing.T) {
 
 		// Tampering the staged library must fail verification.
 		if err := os.WriteFile(libPath, []byte("tampered"), 0o755); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "write file", err)
 		}
 		if _, err := VerifyStagedEngineArtifact(m, stageRoot, plat[0], plat[1]); err == nil {
 			t.Fatalf("expected VerifyStagedEngineArtifact to fail on tampered %s/%s library", plat[0], plat[1])
@@ -218,57 +218,49 @@ func TestVerifyNativeEngineHandshakeFailClosed(t *testing.T) {
 		ExpectedCommit:   fx.commit,
 		ManifestPath:     manifestPath,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "SelectEngineRelease failed", err)
 	goos, goarch := "darwin", "arm64"
 	cacheDir := filepath.Join(workDir, "cache")
 	fetchedDir, err := FetchEngineArtifact(ctx, m, goos, goarch, cacheDir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "FetchEngineArtifact failed", err)
 	stageRoot := filepath.Join(workDir, "stage")
 	if _, err := StageEngineArtifact(ctx, m, fetchedDir, stageRoot, goos, goarch); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "StageEngineArtifact failed", err)
 	}
 	engineDir := StagedEngineDir(stageRoot)
 
 	// Build a minimal verified paired image directory.
 	imgDir := filepath.Join(workDir, "image")
 	if err := os.MkdirAll(filepath.Join(imgDir, "bin"), 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	if err := os.MkdirAll(filepath.Join(imgDir, "lib"), 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	if err := os.MkdirAll(filepath.Join(imgDir, "packages"), 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	wasmBytes := []byte("fake-wasm-for-handshake-test")
 	wasmPath := filepath.Join(imgDir, "bin", "python.wasm")
 	if err := os.WriteFile(wasmPath, wasmBytes, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(imgDir, "lib", "site.py"), []byte("# stdlib\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(imgDir, "packages", "pkg.py"), []byte("X = 1\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	wasmSHA := sha256Hex(wasmBytes)
 	stdlibSHA, err := HashTree(filepath.Join(imgDir, "lib"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "HashTree failed", err)
 	pkgSHA, err := HashTree(filepath.Join(imgDir, "packages"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "HashTree failed", err)
 
 	// Align bundled manifest & staged artifact-manifest.json cpython digest to wasmSHA for clean baseline test.
 	m.Engine.CPythonWasmSHA256 = wasmSHA
 	if _, err := StageEngineArtifact(ctx, m, fetchedDir, stageRoot, goos, goarch); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "StageEngineArtifact failed", err)
 	}
 
 	imgManifest := &ImageManifest{
@@ -386,18 +378,18 @@ func TestVerifyImageBytecodeCheckedHash(t *testing.T) {
 	imgDir := t.TempDir()
 	for _, sub := range []string{"bin", "lib", "packages/__pycache__"} {
 		if err := os.MkdirAll(filepath.Join(imgDir, sub), 0o755); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "create directory", err)
 		}
 	}
 	wasmBytes := []byte("wasm")
 	if err := os.WriteFile(filepath.Join(imgDir, "bin", "python.wasm"), wasmBytes, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(imgDir, "lib", "site.py"), []byte("# ok\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(imgDir, "packages", "mod.py"), []byte("VAL = 42\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	// Valid PEP 552 checked-hash header: magic cb0d0d0a + flags 0x03 (little-endian) + 8-byte hash + body.
@@ -409,7 +401,7 @@ func TestVerifyImageBytecodeCheckedHash(t *testing.T) {
 	}
 	pycPath := filepath.Join(imgDir, "packages", "__pycache__", "mod.cpython-312.pyc")
 	if err := os.WriteFile(pycPath, validPyc, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	stdlibSHA, _ := HashTree(filepath.Join(imgDir, "lib"))
@@ -445,7 +437,7 @@ func TestVerifyImageBytecodeCheckedHash(t *testing.T) {
 	timestampPyc := append([]byte(nil), validPyc...)
 	timestampPyc[4] = 0x00
 	if err := os.WriteFile(pycPath, timestampPyc, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	im.PackagesTreeSHA256, _ = HashTree(filepath.Join(imgDir, "packages"))
 	im.Bytecode.PycTreeSHA256, _ = hashRelativeFiles(imgDir, []string{"packages/__pycache__/mod.cpython-312.pyc"})

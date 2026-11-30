@@ -171,16 +171,16 @@ print(json.dumps(out, sort_keys=True))
 func seedPY09ParityWorkspace(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, "seed.bin"), []byte("ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"), 0o644); err != nil {
-		t.Fatal(err)
+		contractcheck.FailErr(t, "write file", err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "rel_sub"), 0o755); err != nil {
-		t.Fatal(err)
+		contractcheck.FailErr(t, "create directory", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "rel_sub", "inside.txt"), []byte("hello-rel-sub\n"), 0o644); err != nil {
-		t.Fatal(err)
+		contractcheck.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "items.yaml"), []byte("items:\n  - name: bolt\n    qty: 10\n  - name: nut\n    qty: 25\n"), 0o644); err != nil {
-		t.Fatal(err)
+		contractcheck.FailErr(t, "write file", err)
 	}
 }
 
@@ -324,7 +324,7 @@ func TestPY09_NativeWASIUncoveredEffectfulPaths(t *testing.T) {
 	nativeSvc := newNativeQualService(t, "")
 	ws := t.TempDir()
 	if err := os.WriteFile(filepath.Join(ws, "io_target.bin"), []byte("0123456789"), 0o644); err != nil {
-		t.Fatal(err)
+		contractcheck.FailErr(t, "write file", err)
 	}
 	roots := []pythondocuments.HostRootConfig{{ID: "ws-uncovered", Dir: ws}}
 
@@ -494,18 +494,18 @@ func TestPY09_HostAuthorityEditorDiskSiblingBoundaries(t *testing.T) {
 		ws1 = t.TempDir()
 		ws2 = t.TempDir()
 		if err := os.MkdirAll(filepath.Join(ws1, "shared"), 0o755); err != nil {
-			t.Fatal(err)
+			contractcheck.FailErr(t, "create directory", err)
 		}
 		if err := os.MkdirAll(filepath.Join(ws2, "shared"), 0o755); err != nil {
-			t.Fatal(err)
+			contractcheck.FailErr(t, "create directory", err)
 		}
 		disk1 := []byte("SAVED_DISK_BYTES_V1\n")
 		disk2 := []byte("SIBLING_ROOT_WS2_BYTES_V1\n")
 		if err := os.WriteFile(filepath.Join(ws1, "shared", "doc.txt"), disk1, 0o644); err != nil {
-			t.Fatal(err)
+			contractcheck.FailErr(t, "write file", err)
 		}
 		if err := os.WriteFile(filepath.Join(ws2, "shared", "doc.txt"), disk2, 0o644); err != nil {
-			t.Fatal(err)
+			contractcheck.FailErr(t, "write file", err)
 		}
 		roots = []pythondocuments.HostRootConfig{
 			{ID: "ws", Dir: ws1},
@@ -740,20 +740,20 @@ func TestPY09_CrossRootRenameEXDEVAndSameRootReplace(t *testing.T) {
 	ws2 := t.TempDir()
 	for _, d := range []string{filepath.Join(ws1, "shared"), filepath.Join(ws2, "shared")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
+			contractcheck.FailErr(t, "create directory", err)
 		}
 	}
 	if err := os.WriteFile(filepath.Join(ws1, "shared", "src.txt"), []byte("WS1_SRC_ORIGINAL\n"), 0o644); err != nil {
-		t.Fatal(err)
+		contractcheck.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(ws2, "shared", "dst.txt"), []byte("WS2_DST_ORIGINAL\n"), 0o644); err != nil {
-		t.Fatal(err)
+		contractcheck.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(ws1, "shared", "replace_src.txt"), []byte("NEW_REPLACER_CONTENT\n"), 0o644); err != nil {
-		t.Fatal(err)
+		contractcheck.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(ws1, "shared", "replace_dst.txt"), []byte("OLD_TARGET_CONTENT\n"), 0o644); err != nil {
-		t.Fatal(err)
+		contractcheck.FailErr(t, "write file", err)
 	}
 
 	roots := []pythondocuments.HostRootConfig{

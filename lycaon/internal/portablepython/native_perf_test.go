@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -419,13 +420,9 @@ func TestPY06NativePerfWorkbookMatrix(t *testing.T) {
 	}
 
 	scriptPath, err := resolveFixturePath("PW_PERF_SCRIPT_PATH", filepath.Join("scripts", "portable-python-qual", "bench", "fixtures", "workbook.py"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "resolveFixturePath failed", err)
 	yamlPath, err := resolveFixturePath("PW_PERF_YAML_PATH", filepath.Join("scripts", "portable-python-qual", "bench", "fixtures", "repos.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "resolveFixturePath failed", err)
 	scriptBytes, err := os.ReadFile(scriptPath)
 	if err != nil {
 		t.Fatalf("read workbook script: %v", err)
@@ -437,9 +434,7 @@ func TestPY06NativePerfWorkbookMatrix(t *testing.T) {
 
 	rawBackend := strings.TrimSpace(os.Getenv("PW_PERF_BACKEND"))
 	reqBackend, err := parseRequestedBackend(rawBackend)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "parseRequestedBackend failed", err)
 	defaultBackendUsed := reqBackend == ""
 
 	coldCount := envIntOrDefault("PW_PERF_COLD_RUNS", 5)
