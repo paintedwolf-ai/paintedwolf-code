@@ -111,8 +111,8 @@ func TestWatcherTransitionsToFaultedOnRootOutageAndRecoversOnRebind(t *testing.T
 	})
 	resyncsBefore := resyncs.Load()
 
-	// Simulate volume unmount where the root path disappears.
-	testutil.FailErr(t, "remove mounted root", os.RemoveAll(root))
+	// Keep the old directory alive so the replacement cannot reuse its inode.
+	testutil.FailErr(t, "move mounted root", os.Rename(root, filepath.Join(parent, "removed")))
 	cov := reg.Coverage(root)
 	if !cov.Watching || !cov.Faulted || cov.Complete {
 		t.Fatalf("coverage during missing-root outage = %+v, want Faulted=true Complete=false", cov)
@@ -128,9 +128,14 @@ func TestWatcherTransitionsToFaultedOnRootOutageAndRecoversOnRebind(t *testing.T
 		t.Fatalf("coverage during continued outage = %+v, want Faulted=true", cov)
 	}
 
-	// Simulate remount and rebind via Ensure.
 	testutil.FailErr(t, "recreate remounted root", os.MkdirAll(root, 0o755))
+	if cov := reg.Coverage(root); !cov.Faulted {
+		t.Fatalf("recreated root reported coverage before rebind: %+v", cov)
+	}
 	reg.Ensure(t.Context(), root)
+	if cov := reg.Coverage(root); cov.Faulted {
+		t.Fatalf("rebind faulted the replacement on the original volume: %+v", cov)
+	}
 	testutil.WaitFor(t, "remounted coverage complete", func() bool {
 		cov := reg.Coverage(root)
 		return cov.Watching && !cov.Faulted && cov.Complete
@@ -172,8 +177,22 @@ func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
 		return reg.Coverage(root).Complete
 	})
 
-	// Replace root with a different directory inode (models unmounting a
-	// mountpoint and exposing the underlying empty mountpoint directory).
+	// Model the mount targets reported by the OS while preserving real watch
+	// registrations and directory identity changes on the test filesystem.
+	var unmounted atomic.Bool
+	reg.mu.Lock()
+	w := reg.byDir[root]
+	reg.mu.Unlock()
+	w.mu.Lock()
+	w.mountMissing = func() bool {
+		current := root
+		if unmounted.Load() {
+			current = parent
+		}
+		return mountFellBack(root, parent, current)
+	}
+	w.mu.Unlock()
+	unmounted.Store(true)
 	testutil.FailErr(t, "move original mount aside", os.Rename(root, filepath.Join(parent, "unmounted-1")))
 	testutil.FailErr(t, "create empty mountpoint", os.MkdirAll(root, 0o755))
 
@@ -190,6 +209,7 @@ func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
 	// Replace again with a fresh directory identity (models remount).
 	testutil.FailErr(t, "move empty mountpoint aside", os.Rename(root, filepath.Join(parent, "unmounted-2")))
 	testutil.FailErr(t, "create remounted volume", os.MkdirAll(root, 0o755))
+	unmounted.Store(false)
 
 	reg.Ensure(t.Context(), root)
 	testutil.WaitFor(t, "remounted mountpoint coverage complete", func() bool {
@@ -207,6 +227,28 @@ func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
 		defer mu.Unlock()
 		return slices.Contains(paths, "post-remount.txt")
 	})
+}
+
+func TestMountOutageUsesTheUnderlyingMountTarget(t *testing.T) {
+	original := filepath.Join(string(filepath.Separator), "Volumes", "external")
+	underlying := filepath.Join(string(filepath.Separator), "System", "Volumes", "Data")
+	changed := filepath.Join(string(filepath.Separator), "Volumes", "replacement")
+	for _, tc := range []struct {
+		name, current string
+		missing       bool
+	}{
+		{"remounted", original, false},
+		{"underlying APFS volume", underlying, true},
+		{"containing mount", filepath.Dir(original), true},
+		{"alias rebound to a different mount", changed, false},
+		{"mount lookup unavailable", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mountFellBack(original, underlying, tc.current); got != tc.missing {
+				t.Fatalf("mountFellBack(%q, %q, %q) = %v, want %v", original, underlying, tc.current, got, tc.missing)
+			}
+		})
+	}
 }
 
 func TestWatcherDetectsSilentKernelWatchLoss(t *testing.T) {
