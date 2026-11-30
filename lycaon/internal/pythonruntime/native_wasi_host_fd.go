@@ -457,8 +457,8 @@ func (h *nativeWASIHost) handleFdPwrite(mem []byte, args []uint64) uint32 {
 	return wasiErrnoSuccess
 }
 
-// fd_seek carries a signed two's-complement i64 offset in the callback slot.
-func wasiSeekOffset(slot uint64) int64 {
+// A signed Wasm i64 occupies the same callback slot as an unsigned i64.
+func signedWASI64(slot uint64) int64 {
 	return int64(slot) // #nosec G115 -- Preserve the sign encoded by the guest ABI.
 }
 
@@ -474,7 +474,7 @@ func (h *nativeWASIHost) handleFdSeek(mem []byte, args []uint64) uint32 {
 	if !ok || entry.file == nil {
 		return wasiErrnoBadf
 	}
-	pos, errno := entry.file.Seek(wasiSeekOffset(args[1]), int(wasiWord(args[2])))
+	pos, errno := entry.file.Seek(signedWASI64(args[1]), int(wasiWord(args[2])))
 	if errno != 0 {
 		return sysErrnoToWASI(errno)
 	}
