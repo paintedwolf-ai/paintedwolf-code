@@ -57,11 +57,15 @@ func New(database db.Handle, sessions Sessions, verification Verification, polic
 	return &Service{database: database, store: sessions, Verification: verification, ToolPolicy: policy, Guidance: guidance}
 }
 func (s *Service) Observe(sessionID, handle string) {
+	s.observe(context.Background(), sessionID, handle)
+}
+
+func (s *Service) observe(ctx context.Context, sessionID, handle string) {
 	s.Background.Observe(sessionID, handle)
 	if s.database == nil {
 		return
 	}
-	ctx := context.Background()
+	ctx = context.WithoutCancel(ctx)
 	if _, err := s.database.ExecContext(ctx, `
 		UPDATE command_completions SET observed = 1
 		WHERE session_id = ? AND handle = ? AND observed = 0

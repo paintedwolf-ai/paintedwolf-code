@@ -23,25 +23,25 @@ func (l *LoopEngine) ForgetSession(ctx context.Context, sessionID string) {
 	defer finish()
 	l.Subscriptions.interruptParkedProgram(ctx, sessionID, false)
 	l.Subscriptions.InterruptSession(ctx, sessionID)
-	l.Deliveries.closeWinner(sessionID, api.WakeReasonSessionClosed)
+	l.Deliveries.closeWinner(ctx, sessionID, api.WakeReasonSessionClosed)
 	l.Turns.cancelAndDrainAsyncTurns(sessionID)
 	l.Waits.ForgetSession(ctx, sessionID)
 	l.Nudges.ForgetSession(sessionID)
 	l.Turns.ForgetSession(sessionID)
 	l.Admission.ForgetSession(sessionID)
 	l.Observations.ForgetSession(sessionID)
-	l.Deliveries.closeWinner(sessionID, api.WakeReasonSessionClosed)
+	l.Deliveries.closeWinner(ctx, sessionID, api.WakeReasonSessionClosed)
 	l.Deliveries.TakeEndedWaits(sessionID)
 	l.Outcomes.Forget(sessionID)
 }
 func (l *WaitSubscriptions) InterruptSession(ctx context.Context, sessionID string) {
 	l.interruptUnownedLeases(ctx, sessionID, "canceled")
 }
-func (l *WaitDeliveries) closeWinner(sessionID string, reason api.WakeReason) {
+func (l *WaitDeliveries) closeWinner(ctx context.Context, sessionID string, reason api.WakeReason) {
 	if value, ok := l.waitWinners.LoadAndDelete(sessionID); ok {
 		winner := value.(*waitWinner)
 		winner.handoff.Resolve(actionoutcome.WakeResult(reason))
-		l.publishDeliveryActivity(context.Background(), winner.activity)
+		l.publishDeliveryActivity(context.WithoutCancel(ctx), winner.activity)
 	}
 }
 func (l *HostTurns) ForgetSession(sessionID string) { l.promptActive.Delete(sessionID) }

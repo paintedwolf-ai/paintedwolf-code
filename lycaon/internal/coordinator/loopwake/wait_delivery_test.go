@@ -108,7 +108,7 @@ func TestWaitDeliveryRetriesMissingAcknowledgement(t *testing.T) {
 		return &promptresult.Result{}, admitted()
 	}
 	loop.SetDeps(deps)
-	loop.Deliveries.rememberWaitWinner(id, "lease", awaitstore.Condition{Kind: "timer", Outcome: "timed_out"})
+	loop.Deliveries.rememberWaitWinner(t.Context(), id, "lease", awaitstore.Condition{Kind: "timer", Outcome: "timed_out"})
 	if !loop.Nudges.HasPendingLoopWakes(id) {
 		t.Fatal("undelivered result did not keep the turn open")
 	}
@@ -132,7 +132,7 @@ func TestUserInputRetiresPendingWaitDelivery(t *testing.T) {
 	testutil.FailErr(t, "settle wait", err)
 	loop := NewLoopEngine()
 	loop.Subscriptions.SetWaitStore(store)
-	loop.Deliveries.rememberWaitWinner(id, lease.ID, winner)
+	loop.Deliveries.rememberWaitWinner(t.Context(), id, lease.ID, winner)
 	loop.Waits.InterruptSleep(t.Context(), id)
 	if loop.Nudges.HasPendingLoopWakes(id) {
 		t.Fatal("interrupted wait kept the turn open")
@@ -173,7 +173,7 @@ func TestWaitDeliveryRetiresOnlyObservedWakeFacts(t *testing.T) {
 			loop.SetDeps(deps)
 			queue := loop.Nudges.sessionPendingQueue(id)
 			queue.push(pendingLoopWake{wake: anchor.PhaseAdvanced, seq: loop.Nudges.nudgeSeq.Add(1)})
-			loop.Deliveries.rememberWaitWinner(id, "lease", awaitstore.Condition{Kind: "timer", Outcome: "timed_out"})
+			loop.Deliveries.rememberWaitWinner(t.Context(), id, "lease", awaitstore.Condition{Kind: "timer", Outcome: "timed_out"})
 			loop.Nudges.Nudge(t.Context(), id, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
 			loop.Turns.WaitForAsyncTurns(t.Context())
 			loop.Nudges.DrainPending(t.Context(), id)

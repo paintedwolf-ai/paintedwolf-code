@@ -42,8 +42,8 @@ func (l *WaitDeliveries) loopDeps() WaitDeliveriesDeps {
 	defer l.depsMu.RUnlock()
 	return l.deps
 }
-func (l *WaitDeliveries) rememberWaitWinner(sessionID, leaseID string, winner awaitstore.Condition) {
-	l.rememberWaitDelivery(context.Background(), sessionID, leaseID, winner, WaitLease{})
+func (l *WaitDeliveries) rememberWaitWinner(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition) {
+	l.rememberWaitDelivery(context.WithoutCancel(ctx), sessionID, leaseID, winner, WaitLease{})
 }
 
 func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition, activity WaitLease) *waitWinner {

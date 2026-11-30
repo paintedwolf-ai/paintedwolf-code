@@ -173,6 +173,15 @@ linters:
       - text: '(->|Function `)CatalogForConsumers` should pass the context parameter'
         linters:
           - contextcheck
+      # Lazy diagnostics workers belong to the process and close with their observer.
+      - text: '->DefaultObserver->ensureDefaultObserver->NewObserver->run` should pass the context parameter'
+        linters:
+          - contextcheck
+      # Linked checkout invalidation schedules a catalog refresh independent of the command.
+      - path: '^internal/(sourceledger|tools/native/command)/'
+        text: '->InvalidateRootChange->invalidateRootStructure->invalidateTrees` should pass the context parameter'
+        linters:
+          - contextcheck
       # Park timers and eviction callbacks outlive the request that claimed the
       # project, so they run without caller cancellation.
       - text: '(ClaimWorkspace|ClaimTurn|claim|evaluateProjectLocked|evictOldestActiveLocked).*should pass the context parameter'
