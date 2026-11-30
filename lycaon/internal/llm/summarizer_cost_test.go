@@ -305,33 +305,20 @@ func TestSummarizeStreamSetupFallbackVoidsReceipt(t *testing.T) {
 	ledger.assertOps(t, "begin", "void", "begin", "record")
 }
 
-// cancelingStreamProvider cancels after one chunk.
-type cancelingStreamProvider struct {
-	stubCuratorProvider
-	cancel context.CancelFunc
-}
-
-func (p *cancelingStreamProvider) Stream(context.Context, modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	ch := make(chan modelcall.StreamChunk, 1)
-	ch <- modelcall.StreamChunk{Content: "partial"}
-	p.cancel()
-	close(ch)
-	return ch, nil
-}
-
 func TestSummarizeStreamCancellationRecordsHostMeasuredUsage(t *testing.T) {
 	ledger := &receiptLedgerTracker{}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	provider := &cancelingStreamProvider{
-		stubCuratorProvider: stubCuratorProvider{id: "lite"},
-		cancel:              cancel,
+	provider := &chunkedProvider{
+		captureProvider: captureProvider{id: "lite"},
+		fragments:       []string{"partial"},
 	}
 	r := newTestRegistrySummarizer(t, provider)
 	r.Cost = ledger
 
-	if _, err := r.SummarizeStream(ctx, "system", "user", 100, nil); err == nil {
-		t.Fatal("canceled stream returned no error")
+	got, err := r.SummarizeStream(ctx, "system", "user", 100, func(string) { cancel() })
+	if got != "partial" || !errors.Is(err, context.Canceled) {
+		t.Fatalf("SummarizeStream = (%q, %v), want partial content and cancellation", got, err)
 	}
 	ledger.assertOps(t, "begin", "record")
 	if got := ledger.sources[0]; got != cost.UsageFromHost {
