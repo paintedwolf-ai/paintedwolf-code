@@ -10,13 +10,14 @@ type warningEnvelope struct {
 }
 
 func (p *Runtime) warningFor(artifact string, required int) *warningEnvelope {
+	var match *warningEnvelope
 	for i := range p.warningEnvelopes {
 		e := &p.warningEnvelopes[i]
-		if e.Artifact == artifact && e.PrefillChunk == p.config.PrefillChunk && required <= e.MaxContext && e.PeakBytes > 0 && e.MarginBytes > 0 {
-			return e
+		if e.Artifact == artifact && e.PrefillChunk == p.config.PrefillChunk && required <= e.MaxContext && e.PeakBytes > 0 && e.MarginBytes > 0 && (match == nil || e.MaxContext < match.MaxContext) {
+			match = e
 		}
 	}
-	return nil
+	return match
 }
 
 func (p *Runtime) warningForArtifact(child *rpcProcess, window int) *warningEnvelope {

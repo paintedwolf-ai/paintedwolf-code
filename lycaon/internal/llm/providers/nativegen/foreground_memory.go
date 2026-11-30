@@ -11,11 +11,13 @@ import (
 )
 
 type requestAdmission struct {
-	maximum   int
-	lastWait  string
-	selection modelstore.Selection
-	prepared  *preparedPrompt
-	deadline  time.Time
+	exactWindow    bool
+	resampledBegin bool
+	maximum        int
+	lastWait       string
+	selection      modelstore.Selection
+	prepared       *preparedPrompt
+	deadline       time.Time
 }
 
 // acquireGeneration waits for transient memory pressure without holding the
@@ -40,7 +42,8 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			warning = p.warningFor(prepared.artifact, minimum)
 		}
 		phase := "cold_load"
-		err = p.ensureWindow(work, model, "", minimum, prepared.artifact, warning)
+		request := windowRequest{minimum: minimum, reuse: warning != nil && !a.exactWindow}
+		err = p.ensureWindow(work, model, "", request, prepared.artifact, warning)
 		var capacity *liveLoadError
 		if err == nil {
 			if timing != nil {
@@ -55,15 +58,33 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 				return work, release, cursor, nil
 			}
 			if priority == inference.Foreground && errors.As(err, &capacity) {
+				if !a.resampledBegin && capacity.pressure == "warning" && capacity.available != nil && *capacity.available >= capacity.required {
+					// Loading the weights can cause a short warning even when the
+					// remaining bytes fit. Keep them resident for one sample without
+					// submitting GPU work or holding the dispatch gate.
+					a.resampledBegin = true
+					if err := a.pauseAfterLoad(ctx, p, release, capacity, warning); err != nil {
+						return nil, nil, nil, err
+					}
+					continue
+				}
 				// The under-permit guard rejected begin before sending it to the child.
 				smaller, _ := p.loadWindow(minimum, nil, false)
 				resize := p.ContextWindow() > smaller
 				p.unload(work)
 				if resize {
+					a.exactWindow = true
 					release()
 					continue
 				}
 			}
+		}
+		if request.reuse && errors.As(err, &capacity) && capacity.phase == "load" {
+			// Headroom can drop after inspect, before the final compute permit.
+			// Retry the exact minimum without waiting for optional cache space.
+			a.exactWindow = true
+			release()
+			continue
 		}
 		probeFailed := errors.Is(err, ErrMemoryProbe)
 		if p.config.Backend != "mlx" || priority != inference.Foreground || (!errors.As(err, &capacity) && !probeFailed) {
@@ -76,6 +97,24 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if err := a.wait(ctx, p, release, err, capacity, warning); err != nil {
 			return nil, nil, nil, err
 		}
+	}
+}
+
+func (a *requestAdmission) pauseAfterLoad(ctx context.Context, p *Runtime, release func(), capacity *liveLoadError, warning *warningEnvelope) error {
+	a.logWait(ctx, p, capacity, capacity, warning)
+	prior := p.readiness.Load()
+	waiting := p.publishWaitingForMemory(capacity)
+	release()
+	defer p.readiness.CompareAndSwap(waiting, prior)
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-p.lifetime.Done():
+		return p.lifetime.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 
