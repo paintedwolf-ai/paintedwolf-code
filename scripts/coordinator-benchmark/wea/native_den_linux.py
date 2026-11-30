@@ -1130,11 +1130,13 @@ def run_linux_tauri_native(
                 sess_hints = [f"TB10 {open_session_hint}", f"TB10 {open_session_hint[:10]}", "TB10"]
                 sess_match = _activate_atspi_match(proc.pid, sess_hints, invoke=True)
                 navigation_events.append({"step": "open_session", **sess_match})
-                if not sess_match.get("invoked") and isinstance(sess_match.get("center"), list):
+                chat_opened = sess_match.get("invoked") is True
+                if not chat_opened and isinstance(sess_match.get("center"), list):
                     cx, cy = sess_match["center"]
-                    navigation_events.append({"step": "open_session_click", **_click_x11_window_point(xid, cx, cy)})
+                    click = _click_x11_window_point(xid, cx, cy)
+                    navigation_events.append({"step": "open_session_click", **click})
+                    chat_opened = click.get("sent") is True
                 time.sleep(2.5)
-                chat_opened = bool(sess_match.get("found"))
                 _capture_x11_window_png(xid, out / "linux-native-den-tauri-chat.png")
                 # Dismiss the normal tip popover ("Disable tips" / "Got it") so the
                 # worker card is unobstructed, then capture the Workers and Saved approvals surfaces.
@@ -1236,6 +1238,15 @@ def run_linux_tauri_native(
                         api_readback["checkpoints"] = _api_readback(eff_url, eff_token, f"/v1/sessions/{session_id}/checkpoints")
                     except Exception as exc:  # noqa: BLE001
                         api_readback["checkpoints_error"] = str(exc)
+                    if not chat_opened:
+                        try:
+                            preflight = _api_readback(eff_url, eff_token, "/v1/preflight")
+                            api_readback["preflight_stops"] = [
+                                {"id": probe.get("id"), "code": probe.get("code")}
+                                for probe in preflight.get("probes", []) if probe.get("tier") == "catastrophic"
+                            ]
+                        except (OSError, ValueError) as exc:
+                            api_readback["preflight_error"] = str(exc)
 
         atspi_ok = bool(atspi_after.get("observed")) if atspi_after.get("available") else True
         passed = bool(
