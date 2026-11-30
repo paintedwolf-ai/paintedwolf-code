@@ -17,6 +17,7 @@ type attemptTiming struct {
 }
 
 type attemptSettlement struct {
+	memory     *liveLoadError
 	outcome    string
 	stopReason string
 }
