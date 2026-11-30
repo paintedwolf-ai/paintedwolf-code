@@ -274,17 +274,13 @@ func TestDirectPythonToolSchemaAndValidation(t *testing.T) {
 	if !ok {
 		t.Fatal("expected python tool in effective registry schemas")
 	}
-	const wantDesc = "Run helper scripts here with the standard library and fixed packages. Run project code and tests in the project environment."
-	if entry.Description != wantDesc {
-		t.Fatalf("python tool description mismatch:\ngot:  %q\nwant: %q", entry.Description, wantDesc)
-	}
-	if entry.Description != pythoncatalog.ToolDescription {
-		t.Fatalf("schema description %q != pythoncatalog.ToolDescription %q", entry.Description, pythoncatalog.ToolDescription)
+	if strings.TrimSpace(entry.Description) == "" {
+		t.Fatal("expected a nonempty python tool description in effective registry schemas")
 	}
 
 	// Verify matched offered vs unoffered `python` tool schema byte delta:
 	// when unoffered, python contributes 0 bytes; when offered, its projected
-	// tool declaration carries only the compact schema + exact two-sentence
+	// tool declaration carries only the compact schema and manifest
 	// description (no standing package list or extra prompt prose).
 	type projectedToolDef struct {
 		Name        string         `json:"name"`
@@ -324,6 +320,13 @@ func TestDirectPythonToolSchemaAndValidation(t *testing.T) {
 	// Unconfigured toolhost.Runtime preserves clean error and still validates args.
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{Catalog: stockCatalog})
 	testutil.FailErr(t, "construct toolhost runtime without portable python", err)
+	meta, ok := rt.Registry.Meta("python")
+	if !ok {
+		t.Fatal("expected python tool in the toolhost registry")
+	}
+	if meta.Description != entry.Description {
+		t.Fatalf("registered python tool description = %q, want manifest description %q", meta.Description, entry.Description)
+	}
 	if _, err := rt.Registry.Run(context.Background(), "python", map[string]any{
 		"code":   "print(1)",
 		"script": "foo.py",
