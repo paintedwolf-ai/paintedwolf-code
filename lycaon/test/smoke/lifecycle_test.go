@@ -104,7 +104,9 @@ func startLoadedEngine(t *testing.T) *loadedEngine {
 		"LYCAON_CONFIG_DIR="+filepath.Join(work, "config"),
 		config.EnvConfigRoot+"="+configRoot,
 		"TMPDIR="+tmpDir,
+		// Keep Node and Yarn toolchain-probe caches out of the shutdown assertion.
 		"NODE_DISABLE_COMPILE_CACHE=1",
+		"DISABLE_V8_COMPILE_CACHE=1",
 		startupprotocol.APITokenStdinEnv+"=1",
 		app.ParentPIDEnv+"="+strconv.Itoa(parent.Process.Pid),
 	)
