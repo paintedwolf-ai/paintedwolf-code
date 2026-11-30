@@ -116,6 +116,8 @@ pub enum Response {
     Ok {
         id: u64,
         result: Output,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        memory: Option<crate::resources::Observation>,
     },
     Error {
         id: u64,

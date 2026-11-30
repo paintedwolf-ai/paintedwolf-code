@@ -1,6 +1,14 @@
 use crate::error::{Error, Result};
 use serde::Serialize;
 
+/// Allocations after the step has settled. KV bytes exclude on-disk checkpoints.
+#[derive(Serialize)]
+pub struct Observation {
+    pub kv_bytes: u64,
+    pub allocated_device_bytes: u64,
+    pub peak_device_bytes: u64,
+}
+
 #[derive(Serialize)]
 pub struct Plan {
     pub resident_weights_bytes: u64,

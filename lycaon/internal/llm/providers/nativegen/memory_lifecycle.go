@@ -96,8 +96,10 @@ func (p *Runtime) CancelModelWork(ctx context.Context) error {
 	return nil
 }
 
-func (p *Runtime) publishWaitingForMemory(err error) {
-	p.readiness.Store(&Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()})
+func (p *Runtime) publishWaitingForMemory(err error) *Readiness {
+	state := &Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()}
+	p.readiness.Store(state)
+	return state
 }
 
 // acquireGeneration waits for transient memory pressure without holding the
@@ -145,12 +147,17 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			release()
 			return nil, nil, nil, err
 		}
-		p.publishWaitingForMemory(err)
+		state := p.publishWaitingForMemory(err)
 		release()
 		if deadline.IsZero() {
 			deadline = time.Now().Add(foregroundMemoryWait)
 		}
 		if err := p.waitForLiveMemory(ctx, prepared.selection, capacity.required, deadline); err != nil {
+			if errors.Is(err, ErrMemoryPressureTimeout) {
+				p.readiness.CompareAndSwap(state, &Readiness{State: "insufficient_memory", Action: "retry", Detail: err.Error()})
+			} else {
+				p.readiness.CompareAndSwap(state, &Readiness{State: "idle", Action: "retry", Detail: err.Error()})
+			}
 			return nil, nil, nil, err
 		}
 	}
@@ -226,7 +233,7 @@ func (p *Runtime) checkModelMemory(ctx context.Context) {
 		sample = inference.ReadLiveMemory
 	}
 	memory, err := sample()
-	if err != nil || !memory.UnderPressure {
+	if err != nil || memory.Pressure == inference.PressureNormal {
 		p.pressureSamples = 0
 		return
 	}

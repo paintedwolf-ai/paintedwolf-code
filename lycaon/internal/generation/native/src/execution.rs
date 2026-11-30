@@ -8,6 +8,10 @@ mod cache;
 pub mod preparation;
 
 pub trait Backend {
+    fn memory_observation(&self) -> Result<Option<crate::resources::Observation>> {
+        Ok(None)
+    }
+
     fn plan(
         directory: &std::path::Path,
         context: usize,

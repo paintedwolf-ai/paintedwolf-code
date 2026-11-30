@@ -126,7 +126,7 @@ func TestLiveUnifiedMemoryRefusesBeforeSendingLoad(t *testing.T) {
 		memory   inference.LiveMemory
 		probeErr error
 	}{
-		{name: "pressure", memory: inference.LiveMemory{AvailableBytes: 8 << 30, UnderPressure: true}},
+		{name: "pressure", memory: inference.LiveMemory{AvailableBytes: 8 << 30, Pressure: inference.PressureCritical}},
 		{name: "headroom", memory: inference.LiveMemory{AvailableBytes: (2 << 30) - 1}},
 		{name: "unavailable", probeErr: errors.ErrUnsupported},
 		{name: "invalid", memory: inference.LiveMemory{AvailableBytes: 17 << 30}},
