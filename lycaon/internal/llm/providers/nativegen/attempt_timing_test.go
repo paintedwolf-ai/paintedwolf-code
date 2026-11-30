@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"sync/atomic"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/inference"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -58,6 +61,53 @@ func TestNativeAttemptTiming(t *testing.T) {
 			checkAttemptDurations(t, event, scenario.generated != 0)
 			checkAttemptFieldCount(t, event, scenario.generated != 0, scenario.stop != "")
 		})
+	}
+}
+
+func TestNativeAttemptReportsWaitForMemory(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	var pressured atomic.Bool
+	pressured.Store(true)
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressured.Load()}, nil
+	}
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	settled := make(chan error, 1)
+	go func() {
+		stream, err := provider.Stream(t.Context(), modelcall.CompletionRequest{
+			Debug:     modelcall.RequestDebug{CallID: "memory-wait-test"},
+			Messages:  []api.Message{{Role: api.MessageRoleUser, Content: "Fixture prompt"}},
+			MaxTokens: 2,
+		})
+		if err == nil {
+			for chunk := range stream {
+				if chunk.Err != nil {
+					err = chunk.Err
+				}
+			}
+		}
+		settled <- err
+	}()
+	testutil.WaitFor(t, "foreground sees pressure before logging an attempt", func() bool {
+		return runtime.Readiness().State == "insufficient_memory"
+	})
+	pressured.Store(false)
+	select {
+	case err := <-settled:
+		testutil.FailErr(t, "complete after memory recovers", err)
+	case <-t.Context().Done():
+		t.Fatal("native attempt did not finish after memory recovered")
+	}
+	var event map[string]any
+	testutil.FailErr(t, "decode native attempt timing", json.Unmarshal(logs.Bytes(), &event))
+	if wait, ok := event["runtime_wait_ms"].(float64); !ok || wait < float64(memoryCheckInterval.Milliseconds()) {
+		t.Fatalf("runtime wait does not include deferred memory admission: %v", event)
+	}
+	if event["call_id"] != "memory-wait-test" || event["outcome"] != "completed" {
+		t.Fatalf("unexpected attempt event: %v", event)
 	}
 }
 
