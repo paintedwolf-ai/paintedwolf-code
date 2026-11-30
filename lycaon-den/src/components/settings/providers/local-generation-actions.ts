@@ -2,7 +2,7 @@ import { createStore } from "solid-js/store";
 import type { SettingsClient } from "../../../api/http-capabilities/settings.ts";
 import type { ProviderMeta } from "../../../api/types.ts";
 
-type Client = Pick<SettingsClient, "repairLocalGeneration" | "refreshProviderModels" | "listProviders">;
+type Client = Pick<SettingsClient, "repairLocalGeneration" | "loadLocalGeneration" | "listProviders">;
 type Operation = { busy: boolean; error?: string };
 
 export function createLocalGenerationActions(client: () => Client, publish: (providers: ProviderMeta[]) => void) {
@@ -17,7 +17,7 @@ export function createLocalGenerationActions(client: () => Client, publish: (pro
           setOperation(provider.id, "error", result.status.detail || "The model could not be repaired.");
         }
       } else {
-        await client().refreshProviderModels(provider.id);
+        await client().loadLocalGeneration(provider.id);
       }
       publish(await client().listProviders());
     } catch (error) {
