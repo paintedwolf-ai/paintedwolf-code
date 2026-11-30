@@ -180,25 +180,46 @@ func (l *utilityLanes) overlayWaitOrDefault() time.Duration {
 	return OverlayLaneWait
 }
 
-func (l *utilityLanes) acquire(ctx context.Context, providerID string, singleFlight bool, class UtilityClass) (func(), error) {
+func (l *utilityLanes) acquire(ctx context.Context, providerID string, singleFlight bool, class UtilityClass) (context.Context, func(), error) {
 	wait := ctx
 	if class == UtilityClassOverlay {
 		var cancel context.CancelFunc
 		wait, cancel = context.WithTimeout(ctx, l.overlayWaitOrDefault())
 		defer cancel()
 	}
-	release, err := l.admit(wait, providerID, singleFlight, false, nil)
-	if err != nil && ctx.Err() == nil && class == UtilityClassOverlay {
-		return nil, ErrLiteBusy
+	work := ctx
+	var request laneRequest
+	if class.urgency() == modelcall.UrgencyBackground {
+		work, request.preempt = context.WithCancel(ctx)
+		request.waitForIdle = class != UtilityClassOverlay
 	}
-	return release, err
+	release, err := l.admit(wait, providerID, singleFlight, request)
+	if err != nil {
+		if request.preempt != nil {
+			request.preempt()
+		}
+		if ctx.Err() == nil && class == UtilityClassOverlay {
+			err = ErrLiteBusy
+		}
+		return nil, nil, err
+	}
+	if request.preempt == nil {
+		return work, release, nil
+	}
+	return work, func() { request.preempt(); release() }, nil
+}
+
+type laneRequest struct {
+	foreground  bool
+	preempt     context.CancelFunc
+	waitForIdle bool
 }
 
 func (l *utilityLanes) acquireForeground(ctx context.Context, providerID string, singleFlight bool) (func(), error) {
-	return l.admit(ctx, providerID, singleFlight, true, nil)
+	return l.admit(ctx, providerID, singleFlight, laneRequest{foreground: true})
 }
 
-func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFlight, foreground bool, preempt context.CancelFunc) (func(), error) {
+func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFlight bool, request laneRequest) (func(), error) {
 	if l == nil || !singleFlight || providerID == "" {
 		return func() {}, nil
 	}
@@ -208,7 +229,7 @@ func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFligh
 		lane = &singleLane{changed: make(chan struct{})}
 		l.lanes[providerID] = lane
 	}
-	if foreground {
+	if request.foreground {
 		lane.foregroundWaiting++
 		if lane.backgroundCancel != nil && ctx.Err() == nil {
 			lane.backgroundCancel()
@@ -219,7 +240,7 @@ func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFligh
 	}
 	for {
 		if err := ctx.Err(); err != nil {
-			if foreground {
+			if request.foreground {
 				lane.foregroundWaiting--
 				lane.notify()
 			}
@@ -227,17 +248,17 @@ func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFligh
 			return nil, err
 		}
 		idleWait := time.Duration(0)
-		if preempt != nil {
+		if request.waitForIdle {
 			idleWait = time.Until(lane.backgroundReady)
 		}
-		if !lane.busy && (foreground || lane.foregroundWaiting == 0) && idleWait <= 0 {
-			if foreground {
+		if !lane.busy && (request.foreground || lane.foregroundWaiting == 0) && idleWait <= 0 {
+			if request.foreground {
 				lane.foregroundWaiting--
 			}
 			lane.busy = true
 			lane.generation++
 			generation := lane.generation
-			lane.backgroundCancel = preempt
+			lane.backgroundCancel = request.preempt
 			l.mu.Unlock()
 			var once sync.Once
 			return func() {
@@ -246,7 +267,7 @@ func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFligh
 					if lane.generation == generation {
 						lane.busy = false
 						lane.backgroundCancel = nil
-						if foreground {
+						if request.foreground {
 							lane.backgroundReady = time.Now().Add(backgroundIdleWait)
 						}
 						lane.notify()
@@ -279,15 +300,4 @@ func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFligh
 func (lane *singleLane) notify() {
 	close(lane.changed)
 	lane.changed = make(chan struct{})
-}
-
-// acquireBackground allows foreground work to cancel a dispensable projection.
-func (l *utilityLanes) acquireBackground(ctx context.Context, providerID string, singleFlight bool) (context.Context, func(), error) {
-	work, cancel := context.WithCancel(ctx)
-	release, err := l.admit(work, providerID, singleFlight, false, cancel)
-	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
-	return work, func() { cancel(); release() }, nil
 }

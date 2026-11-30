@@ -168,7 +168,7 @@ func TestRoutingAdmissionCoversOpeningAndStream(t *testing.T) {
 	close(upstream)
 	for range ch {
 	}
-	done, err := client.plane.acquireLane(t.Context(), p, UtilityClassRequested)
+	_, done, err := client.plane.acquireLane(t.Context(), p, UtilityClassRequested)
 	testutil.FailErr(t, "utility after stream", err)
 	done()
 }
@@ -194,7 +194,7 @@ func TestRoutingAdmissionReleasesOpeningFailure(t *testing.T) {
 	if !errors.Is(err, failed) {
 		t.Fatalf("stream = %v", err)
 	}
-	done, err := client.plane.acquireLane(t.Context(), p, UtilityClassRequested)
+	_, done, err := client.plane.acquireLane(t.Context(), p, UtilityClassRequested)
 	testutil.FailErr(t, "utility after open failure", err)
 	done()
 }
@@ -218,7 +218,7 @@ func TestRoutingAdmissionPreservesHostedConcurrency(t *testing.T) {
 		}
 	}()
 	<-opening
-	done, err := client.plane.acquireLane(t.Context(), p, UtilityClassOverlay)
+	_, done, err := client.plane.acquireLane(t.Context(), p, UtilityClassOverlay)
 	testutil.FailErr(t, "hosted utility during foreground", err)
 	done()
 	close(opened)
@@ -251,5 +251,53 @@ func TestStreamAdmissionHandlesAbsentStream(t *testing.T) {
 	upstream := okStream()
 	if out := releaseAfterStream(t.Context(), upstream, nil); out != upstream {
 		t.Fatal("unrestricted stream was wrapped")
+	}
+}
+
+type blockingUtilityProvider struct {
+	admissionProvider
+	entered chan struct{}
+}
+
+func (p *blockingUtilityProvider) Complete(ctx context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	close(p.entered)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestRoutingForegroundPreemptsActiveBackgroundUtility(t *testing.T) {
+	for _, purpose := range []string{"warm_seed", "compaction", "session_title"} {
+		t.Run(purpose, func(t *testing.T) {
+			p := &blockingUtilityProvider{
+				admissionProvider: admissionProvider{local: true, scriptedStreamProvider: scriptedStreamProvider{
+					id: "local",
+					fn: func(int) (<-chan modelcall.StreamChunk, error) { return okStream(), nil },
+				}},
+				entered: make(chan struct{}),
+			}
+			client := testRoutingWithProvider(t, p, nil)
+			client.plane = NewUtilityPlane()
+			sum := &RegistrySummarizer{Plane: client.plane, Purpose: purpose, Class: ClassForPurpose(purpose)}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := sum.completeUtility(ctx, p, "m", modelcall.CompletionRequest{})
+				done <- err
+			}()
+			<-p.entered
+			foreground, stop := context.WithTimeout(t.Context(), 2*time.Second)
+			defer stop()
+			stream, err := client.Stream(foreground, modelcall.CompletionRequest{})
+			testutil.FailErr(t, "admit foreground over active background work", err)
+			for range stream {
+			}
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("background result = %v", err)
+			}
+			if state := client.plane.Snapshot().State; state != SlotReady {
+				t.Fatalf("preemption changed slot health to %v", state)
+			}
+		})
 	}
 }
