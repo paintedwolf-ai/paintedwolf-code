@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { includedProvider } from "../../../test/local-generation-fixture.ts";
 import { providers as remoteProviders } from "../../../test/provider-panel-fixture.tsx";
 import { ProvidersPanel } from "./ProvidersPanel.tsx";
+import { LocalGenerationCard } from "./LocalGenerationCard.tsx";
 
 describe("included local model settings", () => {
   it("shows the admitted context without remote setup controls", async () => {
@@ -27,28 +29,25 @@ describe("included local model settings", () => {
   it("lets the user cancel a deferred load while keeping the selected model", async () => {
     const waiting = includedProvider({ state: "insufficient_memory", recovery_action: "none" });
     const idle = includedProvider({ state: "idle", recovery_action: "retry" });
-    let current = waiting;
-    const cancel = vi.fn().mockImplementation(async () => {
-      current = idle;
-      return idle.local_runtime;
-    });
-    const store = createSettingsStore({ providers: [waiting] });
-    render(() => <ProvidersPanel
-      client={{
-        listProviders: vi.fn().mockImplementation(async () => [current]),
-        listProviderKinds: vi.fn().mockResolvedValue([]),
-        cancelLocalModelTransfer: cancel,
-      } as never}
-      settingsStore={store} providers={store.state.providers} onRemoveProvider={() => undefined}
+    const [provider, setProvider] = createSignal(waiting);
+    const cancel = vi.fn().mockResolvedValue(idle.local_runtime);
+    render(() => <LocalGenerationCard
+      client={{ cancelLocalModelTransfer: cancel } as never}
+      provider={provider}
+      onRefresh={async () => { setProvider(idle); }}
+      busy={() => false}
+      failure={() => undefined}
+      savingSecretTrust={() => false}
+      onRecover={() => undefined}
+      onSetSecretScreenTrust={() => undefined}
     />);
-    fireEvent.click(await screen.findByTestId("providers-row-nativegen"));
     expect(await screen.findByText("Waiting for memory")).toBeTruthy();
     expect(screen.queryByText("The last request did not finish successfully.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel load" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel load" }));
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("nativegen"));
     await screen.findByRole("button", { name: "Load model" });
     expect(screen.queryByRole("button", { name: "Cancel load" })).toBeNull();
-    expect(store.state.providers[0]?.local_runtime?.selected_model).toBe(waiting.local_runtime?.selected_model);
+    expect(provider().local_runtime?.selected_model).toBe(waiting.local_runtime?.selected_model);
   });
 
   it("offers repair while unconfigured, displays the host result, and preserves remote providers", async () => {
