@@ -13,13 +13,15 @@ static int pw_live_memory(uint64_t *available, int *pressured) {
 	mach_port_t host = mach_host_self();
 	vm_size_t page_size = 0;
 	vm_statistics64_data_t stats = {0};
-	mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+	// Use the stable prefix that contains every counter used below.
+	const mach_msg_type_number_t required = HOST_VM_INFO64_REV1_COUNT;
+	mach_msg_type_number_t count = required;
 	kern_return_t status = host_page_size(host, &page_size);
 	if (status == KERN_SUCCESS) {
 		status = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&stats, &count);
 	}
 	mach_port_deallocate(mach_task_self(), host);
-	if (status != KERN_SUCCESS || count != HOST_VM_INFO64_COUNT || page_size == 0) {
+	if (status != KERN_SUCCESS || count != required || page_size == 0) {
 		return EIO;
 	}
 
