@@ -222,7 +222,7 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 }
 
 func buildOutputTruncatedRecoveryMessage(truncated *failure.ProviderOutputTruncatedError) api.Message {
-	instruction := "Host notice: your previous reply hit the model output token limit before producing a usable response and was dropped. Split large writes into smaller steps or shorten your reply."
+	instruction := "Host notice: your previous reply hit the model output token limit before it finished and was dropped. Split large writes into smaller steps or shorten your reply."
 	data := formatOutputTruncatedHostData(truncated)
 	content := instruction + "\n\n" + data
 	return api.Message{
@@ -287,7 +287,7 @@ func buildOutputTruncatedTerminalMessage(truncated *failure.ProviderOutputTrunca
 
 func formatOutputTruncatedTerminalSummary(truncated *failure.ProviderOutputTruncatedError) string {
 	var b strings.Builder
-	b.WriteString("The model reply reached the output token limit twice in a row without producing usable output")
+	b.WriteString("The model reply reached the output token limit on both attempts before the reply was complete")
 	if truncated != nil && truncated.ToolCallTruncated {
 		if tool := strings.TrimSpace(truncated.ToolName); tool != "" {
 			fmt.Fprintf(&b, " (truncated `%s` tool call", tool)

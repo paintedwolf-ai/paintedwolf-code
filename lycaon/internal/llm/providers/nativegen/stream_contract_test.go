@@ -2,6 +2,7 @@ package nativegen
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -93,5 +94,22 @@ func TestNativeVisibleTokenLimitCarriesPartialTextAndStopReason(t *testing.T) {
 	completion, err = provider.Complete(t.Context(), req)
 	if err != nil || completion.FinishReason != "eos" || completion.Content != "4" {
 		t.Fatalf("complete reply = %+v, %v", completion, err)
+	}
+}
+
+func TestLongRepeatedSourceReachesNaturalEOS(t *testing.T) {
+	t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", "long_source")
+	provider, _ := fixtureProvider(t)
+	req := modelcall.CompletionRequest{
+		Messages:  []api.Message{{Role: api.MessageRoleUser, Content: "Expand the counter program."}},
+		MaxTokens: 8192,
+	}
+	completion, err := provider.Complete(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completion.Content != strings.Repeat("count += 1\n", 1000) ||
+		completion.FinishReason != "eos" || completion.Usage.CompletionTokens != 5001 {
+		t.Fatalf("got %d bytes, %s, %d tokens", len(completion.Content), completion.FinishReason, completion.Usage.CompletionTokens)
 	}
 }
