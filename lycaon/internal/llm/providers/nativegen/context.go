@@ -21,7 +21,7 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 	low, high := (minimum+255)/256, (highest-1)/256
 	var selected command
 	var selectedPlan resourcePlan
-	var minimumLiveBytes uint64
+	var blocked *liveLoadError
 	for {
 		var resources resourceResult
 		if err := child.call(ctx, limits, "resources", inference.Foreground, false, &resources); err != nil {
@@ -31,21 +31,24 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 		if plan.HostReservationBytes < startupHostBytes {
 			return command{}, errors.New("native generation: runtime omitted its startup reservation")
 		}
-		fits, err := p.contextFits(plan)
-		if err != nil {
+		err := p.contextFits(plan)
+		if err == nil && !plan.fitsLiveBudget(available) {
+			err = &liveLoadError{reason: "macOS has too little memory headroom to load the model", required: plan.HostReservationBytes + plan.DeviceReservationBytes}
+		}
+		if err != nil && !errors.Is(err, inference.ErrCapacity) {
 			return command{}, err
 		}
-		if fits && !plan.fitsLiveBudget(available) {
-			minimumLiveBytes = plan.HostReservationBytes + plan.DeviceReservationBytes
-			fits = false
-		}
-		if fits {
+		if err != nil {
+			blocked = nil
+			errors.As(err, &blocked)
+		} else {
 			selected, selectedPlan = limits, plan
 			if limits.ContextTokens == highest {
 				break
 			}
 			low = limits.ContextTokens/256 + 1
-		} else if limits.ContextTokens != highest {
+		}
+		if err != nil && limits.ContextTokens != highest {
 			high = limits.ContextTokens/256 - 1
 		}
 		if low > high || highest <= minimum {
@@ -55,12 +58,15 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 		limits.ContextTokens = ((low + high) / 2) * 256
 	}
 	if selected.ContextTokens == 0 {
-		if minimumLiveBytes != 0 {
-			return command{}, &liveLoadError{reason: "macOS has too little memory headroom to load the model", required: minimumLiveBytes}
+		if blocked != nil {
+			return command{}, blocked
 		}
 		return command{}, inference.ErrCapacity
 	}
 	if err := reserveLoaded(child, &p.config, selectedPlan); err != nil {
+		if errors.Is(err, inference.ErrCapacity) {
+			return command{}, p.ledgerRequirement(selectedPlan)
+		}
 		return command{}, err
 	}
 	if warning != nil && selected.ContextTokens > warning.MaxContext {
@@ -101,25 +107,38 @@ func (p *Runtime) loadWindow(requested int, warning *warningEnvelope, underWarni
 	return highest, nil
 }
 
-func (p *Runtime) contextFits(plan resourcePlan) (bool, error) {
+func (p *Runtime) ledgerRequirement(plan resourcePlan) *liveLoadError {
+	device := plan.DeviceReservationBytes - min(plan.WorkspaceBytes, p.config.SharedWorkspaceBytes)
+	host := plan.HostReservationBytes
+	if p.config.UnifiedMemory {
+		host += device
+	}
+	return &liveLoadError{reason: "another local model holds memory needed for this request", host: host, device: device}
+}
+
+func (p *Runtime) contextFits(plan resourcePlan) error {
 	host, device := p.config.HostMemory.Snapshot(), p.config.DeviceMemory.Snapshot()
 	if host.Closed || device.Closed {
-		return false, inference.ErrClosed
+		return inference.ErrClosed
 	}
-	deviceBytes := plan.DeviceReservationBytes - min(plan.WorkspaceBytes, p.config.SharedWorkspaceBytes)
-	hostBytes := plan.HostReservationBytes - startupHostBytes
-	if p.config.UnifiedMemory {
-		hostBytes += deviceBytes
+	need := p.ledgerRequirement(plan)
+	if need.host > host.CapacityBytes || need.device > device.CapacityBytes {
+		return inference.ErrCapacity
 	}
-	return hostBytes <= host.CapacityBytes-host.ReservedBytes && deviceBytes <= device.CapacityBytes-device.ReservedBytes, nil
+	// The child already holds its startup reservation while inspecting windows.
+	if need.host-startupHostBytes > host.CapacityBytes-host.ReservedBytes || need.device > device.CapacityBytes-device.ReservedBytes {
+		return need
+	}
+	return nil
 }
 
 // Leave room for system activity between the sample and model allocation.
 const liveLoadHeadroomBytes = 1 << 30
 
 type liveLoadError struct {
-	reason   string
-	required uint64
+	reason       string
+	required     uint64
+	host, device uint64
 }
 
 func (e *liveLoadError) Error() string { return e.reason + ": " + inference.ErrCapacity.Error() }
