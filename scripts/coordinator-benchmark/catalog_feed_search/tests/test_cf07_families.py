@@ -6,13 +6,14 @@ from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
+import shlex
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from catalog_feed_search.families import cf07_runner
+from catalog_feed_search.families import cf07_g02, cf07_g03, cf07_g04, cf07_runner
 from catalog_feed_search.families.cf07_g01 import evaluate_g01_observation
 from catalog_feed_search.families.cf07_g02 import evaluate_g02_pair, parse_survey_json
 from catalog_feed_search.families.cf07_g03 import evaluate_g03_refusal, inspect_model_facing_completeness
@@ -233,6 +234,61 @@ class TestCF07G01Controls(unittest.TestCase):
 
 
 class TestCF07G02Controls(unittest.TestCase):
+    def test_g02_rejects_a_report_from_a_failed_route(self) -> None:
+        payload = json.dumps({"bundle": "layout_overview", "path": ".", "digest": "overview", "total": 1,
+                              "probes_run": 1, "inventory_entries": 1, "entries_examined": 1})
+        completed = _make_call(stdout=payload)
+        for survey, repo_map, route in (
+            (_make_call(outcome="rejected", stdout=payload), completed, "survey_repo"),
+            (completed, _make_call(stdout=payload, status_code=2), "repo-map"),
+            (completed, _make_call(stdout=payload, stop_code="COMMAND_STOPPED"), "repo-map"),
+        ):
+            with self.subTest(route=route, repo_map=repo_map):
+                result = evaluate_g02_pair(survey, repo_map, ref_entries=[_walk_entry("entry.txt")])
+                self.assertEqual(result["verdict"], "DEFECT")
+                self.assertEqual(len(result["issues"]), 1)
+                self.assertIn(f"{route} returned a report from an unsuccessful call", result["issues"][0])
+
+    def test_g02_runner_retains_matching_gap_and_rejected_batches(self) -> None:
+        calls = []
+        launched = []
+        for project_index in range(6):
+            launched.append(SimpleNamespace(close=lambda n=project_index: calls.append(("close", n))))
+
+        def attach(roots):
+            project = len([call for call in calls if call[0] == "attach"])
+            calls.append(("attach", roots[0].name))
+            return project, [f"root-{project}"]
+
+        def open_session(_sidecar, project):
+            def invoke(tool, args):
+                calls.append((project, tool, args))
+                command = args.get("command")
+                path = args.get("path") or (command.split()[-1] if "--path" in command else ".")
+                report = {"bundle": "layout_overview", "path": path, "digest": "overview", "total": 1,
+                          "probes_run": 1, "inventory_entries": 100, "entries_examined": 100}
+                if command == "repo-map --path tree_020":
+                    report["snapshot"] = [{"path": "tree_020/.paintedwolf/unexpected"}]
+                gaps = ("catalog_bounded",) if path == "tree_001" else ()
+                return _make_call(tool_name=tool, stdout=json.dumps(report), declared_gaps=gaps)
+
+            launched[project].invoke_tool = invoke
+            return launched[project]
+
+        sidecar = SimpleNamespace(driver=SimpleNamespace(attach_project=attach))
+        with patch.object(cf07_g02, "AgentToolSession", side_effect=open_session), \
+                patch.object(cf07_g02, "wait_catalog_settled") as settle:
+            report = cf07_g02.run_g02_sidecar(sidecar, base_seed="qualification", instances=21)
+
+        self.assertEqual(settle.call_count, 6)
+        self.assertEqual([item[1] for item in calls if item[0] == "attach"][:2], ["batch_000", "batch_020"])
+        self.assertEqual([item[1] for item in calls if item[0] == "close"], list(range(6)))
+        self.assertEqual(report["verdict_counts"], {"PASS": 19, "PASS_DECLARED_GAP": 1, "DEFECT": 1})
+        self.assertEqual(report["declared_gap_samples"][0]["instance"], 1)
+        self.assertEqual(report["defects"][0]["selector"]["instance_index"], 20)
+        self.assertEqual(len(report["edges"]), 4)
+        self.assertEqual(report["edges"][-1]["repomap_cmd"], "repo-map --depth 1")
+
     def test_g02_rejects_equal_but_wrong_inventories_and_boundary_or_exclusion_leaks(self) -> None:
         ref = [
             _walk_entry("src", "dir"),
@@ -309,6 +365,124 @@ class TestCF07G02Controls(unittest.TestCase):
 
 
 class TestCF07G03AndG04Controls(unittest.TestCase):
+    def test_g03_runner_records_both_incidents_and_first_generated_defect(self) -> None:
+        roots = []
+        commands = []
+        closed = []
+
+        def attach(paths):
+            roots.extend(paths)
+            return "project", ["root"]
+
+        def invoke(tool, args):
+            self.assertEqual(tool, "command")
+            command = args["command"]
+            commands.append(command)
+            if "unreadable_secret.txt" in command or "missing_target.txt" in command:
+                self.assertEqual((roots[0] / "unreadable_secret.txt").stat().st_mode & 0o777, 0)
+                stdout = "01_first.txt:alpha first\n"
+                return _make_call(stdout=stdout, status_code=2, stderr="unreadable or missing",
+                                  model_msg='{"status":2,"source_verdict":"failed"}\nCommand stderr:\n' + stdout)
+            first = len(commands) == 1
+            partial = "03_unvisited.txt" in command
+            code = "GREP_REGEX_UNSUPPORTED" if " -P " in command and not partial else "GREP_MATCH_BUDGET"
+            return _make_call(outcome="rejected", rejection_code=code, model_msg="" if first else code,
+                              stdout="01_first.txt:aaab\n" if partial else "",
+                              declared_gaps=("catalog_bounded",) if first else ())
+
+        def close():
+            closed.append(roots[0].name)
+
+        sidecar = SimpleNamespace(driver=SimpleNamespace(attach_project=attach))
+        with patch.object(cf07_g03, "AgentToolSession", return_value=SimpleNamespace(invoke_tool=invoke, close=close)), \
+                patch.object(cf07_g03, "wait_catalog_settled") as settle:
+            report = cf07_g03.run_g03_sidecar(sidecar, base_seed="qualification", instances=9)
+
+        settle.assert_called_once_with(sidecar.driver, "project", "root", max_wait_s=15.0)
+        self.assertEqual(len(closed), 4)
+        self.assertEqual(len(commands), 14)
+        self.assertEqual(report["verdict_counts"], {"DEFECT": 1, "PASS": 8})
+        self.assertEqual(report["defects"][0]["instance"], 0)
+        self.assertEqual(report["declared_gap_samples"][0]["instance"], 0)
+        self.assertTrue(all(edge["evaluation"]["verdict"] == "PASS" for edge in report["edges"]))
+        inc01 = report["incident_replays"]["G03-INC-01"]
+        self.assertTrue(inc01["reproduced"] and inc01["visited_scope_emitted"] and inc01["unvisited_scope_stopped"])
+        inc02 = report["incident_replays"]["G03-INC-02"]
+        self.assertTrue(inc02["reproduced"])
+        for probe in ("rg_probe", "grep_probe"):
+            self.assertTrue(inc02[probe]["model_visibility"]["model_sees_source_verdict_failed"])
+        self.assertFalse(roots[0].exists())
+
+    def test_g04_runner_compares_warm_replay_and_scoped_editor_results(self) -> None:
+        roots = {}
+        calls = []
+        closed = []
+
+        def attach(paths):
+            project_id = str(len(roots))
+            roots[project_id] = paths[0]
+            return project_id, [f"root-{project_id}"]
+
+        def hit_lines(root, scope, literal):
+            return [
+                (str(path.relative_to(root)), line_no, line)
+                for path in (root / scope).rglob("*.txt")
+                for line_no, line in enumerate(path.read_text().splitlines(), 1)
+                if literal in line
+                and not any(part.startswith(".") for part in path.relative_to(root).parts)
+            ]
+
+        def search(literal, *, origin_project_id, include=("**",), **_kwargs):
+            scope = include[0].removesuffix("/**") if include != ("**",) else "."
+            hits = [{"path": path, "line": no, "project_id": origin_project_id}
+                    for path, no, _line in hit_lines(roots[origin_project_id], scope, literal)]
+            if origin_project_id == "0" and scope == "corp_001":
+                return {"hits": [], "issues": [{"executor": "code", "reason": "time_budget"}]}
+            if origin_project_id == "0" and scope == "corp_002":
+                hits.append({"path": "corp_002/phantom.txt", "line": 1, "project_id": origin_project_id})
+            return {"hits": hits}
+
+        def open_session(_sidecar, project_id):
+            def invoke(tool, args):
+                self.assertEqual(tool, "command")
+                _rg, _heading, _line, _file, _literal, _separator, literal, scope = shlex.split(args["command"])
+                calls.append((project_id, scope, literal))
+                if len(calls) == 1:
+                    return _make_call(model_msg='{"state":"running","handle":"cold"}')
+                stdout = "\n".join(f"{p}:{n}:{line}" for p, n, line in hit_lines(roots[project_id], scope, literal))
+                return _make_call(stdout=stdout)
+
+            return SimpleNamespace(invoke_tool=invoke, close=lambda: closed.append(project_id))
+
+        def reference(root, query, *, include_hidden, rg_bin):
+            self.assertFalse(include_hidden)
+            self.assertEqual(rg_bin, "fixture-rg")
+            name = "visible.txt" if root.name.startswith("G04-edge-") else "positive_anchor.txt"
+            path = root / "src" / name
+            self.assertIn(query.pattern, path.read_text().splitlines()[0])
+            return SimpleNamespace(hits=[SimpleNamespace(path=f"src/{name}", line_number=1)])
+
+        sidecar = SimpleNamespace(driver=SimpleNamespace(
+            attach_project=attach, get_source_index=lambda _pid: {"revision": 9}, search_raw=search,
+        ))
+        empty_fixture = cf07_g04.TreeSpec(cf07_g04.ReplaySelector("fixture", "G04", 0), ())
+        with patch.object(cf07_g04, "AgentToolSession", side_effect=open_session), \
+                patch.object(cf07_g04, "wait_catalog_settled") as settle, \
+                patch.object(cf07_g04, "reference_search", side_effect=reference), \
+                patch.object(cf07_g04, "generate_tree_spec", return_value=empty_fixture), \
+                patch.object(cf07_g04, "DEFAULT_TEXT_TOKENS", ()):
+            report = cf07_g04.run_g04_sidecar(sidecar, base_seed="qualification", instances=3, rg_bin="fixture-rg")
+
+        self.assertEqual(settle.call_count, 3)
+        self.assertEqual(closed, ["0", "1", "2"])
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(len(report["detached_cold_replays"]), 1)
+        self.assertEqual(report["detached_cold_replays"][0]["instance"], 0)
+        self.assertEqual(report["verdict_counts"], {"PASS": 1, "PASS_DECLARED_GAP": 1, "DEFECT": 1})
+        self.assertEqual(report["declared_gap_samples"][0]["instance"], 1)
+        self.assertEqual(report["defects"][0]["selector"]["instance_index"], 2)
+        self.assertTrue(all(edge["evaluation"]["verdict"] == "PASS" for edge in report["edges"]))
+
     def test_g03_early_stop_visited_unvisited_and_inc02_visibility(self) -> None:
         ok_call = _make_call(
             outcome="rejected",

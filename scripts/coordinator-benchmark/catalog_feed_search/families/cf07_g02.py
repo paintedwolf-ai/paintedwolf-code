@@ -133,8 +133,12 @@ def evaluate_g02_pair(
 
     if s_json is None:
         issues.append(f"survey_repo returned non-JSON or missing bundle (outcome={survey_call.outcome})")
+    elif survey_call.outcome != "completed" or survey_call.status_code not in (None, 0) or survey_call.stop_code:
+        issues.append(f"survey_repo returned a report from an unsuccessful call (outcome={survey_call.outcome})")
     if r_json is None:
         issues.append(f"repo-map returned non-JSON or missing bundle (outcome={repomap_call.outcome})")
+    elif repomap_call.outcome != "completed" or repomap_call.status_code not in (None, 0) or repomap_call.stop_code:
+        issues.append(f"repo-map returned a report from an unsuccessful call (outcome={repomap_call.outcome})")
 
     schema_match = False
     digest_match = False
