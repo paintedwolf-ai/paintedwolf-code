@@ -509,8 +509,9 @@ func (s *MemoryDocumentStore) ReadDocument(_ context.Context, target pythonrunti
 			IsDir:   true,
 			Inode:   1,
 			Revision: DocumentRevision{
-				RootID: target.RootID,
-				Branch: target.Branch,
+				RootID:     target.RootID,
+				Branch:     target.Branch,
+				DocumentID: target.DocumentID,
 			},
 		}, pythonruntime.ErrnoSuccess
 	}
