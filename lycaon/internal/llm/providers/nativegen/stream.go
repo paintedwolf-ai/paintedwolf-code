@@ -55,7 +55,8 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	if _, ok := p.ModelEntry(model); !ok {
 		return nil, errors.New("native generation: model is not configured")
 	}
-	ctx, release, err := p.runtime.acquireGeneration(ctx, model, requestPriority(req))
+	timing := attemptTiming{started: time.Now()}
+	ctx, release, err := p.runtime.acquireGeneration(ctx, model, requestPriority(req), &timing)
 	if err != nil {
 		return nil, err
 	}
@@ -70,12 +71,14 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		release()
 		return nil, err
 	}
+	timing.begun = time.Now()
 	out := make(chan modelcall.StreamChunk, 8)
 	go func() {
 		defer close(out)
 		defer release()
 		defer p.runtime.finishRequest(ctx, cursor)
-		p.generate(ctx, req, model, cursor, out)
+		settlement := p.generate(ctx, req, model, cursor, out, &timing)
+		timing.log(ctx, req.Debug.CallID, cursor, settlement)
 	}()
 	return out, nil
 }
@@ -133,7 +136,7 @@ func (p *Runtime) finishRequest(ctx context.Context, cursor *progressCursor) {
 	}
 }
 
-func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest, model string, cursor *progressCursor, out chan modelcall.StreamChunk) {
+func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest, model string, cursor *progressCursor, out chan modelcall.StreamChunk, timing *attemptTiming) attemptSettlement {
 	decoder := newOutputDecoder(req)
 	decoder.provider, decoder.model = p.id, model
 	sawOutput := false
@@ -142,18 +145,30 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 		return sendGenerationChunk(ctx, out, chunk)
 	}
 	priority := requestPriority(req)
+	var settlement attemptSettlement
 	for {
 		result := progressResult{expected: cursor}
 		err := p.runtime.loaded.process.call(ctx, command{Method: "advance", RequestID: cursor.requestID}, "progress", priority, true, &result)
+		if cursor.generated == 1 && timing.firstSample.IsZero() {
+			timing.firstSample = time.Now()
+		}
+		if cursor.terminal {
+			settlement.stopReason = *result.Progress.StopReason
+		}
 		usage := modelcall.TokenUsage{Present: true, PromptTokens: cursor.processed, CompletionTokens: cursor.generated, CacheReadInputTokens: cursor.reused}
 		if err != nil {
 			send(modelcall.StreamChunk{Err: failure.InterruptedResponse(ctx, p.id, model, err), Done: true, Usage: usage})
-			return
+			settlement.outcome = "interrupted"
+			if ctx.Err() != nil {
+				settlement.outcome = "canceled"
+			}
+			return settlement
 		}
 		text, err := decoder.step(result.Progress.Token, result.Text)
 		if err != nil {
 			send(modelcall.StreamChunk{Err: err, Done: true, Usage: usage})
-			return
+			settlement.outcome = "invalid_output"
+			return settlement
 		}
 		sawOutput = sawOutput || text != ""
 		chunk := modelcall.StreamChunk{Content: text, Reasoning: decoder.reasoning, Usage: usage, Done: cursor.terminal}
@@ -172,8 +187,13 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 				}
 			}
 		}
-		if !send(chunk) || chunk.Done {
-			return
+		if !send(chunk) {
+			settlement.outcome = "canceled"
+			return settlement
+		}
+		if chunk.Done {
+			settlement.outcome = terminalOutputOutcome(chunk.Err)
+			return settlement
 		}
 	}
 }

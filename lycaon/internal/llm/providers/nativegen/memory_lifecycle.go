@@ -101,7 +101,7 @@ func (p *Runtime) publishWaitingForMemory(err error) {
 
 // acquireGeneration waits for transient memory pressure without holding the
 // runtime gate, so a person can cancel the turn or change the selection.
-func (p *Runtime) acquireGeneration(ctx context.Context, model string, priority inference.Priority) (context.Context, func(), error) {
+func (p *Runtime) acquireGeneration(ctx context.Context, model string, priority inference.Priority, timing *attemptTiming) (context.Context, func(), error) {
 	var waitingFor modelstore.Selection
 	for {
 		work, release, err := p.acquire(ctx)
@@ -119,8 +119,14 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, priority 
 				return nil, nil, errors.New("native generation: model selection changed while waiting for memory")
 			}
 		}
+		if timing != nil {
+			timing.acquired = time.Now()
+		}
 		err = p.ensureLoaded(work, model)
 		if err == nil {
+			if timing != nil {
+				timing.loaded = time.Now()
+			}
 			return work, release, nil
 		}
 		var capacity *liveLoadError
