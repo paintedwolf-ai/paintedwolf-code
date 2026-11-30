@@ -220,6 +220,7 @@ PORTABLE_PYTHON_COVERAGE_PACKAGES = {
     "internal/pythonevidence",
     "internal/pythonnative",
     "internal/pythonruntime",
+    "internal/toolhost",
 }
 PORTABLE_PYTHON_COVERAGE_ROOT = "PW_PORTABLE_PYTHON_COVERAGE_ROOT"
 PORTABLE_PYTHON_MANIFEST = GO_DIR / "config/runtime/portable-python/bundled-manifest.yaml"
@@ -233,7 +234,8 @@ def portable_python_coverage_runs(packages, targets, module):
         ("runtime", ("internal/pythonruntime", "internal/portablepython"),
          "^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation)"),
         ("installed", ("internal/app/execution", "test/contract/portablepython"),
-         "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13|14))"),
+         "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13|14)"
+         "|TestDirectPythonHostStopRendersAlongsideSettledEvidence$|TestManagedPythonHeldDeclineAndStalePublication$)"),
     ]
     for name, paths, tests in recipes:
         binaries = {f"{module}/{path}" for path in paths} & packages.keys()
