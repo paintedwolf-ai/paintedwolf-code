@@ -107,11 +107,10 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 	defer reopened.Close()
 	view, err := watch.NewStore(reopened, nil).Inspect(ctx, owner, running.WatchHandle)
 	testutil.FailErr(t, "reopened watch", err)
-	lease, found, err := (&awaitstore.Store{DB: reopened}).LatestResumeCandidate(ctx, f.Session)
-	testutil.FailErr(t, "reopened wait", err)
-	var state string
+	var state, leaseStatus string
+	testutil.FailErr(t, "reopened canceled wait", reopened.QueryRowContext(ctx, "SELECT status FROM wait_leases WHERE id=?", park.Lease.ID).Scan(&leaseStatus))
 	testutil.FailErr(t, "read terminal program", reopened.QueryRowContext(ctx, "SELECT state FROM invocation_programs WHERE id=?", running.ProgramID).Scan(&state))
-	if state == "running" || view.Outcome != watch.OutcomeCanceled || !found || lease.Status != "interrupted" {
-		t.Fatalf("program=%s watch=%s wait=%s", state, view.Outcome, lease.Status)
+	if state != "interrupted" || view.Outcome != watch.OutcomeCanceled || leaseStatus != "canceled" {
+		t.Fatalf("program=%s watch=%s wait=%s", state, view.Outcome, leaseStatus)
 	}
 }

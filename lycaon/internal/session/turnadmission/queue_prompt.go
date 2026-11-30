@@ -3,13 +3,13 @@ package turnadmission
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/pkg/api"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (m *Service) RunLocked(ctx context.Context, id string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
