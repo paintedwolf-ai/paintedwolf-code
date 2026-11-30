@@ -1269,89 +1269,16 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 
 		switch op.Kind {
 		case opRegister:
-			cond := awaitstore.Condition{Kind: ConditionProcessDone}
-			if !op.Repeat {
-				cond.Handles = []string{fmt.Sprintf("cmd-%d-%d", seed, step)}
-			}
-			rcpt, err := store.Register(ctx, RegisterRequest{
-				Owner:      owner,
-				Delivery:   DeliveryMode(op.Delivery),
-				Repeat:     op.Repeat,
-				ExpiresAt:  clock.Now().Add(time.Duration(op.LifetimeSec) * time.Second),
-				Conditions: []awaitstore.Condition{cond},
-			})
-
-			live, slots := model.counts(sess)
-			switch {
-			case sess.Stopped:
-				if !errors.Is(err, ErrSessionStopped) {
-					return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("register while stopped: got err=%v, want ErrSessionStopped", err), Choices: ops, SourceFacts: map[string]any{"session": sid}}
-				}
-			case live >= MaxLiveExplicitWatches || slots >= MaxTotalExplicitSlots:
-				var capErr *CapacityError
-				if !errors.As(err, &capErr) {
-					return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("register at cap (live=%d slots=%d): got err=%v, want CapacityError", live, slots, err), Choices: ops, SourceFacts: map[string]any{"session": sid, "live": live, "slots": slots}}
-				}
-			default:
-				if err != nil {
-					return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("unexpected register error: %v", err), Choices: ops, SourceFacts: map[string]any{"session": sid}}
-				}
-				wantHandle := fmt.Sprintf("watch-%d", sess.NextSeq)
-				sess.NextSeq++
-				if rcpt.Handle != wantHandle {
-					return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("handle=%q want=%q", rcpt.Handle, wantHandle), Choices: ops, SourceFacts: map[string]any{"session": sid}}
-				}
-				sess.Watches = append(sess.Watches, &ww06RefWatch{
-					Handle:       rcpt.Handle,
-					WatchID:      rcpt.WatchID,
-					SessionID:    sid,
-					Delivery:     DeliveryMode(op.Delivery),
-					Repeat:       op.Repeat,
-					ExpiresAt:    model.Now.Add(time.Duration(op.LifetimeSec) * time.Second),
-					State:        StateLive,
-					SeenOccs:     map[string]bool{},
-					DeliveredOcc: map[string]bool{},
-				})
+			if divergence := replay.register(ctx, store, owner, model, sess, clock.Now(), op); divergence != nil {
+				return divergence
 			}
 
 		case opPublish:
 			if len(sess.Watches) == 0 {
 				continue
 			}
-			w := sess.Watches[op.WatchSlot%len(sess.Watches)]
-			_, inserted, err := store.RecordMatch(ctx, w.WatchID, MatchInput{
-				SourceKind:   ConditionProcessDone,
-				OccurrenceID: op.OccurrenceID,
-				Outcome:      "satisfied",
-				Evidence:     map[string]any{"occ": op.OccurrenceID},
-			}, nil)
-			if err != nil {
-				return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("RecordMatch error: %v", err), Choices: ops, SourceFacts: map[string]any{"watch": w.Handle}}
-			}
-
-			wantInsert := !sess.Stopped && w.State == StateLive && !w.SeenOccs[op.OccurrenceID]
-			if inserted != wantInsert {
-				return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("RecordMatch inserted=%v want=%v (stopped=%v state=%s dup=%v)", inserted, wantInsert, sess.Stopped, w.State, w.SeenOccs[op.OccurrenceID]), Choices: ops, SourceFacts: map[string]any{"watch": w.Handle, "occ": op.OccurrenceID}}
-			}
-			if wantInsert {
-				w.SeenOccs[op.OccurrenceID] = true
-				w.PendingOccs = append(w.PendingOccs, op.OccurrenceID)
-				if !w.Repeat {
-					w.State = StateTerminal
-					w.Outcome = OutcomeCompleted
-				}
-				settledLease := false
-				if sess.Lease.Active {
-					for _, h := range sess.Lease.SelectedHandles {
-						if h == w.Handle {
-							settledLease = model.settleSelectedLeaseIfReady(sess)
-							break
-						}
-					}
-				}
-				if !settledLease && w.Delivery == DeliveryWake {
-					model.tryAmbientWake(sess)
-				}
+			if divergence := replay.publish(ctx, store, model, sess, op); divergence != nil {
+				return divergence
 			}
 
 		case opWait:
@@ -1466,6 +1393,94 @@ type ww06ReplayStep struct {
 	seed int64
 	step int
 	ops  []ww06Op
+}
+
+func (r ww06ReplayStep) register(ctx context.Context, store *Store, owner Owner, model *ww06RefModel, sess *ww06RefSession, now time.Time, op ww06Op) *ww06Divergence {
+	sid := owner.SessionID
+	cond := awaitstore.Condition{Kind: ConditionProcessDone}
+	if !op.Repeat {
+		cond.Handles = []string{fmt.Sprintf("cmd-%d-%d", r.seed, r.step)}
+	}
+	rcpt, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Delivery:   DeliveryMode(op.Delivery),
+		Repeat:     op.Repeat,
+		ExpiresAt:  now.Add(time.Duration(op.LifetimeSec) * time.Second),
+		Conditions: []awaitstore.Condition{cond},
+	})
+
+	live, slots := model.counts(sess)
+	switch {
+	case sess.Stopped:
+		if !errors.Is(err, ErrSessionStopped) {
+			return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("register while stopped: got err=%v, want ErrSessionStopped", err), Choices: r.ops, SourceFacts: map[string]any{"session": sid}}
+		}
+	case live >= MaxLiveExplicitWatches || slots >= MaxTotalExplicitSlots:
+		var capErr *CapacityError
+		if !errors.As(err, &capErr) {
+			return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("register at cap (live=%d slots=%d): got err=%v, want CapacityError", live, slots, err), Choices: r.ops, SourceFacts: map[string]any{"session": sid, "live": live, "slots": slots}}
+		}
+	default:
+		if err != nil {
+			return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("unexpected register error: %v", err), Choices: r.ops, SourceFacts: map[string]any{"session": sid}}
+		}
+		wantHandle := fmt.Sprintf("watch-%d", sess.NextSeq)
+		sess.NextSeq++
+		if rcpt.Handle != wantHandle {
+			return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("handle=%q want=%q", rcpt.Handle, wantHandle), Choices: r.ops, SourceFacts: map[string]any{"session": sid}}
+		}
+		sess.Watches = append(sess.Watches, &ww06RefWatch{
+			Handle:       rcpt.Handle,
+			WatchID:      rcpt.WatchID,
+			SessionID:    sid,
+			Delivery:     DeliveryMode(op.Delivery),
+			Repeat:       op.Repeat,
+			ExpiresAt:    model.Now.Add(time.Duration(op.LifetimeSec) * time.Second),
+			State:        StateLive,
+			SeenOccs:     map[string]bool{},
+			DeliveredOcc: map[string]bool{},
+		})
+	}
+	return nil
+}
+
+func (r ww06ReplayStep) publish(ctx context.Context, store *Store, model *ww06RefModel, sess *ww06RefSession, op ww06Op) *ww06Divergence {
+	w := sess.Watches[op.WatchSlot%len(sess.Watches)]
+	_, inserted, err := store.RecordMatch(ctx, w.WatchID, MatchInput{
+		SourceKind:   ConditionProcessDone,
+		OccurrenceID: op.OccurrenceID,
+		Outcome:      "satisfied",
+		Evidence:     map[string]any{"occ": op.OccurrenceID},
+	}, nil)
+	if err != nil {
+		return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("RecordMatch error: %v", err), Choices: r.ops, SourceFacts: map[string]any{"watch": w.Handle}}
+	}
+
+	wantInsert := !sess.Stopped && w.State == StateLive && !w.SeenOccs[op.OccurrenceID]
+	if inserted != wantInsert {
+		return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("RecordMatch inserted=%v want=%v (stopped=%v state=%s dup=%v)", inserted, wantInsert, sess.Stopped, w.State, w.SeenOccs[op.OccurrenceID]), Choices: r.ops, SourceFacts: map[string]any{"watch": w.Handle, "occ": op.OccurrenceID}}
+	}
+	if wantInsert {
+		w.SeenOccs[op.OccurrenceID] = true
+		w.PendingOccs = append(w.PendingOccs, op.OccurrenceID)
+		if !w.Repeat {
+			w.State = StateTerminal
+			w.Outcome = OutcomeCompleted
+		}
+		settledLease := false
+		if sess.Lease.Active {
+			for _, h := range sess.Lease.SelectedHandles {
+				if h == w.Handle {
+					settledLease = model.settleSelectedLeaseIfReady(sess)
+					break
+				}
+			}
+		}
+		if !settledLease && w.Delivery == DeliveryWake {
+			model.tryAmbientWake(sess)
+		}
+	}
+	return nil
 }
 
 func (r ww06ReplayStep) collect(ctx context.Context, store *Store, owner Owner, sess *ww06RefSession, commit bool) *ww06Divergence {

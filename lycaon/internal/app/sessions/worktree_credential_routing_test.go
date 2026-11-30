@@ -101,51 +101,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		t.Fatalf("expected escaping path rejection, got %v", err)
 	}
 
-	prevConfigure := f.Configure
-	f.Configure = func(tc *tools.ToolContext) {
-		if prevConfigure != nil {
-			prevConfigure(tc)
-		}
-		tc.Effects.CredentialFiles = files
-		tc.Source.OutsideRoot = projectroot.OutsideRef(outsideRootID)
-		tc.Files.GrantedWriteRoots = []string{siblingWT, unrelatedDir}
-	}
-
-	f.Runtime.Executor.Boundary.SetSessionWriteRootOverlay(func(context.Context, string, string) []string {
-		return []string{siblingWT, unrelatedDir}
-	})
-	releaseGrant := projectpaths.SetGrantedAccessSource(func(_, _, abs string, _ bool) (projectpaths.Access, bool) {
-		for _, allowed := range []string{siblingWT, unrelatedDir} {
-			if rel, relErr := filepath.Rel(allowed, abs); relErr == nil && (rel == "." || filepath.IsLocal(rel)) {
-				return projectpaths.Access{Path: allowed, Tree: true}, true
-			}
-		}
-		return projectpaths.Access{}, false
-	})
-	t.Cleanup(releaseGrant)
-
-	procCatalog := sourcecatalog.Process()
-	searches, err := search.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary, Literals: procCatalog.Literals}, f.Recorder, nil)
-	testutil.FailErr(t, "new search owners", err)
-	searches.Catalog = procCatalog
-	f.Runtime.Owners = func(_ tools.ToolContext, _ *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-		programSearch := *searches
-		programSearch.Revisions.Memory = memory
-		programSearch.Admission = admission
-		s := &programSearch
-		natives := map[string]command.NativeOperation{}
-		for _, name := range s.Commands() {
-			tool, _ := s.Operation(name)
-			natives[name] = command.NativeOperation{Tool: tool, Prepare: func(_ context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, prepErr := s.Prepare(paths, dispatch, request)
-				if prepErr != nil {
-					return command.NativePrepared{}, prepErr
-				}
-				return command.NativePrepared{Mode: search.EffectMode(prepared.Argv), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
-			}}
-		}
-		return command.ProgramOwners{Natives: natives}, nil
-	}
+	wireSiblingSearchTest(t, f, files, outsideRootID, siblingWT, unrelatedDir)
 
 	callStdout := func(cmdLine string) string {
 		t.Helper()
@@ -247,6 +203,55 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	}
 
 	assertPrimaryCredentialRefresh(t, f, writeTool, files, &scanMu, &scannedPaths, primary, unrelatedDir)
+}
+
+func wireSiblingSearchTest(t *testing.T, f *programtest.Fixture, files *credentialFiles, outsideRootID, siblingWT, unrelatedDir string) {
+	t.Helper()
+	prevConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		if prevConfigure != nil {
+			prevConfigure(tc)
+		}
+		tc.Effects.CredentialFiles = files
+		tc.Source.OutsideRoot = projectroot.OutsideRef(outsideRootID)
+		tc.Files.GrantedWriteRoots = []string{siblingWT, unrelatedDir}
+	}
+
+	f.Runtime.Executor.Boundary.SetSessionWriteRootOverlay(func(context.Context, string, string) []string {
+		return []string{siblingWT, unrelatedDir}
+	})
+	releaseGrant := projectpaths.SetGrantedAccessSource(func(_, _, abs string, _ bool) (projectpaths.Access, bool) {
+		for _, allowed := range []string{siblingWT, unrelatedDir} {
+			if rel, relErr := filepath.Rel(allowed, abs); relErr == nil && (rel == "." || filepath.IsLocal(rel)) {
+				return projectpaths.Access{Path: allowed, Tree: true}, true
+			}
+		}
+		return projectpaths.Access{}, false
+	})
+	t.Cleanup(releaseGrant)
+
+	procCatalog := sourcecatalog.Process()
+	searches, err := search.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary, Literals: procCatalog.Literals}, f.Recorder, nil)
+	testutil.FailErr(t, "new search owners", err)
+	searches.Catalog = procCatalog
+	f.Runtime.Owners = func(_ tools.ToolContext, _ *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		programSearch := *searches
+		programSearch.Revisions.Memory = memory
+		programSearch.Admission = admission
+		s := &programSearch
+		natives := map[string]command.NativeOperation{}
+		for _, name := range s.Commands() {
+			tool, _ := s.Operation(name)
+			natives[name] = command.NativeOperation{Tool: tool, Prepare: func(_ context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, prepErr := s.Prepare(paths, dispatch, request)
+				if prepErr != nil {
+					return command.NativePrepared{}, prepErr
+				}
+				return command.NativePrepared{Mode: search.EffectMode(prepared.Argv), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+			}}
+		}
+		return command.ProgramOwners{Natives: natives}, nil
+	}
 }
 
 func siblingCredentialWorkspaces(t *testing.T, primary string) (string, string) {
