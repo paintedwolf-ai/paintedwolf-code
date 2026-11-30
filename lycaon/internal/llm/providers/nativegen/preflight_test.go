@@ -85,7 +85,7 @@ func TestMeasuredWarningAdmissionRemainsRevisionAndWindowBound(t *testing.T) {
 	testutil.FailErr(t, "identify test artifact", err)
 	const peak = 1 << 30
 	const margin = 2 << 30
-	r.warningEnvelopes = []warningEnvelope{{Artifact: artifact, PrefillChunk: r.config.PrefillChunk, MaxContext: 4096, PeakBytes: peak, MarginBytes: margin}}
+	r.memoryEnvelopes = []memoryEnvelope{{Artifact: artifact, PrefillChunk: r.config.PrefillChunk, MaxContext: 4096, PeakBytes: peak, MarginBytes: margin}}
 	if r.warningFor(artifact, 4097) != nil || r.warningFor("different revision", 5) != nil {
 		t.Fatal("warning envelope escaped its calibrated domain")
 	}
@@ -100,12 +100,12 @@ func TestMeasuredWarningAdmissionRemainsRevisionAndWindowBound(t *testing.T) {
 		t.Fatalf("warning admission: %q, window=%d", result.Content, r.ContextWindow())
 	}
 	available--
-	if _, _, err := r.loadBudget(&r.warningEnvelopes[0], 0); !errors.Is(err, inference.ErrCapacity) {
+	if _, _, err := r.loadBudget(&r.memoryEnvelopes[0], 0); !errors.Is(err, inference.ErrCapacity) {
 		t.Fatalf("accepted cold warning load below margin: %v", err)
 	}
 	available = 8 << 30
 	pressure = inference.PressureCritical
-	if _, _, err := r.loadBudget(&r.warningEnvelopes[0], 0); !errors.Is(err, inference.ErrCapacity) {
+	if _, _, err := r.loadBudget(&r.memoryEnvelopes[0], 0); !errors.Is(err, inference.ErrCapacity) {
 		t.Fatalf("critical load: %v", err)
 	}
 }
@@ -118,7 +118,7 @@ func TestWindowFitsActualRequestAndDefersUncalibratedWarningSize(t *testing.T) {
 	if window != 29440 {
 		t.Fatalf("rounded context=%d", window)
 	}
-	_, err = r.loadWindow(29440, &warningEnvelope{MaxContext: 16384}, true)
+	_, err = r.loadWindow(29440, &memoryEnvelope{MaxContext: 16384}, true)
 	var transient *liveLoadError
 	if !errors.As(err, &transient) || errors.Is(err, ErrContextCapacityExceeded) {
 		t.Fatalf("warning-only ceiling became permanent: %v", err)

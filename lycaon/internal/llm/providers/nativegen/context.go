@@ -9,11 +9,11 @@ import (
 )
 
 type windowRequest struct {
-	minimum int
-	reuse   bool
+	minimum    int
+	reuseLimit int
 }
 
-func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64, request windowRequest, warning *warningEnvelope, underWarning bool) (command, error) {
+func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64, request windowRequest, warning *memoryEnvelope, underWarning bool) (command, error) {
 	highest, err := p.loadWindow(request.minimum, warning, underWarning)
 	if err != nil {
 		return command{}, err
@@ -21,11 +21,14 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 	minimum := min(4096, highest)
 	if request.minimum > 0 {
 		minimum = highest
-		if request.reuse && warning != nil {
+		reuseLimit := request.reuseLimit
+		if underWarning && warning != nil {
+			reuseLimit = min(reuseLimit, warning.MaxContext)
+		}
+		if reuseLimit > minimum {
 			// Keep a small amount of room for tool results and follow-up turns
 			// within the calibrated limit. Inspect still checks the real plan.
-			highest = min(((minimum+4095)/4096)*4096, warning.MaxContext, p.config.ContextLimit)
-			highest = max(minimum, highest)
+			highest = min(((minimum+4095)/4096)*4096, reuseLimit, p.config.ContextLimit)
 		}
 	}
 	limits := command{Method: "inspect", ContextTokens: highest, PrefillChunk: p.config.PrefillChunk}
@@ -113,7 +116,7 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 
 // Explicit warming probes the largest feasible context. A measured request uses
 // its own rounded window because touching weights can change pressure before prefill.
-func (p *Runtime) loadWindow(requested int, warning *warningEnvelope, underWarning bool) (int, error) {
+func (p *Runtime) loadWindow(requested int, warning *memoryEnvelope, underWarning bool) (int, error) {
 	highest := p.config.ContextLimit
 	if requested > highest {
 		return 0, ErrContextCapacityExceeded
@@ -180,7 +183,7 @@ func (p *Runtime) liveLoadBudget() (uint64, error) {
 	return available, err
 }
 
-func (p *Runtime) loadBudget(warning *warningEnvelope, resident uint64) (uint64, bool, error) {
+func (p *Runtime) loadBudget(warning *memoryEnvelope, resident uint64) (uint64, bool, error) {
 	if !p.config.UnifiedMemory || (p.config.SystemMemory == nil && p.config.Backend != "mlx") {
 		return math.MaxUint64, false, nil
 	}
@@ -209,7 +212,7 @@ func (p *Runtime) loadBudget(warning *warningEnvelope, resident uint64) (uint64,
 	return memory.AvailableBytes - min(memory.AvailableBytes, margin), memory.Pressure == inference.PressureWarning, nil
 }
 
-func (p *Runtime) checkLiveMemory(plan resourcePlan, warning *warningEnvelope) error {
+func (p *Runtime) checkLiveMemory(plan resourcePlan, warning *memoryEnvelope) error {
 	available, underWarning, err := p.loadBudget(warning, 0)
 	if err != nil {
 		return atMemoryPhase(err, "load", plan.HostReservationBytes+plan.DeviceReservationBytes)

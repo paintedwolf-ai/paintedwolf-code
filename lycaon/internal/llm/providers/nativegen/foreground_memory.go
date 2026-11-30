@@ -37,12 +37,15 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			release()
 			return nil, nil, nil, fmt.Errorf("%w: need %d tokens, supported window %d", ErrContextCapacityExceeded, minimum, p.config.ContextLimit)
 		}
-		var warning *warningEnvelope
+		request := windowRequest{minimum: minimum}
+		var reuse, warning *memoryEnvelope
 		if priority == inference.Foreground {
-			warning = p.warningFor(prepared.artifact, minimum)
+			reuse, warning = p.envelopesFor(prepared.artifact, minimum)
+			if reuse != nil && !a.exactWindow {
+				request.reuseLimit = reuse.MaxContext
+			}
 		}
 		phase := "cold_load"
-		request := windowRequest{minimum: minimum, reuse: warning != nil && !a.exactWindow}
 		err = p.ensureWindow(work, model, "", request, prepared.artifact, warning)
 		var capacity *liveLoadError
 		if err == nil {
@@ -79,7 +82,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 				}
 			}
 		}
-		if request.reuse && errors.As(err, &capacity) && capacity.window > (minimum+255)/256*256 {
+		if request.reuseLimit > 0 && errors.As(err, &capacity) && capacity.window > (minimum+255)/256*256 {
 			// OS headroom or app reservations can change after inspection.
 			// Retry the exact minimum without waiting for optional cache space.
 			a.exactWindow = true
@@ -100,7 +103,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 	}
 }
 
-func (a *requestAdmission) pauseAfterLoad(ctx context.Context, p *Runtime, release func(), capacity *liveLoadError, warning *warningEnvelope) error {
+func (a *requestAdmission) pauseAfterLoad(ctx context.Context, p *Runtime, release func(), capacity *liveLoadError, warning *memoryEnvelope) error {
 	a.logWait(ctx, p, capacity, capacity, warning)
 	prior := p.readiness.Load()
 	waiting := p.publishWaitingForMemory(capacity)
@@ -118,7 +121,7 @@ func (a *requestAdmission) pauseAfterLoad(ctx context.Context, p *Runtime, relea
 	}
 }
 
-func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(), reason error, capacity *liveLoadError, warning *warningEnvelope) error {
+func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(), reason error, capacity *liveLoadError, warning *memoryEnvelope) error {
 	a.logWait(ctx, p, capacity, reason, warning)
 	prior := p.readiness.Load()
 	waiting := p.publishWaitingForMemory(reason)
@@ -149,7 +152,7 @@ var ErrMemoryPressureTimeout = errors.New("native generation: memory is still bu
 var ErrSelectionChanged = errors.New("native generation: model selection changed while waiting for memory")
 var ErrMemoryProbe = errors.New("native generation: macOS memory headroom is unavailable")
 
-func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, capacity *liveLoadError, deadline time.Time, warning *warningEnvelope) error {
+func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, capacity *liveLoadError, deadline time.Time, warning *memoryEnvelope) error {
 	ticks := time.NewTicker(time.Second)
 	defer ticks.Stop()
 	timer := time.NewTimer(time.Until(deadline))
