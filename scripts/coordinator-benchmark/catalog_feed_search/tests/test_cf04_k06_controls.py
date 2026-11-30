@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, redirect_stdout
+import io
 import json
 from pathlib import Path
 import sqlite3
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -44,7 +46,8 @@ class K06Fixture:
     def attach_root(self, project_id, path, *, label):
         if "attach" in self.faults:
             return reply({"code": "not_attached"}, 409)
-        self.roots.append({"id": "second", "path": str(path), "label": label, "is_primary": False})
+        root_id = "second" if len(self.roots) == 1 else f"root-{len(self.roots) + 1}"
+        self.roots.append({"id": root_id, "path": str(path), "label": label, "is_primary": False})
         return reply({"roots": self.roots}, 201)
 
     def update_root(self, project_id, root_id, **update):
@@ -173,3 +176,66 @@ class TestK06Custody(unittest.TestCase):
                 result = self.run_scenario(frozenset({fault}))
                 self.assertEqual(result["verdict"], "DEFECT")
                 self.assertIn(code, {entry["code"] for entry in result["defects"]})
+
+
+    def test_main_writes_evidence_and_returns_the_observed_verdict(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                binary = root / "pw"
+                binary.write_bytes(b"fixture runtime")
+                fixtures = []
+                stopped = []
+
+                def start(engine_bin, work_dir, *, cwd):
+                    self.assertEqual((engine_bin, cwd), (binary, root))
+                    work_dir.mkdir()
+                    faults = frozenset({"export-empty"}) if fail else frozenset()
+                    fixture = K06Fixture(work_dir, faults)
+                    fixtures.append(fixture)
+                    return SimpleNamespace(
+                        url="http://127.0.0.1:1234", token="fixture", db_path=fixture.database,
+                        launch_receipt=lambda: {"test_fixture": True},
+                        stop=lambda: stopped.append(True),
+                    )
+
+                scenarios = [
+                    k06.K06InstanceSpec(k06.ReplaySelector("fixture", "K06", 0), 3, 1, True, False, True, True, False),
+                    k06.K06InstanceSpec(k06.ReplaySelector("fixture", "K06", 1), 3, 1, False, True, True, True, False),
+                    k06.K06InstanceSpec(k06.ReplaySelector("fixture", "K06", 2), 2, 1, False, False, True, True, True),
+                ]
+                out_dir = root / "evidence"
+                stream = io.StringIO()
+                with (
+                    patch.object(k06, "start_sidecar", side_effect=start),
+                    patch.object(k06, "CF04SidecarClient", side_effect=lambda *_: fixtures[-1]),
+                    patch.object(k06, "collect_run_provenance", return_value=SimpleNamespace(to_dict=lambda: {"test_fixture": True})),
+                    patch.object(k06, "generate_k06_spec", side_effect=scenarios),
+                    patch.object(k06, "wait_catalog_settled"),
+                    redirect_stdout(stream),
+                ):
+                    code = k06.main([
+                        "--engine-bin", str(binary), "--d1-worktree", str(root),
+                        "--repo-root", str(root), "--out-dir", str(out_dir), "--seed", "fixture",
+                        "--instances", "3",
+                    ])
+                self.assertEqual(code, 1 if fail else 0)
+                self.assertEqual(stopped, [True])
+                self.assertEqual(len(fixtures[0].removals), 8)
+                self.assertEqual(fixtures[0].worker_reads, 5)
+                self.assertEqual(fixtures[0].retired_reads, 2)
+                self.assertFalse(fixtures[0].root.exists())
+                report = json.loads((out_dir / "k06_results.json").read_text())
+                self.assertEqual((report["generated_executed"], report["edges_executed"]), (3, 5))
+                summary = json.loads(stream.getvalue())
+                self.assertEqual(summary["generated_failed"] + summary["edges_failed"], 8 if fail else 0)
+                manifest = json.loads((out_dir / "manifest.json").read_text())
+                self.assertEqual(manifest["artifacts"]["k06_results"]["path"], "k06_results.json")
+                self.assertIn("--instances", manifest["replay_command"])
+                self.assertTrue((out_dir / "SHA256SUMS.txt").is_file())
+                if fail:
+                    first = json.loads((out_dir / "k06_shrunk_failure.json").read_text())
+                    self.assertEqual(first["shrunk_minimal_repro"]["name"], "K06-inst-000")
+                    self.assertEqual(manifest["summary"]["defect_counts"], {"export_root_evidence_missing": 8})
+                else:
+                    self.assertFalse((out_dir / "k06_shrunk_failure.json").exists())

@@ -920,7 +920,7 @@ def main(argv: list[str] | None = None) -> int:
             sort_keys=True,
         )
     )
-    return 0
+    return 1 if report["generated_failed"] or report["edges_failed"] else 0
 
 
 if __name__ == "__main__":  # pragma: no cover
