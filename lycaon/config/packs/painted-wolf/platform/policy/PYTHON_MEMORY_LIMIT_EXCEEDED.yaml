@@ -1,0 +1,17 @@
+spec_version: "1.0"
+id: PYTHON_MEMORY_LIMIT_EXCEEDED
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "PYTHON_MEMORY_LIMIT_EXCEEDED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:python_runtime_stop
+message: Python reached its memory limit
+what: The Python execution stopped at its memory limit.
+fix: Process a smaller portion of the input at a time.
+x-paintedwolf-scenarios:
+  - id: python-runtime-stop
+    vars:
+      tool: python
