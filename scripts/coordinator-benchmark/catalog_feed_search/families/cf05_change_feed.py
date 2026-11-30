@@ -619,17 +619,30 @@ def run_f03_instance(
     # Attach project and DO NOT wait for catalog settlement!
     project_id, root_ids = client.driver.attach_project([root_dir])
     root_id = root_ids[0]
+
+    def discovery_complete() -> bool | None:
+        index = client.driver.get_source_index(project_id)
+        for coverage in index.get("coverage") or ():
+            if isinstance(coverage, dict) and coverage.get("root_id") == root_id:
+                value = coverage.get("discovery_complete")
+                return value if isinstance(value, bool) else None
+        return None
+
     try:
         # Immediately open SSE stream and editor tab, then run outside edits during first walk
         sub = LiveSSESubscriber(client.base_url, client.token, project_id=project_id, client_id=f"f03-{case.case_id}")
         sub.start()
         try:
-            sub.wait_ready(max_wait_s=5.0)
+            if not sub.wait_ready(max_wait_s=5.0):
+                return CaseOutcome(case.case_id, "F03", case.is_edge, "UNKNOWN", "SSE readiness failed", [],
+                                   int((time.monotonic() - t0) * 1000), {})
             doc = client.open_editor_document(project_id, root_id, case.open_tab_path, client_id=f"f03-{case.case_id}")
             doc_id = str(doc.get("id") or "")
 
             runner = ChangeRunner()
+            complete_before = discovery_complete()
             write_log = runner.run(root_dir, case.change_script)
+            complete_after = discovery_complete()
             expected_tab_bytes = (root_dir / case.open_tab_path).read_bytes()
             expected_tab_sha = hashlib.sha256(expected_tab_bytes).hexdigest()
 
@@ -660,13 +673,18 @@ def run_f03_instance(
         if not tab_matched:
             reasons.append("open editor tab did not reflect outside edit during first walk")
 
-        verdict = "PASS" if not reasons else "DEFECT"
+        during_first_walk = complete_before is False and complete_after is False
+        verdict, reason = "PASS", ""
+        if reasons:
+            verdict, reason = "DEFECT", "; ".join(reasons)
+        elif not during_first_walk:
+            verdict, reason = "UNKNOWN", "first-walk overlap was not observed around the outside edit"
         return CaseOutcome(
             case_id=case.case_id,
             family="F03",
             is_edge=case.is_edge,
             verdict=verdict,
-            reason="; ".join(reasons),
+            reason=reason,
             declared_gaps=[],
             elapsed_ms=int((time.monotonic() - t0) * 1000),
             details={
@@ -674,6 +692,9 @@ def run_f03_instance(
                 "tab_matched": tab_matched,
                 "tab_in_history": tab_in_history,
                 "sse_frames": len(frames),
+                "discovery_complete_before": complete_before,
+                "discovery_complete_after": complete_after,
+                "during_first_walk": during_first_walk,
                 "reconcile": cat_details,
             },
         )
@@ -755,7 +776,9 @@ def run_f04_instance(
             time.sleep(0.35)
             sentinel.write_bytes(f"f04 drain {case.case_id}\n".encode("utf-8"))
             frames, drained = sub.wait_for_frames(
-                lambda fs: _has_matching_change(fs[baseline_idx:], project_id, root_id, DRAIN_SENTINEL_REL_PATH),
+                lambda fs: _has_matching_change(
+                    fs[baseline_idx:], project_id, root_id, DRAIN_SENTINEL_REL_PATH, allow_resync=False,
+                ),
                 max_wait_s=10.0,
             )
         finally:
@@ -770,7 +793,7 @@ def run_f04_instance(
             if not isinstance(data, dict) or str(data.get("project_id") or "") != project_id:
                 continue
             for ch in data.get("changes") or []:
-                if not isinstance(ch, dict):
+                if not isinstance(ch, dict) or str(ch.get("root_id") or root_id) != root_id:
                     continue
                 p = str(ch.get("path") or "").removeprefix("./")
                 if p and p != DRAIN_SENTINEL_REL_PATH:
@@ -779,7 +802,7 @@ def run_f04_instance(
         walk_resp = client.get_source_walk_all(project_id)
         effect_counts: Counter[str] = Counter()
         for wf in walk_resp.get("files") or []:
-            if not isinstance(wf, dict):
+            if not isinstance(wf, dict) or str(wf.get("root_id") or root_id) != root_id:
                 continue
             p = str(wf.get("path") or "").removeprefix("./")
             if p != DRAIN_SENTINEL_REL_PATH:
@@ -799,16 +822,20 @@ def run_f04_instance(
             got_eff = effect_counts.get(path, 0)
             if got_eff > want_eff:
                 defects.append(f"duplicate effect for {path}: got={got_eff} want={want_eff}")
-            elif got_eff == 0:
-                defects.append(f"missing effect in source/walk for {path}: got=0 want={want_eff}")
+            elif got_eff < want_eff:
+                defects.append(f"missing effect in source/walk for {path}: got={got_eff} want={want_eff}")
 
-        verdict = "PASS" if not defects else "DEFECT"
+        verdict, reason = "PASS", ""
+        if defects:
+            verdict, reason = "DEFECT", "; ".join(defects)
+        elif not drained:
+            verdict, reason = "UNKNOWN", "no exact sentinel change observed after mutation"
         return CaseOutcome(
             case_id=case.case_id,
             family="F04",
             is_edge=case.is_edge,
             verdict=verdict,
-            reason="; ".join(defects),
+            reason=reason,
             declared_gaps=[],
             elapsed_ms=int((time.monotonic() - t0) * 1000),
             details={
@@ -926,7 +953,7 @@ def run_f05_instance(
                     f.get("topic") == "source_changed"
                     and isinstance(f.get("data"), dict)
                     and str(f["data"].get("project_id") or "") == project_id
-                    and (f["data"].get("git_changed") is True or f["data"].get("resync") is True)
+                    and f["data"].get("git_changed") is True
                     for f in fs[baseline_idx:]
                 ),
                 max_wait_s=10.0,
@@ -1021,10 +1048,10 @@ def run_f06_instance(
                     project_id=project_id,
                     client_id=f"f06-{case.case_id}-c{cidx}",
                 )
+                subs.append(s)
                 s.start()
                 if not s.wait_ready(max_wait_s=10.0):
                     return CaseOutcome(case.case_id, "F06", case.is_edge, "UNKNOWN", f"client {cidx} SSE failed", [], int((time.monotonic() - t0) * 1000), {})
-                subs.append(s)
 
             defects: list[str] = []
             # 1. Test stale/invalid cursor continuity gap
@@ -1036,10 +1063,10 @@ def run_f06_instance(
                     after="invalid-stale-cursor.badmac",
                     client_id=f"f06-{case.case_id}-stale",
                 )
-                if stale_status != 409:
+                err_obj = stale_body.get("error") if isinstance(stale_body.get("error"), dict) else stale_body
+                if stale_status != 409 or err_obj.get("code") != "event_replay_unavailable":
                     defects.append(f"stale cursor returned HTTP {stale_status}, want 409 event_replay_unavailable")
                 else:
-                    err_obj = stale_body.get("error") if isinstance(stale_body.get("error"), dict) else stale_body
                     details_obj = err_obj.get("details") if isinstance(err_obj, dict) else {}
                     if isinstance(details_obj, dict):
                         fresh_cursor = str(details_obj.get("event_cursor") or "")
@@ -1072,10 +1099,10 @@ def run_f06_instance(
                     client_id=f"f06-{case.case_id}-reopened",
                     after=fresh_cursor,
                 )
+                subs[-1] = reopened
                 reopened.start()
                 if not reopened.wait_ready(max_wait_s=10.0):
                     defects.append("reopened surface failed to reconnect")
-                subs[-1] = reopened
 
             # 3. Perform drop/reconnect cycles mid-burst
             drops_done = 0
@@ -1092,6 +1119,7 @@ def run_f06_instance(
                     client_id=f"f06-{case.case_id}-c{victim_idx}-r{d}",
                     after=cursor,
                 )
+                subs[victim_idx] = reconn
                 reconn.start()
                 if not reconn.wait_ready(max_wait_s=10.0):
                     # If cursor expired (409), reconnect fresh (revalidation)
@@ -1103,12 +1131,12 @@ def run_f06_instance(
                             project_id=project_id,
                             client_id=f"f06-{case.case_id}-c{victim_idx}-r{d}-fresh",
                         )
+                        subs[victim_idx] = reconn
                         reconn.start()
                         if not reconn.wait_ready(max_wait_s=10.0):
                             defects.append(f"reconnect fresh failed on drop {d}")
                     else:
                         defects.append(f"reconnect failed on drop {d}: status={reconn.http_status}")
-                subs[victim_idx] = reconn
                 drops_done += 1
 
             # Final sentinel write — ALL currently connected subscribers must wake!
@@ -1117,7 +1145,7 @@ def run_f06_instance(
             wakes_per_client: list[int] = []
             for idx_s, s in enumerate(subs):
                 fs, ok_w = s.wait_for_frames(
-                    lambda frames: _has_matching_change(frames, project_id, root_id, "final_wake.txt"),
+                    lambda frames: _has_matching_change(frames, project_id, root_id, "final_wake.txt", allow_resync=False),
                     max_wait_s=10.0,
                 )
                 wakes_per_client.append(len(fs))

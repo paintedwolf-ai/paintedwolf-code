@@ -33,6 +33,8 @@ def _has_matching_change(
     project_id: str,
     root_id: str,
     rel_path: str,
+    *,
+    allow_resync: bool = True,
 ) -> bool:
     for frame in frames:
         if frame.get("topic") != "source_changed":
@@ -40,7 +42,7 @@ def _has_matching_change(
         data = frame.get("data")
         if not isinstance(data, dict) or str(data.get("project_id") or "") != project_id:
             continue
-        if data.get("resync") is True:
+        if allow_resync and data.get("resync") is True:
             return True
         for ch in data.get("changes") or []:
             if (
