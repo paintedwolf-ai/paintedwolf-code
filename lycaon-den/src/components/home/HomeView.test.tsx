@@ -25,8 +25,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function reflectStartedMode(mode: SessionMode) {
-  setAppStateSnapshot({ ...getAppStateSnapshot(), chat: { lastStartedMode: mode } });
+function setDefaultMode(mode: SessionMode) {
+  setAppStateSnapshot({ ...getAppStateSnapshot(), chat: { defaultSessionMode: mode } });
   syncChatPrefsFromSnapshot();
 }
 
@@ -104,11 +104,8 @@ describe("HomeView missing provider config", () => {
 });
 
 describe("HomeView draft materialization", () => {
-  it("submits and keeps Ask, and an untouched Home uses it on its next show", async () => {
-    const onSubmitIdea = vi.fn((draft: HomeIdeaDraft) => {
-      reflectStartedMode(draft.mode);
-      return true;
-    });
+  it("resets Home to the configured mode after sending an idea", async () => {
+    const onSubmitIdea = vi.fn((_draft: HomeIdeaDraft) => true);
     const [presence, setPresence] = createSignal<ResidentPresence>("active");
     render(() => <ResidentPresenceProvider presence={presence()}>
       <HomeView summaries={[]} section="recents" registry={loaded(null)} {...homeHandlers} onSubmitIdea={onSubmitIdea} />
@@ -119,20 +116,20 @@ describe("HomeView draft materialization", () => {
     fireEvent.input(input, { target: { value: "First question" } });
     fireEvent.click(screen.getByTestId("home-idea-send"));
     await vi.waitFor(() => expect(input.value).toBe(""));
-    expect(ask.getAttribute("aria-checked")).toBe("true");
+    expect(ask.getAttribute("aria-checked")).toBe("false");
     fireEvent.input(input, { target: { value: "Second question" } });
     fireEvent.click(screen.getByTestId("home-idea-send"));
     await vi.waitFor(() => expect(input.value).toBe(""));
-    expect(onSubmitIdea.mock.calls.map(([draft]) => draft.mode)).toEqual(["ask", "ask"]);
+    expect(onSubmitIdea.mock.calls.map(([draft]) => draft.mode)).toEqual(["ask", "agent"]);
 
     setPresence("idle");
-    reflectStartedMode("agent");
+    setDefaultMode("ask");
     setPresence("active");
-    expect(screen.getByRole("radio", { name: "Agent" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "Ask" }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("retains a typed Home draft across preference changes and a rejected send", async () => {
-    reflectStartedMode("ask");
+    setDefaultMode("ask");
     const [presence, setPresence] = createSignal<ResidentPresence>("active");
     const [submitting, setSubmitting] = createSignal(false);
     const onSubmitIdea = vi.fn((_draft: HomeIdeaDraft) => false);
@@ -144,7 +141,7 @@ describe("HomeView draft materialization", () => {
     expect(ask.getAttribute("aria-checked")).toBe("true");
     fireEvent.input(input, { target: { value: "Keep this draft" } });
     setPresence("idle");
-    reflectStartedMode("agent");
+    setDefaultMode("agent");
     setPresence("active");
 
     setSubmitting(true);

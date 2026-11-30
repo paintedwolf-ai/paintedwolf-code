@@ -111,8 +111,8 @@ describe("session creation presentation", () => {
   });
 });
 
-function setupModeEntry(lastStartedMode: SessionMode, homeDraft = false) {
-  setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, chat: { lastStartedMode } });
+function setupModeEntry(defaultSessionMode: SessionMode, homeDraft = false) {
+  setAppStateSnapshot({ ...EMPTY_APP_STATE_V1, chat: { defaultSessionMode } });
   syncChatPrefsFromSnapshot();
   return createRoot((dispose) => {
     disposals.push(dispose);
@@ -171,7 +171,7 @@ describe("session mode at shell entry", () => {
     expect(reportError).not.toHaveBeenCalled();
   });
 
-  it("reveals Agent on a pre-armed supporting workflow when the last chat used Ask", async () => {
+  it("reveals Agent on a pre-armed supporting workflow when Ask is the default", async () => {
     const { start, observedModes, createSession, project, session, reportError } = setupModeEntry("ask");
     const workflow: WorkflowSummary = {
       id: "plan", version: "1.0.0", name: "Plan", trigger: "/plan", requires_agent: true,

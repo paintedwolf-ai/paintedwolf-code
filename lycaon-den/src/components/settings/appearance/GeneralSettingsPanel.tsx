@@ -14,6 +14,8 @@ import {
   syncDisplayPrefsFromSnapshot,
 } from "../../../settings/appearance/display-prefs.ts";
 import {
+  defaultSessionModePref,
+  saveDefaultSessionMode,
   messageTimesPref,
   saveMessageTimes,
   syncChatPrefsFromSnapshot,
@@ -181,6 +183,21 @@ export function GeneralSettingsPanel(props: Props) {
           <AppearanceSettings />
           <TypographySettings />
           <div class="den-settings-pref-group">
+            <div class="den-settings-pref-row" {...settingAnchor("default-chat-mode")}>
+              <div class="den-settings-pref-copy">
+                <span class="den-settings-pref-label">{settingLabel("default-chat-mode")}</span>
+                <p class="den-settings-hint">Choose the starting mode for new chats.</p>
+              </div>
+              <BrowseSegmented
+                class="den-settings-segmented"
+                ariaLabel={settingLabel("default-chat-mode")}
+                semantics="radio"
+                disabled={!initialized()}
+                value={defaultSessionModePref()}
+                onChange={saveDefaultSessionMode}
+                options={[{ id: "agent", label: "Agent" }, { id: "ask", label: "Ask" }]}
+              />
+            </div>
             <div class="den-settings-pref-row" {...settingAnchor("message-times")}>
               <div class="den-settings-pref-copy">
                 <span class="den-settings-pref-label">{settingLabel("message-times")}</span>

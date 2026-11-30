@@ -1,6 +1,6 @@
 import { createStore, reconcile } from "solid-js/store";
 import type { Session, SessionMode } from "../../api/types.ts";
-import { chatPrefsReady, lastStartedModePref, rememberStartedMode } from "../../settings/chat/chat-prefs.ts";
+import { chatPrefsReady, defaultSessionModePref } from "../../settings/chat/chat-prefs.ts";
 import { peekArmWorkflow } from "../workflow/pending-arm.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { applyCachedSessionMode } from "./session-chat-cache.ts";
@@ -9,7 +9,7 @@ type UpgradePhase = "sending" | "reconciling";
 type ModeIntent = {
   initial?: SessionMode;
   draft?: SessionMode;
-  admission?: { mode: SessionMode; count: number; remember: () => void };
+  admission?: { mode: SessionMode; count: number; token: symbol };
   upgrade?: UpgradePhase;
 };
 
@@ -34,7 +34,7 @@ function rootSessionFor(appStore: AppStore, sessionId: string): Session | undefi
 }
 
 function defaultModeFor(sessionId: string): SessionMode {
-  return peekArmWorkflow(sessionId)?.requires_agent ? "agent" : lastStartedModePref();
+  return peekArmWorkflow(sessionId)?.requires_agent ? "agent" : defaultSessionModePref();
 }
 
 export function captureInitialSessionMode(appStore: AppStore, sessionId: string): void {
@@ -89,30 +89,22 @@ export function beginSessionModeAdmission(appStore: AppStore, sessionId: string,
     confirm: () => confirmSessionModeAdmission(appStore, sessionId, explicit),
     finish() {},
   };
-  let remembered = false;
-  const remember = entry?.admission?.remember ?? (() => {
-    if (remembered) return;
-    remembered = true;
-    rememberStartedMode(mode);
-  });
+  const token = entry?.admission?.token ?? Symbol();
   setIntent(sessionId, {
     ...entry,
     initial: entry?.initial ?? mode,
-    admission: { mode, count: (entry?.admission?.count ?? 0) + 1, remember },
+    admission: { mode, count: (entry?.admission?.count ?? 0) + 1, token },
   });
   return {
     mode,
-    confirm() {
-      remember();
-      confirmSessionModeAdmission(appStore, sessionId, mode);
-    },
+    confirm: () => confirmSessionModeAdmission(appStore, sessionId, mode),
     finish() {
       const current = intents[sessionId];
-      if (current?.admission?.remember !== remember) return;
+      if (current?.admission?.token !== token) return;
       const { count } = current.admission;
       setIntent(sessionId, {
         ...current,
-        admission: count > 1 ? { mode, count: count - 1, remember } : undefined,
+        admission: count > 1 ? { mode, count: count - 1, token } : undefined,
       });
     },
   };

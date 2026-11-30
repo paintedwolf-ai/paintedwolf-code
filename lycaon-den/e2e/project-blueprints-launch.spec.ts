@@ -28,7 +28,7 @@ webE2e.describe("project blueprints launch", () => {
       test.setTimeout(180_000);
 
       await page.addInitScript((key) => {
-        localStorage.setItem(key, JSON.stringify({ lastStartedMode: "ask" }));
+        localStorage.setItem(key, JSON.stringify({ defaultSessionMode: "ask" }));
       }, appStateStorageSliceKey("chat"));
       await page.goto("/");
       await page.waitForFunction(

@@ -265,7 +265,7 @@ export function HomeView(props: Props) {
       batch(() => {
         if (sameText) setIdea("");
         if (sameAttachments) clearIdeaAttachments();
-        if (sameText && sameAttachments) ideaMode.accept(mode);
+        if (sameText && sameAttachments) ideaMode.clear();
       });
     } catch (cause) {
       noticeReporterFor(APP_SCOPE).reportError(cause);
