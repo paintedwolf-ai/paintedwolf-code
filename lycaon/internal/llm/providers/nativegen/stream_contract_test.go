@@ -99,7 +99,8 @@ func TestNativeVisibleTokenLimitCarriesPartialTextAndStopReason(t *testing.T) {
 
 func TestLongRepeatedSourceReachesNaturalEOS(t *testing.T) {
 	t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", "long_source")
-	provider, _ := fixtureProvider(t)
+	provider, runtime := fixtureProvider(t)
+	runtime.config.ContextLimit = 16384
 	req := modelcall.CompletionRequest{
 		Messages:  []api.Message{{Role: api.MessageRoleUser, Content: "Expand the counter program."}},
 		MaxTokens: 8192,
