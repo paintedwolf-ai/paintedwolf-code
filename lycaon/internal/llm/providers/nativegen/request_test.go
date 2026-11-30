@@ -172,3 +172,14 @@ func TestNativeProjectionOmitsCapturedThoughtWithoutMutatingHistory(t *testing.T
 		}
 	}
 }
+
+func TestNativeOrchestrationReservesOperationAllowance(t *testing.T) {
+	req := modelcall.CompletionRequest{Tools: []tools.ToolMeta{{Name: "survey_repo"}}}
+	if got := outputLimit(req); got != modelcall.OrchestrationMaxTokens {
+		t.Errorf("orchestration budget = %d", got)
+	}
+	req.MaxTokens = 512
+	if got := outputLimit(req); got != req.MaxTokens {
+		t.Errorf("explicit budget = %d", got)
+	}
+}

@@ -8,6 +8,7 @@ use std::{hint::black_box, path::Path, time::Instant};
 pub fn run(model: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let renderer = Renderer::load(model)?;
     let contract = Contract {
+        allow_thought: true,
         allowed_tools: vec![
             "command".into(),
             "request_tools".into(),

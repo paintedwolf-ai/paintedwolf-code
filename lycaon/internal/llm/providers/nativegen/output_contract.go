@@ -12,6 +12,8 @@ const protocolVersion = 2
 
 type outputContract struct {
 	AllowedTools []string `json:"allowed_tools"`
+	// The native renderer currently supplies enable_thinking=false for all requests.
+	AllowThought bool `json:"allow_thought"`
 }
 
 func requestOutputContract(req modelcall.CompletionRequest) (outputContract, error) {

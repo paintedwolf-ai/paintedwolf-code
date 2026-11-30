@@ -4,6 +4,8 @@ use crate::error::{Error, Result};
 use crate::protocol::StopReason;
 use crate::sampler::{Rng, Sampling};
 
+pub const MAX_OUTPUT_TOKENS: usize = 16_384;
+
 mod cache;
 pub mod preparation;
 
@@ -119,7 +121,7 @@ impl<B: Backend> Executor<B> {
         }
         if request.request_id <= self.last_request
             || request.prompt_tokens.is_empty()
-            || !(1..=4096).contains(&request.max_new_tokens)
+            || !(1..=MAX_OUTPUT_TOKENS).contains(&request.max_new_tokens)
             || request
                 .prompt_tokens
                 .len()
