@@ -315,6 +315,14 @@ func TestVerifyNativeEngineHandshakeFailClosed(t *testing.T) {
 		t.Fatalf("expected valid handshake to succeed, got: %v", err)
 	}
 
+	assertNativeHandshakeRejectsMismatches(t, HandshakeVerificationInput{
+		BundledManifest: m, EngineDir: engineDir, ImageDir: imgDir, ImageManifest: imgManifest,
+		ReportedIdentity: goodID, GOOS: goos, GOARCH: goarch,
+	})
+}
+
+func assertNativeHandshakeRejectsMismatches(t *testing.T, input HandshakeVerificationInput) {
+	t.Helper()
 	// 2. Every mismatch fails closed with the exact expected stage.
 	cases := []struct {
 		name      string
@@ -357,18 +365,12 @@ func TestVerifyNativeEngineHandshakeFailClosed(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			idCopy := *goodID
-			imCopy := *imgManifest
+			idCopy := *input.ReportedIdentity
+			imCopy := *input.ImageManifest
 			tc.mutate(&idCopy, &imCopy)
-			_, err := VerifyNativeEngineHandshake(HandshakeVerificationInput{
-				BundledManifest:  m,
-				EngineDir:        engineDir,
-				ImageDir:         imgDir,
-				ImageManifest:    &imCopy,
-				ReportedIdentity: &idCopy,
-				GOOS:             goos,
-				GOARCH:           goarch,
-			})
+			req := input
+			req.ImageManifest, req.ReportedIdentity = &imCopy, &idCopy
+			_, err := VerifyNativeEngineHandshake(req)
 			var ve *NativeEngineVerificationError
 			if !errors.As(err, &ve) {
 				t.Fatalf("expected NativeEngineVerificationError, got %v", err)

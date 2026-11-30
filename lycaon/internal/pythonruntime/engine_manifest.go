@@ -243,7 +243,7 @@ func LoadBundledEngineManifest() (*BundledEngineManifest, error) {
 
 // LoadBundledEngineManifestFile reads and parses a bundled-manifest.yaml file.
 func LoadBundledEngineManifestFile(path string) (*BundledEngineManifest, error) {
-	// #nosec G304 -- explicit manifest path from caller or config.
+	// #nosec G304 G703 -- The manifest is selected by trusted host configuration.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read portable python engine manifest %s: %w", path, err)

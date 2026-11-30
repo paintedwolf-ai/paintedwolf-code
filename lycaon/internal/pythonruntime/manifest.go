@@ -106,7 +106,7 @@ type DistributionSpec struct {
 
 // LoadImageManifest reads, parses, and validates an image manifest JSON file.
 func LoadImageManifest(path string) (*ImageManifest, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G703 -- The manifest is selected by trusted host configuration.
 	if err != nil {
 		return nil, fmt.Errorf("read image manifest: %w", err)
 	}
@@ -174,28 +174,9 @@ func verifyImageInternal(dir string, manifest *ImageManifest, retainWasmBytes bo
 		return nil, fmt.Errorf("resolve image dir: %w", err)
 	}
 
-	wasmPath, err := resolveInsideDir(absDir, manifest.Interpreter.WasmPath)
+	wasmPath, wasmDigest, wasmBytes, err := verifyImageInterpreter(absDir, manifest.Interpreter.WasmPath, manifest.Interpreter.WasmSHA256, retainWasmBytes)
 	if err != nil {
-		return nil, fmt.Errorf("interpreter.wasm_path: %w", err)
-	}
-	var wasmBytes []byte
-	var wasmDigest string
-	if retainWasmBytes {
-		// #nosec G304 -- wasmPath is resolved inside absDir via resolveInsideDir.
-		wasmBytes, err = os.ReadFile(wasmPath)
-		if err != nil {
-			return nil, fmt.Errorf("hash interpreter wasm: %w", err)
-		}
-		sum := sha256.Sum256(wasmBytes)
-		wasmDigest = hex.EncodeToString(sum[:])
-	} else {
-		wasmDigest, err = HashFile(wasmPath)
-		if err != nil {
-			return nil, fmt.Errorf("hash interpreter wasm: %w", err)
-		}
-	}
-	if !strings.EqualFold(wasmDigest, manifest.Interpreter.WasmSHA256) {
-		return nil, fmt.Errorf("interpreter wasm sha256 mismatch: got %s, want %s", wasmDigest, manifest.Interpreter.WasmSHA256)
+		return nil, err
 	}
 
 	stdlibPath, err := resolveInsideDir(absDir, manifest.Interpreter.StdlibPath)
@@ -325,17 +306,8 @@ func verifyImageInternal(dir string, manifest *ImageManifest, retainWasmBytes bo
 	}
 
 	if pkgRoot != "" {
-		if pkgWalkErr != nil {
-			return nil, fmt.Errorf("hash packages_root tree: %w", pkgWalkErr)
-		}
-		pkgTreeDigest := hashDigestMap(pkgFiles)
-		if !strings.EqualFold(pkgTreeDigest, manifest.PackagesTreeSHA256) {
-			return nil, fmt.Errorf("packages_root tree sha256 mismatch: got %s, want %s", pkgTreeDigest, manifest.PackagesTreeSHA256)
-		}
-		for _, dist := range manifest.Distributions {
-			if err := verifyDistributionTreeWithDigests(absDir, pkgRoot, dist, pkgFiles); err != nil {
-				return nil, err
-			}
+		if err := verifyImagePackages(absDir, pkgRoot, manifest, pkgFiles, pkgWalkErr); err != nil {
+			return nil, err
 		}
 	}
 
@@ -357,6 +329,49 @@ func verifyImageInternal(dir string, manifest *ImageManifest, retainWasmBytes bo
 		wasmSHA256: strings.ToLower(wasmDigest),
 		wasmBytes:  wasmBytes,
 	}, nil
+}
+
+func verifyImageInterpreter(absDir, relPath, expectedDigest string, retainWasmBytes bool) (string, string, []byte, error) {
+	wasmPath, err := resolveInsideDir(absDir, relPath)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("interpreter.wasm_path: %w", err)
+	}
+	var wasmBytes []byte
+	var wasmDigest string
+	if retainWasmBytes {
+		// #nosec G304 -- wasmPath is resolved inside absDir via resolveInsideDir.
+		wasmBytes, err = os.ReadFile(wasmPath)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("hash interpreter wasm: %w", err)
+		}
+		sum := sha256.Sum256(wasmBytes)
+		wasmDigest = hex.EncodeToString(sum[:])
+	} else {
+		wasmDigest, err = HashFile(wasmPath)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("hash interpreter wasm: %w", err)
+		}
+	}
+	if !strings.EqualFold(wasmDigest, expectedDigest) {
+		return "", "", nil, fmt.Errorf("interpreter wasm sha256 mismatch: got %s, want %s", wasmDigest, expectedDigest)
+	}
+	return wasmPath, wasmDigest, wasmBytes, nil
+}
+
+func verifyImagePackages(absDir, pkgRoot string, manifest *ImageManifest, pkgFiles map[string]string, pkgWalkErr error) error {
+	if pkgWalkErr != nil {
+		return fmt.Errorf("hash packages_root tree: %w", pkgWalkErr)
+	}
+	pkgTreeDigest := hashDigestMap(pkgFiles)
+	if !strings.EqualFold(pkgTreeDigest, manifest.PackagesTreeSHA256) {
+		return fmt.Errorf("packages_root tree sha256 mismatch: got %s, want %s", pkgTreeDigest, manifest.PackagesTreeSHA256)
+	}
+	for _, dist := range manifest.Distributions {
+		if err := verifyDistributionTreeWithDigests(absDir, pkgRoot, dist, pkgFiles); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func relIfInsideDir(root, p string, enabled bool) (bool, string) {
@@ -565,7 +580,7 @@ func HashFile(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err

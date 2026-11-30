@@ -3,6 +3,7 @@ package pythonruntime
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -274,20 +275,28 @@ func (r *NativeEngineRuntime) Close(_ context.Context) error {
 	return nil
 }
 
-func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*ExecutionResult, error) {
-	start := r.clock.Now()
+type nativeInvocationLease struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	lib     *pythonnative.Library
+	release func()
+}
 
+func (r *NativeEngineRuntime) admitInvocation(ctx context.Context, timeout time.Duration) (nativeInvocationLease, error) {
 	// Serialize admission against Close so no invocation can touch lib after
 	// Close begins draining, and capture lib locally for the duration of this
 	// invocation (kept alive until r.activeWG.Done()).
 	r.mu.Lock()
 	if r.closed || r.lib == nil {
 		r.mu.Unlock()
-		return nil, ErrRuntimeClosed
+		return nativeInvocationLease{}, ErrRuntimeClosed
 	}
-	execCtx, cancel := context.WithCancel(ctx)
-	if inv.Limits.Timeout > 0 {
-		execCtx, cancel = context.WithTimeout(ctx, inv.Limits.Timeout)
+	var execCtx context.Context
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		execCtx, cancel = context.WithTimeout(ctx, timeout)
+	} else {
+		execCtx, cancel = context.WithCancel(ctx)
 	}
 	r.nextExecID++
 	execSeq := r.nextExecID
@@ -299,15 +308,62 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	r.activeWG.Add(1)
 	r.mu.Unlock()
 
-	defer func() {
+	release := func() {
 		cancel()
 		r.mu.Lock()
 		delete(r.activeExecs, execSeq)
 		r.mu.Unlock()
 		r.activeWG.Done()
-	}()
+	}
+	return nativeInvocationLease{ctx: execCtx, cancel: cancel, lib: lib, release: release}, nil
+}
 
-	latch := NewStopLatch(cancel)
+func watchNativeCancellation(execCtx context.Context, inst *pythonnative.Instance) func() {
+	// Asynchronous cancellation watcher: interrupts pure CPU loops via
+	// pw_py_instance_cancel(inst) when execCtx is canceled or times out.
+	// Deferred stop runs BEFORE inst.Free() (and BEFORE activeWG.Done())
+	// so cancel is never called on a freed instance or unloaded library.
+	doneCh := make(chan struct{})
+	watcherDone := make(chan struct{})
+	var stopWatcherOnce sync.Once
+	stopWatcher := func() {
+		stopWatcherOnce.Do(func() {
+			close(doneCh)
+			<-watcherDone
+		})
+	}
+	go func() {
+		defer close(watcherDone)
+		select {
+		case <-execCtx.Done():
+			inst.Cancel()
+			ticker := time.NewTicker(1 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-doneCh:
+					return
+				case <-ticker.C:
+					inst.Cancel()
+				}
+			}
+		case <-doneCh:
+		}
+	}()
+	return stopWatcher
+}
+
+func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*ExecutionResult, error) {
+	start := r.clock.Now()
+
+	lease, err := r.admitInvocation(ctx, inv.Limits.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	defer lease.release()
+	execCtx, lib := lease.ctx, lease.lib
+
+	latch := NewStopLatch(lease.cancel)
 	latch.now = r.clock.Now
 	if inv.StopLatch != nil {
 		inv.StopLatch.RegisterSealer(func() {
@@ -323,10 +379,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	}
 	meter := NewWorkMeter(inv.Limits.MaxGuestWork, inv.Limits.MaxHostWork, inv.Limits.MaxStagedBytes, latch)
 
-	var (
-		argv []string
-		err  error
-	)
+	var argv []string
 	if r.useTrustedBootstrap {
 		cwd := normalizeGuestCWD(r.workspaceMount, inv.CWD)
 		argv, err = BuildBootstrapArgv(BootstrapConfig{
@@ -352,7 +405,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	if err != nil {
 		return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
 	}
-	defer os.RemoveAll(invScratch)
+	defer func() { _ = os.RemoveAll(invScratch) }()
 
 	var stderrCapture bytes.Buffer
 	stderrTarget := io.Writer(&stderrCapture)
@@ -393,30 +446,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	defer runtime.UnlockOSThread()
 
 	if execCtx.Err() != nil {
-		reason := "execution canceled"
-		if execCtx.Err() == context.DeadlineExceeded {
-			reason = "execution timed out"
-		}
-		latch.Trigger(TerminalStop{Code: StopCancelled, Reason: reason})
-		res := &ExecutionResult{
-			ExecutionID:     inv.ExecutionID,
-			Backend:         BackendNativeAOT,
-			EngineTag:       r.identity.EngineTag,
-			ExitCode:        1,
-			CleanCompletion: false,
-			Stop:            latch.Stop(),
-			Usage: ResourceUsage{
-				Duration: r.clock.Now().Sub(start),
-			},
-		}
-		if inv.Workspace != nil {
-			report, settleErr := inv.Workspace.Settle(context.Background(), false)
-			res.Settlement = report
-			if settleErr != nil {
-				res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement failed: %v", settleErr))
-			}
-		}
-		return res, nil
+		return r.cancelledNativeInvocation(execCtx, inv, latch, start), nil
 	}
 
 	inst, st := lib.NewInstance(pythonnative.InstanceConfig{
@@ -428,39 +458,8 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	}
 	defer inst.Free()
 
-	// Asynchronous cancellation watcher: interrupts pure CPU loops via
-	// pw_py_instance_cancel(inst) when execCtx is canceled or times out.
-	// Deferred stop runs BEFORE inst.Free() (and BEFORE activeWG.Done())
-	// so cancel is never called on a freed instance or unloaded library.
-	doneCh := make(chan struct{})
-	watcherDone := make(chan struct{})
-	var stopWatcherOnce sync.Once
-	stopWatcher := func() {
-		stopWatcherOnce.Do(func() {
-			close(doneCh)
-			<-watcherDone
-		})
-	}
-	go func() {
-		defer close(watcherDone)
-		select {
-		case <-execCtx.Done():
-			inst.Cancel()
-			ticker := time.NewTicker(1 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-doneCh:
-					return
-				case <-ticker.C:
-					inst.Cancel()
-				}
-			}
-		case <-doneCh:
-		}
-	}()
+	stopWatcher := watchNativeCancellation(execCtx, inst)
 	defer stopWatcher()
-
 	runRes := inst.Run()
 	stopWatcher()
 
@@ -506,31 +505,36 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 		res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("guest exited with %d unclosed workspace write descriptor(s)", unclosedWriteDescs))
 	}
 
-	if inv.Workspace != nil {
-		report, settleErr := inv.Workspace.Settle(context.Background(), res.CleanCompletion)
-		res.Settlement = report
-		if settleErr != nil {
-			res.CleanCompletion = false
-			res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement failed: %v", settleErr))
-		}
-		if report != nil {
-			if len(report.Conflicts) > 0 {
-				res.CleanCompletion = false
-				latch.Trigger(TerminalStop{
-					Code:   StopRevisionConflict,
-					Reason: fmt.Sprintf("workspace settlement detected %d revision conflict(s)", len(report.Conflicts)),
-				})
-				res.Stop = latch.Stop()
-				res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement revision conflicts: %d", len(report.Conflicts)))
-			}
-			if report.PartialFailure != nil {
-				res.CleanCompletion = false
-				res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement partial failure: %v", report.PartialFailure))
-			}
-		}
-	}
+	settlePythonWorkspace(execCtx, inv.Workspace, res, latch)
 
 	return res, nil
+}
+
+func (r *NativeEngineRuntime) cancelledNativeInvocation(ctx context.Context, inv Invocation, latch *StopLatch, start time.Time) *ExecutionResult {
+	reason := "execution canceled"
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		reason = "execution timed out"
+	}
+	latch.Trigger(TerminalStop{Code: StopCancelled, Reason: reason})
+	res := &ExecutionResult{
+		ExecutionID:     inv.ExecutionID,
+		Backend:         BackendNativeAOT,
+		EngineTag:       r.identity.EngineTag,
+		ExitCode:        1,
+		CleanCompletion: false,
+		Stop:            latch.Stop(),
+		Usage: ResourceUsage{
+			Duration: r.clock.Now().Sub(start),
+		},
+	}
+	if inv.Workspace != nil {
+		report, settleErr := inv.Workspace.Settle(context.WithoutCancel(ctx), false)
+		res.Settlement = report
+		if settleErr != nil {
+			res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement failed: %v", settleErr))
+		}
+	}
+	return res
 }
 
 func (r *NativeEngineRuntime) classifyNativeOutcome(

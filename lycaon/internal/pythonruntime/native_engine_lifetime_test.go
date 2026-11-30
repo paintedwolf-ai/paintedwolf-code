@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func resolveLiveNativeFixtures(t *testing.T) (imageDir, engineDir, importsJSONPath string, manifest *pythonruntime.ImageManifest, wasmBytes []byte) {
@@ -276,22 +278,104 @@ func newLiveNativeService(t *testing.T, imageDir, engineDir string) (*portablepy
 
 func TestNativeEngineServiceLifetimeConcurrentCloseAndDrain(t *testing.T) {
 	imageDir, engineDir, _, _, _ := resolveLiveNativeFixtures(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
-	t.Run("ConcurrentCloseDuringCPULoop", func(t *testing.T) {
-		svc, wsDir := newLiveNativeService(t, imageDir, engineDir)
+	t.Run("ConcurrentCloseDuringCPULoop", func(t *testing.T) { checkNativeConcurrentCloseDuringCPULoop(t, ctx, imageDir, engineDir) })
 
-		started := make(chan struct{})
-		done := make(chan struct{})
-		var execRes *portablepython.ToolResponse
-		var execErr error
+	t.Run("ConcurrentCloseAndContextCancelRace", func(t *testing.T) { checkNativeConcurrentCloseAndContextCancelRace(t, ctx, imageDir, engineDir) })
 
-		go func() {
-			defer close(done)
-			close(started)
-			execRes, execErr = svc.ExecuteTool(ctx, portablepython.ToolRequest{
-				Mode: pythonruntime.ModeCode,
-				Code: "print('LOOP_READY', flush=True)\nwhile True:\n    pass\n",
+	t.Run("RepeatCloseConcurrentAndSequential", func(t *testing.T) { checkNativeRepeatCloseConcurrentAndSequential(t, ctx, imageDir, engineDir) })
+
+	t.Run("ExecuteAfterCloseFailsCleanly", func(t *testing.T) { checkNativeExecuteAfterCloseFailsCleanly(t, ctx, imageDir, engineDir) })
+
+	t.Run("ConcurrentExecuteAndCloseAdmissionRace", func(t *testing.T) { checkNativeConcurrentExecuteAndCloseAdmissionRace(t, ctx, imageDir, engineDir) })
+}
+
+// nativeReadyReader signals the first byte consumed by running guest code.
+type nativeReadyReader struct {
+	ready chan struct{}
+	sent  bool
+}
+
+func (r *nativeReadyReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.sent {
+		return 0, io.EOF
+	}
+	r.sent = true
+	p[0] = '1'
+	close(r.ready)
+	return 1, nil
+}
+
+func checkNativeConcurrentCloseDuringCPULoop(t *testing.T, ctx context.Context, imageDir, engineDir string) {
+	t.Helper()
+	svc, wsDir := newLiveNativeService(t, imageDir, engineDir)
+
+	started := make(chan struct{})
+	done := make(chan struct{})
+	var execRes *portablepython.ToolResponse
+	var execErr error
+
+	go func() {
+		defer close(done)
+		execRes, execErr = svc.ExecuteTool(ctx, portablepython.ToolRequest{
+			Mode:  pythonruntime.ModeCode,
+			Code:  "import sys; sys.stdin.read(1)\nwhile True:\n    pass\n",
+			Stdin: &nativeReadyReader{ready: started},
+			Roots: []pythondocuments.HostRootConfig{
+				{ID: "workspace", Dir: wsDir},
+			},
+			Limits: pythonruntime.ResourceLimits{
+				MaxMemoryPages: 4096,
+				MaxGuestWork:   100_000_000_000,
+				Timeout:        30 * time.Second,
+			},
+		})
+	}()
+
+	testutil.Receive(t, "native guest begins the CPU-loop scenario", started)
+
+	closeStart := time.Now()
+	if err := svc.Close(ctx); err != nil {
+		t.Fatalf("svc.Close returned error: %v", err)
+	}
+	closeDur := time.Since(closeStart)
+	if closeDur > 5*time.Second {
+		t.Fatalf("svc.Close took too long to cancel and drain CPU loop: %v", closeDur)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ExecuteTool goroutine did not finish after svc.Close returned")
+	}
+	if execErr == nil && execRes != nil && execRes.CleanCompletion {
+		t.Fatalf("expected canceled/non-clean outcome on concurrent Close, got CleanCompletion=true")
+	}
+}
+
+func checkNativeConcurrentCloseAndContextCancelRace(t *testing.T, ctx context.Context, imageDir, engineDir string) {
+	t.Helper()
+	svc, wsDir := newLiveNativeService(t, imageDir, engineDir)
+
+	const workers = 3
+	cancels := make([]context.CancelFunc, workers)
+	ready := make([]chan struct{}, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		callCtx, cancel := context.WithCancel(ctx)
+		cancels[i] = cancel
+		ready[i] = make(chan struct{})
+		go func(c context.Context, started chan struct{}) {
+			defer wg.Done()
+			_, _ = svc.ExecuteTool(c, portablepython.ToolRequest{
+				Mode:  pythonruntime.ModeCode,
+				Code:  "import sys; sys.stdin.read(1)\nwhile True:\n    pass\n",
+				Stdin: &nativeReadyReader{ready: started},
 				Roots: []pythondocuments.HostRootConfig{
 					{ID: "workspace", Dir: wsDir},
 				},
@@ -301,179 +385,143 @@ func TestNativeEngineServiceLifetimeConcurrentCloseAndDrain(t *testing.T) {
 					Timeout:        30 * time.Second,
 				},
 			})
-		}()
+		}(callCtx, ready[i])
+	}
+	for _, started := range ready {
+		testutil.Receive(t, "native guest begins the cancellation race", started)
+	}
 
-		<-started
-		// Allow CPython to boot into the infinite CPU loop before closing.
-		time.Sleep(120 * time.Millisecond)
-
-		closeStart := time.Now()
+	var closeWG sync.WaitGroup
+	closeWG.Add(2)
+	go func() {
+		defer closeWG.Done()
+		for _, c := range cancels {
+			c()
+		}
+	}()
+	go func() {
+		defer closeWG.Done()
 		if err := svc.Close(ctx); err != nil {
-			t.Fatalf("svc.Close returned error: %v", err)
+			t.Errorf("svc.Close error: %v", err)
 		}
-		closeDur := time.Since(closeStart)
-		if closeDur > 5*time.Second {
-			t.Fatalf("svc.Close took too long to cancel and drain CPU loop: %v", closeDur)
-		}
+	}()
+	closeWG.Wait()
+	wg.Wait()
+}
 
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("ExecuteTool goroutine did not finish after svc.Close returned")
-		}
-		if execErr == nil && execRes != nil && execRes.CleanCompletion {
-			t.Fatalf("expected canceled/non-clean outcome on concurrent Close, got CleanCompletion=true")
-		}
-	})
+func checkNativeRepeatCloseConcurrentAndSequential(t *testing.T, ctx context.Context, imageDir, engineDir string) {
+	t.Helper()
+	svc, _ := newLiveNativeService(t, imageDir, engineDir)
 
-	t.Run("ConcurrentCloseAndContextCancelRace", func(t *testing.T) {
-		svc, wsDir := newLiveNativeService(t, imageDir, engineDir)
-
-		const workers = 3
-		cancels := make([]context.CancelFunc, workers)
-		var wg sync.WaitGroup
-		wg.Add(workers)
-		for i := 0; i < workers; i++ {
-			callCtx, cancel := context.WithCancel(ctx)
-			cancels[i] = cancel
-			go func(c context.Context) {
-				defer wg.Done()
-				_, _ = svc.ExecuteTool(c, portablepython.ToolRequest{
-					Mode: pythonruntime.ModeCode,
-					Code: "while True:\n    pass\n",
-					Roots: []pythondocuments.HostRootConfig{
-						{ID: "workspace", Dir: wsDir},
-					},
-					Limits: pythonruntime.ResourceLimits{
-						MaxMemoryPages: 4096,
-						MaxGuestWork:   100_000_000_000,
-						Timeout:        30 * time.Second,
-					},
-				})
-			}(callCtx)
-		}
-
-		time.Sleep(100 * time.Millisecond)
-
-		var closeWG sync.WaitGroup
-		closeWG.Add(2)
+	const closers = 6
+	var wg sync.WaitGroup
+	wg.Add(closers)
+	for i := 0; i < closers; i++ {
 		go func() {
-			defer closeWG.Done()
-			for _, c := range cancels {
-				c()
+			defer wg.Done()
+			if err := svc.Close(ctx); err != nil {
+				t.Errorf("concurrent svc.Close error: %v", err)
 			}
 		}()
+	}
+	wg.Wait()
+
+	// Sequential repeat Close calls must also be idempotent.
+	for i := 0; i < 2; i++ {
+		if err := svc.Close(ctx); err != nil {
+			t.Fatalf("sequential repeat svc.Close[%d] error: %v", i, err)
+		}
+	}
+}
+
+func checkNativeExecuteAfterCloseFailsCleanly(t *testing.T, ctx context.Context, imageDir, engineDir string) {
+	t.Helper()
+	svc, wsDir := newLiveNativeService(t, imageDir, engineDir)
+
+	// Verify a normal call succeeds before Close.
+	res, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
+		Mode: pythonruntime.ModeCode,
+		Code: "print('before-close-ok')",
+		Roots: []pythondocuments.HostRootConfig{
+			{ID: "workspace", Dir: wsDir},
+		},
+	})
+	if err != nil || !res.CleanCompletion || !strings.Contains(res.Stdout, "before-close-ok") {
+		t.Fatalf("pre-close ExecuteTool failed: res=%+v err=%v", res, err)
+	}
+
+	if err := svc.Close(ctx); err != nil {
+		t.Fatalf("svc.Close: %v", err)
+	}
+
+	// Direct runtime Execute after Close must return ErrRuntimeClosed.
+	var out bytes.Buffer
+	_, rtErr := svc.Runtime().Execute(ctx, pythonruntime.Invocation{
+		Mode:   pythonruntime.ModeCode,
+		Code:   "print('must-not-run')",
+		Stdout: &out,
+	})
+	if !errors.Is(rtErr, pythonruntime.ErrRuntimeClosed) {
+		t.Fatalf("Runtime.Execute after Close: got err=%v, want ErrRuntimeClosed", rtErr)
+	}
+
+	// Service.ExecuteTool after Close must return a clean error and never touch unloaded lib.
+	_, svcErr := svc.ExecuteTool(ctx, portablepython.ToolRequest{
+		Mode: pythonruntime.ModeCode,
+		Code: "print('must-not-run')",
+		Roots: []pythondocuments.HostRootConfig{
+			{ID: "workspace", Dir: wsDir},
+		},
+	})
+	if svcErr == nil {
+		t.Fatal("Service.ExecuteTool after Close unexpectedly succeeded")
+	}
+	if !errors.Is(svcErr, pythonruntime.ErrRuntimeClosed) && !strings.Contains(svcErr.Error(), "closed") {
+		t.Fatalf("Service.ExecuteTool after Close returned unexpected error: %v", svcErr)
+	}
+}
+
+func checkNativeConcurrentExecuteAndCloseAdmissionRace(t *testing.T, ctx context.Context, imageDir, engineDir string) {
+	t.Helper()
+	svc, wsDir := newLiveNativeService(t, imageDir, engineDir)
+	var admitted atomic.Int64
+	var rejected atomic.Int64
+	var wg sync.WaitGroup
+
+	const workers = 6
+	ready := make(chan struct{}, workers)
+	start := make(chan struct{})
+	for range workers {
+		wg.Add(1)
 		go func() {
-			defer closeWG.Done()
-			if err := svc.Close(ctx); err != nil {
-				t.Errorf("svc.Close error: %v", err)
+			defer wg.Done()
+			ready <- struct{}{}
+			<-start
+			res, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
+				Mode: pythonruntime.ModeCode,
+				Code: "print(sum(range(1000)))",
+				Roots: []pythondocuments.HostRootConfig{
+					{ID: "workspace", Dir: wsDir},
+				},
+			})
+			if err != nil {
+				rejected.Add(1)
+				return
+			}
+			if res != nil {
+				admitted.Add(1)
 			}
 		}()
-		closeWG.Wait()
-		wg.Wait()
-	})
-
-	t.Run("RepeatCloseConcurrentAndSequential", func(t *testing.T) {
-		svc, _ := newLiveNativeService(t, imageDir, engineDir)
-
-		const closers = 6
-		var wg sync.WaitGroup
-		wg.Add(closers)
-		for i := 0; i < closers; i++ {
-			go func() {
-				defer wg.Done()
-				if err := svc.Close(ctx); err != nil {
-					t.Errorf("concurrent svc.Close error: %v", err)
-				}
-			}()
-		}
-		wg.Wait()
-
-		// Sequential repeat Close calls must also be idempotent.
-		for i := 0; i < 2; i++ {
-			if err := svc.Close(ctx); err != nil {
-				t.Fatalf("sequential repeat svc.Close[%d] error: %v", i, err)
-			}
-		}
-	})
-
-	t.Run("ExecuteAfterCloseFailsCleanly", func(t *testing.T) {
-		svc, wsDir := newLiveNativeService(t, imageDir, engineDir)
-
-		// Verify a normal call succeeds before Close.
-		res, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-			Mode: pythonruntime.ModeCode,
-			Code: "print('before-close-ok')",
-			Roots: []pythondocuments.HostRootConfig{
-				{ID: "workspace", Dir: wsDir},
-			},
-		})
-		if err != nil || !res.CleanCompletion || !strings.Contains(res.Stdout, "before-close-ok") {
-			t.Fatalf("pre-close ExecuteTool failed: res=%+v err=%v", res, err)
-		}
-
-		if err := svc.Close(ctx); err != nil {
-			t.Fatalf("svc.Close: %v", err)
-		}
-
-		// Direct runtime Execute after Close must return ErrRuntimeClosed.
-		var out bytes.Buffer
-		_, rtErr := svc.Runtime().Execute(ctx, pythonruntime.Invocation{
-			Mode:   pythonruntime.ModeCode,
-			Code:   "print('must-not-run')",
-			Stdout: &out,
-		})
-		if !errors.Is(rtErr, pythonruntime.ErrRuntimeClosed) {
-			t.Fatalf("Runtime.Execute after Close: got err=%v, want ErrRuntimeClosed", rtErr)
-		}
-
-		// Service.ExecuteTool after Close must return a clean error and never touch unloaded lib.
-		_, svcErr := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-			Mode: pythonruntime.ModeCode,
-			Code: "print('must-not-run')",
-			Roots: []pythondocuments.HostRootConfig{
-				{ID: "workspace", Dir: wsDir},
-			},
-		})
-		if svcErr == nil {
-			t.Fatal("Service.ExecuteTool after Close unexpectedly succeeded")
-		}
-		if !errors.Is(svcErr, pythonruntime.ErrRuntimeClosed) && !strings.Contains(svcErr.Error(), "closed") {
-			t.Fatalf("Service.ExecuteTool after Close returned unexpected error: %v", svcErr)
-		}
-	})
-
-	t.Run("ConcurrentExecuteAndCloseAdmissionRace", func(t *testing.T) {
-		svc, wsDir := newLiveNativeService(t, imageDir, engineDir)
-		var admitted atomic.Int64
-		var rejected atomic.Int64
-		var wg sync.WaitGroup
-
-		for i := 0; i < 6; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				res, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-					Mode: pythonruntime.ModeCode,
-					Code: "print(sum(range(1000)))",
-					Roots: []pythondocuments.HostRootConfig{
-						{ID: "workspace", Dir: wsDir},
-					},
-				})
-				if err != nil {
-					rejected.Add(1)
-					return
-				}
-				if res != nil {
-					admitted.Add(1)
-				}
-			}()
-		}
-		time.Sleep(15 * time.Millisecond)
-		if err := svc.Close(ctx); err != nil {
-			t.Fatalf("svc.Close: %v", err)
-		}
-		wg.Wait()
-		t.Logf("admission race summary: admitted=%d rejected=%d", admitted.Load(), rejected.Load())
-	})
+	}
+	for range workers {
+		testutil.Receive(t, "register a concurrent invocation", ready)
+	}
+	close(start)
+	if err := svc.Close(ctx); err != nil {
+		t.Fatalf("svc.Close: %v", err)
+	}
+	wg.Wait()
+	if total := admitted.Load() + rejected.Load(); total != workers {
+		t.Fatalf("admission race reported %d of %d outcomes", total, workers)
+	}
 }

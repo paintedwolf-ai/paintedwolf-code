@@ -326,7 +326,7 @@ func LoadVerifiedImportInventory(path, expectedSHA256 string, expectedCount uint
 	if err := json.Unmarshal(raw, &inv); err != nil {
 		return nil, fmt.Errorf("parse imports.json: %w", err)
 	}
-	if expectedCount > 0 && uint32(len(inv.Imports)) != expectedCount {
+	if expectedCount > 0 && uint64(len(inv.Imports)) != uint64(expectedCount) {
 		return nil, fmt.Errorf("imports.json count mismatch: got %d want %d", len(inv.Imports), expectedCount)
 	}
 	out := make([]WasmImportSpec, 0, len(inv.Imports))
@@ -388,7 +388,7 @@ func AuditNativeEngineImports(
 				Err:     err,
 			}
 		}
-		if uint32(len(parsed)) != verifiedID.ImportCount {
+		if uint64(len(parsed)) != uint64(verifiedID.ImportCount) {
 			return nil, &NativeEngineVerificationError{
 				Stage:   "import_inventory",
 				Message: fmt.Sprintf("python.wasm import count %d does not match engine identity %d", len(parsed), verifiedID.ImportCount),
