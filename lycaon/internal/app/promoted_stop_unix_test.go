@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -49,6 +50,11 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() { body, err := f.Call(t, ctx, "sh run.sh"); done <- result{body, err} }()
+	other, err := f.Background.StartProgram(ctx, bgprocess.ProgramJobSpec{SessionID: "other-session", Continued: true, CommandLine: "unrelated", Run: func(ctx context.Context, _ io.Writer, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+		<-ctx.Done()
+		return bgprocess.ProgramJobResult{}, ctx.Err()
+	}})
+	testutil.FailErr(t, "start other session", err)
 	var parent, child int
 	testutil.WaitFor(t, "shell and child start", func() bool {
 		select {
@@ -68,6 +74,9 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 	testutil.FailErr(t, "promote program", resultMsg.err)
 	var running command.RunningProgramResult
 	testutil.FailErr(t, "read handoff", json.Unmarshal([]byte(resultMsg.body), &running))
+	if running.WaitCondition == nil {
+		t.Fatalf("missing watch handoff: %s", resultMsg.body)
+	}
 	owner := watch.Owner{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID}
 	park, err := watches.SelectOrPark(ctx, watch.SelectRequest{Owner: owner, Handles: []string{running.WatchHandle}, AllowPark: true, ParkLease: awaitstore.Lease{SessionID: f.Session, ProjectID: owner.ProjectID, RootSessionID: f.Session, ToolCallID: "wait-1", Deadline: time.Now().Add(time.Hour), UntilComplete: true, Conditions: []awaitstore.Condition{*running.WaitCondition}}})
 	testutil.FailErr(t, "park wait", err)
@@ -81,6 +90,11 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 		}
 	}
 	testutil.WaitFor(t, "owned shell and child exit", func() bool { return !osprocess.Alive(parent) && !osprocess.Alive(child) })
+	otherState, err := f.Background.Snapshot(ctx, "other-session", other, 0)
+	testutil.FailErr(t, "other session job", err)
+	if otherState.HasExit {
+		t.Fatal("other session job stopped")
+	}
 	snapshot, err := f.Background.Snapshot(ctx, f.Session, running.Handle, 0)
 	testutil.FailErr(t, "terminal handle", err)
 	if !snapshot.HasExit || snapshot.TerminationReason != bgprocess.TerminationStoppedByUser {
