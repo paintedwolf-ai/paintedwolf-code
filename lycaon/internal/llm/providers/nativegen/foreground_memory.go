@@ -11,6 +11,8 @@ import (
 )
 
 type requestAdmission struct {
+	maximum   int
+	lastWait  string
 	selection modelstore.Selection
 	prepared  *preparedPrompt
 	deadline  time.Time
@@ -37,6 +39,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if priority == inference.Foreground {
 			warning = p.warningFor(prepared.artifact, minimum)
 		}
+		phase := "cold_load"
 		err = p.ensureWindow(work, model, "", minimum, prepared.artifact, warning)
 		var capacity *liveLoadError
 		if err == nil {
@@ -46,6 +49,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			prepared.generation = p.generation
 			p.prepared = prepared
 			var cursor *progressCursor
+			phase = "begin"
 			cursor, err = begin(work, prepared.measurement)
 			if err == nil {
 				return work, release, cursor, nil
@@ -67,7 +71,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			return nil, nil, nil, err
 		}
 		if probeFailed {
-			capacity = &liveLoadError{}
+			capacity = &liveLoadError{phase: phase}
 		}
 		if err := a.wait(ctx, p, release, err, capacity, warning); err != nil {
 			return nil, nil, nil, err
@@ -76,6 +80,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 }
 
 func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(), reason error, capacity *liveLoadError, warning *warningEnvelope) error {
+	a.logWait(ctx, p, capacity, reason, warning)
 	prior := p.readiness.Load()
 	waiting := p.publishWaitingForMemory(reason)
 	release()
@@ -89,6 +94,7 @@ func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(),
 		state := ReadinessState("idle")
 		switch {
 		case errors.Is(err, ErrMemoryPressureTimeout):
+			err = fmt.Errorf("%w (%s)", err, reason)
 			state = "insufficient_memory"
 		case errors.Is(err, ErrMemoryProbe):
 			state = "unavailable"
