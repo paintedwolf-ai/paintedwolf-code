@@ -241,7 +241,7 @@ func TestHostDocumentStoreRealDiskAndEditorDraftLifecycle(t *testing.T) {
 		Roots:       []RootSpec{{ID: "root-real", Label: "main", Default: true}},
 	})
 
-	rf, errno := adapter.Open(WithParentOperationID(ctx, "sysfs-read-1"), pythonruntime.OpenRequest{
+	rf, errno := adapter.Open(pythonruntime.WithParentOperationID(ctx, "sysfs-read-1"), pythonruntime.OpenRequest{
 		Path:  "app.toml",
 		Flags: pythonruntime.OpenRead,
 	})
