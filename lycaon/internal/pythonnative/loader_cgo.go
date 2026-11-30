@@ -92,7 +92,8 @@ static pw_py_wasi_action_t pw_py_c_wasi_trampoline(
     uint32_t argc,
     uint32_t* out_ret) {
     (void)op_name;
-    return (pw_py_wasi_action_t)pwNativeGoWasiCallback((uintptr_t)host_ctx, (uint32_t)op_id, (uint64_t*)args, argc, out_ret);
+    return (pw_py_wasi_action_t)pwNativeGoWasiCallback(
+        (uintptr_t)host_ctx, (uint32_t)op_id, (uint64_t*)args, argc, out_ret);
 }
 
 static pw_py_status_t pw_py_call_instance_new(
