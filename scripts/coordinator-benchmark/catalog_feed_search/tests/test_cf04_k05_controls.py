@@ -71,7 +71,7 @@ class TestK05CausalCoverage(unittest.TestCase):
             root = Path(tmp)
             out = root / "receipts"
             processes = []
-            verdicts = iter(("PASS", "UNKNOWN", "DEFECT"))
+            verdicts = iter(("PASS", "PASS", "DEFECT"))
 
             def launch(_engine, directory, **_kwargs):
                 directory.mkdir()
@@ -96,6 +96,7 @@ class TestK05CausalCoverage(unittest.TestCase):
             client.create_project.return_value = {"id": "other", "roots": [{"id": "other-root"}]}
             with patch.object(k05, "start_sidecar", side_effect=launch), \
                     patch.object(k05, "CF04SidecarClient", return_value=client), \
+                    patch.object(k05, "wait_catalog_settled", side_effect=[(True, 1, {}), (False, 1, {}), (True, 1, {})]), \
                     patch.object(k05, "_run_k05_tree_instance", side_effect=run), \
                     patch.object(k05, "collect_run_provenance"), patch.object(k05, "finalize_family_evidence") as finalize:
                 status = k05.main(["--engine-bin", "engine", "--d1-worktree", "product",
@@ -106,6 +107,7 @@ class TestK05CausalCoverage(unittest.TestCase):
                 side.stop.assert_called_once()
             report = json.loads((out / "k05_results.json").read_text())
             self.assertEqual((report["generated_passed"], report["generated_unknown"], report["generated_failed"]), (1, 1, 1))
+            self.assertFalse(report["generated_results"][1]["other_project_ready_before_scale"])
             self.assertEqual(report["edges_failed"], 2)
             self.assertEqual(json.loads((out / "launch_receipt.json").read_text()), {"pid": 1})
             self.assertTrue((out / "performance.jsonl").is_file())

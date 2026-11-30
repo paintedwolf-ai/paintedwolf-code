@@ -15,6 +15,7 @@ import time
 import uuid
 
 from ..driver_provenance import collect_run_provenance
+from ..live_controls import wait_catalog_settled
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector
 from .cf04_common import CF04SidecarClient, finalize_family_evidence, start_sidecar
 
@@ -389,6 +390,7 @@ def run_k05_suite(
                 other_proj = client.create_project([{"path": str(other_dir.resolve()), "label": "other", "is_primary": True}])
                 other_pid = str(other_proj["id"])
                 other_rid = str(other_proj["roots"][0]["id"])  # type: ignore[index]
+                other_ready, _, _ = wait_catalog_settled(client.driver, other_pid, other_rid)
 
                 res = _run_k05_tree_instance(
                     client,
@@ -400,6 +402,11 @@ def run_k05_suite(
                     shape=shape,
                     config_dir=sidecar.config_dir,
                 )
+                res["other_project_ready_before_scale"] = other_ready
+                if not other_ready and res["other_project_verdict"] == "PASS":
+                    res["other_project_verdict"] = "UNKNOWN"
+                    if res["verdict"] == "PASS":
+                        res["verdict"] = "UNKNOWN"
                 generated_results.append(res)
             finally:
                 sidecar.stop()
