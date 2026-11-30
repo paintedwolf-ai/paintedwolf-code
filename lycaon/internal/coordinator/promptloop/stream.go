@@ -301,6 +301,10 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	defer finishPreparing()
 	llmCallID := uuid.NewString()
+	if service := l.Deps.LLMService; service != nil {
+		ctx = service.WithCoordinatorPreparation(ctx, sess, l.Context.overlayRootPaths(ctx, sess))
+	}
+	defer modelcall.ReleaseResidentPreparation(ctx)
 	preparationStarted := time.Now()
 	turn, err := l.buildTurnRequest(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
 	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)

@@ -41,11 +41,6 @@ func (l *modelTurn) buildTurnRequest(
 	if l.Context.Deps.BuildMessages == nil {
 		return coordinatorTurnRequest{}, fmt.Errorf("build messages not configured")
 	}
-	if service := l.Deps.LLMService; service != nil {
-		if release := service.RetainCoordinatorForPreparation(ctx, sess, l.Context.overlayRootPaths(ctx, sess)); release != nil {
-			defer release()
-		}
-	}
 	frameValue := inject.CoordinatorTurnFrame{}
 	var frame *inject.CoordinatorTurnFrame
 	if st != nil && st.coordinatorFrameReady {

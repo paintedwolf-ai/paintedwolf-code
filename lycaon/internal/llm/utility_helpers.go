@@ -278,6 +278,7 @@ func (l *utilityLanes) admit(ctx context.Context, providerID string, singleFligh
 				})
 			}, nil
 		}
+		modelcall.ReleaseResidentPreparation(ctx)
 		changed := lane.changed
 		var idle <-chan time.Time
 		var timer *time.Timer

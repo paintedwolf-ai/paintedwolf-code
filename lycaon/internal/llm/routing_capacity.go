@@ -9,6 +9,9 @@ import (
 )
 
 func (c *RoutingClient) openWithCapacity(ctx context.Context, sel *ModelSelection, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, *ModelSelection, error) {
+	if sel == nil || sel.ProviderID != IncludedProviderID {
+		modelcall.ReleaseResidentPreparation(ctx)
+	}
 	if sel != nil {
 		// Standing refusals avoid repeated calls.
 		if refused := c.refusals.Err(sel.ProviderID, sel.Model); refused != nil {

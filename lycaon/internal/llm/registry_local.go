@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/modelstore"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -61,18 +62,25 @@ func (r *registryCatalog) projectLocalRuntime(in []api.ProviderMeta) []api.Provi
 	return out
 }
 
-// RetainCoordinatorForPreparation covers only an already-routed local foreground
+// WithCoordinatorPreparation covers only an already-routed local foreground
 // request. Resolve worker pools at their normal dispatch point.
-func (s *Service) RetainCoordinatorForPreparation(ctx context.Context, sess *api.Session, roots []string) func() {
+func (s *Service) WithCoordinatorPreparation(ctx context.Context, sess *api.Session, roots []string) context.Context {
+	if modelcall.HasResidentPreparation(ctx) {
+		return ctx
+	}
 	if s == nil || s.Registry == nil || s.Registry.localRuntime == nil || s.Router == nil || sess == nil ||
 		sess.ParentSessionID != "" || MockOnlyFromEnv() || ManualOnlyFromEnv() || s.Preparation != nil {
-		return nil
+		return ctx
 	}
 	model, current := s.Router.WithOverlayRoots(roots).residentCoordinatorRoute(ctx, sess)
 	if current == nil {
-		return nil
+		return ctx
 	}
-	return s.Registry.localRuntime.RetainForPreparation(ctx, model, current)
+	release := s.Registry.localRuntime.RetainForPreparation(ctx, model, current)
+	if release == nil {
+		return ctx
+	}
+	return modelcall.WithResidentPreparation(ctx, release)
 }
 
 func (router *StaticModelRouter) residentCoordinatorRoute(ctx context.Context, sess *api.Session) (string, func(context.Context) bool) {

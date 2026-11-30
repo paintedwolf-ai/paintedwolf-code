@@ -6,8 +6,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/inference"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/modelstore"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestOnlyPendingMatchingLocalPreparationDefersIdleWarningEviction(t *testing.T) {
@@ -73,5 +75,55 @@ func TestOnlyPendingMatchingLocalPreparationDefersIdleWarningEviction(t *testing
 				t.Fatal("invalid or completed preparation prevented idle eviction")
 			}
 		})
+	}
+}
+
+func TestResidentPreparationHandsOffAfterFittingToNativeGeneration(t *testing.T) {
+	p, r := fixtureProviderBackend(t, "mlx")
+	manifests, err := r.config.ModelStore.Active()
+	testutil.FailErr(t, "load manifest", err)
+	id, err := runtimeArtifactID(manifests[DefaultModelID+"/mlx"])
+	testutil.FailErr(t, "identify manifest", err)
+	r.memoryEnvelopes = []memoryEnvelope{{Artifact: id, PrefillChunk: r.config.PrefillChunk, MaxContext: 4096, PeakBytes: 256 << 20, MarginBytes: 1 << 30}}
+	pressure := inference.PressureNormal
+	r.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{Pressure: pressure, AvailableBytes: 3 << 30}, nil
+	}
+	testutil.FailErr(t, "warm model", r.Warm(t.Context(), DefaultModelID))
+	initial := r.loaded
+	initial.process.memory = memoryObservation{AllocatedDeviceBytes: 128 << 20}
+	release := r.RetainForPreparation(t.Context(), DefaultModelID, func(context.Context) bool { return true })
+	if release == nil {
+		t.Fatal("no resident hold")
+	}
+	ctx := modelcall.WithResidentPreparation(t.Context(), release)
+	defer modelcall.ReleaseResidentPreparation(ctx)
+	pressure = inference.PressureWarning
+	check := func(stage string) {
+		t.Helper()
+		for range 2 {
+			r.checkModelMemory(ctx)
+		}
+		if r.loaded != initial || !modelcall.HasResidentPreparation(ctx) {
+			t.Fatalf("lost preparation during %s", stage)
+		}
+	}
+	check("opening decision")
+	check("tool projection")
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "two plus two?"}}, MaxTokens: 8}
+	budget := p.RequestBudget(ctx, req)
+	testutil.FailErr(t, "fit the projected request", budget.Err)
+	check("after exact measurement")
+	check("destination screening")
+	result, err := p.Complete(ctx, req)
+	testutil.FailErr(t, "dispatch with same resident", err)
+	if result.Content != "4" || r.loaded != initial || modelcall.HasResidentPreparation(ctx) {
+		t.Fatalf("native handoff: %q, same resident=%v, pending=%v", result.Content, r.loaded == initial, modelcall.HasResidentPreparation(ctx))
+	}
+	for range 2 {
+		r.checkModelMemory(ctx)
+	}
+	if r.loaded != nil {
+		t.Fatal("completed turn retained an idle model")
 	}
 }
