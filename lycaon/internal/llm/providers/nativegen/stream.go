@@ -165,6 +165,9 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 			}
 			return settlement
 		}
+		if token := result.Progress.Token; token != nil && *token == 100 {
+			timing.thoughtOpeners++
+		}
 		text, err := decoder.step(result.Progress.Token, result.Text)
 		if err != nil {
 			reason := settlement.stopReason
@@ -195,6 +198,11 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 			settlement.outcome = "canceled"
 			return settlement
 		}
+		timing.visibleBytes += len(chunk.Content)
+		if chunk.Content != "" && timing.firstVisible.IsZero() {
+			timing.firstVisible = time.Now()
+		}
+		timing.toolCalls += len(chunk.ToolCalls)
 		if chunk.Done {
 			settlement.outcome = terminalOutputOutcome(chunk.Err)
 			return settlement

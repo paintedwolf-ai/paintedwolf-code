@@ -9,11 +9,15 @@ import (
 )
 
 type attemptTiming struct {
-	started     time.Time
-	acquired    time.Time
-	loaded      time.Time
-	begun       time.Time
-	firstSample time.Time
+	started        time.Time
+	acquired       time.Time
+	loaded         time.Time
+	begun          time.Time
+	firstSample    time.Time
+	firstVisible   time.Time
+	visibleBytes   int
+	thoughtOpeners int
+	toolCalls      int
 }
 
 type attemptSettlement struct {
@@ -48,6 +52,9 @@ func (t attemptTiming) log(ctx context.Context, callID string, cursor *progressC
 		slog.Int("processed_prompt_tokens", cursor.processed),
 		slog.Int("reused_prefix_tokens", cursor.reused),
 		slog.Int("generated_tokens", cursor.generated),
+		slog.Int("visible_text_bytes", t.visibleBytes),
+		slog.Int("generated_thought_openers", t.thoughtOpeners),
+		slog.Int("released_tool_calls", t.toolCalls),
 		slog.Int64("runtime_wait_ms", t.acquired.Sub(t.started).Milliseconds()),
 		slog.Int64("ensure_loaded_ms", t.loaded.Sub(t.acquired).Milliseconds()),
 		slog.Int64("prompt_setup_ms", t.begun.Sub(t.loaded).Milliseconds()),
@@ -55,6 +62,9 @@ func (t attemptTiming) log(ctx context.Context, callID string, cursor *progressC
 	}
 	if settlement.stopReason != "" {
 		fields = append(fields, slog.String("stop_reason", settlement.stopReason))
+	}
+	if !t.firstVisible.IsZero() {
+		fields = append(fields, slog.Int64("start_to_first_visible_chunk_ms", t.firstVisible.Sub(t.started).Milliseconds()))
 	}
 	if !t.firstSample.IsZero() {
 		fields = append(fields,
