@@ -130,6 +130,18 @@ describe("ActivitySpanCard status and failures", () => {
     expect(disclosureToggle(card).getAttribute("aria-label")).toContain("done");
   });
 
+  it("shows the running status after the sequence in an activity group section", () => {
+    const { container } = render(() => (
+      <ActivitySpanCard label="read" entries={[withStatus(parts[0]!, "running")]} layout="chat" chrome="section" sequence="Reading files" />
+    ));
+    const row = container.querySelector(".den-activity-span-chicklet--section")!;
+    expect(row.firstElementChild?.classList.contains("den-activity-span-chip")).toBe(true);
+    expect(row.querySelector(".den-activity-span-running")?.textContent).toBe("Running");
+    expect([...row.children].map((child) => child.className)).toEqual([
+      "den-activity-span-chip", "den-activity-span-hint den-activity-span-hint--inline", "den-activity-span-running", "den-disclosure-chevron",
+    ]);
+  });
+
   it("omits the failure chip when nothing failed", () => {
     const { container } = render(() => (
       <ActivitySpanCard label="read" entries={entries} layout="chat" />
