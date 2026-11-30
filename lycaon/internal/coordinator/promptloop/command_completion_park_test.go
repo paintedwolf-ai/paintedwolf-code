@@ -47,7 +47,7 @@ func TestPromptLoopCommandUntilCompleteParksWithZeroIntermediateModelDispatches(
 	resumed := make(chan loopwake.WaitDelivery, 1)
 	wakes.SetDeps(loopwake.LoopDeps{
 		GetSession:         storage.Sessions.Get,
-		HostWakeActionable: func(context.Context, loopwake.HostWakeActionableInput) bool { return true },
+		HostWakeActionable: func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" },
 		RunWaitResume: func(_ context.Context, _ string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
 			if err := delivery.Admitted(); err != nil {
 				return nil, err
