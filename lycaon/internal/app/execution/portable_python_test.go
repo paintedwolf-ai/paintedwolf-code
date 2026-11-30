@@ -38,8 +38,11 @@ import (
 //     an authorized outbound POST and refuses a denied outbound POST with 0 hits.
 func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	engineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
-	if engineRoot == "" {
-		t.Skip("a staged LYCAON_ENGINE_ROOT is required for the installed discovery test")
+	if engineRoot == "" || !fileExists(filepath.Join(engineRoot, "portable-python", "image", "image-manifest.json")) {
+		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
+			t.Fatal("installed discovery qualification requires a staged Portable Python image")
+		}
+		t.Skip("a staged Portable Python image is required for installed discovery")
 	}
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	t.Setenv(portablepython.EnvImageDir, "")
