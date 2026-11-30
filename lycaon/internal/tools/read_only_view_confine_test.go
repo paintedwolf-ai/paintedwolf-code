@@ -2,6 +2,7 @@ package tools
 
 import (
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -15,6 +16,7 @@ import (
 // A read-only view is read back, never written: processes write only the
 // session's scratch, and the view's sources stay denied as for any branch.
 func TestReadOnlyConfinesProcessesToScratch(t *testing.T) {
+	admissiontest.Enable(t)
 	state := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", state)
 	scratch := filepath.Join(state, "scratch", "worker")
