@@ -663,10 +663,10 @@ def run_slot_c10_restart(
             # verify 9th watch is rejected with WATCH_CAPACITY_REACHED, then cancel the restarted
             # watch and register a replacement to prove capacity reuse after restart.
             fill_handles: list[str] = []
-            for _ in range(7):
+            for delay_ms in range(121_000, 128_000, 1_000):
                 _, f_res, f_parsed = driver2.call_watch(
                     {
-                        "conditions": [{"kind": "timer", "delay_ms": 120000}],
+                        "conditions": [{"kind": "timer", "delay_ms": delay_ms}],
                         "expires_at": expires_at,
                         "delivery": "collect",
                     }
@@ -675,15 +675,17 @@ def run_slot_c10_restart(
                     fill_handles.append(str(f_parsed["handle"]))
             _, over_res, over_parsed = driver2.call_watch(
                 {
-                    "conditions": [{"kind": "timer", "delay_ms": 120000}],
+                    "conditions": [{"kind": "timer", "delay_ms": 128_000}],
                     "expires_at": expires_at,
                     "delivery": "collect",
                 }
             )
-            over_text = json.dumps(over_res, default=str)
-            cap_rejected = (over_res or {}).get("outcome") == "rejected" or "WATCH_CAPACITY_REACHED" in over_text
+            over_result = over_res or {}
+            over_codes = over_result.get("codes") or []
+            cap_rejected = over_result.get("outcome") == "rejected" and "WATCH_CAPACITY_REACHED" in over_codes
             details["capacity_fill_count"] = len(fill_handles)
             details["ninth_watch_rejected"] = cap_rejected
+            details["ninth_watch_codes"] = over_codes
             details["ninth_watch_parsed"] = over_parsed
 
             _, _, canc = driver2.call_watch_control({"handle": watch_handle, "operation": "cancel"})
@@ -691,7 +693,7 @@ def run_slot_c10_restart(
 
             _, reuse_res, reuse_parsed = driver2.call_watch(
                 {
-                    "conditions": [{"kind": "timer", "delay_ms": 120000}],
+                    "conditions": [{"kind": "timer", "delay_ms": 129_000}],
                     "expires_at": expires_at,
                     "delivery": "collect",
                 }
@@ -702,8 +704,10 @@ def run_slot_c10_restart(
             if (
                 canc.get("handle") == watch_handle
                 and canc.get("outcome") == "canceled"
+                and len(set(fill_handles) - {watch_handle}) == 7
                 and cap_rejected
                 and slot_reused
+                and reused_handle not in {watch_handle, *fill_handles}
             ):
                 checks["cancel_after_restart_frees_slot"] = True
 
@@ -729,10 +733,9 @@ def run_slot_c10_restart(
         snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
         regs = snap.get("tables", {}).get("watch_registrations") or []
         matched_rows = [r for r in regs if r.get("handle") == watch_handle]
-        if matched_rows:
-            details["final_storage_row"] = matched_rows[-1]
-            if matched_rows[-1].get("slot_released") != 1:
-                checks["cancel_after_restart_frees_slot"] = False
+        final_row = matched_rows[-1] if matched_rows else {}
+        details["final_storage_row"] = final_row
+        checks["cancel_after_restart_frees_slot"] &= final_row.get("slot_released") == 1
 
     return _finalize_slot_bundle(
         slot_id=slot_id,
