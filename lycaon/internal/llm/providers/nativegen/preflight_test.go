@@ -85,7 +85,7 @@ func TestMeasuredWarningAdmissionRemainsRevisionAndWindowBound(t *testing.T) {
 	testutil.FailErr(t, "identify test artifact", err)
 	const peak = 1 << 30
 	const margin = 2 << 30
-	r.memoryEnvelopes = []memoryEnvelope{{Artifact: artifact, PrefillChunk: r.config.PrefillChunk, MaxContext: 4096, PeakBytes: peak, MarginBytes: margin}}
+	r.memoryEnvelopes = []memoryEnvelope{{Artifact: artifact, PrefillChunk: r.config.PrefillChunk, MaxContext: 4096, PeakBytes: peak, MarginBytes: margin, ColdWarningQualified: true}}
 	if r.warningFor(artifact, 4097) != nil || r.warningFor("different revision", 5) != nil {
 		t.Fatal("warning envelope escaped its calibrated domain")
 	}
@@ -107,6 +107,25 @@ func TestMeasuredWarningAdmissionRemainsRevisionAndWindowBound(t *testing.T) {
 	pressure = inference.PressureCritical
 	if _, _, err := r.loadBudget(&r.memoryEnvelopes[0], 0); !errors.Is(err, inference.ErrCapacity) {
 		t.Fatalf("critical load: %v", err)
+	}
+}
+
+func TestResidentWarningEnvelopeRequiresObservedAllocation(t *testing.T) {
+	_, r := fixtureProviderBackend(t, "mlx")
+	warning := &memoryEnvelope{PeakBytes: 2 << 30, MarginBytes: 1 << 30}
+	available := uint64(4 << 30)
+	r.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: available, Pressure: inference.PressureWarning}, nil
+	}
+	if _, _, err := r.loadBudget(warning, 0); !errors.Is(err, inference.ErrCapacity) {
+		t.Fatalf("cold load under resident-only warning envelope: %v", err)
+	}
+	available = 2 << 30
+	_, _, err := r.loadBudget(warning, 1<<30)
+	testutil.FailErr(t, "fit measured peak after subtracting resident bytes", err)
+	available--
+	if _, _, err := r.loadBudget(warning, 1<<30); !errors.Is(err, inference.ErrCapacity) {
+		t.Fatalf("accepted resident warning growth below margin: %v", err)
 	}
 }
 

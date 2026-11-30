@@ -19,8 +19,13 @@ var measuredNormalEnvelopes = []memoryEnvelope{
 		Artifact: stock12BManifest, MaxContext: 65536, PrefillChunk: 128},
 }
 
-// Warning admission requires a separately measured peak and emergency margin.
-var measuredWarningEnvelopes = []memoryEnvelope{}
+// The resident runner advanced through two sustained Darwin warnings at 28,672
+// context. Preserve the tested whole-process budget plus a separate OS margin.
+var measuredWarningEnvelopes = []memoryEnvelope{
+	{Machine: "Mac14,12", OSBuild: "26B123", PhysicalBytes: 16 << 30,
+		Artifact: stock12BManifest, MaxContext: 28672, PrefillChunk: 128,
+		PeakBytes: 9_075_179_520, MarginBytes: 1 << 30},
+}
 
 func hostMemoryEnvelopes(config RuntimeConfig) []memoryEnvelope {
 	if config.Backend != "mlx" {
