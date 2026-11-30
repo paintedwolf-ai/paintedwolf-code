@@ -48,6 +48,7 @@ from capture_storage import checkpoint_closed_store  # noqa: E402
 from portable_command.handle_await import parse_content_json  # noqa: E402
 from portable_command.harness import create_isolated_session  # noqa: E402
 
+from wait_watch.barriers import TimerGuard  # noqa: E402
 from wait_watch.driver import (  # noqa: E402
     WaitWatchApplication,
     WaitWatchDriver,
@@ -144,7 +145,7 @@ class ProjectSSEClient:
 
     def start(self, timeout_s: float = 10.0) -> None:
         self._thread.start()
-        if not self._connected.wait(timeout=timeout_s):
+        if not self._connected.wait(timeout=timeout_s) or self.error:
             raise RuntimeError(f"SSE client failed to connect within {timeout_s}s: {self.error}")
 
     def _run(self) -> None:
@@ -169,8 +170,9 @@ class ProjectSSEClient:
                         env = json.loads(payload_text)
                     except ValueError:
                         continue
-                    self.events.append(env)
-                    self._queue.put(env)
+                    if isinstance(env, dict):
+                        self.events.append(env)
+                        self._queue.put(env)
         except Exception as exc:
             self.error = str(exc)
             self._connected.set()
@@ -312,6 +314,9 @@ def run_slot_c28(
     client1_reconn: ProjectSSEClient | None = None
     client2: ProjectSSEClient | None = None
     error_text = ""
+    sw_id = ""
+    agent_id = ""
+    agent_handle = ""
 
     try:
         application.ready()
@@ -353,9 +358,9 @@ def run_slot_c28(
         ev1_c1 = client1.next_watch_event(timeout_s=min(10.0, timeout_s))
         ev1_c2 = client2.next_watch_event(timeout_s=min(10.0, timeout_s))
         checks["multi_client_sse_create_parity"] = (
-            ev1_c1.get("cursor") == ev1_c2.get("cursor")
+            bool(sw_id and ev1_c1.get("cursor"))
+            and ev1_c1 == ev1_c2
             and (ev1_c1.get("data") or {}).get("watch_id") == sw_id
-            and (ev1_c2.get("data") or {}).get("watch_id") == sw_id
         )
 
         # 4. Stale revision PATCH must return 409 watch_revision_conflict.
@@ -398,11 +403,16 @@ def run_slot_c28(
             {"conditions": [{"kind": "timer", "delay_ms": 300_000}], "delivery": "collect"}
         )
         agent_handle = watch_parsed.get("handle") or ""
-        checks["agent_watch_registered"] = bool(agent_handle)
+        agent_id = watch_parsed.get("watch_id") or ""
+        checks["agent_watch_registered"] = bool(agent_handle and agent_id)
         ev2_c1 = client1.next_watch_event(timeout_s=min(10.0, timeout_s))
         ev2_c2 = client2.next_watch_event(timeout_s=min(10.0, timeout_s))
         last_cursor = ev2_c1.get("cursor") or ""
-        checks["multi_client_sse_agent_parity"] = bool(last_cursor) and last_cursor == ev2_c2.get("cursor")
+        checks["multi_client_sse_agent_parity"] = (
+            bool(last_cursor and agent_id)
+            and ev2_c1 == ev2_c2
+            and (ev2_c1.get("data") or {}).get("watch_id") == agent_id
+        )
 
         # 7. Disconnect client1 at last_cursor, then mutate standing watch + switch delivery + cancel agent watch.
         client1.close()
@@ -448,7 +458,10 @@ def run_slot_c28(
         client1_reconn.start(timeout_s=min(10.0, timeout_s))
         replayed_evs = [client1_reconn.next_watch_event(timeout_s=min(10.0, timeout_s)) for _ in range(3)]
         replayed_cursors = [e.get("cursor") for e in replayed_evs]
-        checks["sse_reconnect_cursor_parity"] = replayed_cursors == live_cursors
+        checks["sse_reconnect_cursor_parity"] = bool(last_cursor and all(live_cursors)) and replayed_evs == live_evs
+        checks["sse_reconnect_mutations_match"] = (
+            [(event.get("data") or {}).get("watch_id") for event in replayed_evs] == [sw_id, agent_id, agent_id]
+        )
         checks["sse_reconnect_zero_duplicates"] = (
             len(set(replayed_cursors)) == len(replayed_cursors)
             and last_cursor not in replayed_cursors
@@ -496,8 +509,14 @@ def run_slot_c28(
 
     storage_snap = StorageObserver(app_dir / "store.db").snapshot()
     db_regs = (storage_snap.get("tables") or {}).get("watch_registrations") or []
-    db_states = {r.get("handle") or r.get("watch_id"): r.get("state") for r in db_regs}
-    checks["storage_terminal_parity"] = any(v == "terminal" for v in db_states.values()) and len(db_regs) >= 2
+    db_watches = {row.get("watch_id"): row for row in db_regs}
+    agent_row = db_watches.get(agent_id, {})
+    checks["storage_terminal_parity"] = (
+        bool(sw_id and agent_id and sw_id in db_watches)
+        and agent_row.get("handle") == agent_handle
+        and agent_row.get("state") == "terminal"
+        and agent_row.get("terminal_outcome") == "canceled"
+    )
     details["storage_watch_count"] = len(db_regs)
 
     passed = (not error_text) and all(checks.values())
@@ -513,6 +532,19 @@ def run_slot_c28(
     }
     _write_json(slot_dir / "C28-api-sse-reconnect.json", result)
     return result
+
+
+def _registered_watches(pending: dict[str, Any], call_ids: set[str]) -> dict[str, tuple[str, str]]:
+    registrations = {}
+    for message in pending.get("messages") or []:
+        result = message.get("tool_result") or {}
+        call_id = result.get("tool_call_id")
+        if result.get("outcome") != "completed" or call_id not in call_ids:
+            continue
+        receipt = parse_content_json(result)
+        if receipt.get("watch_id") and receipt.get("handle"):
+            registrations[call_id] = (receipt["watch_id"], receipt["handle"])
+    return registrations
 
 
 def run_slot_c31_ceilings(
@@ -580,30 +612,54 @@ def run_slot_c31_ceilings(
         captures["active_1_watch"] = _measure_pending_payload(one_watch_req)
         _write_json(slot_dir / "pending-1-watch.json", one_watch_req)
 
-        # Regime 3: Register 7 more watches (total 8 watches), including a 1000ms timer burst.
-        batch_calls = []
-        for idx in range(7):
-            delay_ms = 1_000 if idx < 2 else 180_000 + idx * 10_000
-            batch_calls.append(
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "watch",
-                    "args": {"conditions": [{"kind": "timer", "delay_ms": delay_ms}], "delivery": "collect"},
-                }
-            )
-        application.request("/harness/llm/respond", {"id": one_watch_req["id"], "tool_calls": batch_calls})
-        eight_watches_req = driver.await_pending("c31:eight_watches_pending")
-        # Wait briefly for the 1s timer burst watches to fire, then do one cheap read to trigger collection.
-        time.sleep(1.3)
-        read_id = str(uuid.uuid4())
-        application.request(
-            "/harness/llm/respond",
+        one_registration = _registered_watches(one_watch_req, {w1_id})
+        checks["one_watch_registered"] = len(one_registration) == 1
+
+        # Register the remaining watches in two batches and vary the timers so
+        # repeat-call protection cannot silently collapse the burst fixtures.
+        calls = [
             {
-                "id": eight_watches_req["id"],
-                "tool_calls": [{"id": read_id, "name": "read", "args": {"path": "README.md"}}],
-            },
+                "id": str(uuid.uuid4()),
+                "name": "watch",
+                "args": {"conditions": [{"kind": "timer", "delay_ms": delay}], "delivery": "collect"},
+            }
+            for delay in (180_000, 190_000, 200_000, 210_000, 220_000, 1_000, 1_200)
+        ]
+        application.request("/harness/llm/respond", {"id": one_watch_req["id"], "tool_calls": calls[:4]})
+        intermediate = driver.await_pending("c31:five_watches_pending")
+        application.request("/harness/llm/respond", {"id": intermediate["id"], "tool_calls": calls[4:]})
+        eight_watches_req = driver.await_pending("c31:eight_watches_pending")
+        registrations = _registered_watches(eight_watches_req, {w1_id, *(call["id"] for call in calls)})
+        checks["eight_distinct_watches_registered"] = len(set(registrations.values())) == 8
+        if not checks["eight_distinct_watches_registered"]:
+            raise ValueError(f"expected eight watch registrations, received {len(registrations)}")
+
+        burst_watches = [registrations[call["id"]] for call in calls[-2:]]
+        burst_ids = {watch_id for watch_id, _ in burst_watches}
+
+        def observed_burst():
+            snapshot = StorageObserver(app_dir / "store.db").snapshot(sess_id)
+            matched = {row.get("watch_id") for row in snapshot["tables"].get("watch_matches", [])}
+            return burst_ids <= matched
+
+        TimerGuard(timeout_s, phase="c31.timer_burst", dump_state=driver._dump_state).poll(
+            observed_burst, detail="both timer watches must fire before measuring the burst request",
+        )
+        _, read_result, _ = driver.call_command("cat README.md", progress_label="Read the C31 fixture")
+        checks["fixture_read_completed"] = (
+            (read_result or {}).get("outcome") == "completed"
+            and "# WW08 C31 ceilings fixture" in str(parse_content_json(read_result).get("stdout") or "")
         )
         burst_req = driver.await_pending("c31:eight_watches_burst_pending")
+        observations = "\n".join(
+            message["content"] for message in burst_req.get("messages", [])
+            if message.get("role") == "system"
+            and isinstance(message.get("content"), str)
+            and "Watch observations (receipt " in message["content"]
+        )
+        checks["both_timer_observations_rendered"] = all(
+            f"- {handle} [timer/" in observations for _, handle in burst_watches
+        )
         captures["active_8_watches_burst"] = _measure_pending_payload(burst_req)
         _write_json(slot_dir / "pending-8-watches-burst.json", burst_req)
 
