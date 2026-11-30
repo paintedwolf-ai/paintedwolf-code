@@ -200,10 +200,15 @@ func hasEngineArtifacts(dir, libName string) bool {
 	if strings.TrimSpace(dir) == "" || strings.TrimSpace(libName) == "" {
 		return false
 	}
-	libInfo, err := os.Stat(filepath.Join(dir, libName))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	libInfo, err := root.Stat(libName)
 	if err != nil || libInfo.IsDir() {
 		return false
 	}
-	manInfo, err := os.Stat(filepath.Join(dir, "artifact-manifest.json"))
+	manInfo, err := root.Stat("artifact-manifest.json")
 	return err == nil && !manInfo.IsDir()
 }
