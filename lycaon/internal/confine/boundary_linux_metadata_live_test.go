@@ -303,3 +303,48 @@ with open(p,"rb") as f:
 		}
 	}
 }
+
+func TestExternalCreationRefusalsKeepDirectoryAndFileGrantScopes(t *testing.T) {
+	self := requireLiveBoundary(t)
+	confinefixture.RequireRefusalReports(t)
+	project, outside := t.TempDir(), outsideTemporaryWriteRoots(t)
+	machineTemp, err := os.MkdirTemp("/tmp", "pw-mkdir-refusal-") //nolint:usetesting // Exercise the real machine-temp mount.
+	testutil.FailErr(t, "create machine-temp fixture", err)
+	t.Cleanup(func() { _ = os.RemoveAll(machineTemp) })
+	for _, root := range []struct {
+		name, path string
+	}{
+		{name: "ordinary outside folder", path: outside},
+		{name: "machine temp", path: machineTemp},
+	} {
+		for _, tc := range []struct {
+			name, script string
+			directory    bool
+		}{
+			{name: "directory", script: `mkdir "$1"`, directory: true},
+			{name: "file", script: `: > "$1"`},
+		} {
+			t.Run(root.name+"/"+tc.name, func(t *testing.T) {
+				target := filepath.Join(root.path, tc.name)
+				grant := root.path
+				if tc.directory {
+					grant = target
+				}
+				refusals, out := refusalsOf(t, self, []string{project}, "/bin/sh", "-c", tc.script, "sh", target)
+				found := false
+				for _, r := range refusals.Refusals {
+					if r.Target == target && r.Recovery == confine.RecoverWriteRoot && r.Grant == grant &&
+						r.CreatesDirectory == tc.directory && r.ReviewsDirectoryCreation() == tc.directory {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("creation did not report %s as its write grant: %+v; %s", grant, refusals, out)
+				}
+				if _, err := os.Lstat(target); !os.IsNotExist(err) {
+					t.Fatalf("denied creation left an entry: %v", err)
+				}
+			})
+		}
+	}
+}

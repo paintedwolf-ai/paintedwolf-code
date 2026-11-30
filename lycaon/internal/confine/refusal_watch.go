@@ -297,7 +297,7 @@ func (w *refusalWatchT) bindLineage(tag, lineageID string) {
 
 // register opens the feed an action's tagged refusals reach.
 func (w *refusalWatchT) register(tag string, rules FilesystemRules) *refusalFeed {
-	feed := &refusalFeed{rules: rules, witness: WitnessKernel, keys: map[string]int{}}
+	feed := &refusalFeed{rules: rules, witness: WitnessKernel, keys: map[refusalIdentity]int{}}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch w.state {
@@ -375,21 +375,25 @@ type refusalFeed struct {
 	rules     FilesystemRules
 	witness   RefusalWitness
 	refusals  []SandboxRefusal
-	keys      map[string]int
+	keys      map[refusalIdentity]int
 	omitted   int
 	listeners []func()
 	// lineage is the action's descendant lineage, once bound.
 	lineage string
 }
 
-func refusalKey(operation, target string) string { return operation + "\x00" + target }
+type refusalIdentity struct {
+	operation, target string
+	createsDirectory  bool
+}
 
 // record folds one report into the feed; listeners hear each new refusal.
 func (f *refusalFeed) record(k kernelRefusal) {
 	if !k.Truncated && k.Operation == "network-outbound" && isBenignSocketProbe(k.Target) {
 		return
 	}
-	key := refusalKey(k.Operation, k.Target)
+	createsDirectory := k.CreatesDirectory && k.Operation == fileWriteCreateOperation
+	key := refusalIdentity{k.Operation, k.Target, createsDirectory}
 	f.mu.Lock()
 	if i, seen := f.keys[key]; seen {
 		if i >= 0 {
@@ -408,6 +412,10 @@ func (f *refusalFeed) record(k kernelRefusal) {
 	}
 	refusal := routeRefusal(f.rules, k.Operation, k.Target, k.Truncated)
 	refusal.Process, refusal.Count = k.Process, k.Count
+	refusal.CreatesDirectory = createsDirectory
+	if refusal.ReviewsDirectoryCreation() {
+		refusal.Grant = refusal.Target
+	}
 	f.keys[key] = len(f.refusals)
 	f.refusals = append(f.refusals, refusal)
 	listeners := append([]func(){}, f.listeners...)

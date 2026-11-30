@@ -39,7 +39,7 @@ func (f creationFloors) perform(call pathCall, dirs []int) (pathResult, int) {
 					result = f.writeResult(unix.EROFS, op, parent{fd: dir(0), base: call.Path, path: joinName(where, call.Path)})
 				}
 			}
-			return result, opened
+			return result.withCreationKind(call.Op), opened
 		}
 	}
 	switch call.Op {
@@ -50,7 +50,7 @@ func (f creationFloors) perform(call pathCall, dirs []int) (pathResult, int) {
 	case callOpen:
 		return f.open(dir(0), call)
 	case callMkdir, callMknod, callSymlink:
-		return f.create(dir(0), call), -1
+		return f.create(dir(0), call).withCreationKind(call.Op), -1
 	case callLink:
 		return f.link(dir(0), dir(1), call), -1
 	case callRename:
@@ -61,6 +61,13 @@ func (f creationFloors) perform(call pathCall, dirs []int) (pathResult, int) {
 		return f.truncate(dir(0), call), -1
 	}
 	return pathResult{Errno: int(unix.ENOSYS)}, -1
+}
+
+func (result pathResult) withCreationKind(operation string) pathResult {
+	if operation == callMkdir && result.Refusal != nil {
+		result.Refusal.CreatesDirectory = true
+	}
+	return result
 }
 
 // createPlainName performs a create whose last component no floor can refuse
