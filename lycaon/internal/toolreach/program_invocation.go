@@ -109,7 +109,8 @@ func (r Request) ProgramInvocation(ctx context.Context, words ...string) bool {
 	if !ok {
 		return false
 	}
-	return r.ProgramMode(bound.Command, bound.Mode)
+	return r.ProgramMode(bound.Command, bound.Mode) ||
+		(bound.ReadOnlyMode != "" && r.ProgramMode(bound.Command, bound.ReadOnlyMode))
 }
 
 func probeWords(call Call) []string {

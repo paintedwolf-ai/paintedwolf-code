@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -107,7 +108,10 @@ func pythonNativeOperation(spec toolcontract.CommandSpecification, runner Python
 			if err != nil {
 				return NativePrepared{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": spec.Name, "reason": err.Error()})
 			}
-			mode := selectPythonEffectMode(spec, run)
+			mode, err := selectPythonEffectMode(spec, run)
+			if err != nil {
+				return NativePrepared{}, err
+			}
 			review := commandprogram.BoundArgv{Command: spec.Name}.Review(spec.Name)
 			return NativePrepared{
 				Mode:   mode,
@@ -155,7 +159,10 @@ func pytestNativeOperation(spec toolcontract.CommandSpecification, runner Python
 		Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (NativePrepared, error) {
 			argv := request.Argv.Values()
 			args := append([]string(nil), argv[1:]...)
-			mode := selectPythonEffectMode(spec, run)
+			mode, err := selectPythonEffectMode(spec, run)
+			if err != nil {
+				return NativePrepared{}, err
+			}
 			review := commandprogram.BoundArgv{Command: spec.Name}.Review(spec.Name)
 			return NativePrepared{
 				Mode:   mode,
@@ -197,16 +204,14 @@ func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner Py
 	}
 }
 
-func selectPythonEffectMode(spec toolcontract.CommandSpecification, run *programRun) string {
+func selectPythonEffectMode(spec toolcontract.CommandSpecification, run *programRun) (string, error) {
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	if run != nil && (run.tc.Source.ReadOnly || run.tc.Source.AskMode || !run.surface.AllowsEffects(mutation)) {
-		for _, eff := range spec.Effects {
-			if eff.Mode == "read-only" {
-				return "read-only"
-			}
-		}
+	readOnly := run != nil && (run.tc.Source.ReadOnly || run.tc.Source.AskMode || !run.surface.AllowsEffects(mutation))
+	mode, ok := commandmode.SelectPythonMode(spec, readOnly)
+	if !ok {
+		return "", fmt.Errorf("native %s contract has no mode for the selected authority", spec.Name)
 	}
-	return "default"
+	return mode, nil
 }
 
 func runManagedPython(

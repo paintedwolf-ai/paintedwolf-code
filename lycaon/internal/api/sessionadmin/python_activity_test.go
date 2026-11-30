@@ -62,10 +62,10 @@ func TestPythonProgramReceiptChecksSessionAndProjectsPersistedEffects(t *testing
 		responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)},
 	}
 	router := chi.NewRouter()
-	router.Get("/v1/sessions/{id}/programs/{program_id}", transcript.HandleGetCommandProgramReceipt)
+	router.Get("/v1/sessions/{id}/program-receipts/{program_id}", transcript.HandleGetCommandProgramReceipt)
 	request := func(session, program string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/"+session+"/programs/"+program, nil))
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/"+session+"/program-receipts/"+program, nil))
 		return rec
 	}
 	for _, tc := range []struct {

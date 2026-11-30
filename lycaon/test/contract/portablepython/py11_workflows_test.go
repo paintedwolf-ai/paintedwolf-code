@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -18,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -149,25 +149,12 @@ func TestPY11_PurePackageWorkflows(t *testing.T) {
 			contractcheck.FailErr(t, "write candidate "+rel, os.WriteFile(full, []byte("x\n"), 0o644))
 		}
 
-		gitInit := exec.Command("git", "init", "-q")
-		gitInit.Dir = repoDir
-		if out, err := gitInit.CombinedOutput(); err != nil {
-			t.Fatalf("git init failed: %v (%s)", err, string(out))
-		}
+		gittest.Init(t, repoDir)
 
 		gitIgnored := make(map[string]bool, len(candidates))
-		for _, rel := range candidates {
-			cmd := exec.Command("git", "check-ignore", "-q", "--", rel)
-			cmd.Dir = repoDir
-			err := cmd.Run()
-			var exitErr *exec.ExitError
-			if err == nil {
-				gitIgnored[rel] = true
-			} else if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-				gitIgnored[rel] = false
-			} else {
-				t.Fatalf("git check-ignore %q unexpected error: %v", rel, err)
-			}
+		ignored := gittest.Run(t, repoDir, append([]string{"check-ignore", "--"}, candidates...)...)
+		for rel := range strings.SplitSeq(strings.TrimSpace(ignored), "\n") {
+			gitIgnored[rel] = true
 		}
 
 		resp := runPY11Code(t, svc, ws, "py11-group1-repo-deps", `

@@ -33,6 +33,8 @@ native:
     - terminal_read
     - terminal_snapshot
     - terminal_close
+  processes:
+    - python
 
 # Grant predicates target declared command or path arguments.
 # Codegen: ./task codegen:native-tool-contracts
