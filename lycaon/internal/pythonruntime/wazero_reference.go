@@ -354,35 +354,9 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("guest exited with %d unclosed workspace write descriptor(s)", unclosedWriteDescs))
 	}
 
-	settleWazeroWorkspace(execCtx, inv.Workspace, res, latch)
+	settlePythonWorkspace(execCtx, inv.Workspace, res, latch)
 
 	return res, nil
-}
-
-func settleWazeroWorkspace(ctx context.Context, workspace WorkspaceAdapter, res *ExecutionResult, latch *StopLatch) {
-	if workspace != nil {
-		report, settleErr := workspace.Settle(context.WithoutCancel(ctx), res.CleanCompletion)
-		res.Settlement = report
-		if settleErr != nil {
-			res.CleanCompletion = false
-			res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement failed: %v", settleErr))
-		}
-		if report != nil {
-			if len(report.Conflicts) > 0 {
-				res.CleanCompletion = false
-				latch.Trigger(TerminalStop{
-					Code:   StopRevisionConflict,
-					Reason: fmt.Sprintf("workspace settlement detected %d revision conflict(s)", len(report.Conflicts)),
-				})
-				res.Stop = latch.Stop()
-				res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement revision conflicts: %d", len(report.Conflicts)))
-			}
-			if report.PartialFailure != nil {
-				res.CleanCompletion = false
-				res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement partial failure: %v", report.PartialFailure))
-			}
-		}
-	}
 }
 
 func wasiClockResolution(nanos int64) sys.ClockResolution {
