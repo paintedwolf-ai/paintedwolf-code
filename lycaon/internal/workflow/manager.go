@@ -103,7 +103,7 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Requests = &workflowinputs.Requests{Runs: store.Runs, SessionStore: sessions.Sessions, TranscriptStore: sessions.Transcript, Resolver: &manager.Resolver, Vars: vars, Phases: manager.Phases, Publication: manager.Publication, Cards: cards, Approvals: manager.Approvals}
 	manager.Feedback = &workflowinputs.Feedback{Runs: store.Runs, Resolver: &manager.Resolver, Vars: vars, Phases: manager.Phases, Cards: cards, Requests: manager.Requests, Controls: manager.Controls, Publication: manager.Publication}
 	manager.Requests.Feedback = manager.Feedback
-	manager.Asks = &workflowinputs.Asks{Runs: store.Runs, SessionStore: sessions.Sessions, TranscriptStore: sessions.Transcript, Vars: vars, Publication: manager.Publication, Cards: cards, Approvals: manager.Approvals, Feedback: manager.Feedback, Phases: manager.Phases}
+	manager.Asks = &workflowinputs.Asks{Runs: store.Runs, SessionStore: sessions.Sessions, TranscriptStore: sessions.Transcript, Vars: vars, Publication: manager.Publication, Cards: cards, Approvals: manager.Approvals, Feedback: manager.Feedback}
 	manager.Slash = &workflowinputs.SlashCommands{Runs: store.Runs, Resolver: &manager.Resolver, Starts: manager.Starts, Controls: manager.Controls, Transcript: manager.Transcript}
 	manager.Starts.Plans = manager.Blueprints
 	manager.Starts.Approvals = manager.Approvals

@@ -314,6 +314,7 @@ func TestFeedbackAndReviewCallbacksRetainGuidanceUntilCoordinatorWake(t *testing
 		t.Fatalf("feedback missing pending guidance:%v", ids)
 	}
 	runtime.OnWorkflowFeedbackResolved(ctx, sess.ID, "run", "prompt", "answer")
+	runtime.WakeWorkflowFeedback(ctx, sess.ID)
 	ids := kicks.PendingKickIDsUnless(sess.ID, nil)
 	if slices.Contains(ids, anchor.InformRender(anchor.FeedbackPending)) || !slices.Contains(ids, anchor.InformRender(anchor.FeedbackReceived)) {
 		t.Fatalf("resolved feedback left stale guidance:%v", ids)

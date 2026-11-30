@@ -379,7 +379,10 @@ func (o *output) mapStdin(ctx context.Context, input io.Reader, memory *toolcont
 		return run()
 	}
 	o.projection = commandprogram.NewInputProjection(ctx, input, memory)
-	defer func() { o.projection = nil }()
+	defer func() {
+		o.projection.Close()
+		o.projection = nil
+	}()
 	err := run()
 	if err == nil {
 		err = o.drain()
