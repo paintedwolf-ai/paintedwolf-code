@@ -130,13 +130,18 @@ class RestartableSidecar:
                 "LYCAON_LLM_MANUAL": "1",
             }
         )
-        self.process = subprocess.Popen(
-            [str(self.engine_bin), "serve", "--db", str(self.directory / "store.db")],
-            cwd=REPO_ROOT,
-            env=env,
-            stdout=self.log,
-            stderr=subprocess.STDOUT,
-        )
+        try:
+            self.process = subprocess.Popen(
+                [str(self.engine_bin), "serve", "--db", str(self.directory / "store.db")],
+                cwd=REPO_ROOT,
+                env=env,
+                stdout=self.log,
+                stderr=subprocess.STDOUT,
+            )
+        except OSError:
+            self.log.close()
+            self.log = None
+            raise
         save(self.directory / "ownership.json", {"pid": self.process.pid, "port": self.port, "restarts": self.restart_count})
 
     def stop(self) -> subprocess.Popen[Any] | None:
@@ -192,7 +197,8 @@ class RestartableSidecar:
                 payload = json.loads(raw) if raw else None
                 return int(resp.status), payload
         except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", errors="replace").strip()
+            with contextlib.closing(exc):
+                raw = exc.read().decode("utf-8", errors="replace").strip()
             try:
                 payload = json.loads(raw) if raw else None
             except json.JSONDecodeError:
@@ -742,7 +748,7 @@ def run_c26_lifecycle_budget_sidecar_restart(
         checks["resumed_after_restart"] = resumed.get("state") == "enabled" and int(resumed.get("revision") or 0) == rev2 + 1
 
         runs_after = app.request(f"/v1/projects/{project_id}/watches/{watch_id}/runs?limit=10", method="GET")
-        checks["resume_no_catchup"] = len(runs_after.get("runs") or []) == 0
+        checks["resume_no_catchup"] = runs_after.get("runs") == []
 
         passed = all(
             bool(checks[k])
