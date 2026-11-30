@@ -64,6 +64,7 @@ type loadedProcess struct {
 
 // Runtime retains one model process across provider snapshots and roles.
 type Runtime struct {
+	warningEnvelopes  []warningEnvelope
 	transfers         transferState
 	capacity          *modelcall.CapacityGroup
 	config            RuntimeConfig
@@ -96,6 +97,7 @@ func NewRuntime(config RuntimeConfig) *Runtime {
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	runtime := &Runtime{capacity: modelcall.NewCapacityGroup(), config: config, lifetime: lifetime, cancel: cancel, gate: make(chan struct{}, 1)}
+	runtime.warningEnvelopes = hostWarningEnvelopes(config)
 	runtime.window.Store(int64(config.ContextLimit))
 	runtime.gate <- struct{}{}
 	if config.Backend == "mlx" {

@@ -18,10 +18,10 @@ func (p *Runtime) ensureLoaded(ctx context.Context, model string) error {
 }
 
 func (p *Runtime) ensureLoadedWithRecovery(ctx context.Context, model, repairRevision string) (err error) {
-	return p.ensureWindow(ctx, model, repairRevision, 0, "")
+	return p.ensureWindow(ctx, model, repairRevision, 0, "", nil)
 }
 
-func (p *Runtime) ensureWindow(ctx context.Context, model, repairRevision string, minimum int, revision string) (err error) {
+func (p *Runtime) ensureWindow(ctx context.Context, model, repairRevision string, minimum int, expectedArtifact string, warning *warningEnvelope) (err error) {
 	if p.loaded != nil && p.loaded.model != model {
 		selection, selectionErr := p.config.ModelStore.Selection()
 		if selectionErr != nil {
@@ -42,10 +42,10 @@ func (p *Runtime) ensureWindow(ctx context.Context, model, repairRevision string
 		}
 		p.settleReadiness(err)
 	}()
-	return p.loadModel(ctx, model, repairRevision, minimum, revision)
+	return p.loadModel(ctx, model, repairRevision, minimum, expectedArtifact, warning)
 }
 
-func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, minimum int, revision string) error {
+func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, minimum int, expectedArtifact string, warning *warningEnvelope) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
@@ -61,7 +61,16 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, m
 					return err
 				}
 				manifest, ok := active[model+"/"+p.config.Backend]
-				if ok && manifest.Revision == p.loaded.process.lease.Manifest.Revision && (revision == "" || revision == manifest.Revision) && p.ContextWindow() >= minimum {
+				if ok && manifest.Revision == p.loaded.process.lease.Manifest.Revision && p.ContextWindow() >= minimum {
+					if expectedArtifact != "" {
+						got, err := runtimeArtifactID(manifest)
+						if err != nil {
+							return err
+						}
+						if got != expectedArtifact {
+							return ErrSelectionChanged
+						}
+					}
 					return nil
 				}
 			}
@@ -79,14 +88,14 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, m
 	if err != nil {
 		return err
 	}
-	if revision != "" && revision != lease.Manifest.Revision {
-		lease.Release()
-		return errors.New("native generation: model revision changed since prompt measurement")
-	}
 	artifact, err := runtimeArtifactID(lease.Manifest)
 	if err != nil {
 		lease.Release()
 		return err
+	}
+	if expectedArtifact != "" && expectedArtifact != artifact {
+		lease.Release()
+		return ErrSelectionChanged
 	}
 	retryInterrupted := repairRevision != "" && repairRevision == lease.Manifest.Revision
 	if runtime.Backend == "mlx" && !retryInterrupted {
@@ -100,7 +109,7 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, m
 			return modelstore.ErrInterruptedMLXRuntime
 		}
 	}
-	available, err := p.liveLoadBudget()
+	available, underWarning, err := p.loadBudget(warning, 0)
 	if err != nil {
 		lease.Release()
 		return err
@@ -137,7 +146,7 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, m
 		child.close()
 		return err
 	}
-	loaded, err := p.initialize(ctx, child, artifact, available, minimum)
+	loaded, err := p.initialize(ctx, child, artifact, available, minimum, warning, underWarning)
 	if err != nil {
 		child.close()
 		return err
@@ -156,7 +165,7 @@ func runtimeArtifactID(manifest modelstore.Manifest) (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
-func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact string, available uint64, minimum int) (loadedResult, error) {
+func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact string, available uint64, minimum int, warning *warningEnvelope, underWarning bool) (loadedResult, error) {
 	runtime := &p.config
 	var hello helloResult
 	if err := child.call(ctx, command{Method: "hello"}, "hello", inference.Foreground, false, &hello); err != nil {
@@ -169,7 +178,7 @@ func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact st
 	if err != nil || actual != child.device {
 		return loadedResult{}, errors.New("native generation: physical device mismatch")
 	}
-	limits, err := p.admitContext(ctx, child, available, minimum)
+	limits, err := p.admitContext(ctx, child, available, minimum, warning, underWarning)
 	if err != nil {
 		return loadedResult{}, err
 	}

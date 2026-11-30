@@ -2,6 +2,7 @@ package nativegen
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/inference"
@@ -79,4 +80,32 @@ func TestCanceledAdmissionDoesNotRetainTheGate(t *testing.T) {
 		t.Fatalf("gate not released: %v", err)
 	}
 	release()
+}
+
+func TestForegroundPreemptsBackgroundGenerationAdmission(t *testing.T) {
+	runtime := NewRuntime(RuntimeConfig{})
+	defer runtime.Close()
+	background, release, err := runtime.acquireRequest(t.Context(), inference.Background)
+	if err != nil {
+		t.Fatalf("admit background: %v", err)
+	}
+	admitted := make(chan func(), 1)
+	go func() {
+		_, finish, e := runtime.acquireRequest(t.Context(), inference.Foreground)
+		if e != nil {
+			admitted <- nil
+		} else {
+			admitted <- finish
+		}
+	}()
+	<-background.Done()
+	release()
+	finish := <-admitted
+	if finish == nil {
+		t.Fatal("foreground could not acquire the released permit")
+	}
+	defer finish()
+	if _, _, err := runtime.acquireRequest(t.Context(), inference.Background); !errors.Is(err, ErrBackgroundBusy) {
+		t.Fatalf("background displaced interactive work: %v", err)
+	}
 }
