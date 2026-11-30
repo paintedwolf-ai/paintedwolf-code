@@ -80,3 +80,18 @@ func TestRejectedOrCappedEnvelopeDiscardsBufferedCalls(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeVisibleTokenLimitCarriesPartialTextAndStopReason(t *testing.T) {
+	provider, _ := fixtureProvider(t)
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, MaxTokens: 1}
+	completion, err := provider.Complete(t.Context(), req)
+	var truncated *failure.ProviderOutputTruncatedError
+	if !errors.As(err, &truncated) || truncated.FinishReason != "max_tokens" || completion.FinishReason != truncated.FinishReason || completion.Content != "4" {
+		t.Fatalf("capped reply = %+v, %v", completion, err)
+	}
+	req.MaxTokens = 2
+	completion, err = provider.Complete(t.Context(), req)
+	if err != nil || completion.FinishReason != "eos" || completion.Content != "4" {
+		t.Fatalf("complete reply = %+v, %v", completion, err)
+	}
+}
