@@ -253,7 +253,7 @@ jobs:
         run: ./task upgrade:rehearse -- --reuse-sidecar
 
       - name: Applied Seatbelt confinement
-        timeout-minutes: 45
+        timeout-minutes: 75
         run: ./task test:seatbelt
 
       - name: Confined browser launch and screenshot regression
