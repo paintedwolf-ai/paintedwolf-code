@@ -160,6 +160,12 @@ print(f"OK:{sys.version_info.major}.{sys.version_info.minor}:rows={ws2.max_row}"
 		t.Fatalf("secret leaked on denied read: stdout=%q stderr=%q", denyRes.Stdout, denyRes.Stderr)
 	}
 
+	checkNativeGuestLimits(t, ctx, svc, roots, allowAll)
+	checkTamperedNativeLibrary(t, ctx, imageDir, engineDir)
+}
+
+func checkNativeGuestLimits(t *testing.T, ctx context.Context, svc *portablepython.Service, roots []pythondocuments.HostRootConfig, allowAll pythonadmission.PolicyEvaluator) {
+	t.Helper()
 	// 3. Deterministic fuel exhaustion.
 	fuelRes, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		ExecutionID: "native-fuel",
@@ -205,7 +211,10 @@ print(f"OK:{sys.version_info.major}.{sys.version_info.minor}:rows={ws2.max_row}"
 		t.Fatalf("async cancel took too long: %s", cancelElapsed)
 	}
 	t.Logf("native async CPU-loop cancel: stop=%s elapsed=%s", cancelRes.Stop.Code, cancelElapsed.Round(time.Millisecond))
+}
 
+func checkTamperedNativeLibrary(t *testing.T, ctx context.Context, imageDir, engineDir string) {
+	t.Helper()
 	// 5. Fail-closed tampered library check (ZERO silent fallback to wazero).
 	tamperedDir := t.TempDir()
 	libName, err := pythonruntime.LibraryNameForPlatform(runtime.GOOS, runtime.GOARCH)

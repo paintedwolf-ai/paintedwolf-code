@@ -255,14 +255,8 @@ func TestPY10_PairedBaseline(t *testing.T) {
 		t.Fatalf("read workbook.py fixture: %v", err)
 	}
 
-	type workloadDef struct {
-		name     string
-		setupWS  func(t *testing.T, ws string)
-		code     string
-		script   string
-		artifact string
-	}
-	catalog := map[string]workloadDef{
+
+	catalog := map[string]pairedWorkload{
 		"pass_noop": {
 			name:    "pass_noop",
 			setupWS: func(*testing.T, string) {},
@@ -349,73 +343,9 @@ func TestPY10_PairedBaseline(t *testing.T) {
 		return svc, constrMS
 	}
 
-	runGuest := func(t *testing.T, svc *portablepython.Service, def workloadDef, mode string, idx int, constrMS float64) pairedSample {
+	runGuest := func(t *testing.T, svc *portablepython.Service, def pairedWorkload, mode string, idx int, constrMS float64) pairedSample {
 		t.Helper()
-		ws := t.TempDir()
-		def.setupWS(t, ws)
-		roots := []pythondocuments.HostRootConfig{{ID: "ws-paired", Dir: ws}}
-		door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-		req := portablepython.ToolRequest{
-			ExecutionID:  fmt.Sprintf("paired-%s-%s-%s-%d", receipt.Label, def.name, mode, idx),
-			CallID:       fmt.Sprintf("call-%s-%s-%s-%d", receipt.Label, def.name, mode, idx),
-			SessionID:    "sess-paired-baseline",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
-			Roots:        roots,
-			MutationDoor: door,
-		}
-		if def.script != "" {
-			req.RawArgs = map[string]any{"script": def.script}
-		} else {
-			req.RawArgs = map[string]any{"code": def.code}
-		}
-		t0 := time.Now()
-		resp, err := svc.ExecuteTool(ctx, req)
-		toolMS := float64(time.Since(t0).Microseconds()) / 1000.0
-		if err != nil {
-			t.Fatalf("%s [%s #%d] ExecuteTool error: %v", def.name, mode, idx, err)
-		}
-		if resp.ExitCode != 0 || !resp.CleanCompletion || resp.Stop != nil {
-			t.Fatalf("%s [%s #%d] failed: exit=%d clean=%v stop=%+v stderr=%q",
-				def.name, mode, idx, resp.ExitCode, resp.CleanCompletion, resp.Stop, resp.Stderr)
-		}
-		if resp.Backend != pythonruntime.BackendNativeAOT {
-			t.Fatalf("%s [%s #%d] expected default backend %q, got %q", def.name, mode, idx, pythonruntime.BackendNativeAOT, resp.Backend)
-		}
-		if def.artifact != "" {
-			artPath := filepath.Join(ws, def.artifact)
-			if _, statErr := os.Stat(artPath); statErr != nil {
-				t.Fatalf("%s [%s #%d] missing expected settled artifact %s: %v", def.name, mode, idx, def.artifact, statErr)
-			}
-		}
-		peakBytes := uint64(resp.Usage.PeakMemoryPages) * wasmPageSizeBytes
-		svcID := svcInstanceIDs[svc]
-		if svcID == "" {
-			svcID = fmt.Sprintf("svc-untracked-%p", svc)
-		}
-		invID := resp.ExecutionID
-		if invID == "" {
-			invID = req.ExecutionID
-		}
-		return pairedSample{
-			Index:                 idx,
-			Mode:                  mode,
-			Backend:               string(resp.Backend),
-			ServiceInstanceID:     svcID,
-			InvocationID:          invID,
-			ServiceConstructionMS: constrMS,
-			ToolLatencyMS:         toolMS,
-			RuntimeDurationMS:     float64(resp.Usage.Duration.Microseconds()) / 1000.0,
-			TotalTimeMS:           constrMS + toolMS,
-			Fuel:                  resp.Usage.GuestWork,
-			HostWork:              resp.Usage.HostWork,
-			PeakMemoryPages:       resp.Usage.PeakMemoryPages,
-			PeakMemoryBytes:       peakBytes,
-			PeakMemoryMiB:         float64(peakBytes) / (1024.0 * 1024.0),
-			CleanCompletion:       resp.CleanCompletion,
-			ExitCode:              resp.ExitCode,
-		}
+		return runPairedPythonSample(ctx, t, svc, def, mode, idx, constrMS, receipt.Label, svcInstanceIDs[svc])
 	}
 
 	for _, rawName := range strings.Split(workloadsCSV, ",") {
@@ -480,5 +410,81 @@ func TestPY10_PairedBaseline(t *testing.T) {
 		if err := os.WriteFile(outPath, append(raw, '\n'), 0o644); err != nil {
 			t.Fatalf("write %s: %v", outPath, err)
 		}
+	}
+}
+
+type pairedWorkload struct {
+	name     string
+	setupWS  func(t *testing.T, ws string)
+	code     string
+	script   string
+	artifact string
+}
+
+func runPairedPythonSample(ctx context.Context, t *testing.T, svc *portablepython.Service, def pairedWorkload, mode string, idx int, constrMS float64, label, svcID string) pairedSample {
+	t.Helper()
+	ws := t.TempDir()
+	def.setupWS(t, ws)
+	roots := []pythondocuments.HostRootConfig{{ID: "ws-paired", Dir: ws}}
+	door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
+	req := portablepython.ToolRequest{
+		ExecutionID:  fmt.Sprintf("paired-%s-%s-%s-%d", label, def.name, mode, idx),
+		CallID:       fmt.Sprintf("call-%s-%s-%s-%d", label, def.name, mode, idx),
+		SessionID:    "sess-paired-baseline",
+		Actor:        "coordinator",
+		View:         "primary",
+		Surface:      "implement_investigate",
+		Roots:        roots,
+		MutationDoor: door,
+	}
+	if def.script != "" {
+		req.RawArgs = map[string]any{"script": def.script}
+	} else {
+		req.RawArgs = map[string]any{"code": def.code}
+	}
+	t0 := time.Now()
+	resp, err := svc.ExecuteTool(ctx, req)
+	toolMS := float64(time.Since(t0).Microseconds()) / 1000.0
+	if err != nil {
+		t.Fatalf("%s [%s #%d] ExecuteTool error: %v", def.name, mode, idx, err)
+	}
+	if resp.ExitCode != 0 || !resp.CleanCompletion || resp.Stop != nil {
+		t.Fatalf("%s [%s #%d] failed: exit=%d clean=%v stop=%+v stderr=%q",
+			def.name, mode, idx, resp.ExitCode, resp.CleanCompletion, resp.Stop, resp.Stderr)
+	}
+	if resp.Backend != pythonruntime.BackendNativeAOT {
+		t.Fatalf("%s [%s #%d] expected default backend %q, got %q", def.name, mode, idx, pythonruntime.BackendNativeAOT, resp.Backend)
+	}
+	if def.artifact != "" {
+		artPath := filepath.Join(ws, def.artifact)
+		if _, statErr := os.Stat(artPath); statErr != nil {
+			t.Fatalf("%s [%s #%d] missing expected settled artifact %s: %v", def.name, mode, idx, def.artifact, statErr)
+		}
+	}
+	peakBytes := uint64(resp.Usage.PeakMemoryPages) * wasmPageSizeBytes
+	if svcID == "" {
+		svcID = fmt.Sprintf("svc-untracked-%p", svc)
+	}
+	invID := resp.ExecutionID
+	if invID == "" {
+		invID = req.ExecutionID
+	}
+	return pairedSample{
+		Index:                 idx,
+		Mode:                  mode,
+		Backend:               string(resp.Backend),
+		ServiceInstanceID:     svcID,
+		InvocationID:          invID,
+		ServiceConstructionMS: constrMS,
+		ToolLatencyMS:         toolMS,
+		RuntimeDurationMS:     float64(resp.Usage.Duration.Microseconds()) / 1000.0,
+		TotalTimeMS:           constrMS + toolMS,
+		Fuel:                  resp.Usage.GuestWork,
+		HostWork:              resp.Usage.HostWork,
+		PeakMemoryPages:       resp.Usage.PeakMemoryPages,
+		PeakMemoryBytes:       peakBytes,
+		PeakMemoryMiB:         float64(peakBytes) / (1024.0 * 1024.0),
+		CleanCompletion:       resp.CleanCompletion,
+		ExitCode:              resp.ExitCode,
 	}
 }
