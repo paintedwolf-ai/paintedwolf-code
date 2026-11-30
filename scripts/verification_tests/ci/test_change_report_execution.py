@@ -238,6 +238,8 @@ class ChangedCoverageTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).iterdir()), [])
         stage_engine, stage_git = stage.call_args_list
         self.assertTrue(stage_engine.args[0][1].endswith("portable-python/stage-bundled.sh"))
+        self.assertEqual(stage_engine.args[0][2], "--manifest")
+        self.assertTrue(stage_engine.args[0][3].endswith("lycaon/config/runtime/portable-python/bundled-manifest.yaml"))
         self.assertTrue(stage_git.args[0][1].endswith("gitengine-fetch.sh"))
         runtime_test, installed_test = measure.call_args_list
         self.assertEqual(runtime_test.args[1:3], ({runtime}, {runtime}))
