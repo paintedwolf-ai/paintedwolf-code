@@ -186,7 +186,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 	}
 	if stop() {
 		p.close()
-		return ctx.Err()
+		return errors.Join(ctx.Err(), p.exitErr)
 	}
 	result, err := decodeResponse(reply, p.sequence, kind)
 	if err == nil {
@@ -199,6 +199,9 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		if checked, ok := target.(interface{ validate() error }); err == nil && ok {
 			err = checked.validate()
 		}
+	}
+	if err == nil {
+		p.settledPhase(request.Method, target)
 	}
 	if request.Method == "shutdown" {
 		return p.settleShutdown(ctx, err)
