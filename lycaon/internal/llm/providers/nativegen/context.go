@@ -67,6 +67,9 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 		return command{}, err
 	}
 	child.beforeLoad = func() error { return p.checkLiveMemory(selectedPlan) }
+	if p.config.Backend == "mlx" {
+		child.beforeGrowth = func(m memoryObservation) error { return p.checkGrowth(selectedPlan, m) }
+	}
 	selected.Method = "load"
 	selected.DeviceBudgetBytes, selected.HostBudgetBytes = selectedPlan.DeviceReservationBytes, selectedPlan.HostReservationBytes
 	return selected, nil
@@ -112,7 +115,7 @@ func (p *Runtime) liveLoadBudget() (uint64, error) {
 	if err != nil || memory.AvailableBytes > p.config.PhysicalBytes {
 		return 0, errors.Join(inference.ErrCapacity, ErrMemoryProbe)
 	}
-	if memory.UnderPressure {
+	if memory.Pressure != inference.PressureNormal {
 		return 0, &liveLoadError{reason: "macOS is under memory pressure"}
 	}
 	return memory.AvailableBytes - min(memory.AvailableBytes, liveLoadHeadroomBytes), nil

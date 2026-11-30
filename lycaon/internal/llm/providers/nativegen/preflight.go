@@ -1,11 +1,13 @@
 package nativegen
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -64,7 +66,7 @@ func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, body
 	}
 	defer cleanup()
 	out, _, code, err := execpkg.RunSeparate(ctx, p.config.BinaryPath, []string{"--measure-only", lease.CheckpointDir()}, execpkg.ExecOpts{
-		Launch: execpkg.HostLaunch("generation_engine"), Timeout: 2 * time.Minute, AppendEnv: environment, MaxOutputBytes: maxFrameBytes, Stdin: &execpkg.StdinSpec{Literal: body},
+		Launch: execpkg.HostLaunch("generation_engine"), Timeout: 2 * time.Minute, AppendEnv: environment, MaxOutputBytes: maxFrameBytes, Stdin: &execpkg.StdinSpec{Reader: io.NopCloser(bytes.NewReader(body))},
 	})
 	if err != nil {
 		return measuredResult{}, err
@@ -73,7 +75,7 @@ func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, body
 		return measuredResult{}, fmt.Errorf("native generation: CPU prompt measurement exited with status %d", code)
 	}
 	var measured measuredResult
-	if err := json.Unmarshal(out, &measured); err != nil {
+	if err := decodeStrict(out, &measured); err != nil {
 		return measuredResult{}, err
 	}
 	return measured, measured.validate()

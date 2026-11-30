@@ -241,6 +241,12 @@ impl<B: Backend, F: FnMut(&Path, usize, usize, u64) -> Result<B>> Runner<B, F> {
                 Ok(result) => Response::Ok {
                     id: previous,
                     result,
+                    memory: self
+                        .loaded
+                        .as_ref()
+                        .map(|l| l.executor.backend().memory_observation())
+                        .transpose()?
+                        .flatten(),
                 },
                 Err(error) => Response::Error {
                     id: previous,
