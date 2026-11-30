@@ -13,11 +13,6 @@ import (
 )
 
 func TestErrnoOutcomeTableDistinguishesRecoverableAndTerminal(t *testing.T) {
-	table := defaultErrnoOutcomeEntries
-	if len(table) == 0 {
-		t.Fatal("default admission outcome table is empty")
-	}
-
 	recoverable := map[AdmissionCondition]pythonruntime.Errno{
 		ConditionMissingFile:         pythonruntime.ErrnoENOENT,
 		ConditionMissingRuntimeProbe: pythonruntime.ErrnoENOENT,

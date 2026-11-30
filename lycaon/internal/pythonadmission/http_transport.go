@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -482,7 +482,7 @@ func (t *HTTPTransport) checkTLS(u *url.URL) error {
 	if t.cfg.AllowPlainHTTP {
 		return nil
 	}
-	if t.cfg.AllowLoopbackHTTP && isLoopbackHost(u.Hostname()) {
+	if t.cfg.AllowLoopbackHTTP && egress.SyntacticLoopback(u.Hostname()) {
 		return nil
 	}
 	return fmt.Errorf("%w: %s", ErrTLSRequired, u.String())
@@ -610,14 +610,6 @@ func prepareRequestBody(req HTTPRequest) (io.Reader, int64, string, error) {
 		return bytes.NewReader(raw), int64(len(raw)), "", nil
 	}
 	return nil, 0, "", nil
-}
-
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 func sameOrigin(a, b *url.URL) bool {

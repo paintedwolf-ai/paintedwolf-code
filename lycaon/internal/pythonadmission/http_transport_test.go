@@ -318,6 +318,20 @@ func TestHTTPTransportTLSEnforcementAndCredentialScreening(t *testing.T) {
 	}
 }
 
+func TestHTTPTransportLoopbackTLSExceptionUsesCanonicalHost(t *testing.T) {
+	transport := NewHTTPTransport(HTTPTransportConfig{AllowLoopbackHTTP: true})
+	for _, raw := range []string{"http://LOCALHOST.:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
+		u, err := url.Parse(raw)
+		testutil.FailErr(t, "parse loopback URL", err)
+		testutil.FailErr(t, "allow canonical loopback HTTP", transport.checkTLS(u))
+	}
+	u, err := url.Parse("http://localhost.example:8080")
+	testutil.FailErr(t, "parse non-loopback URL", err)
+	if err := transport.checkTLS(u); !errors.Is(err, ErrTLSRequired) {
+		t.Fatalf("non-loopback HTTP error = %v, want ErrTLSRequired", err)
+	}
+}
+
 func TestHTTPTransportFailsClosedWithoutObserverOrScreener(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

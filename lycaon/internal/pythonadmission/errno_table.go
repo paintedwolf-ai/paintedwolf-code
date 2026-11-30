@@ -57,149 +57,150 @@ type ErrnoOutcomeEntry struct {
 	Summary         string                     `json:"summary"`
 }
 
-var defaultErrnoOutcomeEntries = []ErrnoOutcomeEntry{
-	{
-		Condition:       ConditionMissingFile,
-		Disposition:     DispositionRecoverableErrno,
-		Decision:        pythonruntime.DecisionDeny,
-		Errno:           pythonruntime.ErrnoENOENT,
-		PythonException: "FileNotFoundError",
-		Summary:         "Ordinary missing workspace file returns catchable ENOENT",
-	},
-	{
-		Condition:       ConditionMissingRuntimeProbe,
-		Disposition:     DispositionRecoverableErrno,
-		Decision:        pythonruntime.DecisionDeny,
-		Errno:           pythonruntime.ErrnoENOENT,
-		PythonException: "FileNotFoundError",
-		Summary:         "Missing optional file in closed runtime image returns catchable ENOENT",
-	},
-	{
-		Condition:       ConditionNameCollision,
-		Disposition:     DispositionRecoverableErrno,
-		Decision:        pythonruntime.DecisionDeny,
-		Errno:           pythonruntime.ErrnoEEXIST,
-		PythonException: "FileExistsError",
-		Summary:         "Existing target name collision returns catchable EEXIST",
-	},
-	{
-		Condition:       ConditionIsDirectory,
-		Disposition:     DispositionRecoverableErrno,
-		Decision:        pythonruntime.DecisionDeny,
-		Errno:           pythonruntime.ErrnoEISDIR,
-		PythonException: "IsADirectoryError",
-		Summary:         "File operation on a directory returns catchable EISDIR",
-	},
-	{
-		Condition:       ConditionNotDirectory,
-		Disposition:     DispositionRecoverableErrno,
-		Decision:        pythonruntime.DecisionDeny,
-		Errno:           pythonruntime.ErrnoENOTDIR,
-		PythonException: "NotADirectoryError",
-		Summary:         "Directory operation on a non-directory returns catchable ENOTDIR",
-	},
-	{
-		Condition:       ConditionCrossDeviceRename,
-		Disposition:     DispositionRecoverableErrno,
-		Decision:        pythonruntime.DecisionDeny,
-		Errno:           pythonruntime.ErrnoEXDEV,
-		PythonException: "OSError(EXDEV)",
-		Summary:         "Unsupported cross-mount rename returns catchable EXDEV",
-	},
-	{
-		Condition:       ConditionInvalidArgument,
-		Disposition:     DispositionRecoverableErrno,
-		Decision:        pythonruntime.DecisionDeny,
-		Errno:           pythonruntime.ErrnoEINVAL,
-		PythonException: "OSError(EINVAL)",
-		Summary:         "Malformed ordinary argument returns catchable EINVAL",
-	},
-	{
-		Condition:   ConditionReadOnlyWrite,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopEffectNotAllowed,
-		Summary:     "Write attempt in read-only mode latches COMMAND_EFFECT_NOT_ALLOWED",
-	},
-	{
-		Condition:   ConditionOutOfScopePath,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopEffectNotAllowed,
-		Summary:     "Access outside allowed workspace scope latches COMMAND_EFFECT_NOT_ALLOWED",
-	},
-	{
-		Condition:   ConditionProtectedSink,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopEffectNotAllowed,
-		Summary:     "Access to protected sink or immutable runtime write latches COMMAND_EFFECT_NOT_ALLOWED",
-	},
-	{
-		Condition:   ConditionEffectDenied,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopEffectNotAllowed,
-		Summary:     "Policy-refused effect latches COMMAND_EFFECT_NOT_ALLOWED",
-	},
-	{
-		Condition:   ConditionApprovalDeclined,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopEffectNotAllowed,
-		Summary:     "Human-declined held operation latches COMMAND_EFFECT_NOT_ALLOWED",
-	},
-	{
-		Condition:   ConditionApprovalCancelled,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopCancelled,
-		Summary:     "Cancelled held operation latches PYTHON_CANCELLED",
-	},
-	{
-		Condition:   ConditionHostRestart,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopCancelled,
-		Summary:     "Host restart settles interrupted guest with PYTHON_CANCELLED",
-	},
-	{
-		Condition:   ConditionRevisionConflict,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopRevisionConflict,
-		Summary:     "Workspace revision conflict latches COMMAND_REVISION_CONFLICT",
-	},
-	{
-		Condition:   ConditionWorkLimitExceeded,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopWorkLimitExceeded,
-		Summary:     "Host work limit exhaustion latches PYTHON_WORK_LIMIT_EXCEEDED",
-	},
-	{
-		Condition:   ConditionParkedBudgetExceeded,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopWorkLimitExceeded,
-		Summary:     "Aggregate parked-guest budget exhaustion latches PYTHON_WORK_LIMIT_EXCEEDED",
-	},
-	{
-		Condition:   ConditionUnsupportedSharedView,
-		Disposition: DispositionTerminalStop,
-		Decision:    pythonruntime.DecisionStop,
-		StopCode:    pythonruntime.StopEffectNotAllowed,
-		Summary:     "Subprocess requiring unpublished overlay bytes without mediated view latches COMMAND_EFFECT_NOT_ALLOWED",
-	},
-}
+var errnoOutcomeIndex = buildErrnoOutcomeIndex()
 
-var errnoOutcomeIndex = func() map[AdmissionCondition]ErrnoOutcomeEntry {
-	idx := make(map[AdmissionCondition]ErrnoOutcomeEntry, len(defaultErrnoOutcomeEntries))
-	for _, entry := range defaultErrnoOutcomeEntries {
+func buildErrnoOutcomeIndex() map[AdmissionCondition]ErrnoOutcomeEntry {
+	entries := []ErrnoOutcomeEntry{
+		{
+			Condition:       ConditionMissingFile,
+			Disposition:     DispositionRecoverableErrno,
+			Decision:        pythonruntime.DecisionDeny,
+			Errno:           pythonruntime.ErrnoENOENT,
+			PythonException: "FileNotFoundError",
+			Summary:         "Ordinary missing workspace file returns catchable ENOENT",
+		},
+		{
+			Condition:       ConditionMissingRuntimeProbe,
+			Disposition:     DispositionRecoverableErrno,
+			Decision:        pythonruntime.DecisionDeny,
+			Errno:           pythonruntime.ErrnoENOENT,
+			PythonException: "FileNotFoundError",
+			Summary:         "Missing optional file in closed runtime image returns catchable ENOENT",
+		},
+		{
+			Condition:       ConditionNameCollision,
+			Disposition:     DispositionRecoverableErrno,
+			Decision:        pythonruntime.DecisionDeny,
+			Errno:           pythonruntime.ErrnoEEXIST,
+			PythonException: "FileExistsError",
+			Summary:         "Existing target name collision returns catchable EEXIST",
+		},
+		{
+			Condition:       ConditionIsDirectory,
+			Disposition:     DispositionRecoverableErrno,
+			Decision:        pythonruntime.DecisionDeny,
+			Errno:           pythonruntime.ErrnoEISDIR,
+			PythonException: "IsADirectoryError",
+			Summary:         "File operation on a directory returns catchable EISDIR",
+		},
+		{
+			Condition:       ConditionNotDirectory,
+			Disposition:     DispositionRecoverableErrno,
+			Decision:        pythonruntime.DecisionDeny,
+			Errno:           pythonruntime.ErrnoENOTDIR,
+			PythonException: "NotADirectoryError",
+			Summary:         "Directory operation on a non-directory returns catchable ENOTDIR",
+		},
+		{
+			Condition:       ConditionCrossDeviceRename,
+			Disposition:     DispositionRecoverableErrno,
+			Decision:        pythonruntime.DecisionDeny,
+			Errno:           pythonruntime.ErrnoEXDEV,
+			PythonException: "OSError(EXDEV)",
+			Summary:         "Unsupported cross-mount rename returns catchable EXDEV",
+		},
+		{
+			Condition:       ConditionInvalidArgument,
+			Disposition:     DispositionRecoverableErrno,
+			Decision:        pythonruntime.DecisionDeny,
+			Errno:           pythonruntime.ErrnoEINVAL,
+			PythonException: "OSError(EINVAL)",
+			Summary:         "Malformed ordinary argument returns catchable EINVAL",
+		},
+		{
+			Condition:   ConditionReadOnlyWrite,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopEffectNotAllowed,
+			Summary:     "Write attempt in read-only mode latches COMMAND_EFFECT_NOT_ALLOWED",
+		},
+		{
+			Condition:   ConditionOutOfScopePath,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopEffectNotAllowed,
+			Summary:     "Access outside allowed workspace scope latches COMMAND_EFFECT_NOT_ALLOWED",
+		},
+		{
+			Condition:   ConditionProtectedSink,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopEffectNotAllowed,
+			Summary:     "Access to protected sink or immutable runtime write latches COMMAND_EFFECT_NOT_ALLOWED",
+		},
+		{
+			Condition:   ConditionEffectDenied,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopEffectNotAllowed,
+			Summary:     "Policy-refused effect latches COMMAND_EFFECT_NOT_ALLOWED",
+		},
+		{
+			Condition:   ConditionApprovalDeclined,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopEffectNotAllowed,
+			Summary:     "Human-declined held operation latches COMMAND_EFFECT_NOT_ALLOWED",
+		},
+		{
+			Condition:   ConditionApprovalCancelled,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopCancelled,
+			Summary:     "Cancelled held operation latches PYTHON_CANCELLED",
+		},
+		{
+			Condition:   ConditionHostRestart,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopCancelled,
+			Summary:     "Host restart settles interrupted guest with PYTHON_CANCELLED",
+		},
+		{
+			Condition:   ConditionRevisionConflict,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopRevisionConflict,
+			Summary:     "Workspace revision conflict latches COMMAND_REVISION_CONFLICT",
+		},
+		{
+			Condition:   ConditionWorkLimitExceeded,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopWorkLimitExceeded,
+			Summary:     "Host work limit exhaustion latches PYTHON_WORK_LIMIT_EXCEEDED",
+		},
+		{
+			Condition:   ConditionParkedBudgetExceeded,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopWorkLimitExceeded,
+			Summary:     "Aggregate parked-guest budget exhaustion latches PYTHON_WORK_LIMIT_EXCEEDED",
+		},
+		{
+			Condition:   ConditionUnsupportedSharedView,
+			Disposition: DispositionTerminalStop,
+			Decision:    pythonruntime.DecisionStop,
+			StopCode:    pythonruntime.StopEffectNotAllowed,
+			Summary:     "Subprocess requiring unpublished overlay bytes without mediated view latches COMMAND_EFFECT_NOT_ALLOWED",
+		},
+	}
+	idx := make(map[AdmissionCondition]ErrnoOutcomeEntry, len(entries))
+	for _, entry := range entries {
 		idx[entry.Condition] = entry
 	}
 	return idx
-}()
+}
 
 // LookupOutcome looks up the disposition for cond in the canonical table.
 func LookupOutcome(cond AdmissionCondition) (ErrnoOutcomeEntry, bool) {
