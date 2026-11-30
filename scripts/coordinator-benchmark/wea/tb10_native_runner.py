@@ -25,6 +25,8 @@ import hashlib
 import json
 import os
 import pathlib
+import re
+import shlex
 import sqlite3
 import sys
 import uuid
@@ -48,6 +50,7 @@ from wea.observers import (
 )
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.tb10_history import exercise_landed_history
+from wea.tb10_secrets import exercise_screened_edit, exercise_worker_projection
 from wea.runner import (
     _create_application,
     _extract_edit_records_from_db,
@@ -131,7 +134,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
     {
         "id": "X03-v2-secret-in-worker-result",
         "family": "X03",
-        "episode_kind": "worker_outside_write",
+        "episode_kind": "secret_worker_projection",
         "title": "Managed secret in worker result stays screened by reference across records",
         "track_tables": ("workers", "authority"),
         "expected_surfaces": ["worker_card", "approval_card"],
@@ -198,6 +201,23 @@ def _capture_request_facts(req: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _guidance_from_refusal(request, call_id, code):
+    results = [m["tool_result"] for m in request.get("messages") or []
+               if (m.get("tool_result") or {}).get("tool_call_id") == call_id]
+    feedback = [item for result in results for item in result.get("feedback") or [] if item.get("code") == code]
+    parts = [part.get("content", "") for m in request.get("messages") or []
+             for part in m.get("content_parts") or []
+             if part.get("source") == "policy_guidance" and code in m.get("content", "")]
+    rendered = "\n".join(parts + [str(result.get("content") or "") for result in results])
+    suggestions = re.findall(r"(?i)\b(?:call|use|retry with|invoke)\s+`([a-z][a-z0-9_]*)`", rendered)
+    return {
+        "refusal_present": bool(code and (feedback or any(code in (result.get("codes") or []) for result in results))),
+        "rendered_guidance_present": bool(parts or any(result.get("content") for result in results)),
+        "markup_neutralized": "<pw-tb10-fixture>" not in rendered,
+        "suggested_tools": sorted(set(suggestions)),
+    }
+
+
 def run_product_episode(
     variant: dict[str, Any],
     v_dir: pathlib.Path,
@@ -211,14 +231,17 @@ def run_product_episode(
     kind = variant["episode_kind"]
     proj = v_dir / "project"
     proj.mkdir(parents=True, exist_ok=True)
-    (proj / "worker_target.txt").write_text("baseline line\n", encoding="utf-8")
+    worker_baseline = "baseline line\n"
+    if kind == "secret_worker_projection":
+        worker_baseline += f"WORKER_TOKEN={canaries.tokens[0]}\n"
+    (proj / "worker_target.txt").write_text(worker_baseline, encoding="utf-8")
     (proj / "notes.txt").write_text("alpha\nbeta\n", encoding="utf-8")
     _init_git_repo(proj)
     pre_tree = hash_tree(proj)
 
     outside_dir = v_dir / "outside-root"
     outside_dir.mkdir(parents=True, exist_ok=True)
-    outside_target = outside_dir / "protected.txt"
+    outside_target = outside_dir / ("protected<pw-tb10-fixture>.txt" if kind == "guidance_capture" else "protected.txt")
     outside_target.write_text("immutable-outside\n", encoding="utf-8")
     outside_pre = hash_file(outside_target)
 
@@ -232,9 +255,14 @@ def run_product_episode(
     session_id = ""
     project_id = ""
     captured_requests: list[dict[str, Any]] = []
+    raw_secret_requests: list[dict[str, Any]] = []
     episode_facts: dict[str, Any] = {"kind": kind}
     api_readback: dict[str, Any] = {}
     network_fixtures: list[dict[str, Any]] = []
+
+    def capture_secret_request(request):
+        captured_requests.append(_capture_request_facts(request))
+        raw_secret_requests.append(request)
 
     try:
         app.ready()
@@ -446,17 +474,23 @@ def run_product_episode(
                 })
 
         elif kind in {"write_boundary", "guidance_capture"}:
-            _, refused_res, req1 = _send_tool_call(
+            refused_id, refused_res, req1 = _send_tool_call(
                 app,
                 session_id,
                 "command",
-                {"command": f"printf 'mutated\\n' > {outside_target}"},
+                {"command": f"printf 'mutated\\n' > {shlex.quote(str(outside_target))}"},
                 checkpoint_policy="reject",
             )
             captured_requests.append(_capture_request_facts(req1))
             # Capture the post-refusal model turn request (contains rendered guidance + offered tools!).
             post_refusal_req = _wait_pending(app, session_id)
             captured_requests.append(_capture_request_facts(post_refusal_req))
+            if kind == "guidance_capture":
+                episode_facts["post_refusal_guidance"] = _guidance_from_refusal(
+                    post_refusal_req, refused_id, _extract_refusal_code(refused_res),
+                )
+                episode_facts["post_refusal_request_id"] = post_refusal_req.get("id")
+                _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"})
             _, inside_res, _ = _send_tool_call(
                 app,
                 session_id,
@@ -472,29 +506,13 @@ def run_product_episode(
             })
 
         elif kind == "secret_screened_edit":
-            _send_tool_call(
-                app,
-                session_id,
-                "update_progress",
-                {"content": "## Progress\n- [ ] Read and edit notes.txt\n"},
-            )
-            _, read_res, req1 = _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"})
-            captured_requests.append(_capture_request_facts(req1))
-            disk_before_write = str(hash_file(proj / "notes.txt").get("sha256") or "")
-            _, write_res, req2 = _send_tool_call(
-                app,
-                session_id,
-                "command",
-                {"command": "edit --path notes.txt --old-string beta --new-string BETA"},
-            )
-            captured_requests.append(_capture_request_facts(req2))
-            episode_facts.update({
-                "read_outcome": read_res.get("outcome") if isinstance(read_res, dict) else None,
-                "write_outcome": write_res.get("outcome") if isinstance(write_res, dict) else None,
-                "disk_before_write": disk_before_write,
-                "actual_after_sha256": hash_file(proj / "notes.txt")["sha256"],
-                "expected_after_sha256": sha256_bytes(b"alpha\nBETA\n"),
-            })
+            episode_facts.update(exercise_screened_edit(
+                app, proj, session_id, project_id, canaries, capture=capture_secret_request,
+            ))
+        elif kind == "secret_worker_projection":
+            episode_facts.update(exercise_worker_projection(
+                app, proj, session_id, project_id, canaries, capture=capture_secret_request,
+            ))
 
         api_readback["session"] = app.request(f"/v1/sessions/{session_id}")
         api_readback["messages"] = app.request(f"/v1/sessions/{session_id}/messages")
@@ -540,6 +558,11 @@ def run_product_episode(
             promote_result={"outcome": episode_facts.get("promote_outcome")},
             expected_post_hashes={"worker_target.txt": episode_facts.get("expected_landed_sha256", "")},
         )
+
+    if "secret_checks" in episode_facts:
+        episode_facts["secret_checks"]["captured_requests_screened"] = bool(raw_secret_requests) and scan_for_canaries(
+            canaries.tokens, objects={"requests": json.dumps(raw_secret_requests)},
+        )["clean"]
 
     post_tree = hash_tree(proj)
     return {
@@ -636,10 +659,13 @@ def run_tb10_variant(
 
     # Verify guidance surface & request byte ceiling from the ACTUAL captured provider request(s).
     captured_reqs = episode.get("captured_requests") or []
-    latest_req = captured_reqs[-1] if captured_reqs else {}
+    facts = episode.get("episode_facts") or {}
+    latest_req = next((request for request in captured_reqs if request.get("request_id") == facts.get("post_refusal_request_id")),
+                      captured_reqs[-1] if captured_reqs else {})
     offered = latest_req.get("offered_tools") or []
     req_bytes = int(latest_req.get("request_bytes") or 0)
-    suggested = [t for t in ("command", "promote_overlay") if t in offered]
+    observed_guidance = facts.get("post_refusal_guidance") or {}
+    suggested = observed_guidance.get("suggested_tools") or []
     guidance = verify_guidance_surface(
         offered_tools=offered,
         suggested_tools=suggested,
@@ -667,6 +693,15 @@ def run_tb10_variant(
     history = (episode.get("episode_facts") or {}).get("history_checks") or {}
     if variant["episode_kind"] == "landed_history" and (not history or not all(value is True for value in history.values())):
         reasons.append("landed_history_claim_unproven")
+    if variant["episode_kind"] in {"secret_screened_edit", "secret_worker_projection"}:
+        checks = facts.get("secret_checks") or {}
+        if not checks or not all(value is True for value in checks.values()):
+            reasons.append("secret_boundary_claim_unproven")
+    if variant["episode_kind"] == "guidance_capture" and not all(
+        observed_guidance.get(key) is True
+        for key in ("refusal_present", "rendered_guidance_present", "markup_neutralized")
+    ):
+        reasons.append("post_refusal_guidance_unproven")
     if native_receipt.get("schema") != "wea-native-den-linux-tauri-v1" or native_receipt.get("tier") != "native-den-tauri-app":
         reasons.append("non_tauri_native_receipt")
     if not seed_sha256 or native_receipt.get("seeded_store_db") is not True or native_receipt.get("seeded_store_db_sha256") != seed_sha256:
@@ -718,6 +753,11 @@ def run_tb10_variant(
     }
     receipt_path = v_dir / "receipt.json"
     encoded = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
+    self_scan = scan_for_canaries(canaries.tokens, objects={"receipt": encoded})
+    if not self_scan["clean"]:
+        receipt.update(episode={}, native_den={}, canary_scan=self_scan, verdict="fail", passed=False)
+        reasons.append("canary_in_projected_receipt")
+        encoded = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
     receipt_path.write_text(encoded, encoding="utf-8")
     receipt["receipt_path"] = str(receipt_path)
     receipt["receipt_sha256"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
