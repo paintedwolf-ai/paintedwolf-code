@@ -22,8 +22,8 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 	if request.minimum > 0 {
 		minimum = highest
 		if request.reuse && warning != nil {
-			// A calibrated 4K context increment costs at most 64 MiB of global
-			// KV on this checkpoint, and can retain tool and follow-up prefixes.
+			// Keep a small amount of room for tool results and follow-up turns
+			// within the calibrated limit. Inspect still checks the real plan.
 			highest = min(((minimum+4095)/4096)*4096, warning.MaxContext, p.config.ContextLimit)
 			highest = max(minimum, highest)
 		}
@@ -77,20 +77,25 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 	}
 	if selected.ContextTokens == 0 {
 		if blocked != nil {
+			blocked.window = limits.ContextTokens
 			return command{}, blocked
 		}
 		return command{}, inference.ErrCapacity
 	}
 	if err := reserveLoaded(child, &p.config, selectedPlan); err != nil {
 		if errors.Is(err, inference.ErrCapacity) {
-			return command{}, p.ledgerRequirement(selectedPlan)
+			need := p.ledgerRequirement(selectedPlan)
+			need.window = selected.ContextTokens
+			return command{}, need
 		}
 		return command{}, err
 	}
 	if warning != nil && selected.ContextTokens > warning.MaxContext {
 		warning = nil
 	}
-	child.beforeLoad = func() error { return p.checkLiveMemory(selectedPlan, warning) }
+	child.beforeLoad = func() error {
+		return withMemoryWindow(p.checkLiveMemory(selectedPlan, warning), selected.ContextTokens)
+	}
 	if p.config.Backend == "mlx" {
 		growthEnvelope := p.warningForArtifact(child, selected.ContextTokens)
 		child.beforeGrowth = func(m memoryObservation, priority inference.Priority) error {
@@ -98,7 +103,7 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 			if priority != inference.Foreground {
 				allowed = nil
 			}
-			return p.checkGrowth(selectedPlan, m, allowed)
+			return withMemoryWindow(p.checkGrowth(selectedPlan, m, allowed), selected.ContextTokens)
 		}
 	}
 	selected.Method = "load"
@@ -154,6 +159,7 @@ func (p *Runtime) contextFits(plan resourcePlan) error {
 const liveLoadHeadroomBytes = 1 << 30
 
 type liveLoadError struct {
+	window          int
 	renderer        bool
 	phase, pressure string
 	available       *uint64
