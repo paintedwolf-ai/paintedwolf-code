@@ -1,14 +1,5 @@
-.den-session-mode.den-browse-segmented {
+.den-session-mode {
   flex: none;
-  flex-wrap: nowrap;
-  padding: 2px;
-  --den-segment-thumb-inset: 0px;
-}
-
-.den-session-mode .den-browse-segment {
-  padding: 2px 9px;
-  font-size: var(--text-den-hint);
-  line-height: 1.45;
 }
 
 .den-session-mode .den-browse-segment[aria-disabled="true"] {

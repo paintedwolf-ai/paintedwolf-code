@@ -569,7 +569,7 @@ export function SidebarScopePicker(props: Props) {
                   Deleted lines
                 </span>
                 <BrowseSegmented
-                  class="den-sidebar-scope-picker__segment"
+                  size="compact"
                   ariaLabel="Deleted lines"
                   value={deletedLines()}
                   options={[

@@ -17,6 +17,7 @@ export type BrowseSegmentedProps<Id extends string = string> = {
   onChange: (id: Id) => void;
   onReselect?: (id: Id) => void;
   ariaLabel: string;
+  size?: "compact";
   class?: string;
   testId?: string;
   disabled?: boolean;
@@ -64,7 +65,7 @@ export function BrowseSegmented<Id extends string>(props: BrowseSegmentedProps<I
         track = element;
         props.ref?.(element);
       }}
-      class={cn("den-browse-segmented", props.class)}
+      class={cn("den-browse-segmented", props.size === "compact" && "den-browse-segmented--compact", props.class)}
       role={radio() ? "radiogroup" : "group"}
       aria-label={props.ariaLabel}
       aria-busy={props.busy || undefined}
