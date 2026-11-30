@@ -156,7 +156,8 @@ def _extract_new_handle(tool_result: dict[str, Any], seen: set[str]) -> str:
                 h = job["handle"].strip()
                 if h and h not in seen:
                     return h
-    return _extract_handle(tool_result)
+    handle = _extract_handle(tool_result)
+    return handle if handle not in seen else ""
 
 
 def _extract_terminal_report_for_handle(pending_payload: dict[str, Any], expected_handle: str) -> tuple[str, int | None, str]:
@@ -327,9 +328,12 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
             seen_handles.add(handle_a)
         b_primary.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
         _, cmd_res_b, raw_handle_b = driver.call_command(b_sibling.command_string(relative_to=project_dir, background=True))
-        handle_b = _extract_new_handle(cmd_res_b, seen_handles) or raw_handle_b
-        if handle_b:
-            seen_handles.add(handle_b)
+        handle_b = _extract_new_handle(cmd_res_b, seen_handles)
+        if not handle_b and raw_handle_b not in seen_handles:
+            handle_b = raw_handle_b
+        if not handle_a or not handle_b:
+            raise BarrierTimeoutError("missing distinct primary and sibling handles", phase="c02.launch")
+        seen_handles.add(handle_b)
         b_sibling.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
         source_obs.record_event("two_jobs_live", handle_a=handle_a, handle_b=handle_b)
 
@@ -360,7 +364,11 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         b_sibling.release()
         b_sibling.wait_child_exited(timeout_s=min(10.0, timeout_s))
         _, cmd_res_r, raw_handle_r = driver.call_command(b_retry.command_string(relative_to=project_dir, background=True))
-        handle_retry = _extract_new_handle(cmd_res_r, seen_handles) or raw_handle_r
+        handle_retry = _extract_new_handle(cmd_res_r, seen_handles)
+        if not handle_retry and raw_handle_r not in seen_handles:
+            handle_retry = raw_handle_r
+        if not handle_retry:
+            raise BarrierTimeoutError("retry did not return a fresh handle", phase="c02.retry")
         b_retry.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
 
         _, _, wait_retry_parsed = driver.call_wait(
@@ -478,43 +486,55 @@ def run_slot_c03(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         _, _, watch_parsed = driver.call_watch({
             "conditions": [{"kind": "process_done", "handles": [proc_handle]}],
         })
-        watch_handle = str(watch_parsed.get("handle") or watch_parsed.get("watch_handle") or watch_parsed.get("watch_id") or "")
-        wait_cond = watch_parsed.get("wait_condition") if isinstance(watch_parsed.get("wait_condition"), dict) else None
-        if not watch_handle and isinstance(wait_cond, dict) and wait_cond.get("handles"):
-            watch_handle = str(wait_cond["handles"][0])
-        assertions["watch_registered"] = bool(watch_handle)
+        watch_handle = str(watch_parsed.get("handle") or "")
+        watch_id = str(watch_parsed.get("watch_id") or "")
+        wait_cond = watch_parsed.get("wait_condition")
+        assertions["watch_registered"] = bool(watch_handle and watch_id)
+        if not assertions["watch_registered"]:
+            raise BarrierTimeoutError("watch identity missing", phase="c03.register_watch", diagnostics=watch_parsed)
         source_obs.record_event("watch_registered", proc_handle=proc_handle, watch_handle=watch_handle, raw=watch_parsed)
 
-        if watch_handle:
-            cond_arg = wait_cond if isinstance(wait_cond, dict) else {"kind": "watch_match", "handles": [watch_handle]}
-            _, _, wait_parsed = driver.call_wait(
-                [cond_arg],
-                until_complete=True,
-                timeout_ms=int(max(timeout_s, 60.0) * 1000),
-                reason="C03 until_complete watch_match",
-            )
-            assertions["until_complete_watch_match_parked"] = (
-                wait_parsed.get("status") == "parked" and bool(wait_parsed.get("until_complete"))
-            )
-            _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        cond_arg = wait_cond if isinstance(wait_cond, dict) else {"kind": "watch_match", "handles": [watch_handle]}
+        _, _, wait_parsed = driver.call_wait(
+            [cond_arg],
+            until_complete=True,
+            timeout_ms=int(max(timeout_s, 60.0) * 1000),
+            reason="C03 until_complete watch_match",
+        )
+        assertions["until_complete_watch_match_parked"] = (
+            wait_parsed.get("status") == "parked" and bool(wait_parsed.get("until_complete"))
+        )
+        _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
 
         pre_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
-        pre_armed = [l for l in (pre_snap.get("tables", {}).get("wait_leases") or []) if l.get("status") == "armed"]
-        assertions["armed_lease_persisted_before_restart"] = bool(pre_armed)
-        source_obs.record_event("pre_restart_snapshot", armed_count=len(pre_armed))
+        pre_tables = pre_snap.get("tables", {})
+        selected_lease_ids = {
+            row.get("lease_id") for row in pre_tables.get("watch_wait_selections", [])
+            if row.get("watch_id") == watch_id and row.get("handle") == watch_handle
+        }
+        armed_lease_ids = {
+            row["id"] for row in pre_tables.get("wait_leases", [])
+            if row.get("id") and row["id"] in selected_lease_ids and row.get("status") == "armed"
+        }
+        assertions["armed_lease_persisted_before_restart"] = len(armed_lease_ids) == 1
+        source_obs.record_event("pre_restart_snapshot", armed_lease_ids=sorted(armed_lease_ids))
 
         # Cold restart of the sidecar in-place against the same app_dir/store.db (D4).
         if sse is not None:
             sse.close()
             sse = None
+        before_pid = app.process.pid
         cold_restart_sidecar(app, engine_bin)
-        assertions["sidecar_restarted_cleanly"] = True
-        source_obs.record_event("sidecar_restarted", port=app.port, pid=app.process.pid)
+        after_pid = app.process.pid
+        assertions["sidecar_restarted_cleanly"] = before_pid > 0 and after_pid > 0 and before_pid != after_pid
+        source_obs.record_event("sidecar_restarted", port=app.port, before_pid=before_pid, after_pid=after_pid)
 
         post_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
         watches_after = post_snap.get("tables", {}).get("watch_registrations") or []
         leases_after = post_snap.get("tables", {}).get("wait_leases") or []
-        assertions["watch_and_lease_survived_restart"] = bool(watches_after) and bool(leases_after)
+        assertions["watch_and_lease_survived_restart"] = any(
+            row.get("watch_id") == watch_id and row.get("handle") == watch_handle for row in watches_after
+        ) and any(row.get("id") in armed_lease_ids for row in leases_after)
         source_obs.record_event("post_restart_snapshot", watch_count=len(watches_after), lease_count=len(leases_after))
 
         # Release barrier and capture admission state.
@@ -599,7 +619,8 @@ def run_slot_c05(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         import urllib.request
 
         try:
-            urllib.request.urlopen(url, timeout=3)
+            with urllib.request.urlopen(url, timeout=3):
+                pass
         except urllib.error.HTTPError as err:
             assertions["fixture_started_serving_503"] = (err.code == 503)
 
@@ -618,9 +639,9 @@ def run_slot_c05(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
             timeout_ms=5000,
             reason="C05 missing grant http_ready control",
         )
-        http_raw = json.dumps(http_res)
         assertions["missing_grant_http_refused"] = (
-            (http_res or {}).get("outcome") == "rejected" or "SANDBOX_TRY_LOOPBACK_CONNECT" in http_raw
+            (http_res or {}).get("outcome") == "rejected"
+            and "SANDBOX_TRY_LOOPBACK_CONNECT" in ((http_res or {}).get("codes") or [])
         )
         source_obs.record_event("http_missing_grant", outcome=(http_res or {}).get("outcome"), parsed=http_parsed)
 
@@ -631,9 +652,9 @@ def run_slot_c05(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
             timeout_ms=5000,
             reason="C05 missing grant port_ready control",
         )
-        port_raw = json.dumps(port_res)
         assertions["missing_grant_port_refused"] = (
-            (port_res or {}).get("outcome") == "rejected" or "SANDBOX_TRY_LOOPBACK_CONNECT" in port_raw
+            (port_res or {}).get("outcome") == "rejected"
+            and "SANDBOX_TRY_LOOPBACK_CONNECT" in ((port_res or {}).get("codes") or [])
         )
         source_obs.record_event("port_missing_grant", outcome=(port_res or {}).get("outcome"), parsed=port_parsed)
 
