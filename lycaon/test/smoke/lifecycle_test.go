@@ -28,7 +28,10 @@ import (
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+const daemonToolCallID = "call_daemon"
 
 // A command whose tree holds a detached, SIGTERM-ignoring daemon is running
 // and an event subscriber is connected when the engine is told to stop.
@@ -71,9 +74,9 @@ func startLoadedEngine(t *testing.T) *loadedEngine {
 	daemonPID := filepath.Join(project, "daemon.pid")
 	testutil.FailErr(t, "write daemon program", os.WriteFile(filepath.Join(project, "daemon.py"),
 		[]byte(testutil.DetachedDaemonScript("daemon.pid", true)), 0o600))
-	// The engine's mock model answers the prompt with one command that starts the daemon.
-	mock := fmt.Sprintf("responses:\n  - pattern: \"lifecycle daemon\"\n    tool_calls:\n      - id: call_daemon\n"+
-		"        name: command\n        args:\n          command: python3 daemon.py %s\n  - pattern: \".*\"\n    text: done\n", token)
+	// The fixture needs the host's fork and session APIs, so request the native interpreter explicitly.
+	mock := fmt.Sprintf("responses:\n  - pattern: \"lifecycle daemon\"\n    tool_calls:\n      - id: %s\n"+
+		"        name: command\n        args:\n          command: external -- python3 daemon.py %s\n  - pattern: \".*\"\n    text: done\n", daemonToolCallID, token)
 	testutil.FailErr(t, "write mock model", os.WriteFile(filepath.Join(fixtures, "mock_llm.yaml"), []byte(mock), 0o600))
 
 	parent := exec.CommandContext(t.Context(), "cat")
@@ -194,6 +197,14 @@ func runApprovedCommand(t *testing.T, baseURL, apiToken, sessionID, pidPath stri
 			if checkpoint.Status == "pending" && checkpoint.ToolApproval != nil && len(checkpoint.ToolApproval.Plan.Options) > 0 {
 				smokeJSON(t, baseURL, apiToken, http.MethodPost, "/v1/sessions/"+sessionID+"/checkpoints/"+checkpoint.ID,
 					fmt.Sprintf(`{"kind":"tool_approval","action":"approve","option_id":%q}`, checkpoint.ToolApproval.Plan.Options[0].ID), nil)
+				return false
+			}
+		}
+		for _, msg := range smokeListMessages(t, baseURL, apiToken, sessionID) {
+			result := msg.ToolResult
+			if result != nil && result.ToolCallID == daemonToolCallID &&
+				(result.Outcome == api.ToolResultOutcomeRejected || result.Outcome == api.ToolResultOutcomeError) {
+				t.Fatalf("daemon command ended before reporting its pid: %s %v", result.Outcome, result.Codes)
 			}
 		}
 		return false
