@@ -42,12 +42,13 @@ describe("included local model settings", () => {
       onRecover={() => undefined}
       onSetSecretScreenTrust={() => undefined}
     />);
-    expect(await screen.findByText("Waiting for memory")).toBeTruthy();
-    expect(screen.queryByText("The last request did not finish successfully.")).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel load" }));
+    const card = within(await screen.findByTestId("provider-card-nativegen"));
+    expect(card.getByRole("status").textContent).toContain("Waiting for memory");
+    expect(card.queryByRole("alert")).toBeNull();
+    fireEvent.click(card.getByRole("button", { name: "Cancel load" }));
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("nativegen"));
-    await screen.findByRole("button", { name: "Load model" });
-    expect(screen.queryByRole("button", { name: "Cancel load" })).toBeNull();
+    await card.findByRole("button", { name: "Load model" });
+    expect(card.queryByRole("button", { name: "Cancel load" })).toBeNull();
     expect(provider().local_runtime?.selected_model).toBe(selected_model);
   });
 
