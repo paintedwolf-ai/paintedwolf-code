@@ -366,23 +366,28 @@ func TestWW07C23DraftKeepDismissRefusals(t *testing.T) {
 		t.Fatalf("unexpected replaced watch: %+v", replaced)
 	}
 
-	// 4. Expire a standing draft via manual clock advance -> KeepUnavailableError.
-	expRaw, err := h.execTool(ctx, "watch", map[string]any{
-		"conditions": []any{map[string]any{"kind": "file_change", "root": "repo", "path": "watched.txt"}},
-		"expires_at": h.clock.Now().Add(2 * time.Minute).UTC().Format(time.RFC3339),
-		"standing":   map[string]any{"name": "Expiring draft", "prompt": "Watch file."},
-	}, "ww07-c23-expiring-draft")
-	testutil.FailErr(t, "create expiring draft", err)
-	var expRec RegisterReceipt
-	testutil.FailErr(t, "decode expiring draft", json.Unmarshal([]byte(expRaw), &expRec))
+	checkWW07ExpiredDraftCannotBeKept(t, h)
 
-	h.clock.Advance(3 * time.Minute)
-	testutil.FailErr(t, "advance past draft expiry", h.store.AdvanceDue(ctx))
-	keepUnavail = nil
-	if _, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", expRec.Handle, StandingWatchInput{}, 0); !errors.As(err, &keepUnavail) {
-		t.Fatalf("expected KeepUnavailableError on expired draft, got %v", err)
+	checkWW07StandingWatchTypedRefusals(t, h)
+
+	// Verify persisted state via Get.
+	persisted, err := h.engine.Get(ctx, h.projectID, replaced.WatchID)
+	testutil.FailErr(t, "get replaced watch", err)
+	if persisted.OwnerPersonID != h.ownerID || persisted.Prompt != "Check main v2." || persisted.Revision != 3 || len(persisted.Conditions) != 1 || persisted.Conditions[0].Kind != "git_ref" {
+		t.Fatalf("persisted standing watch mismatch: %+v", persisted)
 	}
 
+	emitWW07Evidence(t, "C23-draft-keep-dismiss-refusals", map[string]any{
+		"dismissed_code":     "WATCH_DRAFT_DISMISSED",
+		"invalid_draft_code": "WATCH_DRAFT_INVALID",
+		"replaces_revision":  persisted.Revision,
+		"owner_person_id":    persisted.OwnerPersonID,
+	})
+}
+
+func checkWW07StandingWatchTypedRefusals(t *testing.T, h *ww07StandingHarness) {
+	t.Helper()
+	ctx := t.Context()
 	// 5. Typed refusals: process draft, unknown replaces, person-owned process, duplicate name, unpriced model.
 	if _, err := h.execTool(ctx, "watch", map[string]any{
 		"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-1"}}},
@@ -424,20 +429,27 @@ func TestWW07C23DraftKeepDismissRefusals(t *testing.T) {
 	}); !errors.As(err, &spendErr) {
 		t.Fatalf("expected SpendUnenforceableError for unpriced model without allow_unpriced, got %v", err)
 	}
+}
 
-	// Verify persisted state via Get.
-	persisted, err := h.engine.Get(ctx, h.projectID, replaced.WatchID)
-	testutil.FailErr(t, "get replaced watch", err)
-	if persisted.OwnerPersonID != h.ownerID || persisted.Prompt != "Check main v2." || persisted.Revision != 3 || len(persisted.Conditions) != 1 || persisted.Conditions[0].Kind != "git_ref" {
-		t.Fatalf("persisted standing watch mismatch: %+v", persisted)
+func checkWW07ExpiredDraftCannotBeKept(t *testing.T, h *ww07StandingHarness) {
+	t.Helper()
+	ctx := t.Context()
+	// 4. Expire a standing draft via manual clock advance -> KeepUnavailableError.
+	expRaw, err := h.execTool(ctx, "watch", map[string]any{
+		"conditions": []any{map[string]any{"kind": "file_change", "root": "repo", "path": "watched.txt"}},
+		"expires_at": h.clock.Now().Add(2 * time.Minute).UTC().Format(time.RFC3339),
+		"standing":   map[string]any{"name": "Expiring draft", "prompt": "Watch file."},
+	}, "ww07-c23-expiring-draft")
+	testutil.FailErr(t, "create expiring draft", err)
+	var expRec RegisterReceipt
+	testutil.FailErr(t, "decode expiring draft", json.Unmarshal([]byte(expRaw), &expRec))
+
+	h.clock.Advance(3 * time.Minute)
+	testutil.FailErr(t, "advance past draft expiry", h.store.AdvanceDue(ctx))
+	var keepUnavail *KeepUnavailableError
+	if _, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", expRec.Handle, StandingWatchInput{}, 0); !errors.As(err, &keepUnavail) {
+		t.Fatalf("expected KeepUnavailableError on expired draft, got %v", err)
 	}
-
-	emitWW07Evidence(t, "C23-draft-keep-dismiss-refusals", map[string]any{
-		"dismissed_code":     "WATCH_DRAFT_DISMISSED",
-		"invalid_draft_code": "WATCH_DRAFT_INVALID",
-		"replaces_revision":  persisted.Revision,
-		"owner_person_id":    persisted.OwnerPersonID,
-	})
 }
 
 // TestWW07C24EveryMinutesWording covers ledger slot C24-every-minutes-wording across all 6 required intervals.
@@ -466,68 +478,8 @@ func TestWW07C24EveryMinutesWording(t *testing.T) {
 // file_change, git_ref, weekday gate, both DST transitions (spring-forward skip hour
 // and fall-back repeat hour), and outage across multiple eligible ticks.
 func TestWW07C24CalendarDSTCatchup(t *testing.T) {
-	ny, err := time.LoadLocation("America/New_York")
-	testutil.FailErr(t, "load America/New_York", err)
-
-	// Phase 1: Spring-forward DST (2026-03-08 02:00 EST -> 03:00 EDT).
-	springStart := time.Date(2026, 3, 8, 1, 0, 0, 0, ny).UTC()
-	h := newWW07StandingHarness(t, springStart)
+	wantSpringInstant, fallRunCount := checkWW07CalendarDSTTransitions(t)
 	ctx := t.Context()
-
-	springWatch, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{
-		ProjectID:  h.projectID,
-		Name:       "Spring DST 02:30",
-		Prompt:     "Run at spring-forward transition.",
-		TimeZone:   "America/New_York",
-		Conditions: []awaitstore.Condition{{Kind: "timer", Calendar: &awaitstore.CalendarSpec{Days: []string{"sunday"}, Times: []string{"02:30"}}}},
-	})
-	testutil.FailErr(t, "create spring DST watch", err)
-
-	wantSpringInstant := time.Date(2026, 3, 8, 3, 0, 0, 0, ny).UTC()
-	if len(springWatch.NextRuns) == 0 || springWatch.NextRuns[0] != wantSpringInstant.In(ny).Format(time.RFC3339) {
-		t.Fatalf("spring-forward 02:30 next_runs = %v, want %s", springWatch.NextRuns, wantSpringInstant.In(ny).Format(time.RFC3339))
-	}
-	h.clock.Set(wantSpringInstant)
-	testutil.FailErr(t, "fire spring-forward tick", h.store.AdvanceDue(ctx))
-	springRuns, _, err := h.engine.ListRuns(ctx, h.projectID, springWatch.WatchID, "", 5)
-	testutil.FailErr(t, "list spring runs", err)
-	if len(springRuns) != 1 || springRuns[0].Status != RunRunning || !springRuns[0].ScheduledFor.Equal(wantSpringInstant) {
-		t.Fatalf("expected 1 running spring-forward run at %s, got %+v", wantSpringInstant, springRuns)
-	}
-	testutil.FailErr(t, "settle spring run", h.engine.SettleRun(ctx, springRuns[0].SessionID, RunCompleted))
-
-	// Phase 2: Fall-back DST (2026-11-01 02:00 EDT -> 01:00 EST): 01:30 must fire ONCE at -04:00, not twice.
-	fallStart := time.Date(2026, 11, 1, 0, 30, 0, 0, ny).UTC()
-	hFall := newWW07StandingHarness(t, fallStart)
-	fallWatch, err := hFall.engine.Create(ctx, hFall.ownerID, StandingWatchInput{
-		ProjectID:  hFall.projectID,
-		Name:       "Fall DST 01:30",
-		Prompt:     "Run once at fall-back transition.",
-		TimeZone:   "America/New_York",
-		Conditions: []awaitstore.Condition{{Kind: "timer", Calendar: &awaitstore.CalendarSpec{Days: []string{"sunday"}, Times: []string{"01:30"}}}},
-	})
-	testutil.FailErr(t, "create fall DST watch", err)
-
-	// First 01:30 is EDT (-04:00) = 05:30 UTC; repeated 01:30 is EST (-05:00) = 06:30 UTC.
-	first0130UTC := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC)
-	second0130UTC := time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC)
-	if len(fallWatch.NextRuns) < 2 || fallWatch.NextRuns[0] != "2026-11-01T01:30:00-04:00" || strings.HasPrefix(fallWatch.NextRuns[1], "2026-11-01") {
-		t.Fatalf("fall-back next_runs must fire once on 2026-11-01 at -04:00, got %v", fallWatch.NextRuns)
-	}
-	hFall.clock.Set(first0130UTC)
-	testutil.FailErr(t, "fire first 01:30 EDT", hFall.store.AdvanceDue(ctx))
-	fallRuns1, _, _ := hFall.engine.ListRuns(ctx, hFall.projectID, fallWatch.WatchID, "", 5)
-	if len(fallRuns1) != 1 || fallRuns1[0].Status != RunRunning {
-		t.Fatalf("expected 1 run at first 01:30 EDT, got %+v", fallRuns1)
-	}
-	testutil.FailErr(t, "complete first 01:30 run", hFall.engine.SettleRun(ctx, fallRuns1[0].SessionID, RunCompleted))
-
-	hFall.clock.Set(second0130UTC)
-	testutil.FailErr(t, "advance across repeated 01:30 EST", hFall.store.AdvanceDue(ctx))
-	fallRuns2, _, _ := hFall.engine.ListRuns(ctx, hFall.projectID, fallWatch.WatchID, "", 5)
-	if len(fallRuns2) != 1 {
-		t.Fatalf("fall-back repeated 01:30 EST must NOT fire a second time, got %d runs: %+v", len(fallRuns2), fallRuns2)
-	}
 
 	// Phase 3: at, every_minutes, file_change, git_ref, weekday gate, and multi-tick outage catch-up.
 	monStart := time.Date(2026, 11, 30, 8, 30, 0, 0, time.UTC) // Monday
@@ -683,10 +635,77 @@ func TestWW07C24CalendarDSTCatchup(t *testing.T) {
 
 	emitWW07Evidence(t, "C24-calendar-dst-catchup", map[string]any{
 		"spring_forward_instant": wantSpringInstant.Format(time.RFC3339),
-		"fall_back_runs":         len(fallRuns2),
+		"fall_back_runs":         fallRunCount,
 		"catchup_missed_count":   wRunsCatch[0].MissedCount,
 		"missed_rows":            missedCount,
 	})
+}
+
+func checkWW07CalendarDSTTransitions(t *testing.T) (time.Time, int) {
+	t.Helper()
+	ny, err := time.LoadLocation("America/New_York")
+	testutil.FailErr(t, "load America/New_York", err)
+
+	// Phase 1: Spring-forward DST (2026-03-08 02:00 EST -> 03:00 EDT).
+	springStart := time.Date(2026, 3, 8, 1, 0, 0, 0, ny).UTC()
+	h := newWW07StandingHarness(t, springStart)
+	ctx := t.Context()
+
+	springWatch, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{
+		ProjectID:  h.projectID,
+		Name:       "Spring DST 02:30",
+		Prompt:     "Run at spring-forward transition.",
+		TimeZone:   "America/New_York",
+		Conditions: []awaitstore.Condition{{Kind: "timer", Calendar: &awaitstore.CalendarSpec{Days: []string{"sunday"}, Times: []string{"02:30"}}}},
+	})
+	testutil.FailErr(t, "create spring DST watch", err)
+
+	wantSpringInstant := time.Date(2026, 3, 8, 3, 0, 0, 0, ny).UTC()
+	if len(springWatch.NextRuns) == 0 || springWatch.NextRuns[0] != wantSpringInstant.In(ny).Format(time.RFC3339) {
+		t.Fatalf("spring-forward 02:30 next_runs = %v, want %s", springWatch.NextRuns, wantSpringInstant.In(ny).Format(time.RFC3339))
+	}
+	h.clock.Set(wantSpringInstant)
+	testutil.FailErr(t, "fire spring-forward tick", h.store.AdvanceDue(ctx))
+	springRuns, _, err := h.engine.ListRuns(ctx, h.projectID, springWatch.WatchID, "", 5)
+	testutil.FailErr(t, "list spring runs", err)
+	if len(springRuns) != 1 || springRuns[0].Status != RunRunning || !springRuns[0].ScheduledFor.Equal(wantSpringInstant) {
+		t.Fatalf("expected 1 running spring-forward run at %s, got %+v", wantSpringInstant, springRuns)
+	}
+	testutil.FailErr(t, "settle spring run", h.engine.SettleRun(ctx, springRuns[0].SessionID, RunCompleted))
+
+	// Phase 2: Fall-back DST (2026-11-01 02:00 EDT -> 01:00 EST): 01:30 must fire ONCE at -04:00, not twice.
+	fallStart := time.Date(2026, 11, 1, 0, 30, 0, 0, ny).UTC()
+	hFall := newWW07StandingHarness(t, fallStart)
+	fallWatch, err := hFall.engine.Create(ctx, hFall.ownerID, StandingWatchInput{
+		ProjectID:  hFall.projectID,
+		Name:       "Fall DST 01:30",
+		Prompt:     "Run once at fall-back transition.",
+		TimeZone:   "America/New_York",
+		Conditions: []awaitstore.Condition{{Kind: "timer", Calendar: &awaitstore.CalendarSpec{Days: []string{"sunday"}, Times: []string{"01:30"}}}},
+	})
+	testutil.FailErr(t, "create fall DST watch", err)
+
+	// First 01:30 is EDT (-04:00) = 05:30 UTC; repeated 01:30 is EST (-05:00) = 06:30 UTC.
+	first0130UTC := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC)
+	second0130UTC := time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC)
+	if len(fallWatch.NextRuns) < 2 || fallWatch.NextRuns[0] != "2026-11-01T01:30:00-04:00" || strings.HasPrefix(fallWatch.NextRuns[1], "2026-11-01") {
+		t.Fatalf("fall-back next_runs must fire once on 2026-11-01 at -04:00, got %v", fallWatch.NextRuns)
+	}
+	hFall.clock.Set(first0130UTC)
+	testutil.FailErr(t, "fire first 01:30 EDT", hFall.store.AdvanceDue(ctx))
+	fallRuns1, _, _ := hFall.engine.ListRuns(ctx, hFall.projectID, fallWatch.WatchID, "", 5)
+	if len(fallRuns1) != 1 || fallRuns1[0].Status != RunRunning {
+		t.Fatalf("expected 1 run at first 01:30 EDT, got %+v", fallRuns1)
+	}
+	testutil.FailErr(t, "complete first 01:30 run", hFall.engine.SettleRun(ctx, fallRuns1[0].SessionID, RunCompleted))
+
+	hFall.clock.Set(second0130UTC)
+	testutil.FailErr(t, "advance across repeated 01:30 EST", hFall.store.AdvanceDue(ctx))
+	fallRuns2, _, _ := hFall.engine.ListRuns(ctx, hFall.projectID, fallWatch.WatchID, "", 5)
+	if len(fallRuns2) != 1 {
+		t.Fatalf("fall-back repeated 01:30 EST must NOT fire a second time, got %d runs: %+v", len(fallRuns2), fallRuns2)
+	}
+	return wantSpringInstant, len(fallRuns2)
 }
 
 // TestWW07C25DispatchConcurrencyOverlap covers ledger slot C25-dispatch-concurrency-overlap:
@@ -826,6 +845,20 @@ func TestWW07C25DispatchConcurrencyOverlap(t *testing.T) {
 	}
 	testutil.FailErr(t, "complete coalesced run", h.engine.SettleRun(ctx, cRunsAfter[0].SessionID, RunCompleted))
 
+	foundSkippedBusy, foundDispatched := checkWW07ExistingChatBusyAndHourlyBudget(t, h)
+
+	emitWW07Evidence(t, "C25-dispatch-concurrency-overlap", map[string]any{
+		"registered_watches":     len(listed),
+		"concurrency_cap":        MaxConcurrentProjectRuns,
+		"coalesced_total_runs":   len(cRunsAfter),
+		"skipped_busy":           foundSkippedBusy,
+		"hourly_budget_enforced": foundDispatched,
+	})
+}
+
+func checkWW07ExistingChatBusyAndHourlyBudget(t *testing.T, h *ww07StandingHarness) (bool, bool) {
+	t.Helper()
+	ctx := t.Context()
 	// 5. Existing-chat busy (skipped_busy) and existing-chat hourly budget enforcement.
 	swExisting, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{
 		ProjectID:  h.projectID,
@@ -909,14 +942,7 @@ func TestWW07C25DispatchConcurrencyOverlap(t *testing.T) {
 	if !foundDispatched {
 		t.Fatalf("expected deferred existing_chat run %s to dispatch after hourly budget window, got %+v", deferredRun.RunID, afterBudget)
 	}
-
-	emitWW07Evidence(t, "C25-dispatch-concurrency-overlap", map[string]any{
-		"registered_watches":     len(listed),
-		"concurrency_cap":        MaxConcurrentProjectRuns,
-		"coalesced_total_runs":   len(cRunsAfter),
-		"skipped_busy":           foundSkippedBusy,
-		"hourly_budget_enforced": foundDispatched,
-	})
+	return foundSkippedBusy, foundDispatched
 }
 
 // TestWW07C26SpendOwnerLifecycle covers ledger slot C26-spend-owner-lifecycle:
@@ -1086,38 +1112,22 @@ func TestWW07C26SpendOwnerLifecycle(t *testing.T) {
 		t.Fatalf("expected takeover to re-enable under %s, got %+v", h.ownerID, swTakenOver)
 	}
 
-	// 5. Pause with queued work cancels queued runs.
-	h.clock.Advance(24 * time.Hour) // fresh day for daily cap
-	var blockers []WatchRun
-	for i := 1; i <= 4; i++ {
-		bw, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{
-			ProjectID:  h.projectID,
-			Name:       fmt.Sprintf("Blocker %d", i),
-			Prompt:     "Hold slot.",
-			TimeZone:   "UTC",
-			Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 1440}},
-		})
-		testutil.FailErr(t, "create blocker", err)
-		br, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, bw.WatchID)
-		testutil.FailErr(t, "start blocker", err)
-		blockers = append(blockers, br)
-	}
-	queuedRun, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, swTakenOver.WatchID)
-	testutil.FailErr(t, "enqueue 5th run", err)
-	if queuedRun.Status != RunQueued {
-		t.Fatalf("expected queued run while 4 blockers active, got %+v", queuedRun)
-	}
-	swPausedQueued, err := h.engine.Pause(ctx, h.projectID, swTakenOver.WatchID, swTakenOver.Revision)
-	testutil.FailErr(t, "pause with queued run", err)
-	qAfterPause, err := getWatchRunByID(ctx, h.store, queuedRun.RunID)
-	testutil.FailErr(t, "get canceled queued run", err)
-	if qAfterPause.Status != RunCanceled {
-		t.Fatalf("pause must cancel queued run, got %s", qAfterPause.Status)
-	}
-	for _, br := range blockers {
-		testutil.FailErr(t, "settle blocker", h.engine.SettleRun(ctx, br.SessionID, RunCompleted))
-	}
+	swPausedQueued := checkWW07PauseCancelsQueuedRun(t, h, swTakenOver)
 
+	inFlightReloaded, foundChatProvenance := checkWW07EditAndDeleteWhileRunning(t, h, swPausedQueued)
+
+	emitWW07Evidence(t, "C26-spend-owner-lifecycle", map[string]any{
+		"paused_notice":           foundPausedNotice,
+		"disabled_notice":         foundDisabledNotice,
+		"in_flight_prompt":        inFlightReloaded.PromptSnapshot,
+		"surviving_chat_session":  inFlightReloaded.SessionID,
+		"provenance_watch_exists": foundChatProvenance,
+	})
+}
+
+func checkWW07EditAndDeleteWhileRunning(t *testing.T, h *ww07StandingHarness, swPausedQueued StandingWatch) (WatchRun, bool) {
+	t.Helper()
+	ctx := t.Context()
 	// 6. Edit during active run preserves immutable in-flight prompt; Delete during active run retains chat.
 	swActive, err := h.engine.Resume(ctx, h.ownerID, h.projectID, swPausedQueued.WatchID, swPausedQueued.Revision)
 	testutil.FailErr(t, "resume for edit/delete during run", err)
@@ -1155,14 +1165,44 @@ func TestWW07C26SpendOwnerLifecycle(t *testing.T) {
 	if !found || exists || prov.WatchName != "Governed watch" {
 		t.Fatalf("expected surviving provenance with watchExists=false, got found=%v exists=%v prov=%+v", found, exists, prov)
 	}
+	return inFlightReloaded, exists
+}
 
-	emitWW07Evidence(t, "C26-spend-owner-lifecycle", map[string]any{
-		"paused_notice":           foundPausedNotice,
-		"disabled_notice":         foundDisabledNotice,
-		"in_flight_prompt":        inFlightReloaded.PromptSnapshot,
-		"surviving_chat_session":  inFlightRun.SessionID,
-		"provenance_watch_exists": exists,
-	})
+func checkWW07PauseCancelsQueuedRun(t *testing.T, h *ww07StandingHarness, swTakenOver StandingWatch) StandingWatch {
+	t.Helper()
+	ctx := t.Context()
+	// 5. Pause with queued work cancels queued runs.
+	h.clock.Advance(24 * time.Hour) // fresh day for daily cap
+	var blockers []WatchRun
+	for i := 1; i <= 4; i++ {
+		bw, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{
+			ProjectID:  h.projectID,
+			Name:       fmt.Sprintf("Blocker %d", i),
+			Prompt:     "Hold slot.",
+			TimeZone:   "UTC",
+			Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 1440}},
+		})
+		testutil.FailErr(t, "create blocker", err)
+		br, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, bw.WatchID)
+		testutil.FailErr(t, "start blocker", err)
+		blockers = append(blockers, br)
+	}
+	queuedRun, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, swTakenOver.WatchID)
+	testutil.FailErr(t, "enqueue 5th run", err)
+	if queuedRun.Status != RunQueued {
+		t.Fatalf("expected queued run while 4 blockers active, got %+v", queuedRun)
+	}
+	swPausedQueued, err := h.engine.Pause(ctx, h.projectID, swTakenOver.WatchID, swTakenOver.Revision)
+	testutil.FailErr(t, "pause with queued run", err)
+	qAfterPause, err := getWatchRunByID(ctx, h.store, queuedRun.RunID)
+	testutil.FailErr(t, "get canceled queued run", err)
+	if qAfterPause.Status != RunCanceled {
+		t.Fatalf("pause must cancel queued run, got %s", qAfterPause.Status)
+	}
+	for _, br := range blockers {
+		testutil.FailErr(t, "settle blocker", h.engine.SettleRun(ctx, br.SessionID, RunCompleted))
+	}
+	return swPausedQueued
 }
 
 // TestWW07C27OwnWritesUnattendedRuns covers ledger slot C27-own-writes-unattended-runs:
