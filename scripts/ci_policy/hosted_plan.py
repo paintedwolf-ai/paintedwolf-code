@@ -36,7 +36,7 @@ BASED_PROFILES = {"fast", GATE}
 # Change areas a lane declares in `changes`; the change planner selects the lanes of each area it finds.
 AREAS = {"always", "go", "go-code", "den", "den-tests", "scripts", "dependencies", "confinement", "command-language",
          "command-scale", "shell-native", "updater-native", "decide-native",
-         "documentcore-native"}
+         "documentcore-native", "nativegen-macos"}
 # Execution a lane declares in `phases`: admission's check phases, admission's test phases, the Go packages
 # a change affects, or the Go packages whose source it edits. Each belongs to one lane.
 PHASES = {"admission", "admission-tests", "affected-packages", "changed-packages"}

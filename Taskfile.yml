@@ -327,6 +327,11 @@ tasks:
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:contract -- {{.CLI_ARGS}}
 
+  test:nativegen:macos:
+    desc: Native generation lifecycle and Apple crash diagnostic tests
+    cmds:
+      - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:nativegen:macos -- {{.CLI_ARGS}}
+
   test:seatbelt:
     desc: 'Applied Seatbelt and confinement consumers (--full, darwin)'
     cmds:
