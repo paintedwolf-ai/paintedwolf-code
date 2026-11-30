@@ -88,6 +88,48 @@ func TestModelSecretScreenRedactsEphemeralRequestWithProvenance(t *testing.T) {
 	}
 }
 
+func TestModelSecretScreenUsesOnlyTheMatchingOpeningSource(t *testing.T) {
+	matcher := modelScreenMatcher(t)
+	calls := 0
+	screen := NewModelSecretScreen(matcher, func(_ context.Context, got secretmatch.Alert) (secretmatch.Resolution, error) {
+		calls++
+		if got.ReviewValue != modelScreenGitHubToken {
+			t.Fatal("the screen did not inspect the admitted credential")
+		}
+		return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
+	})
+	original := api.Message{
+		ID: "opening", Role: api.MessageRoleUser, Origin: api.MessageOriginUser,
+		Authority: api.ContentAuthorityUser, Content: "Public marker " + modelScreenGitHubToken,
+	}
+	stored, changed := RedactMessageForStorage(t.Context(), matcher, original)
+	if !changed {
+		t.Fatal("test requires a screened transcript row")
+	}
+	ctx := WithOpeningUserScreen(t.Context(), "sess-1", "project-1", original, nil)
+	old := stored
+	old.ID = "earlier"
+	req := modelcall.CompletionRequest{
+		Messages: []api.Message{old, stored},
+		Debug:    modelcall.RequestDebug{SessionID: "sess-1", ProjectID: "project-2"},
+	}
+	_, err := screen.Screen(ctx, ScreenDestination{ID: "provider"}, req)
+	testutil.FailErr(t, "screen outside the project", err)
+	req.Debug.ProjectID = "project-1"
+	req.Debug.HostTurn = true
+	_, err = screen.Screen(ctx, ScreenDestination{ID: "provider"}, req)
+	testutil.FailErr(t, "screen a host turn", err)
+	if calls != 0 {
+		t.Fatal("the ephemeral source crossed its admitted scope")
+	}
+	req.Debug.HostTurn = false
+	got, err := screen.Screen(ctx, ScreenDestination{ID: "provider"}, req)
+	testutil.FailErr(t, "screen the matching user turn", err)
+	if calls != 1 || got.Messages[0].Content != old.Content || got.Messages[1].Content != stored.Content {
+		t.Fatal("the outbound screen did not preserve the safe message copies")
+	}
+}
+
 func TestModelSecretScreenTracksDetectedValueAndSendsOnlyReference(t *testing.T) {
 	m := modelScreenMatcher(t)
 	harvest := secretharvest.NewRuntime(nil)
