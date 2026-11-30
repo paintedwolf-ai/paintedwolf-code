@@ -224,3 +224,9 @@ WHERE turns.session_id = sqlc.arg(target_session_id) AND turns.id IN (
 SELECT turn.status FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 WHERE head.session_id = ?;
+
+-- name: GetLatestCompletedTurnOutcome :one
+SELECT turn.completed_at, turn.result_json FROM session_turn_heads head
+JOIN turns turn ON turn.id = head.turn_id
+WHERE head.session_id = ? AND turn.status = 'complete' AND turn.completed_at IS NOT NULL
+  AND turn.result_json IS NOT NULL AND turn.result_json <> '';

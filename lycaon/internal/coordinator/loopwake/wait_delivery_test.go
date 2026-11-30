@@ -155,7 +155,7 @@ func TestWaitDeliveryRetiresOnlyObservedWakeFacts(t *testing.T) {
 			}
 			deps.WorkflowSource = workflowFixturePorts(StubLoopWF{run: &api.WorkflowRun{ID: "run", Status: api.WorkflowRunStatusRunning}})
 			var prompts atomic.Int32
-			deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+			deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 				prompts.Add(1)
 				return &promptresult.Result{}, nil
 			}

@@ -54,8 +54,23 @@ type Loop struct {
 
 func (m *Loop) Build() loopwake.LoopDeps {
 	return loopwake.LoopDeps{
-		RunPrompt: func(ctx context.Context, sessionID string) (*promptresult.Result, error) {
-			return m.Submissions.LoopWake(ctx, sessionID)
+		DetachDispatch: submissions.Detached,
+		RunPrompt: func(ctx context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			// The user turn can commit while this wake waits for the same dispatch lane.
+			ctx, unlock := m.Submissions.LockDispatch(ctx, wake.SessionID)
+			defer unlock()
+			if wake.WorkflowBackstop() {
+				stopped, err := m.Turns.RetryStoppedAt(ctx, wake.SessionID)
+				if err != nil {
+					return nil, err
+				}
+				if !stopped.IsZero() && (wake.Wake == anchor.WaitTimerFired || !wake.RaisedAt.After(stopped)) {
+					slog.InfoContext(ctx, "workflow wake superseded by stopped turn", "session_id", wake.SessionID, "wake", wake.Wake)
+					return nil, nil
+				}
+			}
+			slog.InfoContext(ctx, "workflow wake requesting a turn", "session_id", wake.SessionID, "wake", wake.Wake, "inform", wake.Inform)
+			return m.Submissions.LoopWake(ctx, wake.SessionID)
 		},
 		RunWaitResume: m.Submissions.WaitResume,
 		GetSession: func(ctx context.Context, sessionID string) (*api.Session, error) {

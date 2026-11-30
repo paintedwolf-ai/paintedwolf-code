@@ -33,7 +33,7 @@ func TestWaitForAsyncTurnsForceCancelsAndBlocksUntilExit(t *testing.T) {
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
 	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
-	deps.RunPrompt = func(ctx context.Context, _ string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(ctx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
 		close(started)
 		<-ctx.Done()
 		close(sawCancel)
@@ -93,7 +93,7 @@ func TestForgetSessionCancelsAndDrainsInFlightAsyncTurn(t *testing.T) {
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
 	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
-	deps.RunPrompt = func(ctx context.Context, _ string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(ctx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
 		close(started)
 		<-ctx.Done()
 		close(sawCancel)
@@ -159,7 +159,7 @@ func TestSpawnAsyncTurnPanicDoesNotLeakRegistryOrWaitGroup(t *testing.T) {
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
 	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		close(started)
 		panic("simulated turn panic")
 	}
