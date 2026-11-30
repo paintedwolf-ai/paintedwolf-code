@@ -19,10 +19,6 @@ func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model
 	}()
 
 	entry, _ := p.ModelEntry(model)
-	var temperature *float64
-	var override string
-	temperature = entry.Temperature
-	override = entry.ReasoningEffort
 
 	mt := modelcall.ResolveModelThinking(p.profile, entry, model)
 	strict := req.ReduceReasoning()
@@ -32,7 +28,7 @@ func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model
 	out = Request{
 		Model:       model,
 		MaxTokens:   maxTokens,
-		Temperature: temperature,
+		Temperature: entry.Temperature,
 	}
 
 	if req.ThinkingOverride != nil {
@@ -45,7 +41,7 @@ func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model
 	}
 	switch mt.Style {
 	case modelinfo.ThinkStyleBudgetTokens:
-		if budget, on := modelcall.ResolveThinkLevel(req, override, strict).AnthropicBudget(); on {
+		if budget, on := level.AnthropicBudget(); on {
 			budget, on = modelcall.BoundedThinkingBudget(budget, modelcall.CompletionRequest{MaxTokens: maxTokens})
 			if on {
 				// Thinking needs output headroom and no custom temperature.
@@ -54,7 +50,9 @@ func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model
 			}
 		}
 	case modelinfo.ThinkStyleAdaptive:
-		level := modelcall.ResolveThinkLevel(req, override, strict)
+		if entry.ReasoningEffort == "" && req.Composition == modelcall.CompositionConversation && req.ToolsCallable() && modelcall.ClassifyTurn(req) == modelcall.TurnClassOrchestration {
+			level = modelcall.ResolveThinkLevel(req, p.adaptiveOrchestrationEffort, strict)
+		}
 		if level == modelcall.ThinkOff && mt.AlwaysOn && strict {
 			level = modelcall.ThinkLow
 		}
