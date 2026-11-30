@@ -97,35 +97,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatalf("expected non-nil visible EvidenceSummary, got %+v", resp.EvidenceSummary)
 	}
 
-	// 2. Verify overflow stdout is persisted via the real disk-backed blobstore RetainedStreamPort.
-	bigRaw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
-		"code": `print("B" * 80000)`,
-	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			SessionID:  "sess-installed-1",
-			Agent:      "implement",
-			ToolCallID: "call-installed-big",
-		},
-	})
-	testutil.FailErr(t, "execute big output python tool from app execution runtime", err)
-	var bigResp portablepython.ToolResponse
-	testutil.FailErr(t, "decode big output response", json.Unmarshal([]byte(bigRaw), &bigResp))
-	if !bigResp.StdoutTruncated || bigResp.RetainedStdoutArtifactID == "" {
-		t.Fatalf("expected truncated stdout with retained artifact ID, got %+v", bigResp)
-	}
-	art, err := svc.RetainedStore().Get(context.Background(), pythonevidence.ViewerScope{
-		Role:      pythonevidence.RoleCoordinator,
-		SessionID: "sess-installed-1",
-		Actor:     "implement",
-		View:      "workspace",
-	}, bigResp.RetainedStdoutArtifactID)
-	testutil.FailErr(t, "load disk-backed retained stdout artifact", err)
-	if art.StreamRef == nil || art.StreamRef.Blob.ID == "" {
-		t.Fatalf("expected real disk-backed StreamRef with Blob.ID, got %+v", art.StreamRef)
-	}
-	if len(art.Data) < 80000 {
-		t.Fatalf("retained blob bytes = %d, want >= 80000", len(art.Data))
-	}
+	checkInstalledRetainedStdout(t, rt, svc)
 
 	// 3. Prove BOTH a permitted outbound POST AND a refused outbound POST from
 	// the installed session through confine.DecideAttributedHTTPRequest.
@@ -210,5 +182,38 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	}
 	if deniedHits.Load() != 0 {
 		t.Fatalf("denied server received %d hits, want 0", deniedHits.Load())
+	}
+}
+
+func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *portablepython.Service) {
+	t.Helper()
+	// 2. Verify overflow stdout is persisted via the real disk-backed blobstore RetainedStreamPort.
+	bigRaw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
+		"code": `print("B" * 80000)`,
+	}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			SessionID:  "sess-installed-1",
+			Agent:      "implement",
+			ToolCallID: "call-installed-big",
+		},
+	})
+	testutil.FailErr(t, "execute big output python tool from app execution runtime", err)
+	var bigResp portablepython.ToolResponse
+	testutil.FailErr(t, "decode big output response", json.Unmarshal([]byte(bigRaw), &bigResp))
+	if !bigResp.StdoutTruncated || bigResp.RetainedStdoutArtifactID == "" {
+		t.Fatalf("expected truncated stdout with retained artifact ID, got %+v", bigResp)
+	}
+	art, err := svc.RetainedStore().Get(context.Background(), pythonevidence.ViewerScope{
+		Role:      pythonevidence.RoleCoordinator,
+		SessionID: "sess-installed-1",
+		Actor:     "implement",
+		View:      "workspace",
+	}, bigResp.RetainedStdoutArtifactID)
+	testutil.FailErr(t, "load disk-backed retained stdout artifact", err)
+	if art.StreamRef == nil || art.StreamRef.Blob.ID == "" {
+		t.Fatalf("expected real disk-backed StreamRef with Blob.ID, got %+v", art.StreamRef)
+	}
+	if len(art.Data) < 80000 {
+		t.Fatalf("retained blob bytes = %d, want >= 80000", len(art.Data))
 	}
 }

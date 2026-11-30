@@ -260,16 +260,16 @@ func GradeRepoWorkbookWithMode(manifestYAML, xlsxBytes []byte, mode WorkbookGrad
 		return fmt.Errorf("missing Repositories sheet")
 	}
 	if !repoSheet.HeaderFrozen {
-		return fmt.Errorf("Repositories sheet header row is not frozen")
+		return fmt.Errorf("header row in Repositories sheet is not frozen")
 	}
 	if len(repoSheet.Rows) != len(m.Repos)+1 {
-		return fmt.Errorf("Repositories row count mismatch: want %d, got %d", len(m.Repos)+1, len(repoSheet.Rows))
+		return fmt.Errorf("row count in Repositories sheet: want %d, got %d", len(m.Repos)+1, len(repoSheet.Rows))
 	}
 	for i, r := range m.Repos {
 		want := []string{r.Name, r.Language, r.Split, r.SPDX, r.Commit}
 		got := repoSheet.Rows[i+1]
 		if strings.Join(want, "\x00") != strings.Join(got, "\x00") {
-			return fmt.Errorf("Repositories row %d mismatch: want %v, got %v", i+1, want, got)
+			return fmt.Errorf("row %d in Repositories sheet: want %v, got %v", i+1, want, got)
 		}
 	}
 	countSheet, ok := byName["Counts by Split and Language"]
@@ -277,7 +277,7 @@ func GradeRepoWorkbookWithMode(manifestYAML, xlsxBytes []byte, mode WorkbookGrad
 		return fmt.Errorf("missing Counts by Split and Language sheet")
 	}
 	if !countSheet.HeaderFrozen {
-		return fmt.Errorf("Counts by Split and Language sheet header row is not frozen")
+		return fmt.Errorf("header row in Counts by Split and Language sheet is not frozen")
 	}
 	wantRows := expectedSplitCountRows(m.Repos)
 	if len(countSheet.Rows) != len(wantRows) {
