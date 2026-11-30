@@ -3,7 +3,7 @@ package submissions
 import (
 	"context"
 	"encoding/json"
-	"errors"
+
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/noticeerr"
@@ -25,7 +25,7 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 		if code, ok := noticeerr.CodeOf(runErr); ok {
 			failure.Code = string(code)
 		}
-		if ctx.Err() != nil || errors.Is(runErr, lifecycle.ErrStopping) {
+		if lifecycle.CancellationSource(runErr) != "" {
 			status = store.PromptSubmissionInterrupted
 		}
 	}

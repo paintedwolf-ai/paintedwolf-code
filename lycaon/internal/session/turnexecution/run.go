@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -62,13 +63,13 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	hostTurn := in.HostSignal != nil
 	if !hostTurn && in.Recovery == nil && m.slash != nil {
 		if resp, handled, err := m.slash.TrySlashPrompt(ctx, id, text, in.SubmissionID); handled {
-			return resp, mapPromptRunError(err)
+			return resp, err
 		}
 	}
 	if !hostTurn && in.Recovery == nil && m.requests != nil {
 		prepared, workflowResp, handled, err := m.requests.PrepareUserRequest(ctx, id, text)
 		if err != nil {
-			return nil, mapPromptRunError(err)
+			return nil, err
 		}
 		if handled {
 			if len(in.ContentParts) > 0 || len(in.ArtifactIDs) > 0 {
@@ -192,19 +193,23 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 }
 
 func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution, outputID string, resp *promptresult.Result, runErr error, outcome *actionoutcome.Turn) (*promptresult.Result, error) {
+	source := lifecycle.CancellationSource(runErr)
+	if source != "" {
+		if errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
+			source = api.TurnCancellationSourceUser
+		} else if m.Settlement.Disposition(true) == api.SessionIdleDispositionInterrupted {
+			source = api.TurnCancellationSourceShutdown
+		}
+		runErr = lifecycle.Interruption{Source: source, Cause: runErr}
+	}
 	outcomeErr := runErr
 	if err := m.Turns.Finish(context.WithoutCancel(ctx), execution, outputID, resp, runErr); err != nil {
+		source = ""
 		outcomeErr = err
 		resp = nil
 		runErr = errors.Join(runErr, err)
 	}
-	canceledBy := api.TurnCancellationSourceHost
-	if errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
-		canceledBy = api.TurnCancellationSourceUser
-	} else if m.Settlement.Disposition(true) == api.SessionIdleDispositionInterrupted {
-		canceledBy = api.TurnCancellationSourceShutdown
-	}
-	outcome.Finish(resp, outcomeErr, canceledBy)
+	outcome.Finish(resp, outcomeErr, source)
 	return resp, runErr
 }
 
@@ -257,7 +262,7 @@ func (m *Service) executePromptRun(
 		Machine:      assembly.Machine,
 	})
 	if err != nil {
-		return execution, mapPromptRunError(err)
+		return execution, err
 	}
 	execution.FinalOutputID = result.LastOutputID
 	if hostTurn {

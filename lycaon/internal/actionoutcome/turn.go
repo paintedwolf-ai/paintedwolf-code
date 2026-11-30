@@ -97,7 +97,7 @@ func (t *Turn) Finish(result *promptresult.Result, err error, canceledBy api.Tur
 			r.CloseoutBlocked = result.CloseoutBlocked
 		}
 		switch {
-		case errors.Is(err, context.Canceled):
+		case canceledBy != "":
 			r.Outcome = api.TurnOutcomeKindCanceled
 			r.CanceledBy = canceledBy
 		case r.DispatchedAt.IsZero() && errors.Is(err, ErrNoRequest):
