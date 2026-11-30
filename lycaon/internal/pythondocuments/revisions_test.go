@@ -9,6 +9,15 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func TestMemoryWorkspaceRootSnapshotPreservesCanonicalIdentity(t *testing.T) {
+	target := pythonruntime.CanonicalTarget{RootID: "main-root", Branch: "preview", DocumentID: "root-document"}
+	got, errno := NewMemoryDocumentStore().ReadDocument(t.Context(), target)
+	if errno != pythonruntime.ErrnoSuccess || !got.IsDir || got.Revision.DocumentID != target.DocumentID ||
+		got.Revision.RootID != target.RootID || got.Revision.Branch != target.Branch {
+		t.Fatalf("root snapshot lost its canonical identity: %+v errno=%v", got, errno)
+	}
+}
+
 func TestRereadCannotRefreshStalePin(t *testing.T) {
 	ctx := context.Background()
 	store := NewMemoryDocumentStore()

@@ -138,7 +138,10 @@ func AuditObservedImports(observed []WasmImportSpec, policy []WasmImportSpec) *I
 	for _, obs := range observed {
 		spec, declared := index[key{module: obs.Module, name: obs.Name}]
 		if !declared {
-			undeclared := WasmImportSpec{Module: obs.Module, Name: obs.Name, Kind: obs.Kind, Disposition: ImportDenied}
+			undeclared := WasmImportSpec{
+				Module: obs.Module, Name: obs.Name, Kind: obs.Kind, Disposition: ImportDenied,
+				Authority: "none", FailureMode: "undeclared import rejected at module load",
+			}
 			report.Observed = append(report.Observed, undeclared)
 			report.Undeclared = append(report.Undeclared, undeclared)
 			report.Passed = false

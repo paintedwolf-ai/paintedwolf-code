@@ -49,18 +49,20 @@ func BuildBootstrapArgv(cfg BootstrapConfig) ([]string, error) {
 // TrustedBootstrapSource renders the trusted Python bootstrap preamble for cfg.
 func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	inv := Invocation{
-		Mode:   cfg.Mode,
-		Code:   cfg.Code,
-		Script: cfg.Script,
-		Module: cfg.Module,
-		CLI:    cfg.CLI,
-		Args:   cfg.Args,
+		Mode:           cfg.Mode,
+		Code:           cfg.Code,
+		Script:         cfg.Script,
+		Module:         cfg.Module,
+		CLI:            cfg.CLI,
+		CWD:            cfg.CWD,
+		Args:           cfg.Args,
+		HTTPBridgePath: cfg.HTTPBridgePath,
 	}
 	if err := inv.Validate(); err != nil {
 		return "", err
 	}
 
-	cwd := cfg.CWD
+	cwd := inv.CWD
 	if strings.TrimSpace(cwd) == "" {
 		cwd = DefaultGuestWorkspaceMount
 	}
@@ -94,7 +96,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		Args:           cfg.Args,
 		PackagesMount:  pkgMount,
 		ScratchMount:   scratch,
-		HTTPBridgePath: cfg.HTTPBridgePath,
+		HTTPBridgePath: inv.HTTPBridgePath,
 	}
 	if payload.Args == nil {
 		payload.Args = []string{}
