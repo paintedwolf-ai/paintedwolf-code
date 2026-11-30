@@ -130,6 +130,45 @@ func TestModelSecretScreenUsesOnlyTheMatchingOpeningSource(t *testing.T) {
 	}
 }
 
+func TestModelSecretScreenKeepsTheStoredOpeningWhenClassificationChanges(t *testing.T) {
+	matcher := modelScreenMatcher(t)
+	ctx := t.Context()
+	opening := api.Message{
+		ID: "opening", Role: api.MessageRoleUser, Origin: api.MessageOriginUser,
+		Authority: api.ContentAuthorityUser, Content: "Public marker " + modelScreenGitHubToken,
+	}
+	stored, changed := RedactMessageForStorage(ctx, matcher, opening)
+	if !changed {
+		t.Fatal("test requires a screened opening message")
+	}
+	hits := matcher.ScreenContext(ctx, modelScreenGitHubToken)
+	if len(hits) == 0 || hits[0].Fingerprint == "" {
+		t.Fatal("test credential has no classification key")
+	}
+	matcher.SetIgnoredSource(func(context.Context) map[secretmatch.SecretFingerprint]bool {
+		return map[secretmatch.SecretFingerprint]bool{hits[0].Fingerprint: true}
+	})
+	ctx = WithOpeningUserScreen(ctx, "sess-1", "project-1", opening, nil)
+	calls := 0
+	screen := NewModelSecretScreen(matcher, func(_ context.Context, hit secretmatch.Alert) (secretmatch.Resolution, error) {
+		calls++
+		if hit.ReviewValue != modelScreenJWT {
+			t.Fatal("approval selected the wrong credential")
+		}
+		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
+	})
+	req := modelcall.CompletionRequest{
+		Messages: []api.Message{stored, {Role: api.MessageRoleTool, Content: modelScreenJWT}},
+		Debug:    modelcall.RequestDebug{SessionID: "sess-1", ProjectID: "project-1"},
+	}
+	out, err := screen.Screen(ctx, ScreenDestination{ID: "provider"}, req)
+	testutil.FailErr(t, "screen after the opening classification changes", err)
+	if calls != 1 || out.Messages[0].Content != stored.Content {
+		t.Fatal("approval for another message restored the screened opening")
+	}
+	exposure.Absent(t, out.Messages[0].Content, modelScreenGitHubToken)
+}
+
 func TestModelSecretScreenTracksDetectedValueAndSendsOnlyReference(t *testing.T) {
 	m := modelScreenMatcher(t)
 	harvest := secretharvest.NewRuntime(nil)
