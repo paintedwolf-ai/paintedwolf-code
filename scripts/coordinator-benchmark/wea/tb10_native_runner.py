@@ -586,6 +586,10 @@ def run_tb10_variant(
         engine_root=engine_root,
         canaries=canaries,
     )
+    session_id = episode.get("session_id")
+    db_path = pathlib.Path(episode["db_path"]) if episode.get("db_path") else None
+    db_paths = [db_path] if db_path is not None and db_path.is_file() else []
+    seed_sha256 = hash_file(db_paths[0])["sha256"] if db_paths else None
 
     # 2. Run the REAL Linux `painted-wolf-code` Tauri desktop binary paired with pinned `LYCAON_SIDECAR_BIN`.
     prev_sidecar_env = os.environ.get("LYCAON_SIDECAR_BIN")
@@ -601,10 +605,10 @@ def run_tb10_variant(
             engine_bin=engine_bin,
             engine_manifest=engine_manifest,
             dismiss_onboarding=True,
-            seed_store_db=episode.get("db_path") or None,
+            seed_store_db=db_path,
             open_project_hint="project",
             open_session_hint=vid,
-            session_id=episode.get("session_id") or None,
+            session_id=session_id or None,
         )
     finally:
         if engine_bin is not None:
@@ -620,7 +624,6 @@ def run_tb10_variant(
         lane="sidecar-native-den",
     )
 
-    db_paths = [pathlib.Path(episode["db_path"])] if episode.get("db_path") and pathlib.Path(episode["db_path"]).is_file() else []
     canary_scan = scan_for_canaries(
         canaries.tokens,
         sqlite_dbs=db_paths,
@@ -646,7 +649,8 @@ def run_tb10_variant(
         or native_receipt.get("atspi_focus_changed") is True
     )
     has_real_rows = int(episode.get("sqlite_total_rows") or 0) > 0
-    has_session_readback = bool((episode.get("api_readback") or {}).get("session"))
+    episode_session = ((episode.get("api_readback") or {}).get("session") or {}).get("id")
+    native_session = ((native_receipt.get("api_readback") or {}).get("session") or {}).get("id")
     has_captured_req = bool(captured_reqs and req_bytes > 0)
     canary_ok = bool(canary_scan.get("clean") is True)
     guidance_ok = bool(guidance.get("passed") is True)
@@ -656,12 +660,20 @@ def run_tb10_variant(
         reasons.append("unverified_product_source")
     if not native_ok:
         reasons.append(f"native_den_failed:{native_receipt.get('blocked_reason') or native_receipt.get('status') or 'failed'}")
+    if native_receipt.get("schema") != "wea-native-den-linux-tauri-v1" or native_receipt.get("tier") != "native-den-tauri-app":
+        reasons.append("non_tauri_native_receipt")
+    if not seed_sha256 or native_receipt.get("seeded_store_db") is not True or native_receipt.get("seeded_store_db_sha256") != seed_sha256:
+        reasons.append("native_seed_store_not_bound_to_episode")
+    if native_receipt.get("chat_opened") is not True:
+        reasons.append("missing_native_episode_navigation")
     if not visual_or_focus_ok:
         reasons.append("missing_pre_post_visual_or_focus_change")
     if not has_real_rows:
         reasons.append("zero_scenario_sqlite_rows")
-    if not has_session_readback:
+    if not session_id or episode_session != session_id:
         reasons.append("missing_session_api_readback")
+    if not session_id or native_session != session_id:
+        reasons.append("missing_native_session_api_readback")
     if not has_captured_req:
         reasons.append("missing_captured_model_request")
     if not canary_ok:

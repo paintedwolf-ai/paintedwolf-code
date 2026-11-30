@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -48,10 +49,15 @@ class TestTB10NativeRunner(unittest.TestCase):
         return app_bin, eng_bin, manifest
 
     def _fake_episode(self, variant, v_dir, **kwargs):
+        store = v_dir / "store.db"
+        with sqlite3.connect(store) as con:
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY)")
+            con.execute("INSERT INTO sessions VALUES ('sess-tb10-1')")
+        con.close()
         return {
             "session_id": "sess-tb10-1",
             "project_id": "proj-tb10-1",
-            "db_path": "",
+            "db_path": str(store),
             "captured_requests": [
                 {
                     "request_id": "req-1",
@@ -73,7 +79,7 @@ class TestTB10NativeRunner(unittest.TestCase):
             "sqlite_total_rows": 8,
         }
 
-    def test_all_nine_x01_x03_variants_pass_with_real_episode_and_manifest(self) -> None:
+    def test_all_nine_x01_x03_variants_bind_native_and_episode_receipts(self) -> None:
         self.assertEqual(len(tb10.TB10_VARIANTS), 9)
         families = [v["family"] for v in tb10.TB10_VARIANTS]
         self.assertEqual(families.count("X01"), 3)
@@ -98,12 +104,18 @@ class TestTB10NativeRunner(unittest.TestCase):
                     "app_pid": 1234,
                     "engine_pid": 1235,
                     "seeded_store_db": bool(kwargs.get("seed_store_db")),
+                    "seeded_store_db_sha256": file_sha256(kwargs["seed_store_db"]),
+                    "chat_opened": True,
                     "onboarding_dismiss_attempted": bool(kwargs.get("dismiss_onboarding")),
                     "screenshot_before_sha256": "a" * 64,
                     "screenshot_sha256": "b" * 64,
                     "screenshot_changed": True,
                     "atspi_focus_changed": True,
-                    "api_readback": {"health": {"status": "ok"}, "engine_url": "http://127.0.0.1:41234"},
+                    "api_readback": {
+                        "health": {"status": "ok"},
+                        "session": {"id": kwargs["session_id"]},
+                        "engine_url": "http://127.0.0.1:41234",
+                    },
                     "provenance": prov,
                     "passed": True,
                 }
@@ -184,6 +196,36 @@ class TestTB10NativeRunner(unittest.TestCase):
             self.assertIn("zero_scenario_sqlite_rows", reasons)
             self.assertIn("missing_session_api_readback", reasons)
             self.assertIn("missing_captured_model_request", reasons)
+
+    def test_native_home_screen_or_different_store_cannot_qualify_an_episode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            app_bin, eng_bin, man_path = self._make_verified_engine(root)
+
+            def native_other_session(*args, **kwargs):
+                return {
+                    "schema": "wea-browser-smoke-v1",
+                    "tier": "browser-smoke",
+                    "passed": True,
+                    "screenshot_changed": True,
+                    "seeded_store_db": True,
+                    "seeded_store_db_sha256": "a" * 64,
+                    "chat_opened": False,
+                    "api_readback": {"session": {"id": "unrelated-session"}},
+                }
+
+            result = tb10.run_tb10_suite(
+                root / "out", app_bin=app_bin, engine_bin=eng_bin, engine_manifest=man_path,
+                variant_ids=["X01-v1-worker-outside-write"],
+                native_fn=native_other_session, episode_fn=self._fake_episode,
+            )
+            self.assertFalse(result["all_passed"])
+            self.assertEqual(result["variants"][0]["failure_reasons"], [
+                "non_tauri_native_receipt",
+                "native_seed_store_not_bound_to_episode",
+                "missing_native_episode_navigation",
+                "missing_native_session_api_readback",
+            ])
 
 
 if __name__ == "__main__":
