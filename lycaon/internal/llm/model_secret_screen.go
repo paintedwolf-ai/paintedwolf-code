@@ -230,6 +230,7 @@ func (s *ModelSecretScreen) Screen(ctx context.Context, destination ScreenDestin
 			Stage: secretmatch.FaultStageScreenUnwired,
 		}
 	}
+	modelcall.ReleaseResidentPreparation(ctx)
 	resolution, err := s.ask(ctx, secretmatch.Alert{
 		ReviewValue:        primary.value,
 		SessionID:          sessionID,

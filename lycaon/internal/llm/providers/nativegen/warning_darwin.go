@@ -39,9 +39,13 @@ func hostMemoryEnvelopes(config RuntimeConfig) []memoryEnvelope {
 	if err != nil {
 		return nil
 	}
+	return measuredHostEnvelopes(machine, build, config.PhysicalBytes)
+}
+
+func measuredHostEnvelopes(machine, build string, physicalBytes uint64) []memoryEnvelope {
 	var matches []memoryEnvelope
 	for _, e := range slices.Concat(measuredNormalEnvelopes, measuredWarningEnvelopes) {
-		if e.Machine == machine && e.OSBuild == build && e.PhysicalBytes == config.PhysicalBytes {
+		if e.Machine == machine && e.OSBuild == build && e.PhysicalBytes == physicalBytes {
 			matches = append(matches, e)
 		}
 	}

@@ -2,6 +2,7 @@ package nativegen
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/inference"
 )
@@ -24,6 +25,7 @@ func (p *Runtime) RetainForPreparation(ctx context.Context, model string, stillR
 	}
 	hold, cancel := context.WithTimeout(ctx, 2*memoryCheckInterval)
 	loaded.preparations.Store(hold, stillRouted)
+	slog.DebugContext(ctx, "resident local foreground preparation began", "revision", loaded.process.lease.Manifest.Revision, "window", p.ContextWindow())
 	return func() {
 		cancel()
 		loaded.preparations.Delete(hold)
