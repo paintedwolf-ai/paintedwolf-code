@@ -69,7 +69,7 @@ func (p *Runtime) CancelModelWork(ctx context.Context) error {
 	if err := p.CancelTransfer(ctx); err != nil || p == nil || p.config.Backend != "mlx" {
 		return err
 	}
-	ctx, release, err := p.acquire(ctx)
+	_, release, err := p.acquire(ctx)
 	if err != nil {
 		return err
 	}
@@ -99,21 +99,21 @@ func (p *Runtime) publishWaitingForMemory(err error) {
 	p.readiness.Store(&Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()})
 }
 
-func (p *Runtime) maintainMemory() {
+func (p *Runtime) maintainMemory(ctx context.Context) {
 	ticks := time.NewTicker(memoryCheckInterval)
 	defer ticks.Stop()
 	for {
 		select {
-		case <-p.lifetime.Done():
+		case <-ctx.Done():
 			return
 		case <-ticks.C:
-			p.checkModelMemory()
+			p.checkModelMemory(ctx)
 		}
 	}
 }
 
-func (p *Runtime) checkModelMemory() {
-	ctx, release, acquired := p.acquirePreparation(p.lifetime)
+func (p *Runtime) checkModelMemory(ctx context.Context) {
+	ctx, release, acquired := p.acquirePreparation(ctx)
 	if !acquired {
 		return
 	}

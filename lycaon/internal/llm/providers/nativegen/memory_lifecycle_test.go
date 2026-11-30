@@ -62,7 +62,7 @@ func TestDeferredLoadWaitsWithoutAProcessAndResumesOnHeadroom(t *testing.T) {
 	if got := runtime.Readiness(); got.State != "insufficient_memory" || got.Action != "none" {
 		t.Fatalf("waiting state = %+v", got)
 	}
-	runtime.checkModelMemory()
+	runtime.checkModelMemory(t.Context())
 	if runtime.loaded != nil || runtime.config.HostMemory.Snapshot().ReservedBytes != 0 {
 		t.Fatal("waiting retained a model or its memory reservation")
 	}
@@ -70,7 +70,7 @@ func TestDeferredLoadWaitsWithoutAProcessAndResumesOnHeadroom(t *testing.T) {
 		t.Fatalf("discovery tried to activate the waiting model: %v, %v", entries, err)
 	}
 	pressure = false
-	runtime.checkModelMemory()
+	runtime.checkModelMemory(t.Context())
 	if got := runtime.Readiness(); got.State != "ready" || got.Revision != "fixture" || runtime.deferred != nil {
 		t.Fatalf("resumed state = %+v", got)
 	}
@@ -87,17 +87,17 @@ func TestSustainedPressureReleasesIdleModelAndReloadsOnDemand(t *testing.T) {
 	_, release, err := runtime.acquire(t.Context())
 	testutil.FailErr(t, "start foreground use", err)
 	for range 2 {
-		runtime.checkModelMemory()
+		runtime.checkModelMemory(t.Context())
 	}
 	if runtime.loaded == nil {
 		t.Fatal("pressure interrupted foreground use")
 	}
 	release()
-	runtime.checkModelMemory()
+	runtime.checkModelMemory(t.Context())
 	if runtime.loaded == nil {
 		t.Fatal("first pressure sample released the model")
 	}
-	runtime.checkModelMemory()
+	runtime.checkModelMemory(t.Context())
 	if runtime.loaded != nil || runtime.config.DeviceMemory.Snapshot().ReservedBytes != 0 {
 		t.Fatal("sustained pressure did not release idle model memory")
 	}
@@ -128,7 +128,7 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 	testutil.FailErr(t, "queue model load", runtime.WarmSelected(t.Context()))
 	testutil.FailErr(t, "cancel queued model load", runtime.CancelModelWork(t.Context()))
 	pressure = false
-	runtime.checkModelMemory()
+	runtime.checkModelMemory(t.Context())
 	entries, err := runtime.DiscoverModels(t.Context())
 	if err != nil || len(entries) != 0 || runtime.loaded != nil || runtime.deferred != nil {
 		t.Fatalf("canceled model restarted: %v, %v", entries, err)

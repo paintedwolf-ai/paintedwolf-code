@@ -99,7 +99,7 @@ func NewRuntime(config RuntimeConfig) *Runtime {
 	runtime.window.Store(int64(config.ContextLimit))
 	runtime.gate <- struct{}{}
 	if config.Backend == "mlx" {
-		go runtime.maintainMemory()
+		go runtime.maintainMemory(lifetime)
 	}
 	return runtime
 }
