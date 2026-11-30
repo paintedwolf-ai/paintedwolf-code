@@ -245,39 +245,7 @@ func TestPY10_PairedBaseline(t *testing.T) {
 		}
 	}
 
-	fixturesDir := filepath.Join("..", "..", "..", "scripts", "portable-python-qual", "bench", "fixtures")
-	reposYAML, err := os.ReadFile(filepath.Join(fixturesDir, "repos.yaml"))
-	if err != nil {
-		t.Fatalf("read repos.yaml fixture: %v", err)
-	}
-	workbookPy, err := os.ReadFile(filepath.Join(fixturesDir, "workbook.py"))
-	if err != nil {
-		t.Fatalf("read workbook.py fixture: %v", err)
-	}
-
-	catalog := map[string]pairedWorkload{
-		"pass_noop": {
-			name:    "pass_noop",
-			setupWS: func(*testing.T, string) {},
-			code:    "pass\n",
-		},
-		"frozen_workbook": {
-			name: "frozen_workbook",
-			setupWS: func(t *testing.T, ws string) {
-				if err := os.MkdirAll(filepath.Join(ws, "config"), 0o755); err != nil {
-					t.Fatalf("mkdir config: %v", err)
-				}
-				if err := os.WriteFile(filepath.Join(ws, "config", "repos.yaml"), reposYAML, 0o644); err != nil {
-					t.Fatalf("write repos.yaml: %v", err)
-				}
-				if err := os.WriteFile(filepath.Join(ws, "workbook.py"), workbookPy, 0o644); err != nil {
-					t.Fatalf("write workbook.py: %v", err)
-				}
-			},
-			script:   "workbook.py",
-			artifact: "repositories.xlsx",
-		},
-	}
+	catalog := loadPairedWorkloads(t)
 
 	ctx := context.Background()
 	receipt := pairedBaselineReceipt{
@@ -398,18 +366,7 @@ func TestPY10_PairedBaseline(t *testing.T) {
 		receipt.Workloads = append(receipt.Workloads, wr)
 	}
 
-	if outPath := strings.TrimSpace(os.Getenv("PW_PAIRED_OUT_JSON")); outPath != "" {
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", filepath.Dir(outPath), err)
-		}
-		raw, err := json.MarshalIndent(receipt, "", "  ")
-		if err != nil {
-			t.Fatalf("marshal receipt: %v", err)
-		}
-		if err := os.WriteFile(outPath, append(raw, '\n'), 0o644); err != nil {
-			t.Fatalf("write %s: %v", outPath, err)
-		}
-	}
+	recordPairedReceipt(t, receipt)
 }
 
 type pairedWorkload struct {
@@ -485,5 +442,58 @@ func runPairedPythonSample(ctx context.Context, t *testing.T, svc *portablepytho
 		PeakMemoryMiB:         float64(peakBytes) / (1024.0 * 1024.0),
 		CleanCompletion:       resp.CleanCompletion,
 		ExitCode:              resp.ExitCode,
+	}
+}
+
+func loadPairedWorkloads(t *testing.T) map[string]pairedWorkload {
+	t.Helper()
+	fixturesDir := filepath.Join("..", "..", "..", "scripts", "portable-python-qual", "bench", "fixtures")
+	reposYAML, err := os.ReadFile(filepath.Join(fixturesDir, "repos.yaml"))
+	if err != nil {
+		t.Fatalf("read repos.yaml fixture: %v", err)
+	}
+	workbookPy, err := os.ReadFile(filepath.Join(fixturesDir, "workbook.py"))
+	if err != nil {
+		t.Fatalf("read workbook.py fixture: %v", err)
+	}
+
+	return map[string]pairedWorkload{
+		"pass_noop": {
+			name:    "pass_noop",
+			setupWS: func(*testing.T, string) {},
+			code:    "pass\n",
+		},
+		"frozen_workbook": {
+			name: "frozen_workbook",
+			setupWS: func(t *testing.T, ws string) {
+				if err := os.MkdirAll(filepath.Join(ws, "config"), 0o755); err != nil {
+					t.Fatalf("mkdir config: %v", err)
+				}
+				if err := os.WriteFile(filepath.Join(ws, "config", "repos.yaml"), reposYAML, 0o644); err != nil {
+					t.Fatalf("write repos.yaml: %v", err)
+				}
+				if err := os.WriteFile(filepath.Join(ws, "workbook.py"), workbookPy, 0o644); err != nil {
+					t.Fatalf("write workbook.py: %v", err)
+				}
+			},
+			script:   "workbook.py",
+			artifact: "repositories.xlsx",
+		},
+	}
+}
+
+func recordPairedReceipt(t *testing.T, receipt pairedBaselineReceipt) {
+	t.Helper()
+	if outPath := strings.TrimSpace(os.Getenv("PW_PAIRED_OUT_JSON")); outPath != "" {
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", filepath.Dir(outPath), err)
+		}
+		raw, err := json.MarshalIndent(receipt, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal receipt: %v", err)
+		}
+		if err := os.WriteFile(outPath, append(raw, '\n'), 0o644); err != nil {
+			t.Fatalf("write %s: %v", outPath, err)
+		}
 	}
 }

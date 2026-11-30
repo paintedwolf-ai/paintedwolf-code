@@ -316,55 +316,7 @@ func TestPY10_PerfAndSizeMatrix(t *testing.T) {
 	coldRunsCount := envIntOrDefault("PW_PY10_PERF_COLD_RUNS", 1)
 	warmRunsCount := envIntOrDefault("PW_PY10_PERF_WARM_RUNS", 5)
 
-	// Load frozen workbook fixtures from scripts/portable-python-qual/bench/fixtures
-	fixturesDir := filepath.Join("..", "..", "..", "scripts", "portable-python-qual", "bench", "fixtures")
-	reposYAML, err := os.ReadFile(filepath.Join(fixturesDir, "repos.yaml"))
-	if err != nil {
-		t.Fatalf("read repos.yaml fixture: %v", err)
-	}
-	workbookPy, err := os.ReadFile(filepath.Join(fixturesDir, "workbook.py"))
-	if err != nil {
-		t.Fatalf("read workbook.py fixture: %v", err)
-	}
-
-	specs := []py10WorkloadSpec{
-		{
-			name:    "sympy_solve",
-			setupWS: func(*testing.T, string) {},
-			code:    py10SympyScript,
-		},
-		{
-			name: "pillow_convert",
-			setupWS: func(t *testing.T, ws string) {
-				writeJPEGWithEXIFOrientation6(t, filepath.Join(ws, "input_exif.jpg"))
-			},
-			code:     py10PillowScript,
-			artifact: "converted.png",
-		},
-		{
-			name:      "office_generation",
-			setupWS:   func(*testing.T, string) {},
-			code:      py10OfficeScript,
-			artifact:  "report.pdf",
-			exportEnv: "PW_PY10_PERF_PDF_OUT",
-		},
-		{
-			name: "frozen_workbook_gate",
-			setupWS: func(t *testing.T, ws string) {
-				if err := os.MkdirAll(filepath.Join(ws, "config"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(ws, "config", "repos.yaml"), reposYAML, 0o644); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(ws, "workbook.py"), workbookPy, 0o644); err != nil {
-					t.Fatal(err)
-				}
-			},
-			script:   "workbook.py",
-			artifact: "repositories.xlsx",
-		},
-	}
+	specs := loadPY10Workloads(t)
 
 	var firstSvcInfo pythonruntime.RuntimeInfo
 	var firstImageDir, firstImageID, firstManifestSHA string
@@ -494,18 +446,7 @@ func TestPY10_PerfAndSizeMatrix(t *testing.T) {
 		WorkbookGatePassed:  workbookGatePassed,
 	}
 
-	if outPath := strings.TrimSpace(os.Getenv("PW_PY10_PERF_OUT")); outPath != "" {
-		raw, err := json.MarshalIndent(receipt, "", "  ")
-		if err != nil {
-			t.Fatalf("marshal receipt: %v", err)
-		}
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			t.Fatalf("mkdir receipt dir: %v", err)
-		}
-		if err := os.WriteFile(outPath, append(raw, '\n'), 0o644); err != nil {
-			t.Fatalf("write receipt %s: %v", outPath, err)
-		}
-	}
+	recordPY10Receipt(t, receipt)
 }
 
 // TestPY10_StalePairAndHostExtensionRefusal verifies fail-closed pre-execution
@@ -667,4 +608,73 @@ func runPY10Sample(ctx context.Context, t *testing.T, svc *portablepython.Servic
 		sample.LaunchToFirstResultMs = initMs + toolMs
 	}
 	return sample, artPath
+}
+
+func loadPY10Workloads(t *testing.T) []py10WorkloadSpec {
+	t.Helper()
+	// Load frozen workbook fixtures from scripts/portable-python-qual/bench/fixtures
+	fixturesDir := filepath.Join("..", "..", "..", "scripts", "portable-python-qual", "bench", "fixtures")
+	reposYAML, err := os.ReadFile(filepath.Join(fixturesDir, "repos.yaml"))
+	if err != nil {
+		t.Fatalf("read repos.yaml fixture: %v", err)
+	}
+	workbookPy, err := os.ReadFile(filepath.Join(fixturesDir, "workbook.py"))
+	if err != nil {
+		t.Fatalf("read workbook.py fixture: %v", err)
+	}
+
+	return []py10WorkloadSpec{
+		{
+			name:    "sympy_solve",
+			setupWS: func(*testing.T, string) {},
+			code:    py10SympyScript,
+		},
+		{
+			name: "pillow_convert",
+			setupWS: func(t *testing.T, ws string) {
+				writeJPEGWithEXIFOrientation6(t, filepath.Join(ws, "input_exif.jpg"))
+			},
+			code:     py10PillowScript,
+			artifact: "converted.png",
+		},
+		{
+			name:      "office_generation",
+			setupWS:   func(*testing.T, string) {},
+			code:      py10OfficeScript,
+			artifact:  "report.pdf",
+			exportEnv: "PW_PY10_PERF_PDF_OUT",
+		},
+		{
+			name: "frozen_workbook_gate",
+			setupWS: func(t *testing.T, ws string) {
+				if err := os.MkdirAll(filepath.Join(ws, "config"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(ws, "config", "repos.yaml"), reposYAML, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(ws, "workbook.py"), workbookPy, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			script:   "workbook.py",
+			artifact: "repositories.xlsx",
+		},
+	}
+}
+
+func recordPY10Receipt(t *testing.T, receipt py10PerfReceipt) {
+	t.Helper()
+	if outPath := strings.TrimSpace(os.Getenv("PW_PY10_PERF_OUT")); outPath != "" {
+		raw, err := json.MarshalIndent(receipt, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal receipt: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+			t.Fatalf("mkdir receipt dir: %v", err)
+		}
+		if err := os.WriteFile(outPath, append(raw, '\n'), 0o644); err != nil {
+			t.Fatalf("write receipt %s: %v", outPath, err)
+		}
+	}
 }
