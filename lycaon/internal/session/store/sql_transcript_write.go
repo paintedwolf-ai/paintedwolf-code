@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -227,7 +228,7 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 		SessionID: sessionID,
 		ID:        messageID,
 	})
-	if expectedSeq != nil && err == sql.ErrNoRows {
+	if expectedSeq != nil && errors.Is(err, sql.ErrNoRows) {
 		return api.Message{}, nil
 	}
 	if err != nil {
