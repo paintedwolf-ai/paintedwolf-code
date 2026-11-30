@@ -50,7 +50,7 @@ func TestWaitRepairsOwnedWatchConditionAndParks(t *testing.T) {
 	if !strings.Contains(result, "parked") {
 		t.Fatalf("wait result %s", result)
 	}
-	clock.Advance(48 * time.Hour)
+	clock.Advance(watch.DefaultLifetime + time.Hour)
 	_, err = run(tc)
 	if reject := toolrejection.AsToolReject(err); reject == nil || !strings.Contains(reject.Error(), "expired") && !strings.Contains(fmt.Sprint(reject.Data["reason"]), "expired") {
 		t.Fatalf("expired handle: %v", err)
