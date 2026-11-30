@@ -91,8 +91,8 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 
 	wasmSHA := sha256Hex(wasmBytes)
 	meteredSHA := "774a08a7863c1dee1b2f21bb80fb9964f0dd5dc27bdf2294bdd8a11934e893c6"
-	stdlibSHA, _ := HashTree(filepath.Join(srcImg, "lib"))
-	pkgSHA, _ := HashTree(filepath.Join(srcImg, "packages"))
+	stdlibSHA, _ := testutil.HashTree(filepath.Join(srcImg, "lib"))
+	pkgSHA, _ := testutil.HashTree(filepath.Join(srcImg, "packages"))
 	pycTreeSHA, _ := hashRelativeFiles(srcImg, []string{"packages/__pycache__/mod.cpython-312.pyc"})
 
 	im := ImageManifest{

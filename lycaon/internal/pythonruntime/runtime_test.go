@@ -168,9 +168,9 @@ func TestImageManifestLoadAndVerify(t *testing.T) {
 
 	wasmHash, err := HashFile(wasmPath)
 	testutil.FailErr(t, "hash wasm", err)
-	stdlibHash, err := HashTree(stdlibDir)
+	stdlibHash, err := testutil.HashTree(stdlibDir)
 	testutil.FailErr(t, "hash stdlib", err)
-	pkgTreeHash, err := HashTree(packagesDir)
+	pkgTreeHash, err := testutil.HashTree(packagesDir)
 	testutil.FailErr(t, "hash packages tree", err)
 
 	manifest := &ImageManifest{
@@ -266,7 +266,7 @@ func TestImportAudit(t *testing.T) {
 
 func TestWazeroRuntimeFreshInstantiationAndSettle(t *testing.T) {
 	ctx := context.Background()
-	clk := NewFixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC))
+	clk := testutil.NewFixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC))
 	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
 		WasmBytes:          wasmFreshCounterModule(),
 		EnforceImportAudit: true,
@@ -374,7 +374,7 @@ func TestBuildArgvAndClockEntropy(t *testing.T) {
 		t.Fatal("expected error for empty code")
 	}
 
-	clk := NewFixedClock(time.Unix(1700000000, 0))
+	clk := testutil.NewFixedClock(time.Unix(1700000000, 0))
 	clk.Advance(250 * time.Millisecond)
 	if clk.MonotonicNanos() != int64(250*time.Millisecond) {
 		t.Fatalf("monotonic = %d, want %d", clk.MonotonicNanos(), int64(250*time.Millisecond))

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	mathrand "math/rand"
 	"os"
 	"path"
 	"path/filepath"
@@ -25,8 +24,7 @@ var (
 	ErrGuestAlreadyParked = errors.New("execution already parked")
 )
 
-// Clock supplies wall and monotonic time to WASI guests. Production uses
-// SystemClock; deterministic fixtures use FixedClock.
+// Clock supplies wall and monotonic time to WASI guests.
 type Clock interface {
 	Now() time.Time
 	MonotonicNanos() int64
@@ -57,41 +55,6 @@ func (c *SystemClock) MonotonicNanos() int64 {
 func (c *SystemClock) WallResolutionNanos() int64      { return 1000 }
 func (c *SystemClock) MonotonicResolutionNanos() int64 { return 1 }
 
-// FixedClock provides a controllable deterministic clock for test fixtures.
-type FixedClock struct {
-	mu        sync.Mutex
-	wall      time.Time
-	monotonic int64
-}
-
-// NewFixedClock returns a FixedClock initialized to wall.
-func NewFixedClock(wall time.Time) *FixedClock {
-	return &FixedClock{wall: wall.UTC()}
-}
-
-func (c *FixedClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.wall
-}
-
-func (c *FixedClock) MonotonicNanos() int64 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.monotonic
-}
-
-func (c *FixedClock) WallResolutionNanos() int64      { return 1 }
-func (c *FixedClock) MonotonicResolutionNanos() int64 { return 1 }
-
-// Advance moves both wall and monotonic clocks forward by d.
-func (c *FixedClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	c.wall = c.wall.Add(d)
-	c.monotonic += d.Nanoseconds()
-	c.mu.Unlock()
-}
-
 // Entropy supplies random bytes to WASI random_get.
 type Entropy interface {
 	Reader() io.Reader
@@ -101,25 +64,6 @@ type Entropy interface {
 type CryptoEntropy struct{}
 
 func (CryptoEntropy) Reader() io.Reader { return rand.Reader }
-
-// DeterministicEntropy supplies repeatable pseudo-random bytes for fixtures.
-type DeterministicEntropy struct {
-	mu  sync.Mutex
-	rng *mathrand.Rand
-}
-
-// NewDeterministicEntropy creates a DeterministicEntropy from seed.
-func NewDeterministicEntropy(seed int64) *DeterministicEntropy {
-	return &DeterministicEntropy{rng: mathrand.New(mathrand.NewSource(seed))} // #nosec G404 -- Fixture entropy is deliberately reproducible.
-}
-
-func (e *DeterministicEntropy) Reader() io.Reader { return e }
-
-func (e *DeterministicEntropy) Read(p []byte) (int, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.rng.Read(p)
-}
 
 // ExecutionMode identifies how an Invocation launches Python.
 type ExecutionMode string
@@ -141,20 +85,6 @@ type ResourceLimits struct {
 	MaxOutputBytes int64         `json:"max_output_bytes,omitempty"`
 	MaxStagedBytes int64         `json:"max_staged_bytes,omitempty"`
 	Timeout        time.Duration `json:"timeout,omitempty"`
-}
-
-// DefaultResourceLimits returns enforceable production defaults for a Portable
-// Python invocation: 256 MiB linear memory, 50M guest fuel, 100k host ops,
-// 64 KiB inline output, 16 MiB staged bytes, and 120s timeout.
-func DefaultResourceLimits() ResourceLimits {
-	return ResourceLimits{
-		MaxMemoryPages: 4096,
-		MaxGuestWork:   50_000_000,
-		MaxHostWork:    100_000,
-		MaxOutputBytes: 65536,
-		MaxStagedBytes: 16 * 1024 * 1024,
-		Timeout:        120 * time.Second,
-	}
 }
 
 // ResourceUsage records observed resource consumption for an invocation.

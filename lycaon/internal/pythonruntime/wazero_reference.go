@@ -512,22 +512,6 @@ func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatc
 	res.Diagnostics = append(res.Diagnostics, errMsg)
 }
 
-// AuditModuleImports compiles wasmBytes with wazero and verifies every actual
-// imported function against policy.
-func AuditModuleImports(ctx context.Context, wasmBytes []byte, policy []WasmImportSpec) (*ImportAuditReport, error) {
-	if len(wasmBytes) == 0 {
-		return nil, fmt.Errorf("audit module imports: empty wasm binary")
-	}
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter())
-	defer func() { _ = rt.Close(context.WithoutCancel(ctx)) }()
-
-	compiled, err := rt.CompileModule(ctx, wasmBytes)
-	if err != nil {
-		return nil, fmt.Errorf("compile wasm for import audit: %w", err)
-	}
-	return AuditCompiledModule(compiled, policy), nil
-}
-
 // AuditCompiledModule inspects an already-compiled wazero module's imported
 // functions against policy.
 func AuditCompiledModule(compiled wazero.CompiledModule, policy []WasmImportSpec) *ImportAuditReport {

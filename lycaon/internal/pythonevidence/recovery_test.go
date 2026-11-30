@@ -153,3 +153,48 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		t.Fatalf("read-only surface must only expose native read, got %+v", f4)
 	}
 }
+
+// CheckGroundedFinding verifies that a Python-emitted discovery hint is backed
+// by a bounded native source range delivery bound to currentRevision.
+// Guest reads and screened stdout NEVER satisfy grounding. If the document
+// revision changed after delivery, Grounded is false and NeedsRevalidation is true.
+func CheckGroundedFinding(
+	hint DiscoveryHint,
+	ledger *ExecutionLedger,
+	currentRevision pythondocuments.DocumentRevision,
+) GroundedFindingCheckResult {
+	res := GroundedFindingCheckResult{Hint: hint}
+	if hint.StartLine <= 0 || hint.EndLine < hint.StartLine || ledger == nil {
+		return res
+	}
+
+	hintKey := pythondocuments.CanonicalKeyOf(hint.Target)
+	var staleMatch *NativeSourceRangeFact
+
+	for _, rng := range ledger.ModelSourceCitations() {
+		if pythondocuments.CanonicalKeyOf(rng.Target) != hintKey {
+			continue
+		}
+		if rng.StartLine > hint.StartLine || rng.EndLine < hint.EndLine {
+			continue
+		}
+		if strings.TrimSpace(rng.HostHandle) == "" {
+			continue
+		}
+		copied := rng
+		if rng.Revision.Matches(currentRevision) {
+			res.Delivery = &copied
+			res.Grounded = true
+			res.NeedsRevalidation = false
+			return res
+		}
+		staleMatch = &copied
+	}
+
+	if staleMatch != nil {
+		res.Delivery = staleMatch
+		res.Grounded = false
+		res.NeedsRevalidation = true
+	}
+	return res
+}

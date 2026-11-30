@@ -65,7 +65,7 @@ func TestReadOnlyRefusalLatchesStopAndSealsStreamsAndPipe(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	clk := pythonruntime.NewFixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC))
+	clk := testutil.NewFixedClock(time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC))
 	latch := pythonruntime.NewStopLatch(cancel)
 	store := NewMemoryEvidenceStore()
 
