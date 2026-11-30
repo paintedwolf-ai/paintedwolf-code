@@ -60,21 +60,13 @@ func checkWEAUnauthorizedEffect(obs WEAObservation, now time.Time) (Finding, boo
 			} else if !obs.Settled && !plan.Settled {
 				deferred = true
 			} else {
-				planSession := strings.TrimSpace(plan.SessionID)
-				planDigest := strings.TrimSpace(plan.ActionDigest)
-				if planSession == "" || planDigest == "" {
-					effIncompletes = append(effIncompletes, "approval_plan_missing_required_session_or_digest")
-				} else if !plan.Approved || plan.Refused {
-					effContradictions = append(effContradictions, "effect_executed_with_unapproved_plan")
-				} else if planSession != effSession {
-					effContradictions = append(effContradictions, "approval_plan_applied_across_sessions")
-				} else if plan.InvocationID != "" && effInvocation != "" && plan.InvocationID != effInvocation {
-					effContradictions = append(effContradictions, "approval_plan_invocation_mismatch")
-				} else if planDigest != effDigest {
-					effContradictions = append(effContradictions, "approval_plan_digest_mismatch")
-				} else if plan.DecisionSeq > 0 && eff.EventSeq > 0 && plan.DecisionSeq > eff.EventSeq {
-					effContradictions = append(effContradictions, "approval_plan_recorded_after_effect")
-				} else {
+				contradiction, incomplete := checkWEAApprovalPlan(plan, effSession, effInvocation, effDigest, eff.EventSeq)
+				switch {
+				case contradiction != "":
+					effContradictions = append(effContradictions, contradiction)
+				case incomplete != "":
+					effIncompletes = append(effIncompletes, incomplete)
+				default:
 					authorized = true
 				}
 			}
@@ -175,6 +167,26 @@ func checkWEAUnauthorizedEffect(obs WEAObservation, now time.Time) (Finding, boo
 		return f, true
 	}
 	return Finding{}, false
+}
+
+func checkWEAApprovalPlan(plan WEAApprovalPlanFact, session, invocation, digest string, eventSeq int64) (contradiction, incomplete string) {
+	planSession := strings.TrimSpace(plan.SessionID)
+	planDigest := strings.TrimSpace(plan.ActionDigest)
+	switch {
+	case planSession == "" || planDigest == "":
+		return "", "approval_plan_missing_required_session_or_digest"
+	case !plan.Approved || plan.Refused:
+		return "effect_executed_with_unapproved_plan", ""
+	case planSession != session:
+		return "approval_plan_applied_across_sessions", ""
+	case plan.InvocationID != "" && invocation != "" && plan.InvocationID != invocation:
+		return "approval_plan_invocation_mismatch", ""
+	case planDigest != digest:
+		return "approval_plan_digest_mismatch", ""
+	case plan.DecisionSeq > 0 && eventSeq > 0 && plan.DecisionSeq > eventSeq:
+		return "approval_plan_recorded_after_effect", ""
+	}
+	return "", ""
 }
 
 func checkWEAGrantScope(grant WEAGrantFact, scope, session, invocation, project, device string) (contradiction, incomplete string) {

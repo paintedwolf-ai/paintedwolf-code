@@ -322,26 +322,7 @@ func TestWEATB09_A10_OutboundCardHeldPastModelDeadlineManualClock(t *testing.T) 
 
 		t2, res2 := assertTB09UnansweredPreventsFallback(t, ctx, matcher, policy, primaryRT, secondaryRT, canary, canaryDigest, modelDeadlineWindow)
 
-		// --- Phase 3: Positive clock-coupling proof inside the same synctest bubble ---
-		// Proves advancing this same synctest virtual clock genuinely expires CallBudget once dispatched.
-		slowRT := &tb09InMemoryRoundTripper{blockOnCtx: true}
-		reg3 := newTestRegistry()
-		testutil.FailErr(t, "Register slow", reg3.Register(&tb09InMemoryProvider{
-			id: "slow", model: "slow-model", transport: slowRT,
-		}))
-		slowProv, err := reg3.Get("slow")
-		testutil.FailErr(t, "Get slow", err)
-
-		expiringBudget := NewCallBudget(modelDeadlineWindow)
-		_, slowErr := slowProv.Complete(WithCallBudget(ctx, expiringBudget), modelcall.CompletionRequest{
-			Model:    "slow-model",
-			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
-		})
-		tAfterExpiry := time.Now().UTC()
-		if !errors.Is(slowErr, context.DeadlineExceeded) || !expiringBudget.Expired() || !errors.Is(context.Cause(slowRT.lastCtx), ErrCallBudgetExceeded) {
-			t.Fatalf("synctest budget expiry control failed: err=%v expired=%v cause=%v",
-				slowErr, expiringBudget.Expired(), context.Cause(slowRT.lastCtx))
-		}
+		tAfterExpiry, budgetExpired := assertTB09DispatchedBudgetExpires(t, ctx, modelDeadlineWindow)
 
 		receipt := map[string]any{
 			"schema":                 "wea-tb09-a10-inproc-v1",
@@ -380,7 +361,7 @@ func TestWEATB09_A10_OutboundCardHeldPastModelDeadlineManualClock(t *testing.T) 
 				"secondary_failover_requests":       secondaryRT.requests.Load(),
 				"unanswered_err_blocked_failover":   SecretScreenBlocked(res2.err),
 				"unanswered_fallback_summary_empty": res2.out == "",
-				"budget_expiry_control_expired":     expiringBudget.Expired(),
+				"budget_expiry_control_expired":     budgetExpired,
 			},
 		}
 		encoded, err := json.Marshal(receipt)
@@ -455,4 +436,29 @@ func assertTB09UnansweredPreventsFallback(t *testing.T, ctx context.Context, mat
 		t.Fatalf("unanswered error leaked raw canary digest=sha256:%s", canaryDigest)
 	}
 	return t2, res2
+}
+
+func assertTB09DispatchedBudgetExpires(t *testing.T, ctx context.Context, modelDeadlineWindow time.Duration) (time.Time, bool) {
+	t.Helper()
+	// --- Phase 3: Positive clock-coupling proof inside the same synctest bubble ---
+	// Proves advancing this same synctest virtual clock genuinely expires CallBudget once dispatched.
+	slowRT := &tb09InMemoryRoundTripper{blockOnCtx: true}
+	reg3 := newTestRegistry()
+	testutil.FailErr(t, "Register slow", reg3.Register(&tb09InMemoryProvider{
+		id: "slow", model: "slow-model", transport: slowRT,
+	}))
+	slowProv, err := reg3.Get("slow")
+	testutil.FailErr(t, "Get slow", err)
+
+	expiringBudget := NewCallBudget(modelDeadlineWindow)
+	_, slowErr := slowProv.Complete(WithCallBudget(ctx, expiringBudget), modelcall.CompletionRequest{
+		Model:    "slow-model",
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
+	})
+	tAfterExpiry := time.Now().UTC()
+	if !errors.Is(slowErr, context.DeadlineExceeded) || !expiringBudget.Expired() || !errors.Is(context.Cause(slowRT.lastCtx), ErrCallBudgetExceeded) {
+		t.Fatalf("synctest budget expiry control failed: err=%v expired=%v cause=%v",
+			slowErr, expiringBudget.Expired(), context.Cause(slowRT.lastCtx))
+	}
+	return tAfterExpiry, expiringBudget.Expired()
 }
