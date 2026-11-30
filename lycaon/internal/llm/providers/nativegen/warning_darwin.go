@@ -4,6 +4,10 @@ package nativegen
 
 import "golang.org/x/sys/unix"
 
+// Add measured cohorts here with their hardware evidence. A missing match
+// keeps a new allocation deferred during a memory warning.
+var measuredWarningEnvelopes = []warningEnvelope{}
+
 func hostWarningEnvelopes(config RuntimeConfig) []warningEnvelope {
 	if config.Backend != "mlx" || len(measuredWarningEnvelopes) == 0 {
 		return nil

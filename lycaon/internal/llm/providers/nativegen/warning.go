@@ -9,10 +9,6 @@ type warningEnvelope struct {
 	PeakBytes, MarginBytes     uint64
 }
 
-// Add measured cohorts here with their hardware evidence. A missing match
-// keeps a new allocation deferred during a memory warning.
-var measuredWarningEnvelopes = []warningEnvelope{}
-
 func (p *Runtime) warningFor(artifact string, required int) *warningEnvelope {
 	for i := range p.warningEnvelopes {
 		e := &p.warningEnvelopes[i]
