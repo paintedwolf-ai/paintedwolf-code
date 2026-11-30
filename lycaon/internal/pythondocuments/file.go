@@ -105,7 +105,7 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 	if target.Namespace == pythonruntime.NamespaceWorkspace {
 		f.adapter.mu.Lock()
 		f.node.mutationSeq = f.adapter.allocSeqLocked()
-		f.adapter.recordOverlayEventLocked(f.parentOpID, "write", target, nil, int64(n), f.writeOriginFrame, nil)
+		f.adapter.recordOverlayEventLocked(f.parentOpID, "write", target, nil, int64(n), f.writeOriginFrame)
 		f.adapter.mu.Unlock()
 	}
 	return n, pythonruntime.ErrnoSuccess
@@ -174,7 +174,7 @@ func (f *overlayFile) Truncate(size int64) pythonruntime.Errno {
 	if target.Namespace == pythonruntime.NamespaceWorkspace {
 		f.adapter.mu.Lock()
 		f.node.mutationSeq = f.adapter.allocSeqLocked()
-		f.adapter.recordOverlayEventLocked(f.parentOpID, "truncate", target, nil, size, f.writeOriginFrame, nil)
+		f.adapter.recordOverlayEventLocked(f.parentOpID, "truncate", target, nil, size, f.writeOriginFrame)
 		f.adapter.mu.Unlock()
 	}
 	return pythonruntime.ErrnoSuccess
@@ -195,7 +195,7 @@ func (f *overlayFile) Sync() pythonruntime.Errno {
 
 	if target.Namespace == pythonruntime.NamespaceWorkspace {
 		f.adapter.mu.Lock()
-		f.adapter.recordOverlayEventLocked(f.parentOpID, "flush", target, nil, size, f.writeOriginFrame, nil)
+		f.adapter.recordOverlayEventLocked(f.parentOpID, "flush", target, nil, size, f.writeOriginFrame)
 		f.adapter.mu.Unlock()
 	}
 	return pythonruntime.ErrnoSuccess
@@ -226,7 +226,7 @@ func (f *overlayFile) Close() pythonruntime.Errno {
 
 	if target.Namespace == pythonruntime.NamespaceWorkspace && f.canWrite() {
 		f.adapter.mu.Lock()
-		f.adapter.recordOverlayEventLocked(f.parentOpID, "close", target, nil, size, f.writeOriginFrame, nil)
+		f.adapter.recordOverlayEventLocked(f.parentOpID, "close", target, nil, size, f.writeOriginFrame)
 		f.adapter.mu.Unlock()
 	}
 	return pythonruntime.ErrnoSuccess

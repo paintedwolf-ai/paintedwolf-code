@@ -360,7 +360,7 @@ func immediateLength(op byte, rest []byte) (int, error) {
 		if b == 0x40 || b == 0x7f || b == 0x7e || b == 0x7d || b == 0x7c || b == 0x7b || b == 0x70 || b == 0x6f {
 			return 1, nil
 		}
-		_, n, err := readSLEB128(rest)
+		n, err := skipSLEB128(rest)
 		return n, err
 	case 0x0c, 0x0d, 0x10, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0xd2:
 		_, n, err := readULEB128(rest)
@@ -404,7 +404,7 @@ func immediateLength(op byte, rest []byte) (int, error) {
 		_, n, err := readULEB128(rest)
 		return n, err
 	case 0x41, 0x42: // i32.const, i64.const
-		_, n, err := readSLEB128(rest)
+		n, err := skipSLEB128(rest)
 		return n, err
 	case 0x43: // f32.const
 		return 4, nil
@@ -472,19 +472,11 @@ func readULEB128(b []byte) (uint32, int, error) {
 	return uint32(v), n, nil
 }
 
-func readSLEB128(b []byte) (int64, int, error) {
-	var result int64
-	var shift uint
+func skipSLEB128(b []byte) (int, error) {
 	for i := 0; i < len(b) && i < 10; i++ {
-		by := b[i]
-		result |= int64(by&0x7f) << shift
-		shift += 7
-		if by&0x80 == 0 {
-			if shift < 64 && by&0x40 != 0 {
-				result |= ^int64(0) << shift
-			}
-			return result, i + 1, nil
+		if b[i]&0x80 == 0 {
+			return i + 1, nil
 		}
 	}
-	return 0, 0, fmt.Errorf("invalid sleb128")
+	return 0, fmt.Errorf("invalid sleb128")
 }

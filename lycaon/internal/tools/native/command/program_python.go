@@ -173,7 +173,7 @@ func pytestNativeOperation(spec toolcontract.CommandSpecification, runner Python
 	}
 }
 
-func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner PythonRunner, run *programRun) NativeOperation {
+func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner PythonRunner) NativeOperation {
 	return NativeOperation{
 		ClosedForms: true,
 		Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (NativePrepared, error) {

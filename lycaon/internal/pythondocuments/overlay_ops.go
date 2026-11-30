@@ -160,7 +160,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 		}
 		ov.mu.Unlock()
 		ov.mutationSeq = a.allocSeqLocked()
-		a.recordOverlayEventLocked(parentOpID, "truncate", ov.target, nil, 0, req.OriginFrame, nil)
+		a.recordOverlayEventLocked(parentOpID, "truncate", ov.target, nil, 0, req.OriginFrame)
 	}
 	return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 }
@@ -219,9 +219,9 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 	}
 	a.overlay[k] = node
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
-		a.recordOverlayEventLocked(parentOpID, "truncate", node.target, nil, 0, req.OriginFrame, nil)
+		a.recordOverlayEventLocked(parentOpID, "truncate", node.target, nil, 0, req.OriginFrame)
 	} else {
-		a.recordOverlayEventLocked(parentOpID, "open", node.target, nil, int64(len(data)), req.OriginFrame, nil)
+		a.recordOverlayEventLocked(parentOpID, "open", node.target, nil, int64(len(data)), req.OriginFrame)
 	}
 	return &overlayFile{adapter: a, node: node, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 }
@@ -250,7 +250,7 @@ func (a *OverlayAdapter) createOverlayFileLocked(ctx context.Context, parentOpID
 		writeOriginFrame: req.OriginFrame,
 	}
 	a.overlay[k] = node
-	a.recordOverlayEventLocked(parentOpID, "open", target, nil, 0, req.OriginFrame, nil)
+	a.recordOverlayEventLocked(parentOpID, "open", target, nil, 0, req.OriginFrame)
 	return &overlayFile{adapter: a, node: node, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 }
 
@@ -385,7 +385,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 	} else {
 		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
 		a.overlay[k] = node
-		a.recordOverlayEventLocked(parentOpID, "mkdir", target, nil, 0, nil, nil)
+		a.recordOverlayEventLocked(parentOpID, "mkdir", target, nil, 0, nil)
 	}
 	return pythonruntime.ErrnoSuccess
 }
@@ -429,7 +429,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 	} else {
 		delete(a.overlay, k)
 	}
-	a.recordOverlayEventLocked(parentOpID, "unlink", target, nil, 0, nil, nil)
+	a.recordOverlayEventLocked(parentOpID, "unlink", target, nil, 0, nil)
 	return pythonruntime.ErrnoSuccess
 }
 
@@ -475,7 +475,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 	} else {
 		delete(a.overlay, k)
 	}
-	a.recordOverlayEventLocked(parentOpID, "rmdir", target, nil, 0, nil, nil)
+	a.recordOverlayEventLocked(parentOpID, "rmdir", target, nil, 0, nil)
 	return pythonruntime.ErrnoSuccess
 }
 
@@ -596,7 +596,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	a.overlay[newKey] = oldNode
 
 	prev := oldTarget
-	a.recordOverlayEventLocked(parentOpID, "rename", newTarget, &prev, int64(len(oldNode.data)), oldNode.writeOriginFrame, nil)
+	a.recordOverlayEventLocked(parentOpID, "rename", newTarget, &prev, int64(len(oldNode.data)), oldNode.writeOriginFrame)
 	return pythonruntime.ErrnoSuccess
 }
 
