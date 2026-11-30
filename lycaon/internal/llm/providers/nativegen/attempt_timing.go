@@ -1,0 +1,66 @@
+package nativegen
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/llm/failure"
+)
+
+type attemptTiming struct {
+	started     time.Time
+	acquired    time.Time
+	loaded      time.Time
+	begun       time.Time
+	firstSample time.Time
+}
+
+type attemptSettlement struct {
+	outcome    string
+	stopReason string
+}
+
+func terminalOutputOutcome(err error) string {
+	if err == nil {
+		return "completed"
+	}
+	if _, ok := failure.AsProviderOutputTruncated(err); ok {
+		return "truncated_output"
+	}
+	if _, ok := failure.AsProviderEmptyCompletion(err); ok {
+		return "empty_output"
+	}
+	return "invalid_output"
+}
+
+// log records one summary per correlated native attempt. The last prefill step
+// and first sample share a protocol response, so their elapsed time is combined.
+func (t attemptTiming) log(ctx context.Context, callID string, cursor *progressCursor, settlement attemptSettlement) {
+	if callID == "" {
+		return
+	}
+	done := time.Now()
+	fields := []slog.Attr{
+		slog.String("call_id", callID),
+		slog.String("outcome", settlement.outcome),
+		slog.Int("prompt_tokens", cursor.prompt),
+		slog.Int("processed_prompt_tokens", cursor.processed),
+		slog.Int("reused_prefix_tokens", cursor.reused),
+		slog.Int("generated_tokens", cursor.generated),
+		slog.Int64("runtime_wait_ms", t.acquired.Sub(t.started).Milliseconds()),
+		slog.Int64("ensure_loaded_ms", t.loaded.Sub(t.acquired).Milliseconds()),
+		slog.Int64("prompt_setup_ms", t.begun.Sub(t.loaded).Milliseconds()),
+		slog.Int64("advance_ms", done.Sub(t.begun).Milliseconds()),
+	}
+	if settlement.stopReason != "" {
+		fields = append(fields, slog.String("stop_reason", settlement.stopReason))
+	}
+	if !t.firstSample.IsZero() {
+		fields = append(fields,
+			slog.Int64("prefill_to_first_sample_ms", t.firstSample.Sub(t.begun).Milliseconds()),
+			slog.Int64("decode_after_first_sample_ms", done.Sub(t.firstSample).Milliseconds()),
+		)
+	}
+	slog.LogAttrs(ctx, slog.LevelInfo, "native generation attempt", fields...)
+}
