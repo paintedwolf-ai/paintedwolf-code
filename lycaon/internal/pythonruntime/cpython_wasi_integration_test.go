@@ -496,11 +496,11 @@ func TestCPythonWASISubdirectoryCWD(t *testing.T) {
 	ctx := context.Background()
 
 	files := map[string][]byte{
-		"root.txt":                   []byte("root-data"),
-		"bench/data.txt":             []byte("bench-data"),
-		"tools/helper/info.txt":      []byte("helper-data"),
-		"tools/helper/run.py":        []byte("from pathlib import Path\nprint(Path.cwd(), open('info.txt').read())\n"),
-		"tools/helper/test_math.py":  []byte("import unittest\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(2+2, 4)\n"),
+		"root.txt":                  []byte("root-data"),
+		"bench/data.txt":            []byte("bench-data"),
+		"tools/helper/info.txt":     []byte("helper-data"),
+		"tools/helper/run.py":       []byte("from pathlib import Path\nprint(Path.cwd(), open('info.txt').read())\n"),
+		"tools/helper/test_math.py": []byte("import unittest\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(2+2, 4)\n"),
 	}
 
 	for _, tc := range []struct {
