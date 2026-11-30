@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,7 +243,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	startedFile := filepath.Join(workspace, "cmd-started")
 	gateFile := filepath.Join(workspace, "cmd-release")
-	cmdScript := "cat sub/work.txt >/dev/null; printf ok > cmd-started; while [ ! -f cmd-release ]; do sleep 0.05; done; echo settled-verification-pass"
+	const gatePoll = 50 * time.Millisecond
+	cmdScript := fmt.Sprintf("cat sub/work.txt >/dev/null; printf ok > cmd-started; while [ ! -f cmd-release ]; do sleep %g; done; echo settled-verification-pass", gatePoll.Seconds())
 
 	client := &replayLLMClient{}
 	parkDispatched := make(chan struct{})
@@ -268,7 +270,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 				ToolCalls: []wire.ToolCall{{
 					ID:   "call-progress",
 					Name: "update_progress",
-					Args: map[string]any{"content": "## Progress\n- [ ] Run verification\n"},
+					Args: map[string]any{"replace": []any{map[string]any{"label": "Run verification", "state": "pending"}}},
 				}},
 			}, nil
 		case 5:
@@ -285,7 +287,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 				ToolCalls: []wire.ToolCall{{
 					ID:   "call-progress-done",
 					Name: "update_progress",
-					Args: map[string]any{"content": "## Progress\n- [x] Run verification\n", "expected_revision": 1},
+					Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}},
 				}},
 			}, nil
 		default:
@@ -578,6 +580,10 @@ waitPark:
 	for time.Now().Before(deadline) {
 		if len(client.snapshot()) >= 8 {
 			break
+		}
+		// The portable sleep shares the fixture clock with the foreground budget.
+		if slices.Contains(clock.TimersDue(), gatePoll) {
+			clock.Advance(gatePoll)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
