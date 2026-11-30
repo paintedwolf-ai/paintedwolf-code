@@ -240,3 +240,22 @@ func TestForegroundResumesAfterPressureArrivesAtBegin(t *testing.T) {
 		t.Fatalf("unexpected retry: begins=%d generations=%d result=%q", begins.Load(), runtime.generation, result.Content)
 	}
 }
+
+func TestForegroundResumesAfterAnotherRuntimeReleasesItsReservation(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) { return inference.LiveMemory{AvailableBytes: 3 << 30}, nil }
+	other, err := runtime.config.DeviceMemory.Reserve(900 << 20)
+	testutil.FailErr(t, "reserve competing device memory", err)
+	defer other.Release()
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	result := make(chan error, 1)
+	go func() {
+		_, err := provider.Complete(t.Context(), req)
+		result <- err
+	}()
+	testutil.WaitFor(t, "wait on the app reservation", func() bool {
+		return runtime.Readiness().State == "insufficient_memory"
+	})
+	other.Release()
+	testutil.FailErr(t, "complete after the competing runtime releases memory", <-result)
+}

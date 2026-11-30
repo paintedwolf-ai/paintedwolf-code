@@ -19,7 +19,7 @@ type parkedModel struct {
 
 type deferredLoad struct {
 	selection modelstore.Selection
-	required  uint64
+	capacity  *liveLoadError
 	repair    bool
 }
 
@@ -60,7 +60,7 @@ func (p *Runtime) requestLoad(ctx context.Context, selection modelstore.Selectio
 	if p.config.Backend != "mlx" || ctx.Err() != nil || !errors.As(err, &capacity) {
 		return err
 	}
-	p.deferred = &deferredLoad{selection: selection, required: capacity.required, repair: repair}
+	p.deferred = &deferredLoad{selection: selection, capacity: capacity, repair: repair}
 	p.publishWaitingForMemory(err)
 	return nil
 }
@@ -170,7 +170,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if deadline.IsZero() {
 			deadline = time.Now().Add(foregroundMemoryWait)
 		}
-		if err := p.waitForLiveMemory(ctx, prepared.selection, capacity.required, deadline, warning); err != nil {
+		if err := p.waitForLiveMemory(ctx, prepared.selection, capacity, deadline, warning); err != nil {
 			if errors.Is(err, ErrMemoryPressureTimeout) {
 				p.readiness.CompareAndSwap(state, &Readiness{State: "insufficient_memory", Action: "retry", Detail: err.Error()})
 			} else {
@@ -187,7 +187,7 @@ var ErrMemoryPressureTimeout = errors.New("native generation: memory is still bu
 var ErrSelectionChanged = errors.New("native generation: model selection changed while waiting for memory")
 var ErrMemoryProbe = errors.New("native generation: macOS memory headroom is unavailable")
 
-func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, required uint64, deadline time.Time, warning *warningEnvelope) error {
+func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, capacity *liveLoadError, deadline time.Time, warning *warningEnvelope) error {
 	ticks := time.NewTicker(time.Second)
 	defer ticks.Stop()
 	timer := time.NewTimer(time.Until(deadline))
@@ -212,11 +212,17 @@ func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Se
 			if errors.Is(err, ErrMemoryProbe) {
 				return err
 			}
-			if err == nil && available >= required {
+			if err == nil && p.memoryAvailable(capacity, available) {
 				return nil
 			}
 		}
 	}
+}
+
+func (p *Runtime) memoryAvailable(need *liveLoadError, live uint64) bool {
+	host, device := p.config.HostMemory.Snapshot(), p.config.DeviceMemory.Snapshot()
+	return live >= need.required && need.host <= host.CapacityBytes-host.ReservedBytes &&
+		need.device <= device.CapacityBytes-device.ReservedBytes
 }
 
 func (p *Runtime) maintainMemory(ctx context.Context) {
@@ -278,7 +284,7 @@ func (p *Runtime) resumeLoad(ctx context.Context) {
 		return
 	}
 	available, err := p.liveLoadBudget()
-	if err != nil || available < pending.required {
+	if err != nil || !p.memoryAvailable(pending.capacity, available) {
 		return
 	}
 	if err := p.requestLoad(ctx, selection, pending.repair); errors.Is(err, context.Canceled) && p.lifetime.Err() == nil {
