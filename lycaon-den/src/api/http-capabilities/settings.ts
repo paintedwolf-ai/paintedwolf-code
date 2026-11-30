@@ -69,6 +69,7 @@ export interface SettingsClient {
   selectLocalModel(id: string, req: LocalModelSelectionRequest): Promise<LocalGenerationStatus>;
   deleteLocalModel(id: string): Promise<void>;
   cancelLocalModelTransfer(id: string): Promise<LocalGenerationStatus>;
+  loadLocalGeneration(id: string): Promise<LocalGenerationStatus>;
   repairLocalGeneration(id: string): Promise<LocalGenerationRepairResult>;
   /** Settings reads and writes name a project for its overlay and omit it for the global layer. */
   getModelPolicySettings(projectId?: string, effective?: boolean): Promise<ModelPolicy>;
@@ -136,6 +137,7 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
     }),
     deleteLocalModel: (id) => j(`/v1/providers/${encodeURIComponent(id)}/local-model`, { method: "DELETE" }),
     cancelLocalModelTransfer: (id) => j(`/v1/providers/${encodeURIComponent(id)}/local-model/cancel`, { method: "POST" }),
+    loadLocalGeneration: (id) => j(`/v1/providers/${encodeURIComponent(id)}/local-model/load`, { method: "POST" }),
     repairLocalGeneration: (id) =>
       j(`/v1/providers/${encodeURIComponent(id)}/repair`, { method: "POST" }),
     getModelPolicySettings: (projectId, effective) =>

@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/modelstore"
 )
 
 const (
@@ -67,11 +66,6 @@ func outputLimit(req modelcall.CompletionRequest) int {
 	return limit
 }
 
-type catalogAdmission struct {
-	selection modelstore.Selection
-	window    int
-}
-
 // DiscoverModels reads the installed revision without occupying the runtime gate.
 func (p *Runtime) DiscoverModels(ctx context.Context) ([]modelinfo.Entry, error) {
 	if p == nil {
@@ -98,20 +92,13 @@ func (p *Runtime) DiscoverModels(ctx context.Context) ([]modelinfo.Entry, error)
 		return nil, err
 	}
 	state := store.Status(selection.Model, selection.Device)
-	if state.State != modelstore.StateReady {
-		return nil, errors.New(state.Reason)
-	}
-	if state.Active.Revision != selection.Revision {
+	if state.Active == nil || state.Active.Revision != selection.Revision {
 		return nil, errors.New("native generation: selected model changed during discovery")
 	}
 	entry := DefaultModelEntry()
 	entry.ID = selection.Model
 	entry.ContextLength = p.config.ContextLimit
 	entry.ContextLengthSource = "native-configured-limit"
-	if admitted := p.catalogAdmission.Load(); admitted != nil && sameSelection(admitted.selection, selection) {
-		entry.ContextLength = admitted.window
-		entry.ContextLengthSource = "native-runtime"
-	}
 	return []modelinfo.Entry{entry}, nil
 }
 

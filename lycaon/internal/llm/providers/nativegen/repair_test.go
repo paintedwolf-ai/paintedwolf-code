@@ -116,8 +116,8 @@ func TestExplicitSeedImportRetriesFailedInstallation(t *testing.T) {
 				testutil.FailErr(t, "restore initial seed", os.WriteFile(payload, []byte("fixture weights"), 0o600))
 			}
 			selectSeed()
-			if runtime.Readiness().State != "ready" || runtime.config.ModelStore.Status(DefaultModelID, "vulkan").State != modelstore.StateReady {
-				t.Fatal("first load did not install and admit the seed")
+			if runtime.Readiness().State != "idle" || runtime.loaded != nil || runtime.config.ModelStore.Status(DefaultModelID, "vulkan").State != modelstore.StateReady {
+				t.Fatal("installation failed to leave the selected revision cold")
 			}
 		})
 	}

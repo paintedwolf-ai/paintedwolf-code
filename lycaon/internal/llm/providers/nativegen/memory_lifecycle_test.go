@@ -52,7 +52,7 @@ func TestLiveMemoryChoosesSmallerContextAndRechecksUnderPermit(t *testing.T) {
 			}
 			entries, err := runtime.DiscoverModels(t.Context())
 			testutil.FailErr(t, "discover the admitted MLX model", err)
-			if len(entries) != 1 || entries[0].ContextLength != 8192 || entries[0].ContextLengthSource != "native-runtime" {
+			if len(entries) != 1 || entries[0].ContextLength != 32768 || entries[0].ContextLengthSource != "native-configured-limit" {
 				t.Fatalf("catalog lost the admitted MLX context: %+v", entries)
 			}
 		})

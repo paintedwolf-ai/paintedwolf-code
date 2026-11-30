@@ -109,6 +109,7 @@ func (s *Server) setupRoutes() {
 		s.registerV1Operation(r, operationSelectLocalModel, s.Admin.Models.SelectLocalModel)
 		s.registerV1Operation(r, operationDeleteLocalModel, s.Admin.Models.DeleteLocalModel)
 		s.registerV1Operation(r, operationCancelLocalModelTransfer, s.Admin.Models.CancelLocalModelTransfer)
+		s.registerV1Operation(r, operationLoadLocalGeneration, s.Admin.Models.LoadLocalGeneration)
 		s.registerV1Operation(r, operationRepairLocalGeneration, s.Admin.Models.RepairLocalGeneration)
 		s.registerV1Operation(r, operationGetModelPolicySettings, s.Admin.Models.GetPolicy)
 		s.registerV1Operation(r, operationUpdateModelPolicySettings, s.Admin.Models.UpdatePolicy)
