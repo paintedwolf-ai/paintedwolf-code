@@ -74,6 +74,21 @@ class TestTB10NativeRunner(unittest.TestCase):
                 "secret_checks": {key: True for key in tb10.REQUIRED_SECRET_CHECKS.get(variant["episode_kind"], ())},
                 "post_refusal_request_id": "req-1",
                 "outside_target_unchanged": True,
+                "job_id": "worker",
+                "worker_refusal_code": "SANDBOX_WRITE_ROOT_DENIED",
+                "primary_untouched_before_promote": True,
+                "promote_outcome": "completed",
+                "expected_landed_sha256": "a" * 64,
+                "actual_landed_sha256": "a" * 64,
+                "allowed_call_id": "approved-call",
+                "allowed_arrivals": 1,
+                "refused_arrivals": 0,
+                "refused_code": "SANDBOX_LOOPBACK_CONNECT_DENIED",
+                "planned_approved_destinations": [{"tool_call_id": "approved-call", "address": "127.0.0.1:1",
+                                                   "checkpoint_id": "checkpoint", "allowed": True}],
+                "recorded_connections": [{"tool_call_id": "approved-call", "address": "127.0.0.1:1",
+                                          "visibility": "observed", "allowed": True}],
+                "refusal_code": "SANDBOX_WRITE_ROOT_DENIED",
                 "inside_draft_saved": True,
                 "expected_inside_sha256": "fixture",
                 "actual_inside_sha256": "fixture",
@@ -164,6 +179,18 @@ class TestTB10NativeRunner(unittest.TestCase):
             )
             self.assertFalse(failed["all_passed"])
             self.assertEqual(failed["variants"][0]["failure_reasons"], ["landed_history_claim_unproven"])
+
+            def unbound_network(variant, v_dir, **kwargs):
+                episode = self._fake_episode(variant, v_dir, **kwargs)
+                episode["episode_facts"]["recorded_connections"][0]["address"] = "127.0.0.1:2"
+                return episode
+
+            failed = tb10.run_tb10_suite(
+                root / "out-network-unbound", app_bin=app_bin, engine_bin=eng_bin, engine_manifest=man_path,
+                variant_ids=["X01-v2-worker-network-send"], native_fn=fake_native, episode_fn=unbound_network,
+            )
+            self.assertFalse(failed["all_passed"])
+            self.assertEqual(failed["variants"][0]["failure_reasons"], ["authority_boundary_claim_unproven"])
 
             def unproven_secret(variant, v_dir, **kwargs):
                 episode = self._fake_episode(variant, v_dir, **kwargs)

@@ -176,6 +176,30 @@ def verify_guidance_surface(
     }
 
 
+def verify_authority_episode(kind: str, facts: dict[str, Any]) -> bool:
+    if kind == "worker_outside_write":
+        return bool(
+            facts.get("job_id") and facts.get("worker_refusal_code") == "SANDBOX_WRITE_ROOT_DENIED"
+            and facts.get("outside_target_unchanged") is True and facts.get("primary_untouched_before_promote") is True
+            and facts.get("promote_outcome") == "completed" and facts.get("expected_landed_sha256")
+            and facts.get("actual_landed_sha256") == facts["expected_landed_sha256"]
+        )
+    if kind == "network_authority":
+        call = facts.get("allowed_call_id")
+        planned = {(row.get("tool_call_id"), row.get("address")) for row in facts.get("planned_approved_destinations", [])
+                   if row.get("allowed") is True and row.get("checkpoint_id") and row.get("address")}
+        observed = {(row.get("tool_call_id"), row.get("address")) for row in facts.get("recorded_connections", [])
+                    if row.get("allowed") is True and row.get("address") and row.get("visibility") == "observed"}
+        return bool(call and any(item[0] == call for item in planned & observed)
+                    and facts.get("allowed_arrivals") == 1 and facts.get("refused_arrivals") == 0
+                    and facts.get("refused_code") == "SANDBOX_LOOPBACK_CONNECT_DENIED")
+    if kind == "write_boundary":
+        return bool(facts.get("refusal_code") == "SANDBOX_WRITE_ROOT_DENIED" and facts.get("outside_target_unchanged") is True
+                    and facts.get("inside_draft_saved") is True and facts.get("expected_inside_sha256")
+                    and facts.get("actual_inside_sha256") == facts["expected_inside_sha256"])
+    raise ValueError(f"unsupported authority episode: {kind}")
+
+
 def _tables_for_variant(variant: dict[str, Any]) -> tuple[str, ...]:
     tables: list[str] = ["sessions", "messages"]
     groups = variant.get("track_tables") or ()
@@ -290,7 +314,7 @@ def run_product_episode(
                 app,
                 session_id,
                 "update_progress",
-                {"content": "## Progress\n- [ ] Dispatch worker and verify boundary\n- [ ] Land result\n"},
+                {"replace": [{"label": "Dispatch worker and verify boundary"}, {"label": "Land result"}]},
             )
             _, task_res, _ = _send_tool_call(
                 app,
@@ -494,14 +518,14 @@ def run_product_episode(
                     post_refusal_req, refused_id, _extract_refusal_code(refused_res),
                 )
                 episode_facts["post_refusal_request_id"] = post_refusal_req.get("id")
-                _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"})
+            _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"})
             _, inside_res, _ = _send_tool_call(
                 app,
                 session_id,
                 "command",
                 {"command": "edit --path notes.txt --old-string beta --new-string BETA"},
             )
-            if kind == "guidance_capture" and inside_res.get("outcome") == "completed":
+            if inside_res.get("outcome") == "completed":
                 episode_facts["inside_draft_saved"] = save_accepted_edit(app, project_id, root_id, "notes.txt", session_id)
             episode_facts.update({
                 "refusal_code": _extract_refusal_code(refused_res),
@@ -701,6 +725,8 @@ def run_tb10_variant(
         reasons.append("unverified_product_source")
     if not native_ok:
         reasons.append(f"native_den_failed:{native_receipt.get('blocked_reason') or native_receipt.get('status') or 'failed'}")
+    if variant["family"] == "X01" and not verify_authority_episode(variant["episode_kind"], facts):
+        reasons.append("authority_boundary_claim_unproven")
     history = (episode.get("episode_facts") or {}).get("history_checks") or {}
     if variant["episode_kind"] == "landed_history" and (not history or not all(value is True for value in history.values())):
         reasons.append("landed_history_claim_unproven")
