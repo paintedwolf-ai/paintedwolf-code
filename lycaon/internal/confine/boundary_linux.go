@@ -65,6 +65,12 @@ func (c *capabilityCache) get() linuxsandbox.Capabilities {
 // is present and one helper run applied and attested a boundary.
 func Available() bool { return linuxHost.get().Available() }
 
+// SupportedRoutes captures the routes admitted by the current platform boundary.
+func SupportedRoutes() RouteSupport {
+	available := linuxHost.get().Available()
+	return RouteSupport{ProcessSandbox: available, UnixSocketGrants: available, UnixDatagrams: available, DirectIP: available}
+}
+
 // LinuxCapabilities reports the facts behind Available, so the host can say
 // why confinement is unavailable.
 func LinuxCapabilities() (linuxsandbox.Capabilities, bool) { return linuxHost.get(), true }
@@ -158,7 +164,6 @@ func renderProfile(c Confinement) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fs.SharedTemp = SharedTempLocations()
 	plan := linuxsandbox.Plan{
 		Version:        linuxsandbox.PlanVersion,
 		ProcessControl: c.ProcessControl,
@@ -209,6 +214,9 @@ func networkPlan(c Confinement) linuxsandbox.Network {
 		SocksProxyAddr:       c.SocksProxyAddr,
 		Browser:              c.Browser,
 	}
+	if n.SessionSocketRoot != "" {
+		n.ReviewedSocketRoots = reviewedSocketDirectories(c)
+	}
 	for _, p := range c.DirectIPPermits {
 		n.DirectIPPermits = append(n.DirectIPPermits, linuxsandbox.DirectIPPermit{Protocol: p.Protocol, Port: p.Port})
 	}
@@ -228,7 +236,7 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 		return err
 	}
 	if !linuxsandbox.Inside(plan) {
-		releaseSockets, err := linuxsandbox.OwnSocketReferences(plan.Network)
+		releaseSockets, err := linuxsandbox.OwnSocketReferences(plan)
 		if err != nil {
 			return err
 		}
@@ -332,10 +340,22 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 		switch rule.op {
 		case opRead:
 			pc.readRule(rule)
-		case opWrite:
+		case opWrite, opWriteData:
+			if rule.controlPlaneWrite {
+				for _, match := range rule.matches {
+					pc.fs.ControlPlaneWriteFiles = append(pc.fs.ControlPlaneWriteFiles, match.literal)
+					if rule.writeOnly {
+						pc.fs.WriteOnlyFiles = append(pc.fs.WriteOnlyFiles, match.literal)
+					}
+				}
+			}
 			if err := pc.writeRule(rule); err != nil {
 				lastPlanReadDirs.Store(pc.readDirs)
 				return linuxsandbox.Filesystem{}, err
+			}
+		case opUnlink:
+			for _, match := range rule.matches {
+				pc.fs.PinnedAncestors = append(pc.fs.PinnedAncestors, match.literal)
 			}
 		case opReadMetadata:
 			// A placeholder's own directories carry traversal into a restored path.

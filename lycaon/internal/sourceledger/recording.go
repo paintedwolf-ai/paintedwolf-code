@@ -306,30 +306,14 @@ func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operat
 		return err
 	}
 
-	parentVersionID := beforeVersionID
-	state, afterSHA, afterSize := "content", in.AfterSHA256, in.AfterSize
-	switch {
-	case in.Op == api.SourceChangeOpDelete:
-		state, afterSHA, afterSize = "absent", "", 0
-	case in.EntryKind == EntryKindDirectory:
-		state, afterSHA, afterSize = "directory", "", 0
-	case in.Op == api.SourceChangeOpRename && afterSHA == "" && headErr == nil:
-		afterSHA = head.ContentSha256
-		parent, err := q.GetSourceVersion(ctx, head.VersionID)
-		if err != nil {
-			return err
-		}
-		afterSize = parent.ByteSize
-	}
-
-	if state == "content" && in.EntryKind == EntryKindLink {
-		state = "link"
+	state, afterSHA, afterSize, err := recordedVersionContent(ctx, q, in, priorHead)
+	if err != nil {
+		return err
 	}
 
 	afterVersionID, err := s.insertVersion(ctx, q, versionSpec{
-
 		FileID: fileID, ProjectID: in.ProjectID, BranchID: in.BranchID,
-		ParentVersionID:      parentVersionID,
+		ParentVersionID:      beforeVersionID,
 		DerivedFromVersionID: in.DerivedFromVersionID, OperationID: operationID,
 		RootID: in.RootID, Path: in.Path, EntryKind: in.EntryKind, State: state,
 		SHA256: afterSHA, Object: in.objects[afterSHA], Size: afterSize,
@@ -339,7 +323,11 @@ func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operat
 		return err
 	}
 	if recorded != nil {
-		*recorded = TrackedFile{FileID: fileID, VersionID: afterVersionID}
+		gitOID := ""
+		if in.Op == api.SourceChangeOpRename && afterSHA == "" {
+			gitOID = in.snapshotGitOID
+		}
+		*recorded = TrackedFile{FileID: fileID, VersionID: afterVersionID, ContentSHA256: afterSHA, ContentGitOID: gitOID}
 	}
 	ordinal, err := cache.advanceOrdinal(ctx, q, in.ProjectID)
 	if err != nil {
@@ -387,6 +375,38 @@ func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operat
 	}
 
 	return nil
+}
+
+// recordedVersionContent resolves the target state and inherits content for a rename.
+func recordedVersionContent(ctx context.Context, q *db.Queries, in preparedRecord, head *db.SourceBranchHeads) (string, string, int64, error) {
+	state, afterSHA, afterSize := "content", in.AfterSHA256, in.AfterSize
+	switch {
+	case in.Op == api.SourceChangeOpDelete:
+		state, afterSHA, afterSize = "absent", "", 0
+	case in.EntryKind == EntryKindDirectory:
+		state, afterSHA, afterSize = "directory", "", 0
+	case in.Op == api.SourceChangeOpRename && afterSHA == "" && head != nil:
+		afterSHA = head.ContentSha256
+		parent, err := q.GetSourceVersion(ctx, head.VersionID)
+		if err != nil {
+			return "", "", 0, err
+		}
+		afterSize = parent.ByteSize
+		if afterSHA == "" && in.snapshotSHA256 != "" {
+			afterSHA = in.snapshotSHA256
+		}
+	case in.Op == api.SourceChangeOpRename && afterSHA == "" && head == nil && in.snapshotSHA256 != "":
+		afterSHA = in.snapshotSHA256
+		if afterSize == 0 {
+			afterSize = in.snapshotSize
+		}
+	}
+
+	if state == "content" && in.EntryKind == EntryKindLink {
+		state = "link"
+	}
+
+	return state, afterSHA, afterSize, nil
 }
 
 func updateLineAttributionWithState(

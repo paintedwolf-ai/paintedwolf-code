@@ -55,7 +55,7 @@ function snapshot(over: Partial<BriefingSnapshot>, summary: Record<string, strin
     status: "complete",
     pending_sections: [],
     outcome: { state: "unknown" },
-    error_code: "",
+    section_failures: [], error_code: "",
     error_message: "",
     result: Object.keys(summary).length
       ? {
@@ -122,7 +122,7 @@ describe("useActivityBriefingSlots", () => {
       return (
         <div>
           {slots.summary}
-          {slots.evidence}
+          <span data-testid="evidence-record">{slots.evidence?.record_id}</span>
         </div>
       );
     });
@@ -151,6 +151,7 @@ describe("useActivityBriefingSlots", () => {
       snapshot: snapshot({ target_key: "k2", status: "complete" }, { purpose: "Runs the suite.", change: "All passed." }),
     });
     await waitFor(() => expect(view.container.textContent).toContain("All passed."));
+    expect(view.getByTestId("evidence-record").textContent).toBe("rec");
     applyBriefingEvent("p", {
       kind: "snapshot",
       snapshot: snapshot({ target_key: "k2", status: "pending", pending_sections: ["purpose"] }, { change: "Outcome arrived first." }),
@@ -164,5 +165,23 @@ describe("useActivityBriefingSlots", () => {
     });
     await waitFor(() => expect(view.container.querySelector('[data-section="outcome"]')?.textContent).toContain("Outcome: Outcome arrived first."));
 
+    applyBriefingEvent("p", {
+      kind: "snapshot",
+      snapshot: snapshot({
+        target_key: "k2",
+        revision: "5",
+        status: "failed",
+        error_code: "generation_failed",
+        error_message: "host diagnostics",
+        section_failures: [
+          { section_id: "purpose", stage: "admission", kind: "slot_busy" },
+          { section_id: "change", stage: "screening", kind: "screening_failed" },
+        ],
+      }),
+    });
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-section="outcome"]')?.getAttribute("data-failure-kind")).toBe("screening_failed"),
+    );
+    expect(part().status).toBe("completed");
   });
 });

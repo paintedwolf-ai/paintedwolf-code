@@ -39,11 +39,12 @@ type Store struct {
 	writer  *sql.DB
 	reader  *sql.DB
 
-	closeOnce   sync.Once
-	closeErr    error
-	writeCount  atomic.Uint64
-	maintenance chan struct{}
-	checkpoint  chan struct{}
+	closeOnce       sync.Once
+	closeErr        error
+	truncatePending atomic.Bool
+	writeCount      atomic.Uint64
+	maintenance     chan struct{}
+	checkpoint      chan struct{}
 	// maintenanceState is in-memory progress; a restart begins its counters anew.
 	maintenanceState maintenanceState
 	// integrityAuditDue covers unclean shutdowns and unfinished audits.

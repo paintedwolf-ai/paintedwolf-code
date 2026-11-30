@@ -1,5 +1,7 @@
 package briefing
 
+import "github.com/lycaon/lycaon/pkg/api"
+
 // SectionMode states whether the model may be asked for a section.
 type SectionMode int
 
@@ -49,6 +51,18 @@ type Prompt struct {
 }
 
 // Request asks for one resolved target.
+// TargetKind is a category persisted by the briefing store.
+type TargetKind string
+
+const (
+	TargetEffect   TargetKind = "effect"
+	TargetCommand  TargetKind = "command"
+	TargetGit      TargetKind = "git"
+	TargetOutside  TargetKind = "outside"
+	TargetActivity TargetKind = "activity"
+	TargetWorker   TargetKind = "worker"
+)
+
 type Request struct {
 	ProjectID  string
 	ProjectDir string
@@ -57,7 +71,7 @@ type Request struct {
 	TargetKey  string
 	// TargetKind, TargetJSON and ScopeFingerprint describe the target for
 	// storage; they never enter a manifest.
-	TargetKind       string
+	TargetKind       TargetKind
 	TargetJSON       string
 	ScopeFingerprint string
 	// Action is the tool call the target explains, when it has one; an
@@ -87,16 +101,17 @@ const (
 
 // Snapshot is a target's state as one request or completion sees it.
 type Snapshot struct {
-	ProfileID string
-	TargetKey string
-	Status    Status
-	AttemptID string
-	Sections  []SectionState
-	RecordID  string
-	Epoch     int64
-	Revision  int64
-	ErrorCode string
-	Error     string
+	ProfileID       string
+	TargetKey       string
+	Status          Status
+	AttemptID       string
+	Sections        []SectionState
+	RecordID        string
+	Epoch           int64
+	Revision        int64
+	ErrorCode       string
+	Error           string
+	SectionFailures []api.BriefingSectionFailure
 	// Regenerate answers a manual request: whether any section needed work.
 	Regenerate RegenerateOutcome
 }

@@ -146,6 +146,7 @@ func (f *frame) isolate(ctx context.Context, latch *OutcomeLatch) (*frame, func(
 	}
 	if f.state.control != nil {
 		control.status = f.state.control.Status()
+		control.comparison = f.state.control.comparison
 	}
 	vars, err := f.state.vars.Clone(ctx)
 	if err != nil {

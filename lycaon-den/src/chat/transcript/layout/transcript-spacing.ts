@@ -5,6 +5,14 @@ import { CHAT_GAPS_PX } from "./chat-gap-defaults.ts";
 /** The root font size Den declares at scale 1. */
 export const TRANSCRIPT_ROOT_REM_PX = 14;
 
+/** Label and collapsed card geometry from Den's transcript type tokens. */
+const TRANSCRIPT_LABEL_REM = 0.8929;
+export function collapsedActivityGroupHeightPx(sections: number, remPx = transcriptRootRemPx()): number {
+  const rows = Math.max(1, sections);
+  const header = TRANSCRIPT_LABEL_REM * remPx * 1.5 + 15;
+  return rows * header + (rows - 1) + 2;
+}
+
 export type TranscriptSeam = "item" | "message" | "message-reserved";
 
 export const TRANSCRIPT_SPACING = {
@@ -35,6 +43,7 @@ export const TRANSCRIPT_SPACING = {
   visualAfter: { value: 0.75, unit: "rem", affects: "row" },
   visualRight: { value: 0.4286, unit: "rem", affects: "row" },
   visualWidth: { value: 760, unit: "px", affects: "row" },
+  visualInlineMax: { value: 520, unit: "px", affects: "row" },
   visualPlaceholder: { value: 7.5, unit: "rem", affects: "row" },
   presentGap: { value: 0.75, unit: "rem", affects: "row" },
   presentAfter: { value: 0.75, unit: "rem", affects: "row" },

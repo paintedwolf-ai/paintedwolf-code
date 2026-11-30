@@ -705,6 +705,13 @@ CREATE TABLE IF NOT EXISTS sessions (
         ((parent_session_id IS NULL AND id = root_session_id AND mode IS NOT NULL) OR
          (parent_session_id IS NOT NULL AND id != root_session_id AND mode IS NULL AND started = 0))
     ),
+    upgraded_from_ask INTEGER NOT NULL DEFAULT 0 CHECK (
+        upgraded_from_ask IN (0, 1, 2) AND
+        (upgraded_from_ask = 0 OR (parent_session_id IS NULL AND id = root_session_id AND mode = 'agent' AND started = 1))
+    ),
+    scratch_name TEXT NOT NULL DEFAULT '' CHECK (
+        scratch_name = '' OR (length(scratch_name) = 10 AND scratch_name NOT GLOB '*[^a-z2-7]*')
+    ),
     CHECK (
         (provider_id IS NULL AND model IS NULL) OR
         (provider_id IS NOT NULL AND model IS NOT NULL AND
@@ -729,6 +736,7 @@ BEGIN
     SELECT RAISE(ABORT, 'session ownership is immutable');
 END;
 CREATE INDEX IF NOT EXISTS idx_sessions_root_session ON sessions(root_session_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_scratch_name ON sessions(scratch_name) WHERE scratch_name != '';
 
 CREATE TRIGGER IF NOT EXISTS sessions_child_shares_root
 BEFORE INSERT ON sessions
@@ -750,21 +758,23 @@ BEGIN
 END;
 
 CREATE TRIGGER IF NOT EXISTS sessions_mode_latch
-BEFORE UPDATE OF mode, started ON sessions
-WHEN OLD.started = 1 AND (NEW.started = 0 OR (OLD.mode = 'agent' AND NEW.mode IS NOT 'agent'))
+BEFORE UPDATE OF mode, started, upgraded_from_ask ON sessions
+WHEN (OLD.started = 1 AND (NEW.started = 0 OR (OLD.mode = 'agent' AND NEW.mode IS NOT 'agent')))
+  OR NEW.upgraded_from_ask < OLD.upgraded_from_ask
 BEGIN
     SELECT RAISE(ABORT, 'started session cannot reset or return to Ask');
 END;
 
 CREATE VIEW IF NOT EXISTS session_mode_authority AS
-SELECT s.id AS session_id, root.id AS root_session_id, root.mode, root.started
+SELECT s.id AS session_id, root.id AS root_session_id, root.mode, root.started, root.upgraded_from_ask
 FROM sessions s
 LEFT JOIN sessions parent ON parent.id = s.parent_session_id
 LEFT JOIN sessions root ON root.id = s.root_session_id AND root.root_session_id = root.id
     AND root.parent_session_id IS NULL AND root.project_id = s.project_id
     AND root.owner_person_id = s.owner_person_id AND root.mode IN ('agent', 'ask') AND root.started IN (0, 1)
+    AND root.upgraded_from_ask IN (0, 1, 2)
     AND ((s.id = root.id AND s.parent_session_id IS NULL) OR
-         (s.id != root.id AND s.mode IS NULL AND s.started = 0 AND parent.root_session_id = root.id
+         (s.id != root.id AND s.mode IS NULL AND s.started = 0 AND s.upgraded_from_ask = 0 AND parent.root_session_id = root.id
             AND parent.project_id = s.project_id AND parent.owner_person_id = s.owner_person_id));
 
 CREATE INDEX IF NOT EXISTS idx_sessions_status
@@ -2753,6 +2763,11 @@ CREATE TABLE IF NOT EXISTS store_meta (
     value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE recovery_storage (
+    owner TEXT PRIMARY KEY,
+    state TEXT NOT NULL CHECK (state IN ('compact', 'complete'))
+) STRICT, WITHOUT ROWID;
+
 -- Durable evidence ledger: one row per successful evidence-producing tool result.
 -- body lives in a content-addressed blob (content_blob_objects); empty sha256
 -- means an empty body ('[]').
@@ -2887,10 +2902,24 @@ CREATE TABLE worker_finding_delivery (
 CREATE TABLE IF NOT EXISTS session_progress (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     workflow_run_id TEXT NOT NULL DEFAULT '',
-    content TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    item_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(item_ids_json) AND json_type(item_ids_json) = 'array'),
-    document_version INTEGER NOT NULL DEFAULT 1 CHECK (document_version >= 1)
+    document_version INTEGER NOT NULL DEFAULT 1 CHECK (document_version >= 1),
+    next_item_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_item_seq >= 1)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS session_progress_items (
+    session_id TEXT NOT NULL REFERENCES session_progress(session_id) ON DELETE CASCADE,
+    item_id TEXT NOT NULL CHECK (
+        length(item_id) >= 2
+        AND substr(item_id, 1, 1) = 'p'
+        AND substr(item_id, 2, 1) GLOB '[1-9]'
+        AND (length(item_id) = 2 OR substr(item_id, 3) NOT GLOB '*[^0-9]*')
+    ),
+    ord INTEGER NOT NULL CHECK (ord >= 0),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'done', 'na', 'optional')),
+    label TEXT NOT NULL CHECK (length(trim(label)) > 0 AND length(label) <= 8000),
+    PRIMARY KEY (session_id, item_id),
+    UNIQUE (session_id, ord)
 ) STRICT, WITHOUT ROWID;
 
 -- Project-attributed search projection (retention-exempt).
@@ -3289,7 +3318,7 @@ CREATE TABLE IF NOT EXISTS source_command_window_coverage (
     root_id TEXT NOT NULL,
     path TEXT NOT NULL,
     coverage TEXT NOT NULL CHECK (coverage IN ('complete', 'partial', 'not_observed')),
-    reason TEXT NOT NULL DEFAULT '' CHECK (reason IN ('', 'unconfined', 'baseline_incomplete', 'canceled', 'io_error', 'settlement_failed', 'time_budget')),
+    reason TEXT NOT NULL DEFAULT '' CHECK (reason IN ('', 'unconfined', 'baseline_incomplete', 'canceled', 'io_error', 'settlement_failed', 'time_budget', 'shared_temp')),
     boundaries_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(boundaries_json)),
     omitted_boundaries INTEGER NOT NULL DEFAULT 0 CHECK (omitted_boundaries >= 0),
     CHECK ((coverage = 'not_observed') = (reason != '')),
@@ -3612,9 +3641,33 @@ CREATE TABLE IF NOT EXISTS source_worktrees (
     branch TEXT NOT NULL,
     base_branch TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    UNIQUE(project_id, worktree_path),
+    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'retired')),
+    kind TEXT NOT NULL DEFAULT 'linked' CHECK (kind IN ('primary', 'linked')),
+    available INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0, 1)),
+    managed INTEGER NOT NULL DEFAULT 0 CHECK (managed IN (0, 1)),
+    common_dir TEXT NOT NULL DEFAULT '',
+    admin_dir TEXT NOT NULL DEFAULT '',
+    common_identity TEXT NOT NULL DEFAULT '',
+    admin_identity TEXT NOT NULL DEFAULT '',
+    worktree_identity TEXT NOT NULL DEFAULT '',
+    head_sha TEXT NOT NULL DEFAULT '',
+    detached INTEGER NOT NULL DEFAULT 0 CHECK (detached IN (0, 1)),
+    locked INTEGER NOT NULL DEFAULT 0 CHECK (locked IN (0, 1)),
+    lock_reason TEXT NOT NULL DEFAULT '',
+    prunable INTEGER NOT NULL DEFAULT 0 CHECK (prunable IN (0, 1)),
+    prune_reason TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    retired_at TEXT NOT NULL DEFAULT '',
+    superseded_by_id TEXT NOT NULL DEFAULT '',
     UNIQUE(project_id, id)
 ) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_source_worktrees_live_path
+    ON source_worktrees(project_id, repo_id, worktree_path) WHERE state = 'active';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_source_worktrees_live_admin
+    ON source_worktrees(project_id, repo_id, common_dir, admin_dir)
+    WHERE state = 'active' AND common_dir != '' AND admin_dir != '';
+CREATE INDEX IF NOT EXISTS idx_source_worktrees_project_repo
+    ON source_worktrees(project_id, repo_id, state);
 
 CREATE TABLE IF NOT EXISTS session_worktrees (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -3624,6 +3677,45 @@ CREATE TABLE IF NOT EXISTS session_worktrees (
     FOREIGN KEY(project_id, worktree_id) REFERENCES source_worktrees(project_id, id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_session_worktrees_project ON session_worktrees(project_id);
+
+CREATE TABLE IF NOT EXISTS source_worktree_usages (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    repo_id TEXT NOT NULL,
+    worktree_id TEXT NOT NULL,
+    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    actor_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    worker_id TEXT NOT NULL DEFAULT '',
+    created_by_actor INTEGER NOT NULL DEFAULT 0 CHECK (created_by_actor IN (0, 1)),
+    used_by_actor INTEGER NOT NULL DEFAULT 0 CHECK (used_by_actor IN (0, 1)),
+    first_activity_id TEXT NOT NULL DEFAULT '',
+    last_activity_id TEXT NOT NULL DEFAULT '',
+    first_ts TEXT NOT NULL,
+    last_ts TEXT NOT NULL,
+    PRIMARY KEY (root_session_id, actor_session_id, worker_id, worktree_id),
+    FOREIGN KEY (project_id, worktree_id) REFERENCES source_worktrees(project_id, id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_source_worktree_usages_project_repo
+    ON source_worktree_usages(project_id, repo_id);
+CREATE INDEX IF NOT EXISTS idx_source_worktree_usages_actor
+    ON source_worktree_usages(actor_session_id);
+
+CREATE TABLE IF NOT EXISTS source_worktree_usage_receipts (
+    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    activity_id TEXT NOT NULL,
+    worktree_id TEXT NOT NULL,
+    relation TEXT NOT NULL CHECK (relation IN ('created', 'used')),
+    actor_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    worker_id TEXT NOT NULL DEFAULT '',
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    repo_id TEXT NOT NULL,
+    recorded_ts TEXT NOT NULL,
+    PRIMARY KEY (root_session_id, activity_id, worktree_id, relation),
+    FOREIGN KEY (project_id, worktree_id) REFERENCES source_worktrees(project_id, id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_source_worktree_usage_receipts_project
+    ON source_worktree_usage_receipts(project_id, worktree_id);
+CREATE INDEX IF NOT EXISTS idx_source_worktree_usage_receipts_actor
+    ON source_worktree_usage_receipts(actor_session_id);
 
 -- Denormalized project and root facts must match.
 CREATE TRIGGER IF NOT EXISTS sessions_workspace_root_project_insert
@@ -5005,3 +5097,284 @@ CREATE INDEX idx_program_publications_shared_custody
 
 CREATE INDEX idx_program_publications_session
     ON invocation_program_publications(session_id);
+
+CREATE TABLE watch_registrations (
+    watch_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    owner_kind TEXT NOT NULL CHECK (owner_kind IN ('session','job','person')),
+    session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+    worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
+    owner_person_id TEXT REFERENCES people(id),
+    handle TEXT NOT NULL CHECK (handle != ''),
+    seq INTEGER NOT NULL CHECK (seq >= 0),
+    derived_command_handle TEXT,
+    creating_invocation_id TEXT,
+    standing_draft TEXT CHECK (standing_draft IS NULL OR json_valid(standing_draft)),
+    conditions_json TEXT NOT NULL CHECK (json_valid(conditions_json)),
+    authority_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(authority_json)),
+    cursors_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(cursors_json)),
+    delivery TEXT NOT NULL CHECK (delivery IN ('collect','wake','run')),
+    repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0,1)),
+    expires_at TEXT,
+    state TEXT NOT NULL CHECK (state IN ('live','terminal','enabled','paused','disabled','completed')),
+    state_reason TEXT CHECK (state_reason IS NULL OR state_reason IN ('person','consecutive_failures','target_unavailable','owner_access_revoked')),
+    terminal_outcome TEXT CHECK (terminal_outcome IS NULL OR terminal_outcome IN ('completed','expired','canceled','source_lost','kept','dismissed')),
+    slot_released INTEGER NOT NULL DEFAULT 0 CHECK (slot_released IN (0,1)),
+    match_seq INTEGER NOT NULL DEFAULT 0 CHECK (match_seq >= 0),
+    overflow_count INTEGER NOT NULL DEFAULT 0 CHECK (overflow_count >= 0),
+    overflow_summary_json TEXT CHECK (overflow_summary_json IS NULL OR json_valid(overflow_summary_json)),
+    final_receipt_id TEXT,
+    final_receipt_json TEXT CHECK (final_receipt_json IS NULL OR json_valid(final_receipt_json)),
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    ended_at TEXT,
+    CHECK ((owner_kind = 'person') = (session_id IS NULL)),
+    CHECK ((owner_kind = 'person') = (owner_person_id IS NOT NULL)),
+    CHECK ((owner_kind = 'job') = (worker_job_id IS NOT NULL)),
+    CHECK ((owner_kind = 'person') = (state IN ('enabled','paused','disabled','completed'))),
+    CHECK ((owner_kind = 'person') OR (expires_at IS NOT NULL AND expires_at != '')),
+    CHECK ((state = 'terminal') = (terminal_outcome IS NOT NULL))
+) STRICT;
+
+CREATE INDEX idx_watch_registrations_project_fk ON watch_registrations(project_id);
+CREATE INDEX idx_watch_registrations_session_fk ON watch_registrations(session_id);
+CREATE INDEX idx_watch_registrations_worker_job_fk ON watch_registrations(worker_job_id);
+CREATE INDEX idx_watch_registrations_owner_person_fk ON watch_registrations(owner_person_id);
+CREATE UNIQUE INDEX idx_watch_registrations_session_handle
+    ON watch_registrations(session_id, handle)
+    WHERE session_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_watch_registrations_invocation
+    ON watch_registrations(session_id, creating_invocation_id)
+    WHERE session_id IS NOT NULL AND creating_invocation_id IS NOT NULL AND creating_invocation_id != '';
+CREATE UNIQUE INDEX idx_watch_registrations_derived_cmd
+    ON watch_registrations(session_id, COALESCE(worker_job_id, ''), derived_command_handle)
+    WHERE session_id IS NOT NULL AND derived_command_handle IS NOT NULL AND derived_command_handle != '';
+
+CREATE TABLE standing_watch_settings (
+    watch_id TEXT PRIMARY KEY REFERENCES watch_registrations(watch_id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL CHECK (length(name) >= 1 AND length(name) <= 80),
+    name_folded TEXT NOT NULL CHECK (name_folded != ''),
+    prompt TEXT NOT NULL CHECK (length(prompt) >= 1 AND length(prompt) <= 8000),
+    gate_json TEXT CHECK (gate_json IS NULL OR json_valid(gate_json)),
+    gate_baseline_json TEXT CHECK (gate_baseline_json IS NULL OR json_valid(gate_baseline_json)),
+    min_gap_minutes INTEGER NOT NULL DEFAULT 15 CHECK (min_gap_minutes >= 15 AND min_gap_minutes <= 1440),
+    target_json TEXT NOT NULL CHECK (json_valid(target_json)),
+    workflow_id TEXT NOT NULL DEFAULT '',
+    model_id TEXT NOT NULL DEFAULT '',
+    run_spend_limit_usd REAL NOT NULL DEFAULT 2.00 CHECK (run_spend_limit_usd >= 0.10 AND run_spend_limit_usd <= 100.00),
+    allow_unpriced INTEGER NOT NULL DEFAULT 0 CHECK (allow_unpriced IN (0,1)),
+    daily_run_cap INTEGER NOT NULL DEFAULT 24 CHECK (daily_run_cap >= 1 AND daily_run_cap <= 96),
+    time_zone TEXT NOT NULL CHECK (time_zone != ''),
+    interval_anchor TEXT NOT NULL,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
+    kept_from_session_id TEXT,
+    kept_from_handle TEXT,
+    last_outcome TEXT,
+    last_started_at TEXT,
+    UNIQUE (project_id, name_folded)
+) STRICT;
+
+CREATE INDEX idx_standing_watch_settings_project_fk ON standing_watch_settings(project_id);
+
+CREATE TABLE watch_runs (
+    run_id TEXT PRIMARY KEY,
+    watch_id TEXT NOT NULL REFERENCES watch_registrations(watch_id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    run_key TEXT NOT NULL UNIQUE CHECK (run_key != ''),
+    status TEXT NOT NULL CHECK (status IN (
+        'pending','queued','running','waiting_for_owner','completed','failed',
+        'fenced','canceled','skipped_overlap','skipped_unchanged','skipped_daily_cap',
+        'skipped_busy','missed'
+    )),
+    scheduled_for TEXT NOT NULL,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    missed_count INTEGER NOT NULL DEFAULT 0 CHECK (missed_count >= 0),
+    condition_detail_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(condition_detail_json)),
+    gate_snapshot_json TEXT CHECK (gate_snapshot_json IS NULL OR json_valid(gate_snapshot_json)),
+    prompt_snapshot TEXT NOT NULL DEFAULT '',
+    spend_limit_usd REAL NOT NULL DEFAULT 2.00,
+    allow_unpriced INTEGER NOT NULL DEFAULT 0 CHECK (allow_unpriced IN (0,1)),
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    ended_at TEXT
+) STRICT;
+
+CREATE INDEX idx_watch_runs_watch_fk ON watch_runs(watch_id, created_at DESC);
+CREATE INDEX idx_watch_runs_project_status ON watch_runs(project_id, status, scheduled_for);
+CREATE INDEX idx_watch_runs_session_fk ON watch_runs(session_id) WHERE session_id IS NOT NULL;
+
+CREATE TABLE standing_watch_chat_provenance (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    watch_id TEXT NOT NULL,
+    watch_name TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_standing_watch_chat_provenance_project_fk ON standing_watch_chat_provenance(project_id);
+CREATE INDEX idx_standing_watch_chat_provenance_watch ON standing_watch_chat_provenance(watch_id);
+
+CREATE TABLE watch_matches (
+    match_id TEXT PRIMARY KEY,
+    watch_id TEXT NOT NULL REFERENCES watch_registrations(watch_id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL CHECK (seq >= 1),
+    source_kind TEXT NOT NULL CHECK (source_kind != ''),
+    source_occurrence_id TEXT NOT NULL CHECK (source_occurrence_id != ''),
+    outcome TEXT NOT NULL CHECK (outcome != ''),
+    evidence_json TEXT NOT NULL CHECK (json_valid(evidence_json) AND length(CAST(evidence_json AS BLOB)) <= 2048),
+    retained_ref TEXT,
+    restricted INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0,1)),
+    reservation_state TEXT NOT NULL CHECK (reservation_state IN ('pending','reserved','delivered','canceled')),
+    delivery_id TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (watch_id, source_occurrence_id),
+    UNIQUE (watch_id, seq)
+) STRICT;
+
+CREATE INDEX idx_watch_matches_watch_pending
+    ON watch_matches(watch_id, seq)
+    WHERE reservation_state = 'pending';
+CREATE INDEX idx_watch_matches_delivery
+    ON watch_matches(delivery_id)
+    WHERE delivery_id IS NOT NULL;
+
+CREATE TABLE watch_deliveries (
+    delivery_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
+    destination_kind TEXT NOT NULL CHECK (destination_kind IN ('request','lease','final_receipt','ambient_wake')),
+    destination_id TEXT NOT NULL CHECK (destination_id != ''),
+    match_ids_json TEXT NOT NULL CHECK (json_valid(match_ids_json)),
+    watch_ids_json TEXT NOT NULL CHECK (json_valid(watch_ids_json)),
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    state TEXT NOT NULL CHECK (state IN ('reserved','committed','released')),
+    created_at TEXT NOT NULL,
+    committed_at TEXT,
+    UNIQUE (session_id, destination_kind, destination_id)
+) STRICT;
+
+CREATE INDEX idx_watch_deliveries_session_fk ON watch_deliveries(session_id);
+CREATE INDEX idx_watch_deliveries_worker_job_fk ON watch_deliveries(worker_job_id);
+
+CREATE TABLE watch_wait_selections (
+    lease_id TEXT NOT NULL REFERENCES wait_leases(id) ON DELETE CASCADE,
+    watch_id TEXT NOT NULL REFERENCES watch_registrations(watch_id) ON DELETE CASCADE,
+    handle TEXT NOT NULL CHECK (handle != ''),
+    expires_at TEXT,
+    PRIMARY KEY (lease_id, watch_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_watch_wait_selections_watch_fk ON watch_wait_selections(watch_id);
+
+CREATE TABLE watch_session_state (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    next_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
+    stop_fence_seq INTEGER NOT NULL DEFAULT 0 CHECK (stop_fence_seq >= 0),
+    stopped_at TEXT,
+    wake_admissions_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(wake_admissions_json)),
+    wake_retry_due_at TEXT,
+    queued_wake_batch_id TEXT
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE watch_presentation_claims (
+    claim_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
+    destination_scope TEXT NOT NULL CHECK (destination_scope != ''),
+    producer_occurrence_id TEXT NOT NULL CHECK (producer_occurrence_id != ''),
+    claim_kind TEXT NOT NULL CHECK (claim_kind IN ('direct_wait','watch_evidence','collected_frame','fallback_kick')),
+    state TEXT NOT NULL CHECK (state IN ('queued','admitted')),
+    receipt_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE (session_id, destination_scope, producer_occurrence_id)
+) STRICT;
+
+CREATE INDEX idx_watch_presentation_claims_session_fk ON watch_presentation_claims(session_id);
+CREATE INDEX idx_watch_presentation_claims_worker_job_fk ON watch_presentation_claims(worker_job_id);
+
+-- Home submissions: the reserved project, chat and first prompt of each launch.
+CREATE TABLE IF NOT EXISTS home_starts (
+    launch_id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL REFERENCES people(id),
+    choices_json TEXT NOT NULL,
+    choices_digest TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    progress TEXT NOT NULL CHECK (progress IN ('reserved', 'project_created', 'session_bound')),
+    disposition TEXT NOT NULL CHECK (disposition IN ('active', 'stopped', 'retired')),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    failure_code TEXT NOT NULL DEFAULT '',
+    failure_resumable INTEGER NOT NULL DEFAULT 0 CHECK (failure_resumable IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    -- A Stop that arrives before its PUT reserves no project or session.
+    CHECK ((project_id = '') = (session_id = '')),
+    CHECK (project_id != '' OR (disposition = 'stopped' AND choices_digest = ''))
+) STRICT, WITHOUT ROWID;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_home_starts_project
+    ON home_starts(project_id) WHERE project_id != '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_home_starts_session
+    ON home_starts(session_id) WHERE session_id != '';
+
+CREATE INDEX IF NOT EXISTS idx_home_starts_unfinished
+    ON home_starts(progress, disposition);
+
+CREATE INDEX IF NOT EXISTS idx_home_starts_person
+    ON home_starts(person_id);
+
+CREATE TABLE IF NOT EXISTS home_start_operations (
+    operation_id TEXT PRIMARY KEY,
+    launch_id TEXT NOT NULL REFERENCES home_starts(launch_id) ON DELETE CASCADE,
+    state TEXT NOT NULL CHECK (state IN ('current', 'retired')),
+    replaced_by TEXT NOT NULL DEFAULT '',
+    CHECK ((state = 'current') = (replaced_by = ''))
+) STRICT, WITHOUT ROWID;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_home_start_operations_current
+    ON home_start_operations(launch_id) WHERE state = 'current';
+
+CREATE INDEX IF NOT EXISTS idx_home_start_operations_launch
+    ON home_start_operations(launch_id);
+
+-- Deleting the created project or chat retires the start, so a late replay
+-- cannot recreate either.
+CREATE TRIGGER IF NOT EXISTS home_starts_project_deleted
+AFTER DELETE ON projects
+BEGIN
+    UPDATE home_starts
+    SET disposition = 'retired', revision = revision + 1
+    WHERE project_id = old.id AND disposition != 'retired';
+END;
+
+CREATE TRIGGER IF NOT EXISTS home_starts_session_deleted
+AFTER DELETE ON sessions
+BEGIN
+    UPDATE home_starts
+    SET disposition = 'retired', revision = revision + 1
+    WHERE session_id = old.id AND disposition != 'retired';
+END;
+
+CREATE TABLE IF NOT EXISTS command_completions (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    handle TEXT NOT NULL CHECK (handle != ''),
+    occurrence_id TEXT NOT NULL CHECK (occurrence_id != ''),
+    outcome TEXT NOT NULL CHECK (outcome != ''),
+    code TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    finished_at TEXT NOT NULL,
+    published_at TEXT NOT NULL,
+    observed INTEGER NOT NULL DEFAULT 0 CHECK (observed IN (0, 1)),
+    PRIMARY KEY (session_id, handle)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS coordinator_completion_cues (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    intent_id TEXT NOT NULL DEFAULT '',
+    outcome_delivered INTEGER NOT NULL DEFAULT 0 CHECK (outcome_delivered IN (0, 1)),
+    final_item_delivered INTEGER NOT NULL DEFAULT 0 CHECK (final_item_delivered IN (0, 1))
+) STRICT, WITHOUT ROWID;

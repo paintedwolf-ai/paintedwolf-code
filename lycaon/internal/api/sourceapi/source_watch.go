@@ -63,6 +63,9 @@ func (s *Watch) EnsureSourceWatch(ctx context.Context, projectID string) (int, b
 		return 0, false
 	}
 	s.ensureWorkspaceWatch(ctx, p)
+	if s.StartCredentialIndex != nil {
+		s.StartCredentialIndex(projectID)
+	}
 	return p.RootsGeneration, true
 }
 
@@ -72,10 +75,12 @@ func (s *Watch) ensureWorkspaceWatch(ctx context.Context, p *project.Project) bo
 		return false
 	}
 	defer finish()
+	uncovered := uncoveredWorkspaceRoots(p)
 	bound := s.bindWorkspaceWatch(ctx, p)
 	if bound {
-		resyncWorkspaceWatch(ctx, p)
+		resyncUncoveredRoots(ctx, uncovered)
 		s.scheduleWorkspaceInventory(ctx, p)
+		s.RevalidateEditorDocuments(ctx, p, sourcefeed.ExternalBatch{Resync: true})
 	}
 	s.seedSourceWatch(ctx, p)
 	return bound
@@ -128,6 +133,9 @@ func (s *Watch) seedSourceWatch(ctx context.Context, p *project.Project) {
 // A window the watcher could not name needs the full inventory pass, which
 // runs on its own.
 func (s *Watch) observeWorkspaceChanges(ctx context.Context, p *project.Project, batch sourcefeed.ExternalBatch) {
+	if s.Git != nil && (batch.Resync || batch.HeadMoved) {
+		s.Git.ScheduleWorktreeRefresh(ctx, p.ID)
+	}
 	if batch.Resync || batch.HeadMoved || len(batch.Changes) == 0 {
 		s.scheduleWorkspaceInventory(ctx, p)
 	} else {

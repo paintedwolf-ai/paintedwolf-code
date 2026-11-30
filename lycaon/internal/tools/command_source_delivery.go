@@ -3,6 +3,7 @@ package tools
 import (
 	"bytes"
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
@@ -12,14 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
 
-// RememberCommandSourceDelivery credits complete lines and whole documents whose
-// exact saved bytes were delivered. Transformed, screened or omitted bytes grant no read.
+// RememberCommandSourceDelivery credits exact delivered lines and whole documents
+// from saved files or pinned editor revisions.
 func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *toolcontract.ProgramMemory, mapping toolcontract.StreamSourceMapping, delivered []byte) {
 	documents, ok := ProjectDocuments(tc)
-	if !ok {
-		return
-	}
-	rootID, path, ok := commandReadDocumentLocation(tc, mapping.Source.SourceID)
 	if !ok {
 		return
 	}
@@ -39,15 +36,8 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 		return
 	}
 	defer release()
-	branch, err := tc.SourceBranch(rootID)
-	if err != nil {
-		return
-	}
-	doc, open, err := documents.OpenDocument(ctx, tc.Identity.ProjectID, branch, rootID, path)
-	if err != nil || !open {
-		return
-	}
-	if doc.Dirty || doc.Diverged || doc.Absent || mapping.Source.Revision != "sha256:"+doc.BaseSHA256 {
+	doc, ok := commandSourceDocument(ctx, tc, documents, mapping.Source)
+	if !ok {
 		return
 	}
 	content := doc.Text
@@ -109,6 +99,32 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 	line := 1 + bytes.Count(raw[:first], []byte{'\n'})
 	endLine := line + bytes.Count(bytes.TrimSuffix(raw[first:last], []byte{'\n'}), []byte{'\n'})
 	documents.RememberAgentReadSpans(tc.Identity.ProjectID, tc.Identity.SessionID, doc, []documentcore.LineSpan{{StartLine: line, EndLine: endLine}})
+}
+
+type pinnedCommandDocumentReader interface {
+	ReadPinnedDocument(context.Context, string, string, int64) (EditorDocumentText, error)
+}
+
+func commandSourceDocument(ctx context.Context, tc ToolContext, documents EditorDocuments, source toolcontract.SourcePin) (EditorDocumentText, bool) {
+	if id, pinned := strings.CutPrefix(source.SourceID, "document:"); pinned {
+		reader, ok := documents.(pinnedCommandDocumentReader)
+		revision, err := strconv.ParseInt(source.Revision, 10, 64)
+		if !ok || id == "" || err != nil || revision <= 0 {
+			return EditorDocumentText{}, false
+		}
+		doc, err := reader.ReadPinnedDocument(ctx, tc.Identity.ProjectID, id, revision)
+		return doc, err == nil && doc.ID == id && doc.Revision == revision && !doc.Diverged
+	}
+	rootID, path, ok := commandReadDocumentLocation(tc, source.SourceID)
+	if !ok {
+		return EditorDocumentText{}, false
+	}
+	branch, err := tc.SourceBranch(rootID)
+	if err != nil {
+		return EditorDocumentText{}, false
+	}
+	doc, open, err := documents.OpenDocument(ctx, tc.Identity.ProjectID, branch, rootID, path)
+	return doc, err == nil && open && !doc.Dirty && !doc.Diverged && !doc.Absent && source.Revision == "sha256:"+doc.BaseSHA256
 }
 
 // commandReadDocumentLocation resolves locations from the recorded stream

@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -228,10 +230,12 @@ func TestBB10I14DeferredAdmissionNamesSameResource(t *testing.T) {
 				done <- callResult{raw: raw, err: err}
 			}()
 
+			release := sync.OnceFunc(func() { close(barrier.release) })
+			defer release()
 			<-barrier.entered
-			tempPath := findSingleTempFile(t, f.ScratchDir)
+			tempPath := findSingleTempFile(t, enginepaths.ProgramTempUnder(f.ScratchDir))
 			tc.mutateAtWait(t, tempPath)
-			close(barrier.release)
+			release()
 
 			res := <-done
 			testutil.FailErr(t, "run "+tc.name, res.err)

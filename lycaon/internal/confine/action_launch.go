@@ -39,6 +39,8 @@ func (l *ActionLease) captureLaunch(c *Confinement) {
 	frozen.Roots = slices.Clone(c.Roots)
 	frozen.GrantedWriteRoots = slices.Clone(c.GrantedWriteRoots)
 	frozen.ReadRoots = slices.Clone(c.ReadRoots)
+	frozen.ControlPlanePermits = slices.Clone(c.ControlPlanePermits)
+	frozen.controlPlaneAccess = slices.Clone(c.controlPlaneAccess)
 	frozen.ReadDenyPaths = slices.Clone(c.ReadDenyPaths)
 	frozen.View.DeniedPaths = slices.Clone(c.View.DeniedPaths)
 	frozen.View.ReopenedPaths = slices.Clone(c.View.ReopenedPaths)

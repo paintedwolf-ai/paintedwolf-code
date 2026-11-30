@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -45,6 +46,9 @@ type invocation struct {
 }
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {
+	if _, ok := tools.ProgramDraftsFrom(ctx); !ok {
+		ctx = tools.WithProgramDrafts(ctx, tools.NewProgramDrafts(tc.Invocation.ToolName, nil))
+	}
 	owners := *p.owners
 	if owners.Catalog != nil {
 		owners.Revisions.Literals = owners.Catalog.Literals
@@ -164,9 +168,12 @@ func patternRejection(err error) error {
 	}
 	var budget *textsearch.BudgetError
 	if errors.As(err, &budget) {
-		return errors.Join(err, &toolrejection.ToolReject{Code: textsearch.CodeMatchBudget, Data: map[string]any{
-			"limit_id": budget.Resource, "maximum": budget.Maximum, "observed": budget.Observed,
-		}})
+		data := map[string]any{"limit_id": budget.Resource, "maximum": budget.Maximum, "observed": budget.Observed}
+		var stop *grepRecordStop
+		if errors.As(err, &stop) {
+			maps.Copy(data, stop.facts())
+		}
+		return errors.Join(err, &toolrejection.ToolReject{Code: textsearch.CodeMatchBudget, Data: data})
 	}
 	return err
 }
@@ -203,14 +210,18 @@ func (inv *invocation) openPinnedStream(bound projectpaths.BoundPath) (native.Ex
 }
 
 func (inv *invocation) openWalkedPinnedStream(e entry, w *walker) (native.ExecutionStream, *toolcontract.SourcePin, error) {
-	if e.depth == 0 || e.link || e.bound.Resolved.External || w == nil || strings.HasSuffix(strings.ToLower(e.name), ".gz") {
+	if e.depth == 0 || e.link || e.followed || w == nil || strings.HasSuffix(strings.ToLower(e.name), ".gz") {
 		return inv.openPinnedStream(e.bound)
 	}
-	root := w.readRoot(e.bound)
-	if root == nil {
-		return inv.openPinnedStream(e.bound)
+	var catalog *native.CatalogObservation
+	if e.bound.Resolved.External {
+		if e.catalog == nil || !e.catalog.Valid() {
+			return inv.openPinnedStream(e.bound)
+		}
+		catalog = &native.CatalogObservation{RootPath: e.catalog.RootPath, Rel: e.catalog.Rel}
 	}
-	streamed, err := inv.owners.Revisions.OpenWalkedStream(inv.ctx, inv.tc, e.bound.Resolved, root, 0)
+	root := w.readRootFor(e)
+	streamed, err := inv.owners.Revisions.OpenBoundWalkedStream(inv.ctx, inv.tc, e.bound, root, catalog, 0)
 	if err != nil {
 		return native.ExecutionStream{}, nil, err
 	}
@@ -281,7 +292,8 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 
 // output meters stdout against stream_throughput_bytes before each write and, when the
 // endpoint retains them, records exact source mappings for bytes copied from
-// a pinned capture. Prefixes, separators and replacements carry none.
+// a pinned capture or a mapped stdin. Prefixes, separators and replacements
+// carry none.
 type output struct {
 	ctx              context.Context
 	w                io.Writer
@@ -291,13 +303,15 @@ type output struct {
 	maximum, written int64
 	// printedLine is the number just printed for the next literal bytes.
 	printedLine int64
-	buffered    bool
 	buffer      []byte
-	failure     error
+	// held are mappings of bytes still in buffer; a sink maps only bytes it has.
+	held       []toolcontract.StreamSourceMapping
+	projection *commandprogram.InputProjection
+	failure    error
 }
 
-// outputBufferBytes bounds the output held for a sink without source mappings.
-// One pipe rendezvous per record would otherwise cost a writer and reader wakeup.
+// outputBufferBytes bounds held output. One pipe rendezvous per record would
+// otherwise cost a writer and reader wakeup.
 const outputBufferBytes = 64 << 10
 
 func newOutput(ctx context.Context, w io.Writer, maximum int64) *output {
@@ -306,12 +320,12 @@ func newOutput(ctx context.Context, w io.Writer, maximum int64) *output {
 	}
 	o := &output{ctx: ctx, w: w, maximum: maximum}
 	o.mappings, _ = w.(commandprogram.SourceMappingRecorder)
-	o.buffered = o.mappings == nil
 	return o
 }
 
-// literal writes bytes taken verbatim from a capture at offset and maps them.
-// Adjacent ranges of one capture coalesce into one mapping.
+// literal writes bytes taken verbatim from a capture at offset and maps them;
+// with no pin, offset is in the mapped stdin. Adjacent ranges of one capture
+// coalesce into one mapping.
 func (o *output) literal(pin *toolcontract.SourcePin, p []byte, offset int64) error {
 	if len(p) == 0 {
 		return nil
@@ -321,6 +335,9 @@ func (o *output) literal(pin *toolcontract.SourcePin, p []byte, offset int64) er
 		return err
 	}
 	if o.mappings == nil || pin == nil {
+		if o.mappings != nil {
+			o.projection.Copied(offset, outStart, int64(len(p)))
+		}
 		o.printedLine = 0
 		return nil
 	}
@@ -344,7 +361,39 @@ func (o *output) flush() error {
 	}
 	pending := *o.pending
 	o.pending = nil
-	return o.mappings.RecordSourceMapping(pending)
+	return o.record(pending)
+}
+
+// record maps output bytes once the sink has them.
+func (o *output) record(m toolcontract.StreamSourceMapping) error {
+	if len(o.buffer) > 0 {
+		o.held = append(o.held, m)
+		return nil
+	}
+	return o.mappings.RecordSourceMapping(m)
+}
+
+// mapStdin carries mapped stdin through the search that run performs.
+func (o *output) mapStdin(ctx context.Context, input io.Reader, memory *toolcontract.ProgramMemory, run func() error) error {
+	if o.mappings == nil {
+		return run()
+	}
+	o.projection = commandprogram.NewInputProjection(ctx, input, memory)
+	defer func() {
+		o.projection.Close()
+		o.projection = nil
+	}()
+	err := run()
+	if err == nil {
+		err = o.drain()
+	}
+	if err == nil {
+		err = o.flush()
+	}
+	if err == nil {
+		err = o.projection.Record(o.mappings)
+	}
+	return err
 }
 
 func (o *output) Write(p []byte) (int, error) {
@@ -353,7 +402,7 @@ func (o *output) Write(p []byte) (int, error) {
 			return 0, err
 		}
 	}
-	if !o.buffered || len(p) >= outputBufferBytes {
+	if len(p) >= outputBufferBytes {
 		if err := o.drain(); err != nil {
 			return 0, err
 		}
@@ -392,6 +441,14 @@ func (o *output) drain() error {
 	var sent int64
 	_, o.failure = nativeutility.WriteChunked(o.ctx, o.w, "stream_throughput_bytes", 0, &sent, o.buffer)
 	o.buffer = o.buffer[:0]
+	held := o.held
+	o.held = o.held[:0]
+	for _, m := range held {
+		if o.failure != nil {
+			break
+		}
+		o.failure = o.mappings.RecordSourceMapping(m)
+	}
 	return o.failure
 }
 
@@ -416,7 +473,7 @@ func (o *output) text(parts ...string) error {
 
 // WriteString keeps a buffered record's prefix and terminator from allocating.
 func (o *output) WriteString(s string) (int, error) {
-	if !o.buffered || len(s) >= outputBufferBytes {
+	if len(s) >= outputBufferBytes {
 		return o.Write([]byte(s))
 	}
 	if len(s) > 0 && o.beforeWrite != nil {
@@ -437,6 +494,15 @@ func (o *output) WriteString(s string) (int, error) {
 type drainingInput struct {
 	input io.Reader
 	out   *output
+}
+
+// SettledSourceMappings keeps the wrapped stdin's mappings visible.
+func (i drainingInput) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {
+	mapped, ok := i.input.(commandprogram.MappedInput)
+	if !ok {
+		return nil, nil
+	}
+	return mapped.SettledSourceMappings(ctx)
 }
 
 func (i drainingInput) Read(p []byte) (int, error) {

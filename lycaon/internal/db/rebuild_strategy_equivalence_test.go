@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -106,7 +108,7 @@ func strategyStoreImage(t *testing.T, path string) map[string]strategyRows {
 	testutil.FailErr(t, "open logical strategy image", err)
 	defer func() { _ = database.Close() }()
 	out := map[string]strategyRows{
-		"schema": strategyQueryRows(t, database, false, `SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE sql IS NOT NULL`),
+		"schema": strategyQueryRows(t, database, "", `SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE sql IS NOT NULL`),
 	}
 	tables, err := database.QueryContext(t.Context(), `SELECT name,type,wr FROM pragma_table_list WHERE schema='main' AND name!='sqlite_schema' ORDER BY name`)
 	testutil.FailErr(t, "enumerate logical and shadow tables", err)
@@ -140,9 +142,9 @@ func strategyStoreImage(t *testing.T, path string) map[string]strategyRows {
 		if rowIDs[name] {
 			projection = "rowid,*"
 		}
-		out["table/"+name] = strategyQueryRows(t, database, name == "schema_migrations", "SELECT "+projection+" FROM "+rebuildIdentifier(name))
-		out["indexes/"+name] = strategyQueryRows(t, database, false, `SELECT name,"unique",origin,partial FROM pragma_index_list(?)`, name)
-		out["foreign keys/"+name] = strategyQueryRows(t, database, false, `SELECT * FROM pragma_foreign_key_list(?)`, name)
+		out["table/"+name] = strategyQueryRows(t, database, name, "SELECT "+projection+" FROM "+rebuildIdentifier(name))
+		out["indexes/"+name] = strategyQueryRows(t, database, "", `SELECT name,"unique",origin,partial FROM pragma_index_list(?)`, name)
+		out["foreign keys/"+name] = strategyQueryRows(t, database, "", `SELECT * FROM pragma_foreign_key_list(?)`, name)
 	}
 	indexes, err := database.QueryContext(t.Context(), "SELECT name FROM sqlite_schema WHERE type='index'")
 	testutil.FailErr(t, "enumerate strategy indexes", err)
@@ -155,12 +157,12 @@ func strategyStoreImage(t *testing.T, path string) map[string]strategyRows {
 	}
 	testutil.FailErr(t, "finish strategy indexes", indexes.Err())
 	for _, name := range indexNames {
-		out["index keys/"+name] = strategyQueryRows(t, database, false, "SELECT * FROM pragma_index_xinfo(?)", name)
+		out["index keys/"+name] = strategyQueryRows(t, database, "", "SELECT * FROM pragma_index_xinfo(?)", name)
 	}
 	return out
 }
 
-func strategyQueryRows(t *testing.T, database *sql.DB, migrationTimes bool, query string, args ...any) strategyRows {
+func strategyQueryRows(t *testing.T, database *sql.DB, table string, query string, args ...any) strategyRows {
 	t.Helper()
 	identity := fmt.Sprintf("%s (args=%v)", query, args)
 	rows, err := database.QueryContext(t.Context(), query, args...)
@@ -169,6 +171,7 @@ func strategyQueryRows(t *testing.T, database *sql.DB, migrationTimes bool, quer
 	columns, err := rows.Columns()
 	testutil.FailErr(t, "read strategy columns: "+identity, err)
 	out := strategyRows{columns: columns, rows: []string{}}
+	seenScratchNames := map[string]bool{}
 	for rows.Next() {
 		values := make([]any, len(columns))
 		destinations := make([]any, len(columns))
@@ -181,8 +184,17 @@ func strategyQueryRows(t *testing.T, database *sql.DB, migrationTimes bool, quer
 			Value any
 		}, len(values))
 		for i, value := range values {
-			if migrationTimes && columns[i] == "applied_at" {
+			switch {
+			case table == "schema_migrations" && columns[i] == "applied_at":
 				value = "<migration time>"
+			case table == "sessions" && columns[i] == "scratch_name":
+				name, ok := value.(string)
+				if !ok || len(name) != enginepaths.ScratchNameLength || seenScratchNames[name] ||
+					strings.ContainsFunc(name, func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '2' && r <= '7') }) {
+					t.Fatalf("invalid or duplicate session scratch name %q", name)
+				}
+				seenScratchNames[name] = true
+				value = "<unique scratch name>"
 			}
 			encoded[i].Kind, encoded[i].Value = fmt.Sprintf("%T", value), value
 		}

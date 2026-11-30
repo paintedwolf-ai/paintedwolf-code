@@ -9,7 +9,7 @@ import (
 )
 
 func TestRetainedStorageAdmissionRequiresReviewedAndMeasuredRoute(t *testing.T) {
-	plan := retainedStorageContractPlan()
+	plan := retainedStorageContractPlan(t)
 	if !plan.reviewedRetainedRoute() {
 		t.Fatal("registered route no longer matches the reviewed storage proof")
 	}
@@ -39,16 +39,16 @@ func TestRetainedStorageFallsBackForChangedRoute(t *testing.T) {
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
-			plan := retainedStorageContractPlan()
+			plan := retainedStorageContractPlan(t)
 			change(&plan)
 			assertRetainedStorageFallback(t, plan)
 		})
 	}
-	for i, step := range retainedStorageContractPlan().steps {
+	for i, step := range retainedStorageContractPlan(t).steps {
 		t.Run(step.ID, func(t *testing.T) {
 			for _, field := range []string{"identity", "checksum"} {
 				t.Run(field, func(t *testing.T) {
-					plan := retainedStorageContractPlan()
+					plan := retainedStorageContractPlan(t)
 					if field == "identity" {
 						plan.steps[i].ID += "-changed"
 					} else {
@@ -77,10 +77,14 @@ func assertRetainedStorageFallback(t *testing.T, plan Plan) {
 	}
 }
 
-func retainedStorageContractPlan() Plan {
-	target := Baseline{Revision: 5, Shape: "16a84cf618f8a79c463a703418068a284f9455e8d14d9b90d1f634bc5da5f6d5"}
-	step := Revision5(target)
-	return Plan{Source: step.From, Target: target, steps: []Step{step}}
+func retainedStorageContractPlan(t *testing.T) Plan {
+	t.Helper()
+	source := ComposedRecoveryFormatSource()
+	step := Revision5(source)
+	target := Baseline{Revision: 5, Shape: recoveryFormatTargetShape}
+	registered, err := (&Registry{current: source}).WithRecoveryFormat(target)
+	testutil.FailErr(t, "register reviewed recovery format", err)
+	return Plan{Source: step.From, Target: target, steps: []Step{step, registered.formatSteps[source]}}
 }
 
 func TestRetainedSorterBudgetCoversMergeFanoutBoundaries(t *testing.T) {

@@ -2,7 +2,6 @@ package repochange
 
 import (
 	"context"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -37,8 +36,8 @@ func (d *debouncer) WaitQuiet(ctx context.Context, dir string, grace, maxWait ti
 	if maxWait <= 0 {
 		return false
 	}
-	key, err := filepath.Abs(dir)
-	if err != nil || key == "" {
+	key := physicalDir(dir)
+	if key == "" {
 		return false
 	}
 	started := time.Now()
@@ -82,12 +81,15 @@ func (d *debouncer) WaitQuiet(ctx context.Context, dir string, grace, maxWait ti
 }
 
 type debounceEntry struct {
-	timer   *time.Timer
-	root    string
-	done    chan struct{}
-	changes map[string]WorktreeChangeKind
-	source  Source
-	epoch   Epoch
+	timer      *time.Timer
+	root       string
+	projectDir string
+	done       chan struct{}
+	changes    map[string]WorktreeChangeKind
+	source     Source
+	firstEpoch Epoch
+	epochGap   bool
+	epoch      Epoch
 }
 
 // newDebouncer returns a coalescing Notify helper. delay ≤ 0 uses DefaultDebounce.
@@ -155,6 +157,11 @@ func NotifyWorktreeDebounced(ctx context.Context, dir string, paths []string, so
 	processWatchers().debounce.NotifyWorktree(ctx, dir, paths, source)
 }
 
+// NotifyWorktreeChangesDebounced merges structured path changes for dir and fires one WorktreeChanged after delay.
+func NotifyWorktreeChangesDebounced(ctx context.Context, dir string, changes []WorktreeChange, source Source) {
+	processWatchers().debounce.NotifyWorktreeChanges(ctx, dir, changes, source)
+}
+
 // NotifyWorktree schedules a coalesced WorktreeChanged for dir.
 func (d *debouncer) NotifyWorktree(ctx context.Context, dir string, paths []string, source Source) {
 	changes := make([]WorktreeChange, 0, len(paths))
@@ -170,12 +177,17 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		Notify(ctx, Event{ProjectDir: dir, Kind: WorktreeChanged, Changes: changes, Source: source})
 		return nil
 	}
-	key, err := filepath.Abs(dir)
-	if err != nil || key == "" {
+	projectDir := canonicalDir(dir)
+	key := physicalDir(dir)
+	if projectDir == "" || key == "" {
 		return nil
 	}
 	if source == "" {
 		source = SourceMutation
+	}
+	normalized := normalizeDebouncedChanges(projectDir, key, changes, source)
+	if len(normalized) == 0 {
+		return nil
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -184,7 +196,9 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 	}
 	ent := d.pending[key]
 	if ent == nil {
-		ent = &debounceEntry{root: key, done: make(chan struct{}), changes: map[string]WorktreeChangeKind{}, source: source, epoch: Advance(key)}
+		done := make(chan struct{})
+		first := beginPublication(key, done)
+		ent = &debounceEntry{root: key, projectDir: projectDir, done: done, changes: map[string]WorktreeChangeKind{}, source: source, firstEpoch: first, epoch: first}
 		d.pending[key] = ent
 		d.active[ent] = struct{}{}
 		// Preserve context values after the mutating call returns.
@@ -194,16 +208,20 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		})
 	}
 	if ent != nil && len(ent.changes) > 0 {
-		ent.epoch = Advance(key)
+		epoch := Advance(key)
+		ent.epochGap = ent.epochGap || epoch.Value != ent.epoch.Value+1
+		ent.epoch = epoch
 	}
 	// Prefer mutation over watcher when a burst mixes sources.
 	if source == SourceMutation || ent.source == "" {
 		ent.source = source
 	}
-	for _, change := range changes {
-		path := filepath.ToSlash(change.Path)
-		if path == "" {
-			continue
+	for _, change := range normalized {
+		path := change.Path
+		if path == "." && change.Kind == WorktreeChangeResync {
+			clear(ent.changes)
+			ent.changes["."] = WorktreeChangeResync
+			return ent.done
 		}
 		if len(ent.changes) >= maxDebouncePaths {
 			// A burst wider than any consumer reconciles path by path is the
@@ -240,16 +258,22 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 		d.mu.Lock()
 		delete(d.active, ent)
 		d.flushed[key] = time.Now()
-		close(ent.done)
+		finishPublication(key, ent.firstEpoch, ent.done)
 		d.mu.Unlock()
 	}()
 	changes := make([]WorktreeChange, 0, len(ent.changes))
 	for path, kind := range ent.changes {
 		changes = append(changes, WorktreeChange{Path: path, Kind: kind})
 	}
+	first := ent.firstEpoch.Value
+	if ent.epochGap {
+		// The burst cannot attest to intervening generations it did not accept.
+		first = ent.epoch.Value
+	}
 	Notify(ctx, Event{
-		ProjectDir: key, Kind: WorktreeChanged, Changes: changes,
-		Source: ent.source, WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
+		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: changes,
+		Source: ent.source, FirstWorktreeEpoch: first,
+		WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
 	})
 }
 

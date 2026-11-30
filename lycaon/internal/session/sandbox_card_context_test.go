@@ -2,11 +2,12 @@ package session
 
 import (
 	"context"
+	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -165,9 +166,7 @@ func assertBrokerRuleDenialAttribution(t *testing.T) {
 }
 
 func assertBrokerControlPlaneDenialAttribution(t *testing.T) {
-	ancestor := fspath.CanonicalPath(t.TempDir())
-	cfg := filepath.Join(ancestor, "lycaon-state")
-	t.Setenv("TMPDIR", ancestor)
+	cfg := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("LYCAON_CONFIG_DIR", cfg)
 
 	broker := &WriteRootCheckpointBroker{
@@ -176,7 +175,7 @@ func assertBrokerControlPlaneDenialAttribution(t *testing.T) {
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
 	}
 
-	for _, root := range []string{filepath.Join(cfg, "approvals.yaml"), ancestor} {
+	for _, root := range []string{cfg, filepath.Join(cfg, "not-yet-created", "child")} {
 		wRes, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 			SessionID: "sess-cp", ProposedWriteRoot: root, ToolName: "command",
 		})
@@ -184,13 +183,6 @@ func assertBrokerControlPlaneDenialAttribution(t *testing.T) {
 		if wRes.Authorized || wRes.Raised || !wRes.Denied || wRes.DenialCause != isolation.PathDenialControlPlanePolicy {
 			t.Fatalf("root %s write control-plane result = %+v", root, wRes)
 		}
-	}
-
-	settled := broker.ReviewSharedTemp(t.Context(), command.SandboxWriteRootAsk{
-		SessionID: "sess-cp", ToolName: "command",
-	}, []string{ancestor}, true)
-	if !slices.Equal(settled.Declined, []string{ancestor}) || len(settled.Unanswered) != 0 || len(settled.Allowed) != 0 {
-		t.Fatalf("control-plane shared-temp settlement = %+v, want Declined=[%s] and empty Unanswered/Allowed", settled, ancestor)
 	}
 
 	rRes, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
@@ -300,5 +292,72 @@ func assertBrokerHumanAndExpiredAttribution(t *testing.T) {
 	testutil.FailErr(t, "AuthorizeRead expired checkpoint", err)
 	if rExpired.Authorized || rExpired.Denied || rExpired.DenialCause != isolation.PathDenialNone {
 		t.Fatalf("expired read path = %+v", rExpired)
+	}
+}
+
+func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
+	target := filepath.Join(state, "authority")
+	testutil.FailErr(t, "seed state", os.WriteFile(target, []byte("fixture"), 0o600))
+	runtime := approvalstate.NewSandboxPathGrantRuntime()
+	broker := &WriteRootCheckpointBroker{
+		Checkpoints:       unusedWriteRootCheckpoints{t: t},
+		ReadRuntime:       runtime,
+		ApprovalsDisabled: func(string) bool { return true },
+	}
+	in := command.SandboxReadPathAsk{
+		SessionID: "session", ToolCallID: "first-call", ToolName: "command",
+		Command: "cat", ProposedReadPath: target,
+	}
+	reviews := 0
+	review := func(_ context.Context, request sandboxAskRequest) (sandboxAskResolution, error) {
+		reviews++
+		card, err := request.BuildCard()
+		testutil.FailErr(t, "build read checkpoint", err)
+		if len(card.Plan.Options) != 1 || card.Plan.Options[0].Rung != hitl.ApprovalRungOnce {
+			t.Fatalf("unexpected approved scope: %+v", card.Plan.Options)
+		}
+		option := card.Plan.Options[0]
+		if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityControlPlanePermit {
+			t.Fatalf("unexpected authority: %+v", option.Authority)
+		}
+		delta := option.Authority[0]
+		binding := delta.ControlPlaneAccess.Binding
+		if binding.Path != target || binding.Access != confine.AccessRead || binding.Subject != confine.ControlPlaneStateTree {
+			t.Fatalf("unexpected binding: %+v", binding)
+		}
+		if reviews == 2 {
+			return sandboxAskResolution{Answered: true, Raised: true, Denied: true, HumanDeclined: true}, nil
+		}
+		identity := confine.ControlPlaneInvocation{
+			SessionID: delta.SessionID, ToolCallID: delta.ToolCallID,
+		}
+		created, err := runtime.InstallControlPlaneAccess(identity, binding, delta.ActionDigest, "checkpoint")
+		testutil.FailErr(t, "install reviewed read", err)
+		if !created {
+			t.Fatal("first checkpoint did not issue a permit")
+		}
+		return sandboxAskResolution{Answered: true, Raised: true, Authorized: true}, nil
+	}
+	first, err := broker.authorizeReadPath(t.Context(), in, review)
+	testutil.FailErr(t, "review first call", err)
+	if !first.Authorized || first.ControlPlanePermit == nil {
+		t.Fatalf("review did not authorize the exact read: %+v", first)
+	}
+	again, err := broker.authorizeReadPath(t.Context(), in, review)
+	testutil.FailErr(t, "resume first call", err)
+	if again.ControlPlanePermit != first.ControlPlanePermit || reviews != 1 {
+		t.Fatal("resuming the same call minted another permit")
+	}
+	in.ToolCallID = "second-call"
+	second, err := broker.authorizeReadPath(t.Context(), in, review)
+	testutil.FailErr(t, "review second call", err)
+	if !second.Denied || second.Authorized || second.ControlPlanePermit != nil || reviews != 2 {
+		t.Fatalf("the previous review covered another call: %+v", second)
+	}
+	if roots := runtime.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+		t.Fatalf("one-use review installed reusable access: %v", roots)
 	}
 }

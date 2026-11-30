@@ -20,26 +20,30 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 	coordReader := testCoordReader(t)
 	workerReader := testWorkerReader(t)
 	running := bgprocess.JobSnapshot{Handle: "server", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-time.Minute)}
+	watched := bgprocess.JobSnapshot{Handle: "watched-build", WatchHandle: "watch-3", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-time.Minute)}
 	exited := bgprocess.JobSnapshot{Handle: "crashed", OriginTool: "command", StartedAt: now.Add(-time.Minute), Exited: true, ExitCode: 1}
 	refused := exited
 	refused.Handle, refused.Refusals = "refused", 2
 	held := heldcall.Running{Handle: "held", Tool: "find", Elapsed: time.Minute}
 	for _, tc := range []struct {
-		name                     string
-		jobs                     []bgprocess.JobSnapshot
-		held                     []heldcall.Running
-		running, exits, waitable bool
+		name                                   string
+		jobs                                   []bgprocess.JobSnapshot
+		held                                   []heldcall.Running
+		running, exits, hasWatched, unwatchedW bool
 	}{
-		{"running only", []bgprocess.JobSnapshot{running}, nil, true, false, true},
-		{"exited only", []bgprocess.JobSnapshot{exited}, nil, false, true, false},
-		{"exited with refusals", []bgprocess.JobSnapshot{refused}, nil, false, true, false},
-		{"running and exited", []bgprocess.JobSnapshot{running, exited}, nil, true, true, true},
-		{"held only", nil, []heldcall.Running{held}, false, false, true},
-		{"held and exited", []bgprocess.JobSnapshot{exited}, []heldcall.Running{held}, false, true, true},
+		{"running only", []bgprocess.JobSnapshot{running}, nil, true, false, false, true},
+		{"watched only", []bgprocess.JobSnapshot{watched}, nil, true, false, true, false},
+		{"watched and unwatched", []bgprocess.JobSnapshot{watched, running}, nil, true, false, true, true},
+		{"exited only", []bgprocess.JobSnapshot{exited}, nil, false, true, false, false},
+		{"exited with refusals", []bgprocess.JobSnapshot{refused}, nil, false, true, false, false},
+		{"running and exited", []bgprocess.JobSnapshot{running, exited}, nil, true, true, false, true},
+		{"held only", nil, []heldcall.Running{held}, false, false, false, true},
+		{"held and exited", []bgprocess.JobSnapshot{exited}, []heldcall.Running{held}, false, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			vars := commandJobsVars(tc.jobs, tc.held, now, true)
-			if vars["has_running"] != tc.running || vars["has_exited"] != tc.exits || vars["wait_process_done_allowed"] != true || vars["has_held"] != (len(tc.held) > 0) {
+			if vars["has_running"] != tc.running || vars["has_exited"] != tc.exits || vars["wait_process_done_allowed"] != true ||
+				vars["has_held"] != (len(tc.held) > 0) || vars["has_watched"] != tc.hasWatched || vars["has_unwatched_wait"] != tc.unwatchedW {
 				t.Fatalf("facts = %+v", vars)
 			}
 			rows := vars["jobs"].([]map[string]any)

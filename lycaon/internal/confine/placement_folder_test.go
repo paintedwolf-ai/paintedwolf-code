@@ -71,7 +71,7 @@ func TestPlacementFolderIsCoveredLikeTheStateFolder(t *testing.T) {
 		"attached": confine.AttachedWriteRootRefused,
 		"granted":  confine.GrantedWriteRootRefused,
 	} {
-		if refused, code := refusal(f.parent); !refused || code != confine.WriteRootCodeContainsState {
+		if refused, code := refusal(f.parent); refused || code != "" {
 			t.Fatalf("%s root above the folder: refused=%v code=%s", name, refused, code)
 		}
 		if refused, code := refusal(f.branch); refused && name == "attached" {

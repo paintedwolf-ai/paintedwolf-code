@@ -123,13 +123,10 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	pendingKickIDs []string,
 	history []api.Message,
 	turn *TurnAssemblyScratch,
+	policies []api.Message,
 ) ([]api.Message, error) {
 	var tail []api.Message
 
-	policies, err := e.agentsMDChainInject(ctx, sess, history, turn)
-	if err != nil {
-		return nil, err
-	}
 	tail = append(tail, policies...)
 
 	if coordinator {
@@ -169,6 +166,9 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	if msg, ok, err := e.workerMessagesInject(ctx, sess, turn); err != nil {
 		return tail, err
 	} else if ok {
+		tail = append(tail, msg)
+	}
+	if msg, ok := e.watchDeliveryInject(turn); ok {
 		tail = append(tail, msg)
 	}
 
@@ -253,8 +253,14 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 			return frame, "", err
 		}
 		machine := frame.Machine
+		postureRules := frame.PostureRules
+		projectRootCount := frame.ProjectRootCount
+		overlayRootPaths := frame.OverlayRootPaths
 		frame = refreshed
 		inject.StampMachine(&frame, machine)
+		frame.PostureRules = postureRules
+		frame.ProjectRootCount = projectRootCount
+		frame.OverlayRootPaths = overlayRootPaths
 		if frame.RunContext.RunID == run.RunID && frame.RunContext.CurrentPhase == run.CurrentPhase {
 			break
 		}

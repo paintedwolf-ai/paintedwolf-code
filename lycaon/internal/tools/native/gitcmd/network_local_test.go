@@ -43,8 +43,13 @@ func (r *launchRecorder) reset() {
 
 func (h *harness) approveWrite(paths ...string) {
 	h.t.Helper()
+	h.approveLocalPaths(true, paths...)
+}
+
+func (h *harness) approveLocalPaths(write bool, paths ...string) {
+	h.t.Helper()
 	for _, path := range paths {
-		h.tc.Files.ApprovedFileAccess = append(h.tc.Files.ApprovedFileAccess, hitl.GrantedPathDelta{Path: path, Write: true})
+		h.tc.Files.ApprovedFileAccess = append(h.tc.Files.ApprovedFileAccess, hitl.GrantedPathDelta{Path: path, Write: write})
 	}
 	bound, err := projectpaths.NewProgramPaths(h.t.Context(), h.owners.Boundary, h.tc, "")
 	testutil.FailErr(h.t, "bind approved Git targets", err)
@@ -79,6 +84,8 @@ func TestLocalRemotesAdmitEveryDirectoryGitOpens(t *testing.T) {
 
 	h.exec("git", "push", "origin", "main").refused(t, "unapproved local remote", "SURVEY_PATH_ESCAPE")
 	h.approveWrite(origin)
+	h.exec("git", "push", "origin", "main").refused(t, "unapproved alternate object store", "SURVEY_PATH_ESCAPE")
+	h.approveLocalPaths(false, filepath.Join(alternate, "objects"))
 	if push := h.exec("git", "push", "origin", "main"); push.err != nil || push.result.Status != 0 {
 		t.Fatalf("push: %+v %v %s", push.result, push.err, push.stderr)
 	}
@@ -91,6 +98,7 @@ func TestLocalRemotesAdmitEveryDirectoryGitOpens(t *testing.T) {
 	}
 
 	recorder.reset()
+	h.approveLocalPaths(false, origin)
 	if fetch := h.exec("git", "fetch", "origin"); fetch.err != nil || fetch.result.Status != 0 {
 		t.Fatalf("fetch: %+v %v %s", fetch.result, fetch.err, fetch.stderr)
 	}
@@ -148,6 +156,7 @@ func TestPullPreparesDraftsOnlyWithAFetchedCommit(t *testing.T) {
 			if remoteHasCommit {
 				advanceDraftTestRemote(t, h, origin)
 			}
+			h.approveLocalPaths(false, origin)
 			drafts.Type("notes.txt", "typed by the person\n")
 			result := h.exec("git", "pull", "--ff-only", "origin")
 			if events.count("launch") != 1 {

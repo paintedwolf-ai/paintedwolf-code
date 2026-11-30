@@ -166,9 +166,8 @@ func TestDetectedUnsupportedRouteCannotResolve(t *testing.T) {
 			platform:           "windows",
 			namedPipeAvailable: func(string) (bool, error) { return true, nil },
 		},
-		ttl:               time.Minute,
-		now:               func() time.Time { return now },
-		connectionSupport: func(string, Connection) bool { return false },
+		ttl: time.Minute,
+		now: func() time.Time { return now },
 	}
 	snapshot := service.Snapshot(context.Background(), false)
 	state := snapshot.Resources[0]
@@ -260,9 +259,9 @@ func TestServiceCachesAndResolvesExceptionalConnections(t *testing.T) {
 				return filepath.Join(absent, "docker"), nil
 			},
 		},
-		ttl:               time.Minute,
-		now:               func() time.Time { return now },
-		connectionSupport: func(string, Connection) bool { return true },
+		ttl:          time.Minute,
+		now:          func() time.Time { return now },
+		routeSupport: fixtureSupportedRoutes,
 	}
 	first := service.Snapshot(context.Background(), false)
 	second := service.Snapshot(context.Background(), false)
@@ -313,9 +312,9 @@ func TestServiceResolvesMultipleAvailableResourcesTogether(t *testing.T) {
 			platform: "macos",
 			lookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
 		},
-		ttl:               time.Minute,
-		now:               func() time.Time { return now },
-		connectionSupport: func(string, Connection) bool { return true },
+		ttl:          time.Minute,
+		now:          func() time.Time { return now },
+		routeSupport: fixtureSupportedRoutes,
 	}
 	resolution, unmet := service.ResolveAction(
 		context.Background(), []string{"first", "second"}, ProjectContext{}, []ExecutionSurface{SurfaceProcessExec},
@@ -341,9 +340,9 @@ func TestSnapshotForComposesLivePolicyAndTrustedPromptGuidance(t *testing.T) {
 			platform: "macos",
 			lookPath: func(string) (string, error) { return "/usr/bin/db", nil },
 		},
-		ttl:               time.Minute,
-		now:               func() time.Time { return now },
-		connectionSupport: func(string, Connection) bool { return true },
+		ttl:          time.Minute,
+		now:          func() time.Time { return now },
+		routeSupport: fixtureSupportedRoutes,
 		policyBinder: func(_ context.Context, _ ProjectContext) PolicyEvaluator {
 			return func(id, _ string) PolicyDecision {
 				if id == "local-db" {
@@ -412,9 +411,9 @@ func TestSnapshotForBindsPolicyOnce(t *testing.T) {
 			platform: "macos",
 			lookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
 		},
-		ttl:               time.Minute,
-		now:               func() time.Time { return time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC) },
-		connectionSupport: func(string, Connection) bool { return true },
+		ttl:          time.Minute,
+		now:          func() time.Time { return time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC) },
+		routeSupport: fixtureSupportedRoutes,
 		policyBinder: func(_ context.Context, _ ProjectContext) PolicyEvaluator {
 			binds++
 			return func(string, string) PolicyDecision {
@@ -628,9 +627,8 @@ func TestCredentialStoreConnectionModeDoesNotExpandActionConnections(t *testing.
 			platform: "macos",
 			lookPath: func(string) (string, error) { return "/usr/local/bin/gh", nil },
 		},
-		ttl:               time.Minute,
-		now:               func() time.Time { return now },
-		connectionSupport: defaultConnectionSupport,
+		ttl: time.Minute,
+		now: func() time.Time { return now },
 	}
 	resolution, unmet := probeService.ResolveAction(
 		context.Background(),

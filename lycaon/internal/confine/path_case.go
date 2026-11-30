@@ -106,7 +106,7 @@ func atOrUnderExact(path, root string) bool {
 	if root == "/" {
 		return strings.HasPrefix(path, "/")
 	}
-	return strings.HasPrefix(path, root+"/")
+	return len(path) > len(root) && path[len(root)] == '/' && strings.HasPrefix(path, root)
 }
 
 // normalizeForCompare cleans paths for identity checks.

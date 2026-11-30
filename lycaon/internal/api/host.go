@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/egress"
@@ -14,6 +15,7 @@ import (
 func (s *Activity) handleGetHost(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, wire.HostInfo{
 		HostID:          s.hostIdentity.HostID,
+		BootID:          actionoutcome.BootID(),
 		HostPublicKey:   s.hostIdentity.EncodedPublicKey(),
 		ProductVersion:  version.Version,
 		ContractVersion: contractVersion,

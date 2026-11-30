@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -58,7 +59,7 @@ func FindOversizedChunks(messages []ContextMessage, cfg CompactionConfig, bindin
 		if i >= protectedStart {
 			continue
 		}
-		if m.CompactionCheckpoint {
+		if m.CompactionCheckpoint || messageview.IsCompactionSummary(m.ContentParts) {
 			continue
 		}
 		if m.CompactedChunk != nil && m.CompactedChunk.CompactedTokens < m.CompactedChunk.OriginalTokens {

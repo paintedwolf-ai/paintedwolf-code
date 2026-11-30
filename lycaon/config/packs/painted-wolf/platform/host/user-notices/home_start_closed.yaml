@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+title: This Home submission is closed
+message: The submission was stopped or its chat or project was removed.
+suggested_action: Start a new chat from Home.
+scenarios:
+  - id: default
+    vars: {}

@@ -9,28 +9,32 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestValidateAttachedWriteRootsRefusesStateAncestorWithoutMutation(t *testing.T) {
+func TestValidateAttachedWriteRootsAcceptsStateAncestorsWithoutMutation(t *testing.T) {
 	safe := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(safe, "state"))
 	roots := []string{safe, string(filepath.Separator)}
-	err := ValidateAttachedWriteRoots(roots)
-	if err == nil || err.Code != WriteRootCodeContainsState {
-		t.Fatalf("state ancestor root was admitted: %v", err)
+	if err := ValidateAttachedWriteRoots(roots); err != nil {
+		t.Fatalf("state ancestor root was refused: %v", err)
 	}
 	if roots[0] != safe || roots[1] != string(filepath.Separator) {
 		t.Fatalf("ValidateAttachedWriteRoots mutated roots: %v", roots)
 	}
 }
 
-func TestValidateAttachedWriteRootsRefusesAliasOfStateAncestor(t *testing.T) {
-	home, err := os.UserHomeDir()
-	testutil.FailErr(t, "resolve home", err)
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "fixture-state"))
+func TestValidateAttachedWriteRootsKeepsDirectStateEditorOnly(t *testing.T) {
+	home := t.TempDir()
+	state := filepath.Join(home, "fixture-state")
+	inside := filepath.Join(state, "private")
+	testutil.FailErr(t, "create synthetic state", os.MkdirAll(inside, 0o700))
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "off")
 	link := filepath.Join(t.TempDir(), "root")
-	testutil.FailErr(t, "create symlink", os.Symlink(home, link))
+	testutil.FailErr(t, "create state directory alias", os.Symlink(inside, link))
 
-	if err := ValidateAttachedWriteRoots([]string{link}); err == nil || err.Code != WriteRootCodeContainsState {
-		t.Fatalf("state ancestor alias admitted: %v", err)
+	for _, path := range []string{state, inside, link} {
+		if err := ValidateAttachedWriteRoots([]string{path}); err == nil || err.Code != WriteRootCodeSecretStore {
+			t.Fatalf("direct state root %q was admitted: %v", path, err)
+		}
 	}
 }
 
@@ -41,7 +45,7 @@ func TestValidateAttachedWriteRootsAllowsSafeRoot(t *testing.T) {
 	}
 }
 
-// Store ancestors retain their exact-path floors; state ancestors cannot be roots.
+// Reviewed ancestors retain the exact-path floors for state and credentials.
 func TestValidateGrantedWriteRootsLane(t *testing.T) {
 	SetCredentialStorePathsSource(func() []string { return credentialStorePathFixture })
 	t.Cleanup(func() { SetCredentialStorePathsSource(nil) })
@@ -55,9 +59,13 @@ func TestValidateGrantedWriteRootsLane(t *testing.T) {
 	if err := ValidateAttachedWriteRoots([]string{dockerParent}); err != nil {
 		t.Fatalf("attached store ancestor refused: %v", err)
 	}
-	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "fixture-state"))
-	if err := ValidateGrantedWriteRoots([]string{home}); err == nil || err.Code != WriteRootCodeContainsState {
-		t.Fatalf("state ancestor grant admitted: %v", err)
+	state := filepath.Join(home, ".config", "fixture-state")
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	if err := ValidateGrantedWriteRoots([]string{home}); err != nil {
+		t.Fatalf("reviewed state ancestor refused: %v", err)
+	}
+	if err := ValidateGrantedWriteRoots([]string{state}); err == nil || err.Code != WriteRootCodeControlPlane {
+		t.Fatalf("state directory should require an exact file: %v", err)
 	}
 
 	link := filepath.Join(t.TempDir(), "store")
@@ -72,11 +80,11 @@ func TestValidateEffectiveWriteRootsRefusesStateAncestors(t *testing.T) {
 	testutil.FailErr(t, "resolve home", err)
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "fixture-state"))
 	for _, root := range []string{home, string(filepath.Separator)} {
-		if err := validateEffectiveWriteRoots([]string{root}); err == nil || err.Code != WriteRootCodeContainsState {
+		if err := validateEffectiveWriteRoots([]string{root}, nil); err == nil || err.Code != WriteRootCodeContainsState {
 			t.Fatalf("state ancestor %s admitted: %v", root, err)
 		}
 	}
-	if err := validateEffectiveWriteRoots([]string{"relative"}); err == nil {
+	if err := validateEffectiveWriteRoots([]string{"relative"}, nil); err == nil {
 		t.Fatal("relative root accepted")
 	}
 }

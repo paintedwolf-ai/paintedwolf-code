@@ -205,7 +205,7 @@ func assertPathDenialPreflights(
 	tctxWrite := toolCtx
 	checkErr("preflightWriteRoot", exec.Boundary.preflightWriteRoot(t.Context(), "command", writeArgs, &tctxWrite), wantWriteCode)
 
-	_, redirectErr := exec.Boundary.ReviewRedirectRoot(t.Context(), toolCtx, ">", filepath.Join(target, "file.txt"), target)
+	_, redirectErr := exec.Boundary.ReviewRedirectRoot(t.Context(), toolCtx, "redirect-effect", ">", filepath.Join(target, "file.txt"), target)
 	if !wantRuleFields {
 		checkErr("ReviewRedirectRoot", redirectErr, wantWriteCode)
 	} else if refusal, ok := guidance.RefusalFromError(redirectErr); !ok || refusal.Code() != wantWriteCode {

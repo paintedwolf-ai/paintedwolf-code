@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 // LaunchKind identifies process purpose.
@@ -25,11 +26,17 @@ const (
 
 // LaunchPlan carries mandatory process authority and attribution.
 type LaunchPlan struct {
-	Kind        LaunchKind
-	Subject     string
-	Confinement *confine.Confinement
-	Environment EnvironmentMode
-	ExtraEnv    []string
+	// PrepareStage verifies a stage immediately before the native helper releases its target.
+	// The returned acknowledgement runs only after the target exec is confirmed.
+	PrepareStage func(context.Context, int) (confine.ProcessDelivery, error)
+	Kind         LaunchKind
+	Subject      string
+	Confinement  *confine.Confinement
+	ActionLease  *confine.ActionLease
+	Environment  EnvironmentMode
+	ExtraEnv     []string
+	// ManagedGitSSHSocket selects the per-launch SSH helper service in proxy-only Git launches.
+	ManagedGitSSHSocket string
 	// TrustedEnvironment is the program's host-built starting environment.
 	// AgentLaunchOptions uses it to distinguish host plumbing from exports.
 	TrustedEnvironment []string
@@ -99,6 +106,12 @@ func (p LaunchPlan) WithExtraEnv(entries ...string) LaunchPlan {
 	return p
 }
 
+// WithManagedGitSSHSocket binds the final Git SSH overlay to a per-launch service socket.
+func (p LaunchPlan) WithManagedGitSSHSocket(socket string) LaunchPlan {
+	p.ManagedGitSSHSocket = strings.TrimSpace(socket)
+	return p
+}
+
 // HostLaunch identifies a host-managed maintenance process.
 func HostLaunch(subject string) LaunchPlan {
 	return LaunchPlan{Kind: LaunchHostInternal, Subject: strings.TrimSpace(subject)}
@@ -127,6 +140,13 @@ func OCREngineLaunch(confinement *confine.Confinement) LaunchPlan {
 // ScratchDirEnv names the session scratch folder in an agent process's environment.
 const ScratchDirEnv = "SCRATCH_DIR"
 
+// ScratchEnv names a session's scratch folder and gives programs its private
+// temporary folder.
+func ScratchEnv(sessionScratch string) []string {
+	temp := enginepaths.ProgramTempUnder(sessionScratch)
+	return []string{ScratchDirEnv + "=" + sessionScratch, "TMPDIR=" + temp, "TMP=" + temp, "TEMP=" + temp}
+}
+
 // AgentLaunch starts a confined agent process.
 func AgentLaunch(kind LaunchKind, subject string, confinement *confine.Confinement) LaunchPlan {
 	plan := LaunchPlan{Kind: kind, Subject: strings.TrimSpace(subject), Confinement: confinement}
@@ -134,8 +154,7 @@ func AgentLaunch(kind LaunchKind, subject string, confinement *confine.Confineme
 		plan.Environment = EnvironmentReduced
 	}
 	if confinement != nil && strings.TrimSpace(confinement.Workspaces.SessionScratch) != "" {
-		scratch := confinement.Workspaces.SessionScratch
-		plan.ExtraEnv = []string{ScratchDirEnv + "=" + scratch, "TMPDIR=" + scratch, "TMP=" + scratch, "TEMP=" + scratch}
+		plan.ExtraEnv = ScratchEnv(confinement.Workspaces.SessionScratch)
 	}
 	return plan
 }

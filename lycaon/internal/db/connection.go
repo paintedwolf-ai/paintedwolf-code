@@ -27,7 +27,7 @@ const (
 	writerOpenConns   = 1
 	readerOpenConns   = 8
 	// Commit acknowledgement covers the WAL sync, including editor receipts.
-	writerDSNQuery = "_txlock=immediate&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=synchronous(full)"
+	writerDSNQuery = "_txlock=immediate&_pragma=secure_delete(on)&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=synchronous(full)"
 	readerDSNQuery = "mode=ro&_pragma=query_only(on)&_pragma=foreign_keys(on)&_pragma=ignore_check_constraints(off)&_pragma=busy_timeout(10000)"
 )
 
@@ -130,6 +130,10 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 		_ = writer.Close()
 		return nil, ClassifyStoreFailure(err)
 	}
+	if err := initializeHomeStartStoreID(ctx, writer); err != nil {
+		_ = writer.Close()
+		return nil, ClassifyStoreFailure(fmt.Errorf("initialize Home start store identity: %w", err))
+	}
 
 	if created {
 		if err := os.Chmod(dbPath, defaultDBFileMode); err != nil { // #nosec G703 -- local SQLite store path
@@ -222,7 +226,7 @@ func ClassifyStoreFailure(err error) error {
 func openWriter(ctx context.Context, dbPath string, opts StoreOptions) (*sql.DB, error) {
 	query := writerDSNQuery
 	if opts.FastTestSync {
-		query = "_txlock=immediate&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=synchronous(normal)&_pragma=temp_store(memory)&_pragma=cache_size(-2000)"
+		query = "_txlock=immediate&_pragma=secure_delete(on)&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=synchronous(normal)&_pragma=temp_store(memory)&_pragma=cache_size(-2000)"
 	}
 	dsn := fileDSN(dbPath, query)
 	sqlDB, err := openCounted(dsn, opts.CommitObserver)

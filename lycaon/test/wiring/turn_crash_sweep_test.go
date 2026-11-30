@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -241,11 +242,20 @@ func rowsOf(t *testing.T, dump storeDump, table string) []map[string]any {
 // checkCrashRun holds a crashed store to P1 against the uninterrupted reference.
 func checkCrashRun(t *testing.T, run, reference crashRun) {
 	t.Helper()
+	orphan := unpublishedCrashRows(t, run.crashed)
 	for table, rows := range run.crashed {
 		if _, ok := reclaimedTables[table]; ok {
 			continue
 		}
 		for key := range rows {
+			if orphan[table][key] {
+				_, first := run.boot1[table][key]
+				_, second := run.boot2[table][key]
+				if first || second {
+					t.Errorf("unpublished %s row %s remains after boot (first: %t, second: %t)", table, key, first, second)
+				}
+				continue
+			}
 			if _, ok := run.boot1[table][key]; !ok {
 				t.Errorf("acknowledged %s row %s is gone after boot", table, key)
 			}
@@ -493,7 +503,9 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	testutil.FailErr(t, "record session", os.WriteFile(filepath.Join(dir, crashSession), []byte(sess.ID), 0o600))
 	settleProjectWatch(t, project, func() {
-		testutil.FailErr(t, "admit project roots before arming", h.Sessions.Manager.ToolContext.CredentialFiles.EnsureProject(t.Context(), sess.ProjectID))
+		credentials := h.Sessions.Manager.ToolContext.CredentialFiles
+		credentials.Start(sess.ProjectID)
+		testutil.FailErr(t, "index project roots before arming", credentials.Await(t.Context(), tools.CredentialWait{ProjectID: sess.ProjectID}))
 	})
 	tracer.armed.Store(true)
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Read the notes.")
@@ -551,7 +563,9 @@ func settleProjectWatch(t *testing.T, project string, ensureWatch func()) {
 // runBootChild boots the host left on dir twice, as the engine's next two
 // starts would, and writes the store after each and the prompt after the second.
 func runBootChild(t *testing.T, dir string) {
-	writeCrashJSON(t, filepath.Join(dir, crashKilled), dumpStore(t, filepath.Join(dir, crashStore)))
+	crashed := dumpStore(t, filepath.Join(dir, crashStore))
+	writeCrashJSON(t, filepath.Join(dir, crashKilled), crashed)
+	staging := crashed["source_manifest_staging"]
 	// Settled recovery entries are logged at debug.
 	t.Setenv("LYCAON_LOG_LEVEL", "debug")
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
@@ -559,9 +573,19 @@ func runBootChild(t *testing.T, dir string) {
 	t.Setenv("LYCAON_STORE_RETENTION", "0")
 	boot := func(name, dump string) {
 		t.Run(name, func(t *testing.T) {
-			h := BuildForTestAt(t, dir, WithLLMClient(crashTurnScript()))
+			opts := []Option{WithLLMClient(crashTurnScript())}
+			var stagingDeletes chan struct{}
+			if dump == crashBoot1 && len(staging) > 0 {
+				// The crashed turn's staging belongs to the background snapshot sweep.
+				stagingDeletes = make(chan struct{}, 1)
+				opts = append(opts, observeCrashStagingDeletes(stagingDeletes))
+			}
+			h := BuildForTestAt(t, dir, opts...)
 			h.Start(t)
 			waitForOutboxDrained(t, h)
+			if stagingDeletes != nil {
+				waitForCrashStaging(t, h, staging, stagingDeletes)
+			}
 			if dump == crashBoot2 {
 				writeCrashJSON(t, filepath.Join(dir, crashPrompt), assembledPrompt(t, h, dir))
 			}

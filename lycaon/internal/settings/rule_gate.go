@@ -43,7 +43,7 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 	layers := EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref)
 
 	// The path resolver applies the same predicate, so no card offers what it refuses.
-	if res := controlPlaneDenyResult(action); res != nil {
+	if res := controlPlaneDenyResult(ctx, action); res != nil {
 		return res, nil
 	}
 
@@ -55,10 +55,11 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 	}
 
 	promptsDisabled := confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk)
-	if promptsDisabled && !g.sharedTempWriteNeedsReview(action, cfg.Grants) {
+	if promptsDisabled {
 		return &hitl.ApprovalResult{}, nil
 	}
-	facts, citation, matchedRules := g.factsForAction(action, cfg, layers)
+	uncovered := withoutReviewedControlPlaneReads(ctx, action)
+	facts, citation, matchedRules := g.factsForAction(uncovered, cfg, layers)
 	verdict, decision := gate.Evaluate(facts, cfg.Posture)
 	res := &hitl.ApprovalResult{DetectionCitation: citation}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
@@ -66,7 +67,7 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 		return res, nil
 	}
 	res.Decision = decision
-	res.FileAccess = g.currentActionFileAccess(action)
+	res.FileAccess = g.currentActionFileAccess(uncovered)
 	res.MatchedRules = matches
 	res.HostResourceApproval = hostResourceAskPending(g, cfg, layers, action)
 	if !facts.Leased && g.grants != nil && g.grants.hasExactActionSet(action.Scope.ChatSession()) {
@@ -423,7 +424,7 @@ func IsPathMutatingTool(tool string) bool {
 
 // controlPlaneDenyResult blocks a declared path inside the host's own state
 // tree. Command tools declare no paths here; confinement answers for them.
-func controlPlaneDenyResult(action hitl.ProposedAction) *hitl.ApprovalResult {
+func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hitl.ApprovalResult {
 	if IsCommandToolName(action.Invocation.Tool) && action.Invocation.NativePathTargets == nil {
 		return nil
 	}
@@ -435,6 +436,9 @@ func controlPlaneDenyResult(action hitl.ProposedAction) *hitl.ApprovalResult {
 		}
 		path := strings.TrimSpace(f)
 		if !filepath.IsAbs(path) {
+			continue
+		}
+		if !pathWrite && exactControlPlaneRead(ctx, path) {
 			continue
 		}
 		if confine.ControlPlanePathDenied(path, pathWrite, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot) {

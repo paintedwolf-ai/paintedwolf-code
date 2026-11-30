@@ -45,6 +45,7 @@ func TestEffectPermitMigrationRefusesUnknownAuthorityShapes(t *testing.T) {
 		"unknown native marker":     `{"native_arguments_representation":"future"}`,
 		"native marker null":        `{"native_arguments_representation":null}`,
 		"unknown kind":              strings.Replace(retainedOnceFixture, `"socket_permit"`, `"future_permit"`, 1),
+		"new control-plane permit":  strings.Replace(retainedOnceFixture, `"socket_permit"`, `"control_plane_permit"`, 1),
 		"unknown field":             strings.Replace(retainedOnceFixture, `"kind":"socket_permit"`, `"kind":"socket_permit","future_grant":true`, 1),
 		"native identity":           strings.Replace(retainedOnceFixture, `"kind":"socket_permit"`, `"kind":"socket_permit","execution_id":"child"`, 1),
 		"empty new identity":        strings.Replace(retainedOnceFixture, `"kind":"socket_permit"`, `"kind":"socket_permit","execution_id":""`, 1),

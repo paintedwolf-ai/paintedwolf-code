@@ -38,7 +38,7 @@ function snapshot(over: Partial<BriefingSnapshot> = {}): BriefingSnapshot {
   return {
     profile_id: "tool_activity", profile_version: "1", target_key: "card", scope_fingerprint: "card", target: {},
     cache_epoch: "1", revision: "1", status: "idle", pending_sections: [], outcome: { state: "unknown" },
-    error_code: "", error_message: "", ...over,
+    section_failures: [], error_code: "", error_message: "", ...over,
   };
 }
 

@@ -30,9 +30,10 @@ const (
 // Functions share their enclosing program exit control. Parallel jobs retain
 // their own status control; they never race this sequential state.
 type StatusControl struct {
-	latch  *OutcomeLatch
-	status int
-	exited bool
+	latch      *OutcomeLatch
+	status     int
+	comparison bool
+	exited     bool
 }
 
 func NewStatusControl(latch *OutcomeLatch) (*StatusControl, error) {
@@ -70,6 +71,7 @@ func (s *StatusControl) Record(executionID string, result toolcontract.ProducerR
 	err := s.latch.Record(executionID, result, requiredInputComplete)
 	if stop, stopped := s.latch.Stop(); stopped {
 		s.status = stop.Result.Status
+		s.comparison = false
 		if s.status < 0 || s.status > 255 {
 			s.status = 2
 		}
@@ -82,7 +84,9 @@ func (s *StatusControl) Record(executionID string, result toolcontract.ProducerR
 		return nil
 	}
 	s.status = result.Status
+	s.comparison = result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication
 	if _, stopped := s.latch.Stop(); !stopped && negated {
+		s.comparison = false
 		if s.status == 0 {
 			s.status = 1
 		} else {
@@ -92,12 +96,22 @@ func (s *StatusControl) Record(executionID string, result toolcontract.ProducerR
 	return nil
 }
 
+func (s *StatusControl) producerResult() toolcontract.ProducerResult {
+	result := ordinaryResult(s.status)
+	if s.comparison {
+		result.PublicationEligible = true
+		result.PublicationBasis = toolcontract.NativeComparisonPublication
+	}
+	return result
+}
+
 // Negate applies a statement-level ! to a compound command's ordinary status.
 // Host stops and explicit exit are never inverted.
 func (s *StatusControl) Negate() {
 	if _, stopped := s.latch.Stop(); stopped || s.exited {
 		return
 	}
+	s.comparison = false
 	if s.status == 0 {
 		s.status = 1
 	} else {
@@ -118,6 +132,7 @@ func (s *StatusControl) Exit(status int) error {
 		return &StatusOperandError{Value: status}
 	}
 	s.status = status
+	s.comparison = false
 	s.exited = true
 	return nil
 }
@@ -130,12 +145,13 @@ func (s *StatusControl) ResumeForTrap() {
 
 // RestoreAfterTrap restores the pre-trap exit status and exited flag when the
 // EXIT trap handler did not invoke exit itself.
-func (s *StatusControl) RestoreAfterTrap(status int, exited bool) {
+func (s *StatusControl) RestoreAfterTrap(before StatusControl) {
 	if _, stopped := s.latch.Stop(); stopped {
 		return
 	}
-	s.status = status
-	s.exited = exited
+	s.status = before.status
+	s.comparison = before.comparison
+	s.exited = before.exited
 }
 
 // StatusOperandError is a builtin usage error (status2), never modulo wrapping.

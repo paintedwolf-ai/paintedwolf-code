@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -128,7 +129,7 @@ func TestJqEditEnforcesConversationalReadBasisAndRebase(t *testing.T) {
 	h := newHarness(t, map[string]string{"settings.json": initial})
 	ledger := h.tc.Source.SourceLedger.(*sourceledger.Store)
 	proj := project.Project{ID: "p1", Roots: []project.Root{{ID: "r1", Path: h.root}}}
-	store := editordoc.NewStore(ledger.LedgerDB())
+	store := editordoctest.NewStore(ledger.LedgerDB())
 	svc := editordoc.New(store, ledger, ledger.History, jqFixedRoots{p: &proj})
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	h.tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject

@@ -67,3 +67,28 @@ func TestUseDebounceDeliversPendingBurstsAcrossTheSwap(t *testing.T) {
 		t.Fatalf("restored delay = %v, want %v", got, previous)
 	}
 }
+
+func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
+	dir := t.TempDir()
+	prior := CurrentEpoch(dir)
+	d := newDebouncer(time.Hour)
+	var delivered Event
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) { delivered = ev }))
+
+	d.NotifyWorktree(t.Context(), dir, []string{"first.txt"}, SourceWatcher)
+	done := PublicationAfter(dir, prior)
+	if done == nil {
+		t.Fatal("accepted burst has no publication")
+	}
+	missed := Advance(dir)
+	d.NotifyWorktree(t.Context(), dir, []string{"later.txt"}, SourceWatcher)
+	d.FlushForTest(t.Context())
+	if delivered.WorktreeEpoch != missed.Value+1 || delivered.ContiguousAfter(prior) {
+		t.Fatalf("burst %+v claimed the unobserved generation %d", delivered, missed.Value)
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("the delivered burst did not settle its publication")
+	}
+}

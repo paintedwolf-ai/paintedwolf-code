@@ -74,10 +74,10 @@ func TestContentApplyWireUsesRedactedProjectionAndKeepsExactPlan(t *testing.T) {
 		return strings.ReplaceAll(value, secret, "[REDACTED]")
 	})
 	t.Cleanup(func() { observability.SetCaptureRedactor(nil) })
-	before := "old " + secret
+	before := "XXX\npublic separator\nkeep this line\n"
 	plan, err := CompileContentApplyPlan(ContentApplyPayload{
 		Tool: "write-" + secret, Path: "notes-" + secret,
-		Before: &before, After: "new " + secret,
+		Before: &before, After: "new " + secret + "\npublic separator\nchange the last line\n",
 	})
 	if err != nil {
 		t.Fatalf("compile content apply plan: %v", err)
@@ -98,6 +98,24 @@ func TestContentApplyWireUsesRedactedProjectionAndKeepsExactPlan(t *testing.T) {
 		t.Fatalf("marshal content apply projection: %v", err)
 	}
 	exposure.Absent(t, string(raw), secret)
+	if projection == nil || len(projection.Hunks) != 2 {
+		t.Fatal("expected two independently reviewable edits")
+	}
+	reviewed := projection.Hunks[0]
+	if strings.TrimSuffix(reviewed.Before, "\n") != "XXX" || strings.TrimSuffix(reviewed.After, "\n") != "new [REDACTED]" {
+		t.Fatal("review did not show the screened replacement")
+	}
+	restored, err := contentApplyPlanFromMap(stored)
+	if err != nil {
+		t.Fatalf("restore authoritative plan: %v", err)
+	}
+	composed, err := restored.Compose(api.ContentApplyApprovePartial, []string{reviewed.ID})
+	if err != nil {
+		t.Fatalf("compose reviewed hunk: %v", err)
+	}
+	if composed != "new "+secret+"\npublic separator\nkeep this line\n" {
+		t.Fatal("partial approval changed bytes outside the selected edit or applied its display text")
+	}
 	afterProjection, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatalf("marshal exact content apply plan after projection: %v", err)

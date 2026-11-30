@@ -35,6 +35,37 @@ func factsFromOffered(t *testing.T, offered []string, webSearch bool) map[string
 	return reader.Facts()
 }
 
+func TestCommandParkFactFollowsProfileAndRequestSchema(t *testing.T) {
+	t.Parallel()
+	offered := []string{"command", "wait"}
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+	for _, profile := range profiles {
+		reader, err := prompts.DeclaredReader(nil, profile.ID)
+		testutil.FailErr(t, "DeclaredReader", err)
+		facts := reader.Facts()
+		want := facts["profile_has_command"] == true && facts["profile_has_wait"] == true &&
+			slices.Contains(profile.WaitConditions, "process_done")
+		if got := facts["profile_can_park_command"]; got != want {
+			t.Errorf("profile %q park fact = %v, want %v", profile.ID, got, want)
+		}
+	}
+	if got := factsFromOffered(t, offered, false)["profile_can_park_command"]; got != false {
+		t.Errorf("profile without wait conditions park fact = %v, want false", got)
+	}
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{
+		ID: "worker", Tools: map[string]bool{"command": true, "wait": true},
+		WaitConditions: []string{"process_done"},
+	}}}, prompts.TurnProjection{
+		ProfileID: "worker", Plan: toolsurface.Compile(offered, nil), Offered: offered,
+		ProjectedSchemas: map[string]map[string]any{"command": {"type": "object"}},
+	})
+	testutil.FailErr(t, "NewReader", err)
+	if got := reader.Facts()["profile_can_park_command"]; got != false {
+		t.Errorf("request schema without until_complete park fact = %v, want false", got)
+	}
+}
+
 func TestHTTPActionVarsFollowOfferedTools(t *testing.T) {
 	t.Parallel()
 	vars := factsFromOffered(t, []string{"read", "wait"}, true)

@@ -33,11 +33,11 @@ func vendorBundle(t *testing.T, names ...string) (linkDir, realDir string) {
 func serviceForPath(t *testing.T, def Definition, searchDirs []string) *Service {
 	t.Helper()
 	service := &Service{
-		defs:              []Definition{def},
-		env:               discoveryEnvironment{platform: "macos", stat: os.Stat},
-		ttl:               time.Minute,
-		now:               func() time.Time { return time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC) },
-		connectionSupport: func(string, Connection) bool { return true },
+		defs:         []Definition{def},
+		env:          discoveryEnvironment{platform: "macos", stat: os.Stat},
+		ttl:          time.Minute,
+		now:          func() time.Time { return time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC) },
+		routeSupport: fixtureSupportedRoutes,
 	}
 	service.env.lookPath = lookPathIn(searchDirs, os.Stat)
 	return service
@@ -186,11 +186,11 @@ func TestResolvedPathDrivesDiscovery(t *testing.T) {
 	exec.SetResolvedPathSource(func() string { return resolved })
 	t.Cleanup(func() { exec.SetResolvedPathSource(nil) })
 	service := &Service{
-		defs:              []Definition{execDef("vendor", "vtool")},
-		env:               discoveryEnvironment{platform: "macos", stat: os.Stat, lookPath: resolvedLookPath},
-		ttl:               time.Minute,
-		now:               func() time.Time { return time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC) },
-		connectionSupport: func(string, Connection) bool { return true },
+		defs:         []Definition{execDef("vendor", "vtool")},
+		env:          discoveryEnvironment{platform: "macos", stat: os.Stat, lookPath: resolvedLookPath},
+		ttl:          time.Minute,
+		now:          func() time.Time { return time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC) },
+		routeSupport: fixtureSupportedRoutes,
 	}
 	service.cache = catalogruntime.NewSnapshotCacheWithClock(service.ttl, cloneSnapshot, service.now)
 

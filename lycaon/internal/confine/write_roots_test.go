@@ -45,9 +45,16 @@ func TestPathWithinRootsSymlinkParity(t *testing.T) {
 	}
 }
 
-func TestFilesystemRootCannotBecomeWriteAuthority(t *testing.T) {
-	roots, err := confine.WriteRootsForBoundary("", []string{"/"}, nil, "")
-	if err == nil || roots != nil {
-		t.Fatalf("filesystem root admitted: roots=%v error=%v", roots, err)
+func TestExplicitFilesystemRootKeepsTheStateFloor(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	root := string(filepath.Separator)
+	c := confine.Confinement{GrantedWriteRoots: []string{root}}
+	boundary := confine.BoundaryOf(&c)
+	if !boundary.Applied || !confine.PathWithinRoots(state, boundary.WriteRoots) {
+		t.Fatalf("explicit filesystem root was not applied: %+v", boundary)
+	}
+	if got := boundary.Filesystem.Verdict(confine.AccessWrite, filepath.Join(state, "approvals.yaml")); got.Allowed || got.Layer != confine.FloorControlPlane {
+		t.Fatalf("filesystem root bypassed the state floor: %+v", got)
 	}
 }

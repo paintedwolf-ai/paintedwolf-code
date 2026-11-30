@@ -51,12 +51,13 @@ type EvaluationPorts struct {
 // stop and the bounded trace of every executed child. It never rewrites a
 // child owner's result; settlement and receipts stay with their owners.
 type ProgramOutcome struct {
-	Status   int
-	Exited   bool
-	Stop     *HostStop
-	Children []ChildRecord
-	Sources  []SourceRecord
-	Jobs     []string
+	Status     int
+	Comparison bool
+	Exited     bool
+	Stop       *HostStop
+	Children   []ChildRecord
+	Sources    []SourceRecord
+	Jobs       []string
 	// CPUTimeUnmeasured reports a time report that counted native
 	// operations, whose processor time the host does not attribute, as zero.
 	CPUTimeUnmeasured bool

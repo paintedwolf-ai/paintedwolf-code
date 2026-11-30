@@ -88,7 +88,7 @@ describe("BriefingSummary", () => {
 describe("snapshotSections", () => {
   const base: BriefingSnapshot = {
     profile_id: "tool_activity", profile_version: "1", target_key: "k", scope_fingerprint: "k", target: {}, cache_epoch: "1",
-    revision: "2", status: "pending", pending_sections: ["purpose", "change"], outcome: { state: "unknown" }, error_code: "", error_message: "",
+    revision: "2", status: "pending", pending_sections: ["purpose", "change"], outcome: { state: "unknown" }, section_failures: [], error_code: "", error_message: "",
     result: { summary: [{ section_id: "purpose", text: "Reused.", manifest_hash: "h", source: "summarizer", reused: true, provider_id: "", model: "", evidence_quality: [], created_at: "" }],
       evidence_ref: { project_id: "p", record_id: "r" } },
   };

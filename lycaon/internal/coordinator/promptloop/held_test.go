@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,9 +44,42 @@ func runHeldTestCall(loop *PromptLoop, call heldToolCall) toolInvocation {
 	)
 }
 
+func heldTestRegistry(t *testing.T) (*heldcall.Registry, <-chan string) {
+	t.Helper()
+	settled := make(chan string, 1)
+	held := heldcall.New(nil, func(_, handle string) { settled <- handle })
+	t.Cleanup(func() { testutil.FailErr(t, "close held calls", held.Close(context.WithoutCancel(t.Context()))) })
+	return held, settled
+}
+
+func heldHandoffResult(t *testing.T, run toolInvocation) heldcall.Result {
+	t.Helper()
+	var result heldcall.Result
+	testutil.FailErr(t, "decode held result", json.Unmarshal([]byte(run.content), &result))
+	if !result.Running || result.Handle == "" || result.Tool != "find" {
+		t.Fatalf("held result = %+v", result)
+	}
+	return result
+}
+
+func settledHeldResult(t *testing.T, held *heldcall.Registry, settled <-chan string, handle string) *heldcall.Settled {
+	t.Helper()
+	if got := testutil.Receive(t, "held call settles", settled); got != handle {
+		t.Fatalf("settled handle = %q, want %q", got, handle)
+	}
+	status, err := held.Status("s1", handle)
+	testutil.FailErr(t, "read settled held call", err)
+	if status.Settled == nil {
+		t.Fatalf("held call %q has no settled result: %+v", handle, status)
+	}
+	return status.Settled
+}
+
 func TestDetachableCallOutlivingItsBudgetReturnsAHandleAndKeepsRunning(t *testing.T) {
-	held := heldcall.New(nil, nil)
+	held, settled := heldTestRegistry(t)
 	release := make(chan struct{})
+	releaseCall := sync.OnceFunc(func() { close(release) })
+	defer releaseCall()
 	call := heldTestCall(func(ctx context.Context) toolInvocation {
 		select {
 		case <-release:
@@ -56,32 +90,21 @@ func TestDetachableCallOutlivingItsBudgetReturnsAHandleAndKeepsRunning(t *testin
 
 	run := runHeldTestCall(heldTestLoop(held), call)
 
-	var result heldcall.Result
-	if err := json.Unmarshal([]byte(run.content), &result); err != nil {
-		t.Fatalf("held result %q: %v", run.content, err)
-	}
-	if !result.Running || result.Handle != "held-1" || result.Tool != "find" {
-		t.Fatalf("held result = %+v", result)
-	}
-	if run.captures.process == nil || !run.captures.process.Running || run.captures.process.Handle != "held-1" || run.captures.ownerRef != "held-1" {
+	result := heldHandoffResult(t, run)
+	if run.captures.process == nil || !run.captures.process.Running || run.captures.process.Handle != result.Handle || run.captures.ownerRef != result.Handle {
 		t.Fatalf("held call did not carry its handle on the result: %+v", run.captures)
 	}
 	if !run.invoked || !run.succeeded() {
 		t.Fatalf("a handoff is a completed call: invoked=%t succeeded=%t", run.invoked, run.succeeded())
 	}
-	if known, running := held.State("s1", "held-1"); !known || !running {
+	if known, running := held.State("s1", result.Handle); !known || !running {
 		t.Fatalf("held state = known:%t running:%t", known, running)
 	}
 
-	close(release)
-	var status heldcall.Status
-	testutil.WaitFor(t, "the held call settles", func() bool {
-		var err error
-		status, err = held.Status("s1", "held-1")
-		return err == nil && status.Settled != nil
-	})
-	if status.Settled.Content != `{"results":["a.rs"]}` {
-		t.Fatalf("settled content = %q", status.Settled.Content)
+	releaseCall()
+	final := settledHeldResult(t, held, settled, result.Handle)
+	if final.Content != `{"results":["a.rs"]}` {
+		t.Fatalf("settled content = %q", final.Content)
 	}
 }
 
@@ -102,8 +125,10 @@ func TestDetachableCallInsideItsBudgetReturnsItsOwnResult(t *testing.T) {
 }
 
 func TestHeldCallSettlesWithTheOutcomeOfItsOwnResult(t *testing.T) {
-	held := heldcall.New(nil, nil)
+	held, settled := heldTestRegistry(t)
 	release := make(chan struct{})
+	releaseCall := sync.OnceFunc(func() { close(release) })
+	defer releaseCall()
 	call := heldTestCall(func(context.Context) toolInvocation {
 		<-release
 		return toolInvocation{
@@ -111,16 +136,11 @@ func TestHeldCallSettlesWithTheOutcomeOfItsOwnResult(t *testing.T) {
 			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode("SURVEY_GLOB_INVALID"),
 		}
 	})
-	runHeldTestCall(heldTestLoop(held), call)
-	close(release)
+	result := heldHandoffResult(t, runHeldTestCall(heldTestLoop(held), call))
+	releaseCall()
 
-	var status heldcall.Status
-	testutil.WaitFor(t, "the held call settles", func() bool {
-		var err error
-		status, err = held.Status("s1", "held-1")
-		return err == nil && status.Settled != nil
-	})
-	if status.Settled.Outcome != api.ToolResultOutcomeRejected || len(status.Settled.Facts.Codes) != 1 {
-		t.Fatalf("settled = %+v, want the rejection and its code", status.Settled)
+	final := settledHeldResult(t, held, settled, result.Handle)
+	if final.Outcome != api.ToolResultOutcomeRejected || len(final.Facts.Codes) != 1 || final.Facts.Codes[0] != "SURVEY_GLOB_INVALID" {
+		t.Fatalf("settled = %+v, want the rejection and its code", final)
 	}
 }

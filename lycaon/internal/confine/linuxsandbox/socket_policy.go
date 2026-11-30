@@ -112,7 +112,7 @@ func (n Network) decideUnix(r SocketRequest) Decision {
 		// Abstract names belong to the sandbox's own network namespace.
 		return Decision{Action: Perform}
 	case r.Op == OpBind:
-		if n.sessionSocket(r) {
+		if n.sessionSocketRoot(r) != "" {
 			return Decision{Action: SessionSocket}
 		}
 		return refuse("network-bind", r.Unix)
@@ -140,14 +140,31 @@ func (n Network) decideUnix(r SocketRequest) Decision {
 			return Decision{Action: Perform, SocketFD: grant.FD}
 		}
 	}
-	if n.sessionSocket(r) {
+	if n.sessionSocketRoot(r) != "" {
 		return Decision{Action: SessionSocket}
 	}
 	return refuse("network-outbound", r.Unix)
 }
 
-func (n Network) sessionSocket(r SocketRequest) bool {
-	return n.SessionSocketRoot != "" && !r.HostSocket && (r.Stream || r.Seqpacket) && strings.HasPrefix(filepath.Clean(r.Unix), n.SessionSocketRoot+"/")
+func (n Network) sessionSocketRoot(r SocketRequest) string {
+	if n.SessionSocketRoot == "" || r.HostSocket || (!r.Stream && !r.Seqpacket) {
+		return ""
+	}
+	path := filepath.Clean(r.Unix)
+	if strings.HasPrefix(path, n.SessionSocketRoot+"/") {
+		return n.SessionSocketRoot
+	}
+	for _, endpoint := range KnownDelegatedEndpoints() {
+		if endpoint.Path == path {
+			return ""
+		}
+	}
+	for _, root := range n.ReviewedSocketRoots {
+		if strings.HasPrefix(path, root+"/") {
+			return root
+		}
+	}
+	return ""
 }
 
 func (n Network) decideOutbound(r SocketRequest) Decision {

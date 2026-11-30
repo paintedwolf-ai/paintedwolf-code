@@ -190,8 +190,10 @@ func observeBackgroundOutput(
 				Running:                out.Running,
 				TerminationReason:      string(terminationReason),
 				Refusals:               refusals,
+				GitTransports:          confinement.GitTransports(),
 			},
 		)
+		stamped.Observation = confinement.MergedObservation(stamped.Observation)
 		report.BoundaryRefusal = string(stamped.Attribution)
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.Facts = tools.ApplyRefusalFacts(tctx.Effects.Out.Facts, stamped)
@@ -228,8 +230,9 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 	if err != nil {
 		return "", fmt.Errorf("command_stop encode: %w", err)
 	}
+	// The job's completion still delivers refusals this result does not show.
 	if out.ExitCode != nil {
-		t.Registry.Observe(tctx.Identity.SessionID, handle)
+		t.Registry.ObserveStopResult(tctx.Identity.SessionID, handle)
 	}
 	return string(encoded), nil
 }

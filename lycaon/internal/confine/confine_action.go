@@ -54,6 +54,9 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 		// Rebinding would detach the existing action's descendants.
 		return nil, fmt.Errorf("confinement is already bound to an action")
 	}
+	if err := c.bindControlPlaneAccess(cmd); err != nil {
+		return nil, err
+	}
 	if err := lease.bindSockets(c); err != nil {
 		return nil, err
 	}
@@ -74,6 +77,13 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 	lease.line = line
 	c.lineage = line
 	c.LineageID = string(line.ID())
+	if cmd.SessionID != "" && cmd.ProjectID != "" && cmd.ProjectID == c.ProjectID {
+		chatID := cmd.RootSessionID
+		if chatID == "" {
+			chatID = cmd.SessionID
+		}
+		c.sessionSocketOwner = sessionSocketOwner{projectID: cmd.ProjectID, chatID: chatID}
+	}
 	refusalWatch.bindLineage(lease.refusalTag, c.LineageID)
 	egressBroker.mu.Lock()
 	egressBroker.rememberLineageLocked(c.LineageID, cmd)
@@ -86,6 +96,7 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 	if err != nil {
 		_ = line.Close()
 		c.lineage, c.LineageID = nil, ""
+		c.sessionSocketOwner = sessionSocketOwner{}
 		lease.unwatchRefusals(c)
 		return nil, err
 	}
@@ -245,6 +256,31 @@ func EgressBound(c *Confinement) bool {
 		return false
 	}
 	return egressBroker.leased(c.LineageID)
+}
+
+// DialManagedTCP dials an opaque TCP endpoint under this live action lease only.
+func (l *ActionLease) DialManagedTCP(ctx context.Context, ep egressproxy.Endpoint) (egressproxy.TCPDialResult, error) {
+	if l == nil || l.closed.Load() || !l.mediated || l.line == nil || l.line.State() != lineage.StateLive {
+		return egressproxy.TCPDialResult{Disposition: egressproxy.TCPDialLeaseEnded, Stage: "lease"}, fmt.Errorf("launch action is not live")
+	}
+	id := l.LineageID()
+	if id == "" || !egressBroker.leased(id) {
+		return egressproxy.TCPDialResult{Disposition: egressproxy.TCPDialLeaseEnded, Stage: "lease"}, fmt.Errorf("launch egress lease is not live")
+	}
+	broker.mu.RLock()
+	live := broker.live
+	broker.mu.RUnlock()
+	if live == nil {
+		return egressproxy.TCPDialResult{Disposition: egressproxy.TCPDialFailed, Stage: egressproxy.StageBrokerSetup, ErrorClass: "broker_unavailable"}, fmt.Errorf("egress broker is not running")
+	}
+	ep.Transport = egressproxy.TransportSocksTCP
+	ep.Inherited = false
+	peer := egressproxy.Peer{
+		Lineage: id,
+		Leased:  true,
+		Owner:   l.line.Owner(),
+	}
+	return live.DialAttributedTCP(ctx, peer, ep)
 }
 
 func (b *egressBrokerT) leased(lineageID string) bool {

@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -234,7 +235,7 @@ func floorsRun(t *testing.T, c confine.Confinement, dir string, script ...string
 	self := requireLinuxSandbox(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	cmd.Env = append(probeEnv("floors"), floorsScriptEnv+"="+strings.Join(script, "\n"))
@@ -404,7 +405,7 @@ func TestLinuxAbsentReadDeniedPathCreatedDuringTheCommandIsUnreadable(t *testing
 	c.ReadDenyPaths = []string{store}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	cmd.Env = append(probeEnv("floors"), floorsScriptEnv+"="+strings.Join([]string{"ready", "read " + beside + " readable", "waitread " + secret}, "\n"))
@@ -516,7 +517,7 @@ func TestLinuxLateTrunkPolicyFilesAreProtectedInsideInstalledSandbox(t *testing.
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
 	cmd.Env = append(probeEnv("floors"), floorsScriptEnv+"="+strings.Join(script, "\n"))

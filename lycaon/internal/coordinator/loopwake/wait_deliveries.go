@@ -7,8 +7,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type WaitDeliveriesDeps struct {
@@ -40,11 +42,29 @@ func (l *WaitDeliveries) loopDeps() WaitDeliveriesDeps {
 	defer l.depsMu.RUnlock()
 	return l.deps
 }
-func (l *WaitDeliveries) rememberWaitWinner(sessionID, leaseID string, winner awaitstore.Condition) {
-	if l != nil && strings.TrimSpace(sessionID) != "" && strings.TrimSpace(winner.Kind) != "" {
-		l.waitWinners.Store(sessionID, &waitWinner{LeaseID: strings.TrimSpace(leaseID), Condition: winner})
+func (l *WaitDeliveries) rememberWaitWinner(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition) {
+	l.rememberWaitDelivery(context.WithoutCancel(ctx), sessionID, leaseID, winner, WaitLease{})
+}
+
+func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition, activity WaitLease) *waitWinner {
+	if l == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(winner.Kind) == "" {
+		return nil
+	}
+	entry := &waitWinner{LeaseID: strings.TrimSpace(leaseID), Condition: winner, activity: activity}
+	if old, loaded := l.waitWinners.Swap(sessionID, entry); loaded {
+		prior := old.(*waitWinner)
+		prior.handoff.Resolve(actionoutcome.WakeResult(api.WakeReasonTurnSettled))
+		l.publishDeliveryActivity(ctx, prior.activity)
+	}
+	return entry
+}
+
+func (l *WaitDeliveries) publishDeliveryActivity(ctx context.Context, activity WaitLease) {
+	if activity.ActivityID != "" && l.Subscriptions != nil {
+		l.Subscriptions.Waits.publishWaitLease(ctx, activity)
 	}
 }
+
 func (l *WaitDeliveries) waitWinner(sessionID string) (*waitWinner, bool) {
 	if l == nil {
 		return nil, false
@@ -62,7 +82,9 @@ func (l *WaitDeliveries) markWaitWinnerDelivered(ctx context.Context, sessionID 
 			return err
 		}
 	}
-	l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner)
+	if l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner) {
+		l.publishDeliveryActivity(ctx, winner.activity)
+	}
 	return nil
 }
 func (l *WaitDeliveries) runWaitResumeAsync(ctx context.Context, sessionID string) {
@@ -90,12 +112,20 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 		l.scheduleWaitResumeRetry(ctx, sessionID, winner, "wait resume runner unavailable")
 		return
 	}
-	_, err := deps.RunWaitResume(ctx, sessionID, WaitDelivery{
+	_, err := deps.RunWaitResume(actionoutcome.WithLease(ctx, winner.LeaseID, &winner.handoff), sessionID, WaitDelivery{
 		LeaseID: winner.LeaseID, Condition: winner.Condition,
 		Pending:  func() bool { return l.sameWaitWinner(sessionID, winner) },
 		Admitted: func() error { return l.markWaitWinnerDelivered(ctx, sessionID, winner) },
 	})
-	if l.sameWaitWinner(sessionID, winner) && !l.Turns.hostTurnBlocked(ctx, sessionID) {
+	if !l.sameWaitWinner(sessionID, winner) {
+		result := actionoutcome.WakeResult(api.WakeReasonTurnSettled)
+		if err != nil {
+			result = actionoutcome.WakeResult(api.WakeReasonLookupFailed)
+		}
+		winner.handoff.Resolve(result)
+		return
+	}
+	if !l.Turns.hostTurnBlocked(ctx, sessionID) {
 		cause := "wait resume admission was not acknowledged"
 		if err != nil {
 			cause = err.Error()

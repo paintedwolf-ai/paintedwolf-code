@@ -11,34 +11,95 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-type RedirectRootReview func(context.Context, tools.ToolContext, string, string, string) (tools.ToolContext, error)
+// RedirectRootReview asks for a write root covering an output redirect.
+type RedirectRootReview func(ctx context.Context, tc tools.ToolContext, executionID, operator, path, root string) (tools.ToolContext, error)
+
+// RedirectReadReview asks for read access to an input redirect or sourced script.
+type RedirectReadReview func(ctx context.Context, tc tools.ToolContext, operator, path string) (tools.ToolContext, error)
 
 // bindOutput carries the reviewed location into both the binding and the revision capture.
 func (p *Publication) bindOutput(ctx context.Context, destination commandprogram.OutputDestination) (projectpaths.BoundPath, tools.ToolContext, error) {
 	path := destination.Target.Value
 	tc := p.Tools
 	bound, err := p.Program.Paths.Bind(ctx, path, true)
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" || p.ReviewRoot == nil ||
-		!filepath.IsAbs(path) || tc.Source.WorkerBranchRoot != "" {
+	if p.ReviewRoot == nil || !p.reviewable(err, path, true) {
 		return bound, tc, err
 	}
-	root := confine.SharedTempLocation(path)
-	if root == "" || confine.ClassifyBlockedWrite(path).Kind != confine.WriteSubjectOrdinary {
+	root, ok := redirectWriteRoot(path, destination.RequestedWriteRoots...)
+	if !ok {
 		return bound, tc, err
 	}
-	requested := destination.RequestedWriteRoot
-	if filepath.IsAbs(requested) && confine.PathWithinRoots(requested, []string{root}) && confine.PathWithinRoots(path, []string{requested}) {
-		root = requested
-	}
-	tc, err = p.ReviewRoot(ctx, tc, destination.Redirect.Operator, path, root)
+	tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, path, root)
 	if err != nil {
 		return bound, tc, err
 	}
+	return p.rebind(ctx, tc, path, true)
+}
+
+// bindInput carries reviewed read access into both the binding and the stream open.
+func (p *Publication) bindInput(ctx context.Context, operator, path string) (projectpaths.BoundPath, tools.ToolContext, error) {
+	tc := p.Tools
+	bound, err := p.Program.Paths.Bind(ctx, path, false)
+	if p.ReviewRead == nil || !p.reviewable(err, path, false) {
+		return bound, tc, err
+	}
+	tc, err = p.ReviewRead(ctx, tc, operator, path)
+	if err != nil {
+		return bound, tc, err
+	}
+	return p.rebind(ctx, tc, path, false)
+}
+
+// reviewable reports a refused absolute path outside the attached folders that
+// an approval could open. Worker branches and engine state never ask.
+func (p *Publication) reviewable(err error, path string, write bool) bool {
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" || !filepath.IsAbs(path) {
+		return false
+	}
+	host := p.Tools.Host
+	return p.Tools.Source.WorkerBranchRoot == "" &&
+		!confine.ControlPlanePathDenied(path, write, host.SessionScratchDir, host.SessionOutputDir)
+}
+
+func (p *Publication) rebind(ctx context.Context, tc tools.ToolContext, path string, write bool) (projectpaths.BoundPath, tools.ToolContext, error) {
 	frame, err := p.Program.Paths.Rebind(ctx, tc)
 	if err != nil {
-		return bound, tc, err
+		return projectpaths.BoundPath{}, tc, err
 	}
-	bound, err = frame.Bind(ctx, path, true)
+	bound, err := frame.Bind(ctx, path, write)
 	return bound, tc, err
+}
+
+// redirectWriteRoot uses a valid declared root or the exact output path.
+func redirectWriteRoot(path string, requested ...string) (string, bool) {
+	subject := confine.ClassifyBlockedWrite(path)
+	switch subject.Kind {
+	case confine.WriteSubjectCredentialStore:
+		return subject.GrantPath, true
+	case confine.WriteSubjectKeyMaterial:
+		return path, true
+	case confine.WriteSubjectOrdinary:
+	default:
+		return "", false
+	}
+	var narrowest string
+	for _, root := range requested {
+		if !filepath.IsAbs(root) || !confine.PathWithinRoots(path, []string{root}) {
+			continue
+		}
+		if grantable(root) &&
+			(narrowest == "" || confine.PathWithinRoots(root, []string{narrowest})) {
+			narrowest = root
+		}
+	}
+	if narrowest != "" {
+		return narrowest, true
+	}
+	return path, grantable(path)
+}
+
+func grantable(root string) bool {
+	refused, _ := confine.GrantedWriteRootRefused(root)
+	return !refused
 }

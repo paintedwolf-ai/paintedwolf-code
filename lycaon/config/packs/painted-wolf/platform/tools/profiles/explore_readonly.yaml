@@ -4,7 +4,6 @@ command_effects: [read_only]
 tools:
   survey_repo: sticky
   summarize: sticky
-  inspect_source: sticky
   command: sticky
   command_output: sticky
   command_stop: sticky
@@ -32,6 +31,8 @@ tools:
   page_close: true
   skills_read: sticky
   wait: sticky
+  watch: sticky
+  watch_control: true
   held_result: true
   held_stop: true
 deny_tools:
@@ -52,4 +53,5 @@ deny_tools:
   - plan_from_blueprint
   - state_*
   - handoff_*
-wait_conditions: [process_done, http_ready, port_ready]
+wait_conditions: [process_done, watch_match, http_ready, port_ready]
+watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]

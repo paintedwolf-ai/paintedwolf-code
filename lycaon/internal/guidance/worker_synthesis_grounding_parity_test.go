@@ -37,7 +37,7 @@ func TestWorkerSynthesisGroundingParity_sameInputSameVerdict(t *testing.T) {
 		{name: "bare-path", finding: guidance.WorkerFindingInput{Path: "src/a.go"},
 			wantWorker: guidance.WorkerEvidenceHandleUnknownCode, wantSynth: guidance.SynthCitationUnverifiableCode},
 		{name: "wrong-excerpt", finding: guidance.WorkerFindingInput{Path: "src/a.go", Evidence: "read#1", Line: 1, Excerpt: "package b"},
-			wantWorker: guidance.WorkerEvidenceHandleUnknownCode, wantSynth: ""},
+			wantWorker: guidance.WorkerEvidenceHandleUnknownCode, wantSynth: guidance.SynthCitationUnverifiableCode},
 		{name: "handle-only", finding: guidance.WorkerFindingInput{Evidence: "read#1", Line: 1, Excerpt: "package a"}, synthOnly: true},
 		{name: "fabricated", finding: guidance.WorkerFindingInput{Path: "internal/phantom.go", Line: 1, Excerpt: "package phantom"},
 			wantWorker: guidance.WorkerEvidenceHandleUnknownCode, wantSynth: guidance.SynthHandleNotInLegsCode},

@@ -97,22 +97,29 @@ func (m *Service) CheckReady(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func (m *Service) ProjectRoots(ctx context.Context, projectID string) []projectroot.RootRef {
+func (m *Service) project(ctx context.Context, projectID string) *project.Project {
 	if m == nil || m.projects == nil || projectID == "" {
 		return nil
 	}
 	p, err := m.projects.Get(ctx, projectID)
-	if err != nil || p == nil {
+	if err != nil {
 		return nil
 	}
-	return project.RootRefsFrom(p)
+	return p
+}
+
+func (m *Service) ProjectRoots(ctx context.Context, projectID string) []projectroot.RootRef {
+	return project.RootRefsFrom(m.project(ctx, projectID))
 }
 
 func (m *Service) Roots(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error) {
 	if m == nil || sess == nil {
 		return nil, nil
 	}
-	refs := m.ProjectRoots(ctx, sess.ProjectID)
+	return m.checkedWorktreeRoots(ctx, sess, m.ProjectRoots(ctx, sess.ProjectID))
+}
+
+func (m *Service) checkedWorktreeRoots(ctx context.Context, sess *api.Session, refs []projectroot.RootRef) ([]projectroot.RootRef, error) {
 	binding, bound, err := m.Binding(ctx, sess)
 	if err != nil {
 		return nil, err
@@ -138,7 +145,7 @@ func (m *Service) DisplayRoots(ctx context.Context, sessionID string) ([]project
 	if err != nil || sess == nil {
 		return nil, ""
 	}
-	refs := m.ProjectRoots(ctx, sess.ProjectID)
+	refs := m.project(ctx, sess.ProjectID).SourceRoots()
 	if binding, bound, err := m.Binding(ctx, sess); err == nil && bound {
 		refs = project.SubstituteWorktreeRoots(refs, binding)
 	}
@@ -187,7 +194,7 @@ func (m *Service) RootCount(ctx context.Context, sess *api.Session) int {
 	if sess == nil {
 		return 0
 	}
-	return len(m.ProjectRoots(ctx, sess.ProjectID))
+	return len(m.project(ctx, sess.ProjectID).SourceRoots())
 }
 
 func (m *Service) Project(ctx context.Context, sess *api.Session) (*project.Project, bool) {
@@ -203,6 +210,11 @@ func (m *Service) Project(ctx context.Context, sess *api.Session) (*project.Proj
 		return nil, false
 	}
 	return p, true
+}
+
+func (m *Service) BelongsToProject(ctx context.Context, sess *api.Session) bool {
+	p, ok := m.Project(ctx, sess)
+	return ok && p != nil && !p.IsDraft
 }
 
 func (m *Service) Applies(ctx context.Context, surface string, sess *api.Session) bool {

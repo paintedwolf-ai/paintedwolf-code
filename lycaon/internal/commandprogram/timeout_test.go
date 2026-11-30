@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -61,7 +62,7 @@ func (c *manualClock) advance(d time.Duration) {
 // fireNext waits for the next scheduled timer, checks its interval and runs it.
 func (c *manualClock) fireNext(t *testing.T, want time.Duration) {
 	t.Helper()
-	if got := <-c.scheduled; got != want {
+	if got := testutil.Receive(t, "timeout timer is scheduled", c.scheduled); got != want {
 		t.Fatalf("scheduled %v, want %v", got, want)
 	}
 	c.mu.Lock()
@@ -79,10 +80,10 @@ type timeoutRun struct {
 	err    error
 }
 
-func startTimeout(clock Clock, plan TimeoutPlan, sent func(Signal), run func(context.Context, *SignalRelay) (toolcontract.ProducerResult, error)) <-chan timeoutRun {
+func startTimeout(ctx context.Context, clock Clock, plan TimeoutPlan, sent func(Signal), run func(context.Context, *SignalRelay) (toolcontract.ProducerResult, error)) <-chan timeoutRun {
 	done := make(chan timeoutRun, 1)
 	go func() {
-		result, err := RunTimeout(context.Background(), clock, plan, sent, run)
+		result, err := RunTimeout(ctx, clock, plan, sent, run)
 		done <- timeoutRun{result, err}
 	}()
 	return done
@@ -104,7 +105,7 @@ func TestRunTimeoutInterruptsANativeCommandOnExpiry(t *testing.T) {
 	}{{"timed out status", false, TimedOutStatus}, {"preserved signal status", true, 128 + 15}} {
 		t.Run(tc.name, func(t *testing.T) {
 			clock := newManualClock()
-			done := startTimeout(clock, TimeoutPlan{Duration: time.Second, Signal: term, PreserveStatus: tc.preserve}, nil, nativeInner)
+			done := startTimeout(t.Context(), clock, TimeoutPlan{Duration: time.Second, Signal: term, PreserveStatus: tc.preserve}, nil, nativeInner)
 			clock.fireNext(t, time.Second)
 			got := <-done
 			if got.err != nil || got.result.Status != tc.want || got.result.Terminal != toolcontract.ProducerCompleted || got.result.Validate() != nil {
@@ -120,7 +121,7 @@ func TestRunTimeoutInterruptsANativeCommandOnExpiry(t *testing.T) {
 func TestRunTimeoutExpiryBeforeLaunchIsATimeout(t *testing.T) {
 	clock := newManualClock()
 	launch := make(chan struct{})
-	done := startTimeout(clock, TimeoutPlan{Duration: time.Second, Signal: term}, nil, func(ctx context.Context, _ *SignalRelay) (toolcontract.ProducerResult, error) {
+	done := startTimeout(t.Context(), clock, TimeoutPlan{Duration: time.Second, Signal: term}, nil, func(ctx context.Context, _ *SignalRelay) (toolcontract.ProducerResult, error) {
 		<-launch
 		if ctx.Err() == nil {
 			t.Error("the launch ran before the deadline ended it")
@@ -137,7 +138,7 @@ func TestRunTimeoutExpiryBeforeLaunchIsATimeout(t *testing.T) {
 
 // processInner stands for an external process that ignores TERM: it records
 // every relayed signal and exits only on KILL, with the shell's 137.
-func processInner(received chan<- Signal) func(context.Context, *SignalRelay) (toolcontract.ProducerResult, error) {
+func processInner(attached chan<- struct{}, received chan<- Signal) func(context.Context, *SignalRelay) (toolcontract.ProducerResult, error) {
 	return func(ctx context.Context, relay *SignalRelay) (toolcontract.ProducerResult, error) {
 		killed := make(chan struct{})
 		var once sync.Once
@@ -149,6 +150,7 @@ func processInner(received chan<- Signal) func(context.Context, *SignalRelay) (t
 			return true
 		})
 		defer detach()
+		close(attached)
 		select {
 		case <-killed:
 			return toolcontract.ProducerResult{Status: 137, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectAttempted}, nil
@@ -166,23 +168,32 @@ func TestRunTimeoutEscalatesToKillAfterTheSignalIsIgnored(t *testing.T) {
 	}{{"timed out status", false, TimedOutStatus}, {"preserved kill status", true, 137}} {
 		t.Run(tc.name, func(t *testing.T) {
 			clock := newManualClock()
+			attached := make(chan struct{})
 			received := make(chan Signal, 4)
 			var sent []string
 			var mu sync.Mutex
-			done := startTimeout(clock, TimeoutPlan{Duration: time.Second, KillAfter: 2 * time.Second, Signal: term, PreserveStatus: tc.preserve}, func(sig Signal) {
+			done := startTimeout(t.Context(), clock, TimeoutPlan{Duration: time.Second, KillAfter: 2 * time.Second, Signal: term, PreserveStatus: tc.preserve}, func(sig Signal) {
 				mu.Lock()
 				sent = append(sent, sig.Name)
 				mu.Unlock()
-			}, processInner(received))
-			clock.fireNext(t, time.Second)
-			if sig := <-received; sig != term {
-				t.Fatalf("first signal = %v, want TERM", sig)
+			}, processInner(attached, received))
+			testutil.AwaitClosed(t, "the mock process attaches its signal relay", attached)
+			for _, step := range []struct {
+				after time.Duration
+				want  Signal
+			}{{time.Second, term}, {2 * time.Second, Kill}} {
+				clock.fireNext(t, step.after)
+				// A manual timer delivers its signal before returning.
+				select {
+				case sig := <-received:
+					if sig != step.want {
+						t.Fatalf("signal = %v, want %v", sig, step.want)
+					}
+				default:
+					t.Fatalf("timer returned without delivering %v", step.want)
+				}
 			}
-			clock.fireNext(t, 2*time.Second)
-			if sig := <-received; sig != Kill {
-				t.Fatalf("escalation = %v, want KILL", sig)
-			}
-			got := <-done
+			got := testutil.Receive(t, "the signaled mock process settles", done)
 			if got.err != nil || got.result.Status != tc.want || got.result.EffectCertainty != toolcontract.EffectAttempted {
 				t.Fatalf("result = %+v, %v; want status %d with the process's effect certainty", got.result, got.err, tc.want)
 			}

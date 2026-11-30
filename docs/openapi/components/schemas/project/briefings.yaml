@@ -136,10 +136,23 @@ components:
         state: {type: string, enum: [succeeded, failed, interrupted, partial, unknown]}
         receipt_id: {type: string, pattern: '^\S+$'}
         exit_code: {x-go-pointer: true, type: integer}
+    BriefingFailureStage:
+      $ref: ../briefing-failure-stage.generated.yaml#/components/schemas/BriefingFailureStage
+    BriefingFailureKind:
+      $ref: ../briefing-failure-kind.generated.yaml#/components/schemas/BriefingFailureKind
+    BriefingSectionFailure:
+      x-go-generate: true
+      type: object
+      required: [section_id, stage, kind]
+      additionalProperties: false
+      properties:
+        section_id: {type: string, pattern: '^\S+$'}
+        stage: {$ref: '#/components/schemas/BriefingFailureStage'}
+        kind: {$ref: '#/components/schemas/BriefingFailureKind'}
     BriefingSnapshot:
       x-go-generate: true
       type: object
-      required: [profile_id, profile_version, target_key, scope_fingerprint, target, cache_epoch, revision, status, pending_sections, outcome, error_code, error_message]
+      required: [profile_id, profile_version, target_key, scope_fingerprint, target, cache_epoch, revision, status, pending_sections, section_failures, outcome, error_code, error_message]
       additionalProperties: false
       properties:
         profile_id: {type: string, enum: [source_step, tool_activity, worker_result]}
@@ -165,6 +178,10 @@ components:
           type: array
           description: Sections an active attempt is still producing, in profile order.
           items: {type: string}
+        section_failures:
+          type: array
+          description: Typed failures from the latest failed attempt, in profile order.
+          items: {$ref: '#/components/schemas/BriefingSectionFailure'}
         regenerate_outcome: {type: string, enum: [inputs_unchanged, started]}
         linked_intent:
           x-go-pointer: true

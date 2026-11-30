@@ -45,7 +45,9 @@ func TestFilesystemMountOrderingPreservesExactAllowBacks(t *testing.T) {
 		if err := applyFilesystem(fs); err != nil {
 			t.Fatal("apply mount fixture:", err)
 		}
-		verifySharedTempRefusals(t, fs)
+		for _, root := range strings.Split(os.Getenv("PW_METADATA_READ_ONLY_PATHS"), "\n") {
+			verifyUncoveredWriteRefusals(t, fs, root)
+		}
 		for _, path := range strings.Split(os.Getenv("PW_METADATA_ALLOW_BACKS"), "\n") {
 			if err := unix.Chmod(path, 0o640); err != nil {
 				t.Errorf("exact allow-back %s refused: %v", path, err)
@@ -54,10 +56,12 @@ func TestFilesystemMountOrderingPreservesExactAllowBacks(t *testing.T) {
 		return
 	}
 	base := t.TempDir()
-	shared := filepath.Join(base, "shared")
-	testutil.FailErr(t, "create shared directory", os.Mkdir(shared, 0700))
-	testutil.FailErr(t, "seed shared file", os.WriteFile(filepath.Join(shared, "existing"), []byte("original"), 0600))
-	fs := Filesystem{SharedTemp: []string{shared}}
+	shared, ordinary := filepath.Join(base, "shared"), filepath.Join(base, "outside")
+	for _, root := range []string{shared, ordinary} {
+		testutil.FailErr(t, "create read-only directory", os.Mkdir(root, 0o700))
+		testutil.FailErr(t, "seed read-only file", os.WriteFile(filepath.Join(root, "existing"), []byte("original"), 0o600))
+	}
+	fs := Filesystem{}
 	var paths []string
 	for _, mask := range []string{"read-only", "hidden"} {
 		for _, kind := range []string{"file", "directory"} {
@@ -104,7 +108,7 @@ func TestFilesystemMountOrderingPreservesExactAllowBacks(t *testing.T) {
 		t.Fatal("locate mount fixture binary:", err)
 	}
 	cmd := exec.Command(self, args...)
-	cmd.Env = append(os.Environ(), "PW_METADATA_MOUNT_PLAN="+string(raw), "PW_METADATA_ALLOW_BACKS="+strings.Join(paths, "\n"))
+	cmd.Env = append(os.Environ(), "PW_METADATA_MOUNT_PLAN="+string(raw), "PW_METADATA_ALLOW_BACKS="+strings.Join(paths, "\n"), "PW_METADATA_READ_ONLY_PATHS="+strings.Join([]string{shared, ordinary}, "\n"))
 	if coverDir != "" {
 		cmd.Env = append(cmd.Env, "GOCOVERDIR="+coverDir)
 	}
@@ -116,9 +120,8 @@ func TestFilesystemMountOrderingPreservesExactAllowBacks(t *testing.T) {
 	}
 }
 
-func verifySharedTempRefusals(t *testing.T, fs Filesystem) {
+func verifyUncoveredWriteRefusals(t *testing.T, fs Filesystem, root string) {
 	t.Helper()
-	root := fs.SharedTemp[0]
 	dir := openDirFD(t, root)
 	floors := newCreationFloors(fs)
 	existing := filepath.Join(root, "existing")
@@ -148,11 +151,11 @@ func verifySharedTempRefusals(t *testing.T, fs Filesystem) {
 	}
 	for _, call := range []pathCall{{Op: callMetadata, Path: "missing"}, {Op: callMetadata, Path: fs.WriteFiles[0]}} {
 		if result, _ := floors.perform(call, []int{dir}); result.Errno != 0 || result.Refusal != nil {
-			t.Errorf("metadata at %s raised a shared temp refusal: %+v", call.Path, result)
+			t.Errorf("metadata at %s raised a write refusal: %+v", call.Path, result)
 		}
 	}
 	data, err := os.ReadFile(existing)
 	if err != nil || string(data) != "original" {
-		t.Fatalf("shared file after refusal: %q, %v", data, err)
+		t.Fatalf("file after refusal: %q, %v", data, err)
 	}
 }

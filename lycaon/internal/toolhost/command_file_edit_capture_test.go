@@ -161,6 +161,7 @@ func numberedLines(count int, needles ...int) string {
 func TestCommandReadsRecordDeliveredLinesOnly(t *testing.T) {
 	for name, tc := range map[string]struct {
 		source string
+		lines  int
 		want   []agentpresence.Span
 	}{
 		"the first lines of a file": {
@@ -171,10 +172,24 @@ func TestCommandReadsRecordDeliveredLinesOnly(t *testing.T) {
 			source: `rg needle notes.txt`,
 			want:   []agentpresence.Span{{StartLine: 3, EndLine: 3}, {StartLine: 17, EndLine: 17}},
 		},
+		"a line-selecting filter preserves delivered lines": {
+			source: `cat notes.txt | head -n 5`,
+			want:   []agentpresence.Span{{StartLine: 1, EndLine: 5}},
+		},
+		"early consumer close preserves delivered prefix from a large file": {
+			source: `cat notes.txt | head -n 5`,
+			lines:  8000,
+			want:   []agentpresence.Span{{StartLine: 1, EndLine: 5}},
+		},
+		"early consumer close preserves projection through successive filters": {
+			source: `cat notes.txt | head -n 30 | head -n 5`,
+			lines:  8000,
+			want:   []agentpresence.Span{{StartLine: 1, EndLine: 5}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCaptureFixture(t)
-			f.seed(t, f.Dir, "notes.txt", numberedLines(20, 3, 17))
+			f.seed(t, f.Dir, "notes.txt", numberedLines(max(20, tc.lines), 3, 17))
 			out := f.run(t, tc.source)
 			if len(out.SourceReads) != 1 {
 				t.Fatalf("recorded %d reads, want one for the file: %+v", len(out.SourceReads), out.SourceReads)
@@ -199,12 +214,12 @@ func TestCommandReadsRecordDeliveredLinesOnly(t *testing.T) {
 	}
 }
 
-// Text that reaches the model through a later stage carries no source lines,
+// Text rewritten by a later stage carries no source lines,
 // so it is stated as no read rather than as the whole file.
 func TestCommandReadsThroughAnotherStageRecordNoRead(t *testing.T) {
 	f := newCaptureFixture(t)
 	f.seed(t, f.Dir, "notes.txt", numberedLines(20))
-	if out := f.run(t, `cat notes.txt | head -n 5`); len(out.SourceReads) != 0 || out.SourceContext != nil {
+	if out := f.run(t, `cat notes.txt | sed 's/plain/changed/'`); len(out.SourceReads) != 0 || out.SourceContext != nil {
 		t.Fatalf("recorded reads %+v and context %+v for piped text", out.SourceReads, out.SourceContext)
 	}
 }

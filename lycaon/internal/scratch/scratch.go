@@ -24,12 +24,17 @@ var ErrInvalidSessionID = errors.New("invalid session id")
 // under one engine state root.
 type Folders struct {
 	stateRoot string
+	names     Names
+	pending   map[string]error
 }
 
 // New locates session work areas under stateRoot.
 func New(stateRoot string) *Folders {
 	return &Folders{stateRoot: filepath.Clean(strings.TrimSpace(stateRoot))}
 }
+
+// BindNames installs the session store before session work areas are opened.
+func (f *Folders) BindNames(names Names) { f.names = names }
 
 // Directories carries distinct scratch and output capabilities. Preparing
 // Output adds no command write authority.
@@ -43,8 +48,8 @@ func (f *Folders) Ensure(sessionID string) (Directories, error) {
 		return Directories{}, err
 	}
 	dirs := Directories{Scratch: enginepaths.SessionScratchUnder(fspath.CanonicalPath(f.stateRoot), id), Output: enginepaths.SessionOutputUnder(fspath.CanonicalPath(f.stateRoot), id)}
-	for _, root := range []string{enginepaths.ScratchDirName, enginepaths.SessionOutputDirName} {
-		if _, err := fseffect.MkdirAll(fseffect.Location{Root: f.stateRoot, Rel: filepath.Join(root, id)}, 0700); err != nil {
+	for _, rel := range []string{filepath.Join(enginepaths.ScratchDirName, id, enginepaths.ProgramTempDirName), filepath.Join(enginepaths.SessionOutputDirName, id)} {
+		if _, err := fseffect.MkdirAll(fseffect.Location{Root: f.stateRoot, Rel: rel}, 0700); err != nil {
 			return Directories{}, fmt.Errorf("prepare session folder %q: %w", id, err)
 		}
 	}
@@ -60,8 +65,13 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 			errs = append(errs, err)
 			continue
 		}
-		for _, root := range []string{enginepaths.ScratchRootUnder(f.stateRoot), enginepaths.SessionOutputRootUnder(f.stateRoot)} {
-			if err := os.RemoveAll(filepath.Join(root, id)); err != nil {
+		for _, parent := range workAreaParents {
+			location := fseffect.Location{Root: f.stateRoot, Rel: filepath.Join(parent, id)}
+			identity, err := fspath.EntryIdentity(filepath.Join(location.Root, location.Rel))
+			if err == nil {
+				err = fseffect.RemoveTreeGuarded(location, identity)
+			}
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs = append(errs, fmt.Errorf("remove session folder %q: %w", id, err))
 			}
 		}
@@ -86,12 +96,6 @@ func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 			return nil, fmt.Errorf("list session folders: %w", err)
 		}
 		for _, entry := range entries {
-			if !entry.IsDir() {
-				if err := os.Remove(filepath.Join(root, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return nil, err
-				}
-				continue
-			}
 			names[entry.Name()] = true
 		}
 	}

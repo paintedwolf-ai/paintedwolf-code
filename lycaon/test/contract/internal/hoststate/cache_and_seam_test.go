@@ -308,13 +308,15 @@ func TestFreezeTurnAuthorityMatchesPromptLoopRequestSeam(t *testing.T) {
 				AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/fixture-primary",
 			}
 			frame := inject.CoordinatorTurnFrame{
-				RunContext: st.RunContext,
-				Roster:     &inject.AgentRoster{Effective: slices.Clone(st.SpawnAllowlist)},
-				Machine:    inject.Machine{ProfileID: prompts.CoordinatorProfileID, SkillCount: 1},
+				RunContext:       st.RunContext,
+				Roster:           &inject.AgentRoster{Effective: slices.Clone(st.SpawnAllowlist)},
+				Machine:          inject.Machine{ProfileID: prompts.CoordinatorProfileID, SkillCount: 1},
+				ProjectRootCount: st.RootCount,
 			}
 			policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 				ToolLister:       exec.Metadata,
 				ProjectRootCount: func(context.Context, *api.Session) int { return st.RootCount },
+				ProjectChat:      func(context.Context, *api.Session) bool { return st.ProjectChat },
 			})
 			loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 				Model: promptloop.ModelDeps{LLM: recorder},

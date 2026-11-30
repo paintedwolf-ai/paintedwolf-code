@@ -60,7 +60,6 @@ type caseEntry struct {
 var caseEntries = map[string]caseEntry{
 	oar.AnchorToolRejected:             {entryRejected, []string{RecipientCoordinator, RecipientWorker, RecipientUnscoped}, "command"},
 	oar.AnchorToolPost:                 {entryAfterTool, []string{RecipientCoordinator, RecipientUnscoped}, "command"},
-	oar.AnchorSharedTemp:               {entryAfterTool, []string{RecipientCoordinator, RecipientUnscoped}, "command"},
 	oar.AnchorCredentialAssignment:     {entryCredential, []string{RecipientCoordinator, RecipientUnscoped}, "write"},
 	oar.AnchorSessionPreInvoke:         {entryBlock, []string{RecipientCoordinator, RecipientUnscoped}, "task"},
 	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "verify"},
@@ -101,6 +100,7 @@ var confineFacts = []string{
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
 	"paintedwolf.refused_read_grants", "paintedwolf.refused_multiple_read_grants",
+	"paintedwolf.git_transport_cause", "paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket",
 }
 
 // ConfineFacts lists the facts ObserveConfine publishes only for a confined
@@ -377,7 +377,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 		}
 	case entryAfterTool:
 		knobs = append(knobs, confineKnobs(sources)...)
-		knobs = append(knobs, sharedTempKnob(),
+		knobs = append(knobs,
 			casegen.Knob{Name: "count", Facts: []string{"paintedwolf.repeat_count", casegen.AnyFact}, Values: []any{1, 4, 9}},
 			casegen.Knob{
 				Name: "worktree", Facts: []string{"paintedwolf.worktree_stale_paths", "paintedwolf.worktree_leftover_paths", "paintedwolf.worktree_conflict_paths"},
@@ -584,6 +584,25 @@ func confineKnobs(sources []string) []casegen.Knob {
 		{Name: "confine.signals", Facts: []string{"paintedwolf.confine_signals"}, Values: signals},
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
 	}
+	if cases := literals("paintedwolf.git_transport_cause", sources...); len(cases) > 0 {
+		causes := []any{confine.GitTransportCauseNone}
+		for _, cause := range cases {
+			causes = append(causes, confine.GitTransportCause(cause))
+		}
+		knobs = append(knobs, casegen.Knob{Name: "confine.git_transport", Facts: []string{"paintedwolf.git_transport_cause"}, Values: causes})
+	}
+	if cases := literals("paintedwolf.ssh_failure_cause", sources...); len(cases) > 0 {
+		causes := []any{confine.SSHFailureNone}
+		for _, cause := range cases {
+			causes = append(causes, confine.SSHFailureCause(cause))
+		}
+		if slices.Contains(cases, string(confine.SSHFailureIdentitiesRequested)) {
+			causes = append(causes, confine.SSHFailureAgentRequired)
+		}
+		knobs = append(knobs, casegen.Knob{
+			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket"}, Values: causes,
+		})
+	}
 	for i, set := range generatedRefusalSets {
 		knobs = append(knobs, casegen.Knob{Name: fmt.Sprintf("refusal.%d", i), Facts: refusalFacts(set), Values: []any{false, true}})
 	}
@@ -616,21 +635,6 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 	return out
 }
 
-func sharedTempKnob() casegen.Knob {
-	refused := []string{"/tmp/shared-x"}
-	return casegen.Knob{
-		Name:  "shared_temp",
-		Facts: []string{"paintedwolf.refused_shared_temp", "paintedwolf.shared_temp_tolerated", "paintedwolf.shared_temp_allowed", "paintedwolf.shared_temp_declined", "paintedwolf.shared_temp_unanswered", "paintedwolf.session_scratch_available"},
-		Values: []any{
-			(*guidance.SharedTempSettlement)(nil),
-			&guidance.SharedTempSettlement{Refused: refused},
-			&guidance.SharedTempSettlement{Refused: refused, Tolerated: true},
-			&guidance.SharedTempSettlement{Refused: refused, Running: true, ScratchAvailable: true},
-		},
-		Labels: []string{"none", "refused", "tolerated", "running"},
-	}
-}
-
 // occurrence is one generated case's producer inputs.
 type occurrence struct {
 	rule      *oar.Rule
@@ -646,7 +650,6 @@ type occurrence struct {
 	doomCount int
 	doomCode  string
 	noSession bool
-	shared    *guidance.SharedTempSettlement
 	args      map[string]any
 	worktree  string
 	count     int
@@ -693,6 +696,21 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.confine.Signals = v.([]string)
 		case name == "confine.denial":
 			o.confine.DenialSubject = v.(string)
+		case name == "confine.git_transport":
+			if cause := v.(confine.GitTransportCause); cause != confine.GitTransportCauseNone {
+				o.confine.GitTransports = []confine.GitTransportObservation{{
+					Command: "git fetch origin", ExitCode: 128, Cause: cause, Destination: "git.example:22",
+				}}
+			}
+		case name == "confine.ssh_failure":
+			cause := v.(confine.SSHFailureCause)
+			if cause != confine.SSHFailureNone {
+				recovery := confine.SSHRecoveryObservation{Client: "git", Stage: "git fetch origin", Destination: "git.example:22", Cause: cause}
+				if cause == confine.SSHFailureIdentitiesRequested || cause == confine.SSHFailureAgentRequired {
+					recovery.AgentSocket = "/tmp/pw-test-agent.sock"
+				}
+				o.confine.SSHRecoveries = []confine.SSHRecoveryObservation{recovery}
+			}
 		case strings.HasPrefix(name, "refusal."):
 			if v.(bool) {
 				i, _ := strconv.Atoi(strings.TrimPrefix(name, "refusal."))
@@ -704,8 +722,7 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.doomCode = v.(string)
 		case name == "session":
 			o.noSession = !v.(bool)
-		case name == "shared_temp":
-			o.shared = v.(*guidance.SharedTempSettlement)
+
 		case name == "count":
 			o.count = v.(int)
 		case name == "args":
@@ -847,7 +864,7 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			return nil
 		})
 	case entryAfterTool:
-		facts := guidance.ToolResultFacts{Confine: o.confine, SharedTemp: o.shared}
+		facts := guidance.ToolResultFacts{Confine: o.confine}
 		if o.worktree != "" {
 			snap, cleanup, err := p.worktree.snapshot(ctx, o.worktree)
 			defer cleanup()

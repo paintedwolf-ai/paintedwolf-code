@@ -44,6 +44,7 @@ var declaredReaderFactScalarNames = []string{
 	"multi_root",
 	"native_edit_limit_mib",
 	"on_worker_branch",
+	"profile_can_park_command",
 	"profile_command_external_exec",
 	"profile_command_mutation",
 	"profile_command_network_egress",
@@ -78,8 +79,6 @@ var declaredReaderFactScalarNames = []string{
 	"runner_write_root_tools",
 	"session_mode",
 	"session_scratch_dir",
-	"shared_temp_locations",
-	"shared_temp_writable",
 	"surface_card_label",
 	"surface_card_rule",
 	"surface_id",
@@ -136,6 +135,7 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"multi_root":                         {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
 	"native_edit_limit_mib":              {Name: "native_edit_limit_mib", Type: "int", States: "Maximum file size in MiB accepted by native file edit tools."},
 	"on_worker_branch":                   {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
+	"profile_can_park_command":           {Name: "profile_can_park_command", Type: "bool", States: "The offered command schema accepts until_complete."},
 	"profile_command_external_exec":      {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},
 	"profile_command_mutation":           {Name: "profile_command_mutation", Type: "bool", States: "The executor admits command programs that change the workspace."},
 	"profile_command_network_egress":     {Name: "profile_command_network_egress", Type: "bool", States: "The executor admits command programs that make outbound network requests."},
@@ -170,8 +170,6 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"runner_write_root_tools":            {Name: "runner_write_root_tools", Type: "[]string", States: "Offered host-runner tools that can write inside workspace roots."},
 	"session_mode":                       {Name: "session_mode", Type: "string", States: "Active session mode (agent or ask)."},
 	"session_scratch_dir":                {Name: "session_scratch_dir", Type: "string", States: "Session-private scratch directory path when allocated."},
-	"shared_temp_locations":              {Name: "shared_temp_locations", Type: "[]string", States: "Shared temporary directory paths writable without review."},
-	"shared_temp_writable":               {Name: "shared_temp_writable", Type: "bool", States: "At least one shared temporary directory is writable without review."},
 	"surface_card_label":                 {Name: "surface_card_label", Type: "string", States: "Human-readable label for the active coordinator surface card."},
 	"surface_card_rule":                  {Name: "surface_card_rule", Type: "string", States: "Operating rule summary for the active coordinator surface card."},
 	"surface_id":                         {Name: "surface_id", Type: "string", States: "Active coordinator surface identifier."},
@@ -252,6 +250,7 @@ type ReaderFacts struct {
 	MultiRoot                      bool
 	NativeEditLimitMiB             int
 	OnWorkerBranch                 bool
+	ProfileCanParkCommand          bool
 	ProfileCommandExternalExec     bool
 	ProfileCommandMutation         bool
 	ProfileCommandNetworkEgress    bool
@@ -286,8 +285,6 @@ type ReaderFacts struct {
 	RunnerWriteRootTools           []string
 	SessionMode                    string
 	SessionScratchDir              string
-	SharedTempLocations            []string
-	SharedTempWritable             bool
 	SurfaceCardLabel               string
 	SurfaceCardRule                string
 	SurfaceID                      string
@@ -315,7 +312,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 95+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 94+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -360,6 +357,7 @@ func (f ReaderFacts) Map() map[string]any {
 	out["multi_root"] = f.MultiRoot
 	out["native_edit_limit_mib"] = f.NativeEditLimitMiB
 	out["on_worker_branch"] = f.OnWorkerBranch
+	out["profile_can_park_command"] = f.ProfileCanParkCommand
 	out["profile_command_external_exec"] = f.ProfileCommandExternalExec
 	out["profile_command_mutation"] = f.ProfileCommandMutation
 	out["profile_command_network_egress"] = f.ProfileCommandNetworkEgress
@@ -446,12 +444,6 @@ func (f ReaderFacts) Map() map[string]any {
 	}
 	out["session_mode"] = f.SessionMode
 	out["session_scratch_dir"] = f.SessionScratchDir
-	if f.SharedTempLocations != nil {
-		out["shared_temp_locations"] = append([]string(nil), f.SharedTempLocations...)
-	} else {
-		out["shared_temp_locations"] = []string(nil)
-	}
-	out["shared_temp_writable"] = f.SharedTempWritable
 	out["surface_card_label"] = f.SurfaceCardLabel
 	out["surface_card_rule"] = f.SurfaceCardRule
 	out["surface_id"] = f.SurfaceID

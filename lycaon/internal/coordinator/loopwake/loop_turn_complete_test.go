@@ -2,12 +2,13 @@ package loopwake
 
 import (
 	"context"
+	"testing"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
-	"testing"
-	"time"
 )
 
 func TestOnTurnCompleteHostProseOnlyDoesNotAutoPark(t *testing.T) {
@@ -227,8 +228,19 @@ func containsWaitTrigger(triggers []WaitTrigger, want WaitTrigger) bool {
 	return false
 }
 
+func stopObligationRetryTimers(t *testing.T, waits *Waits) {
+	t.Helper()
+	t.Cleanup(func() {
+		waits.StopSleepTimers()
+		if err := waits.WaitSleepTimers(context.Background()); err != nil {
+			t.Errorf("drain workflow obligation timers: %v", err)
+		}
+	})
+}
+
 func TestOnTurnCompleteObligationsOpenArmsWorkflowRetry(t *testing.T) {
 	loop := NewLoopEngine()
+	stopObligationRetryTimers(t, loop.Waits)
 	loop.SetDeps(LoopDeps{
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-oblig"}, nil
@@ -261,6 +273,7 @@ func TestOnTurnCompleteObligationsOpenArmsWorkflowRetry(t *testing.T) {
 
 func TestOnTurnCompleteObligationsOpenAppliesToUserTurns(t *testing.T) {
 	loop := NewLoopEngine()
+	stopObligationRetryTimers(t, loop.Waits)
 	loop.SetDeps(LoopDeps{
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-oblig-user"}, nil
@@ -351,7 +364,7 @@ func TestUserTurnSettlementClaimOrdersLaterWakeAfterBoundary(t *testing.T) {
 			return true, nil
 		},
 		WorkflowSource:     workflowFixturePorts(activeLoopWorkflow{}),
-		HostWakeActionable: func(context.Context, HostWakeActionableInput) bool { return true },
+		HostWakeActionable: func(context.Context, HostWakeActionableInput) api.WakeReason { return "" },
 		RunPrompt: func(context.Context, string) (*promptresult.Result, error) {
 			prompts++
 			return &promptresult.Result{}, nil

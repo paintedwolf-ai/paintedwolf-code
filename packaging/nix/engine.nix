@@ -21,7 +21,7 @@ assert lib.assertMsg
   src = source;
   modRoot = "lycaon";
   vendorHash = import ./go-vendor-hash.nix;
-  subPackages = [ "cmd/lycaon" "cmd/pw-logs" "cmd/pw-vault-identity" ];
+  subPackages = [ "cmd/lycaon" "cmd/pw-logs" "cmd/pw-vault-identity" "cmd/pw-launch" "cmd/pw-launch-entry" ];
   env.CGO_ENABLED = "0";
   tags = [ "paintedwolf_release" ];
   ldflags = [
@@ -56,7 +56,7 @@ assert lib.assertMsg
   doCheck = false;
   postInstall = ''
     mv "$out/bin/lycaon" "$out/bin/pw"
-    for executable in pw pw-logs pw-vault-identity; do
+    for executable in pw pw-logs pw-vault-identity pw-launch pw-launch-entry; do
       if readelf -l "$out/bin/$executable" | grep -Eq 'INTERP|Requesting program interpreter'; then
         echo "Refusing a dynamically linked vault-capable engine: $executable" >&2
         exit 1

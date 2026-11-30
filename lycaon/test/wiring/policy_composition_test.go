@@ -27,7 +27,7 @@ func TestComposedPolicyPrunesWaitConditionsToTheProfile(t *testing.T) {
 		items, _ := conditions["items"].(map[string]any)
 		itemProperties, _ := items["properties"].(map[string]any)
 		kind, _ := itemProperties["kind"].(map[string]any)
-		if got := fmt.Sprint(kind["enum"]); got != "[process_done http_ready port_ready]" {
+		if got := fmt.Sprint(kind["enum"]); got != "[process_done watch_match http_ready port_ready]" {
 			t.Fatalf("wait conditions = %s, want the implement profile's vocabulary", got)
 		}
 		return

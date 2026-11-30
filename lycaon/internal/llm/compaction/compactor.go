@@ -172,7 +172,7 @@ func compactionReplacement(out, tail []ContextMessage, structured compactionSumm
 			Origin:    api.MessageOriginModel,
 			Authority: api.ContentAuthorityNone,
 			TrustTier: summaryTier,
-			Source:    "compaction_summary",
+			Source:    messageview.CompactionSummarySource,
 		}},
 	}
 

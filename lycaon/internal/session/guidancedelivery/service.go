@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -46,7 +47,7 @@ type WorkflowRuns interface {
 }
 
 type Progress interface {
-	Get(context.Context, string) string
+	Snapshot(context.Context, string) (progress.Snapshot, error)
 }
 type Closure interface {
 	Baseline(string) (guard.ProgressClosureBaseline, bool)
@@ -71,6 +72,7 @@ type Service struct {
 	renderer        *oar.Renderer
 	kicks           *kick.KickEngine
 	anchors         *anchor.Bus
+	onKickAdmitted  func(ctx context.Context, sessionID, kickID, subject, receiptID string)
 }
 
 func New(sessionStore Sessions, transcriptStore TranscriptStore, transcript Transcript, state CycleState, rounds RoundNotices, closure Closure) *Service {
@@ -79,6 +81,11 @@ func New(sessionStore Sessions, transcriptStore TranscriptStore, transcript Tran
 func (m *Service) Bind(kicks *kick.KickEngine, anchors *anchor.Bus) {
 	m.kicks = kicks
 	m.anchors = anchors
+}
+func (m *Service) SetKickAdmittedObserver(fn func(ctx context.Context, sessionID, kickID, subject, receiptID string)) {
+	if m != nil {
+		m.onKickAdmitted = fn
+	}
 }
 func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger)     { m.workers = workers }
 func (m *Service) SetWorkflow(workflows *WorkflowDomains)            { m.workflows = workflows }

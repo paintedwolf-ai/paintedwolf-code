@@ -158,7 +158,7 @@ func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionI
 func fitSynthesisProjection(ctx context.Context, info compaction.SessionInfo, view *store.CompactionView, enriched *messageview.Continuation) error {
 	index := -1
 	for i, row := range view.Messages {
-		if len(row.ContentParts) == 1 && row.ContentParts[0].Source == "compaction_summary" {
+		if messageview.IsCompactionSummary(row.ContentParts) {
 			index = i
 			break
 		}

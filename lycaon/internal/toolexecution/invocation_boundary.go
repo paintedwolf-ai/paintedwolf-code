@@ -37,15 +37,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	if hostResourceResolution != nil {
-		tc.Host.HostResources = sortedHostResourceIDs(hostResourceResolution.States)
-		tc.Host.HostResourceFamilies = append([]string(nil), hostResourceResolution.Families...)
-		tc.Host.HostResourceAsk = append([]string(nil), hostResourceResolution.Ask...)
-		tc.Host.HostResourcePathExtra = append([]string(nil), hostResourceResolution.PathExtra...)
-		tc.Host.HostResourceEnv = append([]string(nil), hostResourceResolution.ClientEnv...)
-		tc.Host.RealizationWriteRoots = append([]string(nil), hostResourceResolution.WriteRoots...)
-		tc.Host.RealizationSockets = realizationSocketTargets(hostResourceResolution)
-	}
+	applyHostResourceResolution(&tc, hostResourceResolution)
 	if err := e.Boundary.preflightPackageExecution(ctx, tool, profileID, args, &tc); err != nil {
 		return nil, tc, false, err
 	}
@@ -104,6 +96,9 @@ func (e *Executor) applyPreInvokeBoundary(
 		return nil, tc, false, err
 	}
 	if err := e.Boundary.preflightReadPath(ctx, tool, args, &tc); err != nil {
+		return nil, tc, false, err
+	}
+	if err := e.Boundary.preflightNativeControlPlaneReads(ctx, tool, args, &tc); err != nil {
 		return nil, tc, false, err
 	}
 	if e.Boundary.sessionReadOverlay != nil {
@@ -190,6 +185,19 @@ func (e *Executor) applyPreInvokeBoundary(
 	return args, tc, boundaryApproved, nil
 }
 
+func applyHostResourceResolution(tc *tools.ToolContext, resolution *hostresources.ActionResolution) {
+	if resolution == nil {
+		return
+	}
+	tc.Host.HostResources = sortedHostResourceIDs(resolution.States)
+	tc.Host.HostResourceFamilies = append([]string(nil), resolution.Families...)
+	tc.Host.HostResourceAsk = append([]string(nil), resolution.Ask...)
+	tc.Host.HostResourcePathExtra = append([]string(nil), resolution.PathExtra...)
+	tc.Host.HostResourceEnv = append([]string(nil), resolution.ClientEnv...)
+	tc.Host.RealizationWriteRoots = append([]string(nil), resolution.WriteRoots...)
+	tc.Host.RealizationSockets = realizationSocketTargets(resolution)
+}
+
 // applyPreInvokePolicy evaluates policy constraints, file access checkpoints, and human approval.
 func (e *Executor) applyPreInvokePolicy(
 	ctx context.Context,
@@ -202,6 +210,7 @@ func (e *Executor) applyPreInvokePolicy(
 	if e.Metadata.policy == nil {
 		return args, nil
 	}
+	ctx = withReviewedNativeControlPlaneReads(ctx, *tc)
 	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
 	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
@@ -232,6 +241,9 @@ func (e *Executor) applyPreInvokePolicy(
 	// Process operations review their resolved instances inside the owner.
 	if tool == "process_list" || tool == "process_signal" {
 		return args, nil
+	}
+	if decision.RequiresApproval {
+		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)), "")
 	}
 	for decision.RequiresApproval {
 		if e.Approvals.checkpointMgr == nil {

@@ -3,7 +3,7 @@
 import type { PromptAttachmentPart, PromptReferencePart, PromptSecretReferencePart } from "../../api/types.ts";
 import { type ComposerPendingAttachment, isPayloadAttachment } from "./composer-attachments.ts";
 
-export type PromptParts = {
+type PromptParts = {
   attachments: PromptAttachmentPart[];
   references: PromptReferencePart[];
   secrets: PromptSecretReferencePart[];

@@ -127,7 +127,7 @@ func TestOpengrepTempCleanupRemovesFile(t *testing.T) {
 
 func TestOpengrepSubprocessEnvKeepsCLIStateInRunFiles(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(string(filepath.Separator), "custom", "cache"))
-	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(key, t.TempDir())
 	}
 	files, cleanup, err := newOpengrepRunFiles()
@@ -142,7 +142,11 @@ func TestOpengrepSubprocessEnvKeepsCLIStateInRunFiles(t *testing.T) {
 		}
 	}
 	want := map[string]string{
+		"HOME":                       files.dir(),
+		"XDG_CONFIG_HOME":            files.dir(),
 		"XDG_CACHE_HOME":             files.dir(),
+		"XDG_DATA_HOME":              files.dir(),
+		"XDG_STATE_HOME":             files.dir(),
 		"TMPDIR":                     files.dir(),
 		"TMP":                        files.dir(),
 		"TEMP":                       files.dir(),

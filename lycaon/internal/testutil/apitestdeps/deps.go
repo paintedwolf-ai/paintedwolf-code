@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/filebriefing"
 	"github.com/lycaon/lycaon/internal/fileops"
@@ -462,7 +463,7 @@ func fillSources(t *testing.T, d *Deps) {
 		d.FileOperations = fileops.NewService(fileops.NewStore(d.Database))
 	}
 	if d.EditorDocuments == nil {
-		documents := editordoc.New(editordoc.NewStore(d.Database), d.SourceLedger, d.SourceLedger.History, d.Projects)
+		documents := editordoc.New(editordoctest.NewStore(d.Database), d.SourceLedger, d.SourceLedger.History, d.Projects)
 		t.Cleanup(func() { _ = documents.Close(context.Background()) })
 		d.EditorDocuments = documents
 	}

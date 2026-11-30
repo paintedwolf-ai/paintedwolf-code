@@ -212,6 +212,10 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 			if done := index.checkpoint.Drain(); done != nil {
 				pending = append(pending, done)
 			}
+			if index.diagCancel != nil {
+				index.diagCancel()
+				pending = append(pending, index.diagDone)
+			}
 			index.pins.drained = true
 			if index.structure != nil && index.pins.held[index.structure.id] == nil {
 				index.structure.close()
@@ -436,6 +440,10 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 			if done := index.checkpoint.Drain(); done != nil {
 				pending = append(pending, done)
 			}
+			if index.diagCancel != nil {
+				index.diagCancel()
+				pending = append(pending, index.diagDone)
+			}
 			index.pins.drained = true
 			index.releaseCompletedStructureLocked()
 			if index.structure != nil && index.pins.held[index.structure.id] == nil {
@@ -469,13 +477,17 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 
 // TreeStores owns rebuildable disk generations and their writer lifetimes.
 type TreeStores struct {
-	mu            sync.Mutex
-	trees         map[string]projectionStore
-	limit         int
-	treeDir       string
-	treeLifecycle sync.RWMutex
-	broker        *backgroundwork.Broker
-	Directories   *Directories
-	scopesMu      sync.RWMutex
-	scopes        ScopeProvider
+	mu              sync.Mutex
+	trees           map[string]projectionStore
+	limit           int
+	treeDir         string
+	treeLifecycle   sync.RWMutex
+	broker          *backgroundwork.Broker
+	Directories     *Directories
+	scopesMu        sync.RWMutex
+	scopes          ScopeProvider
+	sharedStructure sharedStructureCoordinator
+	diagMu          sync.Mutex
+	diagSampler     *DiagnosticSampler
+	diagActive      bool
 }

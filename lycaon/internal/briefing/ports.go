@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Source records how a section's text was produced.
@@ -60,8 +62,9 @@ type Settled struct {
 
 // Failure is why an attempt ended without a record.
 type Failure struct {
-	Code    string
-	Message string
+	Code     string
+	Message  string
+	Sections []api.BriefingSectionFailure
 }
 
 const (

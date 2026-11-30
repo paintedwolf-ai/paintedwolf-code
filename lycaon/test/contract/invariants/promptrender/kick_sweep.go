@@ -22,7 +22,8 @@ import (
 // kickSweep renders kicks for recipients and checks each render's claims once
 // per render and authority.
 type kickSweep struct {
-	s *Stock
+	s       *Stock
+	anchors *anchor.Registry
 	// envelopes lists the occurrence fixtures for one kick.
 	envelopes func(reg *anchor.Registry, kick string) []map[string]any
 	engine    *prompts.FileTemplateEngine
@@ -33,8 +34,8 @@ type kickSweep struct {
 	inputs *renderInputs
 }
 
-func newKickSweep(s *Stock, cache *hoststate.RenderCache, report func(string)) *kickSweep {
-	k := &kickSweep{s: s, envelopes: richKickEnvelopes, engine: s.Engine(), cache: cache, report: report}
+func newKickSweep(s *Stock, anchors *anchor.Registry, cache *hoststate.RenderCache, report func(string)) *kickSweep {
+	k := &kickSweep{s: s, anchors: anchors, envelopes: richKickEnvelopes, engine: s.Engine(), cache: cache, report: report}
 	if !hasSiteOverlayFiles(s.Site) {
 		k.inputs = stockRenderInputs(s)
 	}
@@ -61,6 +62,14 @@ func checkClaimsCached(cache *hoststate.RenderCache, renderKey, authKey string, 
 }
 
 func (k *kickSweep) render(ctx context.Context, keyPrefix, kick string, reader prompts.Reader, data map[string]any) (string, string, error) {
+	if text, isHint, found := k.anchors.RenderHintByStem(kick); isHint {
+		if !found {
+			return "", "", fmt.Errorf("hint for kick %q is missing", kick)
+		}
+		key := renderCacheKeyForVars(keyPrefix+"hint:"+kick+":"+k.s.Site, k.s.Catalog.Revision, nil, nil)
+		k.rendered++
+		return text, key, nil
+	}
 	fullVars, err := prompts.Vars(reader, stripReaderFactKeys(data))
 	if err != nil {
 		return "", "", err
@@ -337,6 +346,17 @@ func closeoutCauseEnvelopes(kick string) []map[string]any {
 func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	out := append(kickEnvelopeVariants(reg, kick), map[string]any{})
 	out = append(out, closeoutCauseEnvelopes(kick)...)
+	if kick == "session-agent-enabled" {
+		out = append(out,
+			map[string]any{"has_running_jobs": true, "has_active_workers": true},
+			map[string]any{"has_running_jobs": true},
+			map[string]any{"has_active_workers": true},
+		)
+	}
+	after := []map[string]any{
+		{"label": "a", "is_active": true},
+		{"label": "c", "is_active": false, "requires_exact_approval": true},
+	}
 	extraA := map[string]any{
 		"reason_text":                  "closeout criteria open",
 		"llm_timeout":                  true,
@@ -367,7 +387,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"primary_changed":              true,
 		"new_primary":                  map[string]any{"label": "a"},
 		"after_count":                  2,
-		"after":                        []map[string]any{{"label": "a", "is_active": true}, {"label": "c", "is_active": false}},
+		"after":                        after,
 		"after_omitted_count":          1,
 		"session_folder_changed":       map[string]any{"label": "a"},
 		"active_root":                  map[string]any{"label": "a"},
@@ -457,6 +477,11 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"document_issues":  []map[string]any{{"message": "bad citation", "offenders": []string{"ungrounded-ref"}}},
 		"offenders_sample": []string{"ungrounded-ref"},
 		"repair_targets":   []map[string]any{{"claim": "c1", "web_link": true}, {"claim": "c2", "web_link": false}},
+	}
+	if kick == "coordinator-roots-changed" {
+		protected := maps.Clone(extraA)
+		protected["active_root"] = map[string]any{"label": "c", "requires_exact_approval": true}
+		out = append(out, protected)
 	}
 	return append(out, extraA, extraB, extraC, extraD, extraE)
 }
