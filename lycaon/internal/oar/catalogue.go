@@ -153,6 +153,8 @@ var factDecls = []factDecl{
 	{"worktree_conflict_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"tool_is_state", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_is_delegation", oarcore.TypeBool, FactTierHost, ""},
+	{"tool_is_python", oarcore.TypeBool, FactTierHost, ""},
+	{"tool_is_program", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_is_task", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_payload_chunkable", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_is_handoff", oarcore.TypeBool, FactTierHost, ""},

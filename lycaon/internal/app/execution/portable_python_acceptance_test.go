@@ -38,6 +38,9 @@ import (
 func buildInstalledExecutionRuntime(t *testing.T) (execution.Runtime, string) {
 	t.Helper()
 	cfgDir := t.TempDir()
+	if root := os.Getenv("PW_QUAL_ENGINE_ROOT"); root != "" {
+		t.Setenv(configlayout.EnvEngineRoot, root)
+	}
 	existingEngineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
 	hasStagedDist := existingEngineRoot != "" && fileExists(filepath.Join(existingEngineRoot, "portable-python", "image", "image-manifest.json"))
 	if !hasStagedDist {

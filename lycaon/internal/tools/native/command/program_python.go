@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -106,106 +105,6 @@ func (r portablePythonServiceRunner) ExecuteCommand(ctx context.Context, req Pyt
 		out.StopMsg = resp.Stop.Reason
 	}
 	return out, nil
-}
-
-func resolveDirectPythonOffered(r *ProgramRuntime, tool string, tc tools.ToolContext) bool {
-	if r.DirectPythonOffered != nil {
-		return r.DirectPythonOffered(tc)
-	}
-	if tool != "command" || r.Boundary == nil {
-		return false
-	}
-	profileID := strings.TrimSpace(tc.ProfileID())
-	if profileID == "" {
-		return false
-	}
-	return r.Boundary.ProfileAllowsTool(profileID, "python")
-}
-
-// refusePythonToolRequired stops a bare `python`/`python3` command launch
-// before any interpreter starts, preserving earlier completed program effects.
-func refusePythonToolRequired(ctx context.Context, d *ProgramDispatcher, request commandprogram.OperationRequest, streams commandprogram.Streams, dec pythoncatalog.RoutingDecision) (toolcontract.ProducerResult, error) {
-	writeHostRefusal(streams, dec.Command, "", dec.Code)
-	cause := toolrejection.RejectInvalidArguments(dec.Code, map[string]any{
-		"command":           dec.Command,
-		"source_start_byte": request.Invocation.Span.StartByte,
-		"source_end_byte":   request.Invocation.Span.EndByte,
-		"source_line":       request.Invocation.Span.Line,
-		"source_column":     request.Invocation.Span.Column,
-	})
-	spec, ok := d.run.commands["python"]
-	if !ok {
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{cause: cause}
-		}
-		d.shared.mu.Unlock()
-		return refusedResult(dec.Code), cause
-	}
-	child, err := d.prepare(ctx, spec, request, nil)
-	if err != nil {
-		return refusedResult(dec.Code), joinSettle(cause, err)
-	}
-	defer child.release()
-	result := refusedResult(dec.Code)
-	settleErr := d.settle(ctx, child, result, false, "")
-	d.shared.mu.Lock()
-	if d.shared.rejected == nil {
-		d.shared.rejected = &nativeRejection{operation: child.bound, cause: cause}
-	}
-	d.shared.mu.Unlock()
-	return result, joinSettle(cause, settleErr)
-}
-
-func pythonNativeOperation(spec toolcontract.CommandSpecification, runner PythonRunner, run *programRun) NativeOperation {
-	return NativeOperation{
-		ClosedForms: true,
-		Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (NativePrepared, error) {
-			argv := request.Argv.Values()
-			parsed, err := pythoncatalog.ParsePythonCommandLine(argv)
-			if err != nil {
-				return NativePrepared{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": spec.Name, "reason": err.Error()})
-			}
-			mode := selectPythonEffectMode(spec, run)
-			review := commandprogram.BoundArgv{Command: spec.Name}.Review(spec.Name)
-			return NativePrepared{
-				Mode:   mode,
-				Review: review,
-				Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					return runManagedPython(ctx, spec.Name, runner, frame, tc, request, streams, func(req *PythonExecutionRequest) error {
-						switch parsed.Mode {
-						case pythoncatalog.ModeCode:
-							req.Mode = pythonruntime.ModeCode
-							req.Code = parsed.Target
-						case pythoncatalog.ModeModule:
-							req.Mode = pythonruntime.ModeModule
-							req.Module = parsed.Target
-						case pythoncatalog.ModeScript:
-							req.Mode = pythonruntime.ModeScript
-							req.Script = parsed.Target
-						case pythoncatalog.ModeStdin:
-							src, err := io.ReadAll(streams.Input)
-							if err != nil {
-								return err
-							}
-							req.Mode = pythonruntime.ModeCode
-							req.Code = string(src)
-						case pythoncatalog.ModeVersion:
-							req.Mode = pythonruntime.ModeCode
-							req.Code = "import sys; print('Python ' + sys.version.split()[0])"
-						case pythoncatalog.ModeHelp:
-							req.Mode = pythonruntime.ModeCode
-							req.Code = "import sys; print('usage: python [-c cmd | -m mod | file | -] [arg] ...')"
-						default:
-							return fmt.Errorf("unsupported python mode %q", parsed.Mode)
-						}
-						req.Args = parsed.Argv
-						return nil
-					})
-				},
-			}, nil
-		},
-	}
 }
 
 func pytestNativeOperation(spec toolcontract.CommandSpecification, runner PythonRunner, run *programRun) NativeOperation {

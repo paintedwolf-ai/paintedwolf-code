@@ -180,9 +180,8 @@ func TestOARTrigger4CommandPipelineShellStagePreservesCommandInitiator(t *testin
 	if !strings.Contains(refusal.Copy["what"], "at 2:1") {
 		t.Fatalf("rendered what did not identify stopped shell stage 2:1: %q", refusal.Copy["what"])
 	}
-	// Pack consumed read_only expected_form from session posture (not profile name!).
-	if !strings.Contains(refusal.Copy["fix"], "read_only") {
-		t.Fatalf("rendered fix did not reflect read_only posture: %q", refusal.Copy["fix"])
+	if strings.Contains(refusal.Copy["fix"], "read_only") {
+		t.Fatalf("command received a direct Python recovery form: %q", refusal.Copy["fix"])
 	}
 	for _, call := range calls {
 		if call.Tool == "python" || call.Tool == "request_tools" {
@@ -223,7 +222,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 				Code: "HTTP_REQUEST_HOST_DENIED",
 				Data: map[string]any{"held_operation_id": "hold-http-42"},
 			})
-			if got := gcCheck.ObservationData["pending_held_operation_id"]; got != "hold-http-42" {
+			if got := gcCheck.ObservationData["pending_held_operation_id"]; (got == "hold-http-42") != (toolName == "python") {
 				t.Fatalf("pending_held_operation_id = %v, want %q", got, "hold-http-42")
 			}
 			if got := gcCheck.ObservationData["rejection_reason"]; got != "egress destination not approved." {
@@ -247,7 +246,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 			if len(calls) != 0 {
 				t.Fatalf("workspace write denial must not offer tool-switch next_calls: %+v", calls)
 			}
-			if !strings.Contains(refusal.Copy["fix"], "read_only") {
+			if strings.Contains(refusal.Copy["fix"], "read_only") != (toolName == "python") {
 				t.Fatalf("rendered fix missing read_only form: %q", refusal.Copy["fix"])
 			}
 		})
@@ -267,6 +266,23 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 	gcProfileNameOnly.Session.PermissionProfile = "custom_readonly_label"
 	if isReadOnlyPosture(gcProfileNameOnly, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED"}) {
 		t.Fatal("isReadOnlyPosture must not infer read-only from profile name substring")
+	}
+}
+
+func TestSharedEffectDenialUsesInvokedTool(t *testing.T) {
+	bp := stockBlockPlane(t)
+	for _, tool := range []string{"python", "command", "read"} {
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"python", "command", "read"}))
+		r, calls := requireRefusal(t, bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED", Data: map[string]any{"command": "python3", "reason": "denied by workspace", "execution_outcome": "one prior effect"}}), "COMMAND_EFFECT_NOT_ALLOWED")
+		if (strings.Contains(r.Copy["what"], "bundled Python")) != (tool == "python") || len(calls) != 0 {
+			t.Fatalf("tool=%s copy=%+v calls=%+v", tool, r.Copy, calls)
+		}
+		if tool == "command" && (!strings.Contains(r.Copy["what"], "python3") || !strings.Contains(r.Copy["why"], "one prior effect")) {
+			t.Fatalf("command lost step or effects: %+v", r.Copy)
+		}
+		if tool == "read" && !strings.Contains(r.Copy["what"], "read") {
+			t.Fatalf("read feedback: %+v", r.Copy)
+		}
 	}
 }
 
