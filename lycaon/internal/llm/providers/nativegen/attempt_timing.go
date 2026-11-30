@@ -11,6 +11,7 @@ import (
 type attemptTiming struct {
 	started        time.Time
 	acquired       time.Time
+	measured       time.Time
 	loaded         time.Time
 	begun          time.Time
 	firstSample    time.Time
@@ -57,7 +58,8 @@ func (t attemptTiming) log(ctx context.Context, callID string, cursor *progressC
 		slog.Int("generated_thought_openers", t.thoughtOpeners),
 		slog.Int("released_tool_calls", t.toolCalls),
 		slog.Int64("runtime_wait_ms", t.acquired.Sub(t.started).Milliseconds()),
-		slog.Int64("ensure_loaded_ms", t.loaded.Sub(t.acquired).Milliseconds()),
+		slog.Int64("prompt_measure_ms", t.measured.Sub(t.acquired).Milliseconds()),
+		slog.Int64("ensure_loaded_ms", t.loaded.Sub(t.measured).Milliseconds()),
 		slog.Int64("prompt_setup_ms", t.begun.Sub(t.loaded).Milliseconds()),
 		slog.Int64("advance_ms", done.Sub(t.begun).Milliseconds()),
 	}

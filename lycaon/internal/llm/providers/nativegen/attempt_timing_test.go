@@ -78,7 +78,7 @@ func TestNativeAttemptTiming(t *testing.T) {
 
 func checkAttemptDurations(t *testing.T, event map[string]any, sampled bool) {
 	t.Helper()
-	for _, key := range []string{"runtime_wait_ms", "ensure_loaded_ms", "prompt_setup_ms", "advance_ms"} {
+	for _, key := range []string{"runtime_wait_ms", "prompt_measure_ms", "ensure_loaded_ms", "prompt_setup_ms", "advance_ms"} {
 		if value, ok := event[key].(float64); !ok || value < 0 {
 			t.Errorf("%s = %v, want nonnegative duration", key, event[key])
 		}
@@ -96,7 +96,7 @@ func checkAttemptDurations(t *testing.T, event map[string]any, sampled bool) {
 
 func checkAttemptFieldCount(t *testing.T, event map[string]any, sampled, hasStopReason, visible bool) {
 	t.Helper()
-	expectedFields := 16
+	expectedFields := 17
 	if visible {
 		expectedFields++
 	}
