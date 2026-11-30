@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
@@ -208,6 +209,10 @@ func (m *Service) executePromptRun(
 	finishPreparing func(),
 ) (promptRunExecution, error) {
 	var execution promptRunExecution
+	if m.llmSvc != nil {
+		ctx = m.llmSvc.WithCoordinatorPreparation(ctx, sess, m.Workspace.SettingsRoots(ctx, sess))
+	}
+	defer modelcall.ReleaseResidentPreparation(ctx)
 	assembly, err := m.Preparation.Build(ctx, sess, sessionID, in, openingMessageID)
 	if err != nil {
 		return execution, err

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/inference"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/modelstore"
 )
 
@@ -28,6 +29,8 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		// The foreground now owns the runtime gate.
+		modelcall.ReleaseResidentPreparation(ctx)
 		if timing != nil {
 			timing.measured = time.Now()
 		}
@@ -126,6 +129,7 @@ func (a *requestAdmission) pauseAfterLoad(ctx context.Context, p *Runtime, relea
 }
 
 func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(), reason error, capacity *liveLoadError, warning *memoryEnvelope) error {
+	modelcall.ReleaseResidentPreparation(ctx)
 	a.logWait(ctx, p, capacity, reason, warning)
 	prior := p.readiness.Load()
 	waiting := p.publishWaitingForMemory(reason)

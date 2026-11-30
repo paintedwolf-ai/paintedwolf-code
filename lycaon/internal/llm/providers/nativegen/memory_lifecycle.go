@@ -3,6 +3,7 @@ package nativegen
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/inference"
@@ -153,6 +154,7 @@ func (p *Runtime) checkModelMemory(ctx context.Context) {
 		selection: modelstore.Selection{Model: lease.Model, Device: lease.Device, Revision: lease.Revision},
 		admitted:  true,
 	}
+	slog.InfoContext(ctx, "parking idle local model", "revision", lease.Revision, "pressure", memory.Pressure, "available_bytes", memory.AvailableBytes, "window", p.ContextWindow())
 	p.unload(ctx)
 	p.publishReadiness("idle", "retry")
 }
