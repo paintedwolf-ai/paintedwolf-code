@@ -388,7 +388,8 @@ func putU64(mem []byte, ptr uint32, val uint64) bool {
 }
 
 func wasiStringVecSize(items []string) (count, total uint32, ok bool) {
-	if uint64(len(items)) > math.MaxUint32 {
+	itemCount := uint64(len(items))
+	if itemCount > math.MaxUint32 {
 		return 0, 0, false
 	}
 	var size uint64
@@ -398,7 +399,7 @@ func wasiStringVecSize(items []string) (count, total uint32, ok bool) {
 			return 0, 0, false
 		}
 	}
-	return uint32(len(items)), uint32(size), true
+	return uint32(itemCount), uint32(size), true
 }
 
 func (h *nativeWASIHost) handleStringVecSizes(mem []byte, items []string, args []uint64) uint32 {
