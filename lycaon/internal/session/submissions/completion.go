@@ -3,7 +3,7 @@ package submissions
 import (
 	"context"
 	"encoding/json"
-
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/noticeerr"
@@ -39,7 +39,7 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 	}
 	hostCtx := context.WithoutCancel(ctx)
 	err := m.submissionStore.FinishPromptSubmission(hostCtx, row.ID, row.ClaimToken, status, resultJSON, failure)
-	if err != nil {
+	if errors.Is(err, store.ErrPromptSubmissionClaimLost) {
 		// Stop may settle the same claim before the provider unwinds.
 		current, readErr := m.submissionStore.GetPromptSubmission(hostCtx, row.ID)
 		if readErr == nil && current != nil && row.ClaimToken != "" &&

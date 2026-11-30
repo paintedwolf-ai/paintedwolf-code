@@ -3,11 +3,11 @@ package session
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"

@@ -242,7 +242,7 @@ func (sub *sqlSubmissions) FinishPromptSubmission(ctx context.Context, id, claim
 		return fmt.Errorf("finish prompt submission: %w", err)
 	}
 	if rows != 1 {
-		return fmt.Errorf("prompt submission %s claim lost", id)
+		return fmt.Errorf("%w: %s", ErrPromptSubmissionClaimLost, id)
 	}
 	return nil
 }

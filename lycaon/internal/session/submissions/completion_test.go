@@ -72,7 +72,7 @@ func (s completionFailureStore) GetPromptSubmission(context.Context, string) (*s
 
 func TestCompletionPreservesUnconfirmedFailure(t *testing.T) {
 	failure := errors.New("write failed")
-	for _, current := range []*store.PromptSubmission{nil, {Status: store.PromptSubmissionRunning, ClaimToken: "claim"}, {Status: store.PromptSubmissionComplete, ClaimToken: "claim"}} {
+	for _, current := range []*store.PromptSubmission{nil, {Status: store.PromptSubmissionInterrupted, ClaimToken: "claim"}, {Status: store.PromptSubmissionRunning, ClaimToken: "claim"}, {Status: store.PromptSubmissionComplete, ClaimToken: "claim"}} {
 		st := completionFailureStore{finishErr: failure, row: current}
 		service := &Service{submissionStore: st, SubmissionState: &submissionstate.Service{}}
 		if err := service.finishSubmission(t.Context(), &store.PromptSubmission{ID: "id", ClaimToken: "claim"}, nil, nil); !errors.Is(err, failure) {
