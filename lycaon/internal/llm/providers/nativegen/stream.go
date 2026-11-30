@@ -213,10 +213,15 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 			chunk.FinishReason = settlement.stopReason
 			capped := settlement.stopReason == "max_tokens"
 			incomplete := decoder.channel || decoder.inCall
+			var truncation *failure.ProviderOutputTruncatedError
+			if capped {
+				truncation = &failure.ProviderOutputTruncatedError{ProviderID: p.id, Model: model, FinishReason: settlement.stopReason, MaxTokens: cursor.maximum, PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens}
+				settlement.truncatedToolState = decoder.describeTruncatedTool(truncation)
+			}
 			chunk.ToolCalls, chunk.Err = decoder.finish(capped)
 			if chunk.Err == nil && capped && (incomplete || len(chunk.ToolCalls) == 0) {
 				chunk.ToolCalls = nil
-				chunk.Err = &failure.ProviderOutputTruncatedError{ProviderID: p.id, Model: model, FinishReason: settlement.stopReason, MaxTokens: cursor.maximum, PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens}
+				chunk.Err = truncation
 			}
 			if chunk.Err == nil && !capped && !sawOutput && len(chunk.ToolCalls) == 0 {
 				chunk.Err = &failure.ProviderEmptyCompletionError{ProviderID: p.id, Model: model, Reason: "native_eos_without_output", Retryable: false}
