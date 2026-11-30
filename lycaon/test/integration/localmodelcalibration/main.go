@@ -1,0 +1,91 @@
+//go:build darwin && arm64
+
+// Localmodelcalibration exercises the production host and admission path on a designated Mac.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/app/localmodels"
+	"github.com/lycaon/lycaon/internal/decide/bialy"
+	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
+	"github.com/lycaon/lycaon/internal/modelstore"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func main() {
+	root := flag.String("fixture", "", "absolute directory containing wrapper, signed bundle, authority, and Metal library")
+	window := flag.Int("window", 4096, "window to fill, rounded to 256 tokens")
+	model := flag.String("model", "gemma4-12b-paintedwolf", "model ID in the signed bundle")
+	flag.Parse()
+	if !filepath.IsAbs(*root) || *window < 256 || *window > 65536 || *window%256 != 0 {
+		log.Fatal("an absolute fixture directory and a supported 256-token-aligned window are required")
+	}
+	if err := run(*root, *model, *window); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(root, model string, window int) (resultErr error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+	defer cancel()
+	r, err := localmodels.Build(ctx, localmodels.Options{
+		Binary: filepath.Join(root, "observer"), MetalLibrary: filepath.Join(root, "mlx.metallib"),
+		Authority: filepath.Join(root, "release-keys.json"), StoreRoot: filepath.Join(root, "store"),
+		PhysicalRAM: hostprocess.PhysicalMemoryBytes(), Decision: bialy.ConfigFromEnvironment(),
+	})
+	if err != nil {
+		return err
+	}
+	defer r.Resources.Close()
+	defer func() { resultErr = errors.Join(resultErr, r.Generation.Close()) }()
+	selected, err := r.Store.Selection()
+	if err != nil {
+		return err
+	}
+	if selected.Model == "" {
+		if err := r.Store.ImportFromBundlePath(ctx, filepath.Join(root, "stock12"), modelstore.Slot{Model: model, Device: r.Backend}, nil); err != nil {
+			return err
+		}
+	} else if selected.Model != model {
+		return fmt.Errorf("fixture already selected %s", selected.Model)
+	}
+	const output = 8
+	p := nativegen.New("nativegen", nativegen.Options{Runtime: r.Generation})
+	request := modelcall.CompletionRequest{Model: model, Messages: []api.Message{{Role: api.MessageRoleUser}}, ToolProtocol: modelcall.ToolProtocolNative, ToolUse: modelcall.ToolUseForbidden, MaxTokens: output, Think: modelcall.ThinkOff}
+	wordCount := window - 64
+	for range 4 {
+		request.Messages[0].Content = strings.Repeat(" sample", wordCount) + "\nWhat is seven plus five? Reply with the number only."
+		b := p.RequestBudget(ctx, request)
+		if b.Err != nil {
+			return b.Err
+		}
+		total := b.Input + b.Output
+		if total <= window && total > window-256 {
+			fmt.Printf("requested window=%d input=%d output=%d\n", window, b.Input, b.Output)
+			response, err := p.Complete(ctx, request)
+			if err != nil {
+				return err
+			}
+			if response == nil {
+				return errors.New("missing completion")
+			}
+			fmt.Printf("admitted window=%d result_chars=%d\n", r.Generation.ContextWindow(), len(response.Content))
+			return nil
+		}
+		wordCount += window - 32 - total
+		if wordCount < 1 {
+			return errors.New("fixture failed to fit")
+		}
+	}
+	return errors.New("fixture never reached requested context")
+}
