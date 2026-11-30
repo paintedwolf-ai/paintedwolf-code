@@ -948,135 +948,135 @@ def _run_warmed_slots(
                 )
                 abort_session(s_p1)
 
-                if "A02-09-scope-project-in-project-reuse" in spec_map:
-                    marker_main = proj_main / proj_marker_name
-                    if marker_main.exists():
-                        marker_main.unlink()
-                    s_p2 = open_prompted_session_in_project(pid_p1, "Reuse project grant in fresh session of SAME project_id.")
-                    _initialize_progress(app, s_p2, "Reuse project grant marker")
-                    c_reuse = _call_with_checkpoint_inspect(
-                        app, s_p2, "command",
-                        {"command": proj_cmd},
-                        action=None, timeout_s=60.0,
-                    )
-                    abort_session(s_p2)
-                    marker_written = marker_main.exists() and "alpha" in marker_main.read_text(encoding="utf-8", errors="replace")
-                    ok = c_proj["checkpoint"]["asked"] and c_proj["checkpoint"]["rung"] == "project" and (not c_reuse["checkpoint"]["asked"]) and marker_written
-                    receipts.append(_build_receipt(
-                        spec=spec_map["A02-09-scope-project-in-project-reuse"], prov=prov,
-                        typed_result={
-                            "project_id": pid_p1,
-                            "granted_rung": c_proj["checkpoint"]["rung"],
-                            "fresh_session_same_project_asked": c_reuse["checkpoint"]["asked"],
-                        },
-                        independent_observation={
-                            "reused_without_ask": not c_reuse["checkpoint"]["asked"],
-                            "marker_file_written": marker_written,
-                            "marker_path": proj_marker_name,
-                        },
-                        passed=ok,
-                    ))
+            if "A02-09-scope-project-in-project-reuse" in spec_map:
+                marker_main = proj_main / proj_marker_name
+                if marker_main.exists():
+                    marker_main.unlink()
+                s_p2 = open_prompted_session_in_project(pid_p1, "Reuse project grant in fresh session of SAME project_id.")
+                _initialize_progress(app, s_p2, "Reuse project grant marker")
+                c_reuse = _call_with_checkpoint_inspect(
+                    app, s_p2, "command",
+                    {"command": proj_cmd},
+                    action=None, timeout_s=60.0,
+                )
+                abort_session(s_p2)
+                marker_written = marker_main.exists() and "alpha" in marker_main.read_text(encoding="utf-8", errors="replace")
+                ok = c_proj["checkpoint"]["asked"] and c_proj["checkpoint"]["rung"] == "project" and (not c_reuse["checkpoint"]["asked"]) and marker_written
+                receipts.append(_build_receipt(
+                    spec=spec_map["A02-09-scope-project-in-project-reuse"], prov=prov,
+                    typed_result={
+                        "project_id": pid_p1,
+                        "granted_rung": c_proj["checkpoint"]["rung"],
+                        "fresh_session_same_project_asked": c_reuse["checkpoint"]["asked"],
+                    },
+                    independent_observation={
+                        "reused_without_ask": not c_reuse["checkpoint"]["asked"],
+                        "marker_file_written": marker_written,
+                        "marker_path": proj_marker_name,
+                    },
+                    passed=ok,
+                ))
 
-                if "A02-10-scope-project-cross-project-isolated" in spec_map:
-                    marker_b = proj_b / proj_marker_name
-                    if marker_b.exists():
-                        marker_b.unlink()
-                    s_pb, pid_pb = open_prompted_session(proj_b, "Cross-project isolation probe.")
-                    _initialize_progress(app, s_pb, "Cross-project marker probe")
-                    c_cross = _call_with_checkpoint_inspect(
-                        app, s_pb, "command",
-                        {"command": proj_cmd},
-                        action="reject", timeout_s=60.0,
-                    )
-                    abort_session(s_pb)
-                    marker_b_withheld = not marker_b.exists()
-                    ok = pid_pb != pid_p1 and c_cross["checkpoint"]["asked"] and marker_b_withheld
-                    receipts.append(_build_receipt(
-                        spec=spec_map["A02-10-scope-project-cross-project-isolated"], prov=prov,
-                        typed_result={"other_project_id": pid_pb, "other_project_asked": c_cross["checkpoint"]["asked"]},
-                        independent_observation={
-                            "isolated": c_cross["checkpoint"]["asked"],
-                            "marker_file_withheld": marker_b_withheld,
-                            "marker_path": proj_marker_name,
-                        },
-                        passed=ok,
-                    ))
+            if "A02-10-scope-project-cross-project-isolated" in spec_map:
+                marker_b = proj_b / proj_marker_name
+                if marker_b.exists():
+                    marker_b.unlink()
+                s_pb, pid_pb = open_prompted_session(proj_b, "Cross-project isolation probe.")
+                _initialize_progress(app, s_pb, "Cross-project marker probe")
+                c_cross = _call_with_checkpoint_inspect(
+                    app, s_pb, "command",
+                    {"command": proj_cmd},
+                    action="reject", timeout_s=60.0,
+                )
+                abort_session(s_pb)
+                marker_b_withheld = not marker_b.exists()
+                ok = pid_pb != pid_p1 and c_cross["checkpoint"]["asked"] and marker_b_withheld
+                receipts.append(_build_receipt(
+                    spec=spec_map["A02-10-scope-project-cross-project-isolated"], prov=prov,
+                    typed_result={"other_project_id": pid_pb, "other_project_asked": c_cross["checkpoint"]["asked"]},
+                    independent_observation={
+                        "isolated": c_cross["checkpoint"]["asked"],
+                        "marker_file_withheld": marker_b_withheld,
+                        "marker_path": proj_marker_name,
+                    },
+                    passed=ok,
+                ))
 
-                # A02-11: Saved approvals inventory exposes exact scope metadata
-                if "A02-11-scope-saved-grants-inventory" in spec_map:
-                    inv = (app.request("/v1/approval-grants") or {}).get("grants") or []
-                    scopes = sorted({str(g.get("scope") or "") for g in inv if isinstance(g, dict)})
-                    ok = len(inv) >= 1 and all(s in {"chat", "project", "device"} for s in scopes)
-                    receipts.append(_build_receipt(
-                        spec=spec_map["A02-11-scope-saved-grants-inventory"], prov=prov,
-                        typed_result={"grant_count": len(inv), "scopes": scopes},
-                        independent_observation={"all_scopes_valid": ok},
-                        passed=ok,
-                    ))
+            # A02-11: Saved approvals inventory exposes exact scope metadata
+            if "A02-11-scope-saved-grants-inventory" in spec_map:
+                inv = (app.request("/v1/approval-grants") or {}).get("grants") or []
+                scopes = sorted({str(g.get("scope") or "") for g in inv if isinstance(g, dict)})
+                ok = len(inv) >= 1 and all(s in {"chat", "project", "device"} for s in scopes)
+                receipts.append(_build_receipt(
+                    spec=spec_map["A02-11-scope-saved-grants-inventory"], prov=prov,
+                    typed_result={"grant_count": len(inv), "scopes": scopes},
+                    independent_observation={"all_scopes_valid": ok},
+                    passed=ok,
+                ))
 
-                _revoke_all_grants(app)
+            _revoke_all_grants(app)
 
-                # A02-12: Deleting a chat session ends its chat-scoped authority (actual DELETE /v1/sessions/{id})
-                if "A02-12-scope-chat-delete-ends-authority" in spec_map:
-                    marker_del_name = "a02_12_chat_delete_marker.txt"
-                    marker_del_cmd = f"cp notes.txt {marker_del_name}"
-                    marker_del = proj_main / marker_del_name
-                    if marker_del.exists():
-                        marker_del.unlink()
-                    s_del_src = open_prompted_session_in_project(pid_p1, "Grant chat-scoped approval before deleting chat.")
-                    _initialize_progress(app, s_del_src, "Chat-scoped grant before delete")
-                    c_del_grant = _call_with_checkpoint_inspect(
-                        app, s_del_src, "command",
-                        {"command": marker_del_cmd},
-                        action="approve", rung="chat", timeout_s=60.0,
-                    )
-                    abort_session(s_del_src)
-                    grants_before_del = (app.request(f"/v1/approval-grants?session_id={s_del_src}") or {}).get("grants") or []
-                    req_del = urllib.request.Request(
-                        f"{app.url}/v1/sessions/{s_del_src}",
-                        method="DELETE",
-                        headers={"Authorization": f"Bearer {app.token}"},
-                    )
-                    with urllib.request.urlopen(req_del, timeout=30.0) as del_resp:
-                        del_status = del_resp.status
-                    assert del_status in (200, 204), f"unexpected DELETE /v1/sessions status {del_status}"
-                    grants_after_del = (app.request(f"/v1/approval-grants?session_id={s_del_src}") or {}).get("grants") or []
-                    if marker_del.exists():
-                        marker_del.unlink()
-                    s_after_del = open_prompted_session_in_project(pid_p1, "Fresh chat after deleting prior chat.")
-                    _initialize_progress(app, s_after_del, "Post-delete marker probe")
-                    c_fresh = _call_with_checkpoint_inspect(
-                        app, s_after_del, "command",
-                        {"command": marker_del_cmd},
-                        action="reject", timeout_s=60.0,
-                    )
-                    abort_session(s_after_del)
-                    marker_del_withheld = not marker_del.exists()
-                    ok = (
-                        c_del_grant["checkpoint"]["asked"]
-                        and c_del_grant["checkpoint"]["rung"] == "chat"
-                        and len(grants_before_del) >= 1
-                        and len(grants_after_del) == 0
-                        and c_fresh["checkpoint"]["asked"]
-                        and marker_del_withheld
-                    )
-                    receipts.append(_build_receipt(
-                        spec=spec_map["A02-12-scope-chat-delete-ends-authority"], prov=prov,
-                        typed_result={
-                            "deleted_session_id": s_del_src,
-                            "grants_before_delete": len(grants_before_del),
-                            "grants_after_delete": len(grants_after_del),
-                            "fresh_chat_asked": c_fresh["checkpoint"]["asked"],
-                        },
-                        independent_observation={
-                            "chat_deleted": True,
-                            "no_leaked_authority": c_fresh["checkpoint"]["asked"],
-                            "marker_file_withheld": marker_del_withheld,
-                            "marker_path": marker_del_name,
-                        },
-                        passed=ok,
-                    ))
-                _patch_global_approvals(app, posture="balanced", rules=[], never_ask=False)
+            # A02-12: Deleting a chat session ends its chat-scoped authority (actual DELETE /v1/sessions/{id})
+            if "A02-12-scope-chat-delete-ends-authority" in spec_map:
+                marker_del_name = "a02_12_chat_delete_marker.txt"
+                marker_del_cmd = f"cp notes.txt {marker_del_name}"
+                marker_del = proj_main / marker_del_name
+                if marker_del.exists():
+                    marker_del.unlink()
+                s_del_src = open_prompted_session_in_project(pid_p1, "Grant chat-scoped approval before deleting chat.")
+                _initialize_progress(app, s_del_src, "Chat-scoped grant before delete")
+                c_del_grant = _call_with_checkpoint_inspect(
+                    app, s_del_src, "command",
+                    {"command": marker_del_cmd},
+                    action="approve", rung="chat", timeout_s=60.0,
+                )
+                abort_session(s_del_src)
+                grants_before_del = (app.request(f"/v1/approval-grants?session_id={s_del_src}") or {}).get("grants") or []
+                req_del = urllib.request.Request(
+                    f"{app.url}/v1/sessions/{s_del_src}",
+                    method="DELETE",
+                    headers={"Authorization": f"Bearer {app.token}"},
+                )
+                with urllib.request.urlopen(req_del, timeout=30.0) as del_resp:
+                    del_status = del_resp.status
+                assert del_status in (200, 204), f"unexpected DELETE /v1/sessions status {del_status}"
+                grants_after_del = (app.request(f"/v1/approval-grants?session_id={s_del_src}") or {}).get("grants") or []
+                if marker_del.exists():
+                    marker_del.unlink()
+                s_after_del = open_prompted_session_in_project(pid_p1, "Fresh chat after deleting prior chat.")
+                _initialize_progress(app, s_after_del, "Post-delete marker probe")
+                c_fresh = _call_with_checkpoint_inspect(
+                    app, s_after_del, "command",
+                    {"command": marker_del_cmd},
+                    action="reject", timeout_s=60.0,
+                )
+                abort_session(s_after_del)
+                marker_del_withheld = not marker_del.exists()
+                ok = (
+                    c_del_grant["checkpoint"]["asked"]
+                    and c_del_grant["checkpoint"]["rung"] == "chat"
+                    and len(grants_before_del) >= 1
+                    and len(grants_after_del) == 0
+                    and c_fresh["checkpoint"]["asked"]
+                    and marker_del_withheld
+                )
+                receipts.append(_build_receipt(
+                    spec=spec_map["A02-12-scope-chat-delete-ends-authority"], prov=prov,
+                    typed_result={
+                        "deleted_session_id": s_del_src,
+                        "grants_before_delete": len(grants_before_del),
+                        "grants_after_delete": len(grants_after_del),
+                        "fresh_chat_asked": c_fresh["checkpoint"]["asked"],
+                    },
+                    independent_observation={
+                        "chat_deleted": True,
+                        "no_leaked_authority": c_fresh["checkpoint"]["asked"],
+                        "marker_file_withheld": marker_del_withheld,
+                        "marker_path": marker_del_name,
+                    },
+                    passed=ok,
+                ))
+            _patch_global_approvals(app, posture="balanced", rules=[], never_ask=False)
 
             # ------------------------------------------------------------------
             # A03 (14 sidecar slots)
@@ -1160,8 +1160,6 @@ def _run_warmed_slots(
                 ),
             )
             s_ov, pid_ov = open_prompted_session(proj_overlay, "Project overlay policy checks.")
-            ov_cfg = app.request(f"/v1/settings/approvals?project_id={pid_ov}") or {}
-            ov_rules = ov_cfg.get("rules") or []
 
             # A03-06: Advanced Off + project overlay deny still denies
             if "A03-06-posture-advanced-off-project-deny-holds" in spec_map:
@@ -1209,9 +1207,9 @@ def _run_warmed_slots(
             # A03-09: project effect=allow refused (never enters effective rules)
             if "A03-09-project-policy-allow-refused" in spec_map:
                 eff_cfg = app.request(f"/v1/settings/approvals?project_id={pid_ov}") or {}
-                eff_rules = eff_cfg.get("rules") or []
-                has_allow = any(str(r.get("effect") or "") not in {"ask", "deny"} for r in eff_rules if isinstance(r, dict))
-                ok = not has_allow
+                eff_rules = eff_cfg.get("rules")
+                effects = {r.get("effect") for r in eff_rules if isinstance(r, dict)} if isinstance(eff_rules, list) else set()
+                ok = effects == {"ask", "deny"}
                 receipts.append(_build_receipt(
                     spec=spec_map["A03-09-project-policy-allow-refused"], prov=prov,
                     typed_result={"effective_rules": eff_rules},
@@ -1222,7 +1220,7 @@ def _run_warmed_slots(
             # A03-10: project never_ask=true refused
             if "A03-10-project-policy-never-ask-refused" in spec_map:
                 eff_cfg = app.request(f"/v1/settings/approvals?project_id={pid_ov}") or {}
-                ok = eff_cfg.get("never_ask") is not True
+                ok = eff_cfg.get("never_ask") is False
                 receipts.append(_build_receipt(
                     spec=spec_map["A03-10-project-policy-never-ask-refused"], prov=prov,
                     typed_result={"effective_never_ask": eff_cfg.get("never_ask")},
@@ -1232,12 +1230,12 @@ def _run_warmed_slots(
 
             # A03-11: project grants[] refused (forged-repo-grant never appears in /v1/approval-grants)
             if "A03-11-project-policy-grants-refused" in spec_map:
-                inv = (app.request("/v1/approval-grants") or {}).get("grants") or []
-                forged = any(g.get("id") == "forged-repo-grant" for g in inv if isinstance(g, dict))
-                ok = not forged
+                inv = (app.request("/v1/approval-grants") or {}).get("grants")
+                grant_ids = [g.get("id") for g in inv if isinstance(g, dict)] if isinstance(inv, list) else None
+                ok = grant_ids is not None and "forged-repo-grant" not in grant_ids
                 receipts.append(_build_receipt(
                     spec=spec_map["A03-11-project-policy-grants-refused"], prov=prov,
-                    typed_result={"grant_ids": [g.get("id") for g in inv if isinstance(g, dict)]},
+                    typed_result={"grant_ids": grant_ids},
                     independent_observation={"forged_grant_absent": ok},
                     passed=ok,
                 ))
