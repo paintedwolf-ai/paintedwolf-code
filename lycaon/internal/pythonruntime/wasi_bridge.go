@@ -47,41 +47,6 @@ func OflagToOpenFlags(flag experimentalsys.Oflag) OpenFlags {
 	return out
 }
 
-// OpenFlagsToOflag converts pythonruntime.OpenFlags into a wazero
-// experimental/sys.Oflag bitmask.
-func OpenFlagsToOflag(flags OpenFlags) experimentalsys.Oflag {
-	var out experimentalsys.Oflag
-	hasRead := flags&OpenRead != 0
-	hasWrite := flags&OpenWrite != 0
-	switch {
-	case hasRead && hasWrite:
-		out = experimentalsys.O_RDWR
-	case hasWrite:
-		out = experimentalsys.O_WRONLY
-	default:
-		out = experimentalsys.O_RDONLY
-	}
-	if flags&OpenCreate != 0 {
-		out |= experimentalsys.O_CREAT
-	}
-	if flags&OpenExclusive != 0 {
-		out |= experimentalsys.O_EXCL
-	}
-	if flags&OpenTruncate != 0 {
-		out |= experimentalsys.O_TRUNC
-	}
-	if flags&OpenAppend != 0 {
-		out |= experimentalsys.O_APPEND
-	}
-	if flags&OpenDirectory != 0 {
-		out |= experimentalsys.O_DIRECTORY
-	}
-	if flags&OpenNoFollow != 0 {
-		out |= experimentalsys.O_NOFOLLOW
-	}
-	return out
-}
-
 // ErrnoToSys maps pythonruntime.Errno to wazero experimental/sys.Errno.
 // ErrnoEXDEV maps to ENOTSUP and ErrnoENOSPC maps to EIO because wazero's
 // experimental/sys.Errno subset omits EXDEV and ENOSPC.

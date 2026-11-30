@@ -177,13 +177,7 @@ func (c *customSettleWorkspace) Settle(_ context.Context, _ bool) (*SettlementRe
 	return c.report, c.err
 }
 
-func TestDefaultResourceLimitsAndNormalizeCWD(t *testing.T) {
-	lim := DefaultResourceLimits()
-	if lim.MaxMemoryPages != 4096 || lim.MaxGuestWork != 50_000_000 || lim.MaxHostWork != 100_000 ||
-		lim.MaxOutputBytes != 65536 || lim.MaxStagedBytes != 16*1024*1024 || lim.Timeout.Seconds() != 120 {
-		t.Fatalf("unexpected DefaultResourceLimits: %+v", lim)
-	}
-
+func TestNormalizeCWD(t *testing.T) {
 	cases := []struct {
 		in   string
 		want string

@@ -45,14 +45,6 @@ type NativeEngineRuntime struct {
 	memLimitPgs         uint32
 }
 
-// NewNativeEngineRuntime verifies the staged native engine artifact, opens it
-// via the pythonnative adapter, performs the fail-closed pw_py_engine_identity()
-// + image pairing handshake, and initializes the engine. It fails explicitly
-// when native capability is unavailable and NEVER silently falls back to wazero.
-func NewNativeEngineRuntime(ctx context.Context, cfg RuntimeConfig) (Runtime, error) {
-	return newNativeEngineRuntime(ctx, cfg, nil)
-}
-
 func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *verifiedImage) (Runtime, error) {
 	goos, goarch := pythonnative.HostPlatform()
 	if !pythonnative.NativeAOTSupported() {

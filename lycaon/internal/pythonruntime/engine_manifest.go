@@ -338,6 +338,9 @@ func ValidateBundledEngineManifest(m *BundledEngineManifest) error {
 		if !isLowerHexLen(m.Selection.DescriptorSHA256, 64) {
 			return fmt.Errorf("portable python engine selection descriptor_sha256 must be a 64-char lowercase sha256")
 		}
+		if evidence := m.Selection.EvidenceSHA256; evidence != "" && !isLowerHexLen(evidence, 64) {
+			return errors.New("portable python engine selection evidence_sha256 must be a 64-char lowercase sha256")
+		}
 	}
 	if m.Image != nil {
 		if err := ValidateBundledImageSpec(m.Image, &m.Engine); err != nil {
