@@ -31,7 +31,7 @@ func mlxRuntimeMarker(identity string) (string, error) {
 // InterruptedMLXRuntime checks whether a run still has a durable marker.
 // Callers use this only to choose a recovery action. BeginMLXRuntime arbitrates
 // the actual load against any other process using the profile.
-func (s *Store) InterruptedMLXRuntime(identity string) (bool, error) {
+func (s *Store) InterruptedMLXRuntime(identity string) (_ bool, resultErr error) {
 	marker, err := mlxRuntimeMarker(identity)
 	if err != nil {
 		return false, err
@@ -40,7 +40,7 @@ func (s *Store) InterruptedMLXRuntime(identity string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer root.Close()
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
 	_, err = root.Lstat(marker)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil

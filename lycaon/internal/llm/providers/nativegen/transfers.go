@@ -128,7 +128,7 @@ func (p *Runtime) importSelection(ctx context.Context, req api.LocalModelSelecti
 		return err
 	}
 	defer release()
-	p.unload()
+	p.unload(ctx)
 	p.publishReadiness("idle", "none")
 	phase := "downloading"
 	if req.BundlePath != "" {
@@ -206,7 +206,7 @@ func (p *Runtime) RemoveModel(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	p.unload()
+	p.unload(ctx)
 	if err := p.config.ModelStore.PurgeAll(); err != nil {
 		return err
 	}

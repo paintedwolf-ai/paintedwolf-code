@@ -134,7 +134,7 @@ func TestProcessMalformedResultReapsBeforeReleasingAdmission(t *testing.T) {
 func TestMLXUnloadShutsDownAndReapsProcess(t *testing.T) {
 	child, device, budget := fixtureProcess(t)
 	runtime := Runtime{config: RuntimeConfig{Backend: "mlx"}, loaded: &loadedProcess{process: child}}
-	runtime.unload()
+	runtime.unload(t.Context())
 	if runtime.loaded != nil || !child.cmd.ProcessState.Success() {
 		t.Fatalf("unload did not allow the fixture to exit after shutdown: %v", child.cmd.ProcessState)
 	}

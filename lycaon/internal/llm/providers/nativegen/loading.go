@@ -39,12 +39,12 @@ func (p *Runtime) loadModel(ctx context.Context, model string, retryInterrupted 
 	if p.loaded != nil {
 		select {
 		case <-p.loaded.process.done:
-			p.unload()
+			p.unload(ctx)
 		default:
 			if p.loaded.model == model {
 				active, err := p.config.ModelStore.Active()
 				if err != nil {
-					p.unload()
+					p.unload(ctx)
 					return err
 				}
 				manifest, ok := active[model+"/"+p.config.Backend]
@@ -52,7 +52,7 @@ func (p *Runtime) loadModel(ctx context.Context, model string, retryInterrupted 
 					return nil
 				}
 			}
-			p.unload()
+			p.unload(ctx)
 		}
 	}
 	p.publishReadiness("loading", "none")

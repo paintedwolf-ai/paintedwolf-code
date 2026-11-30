@@ -33,7 +33,7 @@ func (p *Runtime) Repair(ctx context.Context) (err error) {
 	}
 	p.publishReadiness("repairing", "none")
 	defer func() { p.settleReadiness(err) }()
-	p.unload()
+	p.unload(ctx)
 	if interrupted {
 		return p.ensureLoadedWithRecovery(ctx, selection.Model, true)
 	}

@@ -156,7 +156,7 @@ func TestOfflineSelectionLoadsAndDiscoversChosenTier(t *testing.T) {
 
 func TestOfflineInstallerProvisionsOnlyAPristineStore(t *testing.T) {
 	rt := repairFixture(t)
-	rt.unload()
+	rt.unload(t.Context())
 	rt.config.ModelStore = modelstore.New(t.TempDir(), fixtureAuthority{})
 	rt.config.DeviceMemory, _ = inference.NewMemoryBudget(8 << 30)
 	rt.config.PhysicalBytes = 16 << 30

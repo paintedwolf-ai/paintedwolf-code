@@ -138,15 +138,16 @@ func (p *Runtime) Close() error {
 	}
 	<-p.gate
 	defer func() { p.gate <- struct{}{} }()
-	p.unload()
+	p.unload(p.lifetime)
 	return nil
 }
 
-func (p *Runtime) unload() {
+func (p *Runtime) unload(ctx context.Context) {
 	p.prepared = nil
 	if p.loaded != nil {
 		if p.config.Backend == "mlx" {
-			ctx, cancel := context.WithTimeout(context.Background(), modelShutdownTimeout)
+			// Run bounded device cleanup even after the caller or runtime is canceled.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelShutdownTimeout)
 			p.loaded.process.shutdown(ctx)
 			cancel()
 		} else {
