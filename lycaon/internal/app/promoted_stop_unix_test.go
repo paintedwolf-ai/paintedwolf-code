@@ -10,6 +10,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +72,9 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 		_, err = fmt.Sscan(string(v), &parent, &child)
 		return err == nil && parent > 0 && child > 0 && clock.Pending() > 0
 	})
+	if runtime.GOOS == "linux" {
+		parent, child = hostFixturePIDs(t, f.Dir, parent, child)
+	}
 	clock.Advance(toolcontract.ProgramInlineWait + time.Second)
 	resultMsg := testutil.Receive(t, "program handoff", done)
 	testutil.FailErr(t, "promote program", resultMsg.err)
@@ -113,4 +119,46 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 	if state != "interrupted" || view.Outcome != watch.OutcomeCanceled || leaseStatus != "canceled" {
 		t.Fatalf("program=%s watch=%s wait=%s", state, view.Outcome, leaseStatus)
 	}
+}
+
+// A sandbox PID namespace can assign an unrelated host PID the same number.
+// Identify each test process by its private working directory and namespace PID.
+func hostFixturePIDs(t *testing.T, dir string, parent, child int) (int, int) {
+	t.Helper()
+	workspace, err := os.Stat(dir)
+	testutil.FailErr(t, "stat fixture workspace", err)
+	processes, err := filepath.Glob("/proc/[0-9]*/cwd")
+	testutil.FailErr(t, "enumerate processes", err)
+	var hostParent, hostChild int
+	for _, cwd := range processes {
+		actual, err := os.Stat(cwd)
+		if err != nil || !os.SameFile(actual, workspace) {
+			continue
+		}
+		entry := filepath.Dir(cwd)
+		status, err := os.ReadFile(filepath.Join(entry, "status"))
+		if err != nil {
+			continue
+		}
+		for line := range strings.SplitSeq(string(status), "\n") {
+			if !strings.HasPrefix(line, "NSpid:") {
+				continue
+			}
+			values := strings.Fields(line)
+			innermost, err := strconv.Atoi(values[len(values)-1])
+			testutil.FailErr(t, "read namespace PID", err)
+			host, err := strconv.Atoi(filepath.Base(entry))
+			testutil.FailErr(t, "read host PID", err)
+			switch innermost {
+			case parent:
+				hostParent = host
+			case child:
+				hostChild = host
+			}
+		}
+	}
+	if hostParent == 0 || hostChild == 0 {
+		t.Fatalf("could not identify owned shell and child in host process table: namespace %d/%d host %d/%d", parent, child, hostParent, hostChild)
+	}
+	return hostParent, hostChild
 }
