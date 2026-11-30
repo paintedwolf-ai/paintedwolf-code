@@ -258,6 +258,10 @@ func TestImportAudit(t *testing.T) {
 	if undeclaredReport.Passed || len(undeclaredReport.Undeclared) != 1 {
 		t.Fatalf("expected undeclared failure, got %+v", undeclaredReport)
 	}
+	imported := undeclaredReport.Undeclared[0]
+	if imported.Disposition != ImportDenied || imported.Authority != "none" || imported.FailureMode == "" {
+		t.Fatalf("undeclared import report lacks the host denial decision: %+v", imported)
+	}
 }
 
 func TestWazeroRuntimeFreshInstantiationAndSettle(t *testing.T) {
