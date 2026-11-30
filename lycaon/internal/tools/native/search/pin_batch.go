@@ -24,20 +24,36 @@ func (inv *invocation) recordPin(revision toolcontract.ExecutionRevision) error 
 		}
 		inv.pinReleases = append(inv.pinReleases, release)
 	}
-	revision.Role = toolcontract.ExecutionRevisionRole(strings.Clone(string(revision.Role)))
-	revision.Mode = toolcontract.ExecutionRevisionMode(strings.Clone(string(revision.Mode)))
-	revision.Basis = toolcontract.ExecutionRevisionBasis(strings.Clone(string(revision.Basis)))
-	revision.Representation = toolcontract.SourceRepresentation(strings.Clone(string(revision.Representation)))
-	revision.RootID = strings.Clone(revision.RootID)
-	revision.Path = strings.Clone(revision.Path)
-	revision.DocumentID = strings.Clone(revision.DocumentID)
-	revision.DiskSHA256 = strings.Clone(revision.DiskSHA256)
-	revision.ContentSHA256 = strings.Clone(revision.ContentSHA256)
-	inv.pins = append(inv.pins, revision)
+	inv.pins = append(inv.pins, clonePinStrings(revision))
 	if len(inv.pins) >= searchPinBatchSize {
 		return inv.flushPins()
 	}
 	return nil
+}
+
+// clonePinStrings detaches the batch from backing strings retained by the
+// reader while using one backing allocation for each pin.
+func clonePinStrings(revision toolcontract.ExecutionRevision) toolcontract.ExecutionRevision {
+	storage := strings.Join([]string{
+		string(revision.Role), string(revision.Mode), string(revision.Basis),
+		string(revision.Representation), revision.RootID, revision.Path,
+		revision.DocumentID, revision.DiskSHA256, revision.ContentSHA256,
+	}, "")
+	take := func(length int) string {
+		value := storage[:length]
+		storage = storage[length:]
+		return value
+	}
+	revision.Role = toolcontract.ExecutionRevisionRole(take(len(revision.Role)))
+	revision.Mode = toolcontract.ExecutionRevisionMode(take(len(revision.Mode)))
+	revision.Basis = toolcontract.ExecutionRevisionBasis(take(len(revision.Basis)))
+	revision.Representation = toolcontract.SourceRepresentation(take(len(revision.Representation)))
+	revision.RootID = take(len(revision.RootID))
+	revision.Path = take(len(revision.Path))
+	revision.DocumentID = take(len(revision.DocumentID))
+	revision.DiskSHA256 = take(len(revision.DiskSHA256))
+	revision.ContentSHA256 = take(len(revision.ContentSHA256))
+	return revision
 }
 
 // flushPins advances the durable ordinal and releases the completed page.

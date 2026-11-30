@@ -58,6 +58,19 @@ func CanonicalPath(path string) string {
 	}
 }
 
+// CanonicalExistingPath resolves an existing absolute path. It does not
+// preserve a missing tail or accept a dangling link.
+func CanonicalExistingPath(path string) (string, bool) {
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+		return "", false
+	}
+	resolved, ok := canonicalizeExisting(filepath.Clean(path))
+	if !ok {
+		return "", false
+	}
+	return compareForm(resolved), true
+}
+
 // CanonicalPathOrMissing is CanonicalPath for a decision that must not outlive a
 // failed resolution: only a missing name is preserved. Anything else that stops
 // resolution, such as a denied or non-directory component, refuses.
