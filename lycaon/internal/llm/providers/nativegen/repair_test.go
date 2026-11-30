@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/modelstore"
@@ -166,4 +168,41 @@ func TestKilledMLXRunnerRequiresOneExplicitRepair(t *testing.T) {
 	}
 	runtime.unload(t.Context())
 	testutil.FailErr(t, "clean eviction reloads automatically", runtime.WarmSelected(t.Context()))
+}
+
+func TestMLXTimeoutRequiresRepairAtActualPhase(t *testing.T) {
+	for _, phase := range []string{"load", "decode"} {
+		t.Run(phase, func(t *testing.T) {
+			_, runtime := fixtureProviderBackend(t, "mlx")
+			runtime.config.SystemMemory = func() (inference.LiveMemory, error) { return inference.LiveMemory{AvailableBytes: 8 << 30}, nil }
+			method := "load"
+			if phase == "decode" {
+				method = "advance"
+			}
+			t.Setenv("PW_NATIVEGEN_STALL_COMMAND", method)
+			var err error
+			if phase == "load" {
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				err = runtime.Warm(ctx, DefaultModelID)
+			} else {
+				testutil.FailErr(t, "warm fixture", runtime.Warm(t.Context(), DefaultModelID))
+				ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+				defer cancel()
+				result := progressResult{expected: &progressCursor{processed: 3, prompt: 3}}
+				err = runtime.loaded.process.call(ctx, command{Method: "advance", RequestID: 1}, "progress", inference.Foreground, true, &result)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, modelstore.ErrInterruptedMLXRuntime) || !strings.Contains(err.Error(), "during "+phase) {
+				t.Fatalf("timeout error for %s: %v", phase, err)
+			}
+			if runtime.config.HostMemory.Snapshot().ReservedBytes != 0 || runtime.config.DeviceMemory.Snapshot().ReservedBytes != 0 {
+				t.Fatal("timed out process retained memory")
+			}
+			t.Setenv("PW_NATIVEGEN_STALL_COMMAND", "")
+			testutil.FailErr(t, "explicit repair", runtime.Repair(t.Context()))
+			if runtime.Readiness().State != "ready" {
+				t.Fatalf("repair failed: %+v", runtime.Readiness())
+			}
+		})
+	}
 }
