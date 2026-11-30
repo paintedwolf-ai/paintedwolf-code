@@ -50,6 +50,7 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 		View:                 view,
 		ProjectID:            tctx.Identity.ProjectID,
 		Roots:                ConfineRootsForAction(tctx),
+		ReadOnlyProject:      tctx.Source.ReadOnly,
 		SessionScratchRoot:   tctx.Host.SessionScratchDir,
 		SessionOutputRoot:    tctx.Host.SessionOutputDir,
 		OverlayWriteRoots:    overlayWriteRoots,

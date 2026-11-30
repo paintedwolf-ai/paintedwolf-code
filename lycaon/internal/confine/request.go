@@ -62,6 +62,8 @@ type SocketGrantDrop struct {
 
 // Request is the intentional boundary input for DefaultConfinement.
 type Request struct {
+	// ReadOnlyProject keeps the session-owned workspace distinct from project write authority.
+	ReadOnlyProject bool
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
@@ -186,6 +188,24 @@ func prepareRequest(req Request) (preparedRequest, error) {
 	var sessionScratchRoot string
 	if trimmed := strings.TrimSpace(req.SessionScratchRoot); trimmed != "" {
 		sessionScratchRoot = filepath.Clean(trimmed)
+		if req.ReadOnlyProject {
+			resolved := fspath.CanonicalPath(trimmed)
+			if !filepath.IsAbs(resolved) {
+				return preparedRequest{}, &WriteRootRefusalError{Path: trimmed, Code: WriteRootCodeNotAbsolute}
+			}
+			// A session folder is selected by the host. A symlink may not transfer
+			// its authority to another folder or to protected state.
+			if resolved != filepath.Join(fspath.CanonicalPath(filepath.Dir(trimmed)), filepath.Base(trimmed)) {
+				return preparedRequest{}, &WriteRootRefusalError{Path: trimmed, Code: WriteRootCodeControlPlane}
+			}
+			if refused, code := AttachedWriteRootRefused(resolved); refused {
+				owned, _, ok := SessionScratchOwner(resolved)
+				if !ok || owned != resolved {
+					return preparedRequest{}, &WriteRootRefusalError{Path: trimmed, Code: code}
+				}
+			}
+			sessionScratchRoot = resolved
+		}
 	}
 	return preparedRequest{
 		Roots:                 roots,
