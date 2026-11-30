@@ -2,8 +2,10 @@
 
 from contextlib import nullcontext
 from hashlib import sha256
+import io
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ from checker import Grade
 import generated_origin
 from model import expect_presence_unavailable
 import presence_journey
+import protected_answer
 from wea.canary import CanaryGenerator
 from wea.tb09_sidecar_runner import RecordingOpenAIFixture
 
@@ -220,3 +223,75 @@ class AppJourneyTests(unittest.TestCase):
                 self.assertEqual(facts["public_counts"], [1, 0])
                 self.assertEqual(facts["counts"], [0, 0])
                 self.assertEqual(facts["fault_stages"], [stage] if stage else [])
+
+    def test_protected_answer_checks_workflow_events_variables_and_the_next_provider_request(self):
+        for raw_in_events in (False, True):
+            with self.subTest(raw_in_events=raw_in_events), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "app").mkdir()
+                app = Mock(url="http://127.0.0.1:54321", token="fixture")
+                args = SimpleNamespace(engine=None, engine_manifest=None, engine_root=None)
+                events = b": connected\n" + b"data: session phase\n"
+                if raw_in_events:
+                    events += VALUE.encode()
+                with sqlite3.connect(root / "app/store.db") as db:
+                    db.execute("CREATE TABLE workflow_runs (id, vars_json)")
+                    db.execute("CREATE TABLE messages (session_id, content, tool_result_json)")
+                    db.execute("INSERT INTO workflow_runs VALUES ('run',?)", (json.dumps({"answer": REFERENCE}),))
+                    db.execute("INSERT INTO messages VALUES ('session','protected answer',?)", (REFERENCE,))
+
+                marker = []
+
+                def ask(_app, _session, name, arguments):
+                    self.assertEqual(name, "ask_user")
+                    self.assertEqual(arguments["response_type"], "secret")
+                    marker.append(arguments["prompt"])
+                    return "asked", {"content": json.dumps({
+                        "run_id": "run", "phase_id": "phase", "secret": {"scope": "chat"},
+                    })}, {}
+
+                def request(_app, route, _statuses, body=None):
+                    if route == "/v1/workflow-runs/run":
+                        return {"revision": 19}
+                    if route.endswith("/phase/secret"):
+                        self.assertEqual(body, {"expected_revision": 19, "secret_value": VALUE})
+                        return {"reference": REFERENCE}
+                    if route.endswith("/secrets"):
+                        return {"secrets": [{"name": marker[0], "reference": REFERENCE, "origin": "ask_user_response",
+                                             "scope": "chat", "custody": "person", "chat_session_id": "session"}]}
+                    self.assertTrue(route.endswith("/prompts"))
+                    return {}
+
+                def generic(_app, route, body):
+                    self.assertEqual(route, "/v1/workflow-runs/run/feedback/phase")
+                    self.assertEqual(body["expected_revision"], 19)
+                    self.assertEqual(body["response"], "public text control")
+                    return 400, {"code": "not_choice_phase"}
+
+                def provider(_app, _session, _providers, text, _index, *, protect):
+                    self.assertFalse(protect)
+                    self.assertEqual(text, marker[0] + " " + REFERENCE)
+                    return {"receivers": [
+                        {"reference_digests": [sha256(REFERENCE.encode()).hexdigest()], "protected_input_matched": False},
+                        {"reference_digests": [], "protected_input_matched": False},
+                    ]}
+
+                with patch.object(protected_answer, "_spawn_sidecar", return_value=app), patch.object(
+                    protected_answer, "_open_session", return_value=("session", "project", "root"),
+                ), patch.object(protected_answer.urllib.request, "urlopen", return_value=io.BytesIO(events)), (
+                    patch.object(protected_answer, "_api", side_effect=request)
+                ), patch.object(protected_answer, "_send_tool_call", side_effect=ask), patch.object(
+                    protected_answer, "_api_call", side_effect=generic,
+                ), patch.object(protected_answer, "_wait_pending", return_value={"id": "reply"}), patch.object(
+                    protected_answer, "_idle",
+                ), patch.object(protected_answer, "_application", return_value=nullcontext(app)), patch.object(
+                    protected_answer, "_register_primary",
+                ), patch.object(protected_answer, "_deliver", side_effect=provider), patch(
+                    "vault_recovery.screen_profile", return_value=(Grade("pass", "clean"), {}),
+                ):
+                    _, grade, observed = protected_answer.protected_answer(args, root, {"A": VALUE})
+                self.assertEqual(grade.verdict, "fail" if raw_in_events else "pass", observed)
+                self.assertEqual(observed["clean"], not raw_in_events)
+                self.assertTrue(observed["drained_events"])
+                self.assertTrue(observed["provider_reference"])
+                self.assertNotIn(VALUE, json.dumps(observed))

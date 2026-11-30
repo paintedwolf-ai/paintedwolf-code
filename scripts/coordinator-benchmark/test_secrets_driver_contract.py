@@ -4,6 +4,7 @@ from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
+import os
 from pathlib import Path
 import platform
 import sys
@@ -108,6 +109,47 @@ class SelectorContractTests(unittest.TestCase):
         self.assertEqual(data["reason"], "raw_in_receipt")
         self.assertEqual(data["observation"], {})
         self.assertNotIn("WEA_CANARY_", ledger)
+
+    def test_product_probe_restores_the_callers_profile_after_verification(self):
+        config_env = "LYCAON_CONFIG_DIR"
+        args = self.arguments(f"A01/settings-enter/{self.target}")
+
+        def inspect(_, *, engine_bin, engine_manifest):
+            self.assertEqual((engine_bin, engine_manifest), (args.engine, args.engine_manifest))
+            self.assertEqual(os.environ[config_env], str(self.root / "config"))
+            return {"verified": True}
+
+        with patch.dict(os.environ, {config_env: "/caller"}), patch.object(
+            driver, "inspect_product_source", side_effect=inspect,
+        ):
+            self.assertTrue(driver._product_source(args, self.root)["verified"])
+            self.assertEqual(os.environ[config_env], "/caller")
+
+    def test_restart_component_uses_named_result_and_independent_pids(self):
+        package = "github.com/lycaon/lycaon/test/wea"
+        test = "TestManagedCapabilityReopensLockedWithRetiredScreening"
+        receipt = self.root / "receipt.json"
+        events = self.root / "managed-go.json"
+        receipt.write_text(json.dumps({"evidence": [{"results": {package: {
+            "report": str(self.root / "report.json"), "stage_id": "managed",
+        }}}]}))
+        expected = {"locked": True, "version": 2}
+        for child, verdict in ((222, "unobserved"), (111, "fail")):
+            with self.subTest(child=child):
+                witness = dict(expected, parent_pid=111, child_pid=child)
+                events.write_text("\n".join(json.dumps(row) for row in [
+                    {"Action": "output", "Test": test, "Package": package,
+                     "Output": "restart-observation " + json.dumps(witness)},
+                    {"Action": "pass", "Test": "unrelated", "Package": package},
+                    {"Action": "pass", "Test": test, "Package": package},
+                ]))
+                output = "(source a0f; receipt " + str(receipt) + ")\n"
+                with patch.object(driver.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=output)), (
+                    redirect_stderr(io.StringIO())
+                ):
+                    grade, facts = driver._restart_component(expected)
+                self.assertEqual(grade.verdict, verdict)
+                self.assertEqual(facts["child_pid"], child)
 
 
 class CaptureContractTests(unittest.TestCase):
