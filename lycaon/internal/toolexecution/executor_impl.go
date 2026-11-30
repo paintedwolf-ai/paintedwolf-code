@@ -105,7 +105,12 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	if err != nil {
 		return "", err
 	}
+	var terminalStop *toolrejection.ToolReject
+	tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
 	out, err = e.Metadata.registry.Run(ctx, qualifiedName, executionArgs, tc)
+	if err == nil && terminalStop != nil {
+		err = terminalStop
+	}
 	// A consumer may echo what it received; results carry references, never resolved values.
 	out = tc.Effects.Secrets.ReferenceEchoes(out)
 	err = toolsecrets.ReferenceEchoesInError(tc.Effects.Secrets, err)

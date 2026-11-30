@@ -86,6 +86,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	if err != nil {
 		return "", err
 	}
+	if tc.Effects.ReportTerminalStop != nil && resp.Stop != nil {
+		tc.Effects.ReportTerminalStop(pythonTerminalRejection(resp))
+	}
 	return string(encoded), nil
 }
 
