@@ -25,6 +25,25 @@ func (p *rpcProcess) notePhase(method string, target any) {
 	}
 }
 
+// settledPhase identifies where a child exited between completed commands.
+func (p *rpcProcess) settledPhase(method string, target any) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if method == "load" || method == "cancel" || method == "cancel_preparation" {
+		p.phase = "idle"
+	}
+	if progress, ok := target.(*progressResult); ok && method == "advance" && progress.expected != nil {
+		switch {
+		case progress.Progress.StopReason != nil:
+			p.phase = "idle"
+		case progress.Progress.ProcessedPromptTokens >= progress.expected.prompt:
+			p.phase = "decode"
+		default:
+			p.phase = "prefill"
+		}
+	}
+}
+
 // cancelKill records an intentional cancellation before terminating the child.
 func (p *rpcProcess) cancelKill(err error) {
 	p.mu.Lock()
