@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
-const protocolVersion = 2
+const protocolVersion = 3
 
 type outputContract struct {
 	AllowedTools []string `json:"allowed_tools"`
