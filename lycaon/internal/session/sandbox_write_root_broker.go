@@ -268,6 +268,7 @@ func writeRootCardCopyFor(subject confine.WriteSubject, proposed string, protect
 			"except credential files inside, which stay protected and are not part of this grant."
 	}
 	switch subject.Kind {
+	case confine.WriteSubjectOrdinary:
 	case confine.WriteSubjectCredentialStore:
 		// Credential asks name the file, not a write-root directory.
 		out.targetKind = "credential_file"

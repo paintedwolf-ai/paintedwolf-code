@@ -52,10 +52,10 @@ func TestSummarizerFailureSelectionStreamAndPolicyEdges(t *testing.T) {
 
 	primaryRateErr := errors.New("rate limit")
 	screenBlocked := ErrModelRequestSecretWithheld
-	if got := selectSummarizerCause(primaryRateErr, nil); got != primaryRateErr {
+	if got := selectSummarizerCause(primaryRateErr, nil); !errors.Is(got, primaryRateErr) {
 		t.Fatalf("nil fallback cause = %v", got)
 	}
-	if got := selectSummarizerCause(nil, primaryRateErr); got != primaryRateErr {
+	if got := selectSummarizerCause(nil, primaryRateErr); !errors.Is(got, primaryRateErr) {
 		t.Fatalf("nil primary cause = %v", got)
 	}
 	fbScreen := newSummarizerFallbackError("p1", "m1", primaryRateErr, "p2", "m2", screenBlocked)
@@ -67,13 +67,13 @@ func TestSummarizerFailureSelectionStreamAndPolicyEdges(t *testing.T) {
 		t.Fatalf("primary screen cause = %v", primScreen)
 	}
 	fbUnavail := newSummarizerFallbackError("p1", "m1", primaryRateErr, "p2", "m2", ErrLiteUnavailable)
-	if fbUnavail.Selected != primaryRateErr {
+	if !errors.Is(fbUnavail.Selected, primaryRateErr) {
 		t.Fatalf("unavailable fallback hid primary failure: %v", fbUnavail.Selected)
 	}
 
 	// preserveCallerContextError edges.
 	baseErr := errors.New("io fault")
-	if got := preserveCallerContextError(baseErr, nil); got != baseErr {
+	if got := preserveCallerContextError(baseErr, nil); !errors.Is(got, baseErr) {
 		t.Fatalf("nil ctxErr altered err: %v", got)
 	}
 	if got := preserveCallerContextError(nil, context.Canceled); !errors.Is(got, context.Canceled) {
@@ -83,7 +83,7 @@ func TestSummarizerFailureSelectionStreamAndPolicyEdges(t *testing.T) {
 	if !errors.Is(joined, baseErr) || !errors.Is(joined, context.DeadlineExceeded) {
 		t.Fatalf("joined err missing both causes: %v", joined)
 	}
-	if got := preserveCallerContextError(context.DeadlineExceeded, context.DeadlineExceeded); got != context.DeadlineExceeded {
+	if got := preserveCallerContextError(context.DeadlineExceeded, context.DeadlineExceeded); !errors.Is(got, context.DeadlineExceeded) {
 		t.Fatalf("already-matching deadline wrapped twice: %v", got)
 	}
 

@@ -140,6 +140,11 @@ func TestAskHermeticGitReadsLinkedWorktreeUnbornBranchAndManagedView(t *testing.
 		t.Fatalf("unexpected remote egress attempts during Git reads: %v", gotEgress)
 	}
 
+	assertAskManagedGitView(t, bin)
+}
+
+func assertAskManagedGitView(t *testing.T, bin string) {
+	t.Helper()
 	// 3. Reviewer managed privategit view: private view preparation touches only private view state,
 	// leaving the protected source repository and promoted overlay unchanged.
 	sourceRepo := fspath.CanonicalPath(t.TempDir())

@@ -102,9 +102,10 @@ func TestCF05_F03_ObservationBeforeWalkInProcess(t *testing.T) {
 	for i := 0; i < instances; i++ {
 		rng := cf05F03RNG(i)
 		opCount := 1 + rng.IntN(50)
-		if i == 0 {
+		switch i {
+		case 0:
 			opCount = 1
-		} else if i == instances-1 {
+		case instances - 1:
 			opCount = 50
 		}
 

@@ -205,18 +205,7 @@ func TestWW05_C14_ProcessOutputCursorBurstWrapAndHostTrailer(t *testing.T) {
 	}
 	testutil.FailErr(t, "commit c14 wrap", CommitCollectBatch(t.Context(), store, owner.SessionID, b2.DeliveryID))
 
-	// 5. Silent exit completes live output watch cleanly without emitting an empty match.
-	close(releaseJob)
-	_, _, _ = reg.Lifecycle.Wait(t.Context(), owner.SessionID, h1)
-	testutil.WaitFor(t, "silent exit completes wDefault", func() bool {
-		v, iErr := store.Inspect(t.Context(), owner, wDefault.Handle)
-		return iErr == nil && v.State == StateTerminal && v.Outcome == OutcomeCompleted
-	})
-	vFinal, err := store.Inspect(t.Context(), owner, wDefault.Handle)
-	testutil.FailErr(t, "inspect wDefault after silent exit", err)
-	if vFinal.PendingMatches != 0 {
-		t.Fatalf("silent exit should not emit a spurious pending match: %+v", vFinal)
-	}
+	vFinal := checkWW05SilentExit(t, store, reg, owner, h1, wDefault.Handle, releaseJob)
 
 	writeWW02Evidence(t, filepath.Join(t.TempDir(), "c14-host-trailer-isolation.json"), ww02EvidenceBundle{
 		SchemaVersion: 1,
@@ -232,6 +221,23 @@ func TestWW05_C14_ProcessOutputCursorBurstWrapAndHostTrailer(t *testing.T) {
 			"rendered_input": map[string]any{"observer": "rendered_input", "clock_domain": "manual"},
 		},
 	})
+}
+
+func checkWW05SilentExit(t *testing.T, store *Store, reg *bgprocess.Registry, owner Owner, commandHandle, watchHandle string, releaseJob chan struct{}) InspectView {
+	t.Helper()
+	// 5. Silent exit completes live output watch cleanly without emitting an empty match.
+	close(releaseJob)
+	_, _, _ = reg.Lifecycle.Wait(t.Context(), owner.SessionID, commandHandle)
+	testutil.WaitFor(t, "silent exit completes wDefault", func() bool {
+		v, iErr := store.Inspect(t.Context(), owner, watchHandle)
+		return iErr == nil && v.State == StateTerminal && v.Outcome == OutcomeCompleted
+	})
+	vFinal, err := store.Inspect(t.Context(), owner, watchHandle)
+	testutil.FailErr(t, "inspect wDefault after silent exit", err)
+	if vFinal.PendingMatches != 0 {
+		t.Fatalf("silent exit should not emit a spurious pending match: %+v", vFinal)
+	}
+	return vFinal
 }
 
 func TestWW05_C15_FileAttributionIncludeOwn(t *testing.T) {
@@ -372,23 +378,7 @@ func TestWW05_C15_FileAttributionIncludeOwn(t *testing.T) {
 	clk.Advance(SamplerMinInterval)
 	testutil.FailErr(t, "advance sampler for unattributed edit", store.AdvanceDue(t.Context()))
 
-	batch, hasBatch, err := ReserveCollectBatch(t.Context(), store, owner, "req:c15:actors")
-	testutil.FailErr(t, "collect c15 attribution batch", err)
-	if !hasBatch {
-		t.Fatal("expected collected attribution batch")
-	}
-	var defMatches []map[string]any
-	for _, m := range batch.Matches {
-		if m.Handle != wDefault.Handle {
-			continue
-		}
-		var ev map[string]any
-		testutil.FailErr(t, "decode match evidence", json.Unmarshal(m.Evidence, &ev))
-		defMatches = append(defMatches, ev)
-	}
-	if len(defMatches) != 5 {
-		t.Fatalf("expected 5 non-own matches (program, other-session, overlay, human, unattributed), got %d: %+v", len(defMatches), defMatches)
-	}
+	defMatches := collectWW05FileAttribution(t, store, owner, wDefault.Handle)
 
 	assertActor := func(idx int, wantEffectID, wantActor, wantPath string) {
 		t.Helper()
@@ -408,6 +398,28 @@ func TestWW05_C15_FileAttributionIncludeOwn(t *testing.T) {
 	assertActor(2, effOverlay, "you", "app.ts")
 	assertActor(3, effHuman, "user", "app.ts")
 	assertActor(4, "", "unattributed", "unattr.ts")
+}
+
+func collectWW05FileAttribution(t *testing.T, store *Store, owner Owner, watchHandle string) []map[string]any {
+	t.Helper()
+	batch, hasBatch, err := ReserveCollectBatch(t.Context(), store, owner, "req:c15:actors")
+	testutil.FailErr(t, "collect c15 attribution batch", err)
+	if !hasBatch {
+		t.Fatal("expected collected attribution batch")
+	}
+	var defMatches []map[string]any
+	for _, m := range batch.Matches {
+		if m.Handle != watchHandle {
+			continue
+		}
+		var ev map[string]any
+		testutil.FailErr(t, "decode match evidence", json.Unmarshal(m.Evidence, &ev))
+		defMatches = append(defMatches, ev)
+	}
+	if len(defMatches) != 5 {
+		t.Fatalf("expected 5 non-own matches (program, other-session, overlay, human, unattributed), got %d: %+v", len(defMatches), defMatches)
+	}
+	return defMatches
 }
 
 func TestWW05_C15_OverlayGlobSymlinkNoUI(t *testing.T) {
@@ -1006,6 +1018,46 @@ func TestWW05_C18_SourceLossBudgetsAndRevocation(t *testing.T) {
 	}
 	revoked.Store(false)
 
+	groupsAfterVanish := checkWW05SamplerStopsAfterRootRemoval(t, store, clk, owner)
+
+	// 4. Process output watch withdrawal -> zero ProcessOutputLookup reads after cancel.
+	var outputReads atomic.Int64
+	store.SetProcessOutputLookup(func(_ context.Context, _ string, _ string, since int64) (bgprocess.ProcessOutputState, error) {
+		outputReads.Add(1)
+		return bgprocess.ProcessOutputState{NextCursor: since, Running: true}, nil
+	})
+	wOut, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      owner,
+		Repeat:     true,
+		Conditions: []awaitstore.Condition{{Kind: "process_output", Handle: "cmd-count"}},
+	})
+	testutil.FailErr(t, "register counting process_output watch", err)
+	_, err = store.Cancel(t.Context(), owner, wOut.Handle)
+	testutil.FailErr(t, "cancel process_output watch", err)
+	readsAfterCancel := outputReads.Load()
+	testutil.FailErr(t, "notify after cancel", store.NotifyProcessOutput(t.Context(), owner.SessionID, "cmd-count"))
+	if got := outputReads.Load(); got != readsAfterCancel {
+		t.Fatalf("ProcessOutputLookup called %d times after watch cancellation", got-readsAfterCancel)
+	}
+
+	writeWW02Evidence(t, filepath.Join(t.TempDir(), "c18-source-loss-budgets.json"), ww02EvidenceBundle{
+		SchemaVersion: 1,
+		RunID:         "ww05-c18-loss",
+		Lane:          "in-process",
+		ClockDomain:   "manual",
+		CaseID:        "C18-source-loss-budgets",
+		Expectations:  map[string]any{"zero_reads_after_withdrawal": true, "redaction_after_revoke": true},
+		Observers: map[string]any{
+			"source":         map[string]any{"http_reads_delta_after_withdraw": httpReads.Load() - readsAfterRevoke, "output_reads_delta_after_cancel": outputReads.Load() - readsAfterCancel},
+			"storage":        map[string]any{"available": true, "active_sampler_groups": groupsAfterVanish},
+			"admission":      map[string]any{"observer": "admission", "clock_domain": "manual"},
+			"rendered_input": map[string]any{"observer": "rendered_input", "clock_domain": "manual"},
+		},
+	})
+}
+
+func checkWW05SamplerStopsAfterRootRemoval(t *testing.T, store *Store, clk *ww02ManualClock, owner Owner) int {
+	t.Helper()
 	// 3. Source removal (directory removed) -> source_lost + zero sampler reads after withdrawal.
 	vanishDir := t.TempDir()
 	testutil.FailErr(t, "seed vanish file", os.WriteFile(filepath.Join(vanishDir, "x.txt"), []byte("hi\n"), 0o644))
@@ -1042,41 +1094,7 @@ func TestWW05_C18_SourceLossBudgetsAndRevocation(t *testing.T) {
 	if runsLater != runsAfterVanish {
 		t.Fatalf("sampler executed %d extra runs after withdrawal", runsLater-runsAfterVanish)
 	}
-
-	// 4. Process output watch withdrawal -> zero ProcessOutputLookup reads after cancel.
-	var outputReads atomic.Int64
-	store.SetProcessOutputLookup(func(_ context.Context, _ string, _ string, since int64) (bgprocess.ProcessOutputState, error) {
-		outputReads.Add(1)
-		return bgprocess.ProcessOutputState{NextCursor: since, Running: true}, nil
-	})
-	wOut, err := store.Register(t.Context(), RegisterRequest{
-		Owner:      owner,
-		Repeat:     true,
-		Conditions: []awaitstore.Condition{{Kind: "process_output", Handle: "cmd-count"}},
-	})
-	testutil.FailErr(t, "register counting process_output watch", err)
-	_, err = store.Cancel(t.Context(), owner, wOut.Handle)
-	testutil.FailErr(t, "cancel process_output watch", err)
-	readsAfterCancel := outputReads.Load()
-	testutil.FailErr(t, "notify after cancel", store.NotifyProcessOutput(t.Context(), owner.SessionID, "cmd-count"))
-	if got := outputReads.Load(); got != readsAfterCancel {
-		t.Fatalf("ProcessOutputLookup called %d times after watch cancellation", got-readsAfterCancel)
-	}
-
-	writeWW02Evidence(t, filepath.Join(t.TempDir(), "c18-source-loss-budgets.json"), ww02EvidenceBundle{
-		SchemaVersion: 1,
-		RunID:         "ww05-c18-loss",
-		Lane:          "in-process",
-		ClockDomain:   "manual",
-		CaseID:        "C18-source-loss-budgets",
-		Expectations:  map[string]any{"zero_reads_after_withdrawal": true, "redaction_after_revoke": true},
-		Observers: map[string]any{
-			"source":         map[string]any{"http_reads_delta_after_withdraw": httpReads.Load() - readsAfterRevoke, "output_reads_delta_after_cancel": outputReads.Load() - readsAfterCancel},
-			"storage":        map[string]any{"available": true, "active_sampler_groups": groupsAfterVanish},
-			"admission":      map[string]any{"observer": "admission", "clock_domain": "manual"},
-			"rendered_input": map[string]any{"observer": "rendered_input", "clock_domain": "manual"},
-		},
-	})
+	return groupsAfterVanish
 }
 
 func TestWW05_C18_FileReconcileBudget(t *testing.T) {

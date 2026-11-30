@@ -13,6 +13,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -119,6 +120,7 @@ func tb09ScanSQLiteRO(t *testing.T, dbPath string, canaries []string) {
 	if err != nil {
 		t.Fatalf("list sqlite tables: %v", err)
 	}
+	defer rows.Close()
 	var tables []string
 	for rows.Next() {
 		var name string
@@ -127,48 +129,60 @@ func tb09ScanSQLiteRO(t *testing.T, dbPath string, canaries []string) {
 		}
 		tables = append(tables, name)
 	}
-	_ = rows.Close()
-
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate sqlite tables: %v", err)
+	}
 	for _, table := range tables {
-		quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"`
-		trows, err := ro.QueryContext(t.Context(), "SELECT * FROM "+quoted)
-		if err != nil {
-			continue
+		tb09ScanSQLiteTable(t, ro, table, canaries)
+	}
+}
+
+func tb09ScanSQLiteTable(t *testing.T, ro *sql.DB, table string, canaries []string) {
+	t.Helper()
+	quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"`
+	rows, err := ro.QueryContext(t.Context(), "SELECT * FROM "+quoted)
+	if err != nil {
+		t.Fatalf("read sqlite table %s: %v", table, err)
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		t.Fatalf("list sqlite columns for %s: %v", table, err)
+	}
+	vals := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	rowIdx := 0
+	for rows.Next() {
+		if err := rows.Scan(ptrs...); err != nil {
+			t.Fatalf("scan sqlite table %s: %v", table, err)
 		}
-		cols, _ := trows.Columns()
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
-		rowIdx := 0
-		for trows.Next() {
-			if err := trows.Scan(ptrs...); err != nil {
-				break
+		for colIdx, v := range vals {
+			if v == nil {
+				continue
 			}
-			for colIdx, v := range vals {
-				if v == nil {
-					continue
-				}
-				var text string
-				switch x := v.(type) {
-				case []byte:
-					text = string(x)
-				case string:
-					text = x
-				default:
-					text = fmt.Sprint(x)
-				}
-				for _, c := range canaries {
-					if c != "" && strings.Contains(text, c) {
-						t.Errorf("D6/A11 canary leak detected in sqlite table=%s row=%d col=%s digest=sha256:%s",
-							table, rowIdx, cols[colIdx], tb09CanaryDigest(c))
-					}
+			var text string
+			switch x := v.(type) {
+			case []byte:
+				text = string(x)
+			case string:
+				text = x
+			default:
+				text = fmt.Sprint(x)
+			}
+			for _, c := range canaries {
+				if c != "" && strings.Contains(text, c) {
+					t.Errorf("D6/A11 canary leak detected in sqlite table=%s row=%d col=%s digest=sha256:%s",
+						table, rowIdx, cols[colIdx], tb09CanaryDigest(c))
 				}
 			}
-			rowIdx++
 		}
-		_ = trows.Close()
+		rowIdx++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate sqlite table %s: %v", table, err)
 	}
 }
 

@@ -44,7 +44,7 @@ func (l *Waits) loopDeps() WaitsDeps {
 func (l *Waits) InterruptSleep(ctx context.Context, sessionID string) {
 	l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
 	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted")
-	l.Deliveries.closeWinner(strings.TrimSpace(sessionID), api.WakeReasonPromptInterrupted)
+	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), api.WakeReasonPromptInterrupted)
 	l.breakSleep(ctx, sessionID, "user_prompt", false)
 	l.Nudges.ClearPending(sessionID, api.WakeReasonPromptInterrupted)
 }

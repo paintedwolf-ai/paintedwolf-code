@@ -59,6 +59,9 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			ask.AfterRefusal = true
 			ask.ProposedWriteRoot = path
 			_, _ = b.authorizeWriteRoot(ctx, ask, reviews.prepare)
+		case confine.RecoverCredentialStore, confine.RecoverSocketPath, confine.RecoverLocalListen,
+			confine.RecoverProcessControl, confine.RecoverOutboundPort, confine.RecoverHostExecution, confine.RecoverNone:
+			continue
 		}
 		if len(reviews) == before {
 			continue

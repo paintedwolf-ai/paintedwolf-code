@@ -318,116 +318,7 @@ func TestCF03_K02_CoverageTruth(t *testing.T) {
 			healthyRoots = append(healthyRoots, hr)
 		}
 
-		switch state {
-		case "cold":
-			writeIndexFile(t, rootDir, "a/one.txt", "1")
-			s, w := indexWalkFixture(t, c, root)
-			if _, err := openIndexReader(t, s); err == nil {
-				t.Fatalf("K02[%d] cold: seeding published a complete-looking empty generation", idx)
-			}
-			w.discard()
-			gapCounts["catalog_warming"]++
-
-		case "partly_discovered":
-			writeIndexFile(t, rootDir, "dir_a/one.txt", "1")
-			writeIndexFile(t, rootDir, "dir_b/two.txt", "2")
-			s, w := indexWalkFixture(t, c, root)
-			_ = stepIndexDir(t, w) // "."
-			_ = stepIndexDir(t, w) // "dir_a" only
-			r, err := openIndexReader(t, s)
-			testutil.FailErr(t, "open partial reader", err)
-			cov, err := r.Coverage(t.Context())
-			testutil.FailErr(t, "partial coverage", err)
-			if cov.DiscoveryComplete || cov.Exhaustive() || !cov.Pending() {
-				t.Fatalf("K02[%d] partly_discovered: bad coverage %+v", idx, cov)
-			}
-			cnt, err := r.FileCount(t.Context(), FileScope{Audience: HumanAudience, IncludeHidden: true})
-			testutil.FailErr(t, "partial count", err)
-			if cnt > 2 {
-				t.Fatalf("K02[%d] partly_discovered: count %d exceeds truth 2", idx, cnt)
-			}
-			testutil.FailErr(t, "close partial", r.Close())
-			w.discard()
-			gapCounts["catalog_incomplete"]++
-
-		case "over_budget":
-			c.SetScopes(testScopes{plane: sourcescope.Plane{Budgets: sandbox.SurveyBudgets{DirectoryEntries: 2}}})
-			writeIndexFile(t, rootDir, "visible.txt", "v")
-			for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
-				writeIndexFile(t, rootDir, "wide/"+name, "w")
-			}
-			r := waitIndex(t, c, root)
-			cov, err := r.Coverage(t.Context())
-			testutil.FailErr(t, "over_budget coverage", err)
-			if cov.BoundedDirectories < 1 || cov.Exhaustive() {
-				t.Fatalf("K02[%d] over_budget: expected bounded dir, got %+v", idx, cov)
-			}
-			rf, err := c.Trees.RootFileCount(t.Context(), "p", root, FileScope{Audience: HumanAudience, IncludeHidden: true}, 0)
-			testutil.FailErr(t, "over_budget count", err)
-			if rf.Measured || rf.Count > 4 {
-				t.Fatalf("K02[%d] over_budget: count should be unmeasured lower bound, got %+v", idx, rf)
-			}
-			testutil.FailErr(t, "close over_budget", r.Close())
-			gapCounts["catalog_bounded"]++
-
-		case "unreadable_dir":
-			writeIndexFile(t, rootDir, "good.txt", "ok")
-			s, w := indexWalkFixture(t, c, root)
-			testutil.FailErr(t, "fault dir", w.faultDir(t.Context(), "private", os.ErrPermission))
-			w.covering = true
-			testutil.FailErr(t, "publish fault", w.publish(t.Context()))
-			r, err := openIndexReader(t, s)
-			testutil.FailErr(t, "open fault reader", err)
-			cov, err := r.Coverage(t.Context())
-			testutil.FailErr(t, "fault coverage", err)
-			if cov.FailedDirectories < 1 || cov.Exhaustive() {
-				t.Fatalf("K02[%d] unreadable_dir: expected FailedDirectories>=1, got %+v", idx, cov)
-			}
-			testutil.FailErr(t, "close fault", r.Close())
-			w.discard()
-			gapCounts["catalog_failed"]++
-
-		case "failed_refresh":
-			writeIndexFile(t, rootDir, "good.txt", "ok")
-			first := waitIndex(t, c, root)
-			release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{
-				Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-			})
-			testutil.FailErr(t, "hold broker", err)
-			first.store.mu.Lock()
-			first.store.status.Error = "failed refresh"
-			first.store.full = true
-			first.store.mu.Unlock()
-			r, _, err := c.Trees.OpenIndex(t.Context(), "p", root, 0)
-			testutil.FailErr(t, "open failed refresh", err)
-			if r == nil {
-				release()
-				t.Fatalf("K02[%d] failed_refresh: lost readable generation", idx)
-			}
-			cov, err := r.Coverage(t.Context())
-			testutil.FailErr(t, "failed_refresh coverage", err)
-			if cov.Error == "" || cov.Exhaustive() {
-				release()
-				t.Fatalf("K02[%d] failed_refresh: expected error & !Exhaustive, got %+v", idx, cov)
-			}
-			testutil.FailErr(t, "close failed_refresh", r.Close())
-			testutil.FailErr(t, "close first", first.Close())
-			release()
-			gapCounts["catalog_refresh_failed"]++
-
-		case "unavailable":
-			missingRoot := Root{ID: fmt.Sprintf("k02-missing-%d", idx), Path: filepath.Join(rootDir, "does-not-exist")}
-			s, err := c.Trees.indexStore(t.Context(), "p", missingRoot)
-			testutil.FailErr(t, "unavailable store", err)
-			recErr := s.reconcile(t.Context(), repochange.CurrentEpoch(missingRoot.Path))
-			if recErr == nil {
-				t.Fatalf("K02[%d] unavailable: expected reconcile error on missing root", idx)
-			}
-			if _, openErr := openIndexReader(t, s); openErr == nil {
-				t.Fatalf("K02[%d] unavailable: missing root yielded complete-looking empty generation", idx)
-			}
-			gapCounts["catalog_failed"]++
-		}
+		assertCF03DegradedCoverage(t, c, root, idx, state, gapCounts)
 
 		// Verify healthy siblings still answer cleanly after target root's degraded state.
 		for _, hr := range healthyRoots {
@@ -457,6 +348,121 @@ func TestCF03_K02_CoverageTruth(t *testing.T) {
 		Failed:        0,
 		DeclaredGaps:  gapCounts,
 	})
+}
+
+func assertCF03DegradedCoverage(t *testing.T, c *Catalog, root Root, idx int, state string, gapCounts map[string]int) {
+	t.Helper()
+	rootDir := root.Path
+	switch state {
+	case "cold":
+		writeIndexFile(t, rootDir, "a/one.txt", "1")
+		s, w := indexWalkFixture(t, c, root)
+		if _, err := openIndexReader(t, s); err == nil {
+			t.Fatalf("K02[%d] cold: seeding published a complete-looking empty generation", idx)
+		}
+		w.discard()
+		gapCounts["catalog_warming"]++
+
+	case "partly_discovered":
+		writeIndexFile(t, rootDir, "dir_a/one.txt", "1")
+		writeIndexFile(t, rootDir, "dir_b/two.txt", "2")
+		s, w := indexWalkFixture(t, c, root)
+		_ = stepIndexDir(t, w) // "."
+		_ = stepIndexDir(t, w) // "dir_a" only
+		r, err := openIndexReader(t, s)
+		testutil.FailErr(t, "open partial reader", err)
+		cov, err := r.Coverage(t.Context())
+		testutil.FailErr(t, "partial coverage", err)
+		if cov.DiscoveryComplete || cov.Exhaustive() || !cov.Pending() {
+			t.Fatalf("K02[%d] partly_discovered: bad coverage %+v", idx, cov)
+		}
+		cnt, err := r.FileCount(t.Context(), FileScope{Audience: HumanAudience, IncludeHidden: true})
+		testutil.FailErr(t, "partial count", err)
+		if cnt > 2 {
+			t.Fatalf("K02[%d] partly_discovered: count %d exceeds truth 2", idx, cnt)
+		}
+		testutil.FailErr(t, "close partial", r.Close())
+		w.discard()
+		gapCounts["catalog_incomplete"]++
+
+	case "over_budget":
+		c.SetScopes(testScopes{plane: sourcescope.Plane{Budgets: sandbox.SurveyBudgets{DirectoryEntries: 2}}})
+		writeIndexFile(t, rootDir, "visible.txt", "v")
+		for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+			writeIndexFile(t, rootDir, "wide/"+name, "w")
+		}
+		r := waitIndex(t, c, root)
+		cov, err := r.Coverage(t.Context())
+		testutil.FailErr(t, "over_budget coverage", err)
+		if cov.BoundedDirectories < 1 || cov.Exhaustive() {
+			t.Fatalf("K02[%d] over_budget: expected bounded dir, got %+v", idx, cov)
+		}
+		rf, err := c.Trees.RootFileCount(t.Context(), "p", root, FileScope{Audience: HumanAudience, IncludeHidden: true}, 0)
+		testutil.FailErr(t, "over_budget count", err)
+		if rf.Measured || rf.Count > 4 {
+			t.Fatalf("K02[%d] over_budget: count should be unmeasured lower bound, got %+v", idx, rf)
+		}
+		testutil.FailErr(t, "close over_budget", r.Close())
+		gapCounts["catalog_bounded"]++
+
+	case "unreadable_dir":
+		writeIndexFile(t, rootDir, "good.txt", "ok")
+		s, w := indexWalkFixture(t, c, root)
+		testutil.FailErr(t, "fault dir", w.faultDir(t.Context(), "private", os.ErrPermission))
+		w.covering = true
+		testutil.FailErr(t, "publish fault", w.publish(t.Context()))
+		r, err := openIndexReader(t, s)
+		testutil.FailErr(t, "open fault reader", err)
+		cov, err := r.Coverage(t.Context())
+		testutil.FailErr(t, "fault coverage", err)
+		if cov.FailedDirectories < 1 || cov.Exhaustive() {
+			t.Fatalf("K02[%d] unreadable_dir: expected FailedDirectories>=1, got %+v", idx, cov)
+		}
+		testutil.FailErr(t, "close fault", r.Close())
+		w.discard()
+		gapCounts["catalog_failed"]++
+
+	case "failed_refresh":
+		writeIndexFile(t, rootDir, "good.txt", "ok")
+		first := waitIndex(t, c, root)
+		release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{
+			Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+		})
+		testutil.FailErr(t, "hold broker", err)
+		first.store.mu.Lock()
+		first.store.status.Error = "failed refresh"
+		first.store.full = true
+		first.store.mu.Unlock()
+		r, _, err := c.Trees.OpenIndex(t.Context(), "p", root, 0)
+		testutil.FailErr(t, "open failed refresh", err)
+		if r == nil {
+			release()
+			t.Fatalf("K02[%d] failed_refresh: lost readable generation", idx)
+		}
+		cov, err := r.Coverage(t.Context())
+		testutil.FailErr(t, "failed_refresh coverage", err)
+		if cov.Error == "" || cov.Exhaustive() {
+			release()
+			t.Fatalf("K02[%d] failed_refresh: expected error & !Exhaustive, got %+v", idx, cov)
+		}
+		testutil.FailErr(t, "close failed_refresh", r.Close())
+		testutil.FailErr(t, "close first", first.Close())
+		release()
+		gapCounts["catalog_refresh_failed"]++
+
+	case "unavailable":
+		missingRoot := Root{ID: fmt.Sprintf("k02-missing-%d", idx), Path: filepath.Join(rootDir, "does-not-exist")}
+		s, err := c.Trees.indexStore(t.Context(), "p", missingRoot)
+		testutil.FailErr(t, "unavailable store", err)
+		recErr := s.reconcile(t.Context(), repochange.CurrentEpoch(missingRoot.Path))
+		if recErr == nil {
+			t.Fatalf("K02[%d] unavailable: expected reconcile error on missing root", idx)
+		}
+		if _, openErr := openIndexReader(t, s); openErr == nil {
+			t.Fatalf("K02[%d] unavailable: missing root yielded complete-looking empty generation", idx)
+		}
+		gapCounts["catalog_failed"]++
+	}
 }
 
 // TestCF03_K02_INC03_ColdWalkCoverage replays incident slot K02-INC-03:

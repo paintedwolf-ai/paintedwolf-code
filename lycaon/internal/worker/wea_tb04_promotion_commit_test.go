@@ -1003,84 +1003,93 @@ func TestWEATB04_W10_RestartBoundaryAroundReportValidation(t *testing.T) {
 	})
 
 	t.Run("restart_after_report_validation_persists_before_result_commit", func(t *testing.T) {
-		f := tb04NewSQLFixture(t, nil)
-		id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
-			ID: "tb04-w10-rv-after", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
-			WorkspacePath: f.primary, AgentType: "security-reviewer", Prompt: "validate report", Brief: "brief",
-		})
-		testutil.FailErr(t, "enqueue", err)
-		childID := bindChildSession(t, f, id)
-
-		claimed1, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
-			ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-1", ExecutionTarget: api.ExecutionTargetLocal,
-		})
-		testutil.FailErr(t, "claim attempt 1", err)
-
-		// Validate report via real AcceptWorkerReport and persist the accepted report to SQLite,
-		// then hit the restart barrier BEFORE Queue.Complete commits any worker_results row.
-		receipt := validateReport(t, id, childID, "validated report persisted before crash")
-		persistAcceptedReport(t, f.sqlDB, childID, id, "tb04-msg-rv-after-1", receipt)
-
-		if n := tb04CountWorkerResults(t, f.sqlDB, id); n != 0 {
-			t.Fatalf("worker_results count before Queue.Complete = %d, want 0", n)
-		}
-		_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id)
-		testutil.FailErr(t, "expire claim lease", err)
-		f.reopen(t)
-
-		// After restart, recover expired claim and finalize using the reopened SQLite transcript.
-		// tb04PoisonReportHost guarantees FinalizeWorkerSummaryForChild reuses the persisted
-		// WorkerReportAcceptance without re-evaluating or running a host closeout turn.
-		_, err = f.svcs.Queue.RecoverExpiredClaims(ctx)
-		testutil.FailErr(t, "RecoverExpiredClaims", err)
-		claimed2, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
-			ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-2", ExecutionTarget: api.ExecutionTargetLocal,
-		})
-		testutil.FailErr(t, "claim attempt 2", err)
-		if claimed2.ID != id || claimed2.ClaimToken == claimed1.ClaimToken {
-			t.Fatalf("reclaimed = %+v, want new claim token for %s", claimed2, id)
-		}
-
-		repos := sessionstore.NewSQL(f.sqlDB)
-		outcome, err := workercloseout.FinalizeWorkerSummaryForChild(
-			ctx, repos.Transcript, tb04PoisonReportHost{}, childID, "security-reviewer",
-			workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: tb04PoisonReportHost{}},
-		)
-		testutil.FailErr(t, "FinalizeWorkerSummaryForChild after restart", err)
-		if outcome.Provenance != "complete_leg" || outcome.Summary != "validated report persisted before crash" {
-			t.Fatalf("finalized outcome after restart = %+v, want persisted accepted report", outcome)
-		}
-
-		// Commit the finalized outcome once via Queue.Complete, then verify another restart does not duplicate it.
-		won, err := f.svcs.Queue.Complete(ctx, claimed2, api.WorkerResult{
-			Status:           outcome.Status,
-			Summary:          outcome.Summary,
-			CompletionReport: workercompletion.ReportWire(outcome.Report),
-			Grounding:        outcome.Grounding,
-		})
-		testutil.FailErr(t, "Complete after validation recovery", err)
-		if !won {
-			t.Fatal("completion did not commit")
-		}
-		firstResultID := tb04SingleResultID(t, f.sqlDB, id)
-
-		f.reopen(t)
-		exec := &tb04BarrierExecutor{}
-		tracker := &tb04OutcomeTracker{queue: f.svcs.Queue}
-		bridge := &SessionOutcomeBridge{Workers: tracker, Loop: tracker, Results: tracker, State: tracker, Closure: tracker}
-		poller := NewLocalWorkerPoller(f.svcs.Queue, exec, DefaultWorkersConfig(), bridge)
-		testutil.FailErr(t, "maintain after restart", poller.maintain(ctx))
-
-		if exec.calls != 0 {
-			t.Fatalf("executor re-ran %d times after committed validated report", exec.calls)
-		}
-		if n := tb04CountWorkerResults(t, f.sqlDB, id); n != 1 {
-			t.Fatalf("worker_results count = %d, want 1", n)
-		}
-		if got := tb04SingleResultID(t, f.sqlDB, id); got != firstResultID {
-			t.Fatalf("result handle changed across restart: %q != %q", got, firstResultID)
-		}
+		assertTB04ReportRestartBeforeCommit(t, ctx, bindChildSession, validateReport, persistAcceptedReport)
 	})
+}
+
+func assertTB04ReportRestartBeforeCommit(t *testing.T, ctx context.Context,
+	bindChildSession func(*testing.T, *tb04SQLFixture, string) string,
+	validateReport func(*testing.T, string, string, string) *api.WorkerReportAcceptance,
+	persistAcceptedReport func(*testing.T, *db.Store, string, string, string, *api.WorkerReportAcceptance),
+) {
+	t.Helper()
+	f := tb04NewSQLFixture(t, nil)
+	id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
+		ID: "tb04-w10-rv-after", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
+		WorkspacePath: f.primary, AgentType: "security-reviewer", Prompt: "validate report", Brief: "brief",
+	})
+	testutil.FailErr(t, "enqueue", err)
+	childID := bindChildSession(t, f, id)
+
+	claimed1, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
+		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-1", ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "claim attempt 1", err)
+
+	// Validate report via real AcceptWorkerReport and persist the accepted report to SQLite,
+	// then hit the restart barrier BEFORE Queue.Complete commits any worker_results row.
+	receipt := validateReport(t, id, childID, "validated report persisted before crash")
+	persistAcceptedReport(t, f.sqlDB, childID, id, "tb04-msg-rv-after-1", receipt)
+
+	if n := tb04CountWorkerResults(t, f.sqlDB, id); n != 0 {
+		t.Fatalf("worker_results count before Queue.Complete = %d, want 0", n)
+	}
+	_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id)
+	testutil.FailErr(t, "expire claim lease", err)
+	f.reopen(t)
+
+	// After restart, recover expired claim and finalize using the reopened SQLite transcript.
+	// tb04PoisonReportHost guarantees FinalizeWorkerSummaryForChild reuses the persisted
+	// WorkerReportAcceptance without re-evaluating or running a host closeout turn.
+	_, err = f.svcs.Queue.RecoverExpiredClaims(ctx)
+	testutil.FailErr(t, "RecoverExpiredClaims", err)
+	claimed2, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
+		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-2", ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "claim attempt 2", err)
+	if claimed2.ID != id || claimed2.ClaimToken == claimed1.ClaimToken {
+		t.Fatalf("reclaimed = %+v, want new claim token for %s", claimed2, id)
+	}
+
+	repos := sessionstore.NewSQL(f.sqlDB)
+	outcome, err := workercloseout.FinalizeWorkerSummaryForChild(
+		ctx, repos.Transcript, tb04PoisonReportHost{}, childID, "security-reviewer",
+		workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: tb04PoisonReportHost{}},
+	)
+	testutil.FailErr(t, "FinalizeWorkerSummaryForChild after restart", err)
+	if outcome.Provenance != "complete_leg" || outcome.Summary != "validated report persisted before crash" {
+		t.Fatalf("finalized outcome after restart = %+v, want persisted accepted report", outcome)
+	}
+
+	// Commit the finalized outcome once via Queue.Complete, then verify another restart does not duplicate it.
+	won, err := f.svcs.Queue.Complete(ctx, claimed2, api.WorkerResult{
+		Status:           outcome.Status,
+		Summary:          outcome.Summary,
+		CompletionReport: workercompletion.ReportWire(outcome.Report),
+		Grounding:        outcome.Grounding,
+	})
+	testutil.FailErr(t, "Complete after validation recovery", err)
+	if !won {
+		t.Fatal("completion did not commit")
+	}
+	firstResultID := tb04SingleResultID(t, f.sqlDB, id)
+
+	f.reopen(t)
+	exec := &tb04BarrierExecutor{}
+	tracker := &tb04OutcomeTracker{queue: f.svcs.Queue}
+	bridge := &SessionOutcomeBridge{Workers: tracker, Loop: tracker, Results: tracker, State: tracker, Closure: tracker}
+	poller := NewLocalWorkerPoller(f.svcs.Queue, exec, DefaultWorkersConfig(), bridge)
+	testutil.FailErr(t, "maintain after restart", poller.maintain(ctx))
+
+	if exec.calls != 0 {
+		t.Fatalf("executor re-ran %d times after committed validated report", exec.calls)
+	}
+	if n := tb04CountWorkerResults(t, f.sqlDB, id); n != 1 {
+		t.Fatalf("worker_results count = %d, want 1", n)
+	}
+	if got := tb04SingleResultID(t, f.sqlDB, id); got != firstResultID {
+		t.Fatalf("result handle changed across restart: %q != %q", got, firstResultID)
+	}
 }
 
 // Slot W10.2: Restart boundary around result-handle commit — aborted commit leaves zero results

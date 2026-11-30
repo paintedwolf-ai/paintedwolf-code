@@ -81,7 +81,7 @@ func (a *WithheldAgent) Close() {
 
 func (a *WithheldAgent) serve(ctx context.Context) {
 	defer close(a.done)
-	defer a.listener.Close()
+	defer func() { _ = a.listener.Close() }()
 	for ctx.Err() == nil && !a.requested.Load() {
 		conn, err := a.listener.AcceptUnix()
 		if err != nil {
@@ -92,7 +92,7 @@ func (a *WithheldAgent) serve(ctx context.Context) {
 }
 
 func (a *WithheldAgent) servePeer(ctx context.Context, conn *net.UnixConn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	prefix, err := a.binding.Verify(ctx, conn, time.Now().Add(githelper.SetupDeadline))

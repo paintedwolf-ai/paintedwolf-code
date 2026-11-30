@@ -51,6 +51,7 @@ type SessionJobs struct {
 
 func jobActivityState(result toolcontract.ProducerResult, err error) string {
 	switch result.Terminal {
+	case toolcontract.ProducerCompleted:
 	case toolcontract.ProducerInterrupted:
 		return "interrupted"
 	case toolcontract.ProducerRefused:

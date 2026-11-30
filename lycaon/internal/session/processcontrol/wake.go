@@ -138,7 +138,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		}
 		if pres.Claimed {
 			completion.ExitObservation.Observe()
-			m.Observe(completion.SessionID, handle)
+			m.observe(ctx, completion.SessionID, handle)
 			return
 		}
 	}

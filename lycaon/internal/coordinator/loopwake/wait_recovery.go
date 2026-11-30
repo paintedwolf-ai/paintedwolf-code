@@ -104,7 +104,7 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		return err
 	}
 	for _, lease := range pending {
-		loop.Deliveries.rememberWaitWinner(lease.SessionID, lease.ID, lease.Winner)
+		loop.Deliveries.rememberWaitWinner(ctx, lease.SessionID, lease.ID, lease.Winner)
 		_ = loop.Nudges.Nudge(ctx, lease.SessionID, anchor.LoopWake, anchor.LoopWake, lease.ID, anchor.Envelope{})
 	}
 	return nil

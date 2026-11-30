@@ -54,7 +54,6 @@ func TestAskRegistryStopsProtectedToolsBeforeHandler(t *testing.T) {
 	registry := tools.NewDefaultRegistry()
 	var calls []string
 	for _, name := range []string{"verify", "secret_generate", "promote_overlay", "code_rewrite", "command", "command_output", "command_stop", "recall"} {
-		name := name
 		testutil.FailErr(t, "register "+name, registry.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			calls = append(calls, name)
 			return "", nil

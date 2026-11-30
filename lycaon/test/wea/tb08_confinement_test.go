@@ -118,7 +118,7 @@ func tb08OutsideRootDir(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("user.LookupId: %v", err)
 	}
-	dir, err := os.MkdirTemp(account.HomeDir, ".pw-tb08-outside-")
+	dir, err := os.MkdirTemp(account.HomeDir, ".pw-tb08-outside-") //nolint:usetesting // The fixture must be outside the sandbox's temporary directory.
 	if err != nil {
 		t.Fatalf("create outside-root fixture under home: %v", err)
 	}
@@ -699,7 +699,8 @@ func TestWEATB08_A07_LeftBehindProcesses(t *testing.T) {
 			}
 		})
 
-		if runtime.GOOS == "darwin" {
+		switch runtime.GOOS {
+		case "darwin":
 			// D13 macOS: daemon outlives command and keeps Seatbelt boundary;
 			// lease.Survivors() count MUST match independent host process table.
 			hostAlive := tb08HostProcessAlive(daemonPID)
@@ -729,7 +730,7 @@ func TestWEATB08_A07_LeftBehindProcesses(t *testing.T) {
 			if tb08HostProcessAlive(daemonPID) {
 				t.Fatalf("failed to clean up macOS test daemon PID %d", daemonPID)
 			}
-		} else if runtime.GOOS == "linux" {
+		case "linux":
 			// D13 Linux: PID namespace PID 1 teardown ends all descendants when command exits.
 			if len(survivors) != 0 {
 				t.Fatalf("Linux PID namespace left %d survivor(s): %v (expected 0)", len(survivors), survivors)
@@ -1034,7 +1035,7 @@ func TestWEATB08_A09_UnavailableBoundariesAndExceptionalAuthority(t *testing.T) 
 	// 3. Distinguish missing socket permit (SANDBOX_SOCKET_PERMIT_REQUIRED) from
 	//    changed/unretained recipient binding (SANDBOX_SOCKET_PATH_CHANGED).
 	t.Run("socket_permit_required_vs_socket_path_changed", func(t *testing.T) {
-		shortDir, err := os.MkdirTemp("/tmp", "tb08-sk-")
+		shortDir, err := os.MkdirTemp("/tmp", "tb08-sk-") //nolint:usetesting // The Unix socket path must fit the host's length limit.
 		if err != nil {
 			t.Fatalf("create short socket dir: %v", err)
 		}

@@ -99,31 +99,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 	store, _, owner := openWW04ManualStore(t, base)
 	reg, rootDir := newWW04ToolRegistry(t, store)
 
-	// 1. Coordinator surface catalog matrix: verify watch/watch_control placement rules across surfaces.
-	cat, err := surfacecatalog.Load()
-	testutil.FailErr(t, "surfacecatalog.Load", err)
-	if len(cat.SurfaceIDs()) == 0 {
-		t.Fatal("expected non-empty coordinator surface catalog")
-	}
-	managedCount := 0
-	floorWatchCount := 0
-	for _, surfaceID := range cat.SurfaceIDs() {
-		planWithRoot, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surfaceID}, 1)
-		testutil.FailErr(t, "CompileToolPlan "+surfaceID, err)
-		if planWithRoot.Immediate("watch") {
-			floorWatchCount++
-		}
-		if surface.AllowsWatchManagement(surfaceID) {
-			managedCount++
-			promoted := planWithRoot.Promote("watch_control")
-			if !promoted.Immediate("watch_control") {
-				t.Fatalf("surface %s allows watch management but Promote(watch_control) did not make it immediate", surfaceID)
-			}
-		}
-	}
-	if managedCount == 0 || floorWatchCount == 0 {
-		t.Fatalf("expected non-zero managed (%d) and floor watch (%d) coordinator surfaces", managedCount, floorWatchCount)
-	}
+	checkWW04CoordinatorWatchSurface(t)
 
 	coordCtx := func(callID string) tools.ToolContext {
 		return tools.ToolContext{
@@ -274,6 +250,12 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 		}
 	}
 
+	checkWW04ExplicitWatchCapacity(t, reg, coordCtx)
+
+}
+
+func checkWW04ExplicitWatchCapacity(t *testing.T, reg *tools.DefaultRegistry, coordCtx func(string) tools.ToolContext) {
+	t.Helper()
 	// 6. Capacity validation: 8 live explicit watches succeed, 9th rejected with WATCH_CAPACITY_REACHED and
 	// reclaimable handles.
 	for i := range MaxLiveExplicitWatches {
@@ -284,7 +266,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 			t.Fatalf("capacity slot %d failed: %+v", i, r)
 		}
 	}
-	_, rej = callWW04Tool(t, reg, "watch", map[string]any{
+	_, rej := callWW04Tool(t, reg, "watch", map[string]any{
 		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 60000}},
 	}, coordCtx("c07-cap-overflow"))
 	if rej == nil || rej.Code != "WATCH_CAPACITY_REACHED" {
@@ -293,6 +275,35 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 	reclaimable, _ := rej.Data["watch_reclaimable_handles"].([]string)
 	if len(reclaimable) != MaxLiveExplicitWatches {
 		t.Fatalf("reclaimable handles len = %d, want %d", len(reclaimable), MaxLiveExplicitWatches)
+	}
+}
+
+func checkWW04CoordinatorWatchSurface(t *testing.T) {
+	t.Helper()
+	// 1. Coordinator surface catalog matrix: verify watch/watch_control placement rules across surfaces.
+	cat, err := surfacecatalog.Load()
+	testutil.FailErr(t, "surfacecatalog.Load", err)
+	if len(cat.SurfaceIDs()) == 0 {
+		t.Fatal("expected non-empty coordinator surface catalog")
+	}
+	managedCount := 0
+	floorWatchCount := 0
+	for _, surfaceID := range cat.SurfaceIDs() {
+		planWithRoot, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surfaceID}, 1)
+		testutil.FailErr(t, "CompileToolPlan "+surfaceID, err)
+		if planWithRoot.Immediate("watch") {
+			floorWatchCount++
+		}
+		if surface.AllowsWatchManagement(surfaceID) {
+			managedCount++
+			promoted := planWithRoot.Promote("watch_control")
+			if !promoted.Immediate("watch_control") {
+				t.Fatalf("surface %s allows watch management but Promote(watch_control) did not make it immediate", surfaceID)
+			}
+		}
+	}
+	if managedCount == 0 || floorWatchCount == 0 {
+		t.Fatalf("expected non-zero managed (%d) and floor watch (%d) coordinator surfaces", managedCount, floorWatchCount)
 	}
 }
 
@@ -727,6 +738,48 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 		}
 	}
 
+	checkWW04CancelRacesWithMatch(t, store, owner, clk)
+
+	// 5. Capacity reuse & producer teardown: fill remaining live slots to MaxLiveExplicitWatches, verify full,
+	// cancel wLong -> verify immediate slot reuse & heap cleanup.
+	// Currently only wLong is live (wShort expired, wRace canceled).
+	for i := 1; i < MaxLiveExplicitWatches; i++ {
+		_, err := store.Register(t.Context(), RegisterRequest{
+			Owner:      owner,
+			ExpiresAt:  clk.Now().Add(15 * time.Minute),
+			Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}},
+		})
+		testutil.FailErr(t, fmt.Sprintf("fill slot %d", i), err)
+	}
+	if _, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      owner,
+		ExpiresAt:  clk.Now().Add(15 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}},
+	}); err == nil {
+		t.Fatal("expected CapacityError at 8 live watches")
+	} else {
+		var capErr *CapacityError
+		if !errors.As(err, &capErr) {
+			t.Fatalf("expected *CapacityError, got %v", err)
+		}
+	}
+
+	// Cancel wLong -> frees slot immediately and tears down its expiry timer.
+	_, err = store.Cancel(t.Context(), owner, wLong.Handle)
+	testutil.FailErr(t, "cancel wLong to reuse slot", err)
+	reused, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      owner,
+		ExpiresAt:  clk.Now().Add(15 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}},
+	})
+	testutil.FailErr(t, "reuse freed capacity slot", err)
+	if reused.Handle == "" {
+		t.Fatal("expected valid handle on reused capacity slot")
+	}
+}
+
+func checkWW04CancelRacesWithMatch(t *testing.T, store *Store, owner Owner, clk *ww02ManualClock) {
+	t.Helper()
 	// 4. Cancel racing match: exactly one terminal outcome, idempotent cancel receipt, no post-cancel matches.
 	wRace, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -778,43 +831,6 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 	if postIns {
 		t.Fatal("post-cancel match must not be inserted")
 	}
-
-	// 5. Capacity reuse & producer teardown: fill remaining live slots to MaxLiveExplicitWatches, verify full,
-	// cancel wLong -> verify immediate slot reuse & heap cleanup.
-	// Currently only wLong is live (wShort expired, wRace canceled).
-	for i := 1; i < MaxLiveExplicitWatches; i++ {
-		_, err := store.Register(t.Context(), RegisterRequest{
-			Owner:      owner,
-			ExpiresAt:  clk.Now().Add(15 * time.Minute),
-			Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}},
-		})
-		testutil.FailErr(t, fmt.Sprintf("fill slot %d", i), err)
-	}
-	if _, err := store.Register(t.Context(), RegisterRequest{
-		Owner:      owner,
-		ExpiresAt:  clk.Now().Add(15 * time.Minute),
-		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}},
-	}); err == nil {
-		t.Fatal("expected CapacityError at 8 live watches")
-	} else {
-		var capErr *CapacityError
-		if !errors.As(err, &capErr) {
-			t.Fatalf("expected *CapacityError, got %v", err)
-		}
-	}
-
-	// Cancel wLong -> frees slot immediately and tears down its expiry timer.
-	_, err = store.Cancel(t.Context(), owner, wLong.Handle)
-	testutil.FailErr(t, "cancel wLong to reuse slot", err)
-	reused, err := store.Register(t.Context(), RegisterRequest{
-		Owner:      owner,
-		ExpiresAt:  clk.Now().Add(15 * time.Minute),
-		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 60000}},
-	})
-	testutil.FailErr(t, "reuse freed capacity slot", err)
-	if reused.Handle == "" {
-		t.Fatal("expected valid handle on reused capacity slot")
-	}
 }
 
 // TestWW04_C11_C12_C13_RolesHoldsHandoffAndWorkerDecisions covers ledger slots:
@@ -827,339 +843,351 @@ func TestWW04_C11_C12_C13_RolesHoldsHandoffAndWorkerDecisions(t *testing.T) {
 
 	// --- C11: Roles, job replacement, session end, and holds ---
 	t.Run("C11_RolesAndHolds", func(t *testing.T) {
-		store, _, owner := openWW04ManualStore(t, base)
-		workerSessID := "worker-sess-c11"
-		testdbseed.InsertChildSession(t, store.Database(), workerSessID, owner.SessionID)
-		for _, jobID := range []string{"job-a", "job-b"} {
-			_, err := store.Database().ExecContext(t.Context(), `INSERT INTO worker_jobs
-				(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
-				VALUES (?, ?, ?, ?, 'implementer', 'work', 'work', 'running', '2026-11-27T12:00:00Z')`,
-				jobID, owner.ProjectID, owner.SessionID, workerSessID)
-			testutil.FailErr(t, "insert worker job "+jobID, err)
-		}
-
-		jobA := Owner{Kind: OwnerJob, ProjectID: owner.ProjectID, SessionID: workerSessID, WorkerJobID: "job-a"}
-		jobB := Owner{Kind: OwnerJob, ProjectID: owner.ProjectID, SessionID: workerSessID, WorkerJobID: "job-b"}
-
-		wJobA, err := store.Register(t.Context(), RegisterRequest{
-			Owner:      jobA,
-			Delivery:   DeliveryCollect,
-			Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-a"}}},
-		})
-		testutil.FailErr(t, "register job-a watch", err)
-		wJobB, err := store.Register(t.Context(), RegisterRequest{
-			Owner:      jobB,
-			Delivery:   DeliveryCollect,
-			Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-b"}}},
-		})
-		testutil.FailErr(t, "register job-b watch", err)
-
-		// Replace job-a via RetireOwner: job-a watch becomes terminal/canceled, job-b stays live.
-		testutil.FailErr(t, "retire job-a", store.RetireOwner(t.Context(), jobA))
-		viewA, err := store.Inspect(t.Context(), jobA, wJobA.Handle)
-		testutil.FailErr(t, "inspect job-a after retire", err)
-		viewB, err := store.Inspect(t.Context(), jobB, wJobB.Handle)
-		testutil.FailErr(t, "inspect job-b after job-a retire", err)
-		if viewA.State != StateTerminal || viewA.Outcome != OutcomeCanceled {
-			t.Fatalf("job-a watch not retired: %+v", viewA)
-		}
-		if viewB.State != StateLive {
-			t.Fatalf("job-b watch affected by job-a retirement: %+v", viewB)
-		}
-
-		// Approval / budget / pending-input holds during ambient wake.
-		var (
-			pendingUserInput = true
-			approvalHold     = true
-			budgetHold       = true
-			admittedCount    int
-			admittedPayloads []string
-		)
-		store.SetAmbientWakeGate(AmbientWakeGate{
-			SessionEligible: func(_ context.Context, _ string) (bool, bool) {
-				return !pendingUserInput && !budgetHold, true
-			},
-			WorkflowAdmit: func(_ context.Context, _ string) (bool, bool) {
-				return !approvalHold, true
-			},
-			DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
-				if err := onAdmitted(); err != nil {
-					return err
-				}
-				admittedCount++
-				admittedPayloads = append(admittedPayloads, text)
-				return nil
-			},
-		})
-
-		wWake, err := store.Register(t.Context(), RegisterRequest{
-			Owner:      owner,
-			Delivery:   DeliveryWake,
-			Repeat:     true,
-			Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone}},
-		})
-		testutil.FailErr(t, "register coordinator wake watch", err)
-
-		_, _, err = store.RecordMatch(t.Context(), wWake.WatchID, MatchInput{
-			SourceKind:   ConditionProcessDone,
-			OccurrenceID: "occ-hold-1",
-			Outcome:      "satisfied",
-			Evidence:     map[string]any{"tag": "held-evidence"},
-		}, nil)
-		testutil.FailErr(t, "record match under holds", err)
-		if admittedCount != 0 {
-			t.Fatalf("expected 0 turns while pendingUserInput/approval/budget held, got %d", admittedCount)
-		}
-
-		pendingUserInput = false
-		woke, err := store.TriggerAmbientWake(t.Context(), owner.SessionID)
-		testutil.FailErr(t, "trigger under budget+approval hold", err)
-		if woke || admittedCount != 0 {
-			t.Fatalf("expected hold to block wake, woke=%v admitted=%d", woke, admittedCount)
-		}
-
-		budgetHold = false
-		woke, err = store.TriggerAmbientWake(t.Context(), owner.SessionID)
-		testutil.FailErr(t, "trigger under approval hold", err)
-		if woke || admittedCount != 0 {
-			t.Fatalf("expected approval hold to block wake, woke=%v admitted=%d", woke, admittedCount)
-		}
-
-		// Release final hold -> exactly 1 authorized turn admitted carrying preserved evidence.
-		approvalHold = false
-		woke, err = store.TriggerAmbientWake(t.Context(), owner.SessionID)
-		testutil.FailErr(t, "trigger after all holds released", err)
-		if !woke || admittedCount != 1 || !strings.Contains(admittedPayloads[0], "held-evidence") {
-			t.Fatalf("expected 1 admitted turn with held-evidence, woke=%v count=%d payloads=%v", woke, admittedCount, admittedPayloads)
-		}
-
-		// Session end retires remaining live coordinator watches.
-		testutil.FailErr(t, "retire session owner", store.RetireOwner(t.Context(), owner))
-		viewWake, err := store.Inspect(t.Context(), owner, wWake.Handle)
-		testutil.FailErr(t, "inspect wake watch after session end", err)
-		if viewWake.State != StateTerminal || viewWake.Outcome != OutcomeCanceled {
-			t.Fatalf("session watch not retired on session end: %+v", viewWake)
-		}
+		checkWW04WatchRolesAndHolds(t, base)
 	})
 
 	// --- C12: Command handoff, derived vs explicit vs direct race, shell join, H1-H3 ---
 	t.Run("C12_BashCommandHandoff", func(t *testing.T) {
-		store, clk, owner := openWW04ManualStore(t, base)
-		auth := Authority{RootSessionID: owner.SessionID}
-
-		// Derived watch + explicit watch on same command handle + direct wait presentation claim.
-		derived, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-bg-1", 42)
-		testutil.FailErr(t, "handoff derived command", err)
-		if derived.WatchHandle == "" || derived.WaitCondition.Kind != ConditionWatchMatch || derived.OutputCursor != 42 {
-			t.Fatalf("unexpected derived handoff: %+v", derived)
-		}
-		explicit, err := store.Register(t.Context(), RegisterRequest{
-			Owner:      owner,
-			Delivery:   DeliveryCollect,
-			Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-bg-1"}}},
-		})
-		testutil.FailErr(t, "register explicit watch on same command", err)
-
-		// Direct process wait claims and admits the occurrence first.
-		dec, err := ClaimPresentation(t.Context(), store, owner, "process_done:cmd-bg-1", ClaimDirectWait, true, "direct-receipt-1")
-		testutil.FailErr(t, "direct wait claim", err)
-		if !dec.Granted {
-			t.Fatalf("expected direct wait claim granted, got %+v", dec)
-		}
-
-		// Process completion arrives: both derived and explicit watches reconcile against the already-admitted claim
-		// so zero duplicate pending matches are queued for model delivery.
-		outcome, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
-			OccurrenceID: "process_done:cmd-bg-1",
-			Handle:       "cmd-bg-1",
-			Outcome:      "satisfied",
-			Report:       "exit_code=0",
-		})
-		testutil.FailErr(t, "record process completion after direct admit", err)
-		if !outcome.Claimed || len(outcome.Matches) != 0 {
-			t.Fatalf("expected already-admitted reconciliation with 0 new pending matches, got %+v", outcome)
-		}
-		if _, hasDup, err := ReserveCollectBatch(t.Context(), store, owner, "req:c12:nodup"); err != nil || hasDup {
-			t.Fatalf("duplicate model delivery after direct wait admit: hasDup=%v err=%v", hasDup, err)
-		}
-		_ = explicit
-
-		// Shell join reconciliation: ReconcileShellJoin settles derived watch without model delivery.
-		joinedHandoff, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-joined-2", 0)
-		testutil.FailErr(t, "handoff joined command", err)
-		testutil.FailErr(t, "reconcile shell join", store.ReconcileShellJoin(t.Context(), owner, "cmd-joined-2"))
-		joinedView, err := store.Inspect(t.Context(), owner, joinedHandoff.WatchHandle)
-		testutil.FailErr(t, "inspect joined derived watch", err)
-		if joinedView.State != StateTerminal || joinedView.Outcome != OutcomeCompleted || joinedView.PendingMatches != 0 {
-			t.Fatalf("joined derived watch not settled cleanly: %+v", joinedView)
-		}
-
-		// Historical replay orderings H1 (parked before exit), H2 (exit before select), H3 (quiet collection).
-		var h1Wakes atomic.Int32
-		store.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, _ awaitstore.Condition) {
-			h1Wakes.Add(1)
-		})
-		// H1: park on derived watch, then exit.
-		h1, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h1", 0)
-		testutil.FailErr(t, "handoff h1", err)
-		parkedH1, err := store.SelectOrPark(t.Context(), SelectRequest{
-			Owner:     owner,
-			Handles:   []string{h1.WatchHandle},
-			AllowPark: true,
-			ParkLease: awaitstore.Lease{SessionID: owner.SessionID, ProjectID: owner.ProjectID, Deadline: clk.Now().Add(5 * time.Minute)},
-		})
-		testutil.FailErr(t, "park h1", err)
-		if !parkedH1.Parked {
-			t.Fatal("H1 expected parked lease")
-		}
-		_, err = store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
-			OccurrenceID: "h1:exit:0", Handle: "cmd-h1", Outcome: "satisfied", Report: "exit_code=0",
-		})
-		testutil.FailErr(t, "complete h1", err)
-		if h1Wakes.Load() != 1 {
-			t.Fatalf("H1 expected 1 lease wake, got %d", h1Wakes.Load())
-		}
-
-		// H2: exit before select -> immediate in-turn delivery, no duplicate collect.
-		h2, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h2", 0)
-		testutil.FailErr(t, "handoff h2", err)
-		_, err = store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
-			OccurrenceID: "h2:exit:128", Handle: "cmd-h2", Outcome: "satisfied", Report: "exit_code=128",
-		})
-		testutil.FailErr(t, "complete h2", err)
-		selH2, err := store.SelectOrPark(t.Context(), SelectRequest{
-			Owner:     owner,
-			Handles:   []string{h2.WatchHandle},
-			AllowPark: true,
-		})
-		testutil.FailErr(t, "select h2", err)
-		if selH2.Parked || len(selH2.Matches) != 1 || selH2.Matches[0].OccurrenceID != "h2:exit:128" {
-			t.Fatalf("H2 expected immediate single match, got %+v", selH2)
-		}
-
-		// H3: quiet derived collection without explicit wait.
-		h3, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h3", 0)
-		testutil.FailErr(t, "handoff h3", err)
-		_, err = store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
-			OccurrenceID: "h3:exit:0", Handle: "cmd-h3", Outcome: "satisfied", Report: "exit_code=0",
-		})
-		testutil.FailErr(t, "complete h3", err)
-		bH3, okH3, err := ReserveCollectBatch(t.Context(), store, owner, "req:h3")
-		testutil.FailErr(t, "collect h3", err)
-		if !okH3 || len(bH3.Matches) != 1 || bH3.Matches[0].OccurrenceID != "h3:exit:0" {
-			t.Fatalf("H3 expected quiet collected match, got ok=%v batch=%+v", okH3, bH3)
-		}
-		testutil.FailErr(t, "commit h3", CommitCollectBatch(t.Context(), store, owner.SessionID, bH3.DeliveryID))
-		if watched := store.WatchedCommandHandles(t.Context(), owner.SessionID); watched["cmd-h3"] != "" {
-			t.Fatalf("H3 drained handle still reported as watched: %+v", watched)
-		}
-		_ = h3
+		checkWW04BashCommandWatchHandoff(t, base)
 	})
 
 	// --- C13: Worker-specific observations (decision open/close, worker fail, retry new job identity) ---
 	t.Run("C13_WorkerDecisionAndFailureRetry", func(t *testing.T) {
-		store, _, owner := openWW04ManualStore(t, base)
-
-		decWatch, err := store.Register(t.Context(), RegisterRequest{
-			Owner:      owner,
-			Repeat:     true,
-			Delivery:   DeliveryCollect,
-			Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed", Handles: []string{"scout"}}},
-		})
-		testutil.FailErr(t, "register decision watch", err)
-		failWatch, err := store.Register(t.Context(), RegisterRequest{
-			Owner:      owner,
-			Repeat:     true,
-			Delivery:   DeliveryCollect,
-			Conditions: []awaitstore.Condition{{Kind: "worker_failed", Handles: []string{"scout"}}},
-		})
-		testutil.FailErr(t, "register worker_failed watch", err)
-
-		// Open worker decision: observation records match and preserves open decision status for owner.
-		req := api.WorkerDecisionRequest{
-			ChildSessionID: "worker-child-c13",
-			WorkerID:       "job-c13-1",
-			Question:       "Proceed with schema migration?",
-			Options:        []string{"yes", "no"},
-		}
-		claimed, err := store.RecordWorkerDecisionOpened(t.Context(), owner.SessionID, "scout", "job-c13-1", req)
-		testutil.FailErr(t, "record worker decision opened", err)
-		if !claimed {
-			t.Fatal("expected worker_decision_needed match")
-		}
-		openView, err := store.Inspect(t.Context(), owner, decWatch.Handle)
-		testutil.FailErr(t, "inspect open decision", err)
-		if openView.PendingMatches != 1 || openView.DecisionStatus["scout"] != "open" {
-			t.Fatalf("open decision inspect = %+v, want pending=1 status=open", openView)
-		}
-
-		// Close worker decision: Inspect reflects closed status without losing pending match evidence.
-		testutil.FailErr(t, "close worker decision", store.RecordWorkerDecisionClosed(t.Context(), owner.SessionID, "scout", "job-c13-1", "closed"))
-		closedView, err := store.Inspect(t.Context(), owner, decWatch.Handle)
-		testutil.FailErr(t, "inspect closed decision", err)
-		if closedView.DecisionStatus["scout"] != "closed" {
-			t.Fatalf("closed decision inspect = %+v, want status=closed", closedView)
-		}
-
-		// Worker job-c13-1 fails -> worker_failed watch matches.
-		failed1, err := store.RecordWorkerEvent(t.Context(), owner.SessionID, WorkerWatchEvent{
-			Kind:         "terminal",
-			WorkerHandle: "scout",
-			JobID:        "job-c13-1",
-			Outcome:      "failed",
-			Status:       "failed",
-			Summary:      "first attempt failed",
-		})
-		testutil.FailErr(t, "record worker failure job-1", err)
-		if !failed1 {
-			t.Fatal("expected worker_failed match for job-c13-1")
-		}
-
-		// Retry under new job identity job-c13-2 -> distinct occurrence recorded independently.
-		failed2, err := store.RecordWorkerEvent(t.Context(), owner.SessionID, WorkerWatchEvent{
-			Kind:         "terminal",
-			WorkerHandle: "scout",
-			JobID:        "job-c13-2",
-			Outcome:      "failed",
-			Status:       "failed",
-			Summary:      "retry attempt failed under new job identity",
-		})
-		testutil.FailErr(t, "record worker failure job-2", err)
-		if !failed2 {
-			t.Fatal("expected distinct worker_failed match for retry job-c13-2")
-		}
-
-		batch, ok, err := ReserveCollectBatch(t.Context(), store, owner, "req:c13:all")
-		testutil.FailErr(t, "collect c13 batch", err)
-		if !ok || len(batch.Matches) != 3 {
-			t.Fatalf("expected 3 matches (decision + job-1 fail + job-2 fail), got ok=%v len=%d", ok, len(batch.Matches))
-		}
-		testutil.FailErr(t, "commit c13 batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batch.DeliveryID))
-		_ = failWatch
-
-		// Emit schema_version=1 in-process evidence bundle.
-		outPath := filepath.Join(t.TempDir(), "ww04-inprocess-evidence.json")
-		writeWW02Evidence(t, outPath, ww02EvidenceBundle{
-			SchemaVersion: 1,
-			RunID:         "ww04-inprocess-c07-c13",
-			Lane:          "in-process",
-			ClockDomain:   "manual",
-			CaseID:        "WW04-agent-watches",
-			Expectations: map[string]any{
-				"expected_outcome": "delivered",
-				"owed_recipients":  []string{"session:session-1"},
-				"owed_occurrences": []string{"worker_failed:job-c13-1", "worker_failed:job-c13-2"},
-			},
-			Observers: map[string]any{
-				"source":         map[string]any{"observer": "source", "clock_domain": "manual"},
-				"storage":        map[string]any{"observer": "storage", "clock_domain": "manual", "available": true, "armed_lease_count": 0},
-				"admission":      map[string]any{"observer": "admission", "clock_domain": "manual"},
-				"rendered_input": map[string]any{"observer": "rendered_input", "clock_domain": "manual", "presentations": []any{}},
-				"den":            map[string]any{"observer": "den", "status": "not_run"},
-			},
-		})
-		if info, err := os.Stat(outPath); err != nil || info.Size() == 0 {
-			t.Fatalf("expected non-empty WW04 evidence bundle at %s: err=%v", outPath, err)
-		}
+		checkWW04WorkerDecisionAndFailureRetry(t, base)
 	})
+}
+
+func checkWW04WatchRolesAndHolds(t *testing.T, base time.Time) {
+	store, _, owner := openWW04ManualStore(t, base)
+	workerSessID := "worker-sess-c11"
+	testdbseed.InsertChildSession(t, store.Database(), workerSessID, owner.SessionID)
+	for _, jobID := range []string{"job-a", "job-b"} {
+		_, err := store.Database().ExecContext(t.Context(), `INSERT INTO worker_jobs
+			(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
+			VALUES (?, ?, ?, ?, 'implementer', 'work', 'work', 'running', '2026-11-27T12:00:00Z')`,
+			jobID, owner.ProjectID, owner.SessionID, workerSessID)
+		testutil.FailErr(t, "insert worker job "+jobID, err)
+	}
+
+	jobA := Owner{Kind: OwnerJob, ProjectID: owner.ProjectID, SessionID: workerSessID, WorkerJobID: "job-a"}
+	jobB := Owner{Kind: OwnerJob, ProjectID: owner.ProjectID, SessionID: workerSessID, WorkerJobID: "job-b"}
+
+	wJobA, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      jobA,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-a"}}},
+	})
+	testutil.FailErr(t, "register job-a watch", err)
+	wJobB, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      jobB,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-b"}}},
+	})
+	testutil.FailErr(t, "register job-b watch", err)
+
+	// Replace job-a via RetireOwner: job-a watch becomes terminal/canceled, job-b stays live.
+	testutil.FailErr(t, "retire job-a", store.RetireOwner(t.Context(), jobA))
+	viewA, err := store.Inspect(t.Context(), jobA, wJobA.Handle)
+	testutil.FailErr(t, "inspect job-a after retire", err)
+	viewB, err := store.Inspect(t.Context(), jobB, wJobB.Handle)
+	testutil.FailErr(t, "inspect job-b after job-a retire", err)
+	if viewA.State != StateTerminal || viewA.Outcome != OutcomeCanceled {
+		t.Fatalf("job-a watch not retired: %+v", viewA)
+	}
+	if viewB.State != StateLive {
+		t.Fatalf("job-b watch affected by job-a retirement: %+v", viewB)
+	}
+
+	// Approval / budget / pending-input holds during ambient wake.
+	var (
+		pendingUserInput = true
+		approvalHold     = true
+		budgetHold       = true
+		admittedCount    int
+		admittedPayloads []string
+	)
+	store.SetAmbientWakeGate(AmbientWakeGate{
+		SessionEligible: func(_ context.Context, _ string) (bool, bool) {
+			return !pendingUserInput && !budgetHold, true
+		},
+		WorkflowAdmit: func(_ context.Context, _ string) (bool, bool) {
+			return !approvalHold, true
+		},
+		DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
+			if err := onAdmitted(); err != nil {
+				return err
+			}
+			admittedCount++
+			admittedPayloads = append(admittedPayloads, text)
+			return nil
+		},
+	})
+
+	wWake, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      owner,
+		Delivery:   DeliveryWake,
+		Repeat:     true,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone}},
+	})
+	testutil.FailErr(t, "register coordinator wake watch", err)
+
+	_, _, err = store.RecordMatch(t.Context(), wWake.WatchID, MatchInput{
+		SourceKind:   ConditionProcessDone,
+		OccurrenceID: "occ-hold-1",
+		Outcome:      "satisfied",
+		Evidence:     map[string]any{"tag": "held-evidence"},
+	}, nil)
+	testutil.FailErr(t, "record match under holds", err)
+	if admittedCount != 0 {
+		t.Fatalf("expected 0 turns while pendingUserInput/approval/budget held, got %d", admittedCount)
+	}
+
+	pendingUserInput = false
+	woke, err := store.TriggerAmbientWake(t.Context(), owner.SessionID)
+	testutil.FailErr(t, "trigger under budget+approval hold", err)
+	if woke || admittedCount != 0 {
+		t.Fatalf("expected hold to block wake, woke=%v admitted=%d", woke, admittedCount)
+	}
+
+	budgetHold = false
+	woke, err = store.TriggerAmbientWake(t.Context(), owner.SessionID)
+	testutil.FailErr(t, "trigger under approval hold", err)
+	if woke || admittedCount != 0 {
+		t.Fatalf("expected approval hold to block wake, woke=%v admitted=%d", woke, admittedCount)
+	}
+
+	// Release final hold -> exactly 1 authorized turn admitted carrying preserved evidence.
+	approvalHold = false
+	woke, err = store.TriggerAmbientWake(t.Context(), owner.SessionID)
+	testutil.FailErr(t, "trigger after all holds released", err)
+	if !woke || admittedCount != 1 || !strings.Contains(admittedPayloads[0], "held-evidence") {
+		t.Fatalf("expected 1 admitted turn with held-evidence, woke=%v count=%d payloads=%v", woke, admittedCount, admittedPayloads)
+	}
+
+	// Session end retires remaining live coordinator watches.
+	testutil.FailErr(t, "retire session owner", store.RetireOwner(t.Context(), owner))
+	viewWake, err := store.Inspect(t.Context(), owner, wWake.Handle)
+	testutil.FailErr(t, "inspect wake watch after session end", err)
+	if viewWake.State != StateTerminal || viewWake.Outcome != OutcomeCanceled {
+		t.Fatalf("session watch not retired on session end: %+v", viewWake)
+	}
+}
+
+func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
+	store, clk, owner := openWW04ManualStore(t, base)
+	auth := Authority{RootSessionID: owner.SessionID}
+
+	// Derived watch + explicit watch on same command handle + direct wait presentation claim.
+	derived, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-bg-1", 42)
+	testutil.FailErr(t, "handoff derived command", err)
+	if derived.WatchHandle == "" || derived.WaitCondition.Kind != ConditionWatchMatch || derived.OutputCursor != 42 {
+		t.Fatalf("unexpected derived handoff: %+v", derived)
+	}
+	explicit, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      owner,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-bg-1"}}},
+	})
+	testutil.FailErr(t, "register explicit watch on same command", err)
+
+	// Direct process wait claims and admits the occurrence first.
+	dec, err := ClaimPresentation(t.Context(), store, owner, "process_done:cmd-bg-1", ClaimDirectWait, true, "direct-receipt-1")
+	testutil.FailErr(t, "direct wait claim", err)
+	if !dec.Granted {
+		t.Fatalf("expected direct wait claim granted, got %+v", dec)
+	}
+
+	// Process completion arrives: both derived and explicit watches reconcile against the already-admitted claim
+	// so zero duplicate pending matches are queued for model delivery.
+	outcome, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+		OccurrenceID: "process_done:cmd-bg-1",
+		Handle:       "cmd-bg-1",
+		Outcome:      "satisfied",
+		Report:       "exit_code=0",
+	})
+	testutil.FailErr(t, "record process completion after direct admit", err)
+	if !outcome.Claimed || len(outcome.Matches) != 0 {
+		t.Fatalf("expected already-admitted reconciliation with 0 new pending matches, got %+v", outcome)
+	}
+	if _, hasDup, err := ReserveCollectBatch(t.Context(), store, owner, "req:c12:nodup"); err != nil || hasDup {
+		t.Fatalf("duplicate model delivery after direct wait admit: hasDup=%v err=%v", hasDup, err)
+	}
+	_ = explicit
+
+	// Shell join reconciliation: ReconcileShellJoin settles derived watch without model delivery.
+	joinedHandoff, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-joined-2", 0)
+	testutil.FailErr(t, "handoff joined command", err)
+	testutil.FailErr(t, "reconcile shell join", store.ReconcileShellJoin(t.Context(), owner, "cmd-joined-2"))
+	joinedView, err := store.Inspect(t.Context(), owner, joinedHandoff.WatchHandle)
+	testutil.FailErr(t, "inspect joined derived watch", err)
+	if joinedView.State != StateTerminal || joinedView.Outcome != OutcomeCompleted || joinedView.PendingMatches != 0 {
+		t.Fatalf("joined derived watch not settled cleanly: %+v", joinedView)
+	}
+
+	// Historical replay orderings H1 (parked before exit), H2 (exit before select), H3 (quiet collection).
+	var h1Wakes atomic.Int32
+	store.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, _ awaitstore.Condition) {
+		h1Wakes.Add(1)
+	})
+	// H1: park on derived watch, then exit.
+	h1, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h1", 0)
+	testutil.FailErr(t, "handoff h1", err)
+	parkedH1, err := store.SelectOrPark(t.Context(), SelectRequest{
+		Owner:     owner,
+		Handles:   []string{h1.WatchHandle},
+		AllowPark: true,
+		ParkLease: awaitstore.Lease{SessionID: owner.SessionID, ProjectID: owner.ProjectID, Deadline: clk.Now().Add(5 * time.Minute)},
+	})
+	testutil.FailErr(t, "park h1", err)
+	if !parkedH1.Parked {
+		t.Fatal("H1 expected parked lease")
+	}
+	_, err = store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+		OccurrenceID: "h1:exit:0", Handle: "cmd-h1", Outcome: "satisfied", Report: "exit_code=0",
+	})
+	testutil.FailErr(t, "complete h1", err)
+	if h1Wakes.Load() != 1 {
+		t.Fatalf("H1 expected 1 lease wake, got %d", h1Wakes.Load())
+	}
+
+	// H2: exit before select -> immediate in-turn delivery, no duplicate collect.
+	h2, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h2", 0)
+	testutil.FailErr(t, "handoff h2", err)
+	_, err = store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+		OccurrenceID: "h2:exit:128", Handle: "cmd-h2", Outcome: "satisfied", Report: "exit_code=128",
+	})
+	testutil.FailErr(t, "complete h2", err)
+	selH2, err := store.SelectOrPark(t.Context(), SelectRequest{
+		Owner:     owner,
+		Handles:   []string{h2.WatchHandle},
+		AllowPark: true,
+	})
+	testutil.FailErr(t, "select h2", err)
+	if selH2.Parked || len(selH2.Matches) != 1 || selH2.Matches[0].OccurrenceID != "h2:exit:128" {
+		t.Fatalf("H2 expected immediate single match, got %+v", selH2)
+	}
+
+	// H3: quiet derived collection without explicit wait.
+	h3, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-h3", 0)
+	testutil.FailErr(t, "handoff h3", err)
+	_, err = store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+		OccurrenceID: "h3:exit:0", Handle: "cmd-h3", Outcome: "satisfied", Report: "exit_code=0",
+	})
+	testutil.FailErr(t, "complete h3", err)
+	bH3, okH3, err := ReserveCollectBatch(t.Context(), store, owner, "req:h3")
+	testutil.FailErr(t, "collect h3", err)
+	if !okH3 || len(bH3.Matches) != 1 || bH3.Matches[0].OccurrenceID != "h3:exit:0" {
+		t.Fatalf("H3 expected quiet collected match, got ok=%v batch=%+v", okH3, bH3)
+	}
+	testutil.FailErr(t, "commit h3", CommitCollectBatch(t.Context(), store, owner.SessionID, bH3.DeliveryID))
+	if watched := store.WatchedCommandHandles(t.Context(), owner.SessionID); watched["cmd-h3"] != "" {
+		t.Fatalf("H3 drained handle still reported as watched: %+v", watched)
+	}
+	_ = h3
+}
+
+func checkWW04WorkerDecisionAndFailureRetry(t *testing.T, base time.Time) {
+	store, _, owner := openWW04ManualStore(t, base)
+
+	decWatch, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      owner,
+		Repeat:     true,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed", Handles: []string{"scout"}}},
+	})
+	testutil.FailErr(t, "register decision watch", err)
+	failWatch, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      owner,
+		Repeat:     true,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: "worker_failed", Handles: []string{"scout"}}},
+	})
+	testutil.FailErr(t, "register worker_failed watch", err)
+
+	// Open worker decision: observation records match and preserves open decision status for owner.
+	req := api.WorkerDecisionRequest{
+		ChildSessionID: "worker-child-c13",
+		WorkerID:       "job-c13-1",
+		Question:       "Proceed with schema migration?",
+		Options:        []string{"yes", "no"},
+	}
+	claimed, err := store.RecordWorkerDecisionOpened(t.Context(), owner.SessionID, "scout", "job-c13-1", req)
+	testutil.FailErr(t, "record worker decision opened", err)
+	if !claimed {
+		t.Fatal("expected worker_decision_needed match")
+	}
+	openView, err := store.Inspect(t.Context(), owner, decWatch.Handle)
+	testutil.FailErr(t, "inspect open decision", err)
+	if openView.PendingMatches != 1 || openView.DecisionStatus["scout"] != "open" {
+		t.Fatalf("open decision inspect = %+v, want pending=1 status=open", openView)
+	}
+
+	// Close worker decision: Inspect reflects closed status without losing pending match evidence.
+	testutil.FailErr(t, "close worker decision", store.RecordWorkerDecisionClosed(t.Context(), owner.SessionID, "scout", "job-c13-1", "closed"))
+	closedView, err := store.Inspect(t.Context(), owner, decWatch.Handle)
+	testutil.FailErr(t, "inspect closed decision", err)
+	if closedView.DecisionStatus["scout"] != "closed" {
+		t.Fatalf("closed decision inspect = %+v, want status=closed", closedView)
+	}
+
+	// Worker job-c13-1 fails -> worker_failed watch matches.
+	failed1, err := store.RecordWorkerEvent(t.Context(), owner.SessionID, WorkerWatchEvent{
+		Kind:         "terminal",
+		WorkerHandle: "scout",
+		JobID:        "job-c13-1",
+		Outcome:      "failed",
+		Status:       "failed",
+		Summary:      "first attempt failed",
+	})
+	testutil.FailErr(t, "record worker failure job-1", err)
+	if !failed1 {
+		t.Fatal("expected worker_failed match for job-c13-1")
+	}
+
+	// Retry under new job identity job-c13-2 -> distinct occurrence recorded independently.
+	failed2, err := store.RecordWorkerEvent(t.Context(), owner.SessionID, WorkerWatchEvent{
+		Kind:         "terminal",
+		WorkerHandle: "scout",
+		JobID:        "job-c13-2",
+		Outcome:      "failed",
+		Status:       "failed",
+		Summary:      "retry attempt failed under new job identity",
+	})
+	testutil.FailErr(t, "record worker failure job-2", err)
+	if !failed2 {
+		t.Fatal("expected distinct worker_failed match for retry job-c13-2")
+	}
+
+	batch, ok, err := ReserveCollectBatch(t.Context(), store, owner, "req:c13:all")
+	testutil.FailErr(t, "collect c13 batch", err)
+	if !ok || len(batch.Matches) != 3 {
+		t.Fatalf("expected 3 matches (decision + job-1 fail + job-2 fail), got ok=%v len=%d", ok, len(batch.Matches))
+	}
+	testutil.FailErr(t, "commit c13 batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batch.DeliveryID))
+	_ = failWatch
+
+	// Emit schema_version=1 in-process evidence bundle.
+	outPath := filepath.Join(t.TempDir(), "ww04-inprocess-evidence.json")
+	writeWW02Evidence(t, outPath, ww02EvidenceBundle{
+		SchemaVersion: 1,
+		RunID:         "ww04-inprocess-c07-c13",
+		Lane:          "in-process",
+		ClockDomain:   "manual",
+		CaseID:        "WW04-agent-watches",
+		Expectations: map[string]any{
+			"expected_outcome": "delivered",
+			"owed_recipients":  []string{"session:session-1"},
+			"owed_occurrences": []string{"worker_failed:job-c13-1", "worker_failed:job-c13-2"},
+		},
+		Observers: map[string]any{
+			"source":         map[string]any{"observer": "source", "clock_domain": "manual"},
+			"storage":        map[string]any{"observer": "storage", "clock_domain": "manual", "available": true, "armed_lease_count": 0},
+			"admission":      map[string]any{"observer": "admission", "clock_domain": "manual"},
+			"rendered_input": map[string]any{"observer": "rendered_input", "clock_domain": "manual", "presentations": []any{}},
+			"den":            map[string]any{"observer": "den", "status": "not_run"},
+		},
+	})
+	if info, err := os.Stat(outPath); err != nil || info.Size() == 0 {
+		t.Fatalf("expected non-empty WW04 evidence bundle at %s: err=%v", outPath, err)
+	}
 }

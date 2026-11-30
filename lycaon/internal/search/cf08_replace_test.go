@@ -168,7 +168,6 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 	sem := make(chan struct{}, 4)
 
 	for i := 0; i < cf08R01Instances; i++ {
-		i := i
 		sem <- struct{}{}
 		wg.Add(1)
 		go func() {
@@ -179,162 +178,7 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 			tok := cf08Tokens[rng.Intn(len(cf08Tokens))]
 			repl := tok + "_new"
 
-			var failMsg string
-			var gaps []string
-
-			switch targetState {
-			case ReplacePreviewReady:
-				dir := t.TempDir()
-				fileCount := 1 + rng.Intn(4)
-				expectMatches := i%7 != 0
-				for f := 0; f < fileCount; f++ {
-					body := fmt.Sprintf("line_%d: unrelated_word_%d\n", f, f)
-					if expectMatches {
-						body = fmt.Sprintf("line_%d: %s_%d\n", f, tok, f)
-					}
-					if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f_%02d.txt", f)), []byte(body), 0o644); err != nil {
-						failMsg = fmt.Sprintf("R01[%d] write: %v", i, err)
-						break
-					}
-				}
-				if failMsg == "" {
-					res, err := awaitReplacePreview(t.Context(), catalog, ReplacePreviewRequest{
-						Query:       TextExpr{Text: tok},
-						Replacement: repl,
-						Roots:       []CodeRoot{{ProjectID: fmt.Sprintf("p-r01-%d", i), RootID: fmt.Sprintf("r-r01-%d", i), Path: dir}},
-					})
-					if err != nil {
-						failMsg = fmt.Sprintf("R01[%d] ready err: %v", i, err)
-					} else {
-						wantFiles := 0
-						if expectMatches {
-							wantFiles = fileCount
-						}
-						if res.State != ReplacePreviewReady || len(res.Issues) != 0 || res.Truncated || len(res.Files) != wantFiles {
-							failMsg = fmt.Sprintf("R01[%d] ready mismatch: state=%s issues=%v files=%d want=%d", i, res.State, res.Issues, len(res.Files), wantFiles)
-						}
-					}
-				}
-
-			case ReplacePreviewPreparing:
-				dir := t.TempDir()
-				if err := os.WriteFile(filepath.Join(dir, "prep.txt"), []byte(fmt.Sprintf("%s_val\n", tok)), 0o644); err != nil {
-					failMsg = fmt.Sprintf("R01[%d] write: %v", i, err)
-					break
-				}
-				req := ReplacePreviewRequest{
-					Query:       TextExpr{Text: tok},
-					Replacement: repl,
-					Roots:       []CodeRoot{{ProjectID: fmt.Sprintf("p-r01-%d", i), RootID: fmt.Sprintf("r-r01-%d", i), Path: dir}},
-				}
-				if (i/3)%2 == 0 {
-					// Refreshing readable generation -> catalog_refreshing -> preparing immediately.
-					localCatalog := sourcecatalog.New()
-					if _, err := awaitReplacePreview(t.Context(), localCatalog, req); err != nil {
-						_ = localCatalog.Drain(context.Background())
-						failMsg = fmt.Sprintf("R01[%d] settle before refresh: %v", i, err)
-						break
-					}
-					release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-						Lane: dir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-					})
-					if err != nil {
-						_ = localCatalog.Drain(context.Background())
-						failMsg = fmt.Sprintf("R01[%d] acquire refresh barrier: %v", i, err)
-						break
-					}
-					_ = os.WriteFile(filepath.Join(dir, "late.txt"), []byte(fmt.Sprintf("%s_late\n", tok)), 0o644)
-					localCatalog.InvalidateRoot(dir, "late.txt")
-					res, err := previewReplace(t.Context(), localCatalog, req)
-					release()
-					_ = localCatalog.Drain(context.Background())
-					if err != nil {
-						failMsg = fmt.Sprintf("R01[%d] preparing refresh err: %v", i, err)
-					} else {
-						for _, iss := range res.Issues {
-							gaps = append(gaps, string(iss.Reason))
-						}
-						if res.State != ReplacePreviewPreparing || len(res.Files) != 0 || len(res.Issues) == 0 {
-							failMsg = fmt.Sprintf("R01[%d] preparing refresh mismatch: state=%s files=%d issues=%v", i, res.State, len(res.Files), res.Issues)
-						}
-					}
-				} else {
-					// Cold warming root -> catalog_warming -> preparing.
-					release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-						Lane: dir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-					})
-					if err != nil {
-						failMsg = fmt.Sprintf("R01[%d] acquire cold barrier: %v", i, err)
-						break
-					}
-					res, err := previewReplace(t.Context(), catalog, req)
-					release()
-					if err != nil {
-						failMsg = fmt.Sprintf("R01[%d] preparing cold err: %v", i, err)
-					} else {
-						for _, iss := range res.Issues {
-							gaps = append(gaps, string(iss.Reason))
-						}
-						if res.State != ReplacePreviewPreparing || len(res.Files) != 0 || len(res.Issues) == 0 {
-							failMsg = fmt.Sprintf("R01[%d] preparing cold mismatch: state=%s files=%d issues=%v", i, res.State, len(res.Files), res.Issues)
-						}
-					}
-				}
-
-			case ReplacePreviewLimited:
-				dir := t.TempDir()
-				if i%2 == 0 {
-					if err := os.Mkdir(filepath.Join(dir, "wide"), 0o755); err != nil {
-						failMsg = fmt.Sprintf("R01[%d] mkdir: %v", i, err)
-						break
-					}
-					for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
-						if err := os.WriteFile(filepath.Join(dir, "wide", name), []byte(tok+"\n"), 0o644); err != nil {
-							failMsg = fmt.Sprintf("R01[%d] write wide: %v", i, err)
-							break
-						}
-					}
-					if failMsg == "" {
-						_ = os.WriteFile(filepath.Join(dir, "ok.txt"), []byte(tok+"\n"), 0o644)
-						res, err := awaitReplacePreview(t.Context(), boundedCatalog, ReplacePreviewRequest{
-							Query:       TextExpr{Text: tok},
-							Replacement: repl,
-							Roots:       []CodeRoot{{ProjectID: fmt.Sprintf("p-r01-b-%d", i), RootID: fmt.Sprintf("r-r01-b-%d", i), Path: dir}},
-						})
-						if err != nil {
-							failMsg = fmt.Sprintf("R01[%d] limited bounded err: %v", i, err)
-						} else {
-							for _, iss := range res.Issues {
-								gaps = append(gaps, string(iss.Reason))
-							}
-							if res.State != ReplacePreviewLimited || len(res.Files) != 1 || !hasCoverageIssue(res.Issues, IssueCatalogBounded) {
-								failMsg = fmt.Sprintf("R01[%d] limited bounded mismatch: state=%s files=%d issues=%v", i, res.State, len(res.Files), res.Issues)
-							}
-						}
-					}
-				} else {
-					_ = os.WriteFile(filepath.Join(dir, "healthy.txt"), []byte(tok+"\n"), 0o644)
-					roots := []CodeRoot{
-						{ProjectID: fmt.Sprintf("p-r01-e-%d", i), RootID: "bad", Path: filepath.Join(t.TempDir(), "missing")},
-						{ProjectID: fmt.Sprintf("p-r01-e-%d", i), RootID: "good", Path: dir},
-					}
-					res, err := awaitReplacePreview(t.Context(), catalog, ReplacePreviewRequest{
-						Query:       TextExpr{Text: tok},
-						Replacement: repl,
-						Roots:       roots,
-					})
-					if err != nil {
-						failMsg = fmt.Sprintf("R01[%d] limited absent-root err: %v", i, err)
-					} else {
-						for _, iss := range res.Issues {
-							gaps = append(gaps, string(iss.Reason))
-						}
-						if res.State != ReplacePreviewLimited || len(res.Files) != 1 || res.Files[0].RootID != "good" || !hasCoverageIssue(res.Issues, IssueExecutorError) {
-							failMsg = fmt.Sprintf("R01[%d] limited absent-root mismatch: state=%s files=%d issues=%v", i, res.State, len(res.Files), res.Issues)
-						}
-					}
-				}
-			}
+			failMsg, gaps := runCF08PreviewState(t, catalog, boundedCatalog, rng, i, targetState, tok, repl)
 
 			mu.Lock()
 			rep.Executed++
@@ -352,6 +196,179 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 	}
 	wg.Wait()
 
+	assertCF08PreviewStateEdges(t, catalog, &rep)
+
+	cf08RecordFamilyReport(t, rep)
+	if rep.Failed > 0 || rep.EdgesFailed > 0 {
+		t.Fatalf("CF08 R01 failures (%d inst, %d edges): %v", rep.Failed, rep.EdgesFailed, rep.Failures[:min(5, len(rep.Failures))])
+	}
+}
+
+func runCF08PreviewState(t *testing.T, catalog, boundedCatalog *sourcecatalog.Catalog, rng *rand.Rand, i int, targetState ReplacePreviewState, tok, repl string) (string, []string) {
+	t.Helper()
+	var failMsg string
+	var gaps []string
+
+	switch targetState {
+	case ReplacePreviewReady:
+		dir := t.TempDir()
+		fileCount := 1 + rng.Intn(4)
+		expectMatches := i%7 != 0
+		for f := 0; f < fileCount; f++ {
+			body := fmt.Sprintf("line_%d: unrelated_word_%d\n", f, f)
+			if expectMatches {
+				body = fmt.Sprintf("line_%d: %s_%d\n", f, tok, f)
+			}
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f_%02d.txt", f)), []byte(body), 0o644); err != nil {
+				failMsg = fmt.Sprintf("R01[%d] write: %v", i, err)
+				break
+			}
+		}
+		if failMsg == "" {
+			res, err := awaitReplacePreview(t.Context(), catalog, ReplacePreviewRequest{
+				Query:       TextExpr{Text: tok},
+				Replacement: repl,
+				Roots:       []CodeRoot{{ProjectID: fmt.Sprintf("p-r01-%d", i), RootID: fmt.Sprintf("r-r01-%d", i), Path: dir}},
+			})
+			if err != nil {
+				failMsg = fmt.Sprintf("R01[%d] ready err: %v", i, err)
+			} else {
+				wantFiles := 0
+				if expectMatches {
+					wantFiles = fileCount
+				}
+				if res.State != ReplacePreviewReady || len(res.Issues) != 0 || res.Truncated || len(res.Files) != wantFiles {
+					failMsg = fmt.Sprintf("R01[%d] ready mismatch: state=%s issues=%v files=%d want=%d", i, res.State, res.Issues, len(res.Files), wantFiles)
+				}
+			}
+		}
+
+	case ReplacePreviewPreparing:
+		return runCF08PreparingPreview(t, catalog, i, tok, repl)
+
+	case ReplacePreviewLimited:
+		dir := t.TempDir()
+		if i%2 == 0 {
+			if err := os.Mkdir(filepath.Join(dir, "wide"), 0o755); err != nil {
+				failMsg = fmt.Sprintf("R01[%d] mkdir: %v", i, err)
+				break
+			}
+			for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+				if err := os.WriteFile(filepath.Join(dir, "wide", name), []byte(tok+"\n"), 0o644); err != nil {
+					failMsg = fmt.Sprintf("R01[%d] write wide: %v", i, err)
+					break
+				}
+			}
+			if failMsg == "" {
+				_ = os.WriteFile(filepath.Join(dir, "ok.txt"), []byte(tok+"\n"), 0o644)
+				res, err := awaitReplacePreview(t.Context(), boundedCatalog, ReplacePreviewRequest{
+					Query:       TextExpr{Text: tok},
+					Replacement: repl,
+					Roots:       []CodeRoot{{ProjectID: fmt.Sprintf("p-r01-b-%d", i), RootID: fmt.Sprintf("r-r01-b-%d", i), Path: dir}},
+				})
+				if err != nil {
+					failMsg = fmt.Sprintf("R01[%d] limited bounded err: %v", i, err)
+				} else {
+					for _, iss := range res.Issues {
+						gaps = append(gaps, string(iss.Reason))
+					}
+					if res.State != ReplacePreviewLimited || len(res.Files) != 1 || !hasCoverageIssue(res.Issues, IssueCatalogBounded) {
+						failMsg = fmt.Sprintf("R01[%d] limited bounded mismatch: state=%s files=%d issues=%v", i, res.State, len(res.Files), res.Issues)
+					}
+				}
+			}
+		} else {
+			_ = os.WriteFile(filepath.Join(dir, "healthy.txt"), []byte(tok+"\n"), 0o644)
+			roots := []CodeRoot{
+				{ProjectID: fmt.Sprintf("p-r01-e-%d", i), RootID: "bad", Path: filepath.Join(t.TempDir(), "missing")},
+				{ProjectID: fmt.Sprintf("p-r01-e-%d", i), RootID: "good", Path: dir},
+			}
+			res, err := awaitReplacePreview(t.Context(), catalog, ReplacePreviewRequest{
+				Query:       TextExpr{Text: tok},
+				Replacement: repl,
+				Roots:       roots,
+			})
+			if err != nil {
+				failMsg = fmt.Sprintf("R01[%d] limited absent-root err: %v", i, err)
+			} else {
+				for _, iss := range res.Issues {
+					gaps = append(gaps, string(iss.Reason))
+				}
+				if res.State != ReplacePreviewLimited || len(res.Files) != 1 || res.Files[0].RootID != "good" || !hasCoverageIssue(res.Issues, IssueExecutorError) {
+					failMsg = fmt.Sprintf("R01[%d] limited absent-root mismatch: state=%s files=%d issues=%v", i, res.State, len(res.Files), res.Issues)
+				}
+			}
+		}
+	}
+	return failMsg, gaps
+}
+
+func runCF08PreparingPreview(t *testing.T, catalog *sourcecatalog.Catalog, i int, tok, repl string) (failMsg string, gaps []string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "prep.txt"), []byte(fmt.Sprintf("%s_val\n", tok)), 0o644); err != nil {
+		return fmt.Sprintf("R01[%d] write: %v", i, err), nil
+	}
+	req := ReplacePreviewRequest{
+		Query:       TextExpr{Text: tok},
+		Replacement: repl,
+		Roots:       []CodeRoot{{ProjectID: fmt.Sprintf("p-r01-%d", i), RootID: fmt.Sprintf("r-r01-%d", i), Path: dir}},
+	}
+	if (i/3)%2 == 0 {
+		// Refreshing readable generation -> catalog_refreshing -> preparing immediately.
+		localCatalog := sourcecatalog.New()
+		if _, err := awaitReplacePreview(t.Context(), localCatalog, req); err != nil {
+			_ = localCatalog.Drain(context.Background())
+			return fmt.Sprintf("R01[%d] settle before refresh: %v", i, err), nil
+		}
+		release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
+			Lane: dir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+		})
+		if err != nil {
+			_ = localCatalog.Drain(context.Background())
+			return fmt.Sprintf("R01[%d] acquire refresh barrier: %v", i, err), nil
+		}
+		_ = os.WriteFile(filepath.Join(dir, "late.txt"), []byte(fmt.Sprintf("%s_late\n", tok)), 0o644)
+		localCatalog.InvalidateRoot(dir, "late.txt")
+		res, err := previewReplace(t.Context(), localCatalog, req)
+		release()
+		_ = localCatalog.Drain(context.Background())
+		if err != nil {
+			failMsg = fmt.Sprintf("R01[%d] preparing refresh err: %v", i, err)
+		} else {
+			for _, iss := range res.Issues {
+				gaps = append(gaps, string(iss.Reason))
+			}
+			if res.State != ReplacePreviewPreparing || len(res.Files) != 0 || len(res.Issues) == 0 {
+				failMsg = fmt.Sprintf("R01[%d] preparing refresh mismatch: state=%s files=%d issues=%v", i, res.State, len(res.Files), res.Issues)
+			}
+		}
+	} else {
+		// Cold warming root -> catalog_warming -> preparing.
+		release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
+			Lane: dir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+		})
+		if err != nil {
+			return fmt.Sprintf("R01[%d] acquire cold barrier: %v", i, err), nil
+		}
+		res, err := previewReplace(t.Context(), catalog, req)
+		release()
+		if err != nil {
+			failMsg = fmt.Sprintf("R01[%d] preparing cold err: %v", i, err)
+		} else {
+			for _, iss := range res.Issues {
+				gaps = append(gaps, string(iss.Reason))
+			}
+			if res.State != ReplacePreviewPreparing || len(res.Files) != 0 || len(res.Issues) == 0 {
+				failMsg = fmt.Sprintf("R01[%d] preparing cold mismatch: state=%s files=%d issues=%v", i, res.State, len(res.Files), res.Issues)
+			}
+		}
+	}
+	return failMsg, gaps
+}
+
+func assertCF08PreviewStateEdges(t *testing.T, catalog *sourcecatalog.Catalog, rep *cf08FamilyReport) {
+	t.Helper()
 	// 4 Hand-written edges for R01.
 	runEdge := func(name string, fn func() error) {
 		rep.EdgesExecuted++
@@ -468,7 +485,7 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 		})
 		release()
 		if !errors.Is(err1, context.Canceled) {
-			return fmt.Errorf("canceled request should return context.Canceled, got %v", err1)
+			return fmt.Errorf("canceled request should return context.Canceled, got %w", err1)
 		}
 		res2, err := awaitReplacePreview(t.Context(), catalog, ReplacePreviewRequest{
 			Query: TextExpr{Text: "beta"}, Replacement: "NEW_REPL",
@@ -482,11 +499,6 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 		}
 		return nil
 	})
-
-	cf08RecordFamilyReport(t, rep)
-	if rep.Failed > 0 || rep.EdgesFailed > 0 {
-		t.Fatalf("CF08 R01 failures (%d inst, %d edges): %v", rep.Failed, rep.EdgesFailed, rep.Failures[:min(5, len(rep.Failures))])
-	}
 }
 
 // =============================================================================
@@ -1160,7 +1172,7 @@ func TestCF08_R03_ReplacementDifferential(t *testing.T) {
 						if l%2 == 1 {
 							t1 = strings.ToUpper(tok)
 						}
-						sb.WriteString(fmt.Sprintf("row_%d: %s_%d pre%s %s.%s", l, t1, l+1, tok, tok, lineEOL))
+						fmt.Fprintf(sb, "row_%d: %s_%d pre%s %s.%s", l, t1, l+1, tok, tok, lineEOL)
 					}
 					rel := fmt.Sprintf("d%d/f_%03d.txt", f%4, f)
 					files[rel] = cf08EncodeWithBOM(sb.String(), enc)

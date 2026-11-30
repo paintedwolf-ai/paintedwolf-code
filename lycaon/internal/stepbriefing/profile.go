@@ -146,6 +146,8 @@ func (p *Profile) read(ctx context.Context, projectID string, target wire.Source
 		}
 		out.git, out.session, out.call = &change, change.SessionID, change.ToolCallID
 		out.effects, err = p.ledger.EffectsInGroup(ctx, projectID, "", id)
+	case briefing.TargetActivity, briefing.TargetWorker:
+		return out, fmt.Errorf("%w: unsupported step target %s", briefing.ErrInvalidTarget, target.Kind)
 	}
 	if errors.Is(err, sourceledger.ErrGroupTooLarge) {
 		return out, fmt.Errorf("%w: %w", briefing.ErrTargetUnavailable, err)

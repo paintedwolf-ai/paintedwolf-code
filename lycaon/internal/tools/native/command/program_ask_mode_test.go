@@ -205,6 +205,80 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 		t.Fatalf("recommended sed preview outcome = %+v", outSedPreview)
 	}
 
+	assertAskAlternativeRequiresReachableReadForm(t, f)
+
+	// 3. Operation with no useful read equivalent (mkdir).
+	rawMkdir, err := f.Call(t, t.Context(), "mkdir src/newdir")
+	testutil.FailErr(t, "mkdir in Ask", err)
+	outMkdir := decodeOutcome(t, rawMkdir)
+	if outMkdir.Refusal == nil || outMkdir.Refusal.Details["code_instead"] != nil || !strings.Contains(outMkdir.Refusal.Feedback, "Fix: Do not retry this operation on the active read-only surface.") {
+		t.Fatalf("mkdir feedback unexpectedly proposed a read form:\n%s", outMkdir.Refusal.Feedback)
+	}
+
+	// 4. Partially completed multi-statement program with retained results, including a program-local directory
+	// change (cd src) with distinguishable targets.
+	testutil.FailErr(t, "write root notes.txt", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte("root-only\n"), 0o644))
+	rawCdSed, err := f.Call(t, t.Context(), "cd src && sed -i 's/beta/delta/' notes.txt")
+	testutil.FailErr(t, "cd src && sed -i notes.txt in Ask", err)
+	outCdSed := decodeOutcome(t, rawCdSed)
+	if outCdSed.Refusal == nil || !strings.Contains(outCdSed.Refusal.Feedback, "Fix: Run `sed s/beta/delta/ src/notes.txt` to preview the transformed output on stdout without modifying the file in place.") {
+		t.Fatalf("cd src && sed -i feedback did not preserve target identity for fresh call:\n%+v", outCdSed.Refusal)
+	}
+	cdSedSuggested, _ := outCdSed.Refusal.Details["code_instead"].(string)
+	if cdSedSuggested != "sed s/beta/delta/ src/notes.txt" {
+		t.Fatalf("cd src && sed -i code_instead = %q, want %q", cdSedSuggested, "sed s/beta/delta/ src/notes.txt")
+	}
+	rawCdSedFresh, err := f.Call(t, t.Context(), cdSedSuggested)
+	testutil.FailErr(t, "run recommended fresh sed call from initial directory", err)
+	outCdSedFresh := decodeOutcome(t, rawCdSedFresh)
+	if outCdSedFresh.Status != 0 || outCdSedFresh.Refusal != nil || !strings.Contains(outCdSedFresh.Stdout, "alpha\ndelta\ngamma\n") || strings.Contains(outCdSedFresh.Stdout, "root-only") {
+		t.Fatalf("fresh sed call after cd inspected wrong target:\n%+v", outCdSedFresh)
+	}
+
+	rawPartial, err := f.Call(t, t.Context(), "cat src/notes.txt && find src -name '*.tmp' -delete")
+	testutil.FailErr(t, "partial multi-statement program in Ask", err)
+	outPartial := decodeOutcome(t, rawPartial)
+	if !strings.Contains(outPartial.Stdout, "alpha\nbeta\ngamma\n") {
+		t.Fatalf("partial program lost earlier stdout: %q", outPartial.Stdout)
+	}
+	if outPartial.ExecutedChildren != 1 || outPartial.CompletedEffects != 0 || outPartial.UncertainEffects != 0 {
+		t.Fatalf("partial program activity lost its observed-only classification: %+v", outPartial)
+	}
+	for _, want := range []string{
+		"Rejected: `find` (`-delete`) at 1:22 is unavailable in Ask mode.",
+		"State: Operations started: 1.",
+		"Why: Earlier statements in this program remain authoritative (`observed`); do not replay completed work.",
+		"Fix: Run `find src -name '*.tmp'` to list the paths selected for deletion and report the affected files without deleting them.",
+	} {
+		if outPartial.Refusal == nil || !strings.Contains(outPartial.Refusal.Feedback, want) {
+			t.Fatalf("partial program feedback missing %q:\n%+v", want, outPartial.Refusal)
+		}
+	}
+
+	// 5. Delayed refusal delivered after upgrade to Agent mode.
+	f.sessionMode = api.SessionModeAgent
+	rawDelayed, err := f.Call(t, t.Context(), "sed -i 's/beta/delta/' src/notes.txt")
+	testutil.FailErr(t, "delayed Ask refusal after upgrade", err)
+	outDelayed := decodeOutcome(t, rawDelayed)
+	for _, want := range []string{
+		"Rejected: `sed` (`-i`) at 1:1 was refused under launch-time Ask authority.",
+		"Cause: This invocation started while Ask mode was active and kept its launch-time read-only authority across the session upgrade, which blocks `mutation`.",
+		"Fix: Run `sed s/beta/delta/ src/notes.txt` to preview the transformed output on stdout without modifying the file in place.",
+		"Next: Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.",
+	} {
+		if outDelayed.Refusal == nil || !strings.Contains(outDelayed.Refusal.Feedback, want) {
+			t.Fatalf("delayed refusal feedback missing %q:\n%+v", want, outDelayed.Refusal)
+		}
+	}
+	if strings.Contains(outDelayed.Refusal.Feedback, "switch to Agent mode") || strings.Contains(outDelayed.Refusal.Feedback, "is unavailable in Ask mode") {
+		t.Fatalf("delayed refusal after upgrade misstated current mode:\n%s", outDelayed.Refusal.Feedback)
+	}
+
+	assertReadOnlyProfilesAttributeDenials(t, f)
+}
+
+func assertAskAlternativeRequiresReachableReadForm(t *testing.T, f *askComposedFixture) {
+	t.Helper()
 	// 2. Removing the relevant form or target access makes the recommendation disappear while the precise cause remains.
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Turn.TurnOfferedToolNames = []string{"command"}
@@ -324,74 +398,10 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	if !strings.Contains(outDeniedTarget.Refusal.Feedback, "Cause: Ask mode permits only read-only inspection and blocks `mutation`.") {
 		t.Fatalf("missing precise cause when target access removed:\n%s", outDeniedTarget.Refusal.Feedback)
 	}
+}
 
-	// 3. Operation with no useful read equivalent (mkdir).
-	rawMkdir, err := f.Call(t, t.Context(), "mkdir src/newdir")
-	testutil.FailErr(t, "mkdir in Ask", err)
-	outMkdir := decodeOutcome(t, rawMkdir)
-	if outMkdir.Refusal == nil || outMkdir.Refusal.Details["code_instead"] != nil || !strings.Contains(outMkdir.Refusal.Feedback, "Fix: Do not retry this operation on the active read-only surface.") {
-		t.Fatalf("mkdir feedback unexpectedly proposed a read form:\n%s", outMkdir.Refusal.Feedback)
-	}
-
-	// 4. Partially completed multi-statement program with retained results, including a program-local directory
-	// change (cd src) with distinguishable targets.
-	testutil.FailErr(t, "write root notes.txt", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte("root-only\n"), 0o644))
-	rawCdSed, err := f.Call(t, t.Context(), "cd src && sed -i 's/beta/delta/' notes.txt")
-	testutil.FailErr(t, "cd src && sed -i notes.txt in Ask", err)
-	outCdSed := decodeOutcome(t, rawCdSed)
-	if outCdSed.Refusal == nil || !strings.Contains(outCdSed.Refusal.Feedback, "Fix: Run `sed s/beta/delta/ src/notes.txt` to preview the transformed output on stdout without modifying the file in place.") {
-		t.Fatalf("cd src && sed -i feedback did not preserve target identity for fresh call:\n%+v", outCdSed.Refusal)
-	}
-	cdSedSuggested, _ := outCdSed.Refusal.Details["code_instead"].(string)
-	if cdSedSuggested != "sed s/beta/delta/ src/notes.txt" {
-		t.Fatalf("cd src && sed -i code_instead = %q, want %q", cdSedSuggested, "sed s/beta/delta/ src/notes.txt")
-	}
-	rawCdSedFresh, err := f.Call(t, t.Context(), cdSedSuggested)
-	testutil.FailErr(t, "run recommended fresh sed call from initial directory", err)
-	outCdSedFresh := decodeOutcome(t, rawCdSedFresh)
-	if outCdSedFresh.Status != 0 || outCdSedFresh.Refusal != nil || !strings.Contains(outCdSedFresh.Stdout, "alpha\ndelta\ngamma\n") || strings.Contains(outCdSedFresh.Stdout, "root-only") {
-		t.Fatalf("fresh sed call after cd inspected wrong target:\n%+v", outCdSedFresh)
-	}
-
-	rawPartial, err := f.Call(t, t.Context(), "cat src/notes.txt && find src -name '*.tmp' -delete")
-	testutil.FailErr(t, "partial multi-statement program in Ask", err)
-	outPartial := decodeOutcome(t, rawPartial)
-	if !strings.Contains(outPartial.Stdout, "alpha\nbeta\ngamma\n") {
-		t.Fatalf("partial program lost earlier stdout: %q", outPartial.Stdout)
-	}
-	if outPartial.ExecutedChildren != 1 || outPartial.CompletedEffects != 0 || outPartial.UncertainEffects != 0 {
-		t.Fatalf("partial program activity lost its observed-only classification: %+v", outPartial)
-	}
-	for _, want := range []string{
-		"Rejected: `find` (`-delete`) at 1:22 is unavailable in Ask mode.",
-		"State: Operations started: 1.",
-		"Why: Earlier statements in this program remain authoritative (`observed`); do not replay completed work.",
-		"Fix: Run `find src -name '*.tmp'` to list the paths selected for deletion and report the affected files without deleting them.",
-	} {
-		if outPartial.Refusal == nil || !strings.Contains(outPartial.Refusal.Feedback, want) {
-			t.Fatalf("partial program feedback missing %q:\n%+v", want, outPartial.Refusal)
-		}
-	}
-
-	// 5. Delayed refusal delivered after upgrade to Agent mode.
-	f.sessionMode = api.SessionModeAgent
-	rawDelayed, err := f.Call(t, t.Context(), "sed -i 's/beta/delta/' src/notes.txt")
-	testutil.FailErr(t, "delayed Ask refusal after upgrade", err)
-	outDelayed := decodeOutcome(t, rawDelayed)
-	for _, want := range []string{
-		"Rejected: `sed` (`-i`) at 1:1 was refused under launch-time Ask authority.",
-		"Cause: This invocation started while Ask mode was active and kept its launch-time read-only authority across the session upgrade, which blocks `mutation`.",
-		"Fix: Run `sed s/beta/delta/ src/notes.txt` to preview the transformed output on stdout without modifying the file in place.",
-		"Next: Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.",
-	} {
-		if outDelayed.Refusal == nil || !strings.Contains(outDelayed.Refusal.Feedback, want) {
-			t.Fatalf("delayed refusal feedback missing %q:\n%+v", want, outDelayed.Refusal)
-		}
-	}
-	if strings.Contains(outDelayed.Refusal.Feedback, "switch to Agent mode") || strings.Contains(outDelayed.Refusal.Feedback, "is unavailable in Ask mode") {
-		t.Fatalf("delayed refusal after upgrade misstated current mode:\n%s", outDelayed.Refusal.Feedback)
-	}
-
+func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture) {
+	t.Helper()
 	// 6. Independent restriction in Agent mode (worker_readonly profile) attributes denial to the profile, never Ask mode.
 	f.askMode = false
 	f.sessionMode = api.SessionModeAgent

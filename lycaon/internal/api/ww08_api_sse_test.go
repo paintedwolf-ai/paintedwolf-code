@@ -424,7 +424,7 @@ func TestWW08_C28_PR2717ReconciliationParity(t *testing.T) {
 	seenActivity := false
 	seenWatch := false
 	for _, ev := range []ww08SSEEvent{ev1, ev2} {
-		switch ev.Topic {
+		switch ev.Topic { //nolint:exhaustive // The assertion selects only the two events under test.
 		case wire.EventTopicActivity:
 			var act wire.ActivityEvent
 			testutil.FailErr(t, "decode ActivityEvent", json.Unmarshal(ev.Raw, &act))
