@@ -28,6 +28,16 @@ describe("included model readiness", () => {
     expect(localGenerationView({})).toMatchObject({ ready: false, action: "none" });
   });
 
+  it("displays an accepted deferred load as waiting without another retry button", () => {
+    const provider = includedProvider({ state: "insufficient_memory", recovery_action: "none" });
+    expect(localGenerationView(provider)).toMatchObject({
+      label: "Waiting for memory",
+      waitingForMemory: true,
+      action: "none",
+      busy: false,
+    });
+  });
+
   it("distinguishes loading, memory admission and reinstall", () => {
     expect(localGenerationView(includedProvider({ state: "loading", recovery_action: "none" })).busy).toBe(true);
     expect(providerStatusLabel(includedProvider({ state: "insufficient_memory", recovery_action: "retry" }))).toBe("Not enough memory");

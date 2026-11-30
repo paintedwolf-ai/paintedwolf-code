@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { includedProvider } from "../../../test/local-generation-fixture.ts";
 import { providers as remoteProviders } from "../../../test/provider-panel-fixture.tsx";
 import { ProvidersPanel } from "./ProvidersPanel.tsx";
+import { LocalGenerationCard } from "./LocalGenerationCard.tsx";
 
 describe("included local model settings", () => {
   it("shows the admitted context without remote setup controls", async () => {
@@ -22,6 +24,32 @@ describe("included local model settings", () => {
     expect(screen.queryByTestId("provider-rename-trigger")).toBeNull();
     expect(screen.queryByTestId("provider-endpoint-nativegen")).toBeNull();
     expect(screen.getByTestId("provider-secret-trust-nativegen")).toBeTruthy();
+  });
+
+  it("lets the user cancel a deferred load while keeping the selected model", async () => {
+    const selected_model = "gemma4-e4b-paintedwolf";
+    const waiting = includedProvider({ state: "insufficient_memory", recovery_action: "none", selected_model });
+    const idle = includedProvider({ state: "idle", recovery_action: "retry", selected_model });
+    const [provider, setProvider] = createSignal(waiting);
+    const cancel = vi.fn().mockResolvedValue(idle.local_runtime);
+    render(() => <LocalGenerationCard
+      client={{ cancelLocalModelTransfer: cancel } as never}
+      provider={provider}
+      onRefresh={async () => { setProvider(idle); }}
+      busy={() => false}
+      failure={() => undefined}
+      savingSecretTrust={() => false}
+      onRecover={() => undefined}
+      onSetSecretScreenTrust={() => undefined}
+    />);
+    const card = within(await screen.findByTestId("provider-card-nativegen"));
+    expect(card.getByRole("status").textContent).toContain("Waiting for memory");
+    expect(card.queryByRole("alert")).toBeNull();
+    fireEvent.click(card.getByRole("button", { name: "Cancel load" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("nativegen"));
+    await card.findByRole("button", { name: "Load model" });
+    expect(card.queryByRole("button", { name: "Cancel load" })).toBeNull();
+    expect(provider().local_runtime?.selected_model).toBe(selected_model);
   });
 
   it("offers repair while unconfigured, displays the host result, and preserves remote providers", async () => {

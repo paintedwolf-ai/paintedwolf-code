@@ -1,4 +1,4 @@
-import { Show, type Accessor } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show, type Accessor } from "solid-js";
 import type { ProviderMeta } from "../../../api/types.ts";
 import { localGenerationView, localModelDisplayName } from "../../../settings/providers/local-generation-model.ts";
 import { providerDisplayName } from "../../../settings/providers/models-editor-model.ts";
@@ -23,7 +23,42 @@ type Props = {
 export function LocalGenerationCard(props: Props) {
   const view = () => localGenerationView(props.provider());
   const status = () => props.provider().local_runtime;
-  const detail = () => props.failure() || status()?.detail;
+  const memoryBlocked = () => status()?.state === "insufficient_memory";
+  const [canceling, setCanceling] = createSignal(false);
+  const [cancelError, setCancelError] = createSignal("");
+  const failure = () => cancelError() || (memoryBlocked() ? undefined : props.failure());
+  const cancelLoad = async () => {
+    setCanceling(true);
+    setCancelError("");
+    try {
+      await props.client.cancelLocalModelTransfer(props.provider().id);
+      await props.onRefresh();
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCanceling(false);
+    }
+  };
+  const detail = () => failure() || status()?.detail;
+  createEffect(() => {
+    if (!view().waitingForMemory && !view().ready) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const current = status();
+        const next = await props.client.getLocalModelStatus(props.provider().id);
+        if (!stopped && (next.state !== current?.state || next.recovery_action !== current?.recovery_action ||
+            next.revision !== current?.revision || next.context_tokens !== current?.context_tokens)) {
+          await props.onRefresh();
+        }
+      } finally {
+        if (!stopped) timer = setTimeout(() => void poll().catch(() => undefined), 5000);
+      }
+    };
+    timer = setTimeout(() => void poll().catch(() => undefined), 5000);
+    onCleanup(() => { stopped = true; clearTimeout(timer); });
+  });
   const recover = () => {
     const action = view().action;
     if (action === "retry" || action === "repair") props.onRecover(props.provider(), action);
@@ -63,7 +98,14 @@ export function LocalGenerationCard(props: Props) {
           </DenButton>
         </div>
       </Show>
-      <Show when={props.failure()}>
+      <Show when={view().waitingForMemory}>
+        <div class="den-settings-provider-actions">
+          <DenButton variant="secondary" disabled={canceling()} onClick={() => void cancelLoad()}>
+            Cancel load
+          </DenButton>
+        </div>
+      </Show>
+      <Show when={failure()}>
         <p class="den-settings-warn" role="alert">The last request did not finish successfully.</p>
       </Show>
       <Show when={detail() || status()?.revision}>

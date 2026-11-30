@@ -51,8 +51,17 @@ func (s *Handler) TestProvider(w http.ResponseWriter, r *http.Request) {
 
 func (s *Handler) RefreshModels(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "provider_id"))
-	if _, ok := s.service.Catalog.Get(id); !ok {
+	entry, ok := s.service.Catalog.Get(id)
+	if !ok {
 		s.responses.Fail(w, wire.ApiErrorCodeProviderNotFound, "provider not found")
+		return
+	}
+	if entry.Kind == "nativegen" {
+		if err := s.service.Registry.LoadLocalGeneration(r.Context(), id); err != nil {
+			s.responses.Logger.InfoContext(r.Context(), "local generation load failed", "provider_id", id, "err", err)
+		}
+		s.publishProviderEvent(r.Context(), "models_refreshed", id)
+		httpio.WriteJSON(w, http.StatusOK, s.findProviderMeta(r.Context(), id))
 		return
 	}
 	if err := s.service.Registry.RefreshModels(r.Context(), id); err != nil {

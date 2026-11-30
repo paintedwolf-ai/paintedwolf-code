@@ -110,6 +110,25 @@ describe("Local model selection", () => {
     expect(client.selectLocalModel).toHaveBeenCalledWith("nativegen", { model: "medium" });
   });
 
+  it("keeps an installed model waiting for memory and continues when it loads", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, done } = mount();
+      client.selectLocalModel.mockResolvedValue({ ...installed, state: "insufficient_memory", recovery_action: "none" });
+      client.getLocalModelStatus.mockResolvedValue({ ...installed, state: "ready" });
+      fireEvent.click(screen.getByRole("button", { name: "Download 1 GiB and continue" }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(screen.getByRole("status").textContent).toContain("will load when enough memory is available");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(done).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(done).toHaveBeenCalledOnce();
+      expect(client.selectLocalModel).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps setup open when installation finishes but the model cannot load", async () => {
     const { client, done } = mount();
     client.selectLocalModel.mockResolvedValue({ ...installed, state: "unavailable", detail: "The runtime could not load the model." });

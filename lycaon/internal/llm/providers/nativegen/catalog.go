@@ -86,8 +86,18 @@ func (p *Runtime) DiscoverModels(ctx context.Context) ([]modelinfo.Entry, error)
 	if selection.Model == "" || selection.Device != p.config.Backend || !KnownModel(selection.Model) {
 		return nil, nil
 	}
-	if err := p.ensureLoaded(ctx, selection.Model); err != nil {
-		return nil, err
+	switch {
+	case p.deferred != nil && sameSelection(p.deferred.selection, selection):
+		return nil, nil
+	case p.parked != nil && sameSelection(p.parked.selection, selection):
+		// Catalog reads must not undo cancellation or reclaim yielded memory.
+		if !p.parked.admitted {
+			return nil, nil
+		}
+	default:
+		if err := p.ensureLoaded(ctx, selection.Model); err != nil {
+			return nil, err
+		}
 	}
 	entry := DefaultModelEntry()
 	entry.ID = selection.Model

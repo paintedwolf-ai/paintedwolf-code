@@ -22,7 +22,13 @@ func (fixtureAuthority) Verify(modelstore.SignedManifest) error { return nil }
 
 func fixtureProvider(t *testing.T) (*Provider, *Runtime) {
 	t.Helper()
+	return fixtureProviderBackend(t, "vulkan")
+}
+
+func fixtureProviderBackend(t *testing.T, backend string) (*Provider, *Runtime) {
+	t.Helper()
 	t.Setenv("PW_NATIVEGEN_PROCESS_FIXTURE", "2")
+	t.Setenv("PW_NATIVEGEN_TEST_BACKEND", backend)
 	binary, err := os.Executable()
 	if err != nil {
 		testutil.FailErr(t, "locate fixture executable", err)
@@ -34,7 +40,7 @@ func fixtureProvider(t *testing.T) (*Provider, *Runtime) {
 	if err := store.Stage(bytes.NewReader(payload), artifact); err != nil {
 		testutil.FailErr(t, "stage fixture artifact", err)
 	}
-	manifest := modelstore.Manifest{Model: DefaultModelID, Revision: "fixture", Device: "vulkan", Artifact: artifact}
+	manifest := modelstore.Manifest{Model: DefaultModelID, Revision: "fixture", Device: backend, Artifact: artifact}
 	if err := store.Activate(modelstore.SignedManifest{Manifest: manifest, Signature: "fixture"}); err != nil {
 		testutil.FailErr(t, "activate fixture model", err)
 	}
@@ -43,6 +49,14 @@ func fixtureProvider(t *testing.T) (*Provider, *Runtime) {
 	device, _ := inference.NewMemoryBudget(1 << 30)
 	config := RuntimeConfig{ContextLimit: 64, PrefillChunk: 4, BinaryPath: binary, Backend: "vulkan", PhysicalDevice: inference.PhysicalDevice{Kind: "pci", Address: "0000:03:00.0"}, ModelStore: store, Devices: devices, HostMemory: host, DeviceMemory: device}
 	runtime := NewRuntime(config)
+	if backend == "mlx" {
+		// Pressure observations are driven synchronously by the tests.
+		runtime.config.Backend = backend
+		runtime.config.PhysicalDevice = inference.PhysicalDevice{Kind: "apple_silicon"}
+		runtime.config.PhysicalBytes = 16 << 30
+		runtime.config.MetalLibrary = "fixture.metallib"
+		runtime.config.UnifiedMemory = true
+	}
 	provider := New("fixture", Options{Runtime: runtime})
 	t.Cleanup(func() { _ = runtime.Close() })
 	return provider, runtime

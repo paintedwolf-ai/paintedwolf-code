@@ -3,17 +3,18 @@ package nativegen
 import (
 	"context"
 	"errors"
-	"fmt"
+	"math"
 
 	"github.com/lycaon/lycaon/internal/inference"
 )
 
-func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess) (command, error) {
+func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64) (command, error) {
 	minimum := min(4096, p.config.ContextLimit)
 	limits := command{Method: "inspect", ContextTokens: p.config.ContextLimit, PrefillChunk: p.config.PrefillChunk}
 	low, high := minimum/256, (p.config.ContextLimit-1)/256
 	var selected command
 	var selectedPlan resourcePlan
+	var minimumLiveBytes uint64
 	for {
 		var resources resourceResult
 		if err := child.call(ctx, limits, "resources", inference.Foreground, false, &resources); err != nil {
@@ -26,6 +27,10 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess) (command,
 		fits, err := p.contextFits(plan)
 		if err != nil {
 			return command{}, err
+		}
+		if fits && !plan.fitsLiveBudget(available) {
+			minimumLiveBytes = plan.HostReservationBytes + plan.DeviceReservationBytes
+			fits = false
 		}
 		if fits {
 			selected, selectedPlan = limits, plan
@@ -43,6 +48,9 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess) (command,
 		limits.ContextTokens = ((low + high) / 2) * 256
 	}
 	if selected.ContextTokens == 0 {
+		if minimumLiveBytes != 0 {
+			return command{}, &liveLoadError{reason: "macOS has too little memory headroom to load the model", required: minimumLiveBytes}
+		}
 		return command{}, inference.ErrCapacity
 	}
 	if err := reserveLoaded(child, &p.config, selectedPlan); err != nil {
@@ -67,32 +75,46 @@ func (p *Runtime) contextFits(plan resourcePlan) (bool, error) {
 	return hostBytes <= host.CapacityBytes-host.ReservedBytes && deviceBytes <= device.CapacityBytes-device.ReservedBytes, nil
 }
 
-// Leave room for system activity between the sample and the wired allocation.
+// Leave room for system activity between the sample and model allocation.
 const liveLoadHeadroomBytes = 1 << 30
 
-func (p *Runtime) checkLiveMemory(plan resourcePlan) error {
-	if !p.config.UnifiedMemory {
-		return nil
-	}
+type liveLoadError struct {
+	reason   string
+	required uint64
+}
+
+func (e *liveLoadError) Error() string { return e.reason + ": " + inference.ErrCapacity.Error() }
+func (e *liveLoadError) Unwrap() error { return inference.ErrCapacity }
+
+func (plan resourcePlan) fitsLiveBudget(available uint64) bool {
+	return plan.HostReservationBytes <= available && plan.DeviceReservationBytes <= available-plan.HostReservationBytes
+}
+
+func (p *Runtime) liveLoadBudget() (uint64, error) {
 	sample := p.config.SystemMemory
+	if !p.config.UnifiedMemory || (sample == nil && p.config.Backend != "mlx") {
+		return math.MaxUint64, nil
+	}
 	if sample == nil {
-		if p.config.Backend != "mlx" {
-			return nil
-		}
 		sample = inference.ReadLiveMemory
 	}
 	memory, err := sample()
 	if err != nil || memory.AvailableBytes > p.config.PhysicalBytes {
-		return fmt.Errorf("macOS memory headroom is unavailable: %w", inference.ErrCapacity)
+		return 0, &liveLoadError{reason: "macOS memory headroom is unavailable"}
 	}
 	if memory.UnderPressure {
-		return fmt.Errorf("macOS is under memory pressure: %w", inference.ErrCapacity)
+		return 0, &liveLoadError{reason: "macOS is under memory pressure"}
 	}
-	// The startup and shared-workspace credits are reservations, not resident
-	// bytes. Require headroom for the full unified load plan.
-	usable := memory.AvailableBytes - min(memory.AvailableBytes, liveLoadHeadroomBytes)
-	if plan.HostReservationBytes > usable || plan.DeviceReservationBytes > usable-plan.HostReservationBytes {
-		return fmt.Errorf("macOS has too little memory headroom to load the model: %w", inference.ErrCapacity)
+	return memory.AvailableBytes - min(memory.AvailableBytes, liveLoadHeadroomBytes), nil
+}
+
+func (p *Runtime) checkLiveMemory(plan resourcePlan) error {
+	available, err := p.liveLoadBudget()
+	if err != nil {
+		return err
+	}
+	if !plan.fitsLiveBudget(available) {
+		return &liveLoadError{reason: "macOS has too little memory headroom to load the model", required: plan.HostReservationBytes + plan.DeviceReservationBytes}
 	}
 	return nil
 }

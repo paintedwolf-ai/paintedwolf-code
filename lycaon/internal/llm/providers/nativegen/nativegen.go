@@ -77,7 +77,11 @@ type Runtime struct {
 	prepared          *preparedPrompt
 	generation        uint64
 	window            atomic.Int64
-	readiness         atomic.Pointer[Readiness]
+	// Model memory lifecycle fields are protected by gate.
+	deferred        *deferredLoad
+	parked          *parkedModel
+	pressureSamples int
+	readiness       atomic.Pointer[Readiness]
 }
 
 func NewRuntime(config RuntimeConfig) *Runtime {
@@ -94,6 +98,9 @@ func NewRuntime(config RuntimeConfig) *Runtime {
 	runtime := &Runtime{capacity: modelcall.NewCapacityGroup(), config: config, lifetime: lifetime, cancel: cancel, gate: make(chan struct{}, 1)}
 	runtime.window.Store(int64(config.ContextLimit))
 	runtime.gate <- struct{}{}
+	if config.Backend == "mlx" {
+		go runtime.maintainMemory(lifetime)
+	}
 	return runtime
 }
 

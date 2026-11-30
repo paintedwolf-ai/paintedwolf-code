@@ -1,3 +1,4 @@
+import { localModelWaitingForMemory } from "../../../settings/providers/local-generation-model.ts";
 import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import type { SettingsClient } from "../../../api/http-capabilities/settings.ts";
 import type { LocalGenerationStatus, LocalModelSelectionRequest, ProviderMeta } from "../../../api/types.ts";
@@ -53,12 +54,13 @@ export function LocalModelSelector(props: Props) {
   const problem = () => error() || readError();
   const retryImport = () => !!(retry()?.bundle_path || retry()?.packaged_seed);
   const canApply = () => {
-    if (working()) return false;
+    if (working() || (installed() && localModelWaitingForMemory(status()))) return false;
     if (retryImport()) return !!tier()?.eligible;
     if (current() || (!selected() && optedOut())) return !!props.onContinue;
     return !selected() || (tier()?.eligible && tier()?.download_available);
   };
   const applyLabel = () => {
+    if (installed() && localModelWaitingForMemory(status())) return "Waiting for memory";
     if (retryImport()) return "Retry import";
     if (current()) return props.onContinue ? "Continue with installed model" : "Installed";
     if (selected()) {
@@ -75,12 +77,15 @@ export function LocalModelSelector(props: Props) {
 
   const accept = async (next: LocalGenerationStatus, ticket: number) => {
     if (!alive || version !== ticket) return;
+    const waiting = localModelWaitingForMemory(next);
+    const wasWaiting = localModelWaitingForMemory(status());
     setSnapshot(next);
     setReadError("");
     if (next.state === "downloading") return;
     setWorking(false);
-    const request = pending;
-    pending = undefined;
+    if (waiting && wasWaiting) return;
+    const request = waiting ? undefined : pending;
+    if (!waiting) pending = undefined;
     if (request) {
       if (next.selected_model === request.model && usable(next)) {
         setRetry(undefined);
@@ -103,16 +108,18 @@ export function LocalModelSelector(props: Props) {
   };
 
   createEffect(() => {
-    if (!transfer()) return;
+    const waiting = localModelWaitingForMemory(status());
+    if (!transfer() && !(waiting && (props.onContinue || pending))) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
-    let delay = 750;
+    const interval = waiting ? 5000 : 750;
+    let delay = interval;
     const poll = async () => {
       const ticket = version;
       try {
         const next = await props.client.getLocalModelStatus(props.provider.id);
         if (!stopped && ticket === version && !working()) {
-          delay = 750;
+          delay = interval;
           await accept(next, ticket);
         }
       } catch (err) {
@@ -123,7 +130,7 @@ export function LocalModelSelector(props: Props) {
       }
       if (!stopped) timer = setTimeout(() => void poll(), delay);
     };
-    timer = setTimeout(() => void poll(), 750);
+    timer = setTimeout(() => void poll(), interval);
     onCleanup(() => { stopped = true; clearTimeout(timer); });
   });
 
@@ -137,7 +144,7 @@ export function LocalModelSelector(props: Props) {
     setError("");
     try {
       if (action === "cancel") {
-        const interrupted = pending;
+        const interrupted = localModelWaitingForMemory(status()) ? undefined : pending;
         const next = await props.client.cancelLocalModelTransfer(props.provider.id);
         pending = undefined;
         if (next.state !== "downloading") {
@@ -194,7 +201,11 @@ export function LocalModelSelector(props: Props) {
         <LocalModelTransfer status={active()} busy={working()} onCancel={() => void run("cancel")} />
       }</ShowLatest>
       <Show when={problem()}><p role="alert" class="den-settings-warn">{problem()}</p></Show>
-      <Show when={props.onPostpone && (problem() || transfer() || working())}>
+      <Show when={props.onContinue && localModelWaitingForMemory(status())}>
+        <p class="den-settings-hint" role="status">The installed model will load when enough memory is available.</p>
+        <DenButton variant="secondary" disabled={working()} onClick={() => void run("cancel")}>Cancel load</DenButton>
+      </Show>
+      <Show when={props.onPostpone && (problem() || transfer() || working() || localModelWaitingForMemory(status()))}>
         <DenButton variant="secondary" onClick={() => props.onPostpone?.()}>Finish model setup later</DenButton>
       </Show>
     </div>

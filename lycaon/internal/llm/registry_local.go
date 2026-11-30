@@ -61,6 +61,16 @@ func (r *registryCatalog) projectLocalRuntime(in []api.ProviderMeta) []api.Provi
 	return out
 }
 
+// LoadLocalGeneration requests activation without treating deferred admission as a remote catalog error.
+func (r *Registry) LoadLocalGeneration(ctx context.Context, id string) error {
+	if r.localRuntime == nil {
+		return errors.New("bundled local generation runtime is unavailable")
+	}
+	err := r.localRuntime.WarmSelected(ctx)
+	r.RefreshDiscovery(id)
+	return err
+}
+
 func (r *Registry) RepairLocalGeneration(ctx context.Context, id string) error {
 	entry, exists := r.catalog.Get(id)
 	if !exists || entry.Kind != "nativegen" {
@@ -91,7 +101,7 @@ func (r *Registry) RemoveLocalModel(ctx context.Context) error {
 }
 
 func (r *Registry) CancelLocalModelTransfer(ctx context.Context) error {
-	return r.localRuntime.CancelTransfer(ctx)
+	return r.localRuntime.CancelModelWork(ctx)
 }
 
 // Save the initial roles together so later edits can change them independently.

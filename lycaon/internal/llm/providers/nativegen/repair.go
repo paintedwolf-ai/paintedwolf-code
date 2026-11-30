@@ -8,7 +8,7 @@ import (
 )
 
 // Repair releases the reader before replacing and loading the packaged revision.
-func (p *Runtime) Repair(ctx context.Context) (err error) {
+func (p *Runtime) Repair(ctx context.Context) error {
 	ctx, release, err := p.acquire(ctx)
 	if err != nil {
 		return err
@@ -32,16 +32,21 @@ func (p *Runtime) Repair(ctx context.Context) (err error) {
 		return errors.New("select a local model to repair")
 	}
 	p.publishReadiness("repairing", "none")
-	defer func() { p.settleReadiness(err) }()
 	p.unload(ctx)
 	if interrupted {
-		return p.ensureLoadedWithRecovery(ctx, selection.Model, true)
+		return p.requestLoad(ctx, selection, true)
 	}
 	target := modelstore.Slot{Model: selection.Model, Device: p.config.Backend}
 	if err := p.config.ModelStore.RepairBundle(ctx, p.config.SeedDirectory, target); err != nil {
+		p.settleReadiness(err)
 		return err
 	}
-	return p.ensureLoaded(ctx, selection.Model)
+	selection, err = p.config.ModelStore.Selection()
+	if err != nil {
+		p.settleReadiness(err)
+		return err
+	}
+	return p.requestLoad(ctx, selection, false)
 }
 
 func (p *Runtime) interruptedMLXRuntime(model string) (bool, error) {
