@@ -199,19 +199,27 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 		return nil, fmt.Errorf("validate selected manifest: %w", err)
 	}
 	if strings.TrimSpace(req.ManifestPath) != "" {
-		out, err := yaml.Marshal(manifest)
-		if err != nil {
-			return nil, fmt.Errorf("encode bundled manifest yaml: %w", err)
-		}
-		header := "# Bundled Portable Python native AOT engine release manifest.\n# Selected by scripts/select-portable-python-engine.sh.\n"
-		if err := os.MkdirAll(filepath.Dir(req.ManifestPath), 0o755); err != nil { // #nosec G301 -- The staged engine and its manifest are public installation resources.
-			return nil, fmt.Errorf("create manifest parent dir: %w", err)
-		}
-		if err := atomicWriteFile(req.ManifestPath, append([]byte(header), out...), 0o644); err != nil {
-			return nil, fmt.Errorf("write bundled manifest %s: %w", req.ManifestPath, err)
+		if err := writeSelectedEngineManifest(req.ManifestPath, manifest); err != nil {
+			return nil, err
 		}
 	}
+
 	return manifest, nil
+}
+
+func writeSelectedEngineManifest(path string, manifest *BundledEngineManifest) error {
+	out, err := yaml.Marshal(manifest)
+	if err != nil {
+		return fmt.Errorf("encode bundled manifest yaml: %w", err)
+	}
+	header := "# Bundled Portable Python native AOT engine release manifest.\n# Selected by scripts/select-portable-python-engine.sh.\n"
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- The staged engine and its manifest are public installation resources.
+		return fmt.Errorf("create manifest parent dir: %w", err)
+	}
+	if err := atomicWriteFile(path, append([]byte(header), out...), 0o644); err != nil {
+		return fmt.Errorf("write bundled manifest %s: %w", path, err)
+	}
+	return nil
 }
 
 // FetchEngineArtifact downloads or copies the pinned platform library into

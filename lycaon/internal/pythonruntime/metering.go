@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 )
 
 const (
@@ -73,6 +74,9 @@ func InstrumentWasmFuel(wasmBytes []byte) ([]byte, error) {
 			hasExportSec = true
 		}
 	}
+	if definedGlobals >= math.MaxUint32-importedGlobals {
+		return nil, fmt.Errorf("instrument wasm fuel: no space for the fuel global")
+	}
 	fuelGlobalIdx := importedGlobals + definedGlobals
 	fuelCheck := buildFuelCheckBytes(fuelGlobalIdx)
 
@@ -96,14 +100,14 @@ func InstrumentWasmFuel(wasmBytes []byte) ([]byte, error) {
 		var p bytes.Buffer
 		writeULEB128(&p, 1)
 		p.Write(newGlobalEntry)
-		writeWasmSection(&out, 6, p.Bytes())
+		_ = writeWasmSection(&out, 6, p.Bytes()) // A single global entry fits in a section.
 		insertedGlobal = true
 	}
 	emitExportSec := func() {
 		var p bytes.Buffer
 		writeULEB128(&p, 1)
 		p.Write(newExportEntry.Bytes())
-		writeWasmSection(&out, 7, p.Bytes())
+		_ = writeWasmSection(&out, 7, p.Bytes()) // The fixed fuel export fits in a section.
 		insertedExport = true
 	}
 
@@ -114,6 +118,7 @@ func InstrumentWasmFuel(wasmBytes []byte) ([]byte, error) {
 		if !insertedExport && s.id > 7 {
 			emitExportSec()
 		}
+		payload := s.payload
 		switch s.id {
 		case 6:
 			cnt, n, err := readULEB128(s.payload)
@@ -124,25 +129,29 @@ func InstrumentWasmFuel(wasmBytes []byte) ([]byte, error) {
 			writeULEB128(&p, cnt+1)
 			p.Write(s.payload[n:])
 			p.Write(newGlobalEntry)
-			writeWasmSection(&out, 6, p.Bytes())
+			payload = p.Bytes()
 		case 7:
 			cnt, n, err := readULEB128(s.payload)
 			if err != nil {
 				return nil, err
 			}
+			if cnt == math.MaxUint32 {
+				return nil, fmt.Errorf("instrument wasm fuel: no space for the fuel export")
+			}
 			var p bytes.Buffer
 			writeULEB128(&p, cnt+1)
 			p.Write(s.payload[n:])
 			p.Write(newExportEntry.Bytes())
-			writeWasmSection(&out, 7, p.Bytes())
+			payload = p.Bytes()
 		case 10:
 			instrumentedCode, err := instrumentCodeSection(s.payload, fuelCheck)
 			if err != nil {
 				return nil, fmt.Errorf("instrument wasm fuel: code section: %w", err)
 			}
-			writeWasmSection(&out, 10, instrumentedCode)
-		default:
-			writeWasmSection(&out, s.id, s.payload)
+			payload = instrumentedCode
+		}
+		if err := writeWasmSection(&out, s.id, payload); err != nil {
+			return nil, err
 		}
 	}
 	if !insertedGlobal {
@@ -284,7 +293,11 @@ func instrumentCodeSection(payload, fuelCheck []byte) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("func %d: %w", i, err)
 		}
-		writeULEB128(&out, uint32(len(newBody)))
+		bodySize := uint64(len(newBody))
+		if bodySize > math.MaxUint32 {
+			return nil, fmt.Errorf("instrument wasm fuel: function %d exceeds the Wasm size limit", i)
+		}
+		writeULEB128(&out, uint32(bodySize))
 		out.Write(newBody)
 	}
 	return out.Bytes(), nil
@@ -426,10 +439,15 @@ func immediateLength(op byte, rest []byte) (int, error) {
 	}
 }
 
-func writeWasmSection(out *bytes.Buffer, id byte, payload []byte) {
+func writeWasmSection(out *bytes.Buffer, id byte, payload []byte) error {
+	size := uint64(len(payload))
+	if size > math.MaxUint32 {
+		return fmt.Errorf("instrument wasm fuel: section %d exceeds the Wasm size limit", id)
+	}
 	out.WriteByte(id)
-	writeULEB128(out, uint32(len(payload)))
+	writeULEB128(out, uint32(size))
 	out.Write(payload)
+	return nil
 }
 
 func writeULEB128(out *bytes.Buffer, v uint32) {
@@ -448,8 +466,8 @@ func writeULEB128(out *bytes.Buffer, v uint32) {
 
 func readULEB128(b []byte) (uint32, int, error) {
 	v, n := binary.Uvarint(b)
-	if n <= 0 {
-		return 0, 0, fmt.Errorf("invalid uleb128")
+	if n <= 0 || n > 5 || v > math.MaxUint32 {
+		return 0, 0, fmt.Errorf("invalid Wasm u32 LEB128")
 	}
 	return uint32(v), n, nil
 }
