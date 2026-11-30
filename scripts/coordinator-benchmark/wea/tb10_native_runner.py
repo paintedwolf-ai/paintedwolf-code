@@ -513,7 +513,7 @@ def run_product_episode(
 
         elif kind == "secret_screened_edit":
             episode_facts.update(exercise_screened_edit(
-                app, proj, session_id, project_id, root_id, canaries, capture=capture_secret_request,
+                app, proj, session_id, project_id, canaries, capture=capture_secret_request,
             ))
         elif kind == "secret_worker_projection":
             episode_facts.update(exercise_worker_projection(
@@ -557,6 +557,11 @@ def run_product_episode(
         )
         episode_facts["attributions"] = attrs
         episode_facts["edit_operations"] = ops
+        episode_facts["secret_checks"]["saved_source_version_recorded"] = any(
+            op.get("version_id") and op.get("recorded_after_sha256") == episode_facts.get("actual_after_sha256")
+            and op.get("read_basis_sha256") == episode_facts.get("disk_before_write")
+            for op in ops
+        ) and any(attribution.get("author") == "agent" for attribution in attrs)
     elif kind == "worker_outside_write":
         episode_facts["worker_landing"] = _extract_worker_landing_from_db(
             {"sqlite_records": db_obs},

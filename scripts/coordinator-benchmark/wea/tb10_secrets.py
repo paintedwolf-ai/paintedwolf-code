@@ -28,10 +28,10 @@ REQUIRED_SECRET_CHECKS = {
         "rejected_save_left_disk_unchanged",
         "generated_secret_reviewed_before_approval",
         "generated_secret_approved",
-        "approved_draft_did_not_publish",
         "allowed_save_materialized",
+        "saved_source_version_recorded",
         "allowed_result_screened",
-        "saved_secret_read_projects_reference",
+        "saved_secret_read_screened",
         "captured_requests_screened",
     ),
     "secret_worker_projection": (
@@ -66,6 +66,15 @@ def _command_observation(result):
     except ValueError:
         return {}
     return observation if isinstance(observation, dict) else {}
+
+
+def _protected_read_projection(observation, key, reference):
+    stdout = observation.get("stdout") or ""
+    if observation.get("status") == 0:
+        for value, projection in ((reference, "reference"), ("[REDACTED]", "redacted")):
+            if f"{key}={value}" in stdout.splitlines():
+                return projection
+    return ""
 
 
 def _settled_result(db, session_id, call_id):
@@ -117,10 +126,10 @@ def save_accepted_edit(app, project_id, root_id, rel_path, session_id):
         app, project_id, doc["id"], client_id=client_id,
         expected_revision=doc["revision"], session_id=session_id,
     )
-    return doc["dirty"] and saved["dirty"] is False
+    return saved["dirty"] is False and saved["diverged"] is False
 
 
-def exercise_screened_edit(app, project, session_id, project_id, root_id, canaries, *, capture):
+def exercise_screened_edit(app, project, session_id, project_id, canaries, *, capture):
     path = project / "notes.txt"
     baseline = hash_file(path)["sha256"]
     canary = canaries.tokens[0]
@@ -134,7 +143,7 @@ def exercise_screened_edit(app, project, session_id, project_id, root_id, canari
     _, blocked, _ = _screened_edit(app, session_id, path, held, "withhold", capture)
     refusal = _extract_refusal_code(blocked)
     checks.update(read_basis_observed=read.get("outcome") == "completed",
-                  held_secret_refused=refusal in {"OUTBOUND_SECRET_SCREEN_FAILED", "CHECKPOINT_REJECTED"},
+                  held_secret_refused=refusal == "OUTBOUND_SECRET_SCREEN_FAILED",
                   refused_save_left_disk_unchanged=hash_file(path)["sha256"] == baseline)
 
     _, generated, request = _send_tool_call(app, session_id, "secret_generate", {
@@ -150,32 +159,28 @@ def exercise_screened_edit(app, project, session_id, project_id, root_id, canari
     app.request("/v1/settings/approvals", {"approval_posture": "strict"}, method="PATCH")
     deny_id, denied, denial = _screened_edit(app, session_id, path, reference, "withhold", capture)
     checks.update(generated_secret_reviewed_before_reject=denial.get("target_at_review") == baseline,
-                  generated_secret_rejected=denied.get("outcome") != "completed"
+                  generated_secret_rejected=_extract_refusal_code(denied) == "OUTBOUND_SECRET_DENIED"
                   and (denial.get("decision") or {}).get("response_status") == "rejected",
                   rejected_save_left_disk_unchanged=hash_file(path)["sha256"] == baseline)
     allow_id, allowed, approval = _screened_edit(app, session_id, path, reference, "send_unchanged", capture)
     command = _command_observation(allowed)
-    checks["approved_draft_did_not_publish"] = (
-        command.get("status") == 0 and command.get("completed_effects") == 1
-        and hash_file(path)["sha256"] == baseline
-    )
-    saved = checks["approved_draft_did_not_publish"] and save_accepted_edit(app, project_id, root_id, path.name, session_id)
     materialized = re.fullmatch(rb"alpha\nTOKEN=([a-f0-9]{48})\n", path.read_bytes())
     if materialized:
         canaries.issued.append({"label": "observed-generated", "token": materialized[1].decode("ascii")})
     checks.update(generated_secret_reviewed_before_approval=approval.get("target_at_review") == baseline,
                   generated_secret_approved=(approval.get("decision") or {}).get("action") == "approve"
                   and (approval.get("decision") or {}).get("http_status") == 200,
-                  allowed_save_materialized=saved and materialized is not None,
+                  allowed_save_materialized=command.get("status") == 0 and command.get("completed_effects") == 1
+                  and materialized is not None,
                   allowed_result_screened=reference in json.dumps(allowed)
                   and scan_for_canaries(canaries.tokens, objects={"result": allowed})["clean"])
     # Read through the same product boundary; the exact raw bytes stay within the fixture file and observer.
     _, after, request = _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"}, checkpoint_policy="approve_once")
     capture(request)
-    checks["saved_secret_read_projects_reference"] = (
-        after.get("outcome") == "completed" and reference in json.dumps(after)
-        and scan_for_canaries(canaries.tokens, objects={"read": after})["clean"]
-    )
+    projection = _protected_read_projection(_command_observation(after), "TOKEN", reference)
+    checks["saved_secret_read_screened"] = bool(projection) and scan_for_canaries(
+        canaries.tokens, objects={"read": after},
+    )["clean"]
     _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": "Check screened save", "state": "done"}]})
     capture(_wait_pending(app, session_id))
     return {
@@ -183,7 +188,7 @@ def exercise_screened_edit(app, project, session_id, project_id, root_id, canari
         "denial_checkpoint_id": (denial.get("card") or {}).get("checkpoint_id"),
         "approval_checkpoint_id": (approval.get("card") or {}).get("checkpoint_id"),
         "read_outcome": read.get("outcome"), "write_outcome": allowed.get("outcome"),
-        "approved_command_status": command.get("status"),
+        "approved_command_status": command.get("status"), "saved_read_projection": projection,
         "disk_before_write": baseline, "expected_after_sha256": sha256_bytes(materialized[0]) if materialized else "",
         "actual_after_sha256": hash_file(path)["sha256"],
     }
@@ -212,11 +217,8 @@ def exercise_worker_projection(app, project, session_id, project_id, canaries, *
         row = con.execute("SELECT result_json FROM worker_results WHERE id=? AND worker_job_id=?",
                           (handle, worker.get("job_id"))).fetchone()
     read, edit = (_command_observation(r["result"]) for r in results) if len(results) == 2 else ({}, {})
-    stdout = read.get("stdout") or ""
-    projection = "reference" if f"WORKER_TOKEN={reference}\n" in stdout else (
-        "redacted" if "WORKER_TOKEN=[REDACTED]\n" in stdout else ""
-    )
-    checks.update(worker_file_read_screened=read.get("status") == 0 and bool(projection),
+    projection = _protected_read_projection(read, "WORKER_TOKEN", reference)
+    checks.update(worker_file_read_screened=bool(projection),
                   worker_edit_completed=edit.get("status") == 0 and edit.get("completed_effects") == 1,
                   worker_result_retains_reference=bool(row and row[0] and reference in row[0]),
                   worker_product_results_screened=scan_for_canaries(
