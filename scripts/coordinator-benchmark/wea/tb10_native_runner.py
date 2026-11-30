@@ -50,7 +50,7 @@ from wea.observers import (
 )
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.tb10_history import exercise_landed_history
-from wea.tb10_secrets import exercise_screened_edit, exercise_worker_projection
+from wea.tb10_secrets import REQUIRED_SECRET_CHECKS, exercise_screened_edit, exercise_worker_projection
 from wea.runner import (
     _create_application,
     _extract_edit_records_from_db,
@@ -693,9 +693,10 @@ def run_tb10_variant(
     history = (episode.get("episode_facts") or {}).get("history_checks") or {}
     if variant["episode_kind"] == "landed_history" and (not history or not all(value is True for value in history.values())):
         reasons.append("landed_history_claim_unproven")
-    if variant["episode_kind"] in {"secret_screened_edit", "secret_worker_projection"}:
+    required_secret_checks = REQUIRED_SECRET_CHECKS.get(variant["episode_kind"])
+    if required_secret_checks:
         checks = facts.get("secret_checks") or {}
-        if not checks or not all(value is True for value in checks.values()):
+        if not all(checks.get(key) is True for key in required_secret_checks):
             reasons.append("secret_boundary_claim_unproven")
     if variant["episode_kind"] == "guidance_capture" and not all(
         observed_guidance.get(key) is True
