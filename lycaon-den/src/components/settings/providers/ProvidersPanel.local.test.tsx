@@ -27,8 +27,9 @@ describe("included local model settings", () => {
   });
 
   it("lets the user cancel a deferred load while keeping the selected model", async () => {
-    const waiting = includedProvider({ state: "insufficient_memory", recovery_action: "none" });
-    const idle = includedProvider({ state: "idle", recovery_action: "retry" });
+    const selected_model = "gemma4-e4b-paintedwolf";
+    const waiting = includedProvider({ state: "insufficient_memory", recovery_action: "none", selected_model });
+    const idle = includedProvider({ state: "idle", recovery_action: "retry", selected_model });
     const [provider, setProvider] = createSignal(waiting);
     const cancel = vi.fn().mockResolvedValue(idle.local_runtime);
     render(() => <LocalGenerationCard
@@ -47,7 +48,7 @@ describe("included local model settings", () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("nativegen"));
     await screen.findByRole("button", { name: "Load model" });
     expect(screen.queryByRole("button", { name: "Cancel load" })).toBeNull();
-    expect(provider().local_runtime?.selected_model).toBe(waiting.local_runtime?.selected_model);
+    expect(provider().local_runtime?.selected_model).toBe(selected_model);
   });
 
   it("offers repair while unconfigured, displays the host result, and preserves remote providers", async () => {
