@@ -244,7 +244,9 @@ def measure_portable_python_go(packages, targets, module):
         root = Path(temporary)
         env = {"LYCAON_ENGINE_ROOT": temporary, "PW_QUAL_ENGINE_ROOT": temporary, "PW_REQUIRE_NATIVE_QUAL": "1",
                PORTABLE_PYTHON_IMAGE_ENV: "", PORTABLE_PYTHON_ENGINE_ENV: ""}
-        stage = ["bash", str(ROOT / "scripts/portable-python/stage-bundled.sh"), "--root", temporary]
+        manifest = ROOT / "lycaon/config/runtime/portable-python/bundled-manifest.yaml"
+        stage = ["bash", str(ROOT / "scripts/portable-python/stage-bundled.sh"),
+                 "--manifest", str(manifest), "--root", temporary]
         if subprocess.run(stage, cwd=ROOT, env={**os.environ, **env}).returncode:
             return None
         if any(name == "installed" for name, *_ in runs):
