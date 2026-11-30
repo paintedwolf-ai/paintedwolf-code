@@ -301,10 +301,7 @@ func toolViewNames(views []AgentToolArgView) []string {
 // ProfileMutationCapable reports whether a surface can change the tree.
 func ProfileMutationCapable(data AgentToolSurfaceData) bool {
 	enabled := toolNameSet(append(toolViewNames(data.Tools), requestableToolNames(data.Requestable)...))
-	if !commandEffectFlags(true, data.CommandEffects).mutation {
-		delete(enabled, "command")
-	}
-	return toolSetMutationCapable(enabled)
+	return toolSetMutationCapable(enabled, commandEffectFlags(true, data.CommandEffects).mutation)
 }
 
 // IsCoordinatorSurfaceID reports whether id is a declared coordinator turn surface.
@@ -313,10 +310,13 @@ func IsCoordinatorSurfaceID(id string) bool {
 	return err == nil
 }
 
-func toolSetMutationCapable(enabled map[string]bool) bool {
+func toolSetMutationCapable(enabled map[string]bool, runnerMutates bool) bool {
 	loadNativeToolFamilies()
 	for _, name := range nativeMutationTools {
-		if enabled[name] {
+		if !runnerMutates && (name == "command" || name == "python") {
+			continue
+		}
+		if enabled[name] && !strings.HasSuffix(name, "*") {
 			return true
 		}
 	}
@@ -394,17 +394,7 @@ func ToolProfileMutationCapable(profile sandbox.ToolProfile) bool {
 	if strings.TrimSpace(profile.ID) == "" {
 		return false
 	}
-	loadNativeToolFamilies()
-	cmdMutates := commandEffectFlags(true, profile.CommandEffects).mutation
-	for _, name := range nativeMutationTools {
-		if name == "command" && !cmdMutates {
-			continue
-		}
-		if profile.Tools[name] && !strings.HasSuffix(name, "*") {
-			return true
-		}
-	}
-	return false
+	return toolSetMutationCapable(profile.Tools, commandEffectFlags(true, profile.CommandEffects).mutation)
 }
 
 // ProfileSurveysProjectTree reports whether a surface can survey the tree.

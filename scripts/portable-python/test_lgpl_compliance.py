@@ -1,0 +1,137 @@
+"""Verify shipped correspondence, reconciliation, and relink artifacts."""
+
+import contextlib
+import io
+import json
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from image_assets import write_third_party_notices
+from test_build_image import package_spec, sha, source_spec, tar_fixture, wheel_fixture
+from test_image_assets import SAMPLE_FPDF_IMAGE_PARSING
+
+
+BUILDER = Path(__file__).with_name("build-lgpl-compliance-pack.py")
+LGPL = "LGPL-3.0-only"
+
+
+class LGPLComplianceTests(unittest.TestCase):
+    def test_pack_reconciles_and_supports_relinking(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cache = root / "cache"
+            wheels = cache / "packages"
+            wheels.mkdir(parents=True)
+            fpdf = wheel_fixture(wheels / "fpdf2.whl", {
+                "fpdf/output.py": 'producer=getattr(fpdf, "producer", None),\n',
+                "fpdf/unchanged": "untouched",
+            })
+            pygal = wheel_fixture(wheels / "pygal.whl", {
+                "pygal/svg.py": "'Generated with pygal %s' % version\n",
+            })
+            fonts = [{
+                "family": "Fixture", "style": "Regular", "license": "OFL-1.1",
+                "image_path": "packages/fonts/fixture.ttf", "license_path": "packages/fonts/LICENSE",
+                "guest_path": "/packages/fonts/fixture.ttf", "source_url": "urn:fixture:font",
+            }]
+            distributions = [
+                {**package_spec(name, "wheel", **source_spec(wheel)),
+                 "license": LGPL, "dist_info_path": f"packages/{name}-1.0.dist-info"}
+                for name, wheel in [("fpdf2", fpdf), ("pygal", pygal)]
+            ]
+            distributions.append({
+                **package_spec("fixture", "wheel"), "public": False,
+                "source_url": "urn:fixture:package", "dist_info_path": "packages/fixture-1.0.dist-info",
+            })
+            lgpl_sources = []
+            for name in ("fpdf2", "pygal"):
+                prefix = f"{name}-1.0/"
+                contents = {
+                    prefix: None, prefix + "COPYING": b"Copyright Fixture A\n",
+                    prefix + "PKG-INFO": b"Copyright Fixture B\n",
+                }
+                if name == "fpdf2":
+                    contents[prefix + "fpdf/image_parsing.py"] = SAMPLE_FPDF_IMAGE_PARSING.encode()
+                source = tar_fixture(root / f"{name}.tar.gz", contents)
+                lgpl_sources.append({
+                    "distribution": name, "version": "1.0", "license": LGPL,
+                    "sdist_url": source.as_uri(), "sdist_filename": source.name, "sdist_sha256": sha(source),
+                })
+            image = root / "image"
+            for package in distributions:
+                (image / package["dist_info_path"]).mkdir(parents=True)
+            for key in ("image_path", "license_path"):
+                target = image / fonts[0][key]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"fixture")
+            (image / "image-manifest.json").write_text(json.dumps({
+                "image_id": "fixture", "bundled_fonts": fonts, "distributions": distributions,
+            }))
+            write_third_party_notices(image, distributions, fonts)
+            lock = root / "lock.json"
+            lock.write_text(json.dumps({"distributions": distributions, "lgpl_sources": lgpl_sources}))
+            selection = root / "bundled.yaml"
+            selection.write_text("schema_version: fixture\n")
+            out = root / "compliance"
+            out.mkdir()
+            (out / "old").write_text("old")
+            with (patch.object(sys, "argv", [
+                str(BUILDER), "--lock", str(lock), "--cache-dir", str(cache), "--out-dir", str(out),
+                "--reconcile-image", str(image), "--relink-demo-dir", str(root / "relink"),
+                "--relink-marker", "TEST-MARK", "--bundled-manifest", str(selection),
+            ]), contextlib.redirect_stdout(io.StringIO())):
+                runpy.run_path(str(BUILDER), run_name="__main__")
+            self.assertFalse((out / "old").exists())
+            report = json.loads((out / "compliance-manifest.json").read_text())
+            reconciliation = report["reconciliation"]
+            self.assertTrue(reconciliation["reconciled"])
+            self.assertEqual(reconciliation["distribution_count"], 3)
+            self.assertEqual(reconciliation["supporting_count"], 1)
+            self.assertEqual(reconciliation["bundled_font_count"], 1)
+            self.assertEqual(report["lgpl_libraries"][0]["copyright_notices"], ["Copyright Fixture A", "Copyright Fixture B"])
+            diff = out / report["lgpl_libraries"][0]["exported_patch"]
+            self.assertIn("_PW_FPDF_URL_DISABLED_MSG", diff.read_text())
+            self.assertIn(f"{sha(diff)}  patches/fpdf2-image_parsing.patch", (out / "SHA256SUMS").read_text())
+            self.assertEqual((out / "build-scripts/bundled-manifest.yaml").read_bytes(), selection.read_bytes())
+            self.assertEqual((out / "THIRD_PARTY_NOTICES.txt").read_bytes(), (image / "THIRD_PARTY_NOTICES.txt").read_bytes())
+            self.assertIn("Complete corresponding source archives", (out / "THIRD_PARTY_NOTICES.txt").read_text())
+
+            relink = report["relink_demo"]
+            self.assertEqual(relink["marker"], "TEST-MARK")
+            rebuilt_lock = json.loads(Path(relink["modified_lock"]).read_text())
+            for name, member in [("fpdf2", "fpdf/output.py"), ("pygal", "pygal/svg.py")]:
+                rebuilt = next(d for d in rebuilt_lock["distributions"] if d["name"] == name)
+                wheel = Path(relink["modified_cache"]) / "packages" / rebuilt["filename"]
+                self.assertEqual(rebuilt["source_sha256"], sha(wheel))
+                with zipfile.ZipFile(wheel) as mod:
+                    self.assertIn(b"TEST-MARK", mod.read(member))
+                    self.assertNotIn(b"TEST-MARK", (wheels / f"{name}.whl").read_bytes())
+
+    def test_reconciliation_and_source_hash_fail_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            compliance = runpy.run_path(str(BUILDER))
+            with self.assertRaisesRegex(RuntimeError, "Missing image-manifest"):
+                compliance["reconcile_staged_image"](root)
+            manifest = {"distributions": []}
+            (root / "image-manifest.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(RuntimeError, "Missing THIRD_PARTY"):
+                compliance["reconcile_staged_image"](root)
+            (root / "THIRD_PARTY_NOTICES.txt").write_text("Fixture")
+            (root / "packages/untracked.dist-info").mkdir(parents=True)
+            with self.assertRaisesRegex(RuntimeError, ".dist-info mismatch"):
+                compliance["reconcile_staged_image"](root)
+            empty_tar = tar_fixture(root / "missing-license.tar.gz", {"distribution-1.0/file.py": b"pass"})
+            with self.assertRaisesRegex(RuntimeError, "No LICENSE"):
+                compliance["extract_license_and_copyright"](empty_tar, root / "unpacked")
+            with self.assertRaisesRegex(RuntimeError, "image_parsing.py not found"):
+                compliance["export_fpdf2_patch"](empty_tar, root / "fpdf.patch")
+            destination = root / "cache/digest.tgz"
+            with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                compliance["download_verified"](empty_tar.as_uri(), destination, "0" * 64)
+            self.assertFalse(destination.exists())

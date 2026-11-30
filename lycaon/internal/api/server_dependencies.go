@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/briefingadmin"
 	"github.com/lycaon/lycaon/internal/api/capabilityadmin"
 	"github.com/lycaon/lycaon/internal/api/extensionadmin"
+	"github.com/lycaon/lycaon/internal/api/sessionadmin"
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/attention"
 	"github.com/lycaon/lycaon/internal/blueprint"
@@ -85,16 +86,17 @@ type Dependencies struct {
 }
 
 type CoreDependencies struct {
-	Database      db.Handle
-	Store         *sessionstore.Repositories
-	PersonActions *personactions.Store
-	Projects      project.Registry
-	Sessions      *session.Host
-	Settings      *settings.Service
-	UserNotices   *usernotice.Catalog
-	Invocations   invocation.Recorder
-	MutationGate  *project.MutationGate
-	Watches       *watch.Store
+	Database       db.Handle
+	Store          *sessionstore.Repositories
+	PersonActions  *personactions.Store
+	Projects       project.Registry
+	Sessions       *session.Host
+	Settings       *settings.Service
+	UserNotices    *usernotice.Catalog
+	Invocations    invocation.Recorder
+	MutationGate   *project.MutationGate
+	Watches        *watch.Store
+	PythonEvidence sessionadmin.PythonEvidenceReader
 }
 
 type ProvidersDependencies struct {

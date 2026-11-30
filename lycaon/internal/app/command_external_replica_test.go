@@ -18,7 +18,7 @@ func TestExternalCommandSaveMergesWithHumanTyping(t *testing.T) {
 	testutil.FailErr(t, "saved checkpoint", os.WriteFile(path, []byte("one\ntwo\n"), 0644))
 	document, err := service.Open(t.Context(), p, "a.txt", "r1", "", "window", nil)
 	testutil.FailErr(t, "open editor", err)
-	outside := callDocumentProgram(t, f, `python3 -c 'from pathlib import Path; Path("a.txt").write_text("ONE\ntwo\n")'`)
+	outside := callDocumentProgram(t, f, `external -- python3 -c 'from pathlib import Path; Path("a.txt").write_text("ONE\ntwo\n")'`)
 	if outside.Status != 0 || outside.StopCode != "" || outside.Stdout != "" || outside.Stderr != "" {
 		t.Fatalf("external save=%+v", outside)
 	}
