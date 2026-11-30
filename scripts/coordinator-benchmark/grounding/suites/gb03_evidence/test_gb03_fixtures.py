@@ -1,9 +1,12 @@
 """Unit tests for GB03 (Evidence recording and scope: V01..V07) fixture preparation."""
 from __future__ import annotations
 
+import ctypes.util
 import pathlib
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from grounding.checker import ProductRecord, check_slot
 from grounding.delivery_log import LineRange
@@ -270,6 +273,14 @@ class TestGB03RunnerCoverageAndSharding(unittest.TestCase):
                 norm = _normalize_product_records((zstd_rec,))
                 self.assertEqual(norm[0].raw_bytes, plain_src)
                 self.assertEqual(norm[0].body_sha256, src_sha)
+
+    def test_platform_zstd_fallback_decodes_valid_frame_and_rejects_truncation(self) -> None:
+        if ctypes.util.find_library("zstd") is None:
+            self.skipTest("platform libzstd is unavailable")
+        frame = bytes.fromhex("28b52ffd20021100005b5d")
+        with patch.dict(sys.modules, {"compression": None, "zstandard": None, "pyzstd": None}):
+            self.assertEqual(_decompress_zstd_fallback(frame), b"[]")
+            self.assertIsNone(_decompress_zstd_fallback(frame[:-1]))
 
     def test_two_phase_supersession_mutates_workspace_between_prompts_without_pending_progress(self) -> None:
         from types import SimpleNamespace
