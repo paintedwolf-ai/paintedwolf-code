@@ -218,6 +218,7 @@ jobs:
           ./internal/fspath
           ./internal/fssync
           ./internal/hostpower
+          ./internal/inference
           ./internal/layeredfs/adapter/nfsdarwin
           ./internal/layeredfs/claim
           ./internal/lineage

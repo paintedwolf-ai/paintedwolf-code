@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
@@ -36,13 +37,17 @@ type codeGeneration struct {
 // resolveCodeGeneration joins a cold root's build until a generation is
 // readable or wallEnd passes; a root with nothing readable then is warming.
 func resolveCodeGeneration(ctx context.Context, catalog *sourcecatalog.Catalog, root CodeRoot, wallEnd time.Time) (codeGeneration, error) {
+	return openCodeGeneration(ctx, catalog, root, wallEnd, 0)
+}
+
+func openCodeGeneration(ctx context.Context, catalog *sourcecatalog.Catalog, root CodeRoot, wallEnd time.Time, refreshWait time.Duration) (codeGeneration, error) {
 	rootPath := strings.TrimSpace(root.Path)
 	rootID := strings.TrimSpace(root.RootID)
 	if rootID == "" {
 		return codeGeneration{}, errors.New("code root ID is required")
 	}
 	catalogRoot := sourcecatalog.Root{ID: rootID, Path: rootPath}
-	reader, status, err := catalog.Trees.OpenIndex(ctx, root.ProjectID, catalogRoot, 0)
+	reader, status, err := catalog.Trees.OpenIndex(ctx, root.ProjectID, catalogRoot, refreshWait)
 	if wait := time.Until(wallEnd); err == nil && reader == nil && wait > 0 {
 		reader, status, err = catalog.Trees.OpenIndex(ctx, root.ProjectID, catalogRoot, wait)
 	}
@@ -61,6 +66,27 @@ func resolveCodeGeneration(ctx context.Context, catalog *sourcecatalog.Catalog, 
 		return codeGeneration{}, errCodeCatalogWarming
 	}
 	return codeGeneration{root: root, rootID: rootID, rootPath: rootPath, reader: reader}, nil
+}
+
+// Complete search drains the platform watcher before reusing a generation.
+const completeCatalogFreshnessWait = 4 * repochange.DefaultDebounce
+
+func resolveSearchCodeGeneration(ctx context.Context, catalog *sourcecatalog.Catalog, root CodeRoot, wallEnd time.Time, budget SearchBudget, selection codeIndexSelection) (codeGeneration, error) {
+	path := strings.TrimSpace(root.Path)
+	if budget.normalize() == BudgetInteractive || selection.include || len(selection.paths) != 0 || !repochange.Coverage(path).Watching {
+		return resolveRequestedCodeGeneration(ctx, catalog, root, wallEnd, selection.include, selection.paths...)
+	}
+	freshnessEnd := time.Now().Add(completeCatalogFreshnessWait)
+	if wallEnd.Before(freshnessEnd) {
+		freshnessEnd = wallEnd
+	}
+	barrierCtx, cancel := context.WithDeadline(ctx, freshnessEnd)
+	settled := repochange.SettleRootStatus(barrierCtx, path, 0, time.Until(freshnessEnd))
+	cancel()
+	if ctx.Err() == nil && (settled != repochange.SettleQuiet || !repochange.Coverage(path).Complete) {
+		catalog.InvalidateRoot(path) //nolint:contextcheck // The catalog owns refresh after the search stops waiting.
+	}
+	return openCodeGeneration(ctx, catalog, root, wallEnd, max(0, time.Until(freshnessEnd)))
 }
 
 var errCodeCatalogWarming = errors.New("source catalog is warming")

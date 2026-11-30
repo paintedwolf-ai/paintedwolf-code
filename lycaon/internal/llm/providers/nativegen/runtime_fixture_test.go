@@ -85,6 +85,9 @@ func runtimeFixture() {
 			}
 			result = map[string]any{"kind": "resources", "plan": plan}
 		case "load":
+			if os.Getenv("PW_NATIVEGEN_FORBID_LOAD") == "1" {
+				os.Exit(8)
+			}
 			chunk = request.Command.PrefillChunk
 			result = map[string]any{"kind": "loaded", "context_tokens": request.Command.ContextTokens, "prefill_chunk": request.Command.PrefillChunk, "sampling": samplingDefaults{Temperature: 0, TopP: 1}}
 		case "measure":

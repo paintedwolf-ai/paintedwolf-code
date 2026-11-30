@@ -32,6 +32,9 @@ type RuntimeConfig struct {
 	SharedWorkspaceBytes uint64
 	SeedDirectory        string
 	ModelStore           *modelstore.Store
+
+	// SystemMemory overrides the Apple Silicon headroom probe.
+	SystemMemory func() (inference.LiveMemory, error)
 }
 
 type Options struct {
@@ -135,14 +138,21 @@ func (p *Runtime) Close() error {
 	}
 	<-p.gate
 	defer func() { p.gate <- struct{}{} }()
-	p.unload()
+	p.unload(p.lifetime)
 	return nil
 }
 
-func (p *Runtime) unload() {
+func (p *Runtime) unload(ctx context.Context) {
 	p.prepared = nil
 	if p.loaded != nil {
-		p.loaded.process.close()
+		if p.config.Backend == "mlx" {
+			// Run bounded device cleanup even after the caller or runtime is canceled.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelShutdownTimeout)
+			p.loaded.process.shutdown(ctx)
+			cancel()
+		} else {
+			p.loaded.process.close()
+		}
 		p.loaded = nil
 	}
 }

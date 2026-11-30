@@ -181,6 +181,11 @@ func TestCommandReadsRecordDeliveredLinesOnly(t *testing.T) {
 			lines:  8000,
 			want:   []agentpresence.Span{{StartLine: 1, EndLine: 5}},
 		},
+		"early consumer close preserves projection through successive filters": {
+			source: `cat notes.txt | head -n 30 | head -n 5`,
+			lines:  8000,
+			want:   []agentpresence.Span{{StartLine: 1, EndLine: 5}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCaptureFixture(t)

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"math"
 
 	"github.com/lycaon/lycaon/internal/inference"
@@ -13,7 +14,11 @@ import (
 
 const startupHostBytes = 512 << 20
 
-func (p *Runtime) ensureLoaded(ctx context.Context, model string) (err error) {
+func (p *Runtime) ensureLoaded(ctx context.Context, model string) error {
+	return p.ensureLoadedWithRecovery(ctx, model, false)
+}
+
+func (p *Runtime) ensureLoadedWithRecovery(ctx context.Context, model string, retryInterrupted bool) (err error) {
 	if p.loaded != nil && p.loaded.model != model {
 		selection, selectionErr := p.config.ModelStore.Selection()
 		if selectionErr != nil {
@@ -24,22 +29,22 @@ func (p *Runtime) ensureLoaded(ctx context.Context, model string) (err error) {
 		}
 	}
 	defer func() { p.settleReadiness(err) }()
-	return p.loadModel(ctx, model)
+	return p.loadModel(ctx, model, retryInterrupted)
 }
 
-func (p *Runtime) loadModel(ctx context.Context, model string) error {
+func (p *Runtime) loadModel(ctx context.Context, model string, retryInterrupted bool) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
 	if p.loaded != nil {
 		select {
 		case <-p.loaded.process.done:
-			p.unload()
+			p.unload(ctx)
 		default:
 			if p.loaded.model == model {
 				active, err := p.config.ModelStore.Active()
 				if err != nil {
-					p.unload()
+					p.unload(ctx)
 					return err
 				}
 				manifest, ok := active[model+"/"+p.config.Backend]
@@ -47,7 +52,7 @@ func (p *Runtime) loadModel(ctx context.Context, model string) error {
 					return nil
 				}
 			}
-			p.unload()
+			p.unload(ctx)
 		}
 	}
 	p.publishReadiness("loading", "none")
@@ -61,25 +66,48 @@ func (p *Runtime) loadModel(ctx context.Context, model string) error {
 	if err != nil {
 		return err
 	}
-	if err := lease.Audit(ctx); err != nil {
-		lease.Release()
-		return err
-	}
-	identity, err := modelstore.SigningBytes(lease.Manifest)
+	artifact, err := runtimeArtifactID(lease.Manifest)
 	if err != nil {
 		lease.Release()
 		return err
 	}
-	digest := sha256.Sum256(identity)
-	artifact := hex.EncodeToString(digest[:])
+	if runtime.Backend == "mlx" && !retryInterrupted {
+		interrupted, err := runtime.ModelStore.InterruptedMLXRuntime(artifact)
+		if err != nil {
+			lease.Release()
+			return err
+		}
+		if interrupted {
+			lease.Release()
+			return modelstore.ErrInterruptedMLXRuntime
+		}
+	}
+	if err := lease.Audit(ctx); err != nil {
+		lease.Release()
+		return err
+	}
 	reservation, err := runtime.HostMemory.Reserve(startupHostBytes)
 	if err != nil {
 		lease.Release()
 		return err
 	}
-	child, err := startProcess(ctx, processSpec{binary: runtime.BinaryPath, directory: lease.CheckpointDir(), artifact: artifact, metallib: runtime.MetalLibrary, pci: runtime.PhysicalDevice.Address}, lease, device, "local-generation", p.generation)
+	var attempt io.Closer
+	if runtime.Backend == "mlx" {
+		attempt, err = runtime.ModelStore.BeginMLXRuntime(artifact, retryInterrupted)
+		if err != nil {
+			reservation.Release()
+			lease.Release()
+			return err
+		}
+	}
+	spec := processSpec{binary: runtime.BinaryPath, directory: lease.CheckpointDir(), artifact: artifact,
+		metallib: runtime.MetalLibrary, pci: runtime.PhysicalDevice.Address, attempt: attempt}
+	child, err := startProcess(ctx, spec, lease, device, "local-generation", p.generation)
 	if err != nil {
 		reservation.Release()
+		if attempt != nil {
+			err = errors.Join(err, attempt.Close())
+		}
 		return err
 	}
 	if err := child.retain(reservation); err != nil {
@@ -93,6 +121,15 @@ func (p *Runtime) loadModel(ctx context.Context, model string) error {
 	}
 	p.loaded = &loadedProcess{process: child, model: model, sampling: loaded.Sampling}
 	return nil
+}
+
+func runtimeArtifactID(manifest modelstore.Manifest) (string, error) {
+	identity, err := modelstore.SigningBytes(manifest)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(identity)
+	return hex.EncodeToString(digest[:]), nil
 }
 
 func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact string) (loadedResult, error) {
