@@ -28,6 +28,14 @@ func (a editorDocumentsAdapter) OpenDocument(ctx context.Context, projectID stri
 	return text, true, nil
 }
 
+func (a editorDocumentsAdapter) ReadPinnedDocument(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDocumentText, error) {
+	document, err := a.service.Pin(ctx, projectID, documentID, revision)
+	if err != nil {
+		return tools.EditorDocumentText{}, documentEditError(err)
+	}
+	return editorDocumentText(document)
+}
+
 func (a editorDocumentsAdapter) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
 	return a.service.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, descendants, func(d editordoc.DocumentPathState) error {
 		return visit(tools.EditorDocumentState{ID: d.ID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, BaseSHA256: d.BaseSHA256, Absent: d.Absent})
