@@ -329,13 +329,36 @@ export function policyHasModelAssignments(policy: ModelPolicy): boolean {
   return refs.some((ref) => Boolean(ref?.provider_id && ref.model));
 }
 
-/** Flat list of ready provider models for assignment dropdowns. */
+function installedMLXAssignmentModel(provider: ProviderMeta): string | undefined {
+  const local = provider.local_runtime;
+  if (
+    !isIncludedProvider(provider) ||
+    provider.discovery_status !== "ok" ||
+    local?.memory_kind !== "system" ||
+    local.selection_state !== "selected"
+  ) {
+    return undefined;
+  }
+  switch (local.state) {
+    case "idle":
+    case "loading":
+    case "insufficient_memory":
+      return local.selected_model;
+    default:
+      return undefined;
+  }
+}
+
+/** Flat list of provider models available for assignment. */
 export function modelAssignmentOptions(
   providers: readonly ProviderMeta[],
   filter?: ModelAssignmentRoleFilter,
 ): ModelAssignmentOption[] {
   const out: ModelAssignmentOption[] = [];
-  for (const provider of providers.filter((p) => p.configured && providerPlatformsSupported(p.platforms))) {
+  for (const provider of providers) {
+    if (!providerPlatformsSupported(provider.platforms)) continue;
+    const installed = provider.configured ? undefined : installedMLXAssignmentModel(provider);
+    if (!provider.configured && !installed) continue;
     const models = filter
       ? providerModelsVisibleForRoleSlot(
           provider,
@@ -344,6 +367,7 @@ export function modelAssignmentOptions(
         )
       : provider.models;
     for (const model of models) {
+      if (installed && model.id !== installed) continue;
       out.push({
         provider_id: provider.id,
         model: model.id,
