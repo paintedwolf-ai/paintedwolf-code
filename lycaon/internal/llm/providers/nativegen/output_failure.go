@@ -43,7 +43,7 @@ func (d *outputDecoder) protocolError(reason string) error {
 	switch reason {
 	case "unexpected_control", "channel_boundary", "channel_header", "channel_control", "unsupported_channel", "tool_boundary", "tool_header", "tool_not_offered", "unfinished_channel", "unfinished_tool":
 		kind = failure.MalformedEnvelope
-	case "output_bound", "repeated_prose":
+	case "output_bound":
 		kind = failure.OutputBound
 	}
 	return &failure.ProviderOutputProtocolError{ProviderID: d.provider, Model: d.model, Reason: reason, Kind: kind, Cause: diagnostic}
