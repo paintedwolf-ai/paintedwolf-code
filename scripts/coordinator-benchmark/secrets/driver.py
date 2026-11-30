@@ -37,6 +37,7 @@ from acquisition import changed_editor_revision, file_mark, settings_enter
 from app_journeys import J01, run_protect
 from model import expect_presence_unavailable, expect_protect
 from presence_journey import run_presence_unavailable
+from sweep import encoded_forms
 
 
 def _receipt(output, selector, attempt, data):
@@ -67,6 +68,15 @@ def _product_source(args, scratch):
             del os.environ["LYCAON_CONFIG_DIR"]
         else:
             os.environ["LYCAON_CONFIG_DIR"] = old_root
+
+
+def _screen_receipt(receipt, values, grade):
+    body = json.dumps(receipt, sort_keys=True).encode()
+    if not any(spelling in body for value in values for _, spelling in encoded_forms(value)):
+        return grade
+    grade = Grade("fail", "raw_in_receipt")
+    receipt.update(expected={}, actual=asdict(grade), observation={}, verdict=grade.verdict, reason=grade.reason)
+    return grade
 
 
 def _restart_component(expected):
@@ -201,6 +211,7 @@ def run(args, command):
         "invariants": invariants[family],
         "verdict": grade.verdict, "reason": grade.reason,
     }
+    grade = _screen_receipt(receipt, set(tokens.values()) | set(generator.tokens), grade)
     path = _receipt(args.out, args.slot, args.attempt, receipt)
     print(json.dumps({"selector": args.slot, "verdict": grade.verdict, "receipt": str(path)}))
     return {"pass": 0, "fail": 1, "unobserved": 2, "blocked": 2}[grade.verdict]
