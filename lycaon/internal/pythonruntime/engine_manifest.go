@@ -330,6 +330,9 @@ func ValidateBundledEngineManifest(m *BundledEngineManifest) error {
 		if strings.TrimSpace(art.URL) == "" {
 			return fmt.Errorf("portable python engine artifact for %s missing url/path", key)
 		}
+		if art.GOOS == "darwin" && !art.CodesignHardened {
+			return fmt.Errorf("portable python engine artifact for %s requires codesign_hardened", key)
+		}
 	}
 	if m.Selection != nil && strings.TrimSpace(m.Selection.Tag) != "" {
 		if !isLowerHexLen(m.Selection.ProducerCommit, 40) {

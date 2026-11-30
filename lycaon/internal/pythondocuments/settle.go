@@ -277,12 +277,7 @@ func (a *OverlayAdapter) pinnedBase(target pythonruntime.CanonicalTarget) Docume
 	if pin, ok := a.pins.Get(target); ok {
 		return pin.BaseRevision
 	}
-	return DocumentRevision{
-		RootID:     target.RootID,
-		Branch:     target.Branch,
-		DocumentID: target.DocumentID,
-		Absent:     true,
-	}
+	return absentDocumentRevision(target)
 }
 
 func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (PublishResult, DocumentRevision, error) {
