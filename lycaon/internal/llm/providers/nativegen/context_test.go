@@ -151,7 +151,14 @@ func TestLiveUnifiedMemoryRefusesBeforeSendingLoad(t *testing.T) {
 				t.Fatalf("warm error: got %v, want capacity refusal before load", err)
 			}
 			runtime.ReportSelectionError(fmt.Errorf("model activation: %w", err))
-			if got := runtime.Readiness(); got.State != "insufficient_memory" || got.Action != "retry" {
+			want := ReadinessState("insufficient_memory")
+			if tc.probeErr != nil || tc.memory.AvailableBytes > runtime.config.PhysicalBytes {
+				want = "unavailable"
+				if !errors.Is(err, ErrMemoryProbe) {
+					t.Fatalf("missing probe failure: %v", err)
+				}
+			}
+			if got := runtime.Readiness(); got.State != want || got.Action != "retry" {
 				t.Fatalf("deferred activation readiness: %+v", got)
 			}
 			if runtime.loaded != nil || runtime.config.DeviceMemory.Snapshot().ReservedBytes != 0 || runtime.config.HostMemory.Snapshot().ReservedBytes != 0 {
