@@ -277,6 +277,7 @@ type ExecutionLedger struct {
 	exec     ExecutionRecord
 	screener SecretScreener
 	sink     ReceiptSink
+	persist  context.Context
 	now      func() time.Time
 
 	admissions       []LedgerAdmission
@@ -314,6 +315,7 @@ func NewProductionExecutionLedger(
 		return nil, ErrIncompleteScope
 	}
 	ledger := newExecutionLedger(exec, screener, sink, now)
+	ledger.persist = context.WithoutCancel(ctx)
 	if err := sink.PersistExecution(ctx, ledger.Execution()); err != nil {
 		return nil, fmt.Errorf("persist execution record: %w", err)
 	}
@@ -361,7 +363,7 @@ func (l *ExecutionLedger) RecordCompletion(clean bool, exitCode int, stop *pytho
 	sink := l.sink
 	l.mu.Unlock()
 	if sink != nil {
-		_ = sink.PersistExecution(context.Background(), execCopy)
+		_ = sink.PersistExecution(l.persist, execCopy)
 	}
 }
 
@@ -387,7 +389,7 @@ func (l *ExecutionLedger) RecordAdmission(rec pythonadmission.AdmissionRecord, p
 	sink := l.sink
 	l.mu.Unlock()
 	if sink != nil {
-		_ = sink.PersistAdmission(context.Background(), entry)
+		_ = sink.PersistAdmission(l.persist, entry)
 	}
 }
 
@@ -494,7 +496,7 @@ func (l *ExecutionLedger) RecordPublication(
 	sink := l.sink
 	l.mu.Unlock()
 	if sink != nil {
-		if err := sink.PersistPublication(context.Background(), entry); err != nil {
+		if err := sink.PersistPublication(l.persist, entry); err != nil {
 			return fmt.Errorf("persist publication receipt: %w", err)
 		}
 	}

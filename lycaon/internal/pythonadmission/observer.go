@@ -309,6 +309,8 @@ func (o *AdmissionObserver) checkAllowedEffects(op pythonruntime.ReachedOperatio
 		if !o.cfg.AllowedEffects.AllowExternalExec {
 			return ConditionEffectDenied, "subprocess execution blocked: external_exec command effect not allowed", true
 		}
+	case pythonruntime.EffectFilesystemRead, pythonruntime.EffectFilesystemMetadata, pythonruntime.EffectImport,
+		pythonruntime.EffectPreviewListener, pythonruntime.EffectHostWork:
 	}
 	return "", "", false
 }

@@ -46,9 +46,6 @@ func NewGuestHTTPBridgeFS(
 	adapter *pythonadmission.GuestHTTPAdapter,
 	latch *pythonruntime.StopLatch,
 ) *GuestHTTPBridgeFS {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	return &GuestHTTPBridgeFS{
 		ctx:     ctx,
 		adapter: adapter,
@@ -151,6 +148,7 @@ func (f *httpBridgeFile) Write(p []byte) (int, experimentalsys.Errno) {
 	return len(p), 0
 }
 
+//nolint:govet // Wazero's file interface returns a guest errno.
 func (f *httpBridgeFile) Seek(offset int64, whence int) (int64, experimentalsys.Errno) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -205,9 +203,12 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 		return experimentalsys.EACCES
 	}
 	if f.parent.adapter == nil {
-		out, _ := json.Marshal(pythonadmission.GuestHTTPResponse{
+		out, err := json.Marshal(pythonadmission.GuestHTTPResponse{
 			Error: "host HTTP transport is not configured",
 		})
+		if err != nil {
+			return experimentalsys.EIO
+		}
 		f.respData = out
 		return 0
 	}
@@ -228,7 +229,7 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 		if err == nil {
 			out = []byte(`{}`)
 		} else {
-			out, _ = json.Marshal(pythonadmission.GuestHTTPStreamChunk{Error: err.Error()})
+			out, err = json.Marshal(pythonadmission.GuestHTTPStreamChunk{Error: err.Error()})
 		}
 	default:
 		out, err = f.parent.adapter.HandleJSON(f.parent.ctx, raw)
@@ -238,9 +239,12 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 		return experimentalsys.EACCES
 	}
 	if len(out) == 0 && err != nil {
-		out, _ = json.Marshal(pythonadmission.GuestHTTPResponse{
+		out, err = json.Marshal(pythonadmission.GuestHTTPResponse{
 			Error: err.Error(),
 		})
+	}
+	if err != nil && len(out) == 0 {
+		return experimentalsys.EIO
 	}
 	f.respData = out
 	f.readPos = 0
