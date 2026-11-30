@@ -57,16 +57,15 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	}
 	timing := attemptTiming{started: time.Now()}
 	maximum := outputLimit(req)
-	ctx, release, prepared, err := p.runtime.acquireGeneration(ctx, model, render, maximum, requestPriority(req), &timing)
+	priority := requestPriority(req)
+	begin := func(work context.Context, measured measuredResult) (*progressCursor, error) {
+		return p.runtime.prepare(work, measured, schema, maximum, req.Composition, priority, contract)
+	}
+	ctx, release, cursor, err := p.runtime.acquireGeneration(ctx, model, render, maximum, priority, &timing, begin)
 	if err != nil {
 		return nil, err
 	}
 	req.RecordBudget(maximum, nil, nil)
-	cursor, err := p.runtime.prepare(ctx, prepared.measurement, schema, maximum, req.Composition, requestPriority(req), contract)
-	if err != nil {
-		release()
-		return nil, err
-	}
 	timing.begun = time.Now()
 	out := make(chan modelcall.StreamChunk, 8)
 	go func() {

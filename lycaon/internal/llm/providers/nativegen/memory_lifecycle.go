@@ -104,7 +104,7 @@ func (p *Runtime) publishWaitingForMemory(err error) *Readiness {
 
 // acquireGeneration waits for transient memory pressure without holding the
 // runtime gate, so a person can cancel the turn or change the selection.
-func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, maximum int, priority inference.Priority, timing *attemptTiming) (context.Context, func(), *preparedPrompt, error) {
+func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, maximum int, priority inference.Priority, timing *attemptTiming, begin func(context.Context, measuredResult) (*progressCursor, error)) (context.Context, func(), *progressCursor, error) {
 	var prepared *preparedPrompt
 	var deadline time.Time
 	for {
@@ -138,11 +138,20 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			warning = p.warningFor(prepared.artifact, minimum)
 		}
 		err = p.ensureWindow(work, model, "", minimum, prepared.artifact, warning)
-		if err == nil && p.loaded.process.beforeGrowth != nil {
-			child := p.loaded.process
-			err = child.beforeGrowth(child.memory, priority)
-			if err != nil && priority == inference.Foreground {
-				// Release our idle weights and prefix before waiting for competing work.
+		var capacity *liveLoadError
+		if err == nil {
+			if timing != nil {
+				timing.loaded = time.Now()
+			}
+			prepared.generation = p.generation
+			p.prepared = prepared
+			var cursor *progressCursor
+			cursor, err = begin(work, prepared.measurement)
+			if err == nil {
+				return work, release, cursor, nil
+			}
+			if priority == inference.Foreground && errors.As(err, &capacity) {
+				// The under-permit guard rejected begin before sending it to the child.
 				smaller, _ := p.loadWindow(minimum, nil, false)
 				resize := p.ContextWindow() > smaller
 				p.unload(work)
@@ -152,15 +161,6 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 				}
 			}
 		}
-		if err == nil {
-			if timing != nil {
-				timing.loaded = time.Now()
-			}
-			prepared.generation = p.generation
-			p.prepared = prepared
-			return work, release, prepared, nil
-		}
-		var capacity *liveLoadError
 		if p.config.Backend != "mlx" || priority != inference.Foreground || !errors.As(err, &capacity) {
 			release()
 			return nil, nil, nil, err
