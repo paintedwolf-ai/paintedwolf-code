@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/watchfd"
 )
@@ -51,13 +52,13 @@ type worktreeWatcher struct {
 	rootInfo os.FileInfo
 	// A native removal can erase the root registration before a health check.
 	rootWatchRemoved bool
-	// faultedInfo records the directory identity observed when an outage
-	// faulted an existing mountpoint path, so rebind waits for a new mount.
-	faultedInfo os.FileInfo
-	refs        refObserver
-	debounce    *debouncer
-	loopContext context.Context
-	syncCh      chan chan SettleStatus
+	// mountMissing detects when a root's backing mount has fallen back to an
+	// underlying volume, whose directory must not be watched as the project.
+	mountMissing func() bool
+	refs         refObserver
+	debounce     *debouncer
+	loopContext  context.Context
+	syncCh       chan chan SettleStatus
 }
 
 func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *watchfd.Budget) (*worktreeWatcher, error) {
@@ -87,6 +88,7 @@ func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *w
 		refs:      refObserver{root: root, physicalRoot: physicalRoot},
 		syncCh:    make(chan chan SettleStatus),
 	}
+	w.mountMissing = watchMountOutage(root, physicalRoot)
 	if w.addMeasuredDir(root) != addRegistered {
 		w.setTruncated(1)
 	}
@@ -254,11 +256,10 @@ func (w *worktreeWatcher) verifyRootHealth() bool {
 		return true
 	}
 	w.mu.Lock()
-	if w.closed || (w.faulted && (w.faultedInfo != nil || w.rootInfo == nil)) {
+	if w.closed || w.faulted {
 		w.mu.Unlock()
 		return false
 	}
-	alreadyFaulted := w.faulted
 	_, watched := w.watched[w.root]
 	rootWatchRemoved := w.rootWatchRemoved
 	rootInfo := w.rootInfo
@@ -270,22 +271,14 @@ func (w *worktreeWatcher) verifyRootHealth() bool {
 	currentInfo, statErr := os.Stat(w.root)
 	rootMissing := statErr != nil || !currentInfo.IsDir()
 	identityChanged := !rootMissing && rootInfo != nil && !os.SameFile(rootInfo, currentInfo)
-	if !alreadyFaulted && !watchLost && !rootMissing && !identityChanged {
+	if !watchLost && !rootMissing && !identityChanged {
 		return true
 	}
 	transitioned := false
 	w.mu.Lock()
-	if !w.closed {
-		// The underlying mountpoint can become visible after the native
-		// event has already faulted the missing root. Keep that identity
-		// fenced until a remount changes it again.
-		if identityChanged && w.faultedInfo == nil {
-			w.faultedInfo = currentInfo
-		}
-		if !w.faulted {
-			w.faulted = true
-			transitioned = true
-		}
+	if !w.closed && !w.faulted {
+		w.faulted = true
+		transitioned = true
 	}
 	w.mu.Unlock()
 	if transitioned {
@@ -308,7 +301,7 @@ func (w *worktreeWatcher) needsRebind() bool {
 		return false
 	}
 	alreadyFaulted := w.faulted
-	faultedInfo := w.faultedInfo
+	mountMissing := w.mountMissing
 	rootInfo := w.rootInfo
 	rootWatchRemoved := w.rootWatchRemoved
 	_, watched := w.watched[w.root]
@@ -319,15 +312,52 @@ func (w *worktreeWatcher) needsRebind() bool {
 		w.verifyRootHealth()
 		return false
 	}
-	if alreadyFaulted {
-		if faultedInfo != nil && os.SameFile(faultedInfo, currentInfo) {
-			return false
-		}
-		return true
-	}
 	watchLost := rootWatchRemoved || (watched && w.watcher != nil && !w.watcher.HasWatch(w.root))
 	identityChanged := rootInfo != nil && !os.SameFile(rootInfo, currentInfo)
-	return watchLost || identityChanged
+	return (alreadyFaulted || watchLost || identityChanged) && (mountMissing == nil || !mountMissing())
+}
+
+// watchMountOutage compares mount topology only while recovering coverage. A
+// fresh directory on the same volume is a valid replacement for a lost root.
+func watchMountOutage(root, physicalRoot string) func() bool {
+	mounted := watchMountPoint(physicalRoot)
+	if mounted == "" || filepath.Dir(mounted) == mounted {
+		return nil
+	}
+	underlying := watchMountPoint(filepath.Dir(mounted))
+	return func() bool {
+		physical, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return true
+		}
+		return mountFellBack(mounted, underlying, watchMountPoint(physical))
+	}
+}
+
+// A mount path that fell back to a containing mount is still unmounted.
+// Firmlinks can put the underlying mount outside the path's lexical ancestry.
+func mountFellBack(original, underlying, current string) bool {
+	switch {
+	case current == original:
+		return false
+	case current == "" || current == underlying:
+		return true
+	}
+	rel, err := filepath.Rel(current, original)
+	return err == nil && rel != "." && filepath.IsLocal(rel)
+}
+
+func watchMountPoint(physicalRoot string) string {
+	file, err := os.Open(physicalRoot)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = file.Close() }()
+	volume, err := fseffect.VolumeOf(file, physicalRoot)
+	if err != nil || !filepath.IsAbs(volume.Target) {
+		return ""
+	}
+	return filepath.Clean(volume.Target)
 }
 
 func (w *worktreeWatcher) notifyResync() {
