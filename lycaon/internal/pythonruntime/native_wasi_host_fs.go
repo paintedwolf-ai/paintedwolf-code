@@ -44,10 +44,10 @@ func (f *hostDirSysFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.Fi
 		return nil, experimentalsys.EROFS
 	}
 	osFlag := os.O_RDONLY
-	switch flag & 0x3 {
-	case experimentalsys.O_WRONLY:
+	switch int(flag & 0x3) {
+	case int(experimentalsys.O_WRONLY):
 		osFlag = os.O_WRONLY
-	case experimentalsys.O_RDWR:
+	case int(experimentalsys.O_RDWR):
 		osFlag = os.O_RDWR
 	}
 	if flag&experimentalsys.O_CREAT != 0 {
