@@ -671,6 +671,8 @@ def run_tb10_variant(
             open_project_hint="project",
             open_session_hint=vid,
             session_id=session_id or None,
+            attach_seeded_engine=api_url is None,
+            engine_root=engine_root,
         )
     finally:
         if engine_bin is not None:

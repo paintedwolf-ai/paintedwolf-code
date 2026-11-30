@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, ExitStack
 import hashlib
 import json
 import os
@@ -201,6 +202,48 @@ def _wait_for_spawned_engine(
         "engine_pid": engine_pid,
         "health": None,
     }
+
+
+def _stop_owned_process(proc: subprocess.Popen[Any]) -> None:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+@contextmanager
+def _serve_seeded_profile(engine: pathlib.Path, config: pathlib.Path, engine_root: pathlib.Path | None):
+    """Start the isolated daemon through Den's development attach contract."""
+    from application_environment import application_environment
+
+    token = secrets.token_urlsafe(32)
+    overrides = {"LYCAON_CONFIG_DIR": str(config), "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
+                 "LYCAON_ADDR": "127.0.0.1:0", "LYCAON_API_TOKEN": token, "LYCAON_LLM_MOCK": "1"}
+    if engine_root is not None:
+        overrides["LYCAON_ENGINE_ROOT"] = str(engine_root)
+    with (config / "engine.log").open("w", encoding="utf-8") as log:
+        proc = subprocess.Popen([str(engine), "serve", "--db", str(config / "store.db")], cwd=REPO_ROOT,
+                                env=application_environment(overrides), stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 35
+            while proc.poll() is None and time.monotonic() < deadline:
+                try:
+                    daemon = json.loads((config / "daemon.json").read_text(encoding="utf-8"))
+                    if daemon["pid"] == proc.pid and daemon["host"] == "127.0.0.1" and 0 < int(daemon["port"]) < 65536:
+                        url = f"http://127.0.0.1:{int(daemon['port'])}"
+                        _api_readback(url, token, "/v1/projects")
+                        break
+                except (OSError, ValueError, KeyError):
+                    pass
+                time.sleep(0.25)
+            else:
+                raise RuntimeError("owned seeded daemon did not publish healthy authenticated custody")
+            yield proc, url, token
+        finally:
+            _stop_owned_process(proc)
 
 
 def _probe_atspi(target_pid: int) -> dict[str, Any]:
@@ -888,6 +931,8 @@ def run_linux_tauri_native(
     open_project_hint: str | None = None,
     open_session_hint: str | None = None,
     session_id: str | None = None,
+    attach_seeded_engine: bool = False,
+    engine_root: pathlib.Path | None = None,
 ) -> dict[str, Any]:
     """Launch the actual Linux Tauri desktop binary under Xvfb+AT-SPI, drive xdotool Tab, and capture its owned window."""
     out = pathlib.Path(out_dir).resolve()
@@ -946,23 +991,26 @@ def run_linux_tauri_native(
     env["LYCAON_CONFIG_DIR"] = str(cfg_dir)
     env["XDG_CONFIG_HOME"] = str(profile / "xdg-config")
     env["XDG_DATA_HOME"] = str(profile / "xdg-data")
-    eff_token = token
-    if api_url:
-        env["LYCAON_E2E_API_URL"] = api_url
-    if token:
-        env["LYCAON_E2E_TOKEN"] = token
-        env["LYCAON_API_TOKEN"] = token
-
     log_path = out / "tauri-app.log"
-    log_fh = log_path.open("w", encoding="utf-8")
-    proc = subprocess.Popen(
-        [str(app_path)],
-        cwd=str(REPO_ROOT),
-        env=env,
-        stdout=log_fh,
-        stderr=subprocess.STDOUT,
-    )
+    owned = ExitStack()
+    proc = None
     try:
+        attached_pid = 0
+        if attach_seeded_engine:
+            if not engine_bin or not seeded_store_db:
+                raise RuntimeError("native attach requires the pinned engine and the seeded database")
+            daemon, api_url, token = owned.enter_context(_serve_seeded_profile(pathlib.Path(engine_bin), cfg_dir, engine_root))
+            attached_pid = daemon.pid
+            env["LYCAON_ATTACH_ONLY"] = "1"
+        eff_token = token
+        if api_url:
+            env["LYCAON_E2E_API_URL"] = api_url
+        if token:
+            env["LYCAON_API_TOKEN"] = token
+
+        log_fh = owned.enter_context(log_path.open("w", encoding="utf-8"))
+        proc = subprocess.Popen([str(app_path)], cwd=REPO_ROOT, env=env, stdout=log_fh, stderr=subprocess.STDOUT)
+        owned.callback(_stop_owned_process, proc)
         xid = _find_x11_window_for_pid(proc.pid, timeout_s=startup_timeout_s, proc=proc)
         if xid <= 0:
             raise RuntimeError(f"no_x11_window_found_for_tauri_pid_{proc.pid}")
@@ -1155,7 +1203,7 @@ def run_linux_tauri_native(
         )
         app_alive_after = proc.poll() is None
 
-        engine_pid = int(engine_boot.get("engine_pid") or 0)
+        engine_pid = attached_pid or int(engine_boot.get("engine_pid") or 0)
         tracked_pids = [proc.pid] + ([engine_pid] if engine_pid > 0 else [])
         host_processes = read_host_process_table(tracked_pids)
 
@@ -1249,20 +1297,13 @@ def run_linux_tauri_native(
             "blocked_reason": str(exc),
             "app_bin": str(app_path),
             "app_bin_sha256": app_sha,
-            "app_pid": proc.pid,
+            "app_pid": proc.pid if proc is not None else None,
             "isolated_profile_dir": str(profile),
             "provenance": prov,
             "passed": False,
         }
     finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-        log_fh.close()
+        owned.close()
 
     (out / "native-den-linux-tauri-receipt.json").write_text(
         json.dumps(receipt, indent=2, sort_keys=True) + "\n",

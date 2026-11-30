@@ -26,6 +26,39 @@ def _minimal_png_bytes(width: int = 1280, height: int = 800) -> bytes:
 
 
 class TestTB02DesktopDrivers(unittest.TestCase):
+    def test_tauri_attach_validates_seeded_daemon_ownership_before_authenticated_readback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            config = root / "config"
+            config.mkdir()
+            daemon = mock.Mock(pid=123, **{"poll.return_value": None})
+            manifest = config / "daemon.json"
+            manifest.write_text(json.dumps({"host": "127.0.0.1", "port": 4567, "pid": daemon.pid}))
+            with mock.patch.object(native_den_linux.subprocess, "Popen", return_value=daemon) as spawn, \
+                    mock.patch.object(native_den_linux, "_api_readback") as readback:
+                with native_den_linux._serve_seeded_profile(root / "engine", config, root / "resources") as (proc, url, token):
+                    self.assertIs(proc, daemon)
+                    self.assertEqual(url, "http://127.0.0.1:4567")
+                    spawn_env = spawn.call_args.kwargs["env"]
+                    self.assertEqual(spawn_env["LYCAON_CONFIG_DIR"], str(config))
+                    self.assertEqual(spawn_env["LYCAON_ENGINE_ROOT"], str(root / "resources"))
+                    self.assertEqual(spawn_env["LYCAON_API_TOKEN"], token)
+                    readback.assert_called_once_with(url, token, "/v1/projects")
+                    self.assertNotIn(token, manifest.read_text())
+                daemon.terminate.assert_called_once()
+
+            manifest.write_text(json.dumps({"host": "127.0.0.1", "port": 4567, "pid": daemon.pid + 1}))
+            daemon.reset_mock()
+            with mock.patch.object(native_den_linux.subprocess, "Popen", return_value=daemon), \
+                    mock.patch.object(native_den_linux, "_api_readback") as readback, \
+                    mock.patch.object(native_den_linux.time, "monotonic", side_effect=[0, 1, 36]), \
+                    mock.patch.object(native_den_linux.time, "sleep"), \
+                    self.assertRaisesRegex(RuntimeError, "owned seeded daemon"):
+                with native_den_linux._serve_seeded_profile(root / "engine", config, None):
+                    self.fail("foreign daemon manifest provided a custody witness")
+            readback.assert_not_called()
+            daemon.terminate.assert_called_once()
+
     def test_parse_png_info_valid_and_invalid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
