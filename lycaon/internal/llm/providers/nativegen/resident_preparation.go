@@ -20,7 +20,7 @@ func (p *Runtime) RetainForPreparation(ctx context.Context, model string, stillR
 	defer release()
 	loaded := p.loaded
 	if loaded == nil || loaded.model != model || p.Readiness().State != "ready" ||
-		p.warningForArtifact(loaded.process, p.ContextWindow()) == nil || !p.residentSelected(loaded) {
+		p.warningForArtifact(loaded.process, p.ContextWindow()) == nil || !loaded.selected(&p.config) {
 		return nil
 	}
 	hold, cancel := context.WithTimeout(ctx, 2*memoryCheckInterval)
@@ -32,19 +32,18 @@ func (p *Runtime) RetainForPreparation(ctx context.Context, model string, stillR
 	}
 }
 
-func (p *Runtime) residentSelected(loaded *loadedProcess) bool {
-	selected, err := p.config.ModelStore.Selection()
-	return err == nil && selected.Model == loaded.model && selected.Device == p.config.Backend &&
+func (loaded *loadedProcess) selected(config *RuntimeConfig) bool {
+	selected, err := config.ModelStore.Selection()
+	return err == nil && selected.Model == loaded.model && selected.Device == config.Backend &&
 		selected.Revision == loaded.process.lease.Manifest.Revision
 }
 
-func (p *Runtime) preparingResident(ctx context.Context) bool {
-	loaded := p.loaded
+func (loaded *loadedProcess) preparing(ctx context.Context, config *RuntimeConfig) bool {
 	var active bool
 	loaded.preparations.Range(func(key, value any) bool {
 		active = key.(context.Context).Err() == nil && value.(func(context.Context) bool)(ctx)
 		return !active
 	})
-	return active && p.residentSelected(loaded) && loaded.process.beforeGrowth != nil &&
+	return active && loaded.selected(config) && loaded.process.beforeGrowth != nil &&
 		loaded.process.beforeGrowth(loaded.process.memory, inference.Foreground) == nil
 }

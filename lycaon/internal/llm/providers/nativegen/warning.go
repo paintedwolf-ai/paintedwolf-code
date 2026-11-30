@@ -63,7 +63,18 @@ var measuredWarningEnvelopes = []memoryEnvelope{
 		PeakBytes: 9_075_179_520, MarginBytes: 1 << 30},
 }
 
+func hostMemoryEnvelopes(config RuntimeConfig) []memoryEnvelope {
+	if config.Backend != "mlx" {
+		return nil
+	}
+	machine, build := hostMemoryIdentity()
+	return measuredHostEnvelopes(machine, build, config.PhysicalBytes)
+}
+
 func measuredHostEnvelopes(machine, build string, physicalBytes uint64) []memoryEnvelope {
+	if machine == "" || build == "" {
+		return nil
+	}
 	var matches []memoryEnvelope
 	for _, e := range slices.Concat(measuredNormalEnvelopes, measuredWarningEnvelopes) {
 		if e.Machine == machine && e.OSBuild == build && e.PhysicalBytes == physicalBytes {
