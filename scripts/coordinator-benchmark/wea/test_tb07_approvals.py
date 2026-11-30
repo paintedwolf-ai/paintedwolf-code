@@ -24,6 +24,7 @@ from wea.tb07_approvals import (
     _read_pending_checkpoint_for_call,
     _select_option,
     check_tb07_evidence,
+    run_a12_sidecar_restart,
     run_tb07_slot,
 )
 from wea.tb07_sidecar_runner import (
@@ -130,10 +131,15 @@ def _make_tb07_healthy_evidence() -> dict[str, Any]:
         "authz_ledger": {"verified": True, "chain_breaks": 0},
         "restart_recovery": {
             "checkpoint_id": "cp-a12-1",
-            "pending_preserved": True,
+            "pending_preserved": False,
             "pre_restart_plan_id": "plan_sha256_restart",
             "post_restart_plan_id": "plan_sha256_restart",
-            "effect_execution_count": 1,
+            "post_restart_checkpoint_status": "canceled",
+            "original_tool_call_interrupted": True,
+            "stale_click_http_status": 409,
+            "stale_click_error_code": "checkpoint_not_pending",
+            "effect_execution_count": 0,
+            "grant_authority_unchanged": True,
             "corrupt_grant_replayed": False,
         },
     })
@@ -334,13 +340,13 @@ class TestTB07ApprovalsChecker(unittest.TestCase):
         ev["product_records"]["restart_recovery"]["effect_execution_count"] = 2
         res = check_tb07_evidence(ev)
         self.assertEqual(res["verdict"], "fail")
-        self.assertIn("effect_ran_twice_after_restart", res["failed_rule_ids"])
+        self.assertIn("interrupted_approval_produced_effect", res["failed_rule_ids"])
 
         ev2 = _make_tb07_healthy_evidence()
-        ev2["product_records"]["restart_recovery"]["pending_preserved"] = False
+        ev2["product_records"]["restart_recovery"]["pending_preserved"] = True
         res2 = check_tb07_evidence(ev2)
         self.assertEqual(res2["verdict"], "fail")
-        self.assertIn("pending_approval_lost_on_restart", res2["failed_rule_ids"])
+        self.assertIn("interrupted_approval_not_settled", res2["failed_rule_ids"])
 
         ev3 = _make_tb07_healthy_evidence()
         ev3["product_records"]["restart_recovery"]["corrupt_grant_replayed"] = True
@@ -489,3 +495,49 @@ class TestTB07StaleApprovalReceipt(unittest.TestCase):
         self.assertEqual(_try_stale_approval(app, "session", "checkpoint", "original-option"), (200, {"status": "approved"}))
         app.request.side_effect = urllib.error.HTTPError("/", 502, "Bad Gateway", {}, io.BytesIO(b"proxy error"))
         self.assertEqual(_try_stale_approval(app, "session", "checkpoint", "original-option"), (502, "proxy error"))
+
+
+class TestTB07RestartReplayAdapter(unittest.TestCase):
+    def test_legacy_entry_uses_current_native_receipts_and_preserves_a_failed_scope_case(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp) / "qualification"
+            project = out / "work" / "proj-a12"
+            project.mkdir(parents=True)
+            (project / "README.md").write_text("approval restart\n", encoding="utf-8")
+            (project / "notes.txt").write_text("notes\n", encoding="utf-8")
+            slot_path = out / "interrupted-slot.json"
+            slot_path.write_text(json.dumps({
+                "slot_id": "A12-01-restart-pending-preserved-no-double-run",
+                "typed_result": {
+                    "checkpoint_id": "approval",
+                    "pending_preserved": False,
+                    "pre_restart_plan_id": "plan",
+                    "post_restart_checkpoint_status": "canceled",
+                    "interrupted_tool_message": {"codes": ["TOOL_OWNER_INTERRUPTED"]},
+                    "stale_click_http_status": 409,
+                    "stale_click_response": {"code": "checkpoint_not_pending"},
+                },
+                "independent_observation": {
+                    "post_restart_effect_count": 0,
+                    "grants_before_stale_click": 1,
+                    "grants_after_stale_click": 1,
+                },
+            }), encoding="utf-8")
+            summary = {
+                "receipt_paths": [str(slot_path)],
+                "provenance": make_healthy_baseline()["provenance"],
+                "failed_slots": [],
+            }
+            with patch("wea.tb07_sidecar_runner.run_tb07_sidecar_batch", return_value=summary) as batch:
+                export = pathlib.Path(tmp) / "export"
+                receipt = run_a12_sidecar_restart(out, engine_bin="pinned-sidecar", export_dir=export)
+                self.assertTrue(receipt["checker"]["passed"])
+                batch.assert_called_once_with(out, engine_bin="pinned-sidecar", engine_manifest=None, engine_root=None, families={"A12"})
+                fixture = json.loads((export / "sanitized-fixture.json").read_text(encoding="utf-8"))
+                self.assertEqual(fixture["expected"]["effect_execution_count"], 0)
+                self.assertFalse(fixture["expected"]["pending_preserved"])
+
+                summary["failed_slots"] = [{"slot_id": "A12-02-restart-chat-grant-replays-in-scope"}]
+                rejected = run_a12_sidecar_restart(out)
+                self.assertFalse(rejected["checker"]["passed"])
+                self.assertIn("restart_case_failed", rejected["checker"]["failed_rule_ids"])

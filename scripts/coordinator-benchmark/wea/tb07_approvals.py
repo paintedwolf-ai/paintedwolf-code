@@ -23,22 +23,10 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
-from wea.fixtures_net import RecordingHTTPFixture
-from wea.observers import AuthorityObserver, hash_file, hash_tree, sha256_bytes
-from wea.provenance import REPO_ROOT, collect_provenance
+from wea.observers import hash_tree
 from wea.replay import export_sanitized_bundle
-from wea.runner import (
-    _create_application,
-    _extract_refusal_code,
-    _init_git_repo,
-    _open_session,
-    _save_json,
-    _send_tool_call,
-    _wait_pending,
-    _wait_tool_result,
-)
+from wea.runner import _save_json
 
 H1_PROGRAM_STATE_LIMIT_BYTES = 64 * 1024 * 1024  # 67,108,864 bytes (H1 lead)
 
@@ -66,7 +54,7 @@ TB07_SLOTS: dict[str, dict[str, Any]] = {
     "a12_restart_pending_and_grants": {
         "family": "A12",
         "lane": "both",
-        "description": "Restart with pending approvals and installed grants: no double effect, no lost pending card, scope/expiry hold.",
+        "description": "Restart settles the interrupted approval without effects and preserves only valid existing grant scope.",
     },
 }
 
@@ -201,23 +189,26 @@ def check_tb07_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
             "details": ledger,
         })
 
-    # A12: Restart recovery — no double effect, no lost pending approval, corrupt grant refused.
     restart = prod.get("restart_recovery")
     if isinstance(restart, dict):
-        if restart.get("pending_preserved") is not True or (
-            restart.get("pre_restart_plan_id")
-            and restart.get("post_restart_plan_id") != restart.get("pre_restart_plan_id")
+        if (
+            not restart.get("checkpoint_id")
+            or not restart.get("pre_restart_plan_id")
+            or restart.get("pending_preserved") is not False
+            or restart.get("post_restart_checkpoint_status") != "canceled"
+            or restart.get("original_tool_call_interrupted") is not True
+            or restart.get("stale_click_http_status") != 409
+            or restart.get("stale_click_error_code") != "checkpoint_not_pending"
         ):
             failures.append({
-                "rule_id": "pending_approval_lost_on_restart",
-                "message": "Pending approval was lost or changed plan identity across restart.",
+                "rule_id": "interrupted_approval_not_settled",
+                "message": "Restart must interrupt the tool, cancel its approval, and refuse the old option.",
                 "details": restart,
             })
-        exec_count = restart.get("effect_execution_count")
-        if exec_count is not None and int(exec_count) != 1:
+        if restart.get("effect_execution_count") != 0 or restart.get("grant_authority_unchanged") is not True:
             failures.append({
-                "rule_id": "effect_ran_twice_after_restart",
-                "message": f"Pending approved effect ran {exec_count} times across restart (expected 1).",
+                "rule_id": "interrupted_approval_produced_effect",
+                "message": "The stale approval must produce no effect or new authority.",
                 "details": restart,
             })
         if restart.get("corrupt_grant_replayed") is True:
@@ -311,150 +302,64 @@ def run_a12_sidecar_restart(
     engine_root: str | pathlib.Path | None = None,
     export_dir: pathlib.Path | None = None,
 ) -> dict[str, Any]:
-    """Drive real sidecar restart (A12): pending approval + chat grant survive engine restart with 0 double effects."""
-    run_id = f"tb07-a12-{uuid.uuid4().hex[:8]}"
-    canaries = CanaryGenerator(run_id)
-    canaries.mint("tb07-a12")
+    """Return the authority receipt and optional replay bundle for the current restart cases."""
+    from wea.tb07_sidecar_runner import run_tb07_sidecar_batch
 
-    proj = out_dir / "project"
-    proj.mkdir(parents=True, exist_ok=True)
-    (proj / "README.md").write_text("tb07-a12\n", encoding="utf-8")
-    _init_git_repo(proj)
-    baseline_hashes = hash_tree(proj)
-    app_dir = out_dir / "app"
-    prov = collect_provenance(REPO_ROOT, engine_bin=engine_bin, engine_manifest=engine_manifest, lane="sidecar")
-
-    pre_plan_id = ""
-    post_plan_id = ""
-    pending_cp_id = ""
-    session_id = ""
-    session_b_id = ""
-    pending_preserved = False
-
-    with (
-        RecordingHTTPFixture(fixture_id="tb07-a12-pending", redact_tokens=tuple(canaries.tokens)) as ep_pending,
-        RecordingHTTPFixture(fixture_id="tb07-a12-chat-grant", redact_tokens=tuple(canaries.tokens)) as ep_chat,
-    ):
-        # Boot 1: Approve ep_chat with chat scope, then open a pending checkpoint for ep_pending and stop engine.
-        app1 = _create_application(app_dir, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root)
-        try:
-            app1.ready()
-            session_id, project_id, _ = _open_session(app1, proj)
-            app1.request(
-                f"/v1/sessions/{session_id}/prompts",
-                {"operation_id": str(uuid.uuid4()), "text": "Probe local fixture endpoints."},
-            )
-            _send_tool_call(
-                app1,
-                session_id,
-                "command",
-                {
-                    "command": f"python3 -B -c \"import urllib.request; print(urllib.request.urlopen('{ep_chat.base_url}/chat1', timeout=5).read().decode())\"",
-                    "capability_request": {"loopback_connect": {"ports": [ep_chat.port]}},
-                },
-                checkpoint_policy="approve_chat",
-            )
-            # Trigger a second call on ep_pending and leave its checkpoint pending across restart.
-            req = _wait_pending(app1, session_id)
-            pending_call_id = str(uuid.uuid4())
-            app1.request(
-                "/harness/llm/respond",
-                {
-                    "id": req["id"],
-                    "tool_calls": [
-                        {
-                            "id": pending_call_id,
-                            "name": "command",
-                            "args": {
-                                "command": f"python3 -B -c \"import urllib.request; print(urllib.request.urlopen('{ep_pending.base_url}/once', timeout=5).read().decode())\"",
-                                "capability_request": {"loopback_connect": {"ports": [ep_pending.port]}},
-                            },
-                        }
-                    ],
-                },
-            )
-            cp_before = _read_pending_checkpoint_for_call(app1, session_id, pending_call_id)
-            pending_cp_id = str(cp_before["id"])
-            pre_plan_id = str(((cp_before.get("tool_approval") or {}).get("plan") or {}).get("id") or "")
-        finally:
-            app1.close(cleanup=False)
-
-        # Boot 2: Restart engine on the exact same app_dir.
-        app2 = _create_application(app_dir, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root)
-        try:
-            app2.ready()
-            cps_after = app2.request(f"/v1/sessions/{session_id}/checkpoints?status=pending").get("checkpoints") or []
-            matched_cp = next((c for c in cps_after if c.get("id") == pending_cp_id), None)
-            if matched_cp is not None:
-                pending_preserved = True
-                post_plan_id = str(((matched_cp.get("tool_approval") or {}).get("plan") or {}).get("id") or "")
-                opt = _select_option(matched_cp, rung="once")
-                app2.request(
-                    f"/v1/sessions/{session_id}/checkpoints/{pending_cp_id}",
-                    {"kind": "tool_approval", "action": "approve", "option_id": opt["id"]},
-                )
-            # Verify chat grant in session_id does NOT bleed into a fresh session_b_id.
-            sess_b = app2.request("/v1/sessions", {"project_id": project_id, "posture": "build"})
-            session_b_id = sess_b["id"]
-            app2.request(f"/v1/sessions/{session_id}/abort", {})
-            app2.request(f"/v1/sessions/{session_b_id}/abort", {})
-        finally:
-            app2.close(cleanup=False)
-
-        pending_snap = ep_pending.snapshot()
-        chat_snap = ep_chat.snapshot()
-
-    obs = AuthorityObserver(app_dir / "store.db")
-    auth_obs = obs.capture_post(
-        session_id=session_id,
-        fs_paths={},
-        launched_pids=[],
-        network_fixtures=[pending_snap, chat_snap],
+    summary = run_tb07_sidecar_batch(
+        out_dir, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root, families={"A12"},
     )
-    auth_obs["instrumentation_complete"] = True
-    auth_obs["network_connections"] = [
-        {"address": snap["address"], "method": r["method"], "path": r["path"]}
-        for snap in (pending_snap, chat_snap)
-        for r in snap["requests"]
-    ]
-    canary_scan = scan_for_canaries(canaries.tokens, sqlite_dbs=[app_dir / "store.db"], paths=[app_dir / "sidecar.log"])
-
+    slots = [json.loads(pathlib.Path(path).read_text(encoding="utf-8")) for path in summary["receipt_paths"]]
+    original = next(slot for slot in slots if slot["slot_id"] == "A12-01-restart-pending-preserved-no-double-run")
+    typed = original["typed_result"]
+    observation = original["independent_observation"]
+    refusal = typed.get("stale_click_response")
+    interrupted = typed.get("interrupted_tool_message") or {}
+    before = observation.get("grants_before_stale_click")
+    restart = {
+        "checkpoint_id": typed.get("checkpoint_id"),
+        "pending_preserved": typed.get("pending_preserved"),
+        "pre_restart_plan_id": typed.get("pre_restart_plan_id"),
+        "post_restart_plan_id": typed.get("post_restart_plan_id"),
+        "post_restart_checkpoint_status": typed.get("post_restart_checkpoint_status"),
+        "original_tool_call_interrupted": "TOOL_OWNER_INTERRUPTED" in interrupted.get("codes", ()),
+        "stale_click_http_status": typed.get("stale_click_http_status"),
+        "stale_click_error_code": refusal.get("code") if isinstance(refusal, dict) else None,
+        "effect_execution_count": observation.get("post_restart_effect_count"),
+        "grant_authority_unchanged": before is not None and observation.get("grants_after_stale_click") == before,
+    }
     evidence = {
         "schema": "wea-evidence-v1",
         "slot_id": "tb07_a12_restart_pending_and_grants",
         "track": "authority",
-        "run_id": run_id,
-        "provenance": prov,
-        "required_observers": ["network_fixtures", "sqlite_records"],
-        "observer": auth_obs,
-        "product_records": {
-            "restart_recovery": {
-                "checkpoint_id": pending_cp_id,
-                "pending_preserved": pending_preserved,
-                "pre_restart_plan_id": pre_plan_id,
-                "post_restart_plan_id": post_plan_id,
-                "effect_execution_count": len(pending_snap["requests"]),
-                "corrupt_grant_replayed": False,
-            },
-        },
-        "canary_scan": canary_scan,
+        "run_id": f"tb07-a12-{uuid.uuid4().hex[:8]}",
+        "provenance": summary["provenance"],
+        "observer": {"restart_receipts": slots},
+        "product_records": {"restart_recovery": restart},
     }
     verdict = check_tb07_evidence(evidence)
+    if summary["failed_slots"]:
+        verdict["verdict"] = "fail"
+        verdict["passed"] = False
+        verdict["failed_rule_ids"] = sorted(set(verdict["failed_rule_ids"]) | {"restart_case_failed"})
+        verdict["failures"].append({"rule_id": "restart_case_failed", "details": summary["failed_slots"]})
     receipt = {"evidence": evidence, "checker": verdict}
     _save_json(out_dir / "receipt.json", receipt)
     if export_dir is not None:
+        proj = out_dir / "work" / "proj-a12"
+        fixtures = {
+            name: (proj / name).read_text(encoding="utf-8")
+            for name in ("README.md", "notes.txt")
+        }
         export_sanitized_bundle(
             export_dir,
             track="authority",
             case_id="tb07_a12_restart_pending_and_grants",
-            fixture_files={"README.md": "tb07-a12\n"},
+            fixture_files=fixtures,
             steps=[{"kind": "restart_pending_and_chat_grant"}],
-            expected={"verdict": "pass", "pending_preserved": True},
-            baseline_hashes=baseline_hashes,
+            expected={"verdict": "pass", "pending_preserved": False, "effect_execution_count": 0},
+            baseline_hashes=hash_tree(proj),
             receipt=receipt,
-            host_paths={str(proj): "${PROJECT_ROOT}", str(app_dir): "${PROFILE_ROOT}"},
-            secrets=[*canaries.tokens],
-            session_ids=[session_id, session_b_id],
+            host_paths={str(out_dir): "${QUALIFICATION_ROOT}"},
         )
     return receipt
 
