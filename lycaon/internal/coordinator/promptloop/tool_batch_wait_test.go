@@ -363,8 +363,12 @@ func TestNoteRightAfterDispatchPublishes(t *testing.T) {
 		t.Fatalf("parked=%v refused=%d", parked, refusedWaits(history))
 	}
 	note, ok := noteFor(history, "c1")
-	if !ok || strings.Contains(note.Content, "task#1") || !strings.Contains(note.Content, "waiting on it") || note.Grounding == nil || !note.Grounding.Traced {
+	if !ok || note.Content != "Worker started task#1, waiting on it." || note.Grounding == nil || !note.Grounding.Traced {
 		t.Fatalf("note = %+v", note)
+	}
+	cited := note.Grounding.CitedEvidence
+	if len(cited) != 1 || cited[0].Handle != "task#1" || cited[0].Path != "" {
+		t.Fatalf("expected one citation to the pathless dispatch receipt: %+v", cited)
 	}
 }
 
