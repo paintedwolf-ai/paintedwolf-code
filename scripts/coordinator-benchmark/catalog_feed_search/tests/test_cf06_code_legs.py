@@ -94,7 +94,7 @@ class CodeLegControls(unittest.TestCase):
                 def editor(request, body, *, method):
                     requests.append((request, body, method))
                     if body.get("client_id") == "cfs-driver" and method == "POST":
-                        return {"id": "doc", "revision": 2}
+                        return {"id": "doc", "revision": 2, "crdt_update": "opened"}
                     if method == "PUT":
                         self.assertEqual(body["expected_revision"], 2)
                         self.assertEqual(body["content"], draft)
@@ -124,7 +124,8 @@ class CodeLegControls(unittest.TestCase):
                             self.assertIn(token, (projects[origin_project_id] / result).read_text())
                     return ProductSearchAnswer((_hit(result, default_root_id),))
 
-                def decode(encoded):
+                def decode(encoded, *, base_update_b64=""):
+                    self.assertEqual(base_update_b64, "opened" if encoded == "updated" else "")
                     text = "other text" if defect == "wrong draft" and encoded == "reread" else draft
                     return text, "controlled codec", None
 

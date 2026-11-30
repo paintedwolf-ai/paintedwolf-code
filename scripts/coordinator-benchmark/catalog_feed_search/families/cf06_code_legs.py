@@ -48,7 +48,9 @@ def _find_shipped_yjs() -> Path | None:
     return None
 
 
-def _decode_editor_crdt_text(crdt_update_b64: str) -> tuple[str | None, str | None, str | None]:
+def _decode_editor_crdt_text(
+    crdt_update_b64: str, *, base_update_b64: str = "",
+) -> tuple[str | None, str | None, str | None]:
     """Decode base64 Yjs `crdt_update` into UTF-8 draft text using the shipped Yjs codec.
 
     Returns (decoded_text, decoder_origin, error).
@@ -61,12 +63,13 @@ def _decode_editor_crdt_text(crdt_update_b64: str) -> tuple[str | None, str | No
     script = (
         'const Y = require(process.argv[1]);'
         'const doc = new Y.Doc();'
+        'if (process.argv[3]) Y.applyUpdate(doc, new Uint8Array(Buffer.from(process.argv[3], "base64")));'
         'Y.applyUpdate(doc, new Uint8Array(Buffer.from(process.argv[2], "base64")));'
         'process.stdout.write(doc.getText("text").toString());'
         'doc.destroy();'
     )
     proc = subprocess.run(
-        ["node", "-e", script, str(yjs_path), crdt_update_b64],
+        ["node", "-e", script, str(yjs_path), crdt_update_b64, base_update_b64],
         capture_output=True,
         text=True,
         timeout=15,
@@ -360,7 +363,10 @@ def run_s02_sidecar(
             method="POST",
         )
         upd_crdt = str(updated_resp.get("crdt_update") or "")
-        upd_text, upd_origin, upd_err = _decode_editor_crdt_text(upd_crdt)
+        base_crdt = str(opened_resp.get("crdt_update") or "")
+        if not base_crdt:
+            raise RuntimeError("editor open did not return the draft update's base state")
+        upd_text, upd_origin, upd_err = _decode_editor_crdt_text(upd_crdt, base_update_b64=base_crdt)
         reread_crdt = str(reread_resp.get("crdt_update") or "")
         reread_text, reread_origin, reread_err = _decode_editor_crdt_text(reread_crdt)
         disk_after_bytes = draft_file.read_bytes()
