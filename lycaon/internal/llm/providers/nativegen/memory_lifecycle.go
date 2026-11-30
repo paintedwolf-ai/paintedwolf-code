@@ -98,6 +98,9 @@ func (p *Runtime) CancelModelWork(ctx context.Context) error {
 
 func (p *Runtime) publishWaitingForMemory(err error) *Readiness {
 	state := &Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()}
+	if errors.Is(err, ErrMemoryProbe) {
+		state.State = "unavailable"
+	}
 	p.readiness.Store(state)
 	return state
 }
@@ -161,9 +164,13 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 				}
 			}
 		}
-		if p.config.Backend != "mlx" || priority != inference.Foreground || !errors.As(err, &capacity) {
+		probeFailed := errors.Is(err, ErrMemoryProbe)
+		if p.config.Backend != "mlx" || priority != inference.Foreground || (!errors.As(err, &capacity) && !probeFailed) {
 			release()
 			return nil, nil, nil, err
+		}
+		if probeFailed {
+			capacity = &liveLoadError{}
 		}
 		state := p.publishWaitingForMemory(err)
 		release()
@@ -173,6 +180,8 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if err := p.waitForLiveMemory(ctx, prepared.selection, capacity, deadline, warning); err != nil {
 			if errors.Is(err, ErrMemoryPressureTimeout) {
 				p.readiness.CompareAndSwap(state, &Readiness{State: "insufficient_memory", Action: "retry", Detail: err.Error()})
+			} else if errors.Is(err, ErrMemoryProbe) {
+				p.readiness.CompareAndSwap(state, &Readiness{State: "unavailable", Action: "retry", Detail: err.Error()})
 			} else {
 				p.readiness.CompareAndSwap(state, &Readiness{State: "idle", Action: "retry", Detail: err.Error()})
 			}
@@ -192,6 +201,7 @@ func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Se
 	defer ticks.Stop()
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
+	var probeFailures int
 	for {
 		select {
 		case <-ctx.Done():
@@ -210,8 +220,13 @@ func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Se
 			}
 			available, _, err := p.loadBudget(warning, 0)
 			if errors.Is(err, ErrMemoryProbe) {
-				return err
+				probeFailures++
+				if probeFailures >= 3 {
+					return err
+				}
+				continue
 			}
+			probeFailures = 0
 			if err == nil && p.memoryAvailable(capacity, available) {
 				return nil
 			}

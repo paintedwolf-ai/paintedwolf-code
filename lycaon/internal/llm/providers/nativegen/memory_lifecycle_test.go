@@ -259,3 +259,20 @@ func TestForegroundResumesAfterAnotherRuntimeReleasesItsReservation(t *testing.T
 	other.Release()
 	testutil.FailErr(t, "complete after the competing runtime releases memory", <-result)
 }
+
+func TestForegroundResamplesAnUnavailableProbeOutsideTheGate(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	var samples atomic.Uint32
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		if samples.Add(1) <= 2 {
+			return inference.LiveMemory{}, errors.ErrUnsupported
+		}
+		return inference.LiveMemory{AvailableBytes: 3 << 30}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	result, err := provider.Complete(t.Context(), req)
+	testutil.FailErr(t, "complete after the next healthy sample", err)
+	if result.Content != "4" {
+		t.Fatalf("resumed reply %q", result.Content)
+	}
+}
