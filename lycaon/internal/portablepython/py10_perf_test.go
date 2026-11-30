@@ -327,16 +327,9 @@ func TestPY10_PerfAndSizeMatrix(t *testing.T) {
 		t.Fatalf("read workbook.py fixture: %v", err)
 	}
 
-	type workloadSpec struct {
-		name      string
-		setupWS   func(t *testing.T, ws string)
-		code      string
-		script    string
-		artifact  string
-		exportEnv string
-	}
 
-	specs := []workloadSpec{
+
+	specs := []py10WorkloadSpec{
 		{
 			name:    "sympy_solve",
 			setupWS: func(*testing.T, string) {},
@@ -384,70 +377,7 @@ func TestPY10_PerfAndSizeMatrix(t *testing.T) {
 		res := py10WorkloadResult{Name: sp.name}
 
 		runOnce := func(svc *portablepython.Service, kind string, idx int, initMs float64) (py10RunSample, string) {
-			ws := t.TempDir()
-			sp.setupWS(t, ws)
-			roots := []pythondocuments.HostRootConfig{{ID: "ws-py10", Dir: ws}}
-			door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-			req := portablepython.ToolRequest{
-				ExecutionID:  fmt.Sprintf("py10-%s-%s-%d", sp.name, kind, idx),
-				CallID:       fmt.Sprintf("call-%s-%s-%d", sp.name, kind, idx),
-				SessionID:    "sess-py10-perf",
-				Actor:        "coordinator",
-				View:         "primary",
-				Surface:      "implement_investigate",
-				Roots:        roots,
-				MutationDoor: door,
-			}
-			if sp.script != "" {
-				req.RawArgs = map[string]any{"script": sp.script}
-			} else {
-				req.RawArgs = map[string]any{"code": sp.code}
-			}
-			t0 := time.Now()
-			resp, err := svc.ExecuteTool(ctx, req)
-			toolMs := float64(time.Since(t0).Microseconds()) / 1000.0
-			if err != nil {
-				t.Fatalf("%s [%s #%d] error: %v", sp.name, kind, idx, err)
-			}
-			if !resp.CleanCompletion || resp.ExitCode != 0 {
-				t.Fatalf("%s [%s #%d] failed: exit=%d clean=%v stop=%+v stderr=%q", sp.name, kind, idx, resp.ExitCode, resp.CleanCompletion, resp.Stop, resp.Stderr)
-			}
-			if resp.Backend != pythonruntime.BackendNativeAOT {
-				t.Fatalf("%s [%s #%d] expected default backend=%q got %q", sp.name, kind, idx, pythonruntime.BackendNativeAOT, resp.Backend)
-			}
-			artPath := ""
-			if sp.artifact != "" {
-				artPath = filepath.Join(ws, sp.artifact)
-				if _, statErr := os.Stat(artPath); statErr != nil {
-					t.Fatalf("%s [%s #%d] missing expected settled artifact %s: %v", sp.name, kind, idx, sp.artifact, statErr)
-				}
-				if sp.exportEnv != "" && kind == "warm" && idx == warmRunsCount {
-					if dst := strings.TrimSpace(os.Getenv(sp.exportEnv)); dst != "" {
-						if b, rerr := os.ReadFile(artPath); rerr == nil {
-							_ = os.MkdirAll(filepath.Dir(dst), 0o755)
-							_ = os.WriteFile(dst, b, 0o644)
-						}
-					}
-				}
-			}
-			sample := py10RunSample{
-				Kind:              kind,
-				Index:             idx,
-				Backend:           string(resp.Backend),
-				ToolLatencyMs:     toolMs,
-				RuntimeDurationMs: float64(resp.Usage.Duration.Microseconds()) / 1000.0,
-				GuestWork:         resp.Usage.GuestWork,
-				HostWork:          resp.Usage.HostWork,
-				PeakMemoryPages:   resp.Usage.PeakMemoryPages,
-				PeakMemoryBytes:   uint64(resp.Usage.PeakMemoryPages) * wasmPageSizeBytes,
-				CleanCompletion:   resp.CleanCompletion,
-				ExitCode:          resp.ExitCode,
-			}
-			if kind == "cold" {
-				sample.ServiceInitMs = initMs
-				sample.LaunchToFirstResultMs = initMs + toolMs
-			}
-			return sample, artPath
+			return runPY10Sample(ctx, t, svc, sp, kind, idx, warmRunsCount, initMs)
 		}
 
 		// Cold run(s)
@@ -662,4 +592,81 @@ func TestPY10_StalePairAndHostExtensionRefusal(t *testing.T) {
 		}
 		assertFailClosed(t, "host_extension_binary_planted_in_image", dst)
 	})
+}
+
+type py10WorkloadSpec struct {
+	name      string
+	setupWS   func(t *testing.T, ws string)
+	code      string
+	script    string
+	artifact  string
+	exportEnv string
+}
+
+func runPY10Sample(ctx context.Context, t *testing.T, svc *portablepython.Service, sp py10WorkloadSpec, kind string, idx, warmRunsCount int, initMs float64) (py10RunSample, string) {
+	t.Helper()
+	ws := t.TempDir()
+	sp.setupWS(t, ws)
+	roots := []pythondocuments.HostRootConfig{{ID: "ws-py10", Dir: ws}}
+	door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
+	req := portablepython.ToolRequest{
+		ExecutionID:  fmt.Sprintf("py10-%s-%s-%d", sp.name, kind, idx),
+		CallID:       fmt.Sprintf("call-%s-%s-%d", sp.name, kind, idx),
+		SessionID:    "sess-py10-perf",
+		Actor:        "coordinator",
+		View:         "primary",
+		Surface:      "implement_investigate",
+		Roots:        roots,
+		MutationDoor: door,
+	}
+	if sp.script != "" {
+		req.RawArgs = map[string]any{"script": sp.script}
+	} else {
+		req.RawArgs = map[string]any{"code": sp.code}
+	}
+	t0 := time.Now()
+	resp, err := svc.ExecuteTool(ctx, req)
+	toolMs := float64(time.Since(t0).Microseconds()) / 1000.0
+	if err != nil {
+		t.Fatalf("%s [%s #%d] error: %v", sp.name, kind, idx, err)
+	}
+	if !resp.CleanCompletion || resp.ExitCode != 0 {
+		t.Fatalf("%s [%s #%d] failed: exit=%d clean=%v stop=%+v stderr=%q", sp.name, kind, idx, resp.ExitCode, resp.CleanCompletion, resp.Stop, resp.Stderr)
+	}
+	if resp.Backend != pythonruntime.BackendNativeAOT {
+		t.Fatalf("%s [%s #%d] expected default backend=%q got %q", sp.name, kind, idx, pythonruntime.BackendNativeAOT, resp.Backend)
+	}
+	artPath := ""
+	if sp.artifact != "" {
+		artPath = filepath.Join(ws, sp.artifact)
+		if _, statErr := os.Stat(artPath); statErr != nil {
+			t.Fatalf("%s [%s #%d] missing expected settled artifact %s: %v", sp.name, kind, idx, sp.artifact, statErr)
+		}
+		if sp.exportEnv != "" && kind == "warm" && idx == warmRunsCount {
+			if dst := strings.TrimSpace(os.Getenv(sp.exportEnv)); dst != "" {
+				if b, rerr := os.ReadFile(artPath); rerr == nil {
+					_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+					_ = os.WriteFile(dst, b, 0o644)
+				}
+			}
+		}
+	}
+	sample := py10RunSample{
+		Kind:              kind,
+		Index:             idx,
+		Backend:           string(resp.Backend),
+		ToolLatencyMs:     toolMs,
+		RuntimeDurationMs: float64(resp.Usage.Duration.Microseconds()) / 1000.0,
+		GuestWork:         resp.Usage.GuestWork,
+		HostWork:          resp.Usage.HostWork,
+		PeakMemoryPages:   resp.Usage.PeakMemoryPages,
+		PeakMemoryBytes:   uint64(resp.Usage.PeakMemoryPages) * wasmPageSizeBytes,
+		CleanCompletion:   resp.CleanCompletion,
+		ExitCode:          resp.ExitCode,
+	}
+	if kind == "cold" {
+		sample.ServiceInitMs = initMs
+		sample.LaunchToFirstResultMs = initMs + toolMs
+	}
+	return sample, artPath
 }

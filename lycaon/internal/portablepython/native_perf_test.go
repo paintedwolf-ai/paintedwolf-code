@@ -374,6 +374,36 @@ func resolveFixturePath(envKey, relFromRepo string) (string, error) {
 	return "", fmt.Errorf("could not locate %s (set %s)", relFromRepo, envKey)
 }
 
+func summarizeWorkbookRuns(coldRuns, warmRuns []workbookCallRecord) workbookBenchSummary {
+	var coldInits, coldLaunches, coldLatencies, warmLatencies []float64
+	var warmGuestWork, warmHostWork, warmPeakPages, warmPeakBytes []uint64
+	for _, r := range coldRuns {
+		coldInits = append(coldInits, r.ServiceInitMs)
+		coldLaunches = append(coldLaunches, r.LaunchToFirstResultMs)
+		coldLatencies = append(coldLatencies, r.ToolLatencyMs)
+	}
+	for _, r := range warmRuns {
+		warmLatencies = append(warmLatencies, r.ToolLatencyMs)
+		warmGuestWork = append(warmGuestWork, r.GuestWork)
+		warmHostWork = append(warmHostWork, r.HostWork)
+		warmPeakPages = append(warmPeakPages, uint64(r.PeakMemoryPages))
+		warmPeakBytes = append(warmPeakBytes, r.PeakMemoryBytes)
+	}
+
+	return workbookBenchSummary{
+		ColdServiceInitMedianMs:         medianFloat(coldInits),
+		ColdLaunchToFirstResultMedianMs: medianFloat(coldLaunches),
+		ColdToolLatencyMedianMs:         medianFloat(coldLatencies),
+		WarmToolLatencyMedianMs:         medianFloat(warmLatencies),
+		ColdPhasesMedian:                computePhaseMedians(coldRuns),
+		WarmPhasesMedian:                computePhaseMedians(warmRuns),
+		WarmGuestWorkMedian:             medianUint64(warmGuestWork),
+		WarmHostWorkMedian:              medianUint64(warmHostWork),
+		WarmPeakMemoryPagesMedian:       uint32(medianUint64(warmPeakPages)),
+		WarmPeakMemoryBytesMedian:       medianUint64(warmPeakBytes),
+	}
+}
+
 // TestPY06NativePerfWorkbookMatrix runs the PY06 idle-host benchmark matrix:
 // 5 cold calls (each from a freshly constructed Service) followed by 5 warm
 // calls (5 fresh guests on a warm Service), writing structured JSON receipts.
@@ -474,33 +504,7 @@ func TestPY06NativePerfWorkbookMatrix(t *testing.T) {
 		warmRuns = append(warmRuns, rec)
 	}
 
-	var coldInits, coldLaunches, coldLatencies, warmLatencies []float64
-	var warmGuestWork, warmHostWork, warmPeakPages, warmPeakBytes []uint64
-	for _, r := range coldRuns {
-		coldInits = append(coldInits, r.ServiceInitMs)
-		coldLaunches = append(coldLaunches, r.LaunchToFirstResultMs)
-		coldLatencies = append(coldLatencies, r.ToolLatencyMs)
-	}
-	for _, r := range warmRuns {
-		warmLatencies = append(warmLatencies, r.ToolLatencyMs)
-		warmGuestWork = append(warmGuestWork, r.GuestWork)
-		warmHostWork = append(warmHostWork, r.HostWork)
-		warmPeakPages = append(warmPeakPages, uint64(r.PeakMemoryPages))
-		warmPeakBytes = append(warmPeakBytes, r.PeakMemoryBytes)
-	}
-
-	summary := workbookBenchSummary{
-		ColdServiceInitMedianMs:         medianFloat(coldInits),
-		ColdLaunchToFirstResultMedianMs: medianFloat(coldLaunches),
-		ColdToolLatencyMedianMs:         medianFloat(coldLatencies),
-		WarmToolLatencyMedianMs:         medianFloat(warmLatencies),
-		ColdPhasesMedian:                computePhaseMedians(coldRuns),
-		WarmPhasesMedian:                computePhaseMedians(warmRuns),
-		WarmGuestWorkMedian:             medianUint64(warmGuestWork),
-		WarmHostWorkMedian:              medianUint64(warmHostWork),
-		WarmPeakMemoryPagesMedian:       uint32(medianUint64(warmPeakPages)),
-		WarmPeakMemoryBytesMedian:       medianUint64(warmPeakBytes),
-	}
+	summary := summarizeWorkbookRuns(coldRuns, warmRuns)
 
 	binPath := strings.TrimSpace(os.Getenv("PW_PERF_BINARY_PATH"))
 	if binPath == "" {
