@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 type requestLifecycleKey struct{}
@@ -35,6 +36,18 @@ func (t *requestLifecycle) record(ctx context.Context, phase string, attrs ...an
 func lifecycleFromContext(ctx context.Context) *requestLifecycle {
 	trace, _ := ctx.Value(requestLifecycleKey{}).(*requestLifecycle)
 	return trace
+}
+
+// CredentialRootWaitRecorder attaches indexing waits to the existing request lifecycle.
+func CredentialRootWaitRecorder(ctx context.Context) func(tools.CredentialRootWait) {
+	trace := lifecycleFromContext(ctx)
+	if trace == nil {
+		return nil
+	}
+	return func(wait tools.CredentialRootWait) {
+		trace.record(ctx, "root_readiness_wait", "root_id", wait.RootID, "wait_ms", wait.Duration.Milliseconds(),
+			"failed", wait.Failed, "withdrawn", wait.Withdrawn)
+	}
 }
 
 // lifecycleProvider measures preparation as well as transport, without logging payloads.

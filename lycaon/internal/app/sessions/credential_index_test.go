@@ -207,7 +207,7 @@ func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
 	var scans []string
 	index.onScan = func(_, path string) { scans = append(scans, path) }
 	root := index.reconcileRoots(t.Context(), "proj-1", rows)[0]
-	_, err = index.await(t.Context(), root, nil, time.Time{})
+	_, err = index.await(t.Context(), root, nil, time.Time{}, nil)
 	testutil.FailErr(t, "index initial root", err)
 
 	restore := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
@@ -230,7 +230,7 @@ func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
 	}
 
 	restore()
-	_, err = index.await(t.Context(), root, nil, time.Time{})
+	_, err = index.await(t.Context(), root, nil, time.Time{}, nil)
 	testutil.FailErr(t, "settle path and later index event", err)
 	if !slices.Equal(scans, []string{".", ".env.local"}) {
 		t.Fatalf("scans = %v, want only the changed path after admission", scans)

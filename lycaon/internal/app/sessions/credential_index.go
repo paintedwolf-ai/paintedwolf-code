@@ -155,7 +155,7 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 		}
 		replaced := false
 		for _, root := range roots {
-			withdrawn, err := c.index.await(ctx, root, c.index.waitActivity(wait, root), shownAt)
+			withdrawn, err := c.index.await(ctx, root, c.index.waitActivity(wait, root), shownAt, wait.ObserveRootWait)
 			if err != nil {
 				return err
 			}
@@ -222,7 +222,16 @@ func (i *credentialIndex) reconcileRoots(ctx context.Context, projectID string, 
 
 // await blocks until root is current. It reports a withdrawn root so the
 // caller can admit its replacement.
-func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activity *credentialWaitActivity, shownAt time.Time) (bool, error) {
+func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activity *credentialWaitActivity,
+	shownAt time.Time, observe func(tools.CredentialRootWait)) (withdrawn bool, err error) {
+	var started time.Time
+	if observe != nil {
+		defer func() {
+			if !started.IsZero() {
+				observe(tools.CredentialRootWait{RootID: root.id, Duration: i.now().Sub(started), Failed: err != nil, Withdrawn: withdrawn})
+			}
+		}()
+	}
 	var tick <-chan time.Time
 	if activity != nil {
 		tick = i.after(max(0, shownAt.Sub(i.now())))
@@ -252,6 +261,9 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 		}
 		settled := root.settled
 		i.mu.Unlock()
+		if observe != nil && started.IsZero() {
+			started = i.now()
+		}
 		select {
 		case <-ctx.Done():
 			return false, ctx.Err()
@@ -414,10 +426,17 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	defer release()
 	root.directories.Store(0)
 	root.credentialFiles.Store(0)
+	paths := step.paths
 	if step.full {
-		return i.refresh(ctx, root, []string{"."})
+		paths = []string{"."}
 	}
-	return i.refresh(ctx, root, step.paths)
+	started := i.now()
+	err = i.refresh(ctx, root, paths)
+	slog.DebugContext(ctx, "credential index phase", "phase", "credential_build",
+		"project_id", root.projectID, "root_id", root.id, "full", step.full,
+		"build_ms", i.now().Sub(started).Milliseconds(), "failed", err != nil,
+		"directories_visited", root.directories.Load(), "credential_files_read", root.credentialFiles.Load())
+	return err
 }
 
 func eventEpoch(event repochange.Event) repochange.Epoch {
