@@ -224,6 +224,10 @@ func (m *Admission) initializeWorkflowStart(
 	}
 	baselinePosture := m.Controls.BaselinePosture(ctx, m.Controls.RootRun(ctx, active), sess.Posture)
 	vars := runstate.InitializeRequestVars(nil, manifest.Request, req.Request, activationOnly)
+	if state, ok := runstate.RequestStateFromVars(vars); ok && state.Text != "" {
+		storedText := m.Requests.ScreenRequest(ctx, sess.ID, state.Text)
+		vars = runstate.SetRequestState(vars, manifest.Request, state.Status, storedText, state.Source, state.Sequence, runstate.RequestPhaseActive(vars))
+	}
 	if !runstate.RequestPending(vars) {
 		vars, err = m.Phases.InitializeVars(ctx, sess, run, manifest, vars)
 		if err != nil {

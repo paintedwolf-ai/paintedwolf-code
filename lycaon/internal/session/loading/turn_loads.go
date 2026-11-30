@@ -57,6 +57,7 @@ func (m *Service) Decider() decide.Decider {
 type Decision struct {
 	host       promptunit.Host
 	state      turnload.State
+	storedUser string
 	floor      []string
 	loadable   []string
 	decision   turnload.Decision
@@ -203,6 +204,10 @@ func (m *Service) Begin(
 		Attachments:     attachmentKinds(in),
 		Loaded:          neededForTurn(m.Ledger.Needed(sessionID), history, epoch),
 	}
+	decision.storedUser = decision.state.User
+	if m.screenText != nil {
+		decision.storedUser = turnload.BoundUser(m.screenText(ctx, sessionID, text), catalog.State.UserTextChars)
+	}
 	finishDeciding := m.beginDeciding(ctx, sess, sessionID, api.TurnLoadTriggerTurn, "")
 	m.decideTurn(ctx, sess, profileID, text, decision, candidates)
 	finishDeciding()
@@ -274,12 +279,14 @@ func (m *Service) Finish(ctx context.Context, sess *api.Session, sessionID strin
 // and the candidates the turn offered it, so a later label reads against the
 // options the host actually had.
 func (d *Decision) receipt() store.TurnLoadReceipt {
+	state := d.state
+	state.User = d.storedUser
 	receipt := store.TurnLoadReceipt{
 		Trigger:         store.TurnLoadTriggerTurn,
 		SurfaceID:       d.state.Surface,
 		Engine:          transcript.EngineLabel(d.decision.Engine, d.ranking.Engine),
 		CatalogRevision: d.revision,
-		StateJSON:       marshalJSON(d.state),
+		StateJSON:       marshalJSON(state),
 		Decisions: marshalJSON(map[string]any{
 			"turn": d.decision, "skills": d.ranking, "preloaded_skill": preloadIdentity(d.preload), "floor": d.floor, "boundary": d.opening.Boundary,
 			"candidates": map[string][]string{"loadable": append([]string{}, d.loadable...)},
