@@ -123,18 +123,6 @@ func ParseImageManifest(data []byte) (ImageManifest, error) {
 	return manifest, nil
 }
 
-// MarshalImageManifest validates and encodes an ImageManifest as indented JSON.
-func MarshalImageManifest(m ImageManifest) ([]byte, error) {
-	if err := m.Validate(); err != nil {
-		return nil, err
-	}
-	data, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("encode image manifest: %w", err)
-	}
-	return append(data, '\n'), nil
-}
-
 // Validate checks structural completeness and uniqueness invariants on the manifest.
 func (m ImageManifest) Validate() error {
 	if m.SchemaVersion != ImageManifestSchemaVersion {

@@ -1,6 +1,8 @@
 package pythoncatalog
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -494,4 +496,16 @@ func TestLaunchCatalogReturnsIndependentRecords(t *testing.T) {
 			t.Fatal("mutating a PY11 example changed the shipped catalog")
 		}
 	}
+}
+
+// MarshalImageManifest validates and encodes an ImageManifest as indented JSON.
+func MarshalImageManifest(m ImageManifest) ([]byte, error) {
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode image manifest: %w", err)
+	}
+	return append(data, '\n'), nil
 }
