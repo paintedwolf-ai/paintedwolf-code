@@ -82,11 +82,14 @@ func (o *output) mapStdin(ctx context.Context, input io.Reader, memory *toolcont
 	o.projection = commandprogram.NewInputProjection(ctx, input, memory)
 	defer func() { o.projection = nil }()
 	err := run()
-	if err == nil {
-		err = o.flush()
+	if err != nil && !errors.Is(err, commandprogram.ErrConsumerClosed) {
+		return err
 	}
-	if err == nil {
-		err = o.projection.Record(o.mappings)
+	if flushErr := o.flush(); flushErr != nil {
+		return flushErr
+	}
+	if projectionErr := o.projection.Record(o.mappings); projectionErr != nil {
+		return projectionErr
 	}
 	return err
 }
