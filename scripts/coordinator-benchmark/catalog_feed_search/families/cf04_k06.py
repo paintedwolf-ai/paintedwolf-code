@@ -382,17 +382,20 @@ def _verify_k06_scenario(
             }
         )
     else:
-        for line in export_http.body_text.splitlines():
+        for line_number, line in enumerate(export_http.body_text.splitlines(), start=1):
             line = line.strip()
             if not line:
                 continue
             try:
                 row = json.loads(line)
             except ValueError:
+                defects.append({"code": "export_invalid_jsonl", "line": line_number})
                 continue
             if isinstance(row, dict) and row.get("root_id"):
                 export_root_ids.add(str(row["root_id"]))
-        if export_root_ids and not export_root_ids.issubset(set(initial_ids)):
+        if not export_root_ids:
+            defects.append({"code": "export_root_evidence_missing", "token": search_token})
+        elif not export_root_ids.issubset(set(initial_ids)):
             defects.append(
                 {
                     "code": "export_unknown_root_id",
