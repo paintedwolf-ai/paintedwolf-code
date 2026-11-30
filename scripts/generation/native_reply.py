@@ -59,6 +59,7 @@ def main():
     parser.add_argument("--artifact-id", required=True)
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--masking", choices=("on", "off", "both"), default="both")
     args = parser.parse_args()
     settings = json.loads((args.model / "generation_config.json").read_text())
     tokenizer = Tokenizer.from_file(str(args.model / "tokenizer.json"))
@@ -78,7 +79,7 @@ def main():
         with args.output.open("x") as output:
             for seed in args.seeds:
                 for name, fixture in fixtures:
-                    for masked in (True, False):
+                    for masked in {"on": (True,), "off": (False,), "both": (True, False)}[args.masking]:
                         client.call("clear_prefix")
                         for mode in ("cold", "cached"):
                             request_id += 1

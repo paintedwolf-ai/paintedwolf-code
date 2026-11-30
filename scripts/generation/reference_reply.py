@@ -14,19 +14,8 @@ import numpy as np
 from mlx_lm.utils import load_model
 from tokenizers import Tokenizer
 
+from native_reply import periodic_tail
 from reference_logits import evaluate
-
-
-def cycle(tokens):
-    if len(tokens) < 64:
-        return False
-    tail = tokens[-64:]
-    if any(tail[size:] == tail[:-size] for size in range(1, 17)):
-        return True
-    if len(tokens) < 512 or len(tokens) % 32:
-        return False
-    tail = tokens[-512:]
-    return any(tail[size:] == tail[:-size] for size in range(17, 129))
 
 
 def frame(stream, payload):
@@ -53,7 +42,7 @@ def sample(model, cache, logits, tokenizer, bench, directory, contract, settings
                 if token in settings["eos_token_id"]:
                     stop = "eos"
                     break
-                if cycle(result):
+                if periodic_tail(result):
                     stop = "harness_periodic_tail"
                     break
                 logits = model(mx.array([[token]]), cache=cache)
@@ -75,6 +64,8 @@ def main():
     parser.add_argument("--sampler", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--memory-limit", type=int, required=True)
+    parser.add_argument("--modes", choices=("cold", "cached"), nargs="+", default=["cold", "cached"])
+    parser.add_argument("--masking", choices=("on", "off", "both"), default="both")
     args = parser.parse_args()
     mx.set_memory_limit(args.memory_limit)
     mx.set_wired_limit(0)
@@ -90,14 +81,18 @@ def main():
             boundary = fixture["checkpoint_tokens"]
             cache = make_prompt_cache(model)
             evaluate(model, cache, tokens[:boundary], 128)
-            logits = evaluate(model, cache, tokens[boundary:], 128)
-            mx.eval(logits)
-            for masked in (True, False):
-                for seed in args.seeds:
-                    contract = dict(fixture["output_contract"], allow_thought=not masked)
-                    trial = sample(model, copy.deepcopy(cache), logits, tokenizer, args.sampler,
-                                   args.model, contract, settings, seed, 16384)
-                    print(json.dumps(dict(case=file.stem, seed=seed, masked=masked, **trial)), file=out, flush=True)
+            saved = copy.deepcopy(cache) if "cached" in args.modes else None
+            for mode in args.modes:
+                active = cache if mode == "cold" else saved
+                logits = evaluate(model, active, tokens[boundary:], 128)
+                mx.eval(logits)
+                for masked in {"on": (True,), "off": (False,), "both": (True, False)}[args.masking]:
+                    for seed in args.seeds:
+                        contract = dict(fixture["output_contract"], allow_thought=not masked)
+                        trial = sample(model, copy.deepcopy(active), logits, tokenizer, args.sampler,
+                                       args.model, contract, settings, seed, 16384)
+                        print(json.dumps(dict(case=file.stem, mode=mode, seed=seed, masked=masked,
+                                              **trial)), file=out, flush=True)
             mx.clear_cache()
 
 
