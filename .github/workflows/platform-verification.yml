@@ -97,6 +97,7 @@ jobs:
         timeout-minutes: 15
         env:
           LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_QUAL_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
           PW_REQUIRE_NATIVE_QUAL: '1'
         run: |
           ./task test:digest -- ./internal/app/execution ./test/contract/portablepython \
