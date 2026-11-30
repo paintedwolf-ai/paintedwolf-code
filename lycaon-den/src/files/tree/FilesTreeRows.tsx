@@ -77,6 +77,8 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
           {props.row.message}
         </p>
       );
+    case "section-gap":
+      return null;
     case "outside-section":
       return (
         <h3 class="den-files-tree__section" data-testid="files-tree-outside-section">
