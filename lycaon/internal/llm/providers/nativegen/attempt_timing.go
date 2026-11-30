@@ -22,8 +22,9 @@ type attemptTiming struct {
 }
 
 type attemptSettlement struct {
-	outcome    string
-	stopReason string
+	outcome            string
+	stopReason         string
+	truncatedToolState string
 }
 
 func terminalOutputOutcome(err error) string {
@@ -60,6 +61,9 @@ func (t attemptTiming) log(ctx context.Context, callID string, cursor *progressC
 		slog.Int64("ensure_loaded_ms", t.loaded.Sub(t.acquired).Milliseconds()),
 		slog.Int64("prompt_setup_ms", t.begun.Sub(t.loaded).Milliseconds()),
 		slog.Int64("advance_ms", done.Sub(t.begun).Milliseconds()),
+	}
+	if settlement.truncatedToolState != "" {
+		fields = append(fields, slog.String("truncated_tool_state", settlement.truncatedToolState))
 	}
 	if settlement.stopReason != "" {
 		fields = append(fields, slog.String("stop_reason", settlement.stopReason))

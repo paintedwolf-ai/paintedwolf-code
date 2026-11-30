@@ -168,11 +168,15 @@ func runtimeFixtureProgress(active beginRequest, method string, generated, reuse
 			stop = &value
 		}
 	}
-	if method == "advance" && (fault == "buffered_then_orphan" || fault == "buffered_then_cap") {
+	if method == "advance" && (fault == "buffered_then_orphan" || fault == "buffered_then_cap" || fault == "capped_quoted_arg") {
 		ids := []uint32{48, 500, 49, 101}
 		texts := []string{"<|tool_call>", "call:read{}", "<tool_call|>", "<channel|>"}
 		if fault == "buffered_then_cap" {
-			ids[3], texts[3] = 100, "<|channel>"
+			ids[3], texts[3] = 48, "<|tool_call>"
+		}
+		if fault == "capped_quoted_arg" {
+			ids = []uint32{48, 500, 52, 500}
+			texts = []string{"<|tool_call>", "call:read{path:", `<|"|>`, "private argument"}
 		}
 		value := ids[generated-1]
 		token, text, stop = &value, texts[generated-1], nil
