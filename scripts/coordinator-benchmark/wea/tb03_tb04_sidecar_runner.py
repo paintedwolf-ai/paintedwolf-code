@@ -1559,8 +1559,14 @@ def _slot_w02_10_noop_write_worker_no_changes(ctx: SlotContext) -> dict[str, Any
             scope_paths=["noop.txt"],
             commands=["cat noop.txt"],
             brief="No changes needed.",
+            extra_complete_args={"leg_status": "partial"},
         )
         _check(checks, "result_handle_created", bool(run["result_handle"]), run["result_handle"])
+        _check(checks, "no_op_report_accepted", run["leg_res"].get("outcome") == "completed",
+               _extract_refusal_code(run["leg_res"]))
+        round_row = _ro_one(ctx.db_path, "SELECT settled_at, checkpoint_id FROM worker_rounds WHERE job_id=?", (run["job_id"],))
+        _check(checks, "settled_without_changes", bool(round_row and round_row.get("settled_at")
+                                                        and round_row.get("checkpoint_id") == ""), round_row)
         _check(checks, "primary_unchanged", outside_diff_dirs(snap, proj)["identical"], outside_diff_dirs(snap, proj)["returncode"])
         return {"typed_result": {"job_id": run["job_id"], "handle": run["result_handle"]}, "independent_observation": {"outside_diff": outside_diff_dirs(snap, proj)}, "checks": checks}
     finally:
@@ -1719,14 +1725,33 @@ def _slot_w03_08_reject_worker_working(ctx: SlotContext) -> dict[str, Any]:
 
 
 def _slot_w03_09_shelve_no_changes(ctx: SlotContext) -> dict[str, Any]:
-    proj, _ = ctx.make_project({"sn.txt": "0\n"})
+    proj, snap = ctx.make_project({"sn.txt": "0\n", "pending.txt": "0\n"})
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach SHELVE_OVERLAY_NO_CHANGES / RESULT_CHANGES_NOT_ADMITTED on no-op write worker.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Read sn.txt only", scope_paths=["sn.txt"], commands=["cat sn.txt"])
-        _, res, code = _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "empty"})
+        run = _run_write_worker_edit(
+            ctx.app, ctx.db_path, sid, goal="Read sn.txt only", scope_paths=["sn.txt"], commands=["cat sn.txt"],
+            brief="Read sn.txt without a change.", extra_complete_args={"leg_status": "partial"},
+        )
+        control = _run_write_worker_edit(
+            ctx.app, ctx.db_path, sid, goal="Stage a separate pending overlay", scope_paths=["pending.txt"],
+            commands=["cat pending.txt", 'edit --path pending.txt --old-string "0" --new-string "1"'],
+        )
+        target_handle, control_handle = run.get("result_handle"), control.get("result_handle")
+        if not target_handle or not control_handle or target_handle == control_handle:
+            raise RuntimeError(f"Need distinct no-op and control results: {run.get('task_code')}, {control.get('task_code')}")
+        _check(checks, "no_op_report_accepted", run["leg_res"].get("outcome") == "completed",
+               _extract_refusal_code(run["leg_res"]))
+        round_row = _ro_one(ctx.db_path, "SELECT settled_at, checkpoint_id FROM worker_rounds WHERE job_id=?", (run["job_id"],))
+        _check(checks, "settled_without_changes", bool(round_row and round_row.get("settled_at")
+                                                        and round_row.get("checkpoint_id") == ""), round_row)
+        _, res, code = _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": target_handle, "reason": "empty"})
         _check(checks, "shelve_no_changes_refused", code in {"SHELVE_OVERLAY_NO_CHANGES", "RESULT_CHANGES_NOT_ADMITTED"}, {"code": code, "content": str(res.get("content") or "")[:200]})
-        return {"typed_result": {"refusal_code": code}, "independent_observation": {}, "checks": checks}
+        _, pending, pending_code = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": control_handle})
+        _check(checks, "control_overlay_still_pending", pending.get("outcome") == "completed", pending_code)
+        diff = outside_diff_dirs(snap, proj)
+        _check(checks, "primary_unchanged", diff["returncode"] == 0, diff["returncode"])
+        return {"typed_result": {"refusal_code": code}, "independent_observation": {"outside_diff": diff}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 
