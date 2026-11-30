@@ -73,6 +73,19 @@ describe("transcript-items", () => {
     ]);
   });
 
+  it("shows the truncation notice after reloading a withdrawn partial reply", () => {
+    const notice = "The model reply reached the output token limit on both attempts before the reply was complete.";
+    const messages = [
+      { id: "partial", role: "assistant", origin: "model", content: "An unfinished sentence",
+        kind: "draft", draft_status: "withdrawn", visibility: "internal", created_at: "t1" },
+      { id: "terminal", role: "assistant", origin: "host", content: notice,
+        visibility: "transcript", created_at: "t2" },
+    ] as Message[];
+    const items = messagesToTranscriptItems(messages);
+    expect(items.map((item) => item.key)).toEqual(["terminal"]);
+    expect(items[0]).toMatchObject({ kind: "assistant", text: notice });
+  });
+
   it("does not render tool calls from a withdrawn proposal", () => {
     const messages = [
       { id: "u1", role: "user", content: "go", created_at: "t1" },
