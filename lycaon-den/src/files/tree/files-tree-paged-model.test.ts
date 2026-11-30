@@ -91,12 +91,16 @@ it("heads the chat's locations with one section row at the host's outside start"
   const model = buildPagedTreeModel([...roots, { id: "location", label: "notes" }], 4, [outsideFrame],
     [{ rootId: "root", dir: ".", naming: "file", createError: null }]);
   const kinds = Array.from({ length: model.length }, (_, index) => model.rowAt(index)?.kind);
-  expect(kinds).toEqual(["entry", "naming", "entry", "outside-section", "entry", "entry"]);
-  expect(model.indexOfEntry("location", ".")).toBe(4);
-  expect(model.nextEntryIndex(2, 1)).toBe(4);
-  expect(model.nextEntryIndex(4, -1)).toBe(2);
+  expect(kinds).toEqual(["entry", "naming", "entry", "section-gap", "outside-section", "entry", "entry"]);
+  expect(model.indexOfEntry("location", ".")).toBe(5);
+  expect(model.nextEntryIndex(2, 1)).toBe(5);
+  expect(model.nextEntryIndex(5, -1)).toBe(2);
   expect(model.chainAt(3)).toEqual([]);
-  expect(model.chainAt(5).map(item => item.displayIndex)).toEqual([4]);
+  expect(model.chainAt(4)).toEqual([]);
+  expect(model.chainAt(6).map(item => item.displayIndex)).toEqual([5]);
+
+  const outsideOnly = buildPagedTreeModel([], 2, [{ ...frame(0, rows.slice(2)), outside_start: 0 }]);
+  expect(outsideOnly.rowAt(0)?.kind).toBe("outside-section");
 
   const none = buildPagedTreeModel(roots, 2, [{ ...frame(0, rows.slice(0, 2)), extent: { rows: 2, complete: true }, ancestors: [] }]);
   expect(Array.from({ length: none.length }, (_, index) => none.rowAt(index)?.kind)).not.toContain("outside-section");

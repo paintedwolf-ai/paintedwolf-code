@@ -77,12 +77,13 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
           {props.row.message}
         </p>
       );
+    case "section-gap":
+      return null;
     case "outside-section":
       return (
-        <p class="den-files-tree__section" data-testid="files-tree-outside-section"
-          style={{ "padding-left": treeIndent(props.row.depth, ctx.fold()) }}>
-          Outside project
-        </p>
+        <h3 class="den-files-tree__section" data-testid="files-tree-outside-section">
+          <span class="truncate">Outside project</span>
+        </h3>
       );
   }
 }
