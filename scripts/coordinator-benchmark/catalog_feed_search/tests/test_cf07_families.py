@@ -438,6 +438,8 @@ class TestCF07G02Controls(unittest.TestCase):
                           "probes_run": 1, "inventory_entries": 100, "entries_examined": 100}
                 if command == "repo-map --path tree_020":
                     report["snapshot"] = [{"path": "tree_020/.paintedwolf/unexpected"}]
+                elif project == 4:
+                    report["snapshot"] = [{"path": ".github/workflows/ci.yml"}, {"path": "src/visible.go"}]
                 gaps = ("catalog_bounded",) if path == "tree_001" else ()
                 return _make_call(tool_name=tool, stdout=json.dumps(report), declared_gaps=gaps)
 
@@ -456,6 +458,7 @@ class TestCF07G02Controls(unittest.TestCase):
         self.assertEqual(report["declared_gap_samples"][0]["instance"], 1)
         self.assertEqual(report["defects"][0]["selector"]["instance_index"], 20)
         self.assertEqual(len(report["edges"]), 4)
+        self.assertEqual(report["edges"][2]["evaluation"]["verdict"], "PASS")
         self.assertEqual(report["edges"][-1]["repomap_cmd"], "repo-map --depth 1")
 
     def test_g02_rejects_equal_but_wrong_inventories_and_boundary_or_exclusion_leaks(self) -> None:

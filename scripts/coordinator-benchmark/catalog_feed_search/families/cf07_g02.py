@@ -266,7 +266,7 @@ def run_g02_sidecar(
                 ref_entries = reference_walk(
                     tree_dir,
                     boundary_config=boundary_config,
-                    include_hidden=False,
+                    include_hidden=True,
                     agent_exclusions=(".paintedwolf", ".paintedwolf/**"),
                     prune_nested_checkouts=True,
                 )
@@ -328,6 +328,7 @@ def run_g02_sidecar(
                 "G02-edge-paintedwolf-exclusion",
                 (
                     TreeEntrySpec("src/visible.go", "file", b"package visible\n"),
+                    TreeEntrySpec(".github/workflows/ci.yml", "file", b"name: ci\n"),
                     TreeEntrySpec(".paintedwolf/policy.yaml", "file", b"rules: []\n"),
                 ),
                 "repo-map",
@@ -349,7 +350,7 @@ def run_g02_sidecar(
             ref_entries = reference_walk(
                 edir,
                 boundary_config=boundary_config,
-                include_hidden=False,
+                include_hidden=True,
                 agent_exclusions=(".paintedwolf", ".paintedwolf/**"),
                 prune_nested_checkouts=True,
             )
