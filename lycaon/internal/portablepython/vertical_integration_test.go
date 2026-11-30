@@ -492,6 +492,8 @@ print("EVIDENCE_RUN_OK")
 		t.Fatalf("expected clean exit 0, got exit=%d clean=%v stderr=%q stop=%+v", resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Stop)
 	}
 
+	assertAdmittedDocumentParents(t, resp)
+
 	ledger := pythonevidence.NewExecutionLedger(pythonevidence.ExecutionRecord{
 		ExecutionID:     resp.ExecutionID,
 		CallID:          "call-evidence-e2e",
@@ -908,5 +910,39 @@ requests.get(sys.argv[1])
 	}
 	if resp.Stop == nil || resp.Stop.Code != pythonruntime.StopEffectNotAllowed {
 		t.Fatalf("expected StopEffectNotAllowed, got %+v", resp.Stop)
+	}
+}
+
+func assertAdmittedDocumentParents(t *testing.T, resp *portablepython.ToolResponse) {
+	t.Helper()
+	pathsByOpen := make(map[string]string)
+	for _, admission := range resp.AdmissionEvidence.Admissions() {
+		if admission.Operation == "open" && admission.Decision == pythonruntime.DecisionAllow {
+			pathsByOpen[admission.OperationID] = admission.AuthoritativeTarget.RelPath
+		}
+	}
+	for _, read := range resp.DocumentEvidence.Reads() {
+		if read.Target.RelPath == "report.txt" && pathsByOpen[read.ParentOperationID] != "report.txt" {
+			t.Fatalf("read %s did not retain its admitted open %q", read.OperationID, read.ParentOperationID)
+		}
+	}
+	for _, publication := range resp.DocumentEvidence.Publications() {
+		if pathsByOpen[publication.ParentOperationID] != publication.Target.RelPath {
+			t.Fatalf("publication %s did not retain its admitted open %q", publication.OperationID, publication.ParentOperationID)
+		}
+	}
+	if resp.EvidenceSummary == nil || len(resp.EvidenceSummary.PublishedDiffs) != 1 {
+		t.Fatalf("published diff missing from live activity: %+v", resp.EvidenceSummary)
+	}
+	for _, group := range resp.EvidenceSummary.ReadGroups {
+		for _, member := range group.Members {
+			if member.Target.RelPath == "report.txt" && pathsByOpen[member.ParentOperationID] != "report.txt" {
+				t.Fatalf("projected read %s did not retain its admitted open %q", member.OperationID, member.ParentOperationID)
+			}
+		}
+	}
+	projected := resp.EvidenceSummary.PublishedDiffs[0]
+	if pathsByOpen[projected.ParentOperationID] != projected.Target.RelPath {
+		t.Fatalf("projected publication did not retain its admitted open: %+v", projected)
 	}
 }

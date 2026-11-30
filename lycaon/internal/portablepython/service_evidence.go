@@ -1,6 +1,7 @@
 package portablepython
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -152,11 +153,11 @@ func (s *Service) finalizeResponse(
 			_ = ledger.RecordDocumentRead(r, parentOpID, witnesses, nil, nil)
 		}
 		for _, ev := range memDoc.OverlayEvents() {
-			_ = ledger.RecordOverlayEvent(ev, parentOpID, nil, nil)
+			_ = ledger.RecordOverlayEvent(ev, cmp.Or(ev.ParentOperationID, parentOpID), nil, nil)
 		}
 		for i, pub := range memDoc.Publications() {
 			pubID := fmt.Sprintf("pub-%s-%d", resp.ExecutionID, i+1)
-			_ = ledger.RecordPublication(pub, parentOpID, pubID, pythonevidence.AttributionPythonWorkspacePublication, nil, nil)
+			_ = ledger.RecordPublication(pub, cmp.Or(pub.ParentOperationID, parentOpID), pubID, pythonevidence.AttributionPythonWorkspacePublication, nil, nil)
 		}
 	}
 

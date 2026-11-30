@@ -243,6 +243,29 @@ func NewWorkspaceSysFS(cfg WorkspaceSysFSConfig) *WorkspaceSysFS {
 	}
 }
 
+type parentOpIDContextKey struct{}
+
+// WithParentOperationID binds the originating reached-operation ID from the
+// single admission owner (PY02's WorkspaceSysFS) onto ctx so child document
+// reads, overlay events, and settlement publications link back to their
+// originating syscall admission record.
+func WithParentOperationID(ctx context.Context, opID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, parentOpIDContextKey{}, opID)
+}
+
+// ParentOperationID extracts the originating reached-operation ID from ctx,
+// or returns the empty string if none is bound.
+func ParentOperationID(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(parentOpIDContextKey{}).(string)
+	return v
+}
+
 func (w *WorkspaceSysFS) admit(family EffectFamily, operation, relPath string, args map[string]any) (string, experimentalsys.Errno) {
 	if w.latch != nil && w.latch.Stopped() {
 		return "", experimentalsys.EACCES
@@ -313,13 +336,12 @@ func (w *WorkspaceSysFS) admit(family EffectFamily, operation, relPath string, a
 	}
 }
 
-func (w *WorkspaceSysFS) recordOutcome(opID string, errno Errno, bytes int64, hostWork uint64) {
+func (w *WorkspaceSysFS) recordOutcome(opID string, errno Errno) {
 	if w.observer != nil && opID != "" {
 		w.observer.RecordOutcome(w.ctx, opID, OperationOutcome{
 			Succeeded:        errno == ErrnoSuccess,
 			Errno:            errno,
-			BytesTransferred: bytes,
-			HostWorkCharged:  hostWork,
+			HostWorkCharged:  1,
 		})
 	}
 }
@@ -342,12 +364,12 @@ func (w *WorkspaceSysFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 		return nil, sysErr
 	}
 
-	gf, errno := w.adapter.Open(w.ctx, OpenRequest{
+	gf, errno := w.adapter.Open(WithParentOperationID(w.ctx, opID), OpenRequest{
 		Path:  rel,
 		Flags: openFlags,
 		Mode:  perm,
 	})
-	w.recordOutcome(opID, errno, 0, 1)
+	w.recordOutcome(opID, errno)
 	if errno != ErrnoSuccess {
 		return nil, ErrnoToSys(errno)
 	}
@@ -375,7 +397,7 @@ func (w *WorkspaceSysFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
 		return sys.Stat_t{}, sysErr
 	}
 	st, errno := w.adapter.Stat(w.ctx, rel)
-	w.recordOutcome(opID, errno, 0, 1)
+	w.recordOutcome(opID, errno)
 	if errno != ErrnoSuccess {
 		return sys.Stat_t{}, ErrnoToSys(errno)
 	}
@@ -393,7 +415,7 @@ func (w *WorkspaceSysFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
 		return sys.Stat_t{}, sysErr
 	}
 	st, errno := w.adapter.Lstat(w.ctx, rel)
-	w.recordOutcome(opID, errno, 0, 1)
+	w.recordOutcome(opID, errno)
 	if errno != ErrnoSuccess {
 		return sys.Stat_t{}, ErrnoToSys(errno)
 	}
@@ -410,8 +432,8 @@ func (w *WorkspaceSysFS) Mkdir(p string, perm fs.FileMode) experimentalsys.Errno
 	if sysErr != 0 {
 		return sysErr
 	}
-	errno := w.adapter.Mkdir(w.ctx, rel, perm)
-	w.recordOutcome(opID, errno, 0, 1)
+	errno := w.adapter.Mkdir(WithParentOperationID(w.ctx, opID), rel, perm)
+	w.recordOutcome(opID, errno)
 	return ErrnoToSys(errno)
 }
 
@@ -425,8 +447,8 @@ func (w *WorkspaceSysFS) Unlink(p string) experimentalsys.Errno {
 	if sysErr != 0 {
 		return sysErr
 	}
-	errno := w.adapter.Unlink(w.ctx, rel)
-	w.recordOutcome(opID, errno, 0, 1)
+	errno := w.adapter.Unlink(WithParentOperationID(w.ctx, opID), rel)
+	w.recordOutcome(opID, errno)
 	return ErrnoToSys(errno)
 }
 
@@ -440,8 +462,8 @@ func (w *WorkspaceSysFS) Rmdir(p string) experimentalsys.Errno {
 	if sysErr != 0 {
 		return sysErr
 	}
-	errno := w.adapter.Rmdir(w.ctx, rel)
-	w.recordOutcome(opID, errno, 0, 1)
+	errno := w.adapter.Rmdir(WithParentOperationID(w.ctx, opID), rel)
+	w.recordOutcome(opID, errno)
 	return ErrnoToSys(errno)
 }
 
@@ -458,8 +480,8 @@ func (w *WorkspaceSysFS) RenameErrno(from, to string) Errno {
 	if sysErr != 0 {
 		return SysToErrno(sysErr)
 	}
-	errno := w.adapter.Rename(w.ctx, relFrom, relTo)
-	w.recordOutcome(opID, errno, 0, 1)
+	errno := w.adapter.Rename(WithParentOperationID(w.ctx, opID), relFrom, relTo)
+	w.recordOutcome(opID, errno)
 	return errno
 }
 
@@ -482,7 +504,7 @@ func (w *WorkspaceSysFS) Readlink(p string) (string, experimentalsys.Errno) {
 		return "", sysErr
 	}
 	target, errno := w.adapter.Readlink(w.ctx, rel)
-	w.recordOutcome(opID, errno, 0, 1)
+	w.recordOutcome(opID, errno)
 	return target, ErrnoToSys(errno)
 }
 
@@ -660,7 +682,7 @@ func (f *workspaceSysFile) Readdir(n int) ([]experimentalsys.Dirent, experimenta
 			return nil, sysErr
 		}
 		entries, errno := f.fs.adapter.ReadDir(f.fs.ctx, f.relPath)
-		f.fs.recordOutcome(opID, errno, 0, 1)
+		f.fs.recordOutcome(opID, errno)
 		if errno != ErrnoSuccess {
 			return nil, ErrnoToSys(errno)
 		}

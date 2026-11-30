@@ -54,7 +54,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		return report, nil
 	}
 
-	settleParentOpID := ParentOperationID(ctx)
+	settleParentOpID := pythonruntime.ParentOperationID(ctx)
 	for _, m := range mutations {
 		res, baseRev, err := a.publishOne(ctx, m)
 		parentOpID := settleParentOpID
@@ -278,9 +278,10 @@ func (a *OverlayAdapter) pinnedBase(target pythonruntime.CanonicalTarget) Docume
 		return pin.BaseRevision
 	}
 	return DocumentRevision{
-		RootID: target.RootID,
-		Branch: target.Branch,
-		Absent: true,
+		RootID:     target.RootID,
+		Branch:     target.Branch,
+		DocumentID: target.DocumentID,
+		Absent:     true,
 	}
 }
 
