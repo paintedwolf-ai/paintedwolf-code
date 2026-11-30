@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/modelstore"
@@ -44,6 +46,17 @@ func (p *rpcProcess) settledPhase(method string, target any) {
 	}
 }
 
+// A shutdown denied device admission has sent no command. A child that
+// already synchronized its last step can be retired intentionally at the
+// host deadline. Interrupted device work still requires repair.
+func (p *rpcProcess) retireIdleBeforeDispatch() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.phase == "idle" && !p.exited && p.cmd.Process.Kill() == nil {
+		p.phase = "idle_retirement"
+	}
+}
+
 // cancelKill records an intentional cancellation before terminating the child.
 func (p *rpcProcess) cancelKill(err error) {
 	p.mu.Lock()
@@ -69,7 +82,9 @@ func (p *rpcProcess) reap() {
 	defer p.mu.Unlock()
 	p.exited = true
 	if p.attempt != nil {
-		if p.gpuStarted && !p.canceled && (p.phase != "shutdown" || waitErr != nil) {
+		status, ok := p.cmd.ProcessState.Sys().(syscall.WaitStatus)
+		retiredIdle := p.phase == "idle_retirement" && ok && status.Signaled() && status.Signal() == os.Kill
+		if p.gpuStarted && !p.canceled && !retiredIdle && (p.phase != "shutdown" || waitErr != nil) {
 			p.exitErr = errors.Join(fmt.Errorf("native generation interrupted during %s: %w", p.phase, modelstore.ErrInterruptedMLXRuntime), p.attempt.Interrupt())
 		} else {
 			p.exitErr = p.attempt.Close()

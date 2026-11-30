@@ -108,7 +108,10 @@ func (p *rpcProcess) retain(reservations ...*inference.Reservation) error {
 func (p *rpcProcess) kill()  { _ = p.cmd.Process.Kill() }
 func (p *rpcProcess) close() { p.kill(); <-p.done }
 
-const modelShutdownTimeout = 2 * time.Second
+// The total shutdown bound includes waiting for other work on the device.
+// Once admitted, a stalled native shutdown still gets only two seconds.
+const modelShutdownTimeout = 10 * time.Second
+const nativeShutdownTimeout = 2 * time.Second
 
 func (p *rpcProcess) shutdown(ctx context.Context) error {
 	err := p.call(ctx, command{Method: "shutdown"}, "shutdown", inference.Foreground, true, nil)
@@ -163,6 +166,9 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		}
 		permit, err := p.device.Acquire(ctx, inference.Work{Owner: p.owner, Generation: p.generation, Priority: priority, Step: request.Method})
 		if err != nil {
+			if request.Method == "shutdown" {
+				p.retireIdleBeforeDispatch()
+			}
 			return err
 		}
 		defer permit.Complete()
@@ -177,7 +183,11 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 			return atMemoryPhase(err, request.Method, 0)
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	timeout := 2 * time.Minute
+	if request.Method == "shutdown" {
+		timeout = nativeShutdownTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	p.sequence++
 	payload, err := json.Marshal(struct {

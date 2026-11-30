@@ -136,6 +136,13 @@ func TestProcessMalformedResultReapsBeforeReleasingAdmission(t *testing.T) {
 
 func TestMLXUnloadShutsDownAndReapsProcess(t *testing.T) {
 	child, device, budget := fixtureProcess(t)
+	// A decision already running on the shared device must be allowed to settle
+	// before the MLX runner can synchronize and free its buffers.
+	permit, err := device.Acquire(t.Context(), inference.Work{Owner: "decision", Generation: 1, Step: "predict", Priority: inference.Foreground})
+	testutil.FailErr(t, "hold device for decision", err)
+	defer permit.Complete()
+	timer := time.AfterFunc(2500*time.Millisecond, permit.Complete)
+	defer timer.Stop()
 	runtime := Runtime{config: RuntimeConfig{Backend: "mlx"}, loaded: &loadedProcess{process: child}}
 	runtime.unload(t.Context())
 	if runtime.loaded != nil || !child.cmd.ProcessState.Success() {
