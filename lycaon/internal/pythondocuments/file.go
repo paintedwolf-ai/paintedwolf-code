@@ -3,6 +3,7 @@ package pythondocuments
 import (
 	"io"
 	"io/fs"
+	"math"
 	"sync"
 	"time"
 
@@ -110,7 +111,7 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 	return n, pythonruntime.ErrnoSuccess
 }
 
-func (f *overlayFile) Seek(offset int64, whence int) (int64, pythonruntime.Errno) {
+func (f *overlayFile) SeekGuest(offset int64, whence int) (int64, pythonruntime.Errno) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
@@ -127,6 +128,9 @@ func (f *overlayFile) Seek(offset int64, whence int) (int64, pythonruntime.Errno
 		base = int64(len(f.node.data))
 		f.node.mu.Unlock()
 	default:
+		return 0, pythonruntime.ErrnoEINVAL
+	}
+	if offset > 0 && base > math.MaxInt64-offset {
 		return 0, pythonruntime.ErrnoEINVAL
 	}
 	next := base + offset
@@ -254,7 +258,7 @@ func (n *nullGuestFile) Write(p []byte) (int, pythonruntime.Errno) {
 	return len(p), pythonruntime.ErrnoSuccess
 }
 
-func (n *nullGuestFile) Seek(int64, int) (int64, pythonruntime.Errno) {
+func (n *nullGuestFile) SeekGuest(int64, int) (int64, pythonruntime.Errno) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed {

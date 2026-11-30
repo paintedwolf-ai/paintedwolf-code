@@ -519,7 +519,7 @@ func (f *memGuestFile) Write(p []byte) (int, Errno) {
 	return len(p), ErrnoSuccess
 }
 
-func (f *memGuestFile) Seek(offset int64, whence int) (int64, Errno) {
+func (f *memGuestFile) SeekGuest(offset int64, whence int) (int64, Errno) {
 	switch whence {
 	case io.SeekStart:
 		f.pos = offset

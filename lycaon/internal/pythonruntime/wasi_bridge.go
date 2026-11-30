@@ -566,15 +566,15 @@ func (f *workspaceSysFile) Pread(buf []byte, offset int64) (int, experimentalsys
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	origPos, errno := f.file.Seek(0, io.SeekCurrent)
+	origPos, errno := f.file.SeekGuest(0, io.SeekCurrent)
 	if errno != ErrnoSuccess {
 		return 0, ErrnoToSys(errno)
 	}
-	if _, errno = f.file.Seek(offset, io.SeekStart); errno != ErrnoSuccess {
+	if _, errno = f.file.SeekGuest(offset, io.SeekStart); errno != ErrnoSuccess {
 		return 0, ErrnoToSys(errno)
 	}
 	n, readErr := f.file.Read(buf)
-	_, _ = f.file.Seek(origPos, io.SeekStart)
+	_, _ = f.file.SeekGuest(origPos, io.SeekStart)
 	return n, ErrnoToSys(readErr)
 }
 
@@ -611,18 +611,19 @@ func (f *workspaceSysFile) Pwrite(buf []byte, offset int64) (int, experimentalsy
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	origPos, errno := f.file.Seek(0, io.SeekCurrent)
+	origPos, errno := f.file.SeekGuest(0, io.SeekCurrent)
 	if errno != ErrnoSuccess {
 		return 0, ErrnoToSys(errno)
 	}
-	if _, errno = f.file.Seek(offset, io.SeekStart); errno != ErrnoSuccess {
+	if _, errno = f.file.SeekGuest(offset, io.SeekStart); errno != ErrnoSuccess {
 		return 0, ErrnoToSys(errno)
 	}
 	n, writeErr := f.file.Write(buf)
-	_, _ = f.file.Seek(origPos, io.SeekStart)
+	_, _ = f.file.SeekGuest(origPos, io.SeekStart)
 	return n, ErrnoToSys(writeErr)
 }
 
+//nolint:govet // The Wazero filesystem interface returns a WASI errno.
 func (f *workspaceSysFile) Seek(offset int64, whence int) (int64, experimentalsys.Errno) {
 	if offset == 0 && whence == io.SeekStart {
 		f.mu.Lock()
@@ -631,7 +632,7 @@ func (f *workspaceSysFile) Seek(offset int64, whence int) (int64, experimentalsy
 		f.dirPos = 0
 		f.mu.Unlock()
 	}
-	pos, errno := f.file.Seek(offset, whence)
+	pos, errno := f.file.SeekGuest(offset, whence)
 	return pos, ErrnoToSys(errno)
 }
 
@@ -757,6 +758,8 @@ func (d *nullDirFile) Readdir(_ int) ([]experimentalsys.Dirent, experimentalsys.
 	d.read = true
 	return []experimentalsys.Dirent{{Ino: 2, Name: "null", Type: fs.ModeDevice | fs.ModeCharDevice}}, 0
 }
+
+//nolint:govet // The Wazero filesystem interface returns a WASI errno.
 func (d *nullDirFile) Seek(offset int64, whence int) (int64, experimentalsys.Errno) {
 	if offset == 0 && whence == io.SeekStart {
 		d.read = false
@@ -779,6 +782,8 @@ func (nullDeviceFile) Read([]byte) (int, experimentalsys.Errno) { return 0, 0 }
 func (nullDeviceFile) Write(p []byte) (int, experimentalsys.Errno) {
 	return len(p), 0
 }
+
+//nolint:govet // The Wazero filesystem interface returns a WASI errno.
 func (nullDeviceFile) Seek(int64, int) (int64, experimentalsys.Errno) { return 0, 0 }
 func (nullDeviceFile) Truncate(int64) experimentalsys.Errno           { return 0 }
 func (nullDeviceFile) Sync() experimentalsys.Errno                    { return 0 }

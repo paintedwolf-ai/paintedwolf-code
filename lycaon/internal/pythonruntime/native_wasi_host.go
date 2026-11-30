@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"io"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -232,7 +233,7 @@ func (h *nativeWASIHost) dispatch(mem []byte, opID uint32, args []uint64) (actio
 	case wasiOpProcExit:
 		code := uint32(0)
 		if len(args) > 0 {
-			code = uint32(args[0])
+			code = wasiWord(args[0])
 		}
 		h.procExit = true
 		h.exitCode = code
@@ -332,10 +333,37 @@ func (h *nativeWASIHost) postCheck(errno uint32) (uint32, uint32) {
 	return wasiActionContinue, errno
 }
 
+// The native callback carries both Wasm i32 and i64 arguments in u64 slots.
+func wasiWord(slot uint64) uint32 {
+	return uint32(slot & math.MaxUint32) // #nosec G115 -- Only the ABI's low 32 bits represent an i32.
+}
+
+func wasiTimestamp(nanos int64) uint64 {
+	if nanos < 0 {
+		return 0
+	}
+	return uint64(nanos)
+}
+
+func wasiDuration(nanos uint64) time.Duration {
+	if nanos > math.MaxInt64 {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(nanos)
+}
+
+func memElements(mem []byte, ptr, count, width uint32) ([]byte, bool) {
+	length := uint64(count) * uint64(width)
+	if length > math.MaxUint32 {
+		return nil, false
+	}
+	return memSlice(mem, ptr, uint32(length))
+}
+
 func memSlice(mem []byte, ptr, length uint32) ([]byte, bool) {
 	start := uint64(ptr)
 	end := start + uint64(length)
-	if end > uint64(len(mem)) {
+	if end > uint64(len(mem)) || end > math.MaxUint32+1 {
 		return nil, false
 	}
 	return mem[start:end], true
@@ -359,15 +387,26 @@ func putU64(mem []byte, ptr uint32, val uint64) bool {
 	return true
 }
 
+func wasiStringVecSize(items []string) (count, total uint32, ok bool) {
+	if uint64(len(items)) > math.MaxUint32 {
+		return 0, 0, false
+	}
+	var size uint64
+	for _, text := range items {
+		size += uint64(len(text)) + 1
+		if size > math.MaxUint32 {
+			return 0, 0, false
+		}
+	}
+	return uint32(len(items)), uint32(size), true
+}
+
 func (h *nativeWASIHost) handleStringVecSizes(mem []byte, items []string, args []uint64) uint32 {
 	if len(args) < 2 {
 		return wasiErrnoInval
 	}
-	var total uint32
-	for _, s := range items {
-		total += uint32(len(s) + 1)
-	}
-	if !putU32(mem, uint32(args[0]), uint32(len(items))) || !putU32(mem, uint32(args[1]), total) {
+	count, size, ok := wasiStringVecSize(items)
+	if !ok || !putU32(mem, wasiWord(args[0]), count) || !putU32(mem, wasiWord(args[1]), size) {
 		return wasiErrnoFault
 	}
 	return wasiErrnoSuccess
@@ -377,20 +416,29 @@ func (h *nativeWASIHost) handleStringVecGet(mem []byte, items []string, args []u
 	if len(args) < 2 {
 		return wasiErrnoInval
 	}
-	argvPtr := uint32(args[0])
-	bufPtr := uint32(args[1])
-	for _, s := range items {
-		if !putU32(mem, argvPtr, bufPtr) {
-			return wasiErrnoFault
-		}
-		argvPtr += 4
-		dst, ok := memSlice(mem, bufPtr, uint32(len(s)+1))
-		if !ok {
-			return wasiErrnoFault
-		}
-		copy(dst, s)
-		dst[len(s)] = 0
-		bufPtr += uint32(len(s) + 1)
+	if len(items) == 0 {
+		return wasiErrnoSuccess
+	}
+	count, size, ok := wasiStringVecSize(items)
+	if !ok {
+		return wasiErrnoFault
+	}
+	table, ok := memElements(mem, wasiWord(args[0]), count, 4)
+	if !ok {
+		return wasiErrnoFault
+	}
+	base := wasiWord(args[1])
+	data, ok := memSlice(mem, base, size)
+	if !ok {
+		return wasiErrnoFault
+	}
+	var offset uint32
+	for i, text := range items {
+		binary.LittleEndian.PutUint32(table[i*4:], base+offset)
+		copy(data, text)
+		data[len(text)] = 0
+		data = data[len(text)+1:]
+		offset = size - uint32(len(data)) // #nosec G115 -- This is a suffix of the validated size.
 	}
 	return wasiErrnoSuccess
 }
@@ -399,14 +447,14 @@ func (h *nativeWASIHost) handleClockResGet(mem []byte, args []uint64) uint32 {
 	if len(args) < 2 {
 		return wasiErrnoInval
 	}
-	clockID := uint32(args[0])
-	resPtr := uint32(args[1])
+	clockID := wasiWord(args[0])
+	resPtr := wasiWord(args[1])
 	var res uint64
 	switch clockID {
 	case 0: // REALTIME
-		res = uint64(h.clock.WallResolutionNanos())
+		res = wasiTimestamp(h.clock.WallResolutionNanos())
 	case 1, 2, 3: // MONOTONIC / PROCESS_CPUTIME / THREAD_CPUTIME
-		res = uint64(h.clock.MonotonicResolutionNanos())
+		res = wasiTimestamp(h.clock.MonotonicResolutionNanos())
 	default:
 		return wasiErrnoInval
 	}
@@ -420,14 +468,14 @@ func (h *nativeWASIHost) handleClockTimeGet(mem []byte, args []uint64) uint32 {
 	if len(args) < 3 {
 		return wasiErrnoInval
 	}
-	clockID := uint32(args[0])
-	outPtr := uint32(args[2])
+	clockID := wasiWord(args[0])
+	outPtr := wasiWord(args[2])
 	var ts uint64
 	switch clockID {
 	case 0: // REALTIME
-		ts = uint64(h.clock.Now().UnixNano())
+		ts = wasiTimestamp(h.clock.Now().UnixNano())
 	case 1, 2, 3: // MONOTONIC / CPUTIME
-		ts = uint64(h.clock.MonotonicNanos())
+		ts = wasiTimestamp(h.clock.MonotonicNanos())
 	default:
 		return wasiErrnoInval
 	}
@@ -441,7 +489,7 @@ func (h *nativeWASIHost) handleRandomGet(mem []byte, args []uint64) uint32 {
 	if len(args) < 2 {
 		return wasiErrnoInval
 	}
-	dst, ok := memSlice(mem, uint32(args[0]), uint32(args[1]))
+	dst, ok := memSlice(mem, wasiWord(args[0]), wasiWord(args[1]))
 	if !ok {
 		return wasiErrnoFault
 	}
@@ -455,19 +503,19 @@ func (h *nativeWASIHost) handlePollOneoff(mem []byte, args []uint64) uint32 {
 	if len(args) < 4 {
 		return wasiErrnoInval
 	}
-	inPtr := uint32(args[0])
-	outPtr := uint32(args[1])
-	nsub := uint32(args[2])
-	neventsPtr := uint32(args[3])
+	inPtr := wasiWord(args[0])
+	outPtr := wasiWord(args[1])
+	nsub := wasiWord(args[2])
+	neventsPtr := wasiWord(args[3])
 	if nsub == 0 {
 		return wasiErrnoInval
 	}
 	// Each subscription is 48 bytes; each event is 32 bytes.
-	subs, ok := memSlice(mem, inPtr, nsub*48)
+	subs, ok := memElements(mem, inPtr, nsub, 48)
 	if !ok {
 		return wasiErrnoFault
 	}
-	evts, ok := memSlice(mem, outPtr, nsub*32)
+	evts, ok := memElements(mem, outPtr, nsub, 32)
 	if !ok {
 		return wasiErrnoFault
 	}
@@ -485,12 +533,12 @@ func (h *nativeWASIHost) handlePollOneoff(mem []byte, args []uint64) uint32 {
 			flags := binary.LittleEndian.Uint16(sub[40:42])
 			var d time.Duration
 			if flags&1 != 0 { // ABSTIME
-				now := uint64(h.clock.MonotonicNanos())
+				now := wasiTimestamp(h.clock.MonotonicNanos())
 				if timeout > now {
-					d = time.Duration(timeout - now)
+					d = wasiDuration(timeout - now)
 				}
 			} else {
-				d = time.Duration(timeout)
+				d = wasiDuration(timeout)
 			}
 			if d > maxSleep {
 				maxSleep = d
