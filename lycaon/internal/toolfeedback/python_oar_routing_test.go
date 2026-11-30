@@ -7,10 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -60,88 +58,6 @@ func TestOARTrigger1DirectPythonNoExtraRoutingCopy(t *testing.T) {
 	}
 }
 
-// Trigger 2: Command reaches a bare interpreter for an agent helper (PYTHON_TOOL_REQUIRED).
-// Verifies actual rendered OAR text and next_calls across offered, loadable, and absent surfaces.
-func TestOARTrigger2CommandBareInterpreterRenderedPackRouting(t *testing.T) {
-	bp := stockBlockPlane(t)
-
-	cases := []struct {
-		name          string
-		reach         toolreach.Request
-		wantNextTools []string
-		wantNeedArg   string
-		wantFixSubstr string
-		forbidSubstrs []string
-	}{
-		{
-			name:          "python offered",
-			reach:         toolreach.Offered([]string{"command", "python"}),
-			wantNextTools: []string{"python"},
-			wantFixSubstr: "Run the stopped step with `python(…)`",
-			forbidSubstrs: []string{"request_tools"},
-		},
-		{
-			name: "python loadable via request_tools",
-			reach: toolreach.Freeze(
-				[]string{"command", "request_tools"},
-				toolsurface.Compile([]string{"command", "request_tools"}, []string{"python"}),
-			),
-			wantNextTools: []string{"request_tools", "python"},
-			wantNeedArg:   "python",
-			wantFixSubstr: `Load the tool with ` + "`request_tools(need=\"python\")`",
-		},
-		{
-			name:          "python absent",
-			reach:         toolreach.Offered([]string{"command"}),
-			wantNextTools: nil,
-			forbidSubstrs: []string{"`python(", "request_tools"},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := toolreach.WithRequest(t.Context(), tc.reach)
-			err := bp.RejectObservation(ctx, "command", "implement", map[string]any{"command": "echo ok && python3 helper.py"}, &toolrejection.ToolReject{
-				Code: "PYTHON_TOOL_REQUIRED",
-				Data: map[string]any{
-					"stopped_operation":       "python3",
-					"source_line":             1,
-					"source_column":           12,
-					"prior_completed_effects": 1,
-				},
-			})
-
-			refusal, calls := requireRefusal(t, err, "PYTHON_TOOL_REQUIRED")
-			if len(calls) != len(tc.wantNextTools) {
-				t.Fatalf("next_calls = %+v, want %v", calls, tc.wantNextTools)
-			}
-			for i, wantTool := range tc.wantNextTools {
-				if calls[i].Tool != wantTool {
-					t.Fatalf("next_calls[%d].Tool = %q, want %q", i, calls[i].Tool, wantTool)
-				}
-			}
-			if tc.wantNeedArg != "" && calls[0].Args["need"] != tc.wantNeedArg {
-				t.Fatalf("request_tools need arg = %v, want %q", calls[0].Args["need"], tc.wantNeedArg)
-			}
-			// Pack consumed `command` published before rendering into `what`.
-			if !strings.Contains(refusal.Copy["what"], "Bare python3 launch at 1:12 stopped before startup.") {
-				t.Fatalf("rendered what did not consume stopped stage facts: %q", refusal.Copy["what"])
-			}
-			if !strings.Contains(refusal.Copy["why"], "Earlier completed operations remain authoritative") {
-				t.Fatalf("rendered why lost prior-effects preservation: %q", refusal.Copy["why"])
-			}
-			if tc.wantFixSubstr != "" && !strings.Contains(refusal.Copy["fix"], tc.wantFixSubstr) {
-				t.Fatalf("rendered fix %q missing %q", refusal.Copy["fix"], tc.wantFixSubstr)
-			}
-			for _, bad := range tc.forbidSubstrs {
-				if strings.Contains(refusal.Copy["fix"], bad) {
-					t.Fatalf("rendered fix %q unexpectedly mentions %q", refusal.Copy["fix"], bad)
-				}
-			}
-		})
-	}
-}
-
 // Trigger 3: A declared project runner reports a failing test or missing project dependency.
 func TestOARTrigger3DeclaredProjectRunnerNoPortablePythonRouting(t *testing.T) {
 	bp := stockBlockPlane(t)
@@ -180,9 +96,8 @@ func TestOARTrigger4CommandPipelineShellStagePreservesCommandInitiator(t *testin
 	if !strings.Contains(refusal.Copy["what"], "at 2:1") {
 		t.Fatalf("rendered what did not identify stopped shell stage 2:1: %q", refusal.Copy["what"])
 	}
-	// Pack consumed read_only expected_form from session posture (not profile name!).
-	if !strings.Contains(refusal.Copy["fix"], "read_only") {
-		t.Fatalf("rendered fix did not reflect read_only posture: %q", refusal.Copy["fix"])
+	if strings.Contains(refusal.Copy["fix"], "read_only") {
+		t.Fatalf("command received a direct Python recovery form: %q", refusal.Copy["fix"])
 	}
 	for _, call := range calls {
 		if call.Tool == "python" || call.Tool == "request_tools" {
@@ -223,7 +138,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 				Code: "HTTP_REQUEST_HOST_DENIED",
 				Data: map[string]any{"held_operation_id": "hold-http-42"},
 			})
-			if got := gcCheck.ObservationData["pending_held_operation_id"]; got != "hold-http-42" {
+			if got := gcCheck.ObservationData["pending_held_operation_id"]; (got == "hold-http-42") != (toolName == "python") {
 				t.Fatalf("pending_held_operation_id = %v, want %q", got, "hold-http-42")
 			}
 			if got := gcCheck.ObservationData["rejection_reason"]; got != "egress destination not approved." {
@@ -247,7 +162,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 			if len(calls) != 0 {
 				t.Fatalf("workspace write denial must not offer tool-switch next_calls: %+v", calls)
 			}
-			if !strings.Contains(refusal.Copy["fix"], "read_only") {
+			if strings.Contains(refusal.Copy["fix"], "read_only") != (toolName == "python") {
 				t.Fatalf("rendered fix missing read_only form: %q", refusal.Copy["fix"])
 			}
 		})
@@ -270,51 +185,19 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 	}
 }
 
-// Trigger 6: Tool becomes loadable or absent, or surface changes after a hold.
-func TestOARTrigger6SurfaceChangeAfterHoldRendersOnlyCurrentReach(t *testing.T) {
+func TestSharedEffectDenialUsesInvokedTool(t *testing.T) {
 	bp := stockBlockPlane(t)
-	reject := &toolrejection.ToolReject{
-		Code: "PYTHON_TOOL_REQUIRED",
-		Data: map[string]any{
-			"command":                 "python3",
-			"source_line":             3,
-			"source_column":           1,
-			"prior_completed_effects": 2,
-		},
+	for _, tool := range []string{"python", "command", "read"} {
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"python", "command", "read"}))
+		r, calls := requireRefusal(t, bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED", Data: map[string]any{"command": "python3", "reason": "denied by workspace", "execution_outcome": "one prior effect"}}), "COMMAND_EFFECT_NOT_ALLOWED")
+		if (strings.Contains(r.Copy["what"], "bundled Python")) != (tool == "python") || len(calls) != 0 {
+			t.Fatalf("tool=%s copy=%+v calls=%+v", tool, r.Copy, calls)
+		}
+		if tool == "command" && (!strings.Contains(r.Copy["what"], "python3") || !strings.Contains(r.Copy["why"], "one prior effect")) {
+			t.Fatalf("command lost step or effects: %+v", r.Copy)
+		}
+		if tool == "read" && !strings.Contains(r.Copy["what"], "read") {
+			t.Fatalf("read feedback: %+v", r.Copy)
+		}
 	}
-
-	// Loadable: request_tools offered + python deferred -> renders loader step + exact need="python".
-	ctxLoadable := toolreach.WithRequest(t.Context(), toolreach.Freeze(
-		[]string{"command", "request_tools"},
-		toolsurface.Compile([]string{"command", "request_tools"}, []string{"python"}),
-	))
-	refLoadable, callsLoadable := requireRefusal(t, bp.RejectObservation(ctxLoadable, "command", "implement", nil, reject), "PYTHON_TOOL_REQUIRED")
-	if !strings.Contains(refLoadable.Copy["what"], "3:1") {
-		t.Fatalf("original occurrence lost in rendered what: %q", refLoadable.Copy["what"])
-	}
-	if len(callsLoadable) != 2 || callsLoadable[0].Tool != "request_tools" || callsLoadable[0].Args["need"] != "python" || callsLoadable[1].Tool != "python" {
-		t.Fatalf("unexpected loadable next_calls: %+v", callsLoadable)
-	}
-	if !strings.Contains(refLoadable.Copy["fix"], `request_tools(need="python")`) {
-		t.Fatalf("rendered fix missing request_tools(need=\"python\"): %q", refLoadable.Copy["fix"])
-	}
-
-	// Loader absent even though python is deferred -> MUST omit loader and unavailable tool!
-	ctxNoLoader := toolreach.WithRequest(t.Context(), toolreach.Freeze(
-		[]string{"command"},
-		toolsurface.Compile([]string{"command"}, []string{"python"}),
-	))
-	refNoLoader, callsNoLoader := requireRefusal(t, bp.RejectObservation(ctxNoLoader, "command", "implement", nil, reject), "PYTHON_TOOL_REQUIRED")
-	if !strings.Contains(refNoLoader.Copy["what"], "3:1") {
-		t.Fatalf("original occurrence lost when loader absent: %q", refNoLoader.Copy["what"])
-	}
-	if len(callsNoLoader) != 0 {
-		t.Fatalf("expected zero next_calls when loader unavailable, got %+v", callsNoLoader)
-	}
-	if strings.Contains(refNoLoader.Copy["fix"], "request_tools") || strings.Contains(refNoLoader.Copy["fix"], "`python(") {
-		t.Fatalf("rendered fix leaked unavailable tool/loader: %q", refNoLoader.Copy["fix"])
-	}
-
-	// Keep unused import check satisfied if pythonevidence constants are referenced directly.
-	_ = pythonevidence.StopPythonToolRequired
 }

@@ -25,7 +25,7 @@ export function withSourceObservation(action: CardAction, fact: ActionFact | und
   return {
     ...action,
     facts: ordered(facts),
-    row: fact?.source_coverage?.length ? [...row.slice(0, 1), "source_observation"] : row,
+    row: fact?.source_coverage?.length || fact?.caption ? [...row.slice(0, 1), "source_observation"] : row,
   };
 }
 

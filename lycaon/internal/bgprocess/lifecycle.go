@@ -218,6 +218,16 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 // DisposeAwaitedSession stops and removes unpromoted awaited commands for a
 // released turn while leaving background jobs running.
 func (r *ProcessLifecycle) DisposeAwaitedSession(ctx context.Context, sessionID string, reason TerminationReason) error {
+	return r.settleTurnProcesses(ctx, sessionID, reason, false)
+}
+
+// StopTurnProcesses also joins promoted foreground jobs. Their visible handles
+// stay available for the completion receipt and any pending watch.
+func (r *ProcessLifecycle) StopTurnProcesses(ctx context.Context, sessionID string, reason TerminationReason) error {
+	return r.settleTurnProcesses(ctx, sessionID, reason, true)
+}
+
+func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID string, reason TerminationReason, stopPromoted bool) error {
 	if r == nil {
 		return nil
 	}
@@ -226,28 +236,28 @@ func (r *ProcessLifecycle) DisposeAwaitedSession(ctx context.Context, sessionID 
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	r.jobs.mu.Lock()
-	sessionProcs := r.jobs.sessions[sessionID]
-	var awaited []*Process
-	for _, proc := range sessionProcs {
-		if proc == nil || !proc.silent {
+	var processes []*Process
+	var discard []string
+	for _, proc := range r.jobs.sessions[sessionID] {
+		if proc.silent {
+			proc.discarded = true
+			discard = append(discard, proc.Handle)
+		} else if !stopPromoted || (proc.mode != JobModeAwaited && !proc.continued) {
 			continue
 		}
-		proc.discarded = true
-		awaited = append(awaited, proc)
-
-	}
-	if len(sessionProcs) == 0 {
-		delete(r.jobs.sessions, sessionID)
+		processes = append(processes, proc)
 	}
 	r.jobs.mu.Unlock()
-	for _, proc := range awaited {
+	for _, proc := range processes {
 		r.killProcess(proc, reason)
 	}
-	for _, proc := range awaited {
+	for _, proc := range processes {
 		if err := r.awaitSettled(ctx, proc); err != nil {
 			return err
 		}
-		r.jobs.remove(sessionID, proc.Handle)
+	}
+	for _, handle := range discard {
+		r.jobs.remove(sessionID, handle)
 	}
 	return nil
 }

@@ -6,7 +6,7 @@ description_effects:
   mutation: >-
     File creation, edits, and redirects.
   external_exec: >-
-    Installed programs and `&` jobs cannot open host output paths
+    Bare python and python3 use the installed interpreter on the command PATH. Installed programs and `&` jobs cannot open host output paths
     (`tool-output/...`); pipe `cat PATH | program`. `"$(native_path -- PATH)"`
     prints a host path and grants nothing.
   external_exec_selector: >-

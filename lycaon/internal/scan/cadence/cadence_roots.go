@@ -2,6 +2,8 @@ package cadence
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -74,6 +76,14 @@ func (c *Service) RetireRoot(ctx context.Context, root string, attached func(con
 		return nil
 	}
 	canonical := fspath.CanonicalPath(root)
+	// Terminal callbacks take the cadence lock. Cancel exact scan IDs after
+	// deleting their series and releasing the lock.
+	var active []string
+	defer func() {
+		for _, id := range active {
+			c.Preempt(ctx, id, "project root detached")
+		}
+	}()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// Check under the same lock as RootAttached so a concurrent attachment wins.
@@ -92,6 +102,28 @@ func (c *Service) RetireRoot(ctx context.Context, root string, attached func(con
 		if err := c.series.DeleteSeries(ctx, canonical, row.ScannerID); err != nil {
 			return err
 		}
+		if row.ActiveScanID != "" && c.Preempt != nil {
+			active = append(active, row.ActiveScanID)
+		}
 	}
 	return nil
+}
+
+// ReconcileDraftRoots retires persisted demand left by a completed promotion
+// even when its intent and original workspace have already been removed.
+func (c *Service) ReconcileDraftRoots(ctx context.Context, parent string, attached func(context.Context, string) (bool, error)) error {
+	if c == nil || c.series == nil {
+		return nil
+	}
+	paths, err := c.series.ListRoots(ctx)
+	if err != nil {
+		return err
+	}
+	parent = fspath.CanonicalPath(parent)
+	for _, path := range paths {
+		if filepath.Dir(path) == parent {
+			err = errors.Join(err, c.RetireRoot(ctx, path, attached))
+		}
+	}
+	return err
 }

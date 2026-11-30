@@ -257,7 +257,7 @@ func prepareWaitRequest(ctx context.Context, loop *WaitSubscriptions, deps WaitT
 		return waitRequest{}, err
 	}
 	if request.UntilComplete {
-		if err := validateCompletionWait(loop, tctx.Identity.SessionID, request.Conditions); err != nil {
+		if err := validateCompletionWait(ctx, loop, tctx, args, deps.ProfileConditions, request.Conditions); err != nil {
 			return waitRequest{}, waitRequestReject(err)
 		}
 		if deps.Store == nil {

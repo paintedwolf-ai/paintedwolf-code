@@ -97,3 +97,24 @@ func TestAgentNotePairSSEAndHydration(t *testing.T) {
 		t.Fatalf("hydrate grounding = %+v", noteRow.Grounding)
 	}
 }
+
+// A historical note can borrow only its original carrier and accepted binding.
+func TestHistoricalPathlessNoteReopensAcrossPageBoundary(t *testing.T) {
+	db := testdbfixture.Open(t, "pathless-note.db")
+	repos := store.NewSQL(db)
+	mgr := NewHost(repos, Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	ctx := t.Context()
+	testdbseed.InsertProjectRoot(t, db, testdbseed.DefaultProjectID, t.TempDir())
+	sess, err := repos.Sessions.Create(ctx, wire.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	carrier := wire.Message{ID: uuid.NewString(), Role: wire.MessageRoleAssistant, Content: "As reported by [command#23].", ToolCalls: []wire.ToolCall{{ID: "call", Name: "read"}}}
+	note := wire.Message{ID: wire.MidTurnNoteID(carrier.ID), Role: wire.MessageRoleAssistant, Kind: wire.MessageKindAgentNote,
+		Content: "As reported by.", Grounding: &wire.CitationGrounding{Traced: true, CitedEvidence: []wire.CitationGroundingCitedEvidence{{Handle: "command#23", Verdict: wire.CitationVerdictTraced}}}}
+	testutil.FailErr(t, "store legacy note and carrier", mgr.Runner.Transcript.Append(ctx, sess.ID, note, carrier))
+	after := int64(0)
+	page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, sess.ID, wire.TranscriptPageQuery{After: &after, Limit: 1})
+	testutil.FailErr(t, "reopen historical page", err)
+	if len(page.Messages) != 1 || page.Messages[0].Content != "As reported by command#23." {
+		t.Fatalf("reopened note = %+v", page.Messages)
+	}
+}

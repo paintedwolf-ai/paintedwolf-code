@@ -183,6 +183,8 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"worktree_conflict_paths":             strList(gc.Source.WorktreeConflictPaths),
 		"tool_is_state":                       gc.Invocation.ToolIsState,
 		"tool_is_delegation":                  gc.Invocation.ToolIsDelegation,
+		"tool_is_python":                      gc.Invocation.ToolIsPython,
+		"tool_is_program":                     gc.Invocation.ToolIsProgram,
 		"tool_is_task":                        gc.Invocation.ToolIsTask,
 		"tool_payload_chunkable":              gc.Invocation.ToolPayloadChunkable,
 		"tool_is_handoff":                     gc.Invocation.ToolIsHandoff,

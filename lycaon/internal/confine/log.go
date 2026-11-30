@@ -1,8 +1,10 @@
 package confine
 
 import (
+	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -70,10 +72,23 @@ func logDroppedGrants(tool, sessionID string, c *Confinement) {
 	}
 }
 
-func logConfinementPrepareError(err error) {
+func logConfinementPrepareError(caller string, req Request, err error) {
+	class := "request"
+	var refused *WriteRootRefusalError
+	if errors.As(err, &refused) {
+		switch {
+		case slices.Contains(req.Roots, refused.Path):
+			class = "attached"
+		case slices.Contains(req.GrantedWriteRoots, refused.Path):
+			class = "granted"
+		case req.SessionScratchRoot == refused.Path:
+			class = "session_scratch"
+		}
+	}
 	slog.Warn("sandbox confinement request rejected",
 		"component", "sandbox",
 		"reason", "prepare_failed",
+		"caller", caller, "root_class", class,
 		"err", err.Error(),
 	)
 }

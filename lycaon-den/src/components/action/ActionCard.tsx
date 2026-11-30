@@ -179,6 +179,7 @@ function ActionFacts(props: { facts: readonly ActionFact[]; allowedHosts: Readon
               <dd>
                 <Show when={fact.kind === "source_observation"} fallback={formatFact(fact)}>
                   <ul class="den-action-card__observation">
+                    <Show when={fact.caption}>{(notice) => <li>{notice()}</li>}</Show>
                     <For each={activityCoverageNotices(fact.source_coverage)}>{(notice) => <li>{notice}</li>}</For>
                   </ul>
                 </Show>

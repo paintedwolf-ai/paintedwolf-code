@@ -72,6 +72,8 @@ func factsToContext(facts map[string]any) *GuardContext {
 	setBool("has_matching_ledger_job", &gc.Grounding.HasMatchingLedgerJob)
 	setBool("stub_valid", &gc.Session.StubValid)
 	setBool("tool_is_state", &gc.Invocation.ToolIsState)
+	setBool("tool_is_python", &gc.Invocation.ToolIsPython)
+	setBool("tool_is_program", &gc.Invocation.ToolIsProgram)
 	setBool("tool_is_task", &gc.Invocation.ToolIsTask)
 	setBool("tool_payload_chunkable", &gc.Invocation.ToolPayloadChunkable)
 	setBool("tool_is_delegation", &gc.Invocation.ToolIsDelegation)

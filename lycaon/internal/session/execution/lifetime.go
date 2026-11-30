@@ -2,7 +2,7 @@ package execution
 
 import (
 	"context"
-	"errors"
+
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -59,7 +59,7 @@ func (m *Lifetime) Attach(parent context.Context, sessionID string) context.Cont
 	return hitl.WithStopContext(ctx, stop)
 }
 
-var ErrUserCancelled = errors.New("turn stopped by user")
+var ErrUserCancelled = lifecycle.ErrUserStopped
 
 func (m *Lifetime) CancelByUser(sessionID string) { m.cancelWithCause(sessionID, ErrUserCancelled) }
 func (m *Lifetime) Cancel(sessionID string)       { m.cancelWithCause(sessionID, context.Canceled) }

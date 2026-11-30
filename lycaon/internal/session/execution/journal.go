@@ -3,7 +3,7 @@ package execution
 import (
 	"context"
 	"encoding/json"
-	"errors"
+
 	"fmt"
 	"strings"
 
@@ -89,7 +89,7 @@ func (m *Journal) Finish(
 	if runErr != nil {
 		status = store.TurnStatusFailed
 		failure = runErr.Error()
-		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, lifecycle.ErrStopping) {
+		if lifecycle.CancellationSource(runErr) != "" {
 			status = store.TurnStatusInterrupted
 		}
 	}

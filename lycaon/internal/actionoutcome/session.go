@@ -53,26 +53,39 @@ func (s *Sessions) Forget(sessionID string) {
 	if session == nil {
 		return
 	}
+	session.settleInterrupted(api.WakeReasonSessionClosed, api.TurnCancellationSourceShutdown, true)
+	delete(s.byID, sessionID)
+}
+
+// Stop settles pending activity without discarding the chat's audit trail.
+func (s *Sessions) Stop(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if session := s.byID[sessionID]; session != nil {
+		session.settleInterrupted(api.WakeReasonUserStopped, api.TurnCancellationSourceUser, false)
+	}
+}
+
+func (session *Session) settleInterrupted(reason api.WakeReason, source api.TurnCancellationSource, retire bool) {
 	now := time.Now().UTC()
-	session.Wakes.Retire(func(r WakeRecord) WakeRecord {
+	session.Wakes.settlePending(retire, func(r WakeRecord) WakeRecord {
 		r.State = api.WakeStateDropped
-		r.Reason = api.WakeReasonSessionClosed
+		r.Reason = reason
 		r.Steps = append(slices.Clip(r.Steps), WakeStep{r.State, r.Reason})
 		return r
 	})
-	session.Turns.Retire(func(r TurnRecord) TurnRecord {
+	session.Turns.settlePending(retire, func(r TurnRecord) TurnRecord {
 		r.Outcome = api.TurnOutcomeKindCanceled
-		r.CanceledBy = api.TurnCancellationSourceShutdown
+		r.CanceledBy = source
 		r.SettledAt = now
 		return r
 	})
-	session.Actions.Retire(func(r api.ActionContinuation) api.ActionContinuation {
+	session.Actions.settlePending(retire, func(r api.ActionContinuation) api.ActionContinuation {
 		r.State = api.ContinuationStateNotContinued
-		r.Reason = api.ContinuationReasonSessionClosed
+		r.Reason = WakeResult(reason).Reason
 		r.ResolvedAt = &now
 		return r
 	})
-	delete(s.byID, sessionID)
 }
 
 type Trail struct {

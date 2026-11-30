@@ -2,9 +2,15 @@ package hostcontracts
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,4 +77,92 @@ func TestProjectRemovalRetiresScansOnlyAfterLastAttachment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPromotionRetiresScanDemandAndRecoversOrphans(t *testing.T) {
+	ctx := t.Context()
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	_, database, _ := contractfixture.TestSourceLedger(t)
+	store := scan.NewSQLStore(database)
+	now := time.Now().UTC()
+	var owner *scancadence.Service
+	var stopped []string
+	deps := func(d *hostapi.Dependencies) {
+		d.Storage.DataDir = state
+		gates := scancfg.DefaultGatesConfig()
+		coord := scantest.Coordinator(t, store, nil)
+		registry := contractfixture.MultiScannerRegistry{}
+		c := scancadence.New(store, coord, registry, nil, gates, &scan.TriggerService{Coordinator: coord, Registry: registry, Gates: gates})
+		c.Now = func() time.Time { return now }
+		owner = c
+		c.Preempt = func(_ context.Context, id, reason string) { stopped = append(stopped, id) }
+		d.Scans.ScanCadence = c
+	}
+	srv, registry := contractfixture.NewProjectOverlayTestServer(t, deps)
+	draft, err := registry.Create(ctx, project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	old := draft.Roots[0].Path
+	seed := func(path, id string) {
+		t.Helper()
+		now := time.Now().UTC()
+		testutil.FailErr(t, "seed active scan with pending writes", store.Series.UpsertSeries(ctx, scan.SeriesRow{CanonicalPath: path, ScannerID: "sast", ActiveScanID: id, DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: now, UpdatedAt: now}))
+	}
+	count := func(path string, want int) {
+		t.Helper()
+		rows, err := store.Series.ListSeriesForPath(ctx, path)
+		testutil.FailErr(t, "read scan series", err)
+		if len(rows) != want {
+			t.Fatalf("%s: got %d series, want %d", path, len(rows), want)
+		}
+	}
+	seed(old, "active")
+	dest := t.TempDir()
+	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+draft.ID+"/promotion", strings.NewReader(`{"root_path":"`+dest+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	srv.ServeHTTP(response, req)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("promotion status %d: %s", response.Code, response.Body.String())
+	}
+	contractfixture.DrainBackground(t, srv)
+	count(old, 0)
+	if len(stopped) != 1 || stopped[0] != "active" {
+		t.Fatalf("stopped scans %v", stopped)
+	}
+	held, err := registry.Create(ctx, project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create retained draft", err)
+	offline := held.Roots[0].Path
+	testutil.FailErr(t, "simulate offline attached root", os.Remove(offline))
+	saved, err := registry.Get(ctx, draft.ID)
+	testutil.FailErr(t, "read promoted root", err)
+	dest = saved.Roots[0].Path
+	// A delayed write may reach the scheduler even if the path has been recreated.
+	testutil.FailErr(t, "recreate old path", os.MkdirAll(old, 0700))
+	for _, path := range []string{old, dest} {
+		testutil.FailErr(t, "edit source", os.WriteFile(filepath.Join(path, "main.go"), []byte("package main\n"), 0600))
+		repochange.Notify(ctx, repochange.Event{ProjectDir: path, Kind: repochange.WorktreeChanged, Paths: []string{"main.go"}, Source: repochange.SourceMutation})
+		testutil.FailErr(t, "deliver write", owner.NoteWrites(ctx, path, []string{"main.go"}))
+	}
+	now = now.Add(time.Hour)
+	owner.Tick(ctx)
+	dispatched := func(path string) int {
+		t.Helper()
+		rows, err := store.Reads.ListByCanonicalPath(ctx, path)
+		testutil.FailErr(t, "read actual dispatches", err)
+		return len(rows)
+	}
+	if oldCount, destCount := dispatched(old), dispatched(dest); oldCount != 0 || destCount == 0 {
+		t.Fatalf("scan dispatches: old=%d destination=%d", oldCount, destCount)
+	}
+	destinationRows, err := store.Series.ListSeriesForPath(ctx, dest)
+	testutil.FailErr(t, "destination demand", err)
+	seed(offline, "offline")
+	seed(old, "orphan")
+	// Rebuild the cadence owner. The promotion intent was already removed.
+	srv.Admin.Project.Roots.ScanCadence = scancadence.New(store, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+	testutil.FailErr(t, "recover with completed promotion", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+	count(old, 0)
+	count(offline, 1)
+	count(dest, len(destinationRows))
 }

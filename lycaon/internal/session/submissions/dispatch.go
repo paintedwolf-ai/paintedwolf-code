@@ -316,7 +316,7 @@ func (m *Service) runQueuedTurn(ctx context.Context, id string, claimedRows []st
 	for _, row := range claimed {
 		if finishErr := m.finishSubmission(ctx, row, resp, err); finishErr != nil {
 			closeErr = errors.Join(closeErr, finishErr)
-			if !errors.Is(finishErr, lifecycle.ErrStopping) {
+			if lifecycle.CancellationSource(finishErr) == "" {
 				slog.ErrorContext(ctx, "queued prompt receipt close failed",
 					"session_id", id, "submission_id", row.ID, "err", finishErr)
 			}

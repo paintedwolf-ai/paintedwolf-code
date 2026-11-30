@@ -287,6 +287,33 @@ func (q *Queries) ListScanSeriesForPath(ctx context.Context, canonicalPath strin
 	return items, nil
 }
 
+const listScanSeriesRoots = `-- name: ListScanSeriesRoots :many
+SELECT DISTINCT canonical_path FROM scan_series ORDER BY canonical_path
+`
+
+func (q *Queries) ListScanSeriesRoots(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listScanSeriesRoots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var canonical_path string
+		if err := rows.Scan(&canonical_path); err != nil {
+			return nil, err
+		}
+		items = append(items, canonical_path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextScanSeriesDue = `-- name: NextScanSeriesDue :one
 SELECT CAST(COALESCE(MIN(due_at), '') AS TEXT) FROM scan_series AS series
 WHERE due_at != '' AND dispatch_token = ''

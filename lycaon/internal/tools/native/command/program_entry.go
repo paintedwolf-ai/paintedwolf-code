@@ -79,12 +79,9 @@ type ProgramRuntime struct {
 	SourceRuns     SourceRunRecorder
 	FailureTracker *CommandFailureTracker
 	DerivedWatches DerivedWatchRegistrar
-	// PortablePython executes managed python, python3, pytest, and markdown-it
+	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
-	// DirectPythonOffered optionally overrides whether the active surface offers
-	// the direct python tool for bare-interpreter PYTHON_TOOL_REQUIRED routing.
-	DirectPythonOffered func(tools.ToolContext) bool
 
 	mu        sync.Mutex
 	outputs   map[string]*invocation.ProgramOutputRetention
@@ -125,9 +122,8 @@ type programRun struct {
 	publicationErr  error
 	publishDocument func(context.Context, tools.ToolContext, *toolcontract.ProgramMemory, tools.EditorDocumentPublication) (tools.EditorDocumentApplied, error)
 
-	externalHidden      bool
-	directPythonOffered bool
-	pythonRunner        PythonRunner
+	externalHidden bool
+	pythonRunner   PythonRunner
 	// retainOutput keeps one child stream in the program output store.
 	retainOutput  func(ctx context.Context, executionID, stream string, data []byte, complete bool) error
 	executor      *toolexecution.Executor
@@ -256,7 +252,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	run.sessions = r.Sessions
 	run.custody = r.Provenance
 	run.externalHidden = r.ExternalHidden
-	run.directPythonOffered = resolveDirectPythonOffered(ctx, r, tool, tc)
 	run.pythonRunner = r.PortablePython
 	run.publishDocument = owners.PublishDocument
 	if err := r.bindProgramCapture(ctx, run); err != nil {
@@ -462,7 +457,6 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		"pgrep":       pgrepOperation(jobs, run.commands["pgrep"]),
 		"pkill":       pkillOperation(jobs, run.commands["pkill"]),
 		"sleep":       sleepOperation(run.commands["sleep"]),
-		"python":      pythonNativeOperation(run.commands["python"], run.pythonRunner, run),
 		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
 		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner),
 	}
