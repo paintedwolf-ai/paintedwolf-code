@@ -32,7 +32,7 @@ func TestHomeStartRejectsInvalidChoicesAndPromptReplacement(t *testing.T) {
 		{"invalid operation", h.HandleReissueFirstPrompt, `{"expected_revision":1,"operation_id":"invalid"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequestWithContext(people.WithCaller(t.Context(), people.Person{ID: uuid.NewString()}),
+			req := httptest.NewRequestWithContext(people.WithCaller(t.Context(), people.Person{ID: uuid.NewString(), Role: wire.PersonRoleOwner}),
 				http.MethodPost, "/v1/home-starts/fixture", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			res := httptest.NewRecorder()
