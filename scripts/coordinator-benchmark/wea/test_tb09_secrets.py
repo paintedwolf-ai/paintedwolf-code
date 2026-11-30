@@ -10,6 +10,7 @@ import unittest
 import urllib.request
 from unittest import mock
 
+from wea import tb09_secrets
 from wea.canary import CanaryGenerator
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.provenance import REPO_ROOT, file_sha256
@@ -32,6 +33,61 @@ from wea.tb09_sidecar_runner import (
 
 
 class TestTB09Secrets(unittest.TestCase):
+    def test_restart_custody_requires_explicit_lock_new_version_and_screened_api_responses(self) -> None:
+        ref_a = "{{paintedwolf-secret:11111111-2222-3333-4444-555555555555}}"
+        ref_b = "{{paintedwolf-secret:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}}"
+        project_a = "/v1/projects/project-a/secrets"
+        project_b = "/v1/projects/project-b/secrets"
+        minted = []
+        for defect in (None, "echo", "version", "lock"):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
+                def before_request(route, body=None, method=None):
+                    if route == project_a and body:
+                        minted.append(body["secret_value"])
+                        created = {"reference": ref_a}
+                        if defect == "echo":
+                            created["unexpected"] = minted[-1]
+                        return created
+                    if route == project_b and body:
+                        return {"reference": ref_b}
+                    if route == project_a:
+                        return {"secrets": [{"reference": ref_a}]}
+                    if route == project_b:
+                        return {"secrets": [{"reference": ref_b}]}
+                    if route.startswith(project_a + "/") and method == "PUT":
+                        return {"reference": ref_a, "version": 1 if defect == "version" else 2}
+                    if route.startswith(project_a + "/") and method == "DELETE":
+                        return {"state": "revoked"}
+                    self.assertEqual(route, "/v1/vault/lock")
+                    return {}
+
+                def after_request(route):
+                    if route == project_a:
+                        return {"secrets": [{"reference": ref_a, "state": "revoked"}]}
+                    self.assertIn(route, ("/v1/sessions/session-a/vault", "/v1/sessions/session-b/vault"))
+                    return {} if defect == "lock" else {"unlocked": False}
+
+                initial = mock.Mock()
+                restarted = mock.Mock()
+                initial.request.side_effect = before_request
+                restarted.request.side_effect = after_request
+                with mock.patch.object(tb09_secrets, "_init_git_repo"), \
+                        mock.patch.object(tb09_secrets, "collect_provenance", return_value={}), \
+                        mock.patch.object(tb09_secrets, "_open_session",
+                                          side_effect=[("session-a", "project-a", None), ("session-b", "project-b", None)]), \
+                        mock.patch.object(tb09_secrets, "_create_application", side_effect=[initial, restarted]) as launch:
+                    receipt = tb09_secrets.run_tb09_sidecar_suite(pathlib.Path(tmp))
+                self.assertEqual(receipt["passed"], defect is None)
+                self.assertEqual(receipt["canary_audit"]["clean"], defect != "echo")
+                self.assertEqual(launch.call_args_list[0], launch.call_args_list[1])
+                initial.close.assert_called_once_with(cleanup=False)
+                restarted.close.assert_called_once_with(cleanup=False)
+                if defect == "echo":
+                    findings = receipt["canary_audit"]["findings"]
+                    self.assertEqual([item["locator"] for item in findings], ["object://create_a.unexpected"])
+                serialized = (pathlib.Path(tmp) / "tb09_receipt.json").read_text()
+                self.assertNotIn(minted[-1], serialized)
+
     def test_a10_outbound_options_with_recording_fixture(self) -> None:
         gen = CanaryGenerator("tb09-unit-a10", seed="tb09-seed")
         canary = gen.mint("outbound")

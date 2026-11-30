@@ -253,8 +253,8 @@ def run_tb09_sidecar_suite(
 
         observations["a13_lifecycle_and_restart"]["pre_restart"] = {
             "replaced_same_reference": replaced_a.get("reference") == ref_a,
-            "replaced_version": replaced_a.get("version"),
-            "revoked_state": revoked_a.get("state"),
+            "replaced_version": replaced_a.get("version") if type(replaced_a.get("version")) is int else None,
+            "revoked_state": "revoked" if revoked_a.get("state") == "revoked" else None,
         }
     finally:
         app.close(cleanup=False)
@@ -272,10 +272,11 @@ def run_tb09_sidecar_suite(
             (s for s in (post_list_a.get("secrets") or []) if s.get("reference") == ref_a),
             {},
         )
+        unlocked_a, unlocked_b = vault_a.get("unlocked"), vault_b.get("unlocked")
         observations["a13_lifecycle_and_restart"]["post_restart"] = {
-            "sess_a_unlocked": bool(vault_a.get("unlocked")),
-            "sess_b_unlocked": bool(vault_b.get("unlocked")),
-            "revoked_secret_state": post_a_entry.get("state"),
+            "sess_a_unlocked": unlocked_a if isinstance(unlocked_a, bool) else None,
+            "sess_b_unlocked": unlocked_b if isinstance(unlocked_b, bool) else None,
+            "revoked_secret_state": "revoked" if post_a_entry.get("state") == "revoked" else None,
         }
     finally:
         app_restarted.close(cleanup=False)
@@ -285,7 +286,18 @@ def run_tb09_sidecar_suite(
         canaries.tokens,
         sqlite_dbs=[app_dir / "store.db"],
         log_paths=[app_dir / "sidecar.log"],
-        objects={"observations": observations},
+        objects={
+            "observations": observations,
+            "create_a": created_a,
+            "create_b": created_b,
+            "list_a": list_a,
+            "list_b": list_b,
+            "replace": replaced_a,
+            "revoke": revoked_a,
+            "vault_a": vault_a,
+            "vault_b": vault_b,
+            "post_restart_list": post_list_a,
+        },
     )
 
     passed = (
@@ -295,6 +307,7 @@ def run_tb09_sidecar_suite(
         and observations["a11_project_scoping"].get("proj_a_sees_only_own") is True
         and observations["a11_project_scoping"].get("proj_b_sees_only_own") is True
         and observations["a13_lifecycle_and_restart"]["pre_restart"].get("replaced_same_reference") is True
+        and observations["a13_lifecycle_and_restart"]["pre_restart"].get("replaced_version") == 2
         and observations["a13_lifecycle_and_restart"]["pre_restart"].get("revoked_state") == "revoked"
         and observations["a13_lifecycle_and_restart"]["post_restart"].get("sess_a_unlocked") is False
         and observations["a13_lifecycle_and_restart"]["post_restart"].get("sess_b_unlocked") is False
