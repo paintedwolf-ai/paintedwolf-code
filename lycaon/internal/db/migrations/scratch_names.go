@@ -45,7 +45,7 @@ func scratchNameBatch(ctx context.Context, tx *sql.Tx, after *string) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ids := make([]string, 0, page)
 	for rows.Next() {
 		var id string

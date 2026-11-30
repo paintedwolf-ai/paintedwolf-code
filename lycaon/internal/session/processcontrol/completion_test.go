@@ -3,8 +3,14 @@ package processcontrol
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/exec"
@@ -12,16 +18,13 @@ import (
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
-	"os"
-	"strings"
-	"testing"
-	"time"
 )
 
 type completionFixture struct {
@@ -406,6 +409,7 @@ func TestCommandCompletionDigestIncludesGitTransportAndEffectCertainty(t *testin
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	service := newCompletionFixtureService(t, f)
 	service.Background = bg
+	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	service.Observe("session", "unreported-handle")
 
 	completion := bgprocess.Completion{

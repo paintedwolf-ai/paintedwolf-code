@@ -202,48 +202,7 @@ func TestWW03C03DeadlinesDefaults(t *testing.T) {
 	})
 
 	t.Run("pure_timer_wait", func(t *testing.T) {
-		loop, store, reg := ww03WaitFixture(t, clock, nil, nil)
-		deps := idleWaitLoopDeps()
-		var woke atomic.Int32
-		var gotCond awaitstore.Condition
-		var mu sync.Mutex
-		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
-			if err := delivery.Admitted(); err != nil {
-				return nil, err
-			}
-			mu.Lock()
-			gotCond = delivery.Condition
-			mu.Unlock()
-			woke.Add(1)
-			return &promptresult.Result{}, nil
-		}
-		loop.SetDeps(deps)
-
-		// Pure timer wait (empty conditions) parks even when workers are idle.
-		out, err := reg.Run(phaseCtx, "wait", map[string]any{
-			"timeout_ms": 25,
-			"conditions": []any{},
-			"reason":     "pure timer control",
-		}, tctx)
-		testutil.FailErr(t, "pure timer wait", err)
-		var res WaitToolResult
-		testutil.FailErr(t, "decode pure timer result", json.Unmarshal([]byte(out), &res))
-		if res.Status != "parked" || res.UntilComplete || len(res.Conditions) != 0 {
-			t.Fatalf("pure timer result = %+v", res)
-		}
-		testutil.WaitFor(t, "pure timer fires", func() bool { return woke.Load() == 1 })
-		loop.Turns.WaitForAsyncTurns(t.Context())
-		mu.Lock()
-		winner := gotCond
-		mu.Unlock()
-		if winner.Kind != "timer" || winner.Outcome != "timed_out" {
-			t.Fatalf("pure timer winner = %+v, want timer/timed_out", winner)
-		}
-		active, err := store.Active(t.Context())
-		testutil.FailErr(t, "read active leases after pure timer", err)
-		if len(active) != 0 {
-			t.Fatalf("pure timer leaked active lease: %+v", active)
-		}
+		checkWW03PureTimerWait(t, clock, phaseCtx, tctx)
 	})
 
 	phaseMu.Lock()
@@ -251,6 +210,51 @@ func TestWW03C03DeadlinesDefaults(t *testing.T) {
 	phaseMu.Unlock()
 	if phaseCount == 0 {
 		t.Fatal("expected wait_handler_return phase records recorded under manual clock")
+	}
+}
+
+func checkWW03PureTimerWait(t *testing.T, clock *ww03ManualClock, phaseCtx context.Context, tctx tools.ToolContext) {
+	loop, store, reg := ww03WaitFixture(t, clock, nil, nil)
+	deps := idleWaitLoopDeps()
+	var woke atomic.Int32
+	var gotCond awaitstore.Condition
+	var mu sync.Mutex
+	deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+		if err := delivery.Admitted(); err != nil {
+			return nil, err
+		}
+		mu.Lock()
+		gotCond = delivery.Condition
+		mu.Unlock()
+		woke.Add(1)
+		return &promptresult.Result{}, nil
+	}
+	loop.SetDeps(deps)
+
+	// Pure timer wait (empty conditions) parks even when workers are idle.
+	out, err := reg.Run(phaseCtx, "wait", map[string]any{
+		"timeout_ms": 25,
+		"conditions": []any{},
+		"reason":     "pure timer control",
+	}, tctx)
+	testutil.FailErr(t, "pure timer wait", err)
+	var res WaitToolResult
+	testutil.FailErr(t, "decode pure timer result", json.Unmarshal([]byte(out), &res))
+	if res.Status != "parked" || res.UntilComplete || len(res.Conditions) != 0 {
+		t.Fatalf("pure timer result = %+v", res)
+	}
+	testutil.WaitFor(t, "pure timer fires", func() bool { return woke.Load() == 1 })
+	loop.Turns.WaitForAsyncTurns(t.Context())
+	mu.Lock()
+	winner := gotCond
+	mu.Unlock()
+	if winner.Kind != "timer" || winner.Outcome != "timed_out" {
+		t.Fatalf("pure timer winner = %+v, want timer/timed_out", winner)
+	}
+	active, err := store.Active(t.Context())
+	testutil.FailErr(t, "read active leases after pure timer", err)
+	if len(active) != 0 {
+		t.Fatalf("pure timer leaked active lease: %+v", active)
 	}
 }
 
@@ -384,100 +388,7 @@ func TestWW03C02EligibilityAlternatives(t *testing.T) {
 	}
 
 	t.Run("exact_handle_and_sibling_survives_and_stale_retry", func(t *testing.T) {
-		loop, _, reg := ww03WaitFixture(t, nil, nil, nil)
-		running := map[string]bool{
-			"cmd-stale-1": false,
-			"cmd-retry-2": true,
-			"cmd-sibling": true,
-		}
-		reports := map[string]string{
-			"cmd-stale-1": "handle=cmd-stale-1 termination=exited exit_code=1",
-		}
-		var mu sync.Mutex
-		deps := idleWaitLoopDeps()
-		deps.ProcessRunning = func(_ string, handles []string) bool {
-			mu.Lock()
-			defer mu.Unlock()
-			if len(handles) == 0 {
-				for _, r := range running {
-					if r {
-						return true
-					}
-				}
-				return false
-			}
-			for _, h := range handles {
-				if running[h] {
-					return true
-				}
-			}
-			return false
-		}
-		deps.ProcessState = func(_, h string) (bool, bool) {
-			mu.Lock()
-			defer mu.Unlock()
-			r, ok := running[h]
-			return ok, r
-		}
-		deps.ProcessReport = func(_, h string) (string, bool) {
-			mu.Lock()
-			defer mu.Unlock()
-			rep, ok := reports[h]
-			return rep, ok
-		}
-		loop.SetDeps(deps)
-		delivered := recordDeliveries(loop)
-
-		// Park on exact handle cmd-retry-2.
-		_, err := reg.Run(t.Context(), "wait", map[string]any{
-			"until_complete": true,
-			"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-retry-2"}}},
-		}, tctx)
-		testutil.FailErr(t, "park on cmd-retry-2", err)
-
-		// Stale attempt finishing cannot settle the retry wait.
-		loop.Nudges.NudgeProcessFinished(t.Context(), "s1", "cmd-stale-1", anchor.Envelope{
-			CommandCompletionDigest: reports["cmd-stale-1"],
-		})
-		if !loop.Waits.IsSleeping("s1") {
-			t.Fatal("stale attempt cmd-stale-1 settled wait on cmd-retry-2")
-		}
-
-		// Sibling finishing cannot settle exact handle wait on cmd-retry-2.
-		loop.Nudges.NudgeProcessFinished(t.Context(), "s1", "cmd-other", anchor.Envelope{
-			CommandCompletionDigest: "handle=cmd-other termination=exited exit_code=0",
-		})
-		if !loop.Waits.IsSleeping("s1") {
-			t.Fatal("unrelated handle settled exact wait on cmd-retry-2")
-		}
-
-		// Now finish cmd-retry-2; sibling cmd-sibling must remain running.
-		const retryReport = "handle=cmd-retry-2 termination=exited exit_code=17"
-		mu.Lock()
-		running["cmd-retry-2"] = false
-		reports["cmd-retry-2"] = retryReport
-		mu.Unlock()
-		loop.Nudges.NudgeProcessFinished(t.Context(), "s1", "cmd-retry-2", anchor.Envelope{
-			CommandCompletionDigest: retryReport,
-		})
-		testutil.WaitFor(t, "cmd-retry-2 delivered", func() bool { return len(delivered()) == 1 })
-		loop.Turns.WaitForAsyncTurns(t.Context())
-
-		winner := delivered()[0]
-		if winner.Outcome != "satisfied" || len(winner.Handles) != 1 || winner.Handles[0] != "cmd-retry-2" || winner.Report != retryReport {
-			t.Fatalf("retry winner = %+v", winner)
-		}
-		// Verify sibling survives and can still be waited on.
-		outSib, err := reg.Run(t.Context(), "wait", map[string]any{
-			"until_complete": true,
-			"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-sibling"}}},
-		}, tctx)
-		testutil.FailErr(t, "wait on surviving sibling", err)
-		var resSib WaitToolResult
-		testutil.FailErr(t, "decode sibling wait", json.Unmarshal([]byte(outSib), &resSib))
-		if resSib.Status != "parked" {
-			t.Fatalf("surviving sibling wait = %+v, want parked", resSib)
-		}
+		checkWW03ExactHandleAndStaleRetry(t, tctx)
 	})
 
 	t.Run("two_ready_sources_and_unavailable_handle", func(t *testing.T) {
@@ -559,6 +470,103 @@ func TestWW03C02EligibilityAlternatives(t *testing.T) {
 			t.Fatalf("unknown worker err = %v, want WORKER_NAME_UNKNOWN", err)
 		}
 	})
+}
+
+func checkWW03ExactHandleAndStaleRetry(t *testing.T, tctx tools.ToolContext) {
+	loop, _, reg := ww03WaitFixture(t, nil, nil, nil)
+	running := map[string]bool{
+		"cmd-stale-1": false,
+		"cmd-retry-2": true,
+		"cmd-sibling": true,
+	}
+	reports := map[string]string{
+		"cmd-stale-1": "handle=cmd-stale-1 termination=exited exit_code=1",
+	}
+	var mu sync.Mutex
+	deps := idleWaitLoopDeps()
+	deps.ProcessRunning = func(_ string, handles []string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(handles) == 0 {
+			for _, r := range running {
+				if r {
+					return true
+				}
+			}
+			return false
+		}
+		for _, h := range handles {
+			if running[h] {
+				return true
+			}
+		}
+		return false
+	}
+	deps.ProcessState = func(_, h string) (bool, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		r, ok := running[h]
+		return ok, r
+	}
+	deps.ProcessReport = func(_, h string) (string, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		rep, ok := reports[h]
+		return rep, ok
+	}
+	loop.SetDeps(deps)
+	delivered := recordDeliveries(loop)
+
+	// Park on exact handle cmd-retry-2.
+	_, err := reg.Run(t.Context(), "wait", map[string]any{
+		"until_complete": true,
+		"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-retry-2"}}},
+	}, tctx)
+	testutil.FailErr(t, "park on cmd-retry-2", err)
+
+	// Stale attempt finishing cannot settle the retry wait.
+	loop.Nudges.NudgeProcessFinished(t.Context(), "s1", "cmd-stale-1", anchor.Envelope{
+		CommandCompletionDigest: reports["cmd-stale-1"],
+	})
+	if !loop.Waits.IsSleeping("s1") {
+		t.Fatal("stale attempt cmd-stale-1 settled wait on cmd-retry-2")
+	}
+
+	// Sibling finishing cannot settle exact handle wait on cmd-retry-2.
+	loop.Nudges.NudgeProcessFinished(t.Context(), "s1", "cmd-other", anchor.Envelope{
+		CommandCompletionDigest: "handle=cmd-other termination=exited exit_code=0",
+	})
+	if !loop.Waits.IsSleeping("s1") {
+		t.Fatal("unrelated handle settled exact wait on cmd-retry-2")
+	}
+
+	// Now finish cmd-retry-2; sibling cmd-sibling must remain running.
+	const retryReport = "handle=cmd-retry-2 termination=exited exit_code=17"
+	mu.Lock()
+	running["cmd-retry-2"] = false
+	reports["cmd-retry-2"] = retryReport
+	mu.Unlock()
+	loop.Nudges.NudgeProcessFinished(t.Context(), "s1", "cmd-retry-2", anchor.Envelope{
+		CommandCompletionDigest: retryReport,
+	})
+	testutil.WaitFor(t, "cmd-retry-2 delivered", func() bool { return len(delivered()) == 1 })
+	loop.Turns.WaitForAsyncTurns(t.Context())
+
+	winner := delivered()[0]
+	if winner.Outcome != "satisfied" || len(winner.Handles) != 1 || winner.Handles[0] != "cmd-retry-2" || winner.Report != retryReport {
+		t.Fatalf("retry winner = %+v", winner)
+	}
+	// Verify sibling survives and can still be waited on.
+	outSib, err := reg.Run(t.Context(), "wait", map[string]any{
+		"until_complete": true,
+		"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-sibling"}}},
+	}, tctx)
+	testutil.FailErr(t, "wait on surviving sibling", err)
+	var resSib WaitToolResult
+	testutil.FailErr(t, "decode sibling wait", json.Unmarshal([]byte(outSib), &resSib))
+	if resSib.Status != "parked" {
+		t.Fatalf("surviving sibling wait = %+v, want parked", resSib)
+	}
 }
 
 // TestWW03C04WorkersWorkflow covers C04-workers-workflow in-process controls:
@@ -820,151 +828,7 @@ func TestWW03C05HTTPPortReadiness(t *testing.T) {
 // #2713 publication-before-delivery, #2717 credential admission phases,
 // distinct live refusal vs terminal exit (no replay), and #2708 Git SSH transport refusal codes.
 func TestWW03C06RefusalWhileLiveAndGitSSHTransport(t *testing.T) {
-	t.Run("refusal_while_live_then_distinct_terminal_exit_and_phases", func(t *testing.T) {
-		loop, store, reg := completionWaitFixture(t)
-		var (
-			seq                atomic.Int64
-			processRunning     atomic.Bool
-			reportPublished    atomic.Bool
-			reportPublishedSeq atomic.Int64
-			terminalDelivSeq   atomic.Int64
-			mu                 sync.Mutex
-			deliveries         []awaitstore.Condition
-			observedPhases     []awaitstore.PhaseRecord
-		)
-		processRunning.Store(true)
-		const (
-			handle         = "command-1"
-			refusalReport  = "handle=command-1 state=running\nsandbox_refusals:\n- network-bind /tmp/c06.sock count=1 recovery=host_execution"
-			terminalReport = "handle=command-1 termination=exited exit_code=17\nc06-terminal-ok"
-		)
-
-		admitCtx := awaittest.CapturePhases(t, func(rec awaitstore.PhaseRecord) {
-			if rec.SessionID == "s1" {
-				mu.Lock()
-				observedPhases = append(observedPhases, rec)
-				mu.Unlock()
-			}
-		})
-
-		deps := loopDepsSnapshotForTest(loop)
-		deps.ProcessRunning = func(string, []string) bool { return processRunning.Load() }
-		deps.ProcessState = func(sid, h string) (bool, bool) {
-			return sid == "s1" && h == handle, processRunning.Load()
-		}
-		deps.ProcessReport = func(sid, h string) (string, bool) {
-			if sid == "s1" && h == handle && reportPublished.Load() {
-				return terminalReport, true
-			}
-			return "", false
-		}
-		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
-			if err := delivery.Admitted(); err != nil {
-				return nil, err
-			}
-			s := seq.Add(1)
-			if delivery.Condition.Outcome == "satisfied" {
-				terminalDelivSeq.CompareAndSwap(0, s)
-			}
-			mu.Lock()
-			deliveries = append(deliveries, delivery.Condition)
-			mu.Unlock()
-			return &promptresult.Result{}, nil
-		}
-		loop.SetDeps(deps)
-
-		// #2717 credential admission phase correlation through the real toolexecution.Executor
-		// admission path (admitCredentialFiles -> tool_admission_enter -> tool_admission_exit -> wait_handler_return).
-		executor := toolexecution.NewExecutor(nil, reg, orchestration.ProfileCoordinator)
-		tctx := tools.ToolContext{
-			Identity: tools.InvocationIdentity{
-				SessionID:  "s1",
-				ProjectID:  testdbseed.DefaultProjectID,
-				Agent:      orchestration.ProfileCoordinator,
-				ToolCallID: "ww03-c06-call",
-			},
-		}
-		_, err := executor.Invoke(admitCtx, "wait", completionWaitArgs(), tctx)
-		testutil.FailErr(t, "park before refusal via real toolexecution.Executor", err)
-
-		// Nonqualifying control: refusal on unrelated handle does not wake.
-		loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated-cmd", anchor.Envelope{CommandRefusalDigest: "unrelated refusal"})
-		if !loop.Waits.IsSleeping("s1") {
-			t.Fatal("unrelated refusal broke wait on command-1")
-		}
-
-		// Live refusal wakes wait with Outcome="refused" while process remains running.
-		loop.Nudges.NudgeProcessRefused(t.Context(), "s1", handle, anchor.Envelope{CommandRefusalDigest: refusalReport})
-		testutil.WaitFor(t, "refusal delivered", func() bool {
-			mu.Lock()
-			defer mu.Unlock()
-			return len(deliveries) == 1
-		})
-		loop.Turns.WaitForAsyncTurns(t.Context())
-		if !processRunning.Load() {
-			t.Fatal("command should still be live after refusal")
-		}
-
-		// Re-arm wait on the still-live command, then publish terminal report before releasing exit (#2713).
-		_, err = reg.Run(t.Context(), "wait", completionWaitArgs(), tctx)
-		testutil.FailErr(t, "re-arm wait while still live", err)
-		processRunning.Store(false)
-		reportPublished.Store(true)
-		pubSeq := seq.Add(1)
-		reportPublishedSeq.Store(pubSeq)
-		loop.Nudges.NudgeProcessFinished(t.Context(), "s1", handle, anchor.Envelope{CommandCompletionDigest: terminalReport})
-
-		testutil.WaitFor(t, "terminal exit delivered", func() bool {
-			mu.Lock()
-			defer mu.Unlock()
-			return len(deliveries) == 2
-		})
-		loop.Turns.WaitForAsyncTurns(t.Context())
-
-		mu.Lock()
-		got := append([]awaitstore.Condition(nil), deliveries...)
-		gotPhases := append([]awaitstore.PhaseRecord(nil), observedPhases...)
-		mu.Unlock()
-
-		if len(got) != 2 {
-			t.Fatalf("deliveries = %d, want 2 (1 refusal + 1 terminal exit)", len(got))
-		}
-		if got[0].Outcome != "refused" || got[0].Report != refusalReport {
-			t.Fatalf("delivery[0] = %+v, want refused with refusalReport", got[0])
-		}
-		if got[1].Outcome != "satisfied" || got[1].Report != terminalReport || strings.Contains(got[1].Report, "sandbox_refusals") {
-			t.Fatalf("delivery[1] = %+v, want distinct terminal exit without refusal replay", got[1])
-		}
-		if terminalDelivSeq.Load() <= reportPublishedSeq.Load() {
-			t.Fatalf("#2713 publication-before-delivery violated: delivery=%d <= published=%d", terminalDelivSeq.Load(), reportPublishedSeq.Load())
-		}
-		active, err := store.Active(t.Context())
-		testutil.FailErr(t, "active leases after C06", err)
-		if len(active) != 0 {
-			t.Fatalf("leaked active leases: %+v", active)
-		}
-
-		enterIdx, exitIdx, returnIdx := -1, -1, -1
-		for i, p := range gotPhases {
-			switch p.Phase {
-			case "tool_admission_enter":
-				if enterIdx < 0 {
-					enterIdx = i
-				}
-			case "tool_admission_exit":
-				if exitIdx < 0 {
-					exitIdx = i
-				}
-			case "wait_handler_return":
-				if returnIdx < 0 {
-					returnIdx = i
-				}
-			}
-		}
-		if enterIdx < 0 || exitIdx < 0 || returnIdx < 0 || !(enterIdx < exitIdx && exitIdx < returnIdx) {
-			t.Fatalf("expected real #2717/#2713 phase order enter<exit<return, got enter=%d exit=%d return=%d (%+v)", enterIdx, exitIdx, returnIdx, gotPhases)
-		}
-	})
+	t.Run("refusal_while_live_then_distinct_terminal_exit_and_phases", checkWW03LiveRefusalThenTerminalExit)
 
 	t.Run("git_ssh_transport_refusal_codes_pr2708", func(t *testing.T) {
 		codes := []string{
@@ -995,4 +859,150 @@ func TestWW03C06RefusalWhileLiveAndGitSSHTransport(t *testing.T) {
 			})
 		}
 	})
+}
+
+func checkWW03LiveRefusalThenTerminalExit(t *testing.T) {
+	loop, store, reg := completionWaitFixture(t)
+	var (
+		seq                atomic.Int64
+		processRunning     atomic.Bool
+		reportPublished    atomic.Bool
+		reportPublishedSeq atomic.Int64
+		terminalDelivSeq   atomic.Int64
+		mu                 sync.Mutex
+		deliveries         []awaitstore.Condition
+		observedPhases     []awaitstore.PhaseRecord
+	)
+	processRunning.Store(true)
+	const (
+		handle         = "command-1"
+		refusalReport  = "handle=command-1 state=running\nsandbox_refusals:\n- network-bind /tmp/c06.sock count=1 recovery=host_execution"
+		terminalReport = "handle=command-1 termination=exited exit_code=17\nc06-terminal-ok"
+	)
+
+	admitCtx := awaittest.CapturePhases(t, func(rec awaitstore.PhaseRecord) {
+		if rec.SessionID == "s1" {
+			mu.Lock()
+			observedPhases = append(observedPhases, rec)
+			mu.Unlock()
+		}
+	})
+
+	deps := loopDepsSnapshotForTest(loop)
+	deps.ProcessRunning = func(string, []string) bool { return processRunning.Load() }
+	deps.ProcessState = func(sid, h string) (bool, bool) {
+		return sid == "s1" && h == handle, processRunning.Load()
+	}
+	deps.ProcessReport = func(sid, h string) (string, bool) {
+		if sid == "s1" && h == handle && reportPublished.Load() {
+			return terminalReport, true
+		}
+		return "", false
+	}
+	deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+		if err := delivery.Admitted(); err != nil {
+			return nil, err
+		}
+		s := seq.Add(1)
+		if delivery.Condition.Outcome == "satisfied" {
+			terminalDelivSeq.CompareAndSwap(0, s)
+		}
+		mu.Lock()
+		deliveries = append(deliveries, delivery.Condition)
+		mu.Unlock()
+		return &promptresult.Result{}, nil
+	}
+	loop.SetDeps(deps)
+
+	// #2717 credential admission phase correlation through the real toolexecution.Executor
+	// admission path (admitCredentialFiles -> tool_admission_enter -> tool_admission_exit -> wait_handler_return).
+	executor := toolexecution.NewExecutor(nil, reg, orchestration.ProfileCoordinator)
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			SessionID:  "s1",
+			ProjectID:  testdbseed.DefaultProjectID,
+			Agent:      orchestration.ProfileCoordinator,
+			ToolCallID: "ww03-c06-call",
+		},
+	}
+	_, err := executor.Invoke(admitCtx, "wait", completionWaitArgs(), tctx)
+	testutil.FailErr(t, "park before refusal via real toolexecution.Executor", err)
+
+	// Nonqualifying control: refusal on unrelated handle does not wake.
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated-cmd", anchor.Envelope{CommandRefusalDigest: "unrelated refusal"})
+	if !loop.Waits.IsSleeping("s1") {
+		t.Fatal("unrelated refusal broke wait on command-1")
+	}
+
+	// Live refusal wakes wait with Outcome="refused" while process remains running.
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", handle, anchor.Envelope{CommandRefusalDigest: refusalReport})
+	testutil.WaitFor(t, "refusal delivered", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(deliveries) == 1
+	})
+	loop.Turns.WaitForAsyncTurns(t.Context())
+	if !processRunning.Load() {
+		t.Fatal("command should still be live after refusal")
+	}
+
+	// Re-arm wait on the still-live command, then publish terminal report before releasing exit (#2713).
+	_, err = reg.Run(t.Context(), "wait", completionWaitArgs(), tctx)
+	testutil.FailErr(t, "re-arm wait while still live", err)
+	processRunning.Store(false)
+	reportPublished.Store(true)
+	pubSeq := seq.Add(1)
+	reportPublishedSeq.Store(pubSeq)
+	loop.Nudges.NudgeProcessFinished(t.Context(), "s1", handle, anchor.Envelope{CommandCompletionDigest: terminalReport})
+
+	testutil.WaitFor(t, "terminal exit delivered", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(deliveries) == 2
+	})
+	loop.Turns.WaitForAsyncTurns(t.Context())
+
+	mu.Lock()
+	got := append([]awaitstore.Condition(nil), deliveries...)
+	gotPhases := append([]awaitstore.PhaseRecord(nil), observedPhases...)
+	mu.Unlock()
+
+	if len(got) != 2 {
+		t.Fatalf("deliveries = %d, want 2 (1 refusal + 1 terminal exit)", len(got))
+	}
+	if got[0].Outcome != "refused" || got[0].Report != refusalReport {
+		t.Fatalf("delivery[0] = %+v, want refused with refusalReport", got[0])
+	}
+	if got[1].Outcome != "satisfied" || got[1].Report != terminalReport || strings.Contains(got[1].Report, "sandbox_refusals") {
+		t.Fatalf("delivery[1] = %+v, want distinct terminal exit without refusal replay", got[1])
+	}
+	if terminalDelivSeq.Load() <= reportPublishedSeq.Load() {
+		t.Fatalf("#2713 publication-before-delivery violated: delivery=%d <= published=%d", terminalDelivSeq.Load(), reportPublishedSeq.Load())
+	}
+	active, err := store.Active(t.Context())
+	testutil.FailErr(t, "active leases after C06", err)
+	if len(active) != 0 {
+		t.Fatalf("leaked active leases: %+v", active)
+	}
+
+	enterIdx, exitIdx, returnIdx := -1, -1, -1
+	for i, p := range gotPhases {
+		switch p.Phase {
+		case "tool_admission_enter":
+			if enterIdx < 0 {
+				enterIdx = i
+			}
+		case "tool_admission_exit":
+			if exitIdx < 0 {
+				exitIdx = i
+			}
+		case "wait_handler_return":
+			if returnIdx < 0 {
+				returnIdx = i
+			}
+		}
+	}
+	if enterIdx < 0 || exitIdx < 0 || returnIdx < 0 || !(enterIdx < exitIdx && exitIdx < returnIdx) {
+		t.Fatalf("expected real #2717/#2713 phase order enter<exit<return, got enter=%d exit=%d return=%d (%+v)", enterIdx, exitIdx, returnIdx, gotPhases)
+	}
 }

@@ -146,20 +146,7 @@ func (s *Server) setupRoutes() {
 		s.registerWebResearchRoutes(r)
 		s.registerHostResourceRoutes(r)
 
-		s.registerV1Operation(r, operationGetLocalData, s.Routes.LocalData.handleGetLocalData)
-		s.registerV1Operation(r, operationGetHistoryStorage, s.Admin.historyAdmin.Status)
-		s.registerV1Operation(r, operationUpdateHistoryStorage, s.Admin.historyAdmin.UpdateStorage)
-		s.registerV1Operation(r, operationPreviewHistoryRetention, s.Admin.historyAdmin.Preview)
-		s.registerV1Operation(r, operationPruneHistory, s.Admin.historyAdmin.Prune)
-		s.registerV1Operation(r, operationCreateHistoryProtection, s.Admin.historyAdmin.CreateProtection)
-		s.registerV1Operation(r, operationDeleteHistoryProtection, s.Admin.historyAdmin.DeleteProtection)
-		s.registerV1Operation(r, operationClearLocalData, s.Routes.LocalData.handleClearLocalData)
-
-		s.registerV1Operation(r, operationExportBackup, s.Routes.Storage.handleBackup)
-		s.registerV1Operation(r, operationGetBackupCapabilities, s.Routes.Storage.handleBackupCapabilities)
-		s.registerV1Operation(r, operationRestoreBackup, s.Routes.Storage.handleRestoreBackup)
-		s.registerV1Operation(r, operationRestoreRecoverySnapshot, s.Routes.Storage.handleRestoreRecoverySnapshot)
-		s.registerV1Operation(r, operationResetStore, s.Routes.Storage.handleResetStore)
+		s.registerStorageRoutes(r)
 
 		s.registerExtensionsRoutes(r)
 		s.registerGitRoutes(r)
@@ -171,6 +158,23 @@ func (s *Server) setupRoutes() {
 	}
 	s.router.NotFound(s.handleRouteNotFound)
 	s.router.MethodNotAllowed(s.handleMethodNotAllowed)
+}
+
+func (s *Server) registerStorageRoutes(r chi.Router) {
+	s.registerV1Operation(r, operationGetLocalData, s.Routes.LocalData.handleGetLocalData)
+	s.registerV1Operation(r, operationGetHistoryStorage, s.Admin.historyAdmin.Status)
+	s.registerV1Operation(r, operationUpdateHistoryStorage, s.Admin.historyAdmin.UpdateStorage)
+	s.registerV1Operation(r, operationPreviewHistoryRetention, s.Admin.historyAdmin.Preview)
+	s.registerV1Operation(r, operationPruneHistory, s.Admin.historyAdmin.Prune)
+	s.registerV1Operation(r, operationCreateHistoryProtection, s.Admin.historyAdmin.CreateProtection)
+	s.registerV1Operation(r, operationDeleteHistoryProtection, s.Admin.historyAdmin.DeleteProtection)
+	s.registerV1Operation(r, operationClearLocalData, s.Routes.LocalData.handleClearLocalData)
+
+	s.registerV1Operation(r, operationExportBackup, s.Routes.Storage.handleBackup)
+	s.registerV1Operation(r, operationGetBackupCapabilities, s.Routes.Storage.handleBackupCapabilities)
+	s.registerV1Operation(r, operationRestoreBackup, s.Routes.Storage.handleRestoreBackup)
+	s.registerV1Operation(r, operationRestoreRecoverySnapshot, s.Routes.Storage.handleRestoreRecoverySnapshot)
+	s.registerV1Operation(r, operationResetStore, s.Routes.Storage.handleResetStore)
 }
 
 // sourceOperations are the routes whose file requests the source handler journals and replays.

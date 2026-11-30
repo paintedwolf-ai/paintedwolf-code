@@ -53,7 +53,7 @@ func captureDocument(ctx context.Context, source, target string, recordFile func
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	if err := os.MkdirAll(target, 0700); err != nil {
 		return err
 	}
@@ -62,7 +62,7 @@ func captureDocument(ctx context.Context, source, target string, recordFile func
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 	var offset int64
 	for i, frame := range h.Frames {
 		if err := ctx.Err(); err != nil {

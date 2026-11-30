@@ -35,6 +35,7 @@ func TestReferenceEchoesRewritesEveryEncodedEcho(t *testing.T) {
 		{"escaped-newline", `line\n` + base64.StdEncoding.EncodeToString([]byte(value)), `line\n` + ref},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			const prefix, suffix = "public before | ", " | public after"
 			if got := r.ReferenceEchoes(prefix + tc.echo + suffix); got != prefix+tc.expected+suffix {
 				t.Fatal("echo projection changed the public text or used the wrong replacement")

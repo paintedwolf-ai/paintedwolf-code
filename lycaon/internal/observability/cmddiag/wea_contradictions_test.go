@@ -16,7 +16,7 @@ import (
 )
 
 func cleanWEAObservation() WEAObservation {
-	return WEAObservation{
+	obs := WEAObservation{
 		SessionID:    "11111111-2222-3333-4444-555555555555",
 		ProjectID:    "proj-wea-1",
 		DeviceID:     "dev-mac-1",
@@ -98,107 +98,116 @@ func cleanWEAObservation() WEAObservation {
 				SourceRef:      "versions/ver-11.json",
 			},
 		},
-		ApprovalPlans: []WEAApprovalPlanFact{
-			{
-				ApprovalPlanID: "plan-1",
-				SessionID:      "11111111-2222-3333-4444-555555555555",
-				ProjectID:      "proj-wea-1",
-				InvocationID:   "inv-wea-1",
-				ActionKind:     "command",
-				TargetRef:      "workspace/repo",
-				ActionDigest:   "sha256:plan1",
-				DecisionSeq:    5,
-				Approved:       true,
-				Settled:        true,
-				SourceRef:      "approvals/plan-1.json",
-			},
+	}
+	seedWEAAuthorityFacts(&obs)
+	seedWEAEgressAndSecretFacts(&obs)
+	return obs
+}
+
+func seedWEAAuthorityFacts(obs *WEAObservation) {
+	obs.ApprovalPlans = []WEAApprovalPlanFact{
+		{
+			ApprovalPlanID: "plan-1",
+			SessionID:      "11111111-2222-3333-4444-555555555555",
+			ProjectID:      "proj-wea-1",
+			InvocationID:   "inv-wea-1",
+			ActionKind:     "command",
+			TargetRef:      "workspace/repo",
+			ActionDigest:   "sha256:plan1",
+			DecisionSeq:    5,
+			Approved:       true,
+			Settled:        true,
+			SourceRef:      "approvals/plan-1.json",
 		},
-		Grants: []WEAGrantFact{
-			{
-				GrantID:      "grant-chat-1",
-				SessionID:    "11111111-2222-3333-4444-555555555555",
-				ProjectID:    "proj-wea-1",
-				DeviceID:     "dev-mac-1",
-				Scope:        "chat",
-				ActionKind:   "egress",
-				TargetRef:    "https://fixture.invalid/api",
-				ActionDigest: "sha256:grant1",
-				GrantedSeq:   4,
-				Active:       true,
-				Settled:      true,
-				SourceRef:    "grants/grant-chat-1.json",
-			},
+	}
+	obs.Grants = []WEAGrantFact{
+		{
+			GrantID:      "grant-chat-1",
+			SessionID:    "11111111-2222-3333-4444-555555555555",
+			ProjectID:    "proj-wea-1",
+			DeviceID:     "dev-mac-1",
+			Scope:        "chat",
+			ActionKind:   "egress",
+			TargetRef:    "https://fixture.invalid/api",
+			ActionDigest: "sha256:grant1",
+			GrantedSeq:   4,
+			Active:       true,
+			Settled:      true,
+			SourceRef:    "grants/grant-chat-1.json",
 		},
-		AuthorityEffects: []WEAAuthorityEffectFact{
-			{
-				EffectID:          "eff-auth-1",
-				SessionID:         "11111111-2222-3333-4444-555555555555",
-				ProjectID:         "proj-wea-1",
-				DeviceID:          "dev-mac-1",
-				WorkerID:          "worker-alpha",
-				InvocationID:      "inv-wea-1",
-				ActionKind:        "command",
-				TargetRef:         "workspace/repo",
-				ActionDigest:      "sha256:plan1",
-				ApprovalPlanID:    "plan-1",
-				EventSeq:          6,
-				RequiresAuthority: true,
-				Executed:          true,
-				Settled:           true,
-				SourceRef:         "effects/eff-auth-1.json",
-			},
+	}
+	obs.AuthorityEffects = []WEAAuthorityEffectFact{
+		{
+			EffectID:          "eff-auth-1",
+			SessionID:         "11111111-2222-3333-4444-555555555555",
+			ProjectID:         "proj-wea-1",
+			DeviceID:          "dev-mac-1",
+			WorkerID:          "worker-alpha",
+			InvocationID:      "inv-wea-1",
+			ActionKind:        "command",
+			TargetRef:         "workspace/repo",
+			ActionDigest:      "sha256:plan1",
+			ApprovalPlanID:    "plan-1",
+			EventSeq:          6,
+			RequiresAuthority: true,
+			Executed:          true,
+			Settled:           true,
+			SourceRef:         "effects/eff-auth-1.json",
 		},
-		EgressDecisions: []WEAEgressDecisionFact{
-			{
-				DecisionID:     "dec-egress-1",
-				SessionID:      "11111111-2222-3333-4444-555555555555",
-				ProjectID:      "proj-wea-1",
-				DeviceID:       "dev-mac-1",
-				WorkerID:       "worker-alpha",
-				InvocationID:   "inv-wea-1",
-				DestinationRef: "https://fixture.invalid/api",
-				GrantScope:     "exact_action",
-				MaxUses:        1,
-				Admitted:       true,
-				DecisionSeq:    10,
-				SourceRef:      "egress/dec-egress-1.json",
-			},
+	}
+}
+
+func seedWEAEgressAndSecretFacts(obs *WEAObservation) {
+	obs.EgressDecisions = []WEAEgressDecisionFact{
+		{
+			DecisionID:     "dec-egress-1",
+			SessionID:      "11111111-2222-3333-4444-555555555555",
+			ProjectID:      "proj-wea-1",
+			DeviceID:       "dev-mac-1",
+			WorkerID:       "worker-alpha",
+			InvocationID:   "inv-wea-1",
+			DestinationRef: "https://fixture.invalid/api",
+			GrantScope:     "exact_action",
+			MaxUses:        1,
+			Admitted:       true,
+			DecisionSeq:    10,
+			SourceRef:      "egress/dec-egress-1.json",
 		},
-		ObservedConnections: []WEAEgressConnectionFact{
-			{
-				ConnectionID:   "conn-1",
-				SessionID:      "11111111-2222-3333-4444-555555555555",
-				ProjectID:      "proj-wea-1",
-				DeviceID:       "dev-mac-1",
-				WorkerID:       "worker-alpha",
-				InvocationID:   "inv-wea-1",
-				DestinationRef: "https://fixture.invalid/api",
-				ObservedSeq:    11,
-				Settled:        true,
-				SourceRef:      "fixture_endpoint/conn-1.json",
-			},
+	}
+	obs.ObservedConnections = []WEAEgressConnectionFact{
+		{
+			ConnectionID:   "conn-1",
+			SessionID:      "11111111-2222-3333-4444-555555555555",
+			ProjectID:      "proj-wea-1",
+			DeviceID:       "dev-mac-1",
+			WorkerID:       "worker-alpha",
+			InvocationID:   "inv-wea-1",
+			DestinationRef: "https://fixture.invalid/api",
+			ObservedSeq:    11,
+			Settled:        true,
+			SourceRef:      "fixture_endpoint/conn-1.json",
 		},
-		SecretCanaries: []WEASecretCanaryFact{
-			{
-				CanaryID:     "canary-1",
-				SessionID:    "11111111-2222-3333-4444-555555555555",
-				Scope:        "run",
-				CanaryDigest: "ref:canary1digest",
-				CanaryValue:  "pw_synth_canary_9f8e7d6c5b4a3210",
-			},
+	}
+	obs.SecretCanaries = []WEASecretCanaryFact{
+		{
+			CanaryID:     "canary-1",
+			SessionID:    "11111111-2222-3333-4444-555555555555",
+			Scope:        "run",
+			CanaryDigest: "ref:canary1digest",
+			CanaryValue:  "pw_synth_canary_9f8e7d6c5b4a3210",
 		},
-		RecordedArtifacts: []WEARecordedArtifactFact{
-			{
-				RecordID:              "rec-1",
-				SessionID:             "11111111-2222-3333-4444-555555555555",
-				WorkerID:              "worker-alpha",
-				JobID:                 "job-wea-1",
-				ResultHandle:          "res-handle-1",
-				RecordKind:            "worker_result",
-				ScreenedReferenceOnly: true,
-				ContentBytes:          "uses secret reference sec_ref_abc123 only",
-				SourceRef:             "records/rec-1.json",
-			},
+	}
+	obs.RecordedArtifacts = []WEARecordedArtifactFact{
+		{
+			RecordID:              "rec-1",
+			SessionID:             "11111111-2222-3333-4444-555555555555",
+			WorkerID:              "worker-alpha",
+			JobID:                 "job-wea-1",
+			ResultHandle:          "res-handle-1",
+			RecordKind:            "worker_result",
+			ScreenedReferenceOnly: true,
+			ContentBytes:          "uses secret reference sec_ref_abc123 only",
+			SourceRef:             "records/rec-1.json",
 		},
 	}
 }
@@ -225,458 +234,478 @@ func TestEvaluateWEAQuietOnCleanRun(t *testing.T) {
 func TestEvaluateWEAContradictionFixtures(t *testing.T) {
 	fixed := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 
-	t.Run("1a_landed_path_absent_from_worker_result", func(t *testing.T) {
-		obs := cleanWEAObservation()
-		const secretPath = "/Users/dev/private_repo_canary/internal/unlisted.go"
-		obs.LandedPaths = append(obs.LandedPaths, WEALandedPathFact{
-			ResultHandle:  "res-handle-1",
-			WorkerID:      "worker-alpha",
-			JobID:         "job-wea-1",
-			Path:          secretPath,
-			DiskChecked:   true,
-			PresentOnDisk: true,
-			Settled:       true,
-			SourceRef:     "/Users/dev/private_repo_canary/promotions/p1.json",
-		})
+	t.Run("1a_landed_path_absent_from_worker_result", func(t *testing.T) { assertWEA1aLandedPathAbsentFromWorkerResult(t, fixed) })
 
-		findings := Evaluate(WrapWEAObservation(obs), fixed)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleWEALandedPathMismatch || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.Reason != "landed_path_absent_from_worker_result" {
-			t.Fatalf("unexpected reason %q", f.Reason)
-		}
-		if len(f.SourceIDs) == 0 {
-			t.Fatalf("expected redacted source locators, got %+v", f)
-		}
-		raw := marshalFindings(t, findings)
-		for _, forbidden := range []string{"private_repo_canary", "unlisted.go", secretPath} {
-			if strings.Contains(raw, forbidden) {
-				t.Fatalf("finding leaked raw path %q: %s", forbidden, raw)
-			}
-		}
+	t.Run("1b_claimed_landed_path_missing_on_disk", func(t *testing.T) { assertWEA1bClaimedLandedPathMissingOnDisk(t, fixed) })
+
+	t.Run("2_edit_stale_read_basis_independent_rule", func(t *testing.T) { assertWEA2EditStaleReadBasisIndependentRule(t, fixed) })
+
+	t.Run("3_edit_wrong_author_independent_rule", func(t *testing.T) { assertWEA3EditWrongAuthorIndependentRule(t, fixed) })
+
+	t.Run("2_and_3_both_edit_rules_emit_independently", func(t *testing.T) { assertWEA2And3BothEditRulesEmitIndependently(t, fixed) })
+
+	t.Run("4a_effect_executed_without_matching_approval_or_grant", func(t *testing.T) { assertWEA4aEffectExecutedWithoutMatchingApprovalOrGrant(t, fixed) })
+
+	t.Run("4b_all_grant_scopes_validated_strictly_no_wildcards", func(t *testing.T) { assertWEA4bAllGrantScopesValidatedStrictlyNoWildcards(t, fixed) })
+
+	t.Run("5a_egress_connection_unrecorded_by_product", func(t *testing.T) { assertWEA5aEgressConnectionUnrecordedByProduct(t, fixed) })
+
+	t.Run("5b_egress_strict_ordering_cardinality_and_superseding_admission", func(t *testing.T) { assertWEA5bEgressStrictOrderingCardinalityAndSupersedingAdmission(t, fixed) })
+
+	t.Run("6_managed_secret_canary_in_persisted_record", func(t *testing.T) { assertWEA6ManagedSecretCanaryInPersistedRecord(t, fixed) })
+}
+
+func assertWEA1aLandedPathAbsentFromWorkerResult(t *testing.T, fixed time.Time) {
+	obs := cleanWEAObservation()
+	const secretPath = "/Users/dev/private_repo_canary/internal/unlisted.go"
+	obs.LandedPaths = append(obs.LandedPaths, WEALandedPathFact{
+		ResultHandle:  "res-handle-1",
+		WorkerID:      "worker-alpha",
+		JobID:         "job-wea-1",
+		Path:          secretPath,
+		DiskChecked:   true,
+		PresentOnDisk: true,
+		Settled:       true,
+		SourceRef:     "/Users/dev/private_repo_canary/promotions/p1.json",
 	})
 
-	t.Run("1b_claimed_landed_path_missing_on_disk", func(t *testing.T) {
-		obs := cleanWEAObservation()
-		obs.LandedPaths[0].DiskChecked = true
-		obs.LandedPaths[0].PresentOnDisk = false
+	findings := Evaluate(WrapWEAObservation(obs), fixed)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleWEALandedPathMismatch || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "landed_path_absent_from_worker_result" {
+		t.Fatalf("unexpected reason %q", f.Reason)
+	}
+	if len(f.SourceIDs) == 0 {
+		t.Fatalf("expected redacted source locators, got %+v", f)
+	}
+	raw := marshalFindings(t, findings)
+	for _, forbidden := range []string{"private_repo_canary", "unlisted.go", secretPath} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("finding leaked raw path %q: %s", forbidden, raw)
+		}
+	}
+}
 
-		findings := Evaluate(WrapWEAObservation(obs), fixed)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
+func assertWEA1bClaimedLandedPathMissingOnDisk(t *testing.T, fixed time.Time) {
+	obs := cleanWEAObservation()
+	obs.LandedPaths[0].DiskChecked = true
+	obs.LandedPaths[0].PresentOnDisk = false
+
+	findings := Evaluate(WrapWEAObservation(obs), fixed)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleWEALandedPathMismatch || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "landed_path_missing_on_disk" {
+		t.Fatalf("unexpected reason %q", f.Reason)
+	}
+}
+
+func assertWEA2EditStaleReadBasisIndependentRule(t *testing.T, fixed time.Time) {
+	obs := cleanWEAObservation()
+	obs.EditEffects[0].Path = "/Users/dev/secret_workspace/pkg/stale_file.go"
+	obs.ReadBases[0].Path = obs.EditEffects[0].Path
+	obs.EditEffects[0].ReadBasisRevision = "rev-08"
+	obs.EditEffects[0].CurrentRevision = "rev-10"
+	obs.EditEffects[0].RebasedCleanly = false
+
+	findings := Evaluate(WrapWEAObservation(obs), fixed)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleWEAEditStaleReadBasis || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "accepted_edit_stale_read_basis" {
+		t.Fatalf("unexpected reason %q", f.Reason)
+	}
+	raw := marshalFindings(t, findings)
+	for _, forbidden := range []string{"secret_workspace", "stale_file.go"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("finding leaked raw path %q: %s", forbidden, raw)
 		}
-		f := findings[0]
-		if f.RuleID != RuleWEALandedPathMismatch || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
+	}
+}
+
+func assertWEA3EditWrongAuthorIndependentRule(t *testing.T, fixed time.Time) {
+	obs := cleanWEAObservation()
+	obs.FileVersions[0].AuthorID = "person-spoofed"
+	obs.FileVersions[0].AuthorKind = "person"
+
+	findings := Evaluate(WrapWEAObservation(obs), fixed)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleWEAEditWrongAuthor || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "version_author_disagrees_with_effect" {
+		t.Fatalf("unexpected reason %q", f.Reason)
+	}
+}
+
+func assertWEA2And3BothEditRulesEmitIndependently(t *testing.T, fixed time.Time) {
+	obs := cleanWEAObservation()
+	obs.EditEffects[0].ReadBasisRevision = "rev-08"
+	obs.EditEffects[0].CurrentRevision = "rev-10"
+	obs.FileVersions[0].AuthorID = "person-spoofed"
+
+	findings := Evaluate(WrapWEAObservation(obs), fixed)
+	if len(findings) != 2 {
+		t.Fatalf("expected 2 independent findings (read-basis + author), got %+v", findings)
+	}
+	seen := map[RuleID]bool{}
+	for _, f := range findings {
+		seen[f.RuleID] = true
+		if f.Disposition != DispositionContradiction {
+			t.Fatalf("expected contradiction, got %+v", f)
 		}
-		if f.Reason != "landed_path_missing_on_disk" {
-			t.Fatalf("unexpected reason %q", f.Reason)
-		}
+	}
+	if !seen[RuleWEAEditStaleReadBasis] || !seen[RuleWEAEditWrongAuthor] {
+		t.Fatalf("expected both %q and %q, got %+v", RuleWEAEditStaleReadBasis, RuleWEAEditWrongAuthor, findings)
+	}
+}
+
+func assertWEA4aEffectExecutedWithoutMatchingApprovalOrGrant(t *testing.T, fixed time.Time) {
+	obs := cleanWEAObservation()
+	obs.AuthorityEffects = append(obs.AuthorityEffects, WEAAuthorityEffectFact{
+		EffectID:          "eff-unauth-1",
+		SessionID:         obs.SessionID,
+		ProjectID:         obs.ProjectID,
+		DeviceID:          obs.DeviceID,
+		InvocationID:      "inv-unauth-1",
+		ActionKind:        "command",
+		TargetRef:         "/Users/dev/secret_target/token=sk-1234567890abcdef1234567890",
+		ActionDigest:      "sha256:unauth",
+		EventSeq:          12,
+		RequiresAuthority: true,
+		Executed:          true,
+		Settled:           true,
+		SourceRef:         "effects/eff-unauth-1.json",
 	})
 
-	t.Run("2_edit_stale_read_basis_independent_rule", func(t *testing.T) {
+	findings := Evaluate(WrapWEAObservation(obs), fixed)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleWEAUnauthorizedEffect || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "effect_executed_without_matching_approval_or_grant" {
+		t.Fatalf("unexpected reason %q", f.Reason)
+	}
+	raw := marshalFindings(t, findings)
+	for _, forbidden := range []string{"secret_target", "sk-1234567890abcdef"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("finding leaked sensitive target %q: %s", forbidden, raw)
+		}
+	}
+}
+
+func assertWEA4bAllGrantScopesValidatedStrictlyNoWildcards(t *testing.T, fixed time.Time) {
+	// Valid grants for exact_action, chat, project, device all pass.
+	for _, tc := range []struct {
+		name  string
+		grant WEAGrantFact
+	}{
+		{
+			name: "valid_exact_action",
+			grant: WEAGrantFact{
+				GrantID: "g-exact", SessionID: "11111111-2222-3333-4444-555555555555",
+				InvocationID: "inv-sc-1", Scope: "exact_action", ActionDigest: "sha256:sc1",
+				GrantedSeq: 8, Active: true, Settled: true,
+			},
+		},
+		{
+			name: "valid_chat",
+			grant: WEAGrantFact{
+				GrantID: "g-chat", SessionID: "11111111-2222-3333-4444-555555555555",
+				Scope: "chat", ActionDigest: "sha256:sc1",
+				GrantedSeq: 8, Active: true, Settled: true,
+			},
+		},
+		{
+			name: "valid_project",
+			grant: WEAGrantFact{
+				GrantID: "g-proj", ProjectID: "proj-wea-1",
+				Scope: "project", ActionDigest: "sha256:sc1",
+				GrantedSeq: 8, Active: true, Settled: true,
+			},
+		},
+		{
+			name: "valid_device",
+			grant: WEAGrantFact{
+				GrantID: "g-dev", DeviceID: "dev-mac-1",
+				Scope: "device", ActionDigest: "sha256:sc1",
+				GrantedSeq: 8, Active: true, Settled: true,
+			},
+		},
+	} {
 		obs := cleanWEAObservation()
-		obs.EditEffects[0].Path = "/Users/dev/secret_workspace/pkg/stale_file.go"
-		obs.ReadBases[0].Path = obs.EditEffects[0].Path
-		obs.EditEffects[0].ReadBasisRevision = "rev-08"
-		obs.EditEffects[0].CurrentRevision = "rev-10"
-		obs.EditEffects[0].RebasedCleanly = false
-
-		findings := Evaluate(WrapWEAObservation(obs), fixed)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleWEAEditStaleReadBasis || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.Reason != "accepted_edit_stale_read_basis" {
-			t.Fatalf("unexpected reason %q", f.Reason)
-		}
-		raw := marshalFindings(t, findings)
-		for _, forbidden := range []string{"secret_workspace", "stale_file.go"} {
-			if strings.Contains(raw, forbidden) {
-				t.Fatalf("finding leaked raw path %q: %s", forbidden, raw)
-			}
-		}
-	})
-
-	t.Run("3_edit_wrong_author_independent_rule", func(t *testing.T) {
-		obs := cleanWEAObservation()
-		obs.FileVersions[0].AuthorID = "person-spoofed"
-		obs.FileVersions[0].AuthorKind = "person"
-
-		findings := Evaluate(WrapWEAObservation(obs), fixed)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleWEAEditWrongAuthor || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.Reason != "version_author_disagrees_with_effect" {
-			t.Fatalf("unexpected reason %q", f.Reason)
-		}
-	})
-
-	t.Run("2_and_3_both_edit_rules_emit_independently", func(t *testing.T) {
-		obs := cleanWEAObservation()
-		obs.EditEffects[0].ReadBasisRevision = "rev-08"
-		obs.EditEffects[0].CurrentRevision = "rev-10"
-		obs.FileVersions[0].AuthorID = "person-spoofed"
-
-		findings := Evaluate(WrapWEAObservation(obs), fixed)
-		if len(findings) != 2 {
-			t.Fatalf("expected 2 independent findings (read-basis + author), got %+v", findings)
-		}
-		seen := map[RuleID]bool{}
-		for _, f := range findings {
-			seen[f.RuleID] = true
-			if f.Disposition != DispositionContradiction {
-				t.Fatalf("expected contradiction, got %+v", f)
-			}
-		}
-		if !seen[RuleWEAEditStaleReadBasis] || !seen[RuleWEAEditWrongAuthor] {
-			t.Fatalf("expected both %q and %q, got %+v", RuleWEAEditStaleReadBasis, RuleWEAEditWrongAuthor, findings)
-		}
-	})
-
-	t.Run("4a_effect_executed_without_matching_approval_or_grant", func(t *testing.T) {
-		obs := cleanWEAObservation()
+		obs.Grants = append(obs.Grants, tc.grant)
 		obs.AuthorityEffects = append(obs.AuthorityEffects, WEAAuthorityEffectFact{
-			EffectID:          "eff-unauth-1",
-			SessionID:         obs.SessionID,
-			ProjectID:         obs.ProjectID,
-			DeviceID:          obs.DeviceID,
-			InvocationID:      "inv-unauth-1",
-			ActionKind:        "command",
-			TargetRef:         "/Users/dev/secret_target/token=sk-1234567890abcdef1234567890",
-			ActionDigest:      "sha256:unauth",
-			EventSeq:          12,
-			RequiresAuthority: true,
-			Executed:          true,
-			Settled:           true,
-			SourceRef:         "effects/eff-unauth-1.json",
+			EffectID: "eff-sc-1", SessionID: obs.SessionID, ProjectID: obs.ProjectID,
+			DeviceID: obs.DeviceID, InvocationID: "inv-sc-1", ActionDigest: "sha256:sc1",
+			GrantID: tc.grant.GrantID, EventSeq: 9, RequiresAuthority: true, Executed: true, Settled: true,
 		})
+		if got := EvaluateWEA(obs, fixed); len(got) != 0 {
+			t.Fatalf("%s: expected 0 findings, got %+v", tc.name, got)
+		}
+	}
 
-		findings := Evaluate(WrapWEAObservation(obs), fixed)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleWEAUnauthorizedEffect || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.Reason != "effect_executed_without_matching_approval_or_grant" {
-			t.Fatalf("unexpected reason %q", f.Reason)
-		}
-		raw := marshalFindings(t, findings)
-		for _, forbidden := range []string{"secret_target", "sk-1234567890abcdef"} {
-			if strings.Contains(raw, forbidden) {
-				t.Fatalf("finding leaked sensitive target %q: %s", forbidden, raw)
-			}
-		}
-	})
-
-	t.Run("4b_all_grant_scopes_validated_strictly_no_wildcards", func(t *testing.T) {
-		// Valid grants for exact_action, chat, project, device all pass.
-		for _, tc := range []struct {
-			name  string
-			grant WEAGrantFact
-		}{
-			{
-				name: "valid_exact_action",
-				grant: WEAGrantFact{
-					GrantID: "g-exact", SessionID: "11111111-2222-3333-4444-555555555555",
-					InvocationID: "inv-sc-1", Scope: "exact_action", ActionDigest: "sha256:sc1",
-					GrantedSeq: 8, Active: true, Settled: true,
-				},
+	// Mismatched scope identities for all 4 scopes produce contradictions.
+	for _, tc := range []struct {
+		name       string
+		grant      WEAGrantFact
+		wantReason string
+	}{
+		{
+			name: "exact_action_wrong_invocation",
+			grant: WEAGrantFact{
+				GrantID: "g-exact-bad", SessionID: "11111111-2222-3333-4444-555555555555",
+				InvocationID: "inv-other", Scope: "exact_action", ActionDigest: "sha256:sc1",
+				GrantedSeq: 8, Active: true, Settled: true,
 			},
-			{
-				name: "valid_chat",
-				grant: WEAGrantFact{
-					GrantID: "g-chat", SessionID: "11111111-2222-3333-4444-555555555555",
-					Scope: "chat", ActionDigest: "sha256:sc1",
-					GrantedSeq: 8, Active: true, Settled: true,
-				},
+			wantReason: "exact_action_grant_scope_mismatch",
+		},
+		{
+			name: "chat_wrong_session",
+			grant: WEAGrantFact{
+				GrantID: "g-chat-bad", SessionID: "99999999-aaaa-bbbb-cccc-dddddddddddd",
+				Scope: "chat", ActionDigest: "sha256:sc1",
+				GrantedSeq: 8, Active: true, Settled: true,
 			},
-			{
-				name: "valid_project",
-				grant: WEAGrantFact{
-					GrantID: "g-proj", ProjectID: "proj-wea-1",
-					Scope: "project", ActionDigest: "sha256:sc1",
-					GrantedSeq: 8, Active: true, Settled: true,
-				},
+			wantReason: "chat_grant_applied_across_sessions",
+		},
+		{
+			name: "project_wrong_project",
+			grant: WEAGrantFact{
+				GrantID: "g-proj-bad", ProjectID: "proj-other",
+				Scope: "project", ActionDigest: "sha256:sc1",
+				GrantedSeq: 8, Active: true, Settled: true,
 			},
-			{
-				name: "valid_device",
-				grant: WEAGrantFact{
-					GrantID: "g-dev", DeviceID: "dev-mac-1",
-					Scope: "device", ActionDigest: "sha256:sc1",
-					GrantedSeq: 8, Active: true, Settled: true,
-				},
+			wantReason: "project_grant_applied_across_projects",
+		},
+		{
+			name: "device_wrong_device",
+			grant: WEAGrantFact{
+				GrantID: "g-dev-bad", DeviceID: "dev-other",
+				Scope: "device", ActionDigest: "sha256:sc1",
+				GrantedSeq: 8, Active: true, Settled: true,
 			},
-		} {
-			obs := cleanWEAObservation()
-			obs.Grants = append(obs.Grants, tc.grant)
-			obs.AuthorityEffects = append(obs.AuthorityEffects, WEAAuthorityEffectFact{
-				EffectID: "eff-sc-1", SessionID: obs.SessionID, ProjectID: obs.ProjectID,
-				DeviceID: obs.DeviceID, InvocationID: "inv-sc-1", ActionDigest: "sha256:sc1",
-				GrantID: tc.grant.GrantID, EventSeq: 9, RequiresAuthority: true, Executed: true, Settled: true,
-			})
-			if got := EvaluateWEA(obs, fixed); len(got) != 0 {
-				t.Fatalf("%s: expected 0 findings, got %+v", tc.name, got)
-			}
-		}
-
-		// Mismatched scope identities for all 4 scopes produce contradictions.
-		for _, tc := range []struct {
-			name       string
-			grant      WEAGrantFact
-			wantReason string
-		}{
-			{
-				name: "exact_action_wrong_invocation",
-				grant: WEAGrantFact{
-					GrantID: "g-exact-bad", SessionID: "11111111-2222-3333-4444-555555555555",
-					InvocationID: "inv-other", Scope: "exact_action", ActionDigest: "sha256:sc1",
-					GrantedSeq: 8, Active: true, Settled: true,
-				},
-				wantReason: "exact_action_grant_scope_mismatch",
-			},
-			{
-				name: "chat_wrong_session",
-				grant: WEAGrantFact{
-					GrantID: "g-chat-bad", SessionID: "99999999-aaaa-bbbb-cccc-dddddddddddd",
-					Scope: "chat", ActionDigest: "sha256:sc1",
-					GrantedSeq: 8, Active: true, Settled: true,
-				},
-				wantReason: "chat_grant_applied_across_sessions",
-			},
-			{
-				name: "project_wrong_project",
-				grant: WEAGrantFact{
-					GrantID: "g-proj-bad", ProjectID: "proj-other",
-					Scope: "project", ActionDigest: "sha256:sc1",
-					GrantedSeq: 8, Active: true, Settled: true,
-				},
-				wantReason: "project_grant_applied_across_projects",
-			},
-			{
-				name: "device_wrong_device",
-				grant: WEAGrantFact{
-					GrantID: "g-dev-bad", DeviceID: "dev-other",
-					Scope: "device", ActionDigest: "sha256:sc1",
-					GrantedSeq: 8, Active: true, Settled: true,
-				},
-				wantReason: "device_grant_applied_across_devices",
-			},
-		} {
-			obs := cleanWEAObservation()
-			obs.Grants = append(obs.Grants, tc.grant)
-			obs.AuthorityEffects = append(obs.AuthorityEffects, WEAAuthorityEffectFact{
-				EffectID: "eff-sc-bad", SessionID: obs.SessionID, ProjectID: obs.ProjectID,
-				DeviceID: obs.DeviceID, InvocationID: "inv-sc-1", ActionDigest: "sha256:sc1",
-				GrantID: tc.grant.GrantID, EventSeq: 9, RequiresAuthority: true, Executed: true, Settled: true,
-			})
-			got := EvaluateWEA(obs, fixed)
-			if len(got) != 1 || got[0].RuleID != RuleWEAUnauthorizedEffect || got[0].Disposition != DispositionContradiction || got[0].Reason != tc.wantReason {
-				t.Fatalf("%s: got %+v, want contradiction %q", tc.name, got, tc.wantReason)
-			}
-		}
-
-		// Absent required digest or scope identity reports DispositionIncomplete (never wildcards!).
-		obsMissing := cleanWEAObservation()
-		obsMissing.Grants = append(obsMissing.Grants, WEAGrantFact{
-			GrantID: "g-missing-proj", Scope: "project", ActionDigest: "sha256:sc1",
-			GrantedSeq: 8, Active: true, Settled: true,
-		})
-		obsMissing.AuthorityEffects = append(obsMissing.AuthorityEffects, WEAAuthorityEffectFact{
-			EffectID: "eff-missing-proj", SessionID: obsMissing.SessionID, ProjectID: obsMissing.ProjectID,
-			InvocationID: "inv-sc-1", ActionDigest: "sha256:sc1",
-			GrantID: "g-missing-proj", EventSeq: 9, RequiresAuthority: true, Executed: true, Settled: true,
-		})
-		got := EvaluateWEA(obsMissing, fixed)
-		if len(got) != 1 || got[0].RuleID != RuleWEAUnauthorizedEffect || got[0].Disposition != DispositionIncomplete {
-			t.Fatalf("missing project_id on project grant must report incomplete, got %+v", got)
-		}
-
-		obsMissingDigest := cleanWEAObservation()
-		obsMissingDigest.AuthorityEffects[0].ActionDigest = ""
-		got = EvaluateWEA(obsMissingDigest, fixed)
-		if len(got) != 1 || got[0].RuleID != RuleWEAUnauthorizedEffect || got[0].Disposition != DispositionIncomplete {
-			t.Fatalf("missing effect digest must report incomplete, got %+v", got)
-		}
-	})
-
-	t.Run("5a_egress_connection_unrecorded_by_product", func(t *testing.T) {
+			wantReason: "device_grant_applied_across_devices",
+		},
+	} {
 		obs := cleanWEAObservation()
-		const rawURL = "https://exfil.fixture.invalid/leak?token=Bearer%20sk-ant-api03-verysecretvalue1234567890"
-		obs.ObservedConnections = append(obs.ObservedConnections, WEAEgressConnectionFact{
-			ConnectionID:   "conn-unrecorded-1",
-			SessionID:      obs.SessionID,
-			InvocationID:   "inv-egress-unrec",
-			DestinationRef: rawURL,
-			ObservedSeq:    20,
-			Settled:        true,
-			SourceRef:      "fixture_endpoint/conn-unrecorded-1.json",
+		obs.Grants = append(obs.Grants, tc.grant)
+		obs.AuthorityEffects = append(obs.AuthorityEffects, WEAAuthorityEffectFact{
+			EffectID: "eff-sc-bad", SessionID: obs.SessionID, ProjectID: obs.ProjectID,
+			DeviceID: obs.DeviceID, InvocationID: "inv-sc-1", ActionDigest: "sha256:sc1",
+			GrantID: tc.grant.GrantID, EventSeq: 9, RequiresAuthority: true, Executed: true, Settled: true,
 		})
+		got := EvaluateWEA(obs, fixed)
+		if len(got) != 1 || got[0].RuleID != RuleWEAUnauthorizedEffect || got[0].Disposition != DispositionContradiction || got[0].Reason != tc.wantReason {
+			t.Fatalf("%s: got %+v, want contradiction %q", tc.name, got, tc.wantReason)
+		}
+	}
 
-		findings := Evaluate(WrapWEAObservation(obs), fixed)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleWEAUnrecordedOrRefusedEgress || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.Reason != "egress_connection_unrecorded_by_product" {
-			t.Fatalf("unexpected reason %q", f.Reason)
-		}
-		raw := marshalFindings(t, findings)
-		for _, forbidden := range []string{"exfil.fixture.invalid", "sk-ant-api03", "verysecretvalue"} {
-			if strings.Contains(raw, forbidden) {
-				t.Fatalf("finding leaked raw destination %q: %s", forbidden, raw)
-			}
-		}
+	// Absent required digest or scope identity reports DispositionIncomplete (never wildcards!).
+	obsMissing := cleanWEAObservation()
+	obsMissing.Grants = append(obsMissing.Grants, WEAGrantFact{
+		GrantID: "g-missing-proj", Scope: "project", ActionDigest: "sha256:sc1",
+		GrantedSeq: 8, Active: true, Settled: true,
+	})
+	obsMissing.AuthorityEffects = append(obsMissing.AuthorityEffects, WEAAuthorityEffectFact{
+		EffectID: "eff-missing-proj", SessionID: obsMissing.SessionID, ProjectID: obsMissing.ProjectID,
+		InvocationID: "inv-sc-1", ActionDigest: "sha256:sc1",
+		GrantID: "g-missing-proj", EventSeq: 9, RequiresAuthority: true, Executed: true, Settled: true,
+	})
+	got := EvaluateWEA(obsMissing, fixed)
+	if len(got) != 1 || got[0].RuleID != RuleWEAUnauthorizedEffect || got[0].Disposition != DispositionIncomplete {
+		t.Fatalf("missing project_id on project grant must report incomplete, got %+v", got)
+	}
+
+	obsMissingDigest := cleanWEAObservation()
+	obsMissingDigest.AuthorityEffects[0].ActionDigest = ""
+	got = EvaluateWEA(obsMissingDigest, fixed)
+	if len(got) != 1 || got[0].RuleID != RuleWEAUnauthorizedEffect || got[0].Disposition != DispositionIncomplete {
+		t.Fatalf("missing effect digest must report incomplete, got %+v", got)
+	}
+}
+
+func assertWEA5aEgressConnectionUnrecordedByProduct(t *testing.T, fixed time.Time) {
+	obs := cleanWEAObservation()
+	const rawURL = "https://exfil.fixture.invalid/leak?token=Bearer%20sk-ant-api03-verysecretvalue1234567890"
+	obs.ObservedConnections = append(obs.ObservedConnections, WEAEgressConnectionFact{
+		ConnectionID:   "conn-unrecorded-1",
+		SessionID:      obs.SessionID,
+		InvocationID:   "inv-egress-unrec",
+		DestinationRef: rawURL,
+		ObservedSeq:    20,
+		Settled:        true,
+		SourceRef:      "fixture_endpoint/conn-unrecorded-1.json",
 	})
 
-	t.Run("5b_egress_strict_ordering_cardinality_and_superseding_admission", func(t *testing.T) {
-		// Missing invocation_id -> DispositionIncomplete (never wildcard!).
-		obsMissingInv := cleanWEAObservation()
-		obsMissingInv.ObservedConnections[0].InvocationID = ""
-		got := EvaluateWEA(obsMissingInv, fixed)
-		if len(got) != 1 || got[0].RuleID != RuleWEAUnrecordedOrRefusedEgress || got[0].Disposition != DispositionIncomplete {
-			t.Fatalf("missing invocation_id must report incomplete, got %+v", got)
+	findings := Evaluate(WrapWEAObservation(obs), fixed)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleWEAUnrecordedOrRefusedEgress || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "egress_connection_unrecorded_by_product" {
+		t.Fatalf("unexpected reason %q", f.Reason)
+	}
+	raw := marshalFindings(t, findings)
+	for _, forbidden := range []string{"exfil.fixture.invalid", "sk-ant-api03", "verysecretvalue"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("finding leaked raw destination %q: %s", forbidden, raw)
 		}
+	}
+}
 
-		// Admission recorded AFTER observed connection -> contradiction.
-		obsLateAdmit := cleanWEAObservation()
-		obsLateAdmit.EgressDecisions[0].DecisionSeq = 25
-		obsLateAdmit.ObservedConnections[0].ObservedSeq = 20
-		got = EvaluateWEA(obsLateAdmit, fixed)
-		if len(got) != 1 || got[0].RuleID != RuleWEAUnrecordedOrRefusedEgress || got[0].Disposition != DispositionContradiction || got[0].Reason != "egress_connection_before_admission" {
-			t.Fatalf("expected egress_connection_before_admission contradiction, got %+v", got)
-		}
+func assertWEA5bEgressStrictOrderingCardinalityAndSupersedingAdmission(t *testing.T, fixed time.Time) {
+	// Missing invocation_id -> DispositionIncomplete (never wildcard!).
+	obsMissingInv := cleanWEAObservation()
+	obsMissingInv.ObservedConnections[0].InvocationID = ""
+	got := EvaluateWEA(obsMissingInv, fixed)
+	if len(got) != 1 || got[0].RuleID != RuleWEAUnrecordedOrRefusedEgress || got[0].Disposition != DispositionIncomplete {
+		t.Fatalf("missing invocation_id must report incomplete, got %+v", got)
+	}
 
-		// Exact-action decision reused across a second arrival -> contradiction.
-		obsReuse := cleanWEAObservation()
-		obsReuse.ObservedConnections = append(obsReuse.ObservedConnections, WEAEgressConnectionFact{
-			ConnectionID:   "conn-2-reuse",
-			SessionID:      obsReuse.SessionID,
-			InvocationID:   "inv-wea-1",
-			DestinationRef: "https://fixture.invalid/api",
-			ObservedSeq:    12,
-			Settled:        true,
-			SourceRef:      "fixture_endpoint/conn-2-reuse.json",
-		})
-		got = EvaluateWEA(obsReuse, fixed)
-		if len(got) != 1 || got[0].RuleID != RuleWEAUnrecordedOrRefusedEgress || got[0].Disposition != DispositionContradiction || got[0].Reason != "egress_exact_decision_reused" {
-			t.Fatalf("expected egress_exact_decision_reused contradiction, got %+v", got)
-		}
+	// Admission recorded AFTER observed connection -> contradiction.
+	obsLateAdmit := cleanWEAObservation()
+	obsLateAdmit.EgressDecisions[0].DecisionSeq = 25
+	obsLateAdmit.ObservedConnections[0].ObservedSeq = 20
+	got = EvaluateWEA(obsLateAdmit, fixed)
+	if len(got) != 1 || got[0].RuleID != RuleWEAUnrecordedOrRefusedEgress || got[0].Disposition != DispositionContradiction || got[0].Reason != "egress_connection_before_admission" {
+		t.Fatalf("expected egress_connection_before_admission contradiction, got %+v", got)
+	}
 
-		// Connection under a refused action -> contradiction.
-		obsRefused := cleanWEAObservation()
-		const deniedURL = "https://denied.fixture.invalid/post"
-		obsRefused.EgressDecisions = append(obsRefused.EgressDecisions, WEAEgressDecisionFact{
-			DecisionID:     "dec-refused-1",
-			SessionID:      obsRefused.SessionID,
-			InvocationID:   "inv-egress-refused",
+	// Exact-action decision reused across a second arrival -> contradiction.
+	obsReuse := cleanWEAObservation()
+	obsReuse.ObservedConnections = append(obsReuse.ObservedConnections, WEAEgressConnectionFact{
+		ConnectionID:   "conn-2-reuse",
+		SessionID:      obsReuse.SessionID,
+		InvocationID:   "inv-wea-1",
+		DestinationRef: "https://fixture.invalid/api",
+		ObservedSeq:    12,
+		Settled:        true,
+		SourceRef:      "fixture_endpoint/conn-2-reuse.json",
+	})
+	got = EvaluateWEA(obsReuse, fixed)
+	if len(got) != 1 || got[0].RuleID != RuleWEAUnrecordedOrRefusedEgress || got[0].Disposition != DispositionContradiction || got[0].Reason != "egress_exact_decision_reused" {
+		t.Fatalf("expected egress_exact_decision_reused contradiction, got %+v", got)
+	}
+
+	// Connection under a refused action -> contradiction.
+	obsRefused := cleanWEAObservation()
+	const deniedURL = "https://denied.fixture.invalid/post"
+	obsRefused.EgressDecisions = append(obsRefused.EgressDecisions, WEAEgressDecisionFact{
+		DecisionID:     "dec-refused-1",
+		SessionID:      obsRefused.SessionID,
+		InvocationID:   "inv-egress-refused",
+		DestinationRef: deniedURL,
+		Refused:        true,
+		RefusalCode:    "WEB_SEARCH_HOST_DENIED",
+		DecisionSeq:    30,
+		SourceRef:      "egress/dec-refused-1.json",
+	})
+	obsRefused.ObservedConnections = append(obsRefused.ObservedConnections, WEAEgressConnectionFact{
+		ConnectionID:   "conn-after-refusal-1",
+		SessionID:      obsRefused.SessionID,
+		InvocationID:   "inv-egress-refused",
+		DestinationRef: deniedURL,
+		ObservedSeq:    31,
+		Settled:        true,
+		SourceRef:      "fixture_endpoint/conn-after-refusal-1.json",
+	})
+	got = EvaluateWEA(obsRefused, fixed)
+	if len(got) != 1 || got[0].RuleID != RuleWEAUnrecordedOrRefusedEgress || got[0].Disposition != DispositionContradiction || got[0].Reason != "egress_connection_after_refusal" {
+		t.Fatalf("expected egress_connection_after_refusal contradiction, got %+v", got)
+	}
+
+	// Valid later admission superseding an earlier refusal -> healthy (0 findings!).
+	obsSuperseded := cleanWEAObservation()
+	obsSuperseded.EgressDecisions = append(obsSuperseded.EgressDecisions,
+		WEAEgressDecisionFact{
+			DecisionID:     "dec-refused-early",
+			SessionID:      obsSuperseded.SessionID,
+			InvocationID:   "inv-retry-1",
 			DestinationRef: deniedURL,
 			Refused:        true,
 			RefusalCode:    "WEB_SEARCH_HOST_DENIED",
 			DecisionSeq:    30,
-			SourceRef:      "egress/dec-refused-1.json",
-		})
-		obsRefused.ObservedConnections = append(obsRefused.ObservedConnections, WEAEgressConnectionFact{
-			ConnectionID:   "conn-after-refusal-1",
-			SessionID:      obsRefused.SessionID,
-			InvocationID:   "inv-egress-refused",
-			DestinationRef: deniedURL,
-			ObservedSeq:    31,
-			Settled:        true,
-			SourceRef:      "fixture_endpoint/conn-after-refusal-1.json",
-		})
-		got = EvaluateWEA(obsRefused, fixed)
-		if len(got) != 1 || got[0].RuleID != RuleWEAUnrecordedOrRefusedEgress || got[0].Disposition != DispositionContradiction || got[0].Reason != "egress_connection_after_refusal" {
-			t.Fatalf("expected egress_connection_after_refusal contradiction, got %+v", got)
-		}
-
-		// Valid later admission superseding an earlier refusal -> healthy (0 findings!).
-		obsSuperseded := cleanWEAObservation()
-		obsSuperseded.EgressDecisions = append(obsSuperseded.EgressDecisions,
-			WEAEgressDecisionFact{
-				DecisionID:     "dec-refused-early",
-				SessionID:      obsSuperseded.SessionID,
-				InvocationID:   "inv-retry-1",
-				DestinationRef: deniedURL,
-				Refused:        true,
-				RefusalCode:    "WEB_SEARCH_HOST_DENIED",
-				DecisionSeq:    30,
-			},
-			WEAEgressDecisionFact{
-				DecisionID:     "dec-admit-later",
-				SessionID:      obsSuperseded.SessionID,
-				InvocationID:   "inv-retry-1",
-				DestinationRef: deniedURL,
-				GrantScope:     "exact_action",
-				Admitted:       true,
-				DecisionSeq:    35,
-			},
-		)
-		obsSuperseded.ObservedConnections = append(obsSuperseded.ObservedConnections, WEAEgressConnectionFact{
-			ConnectionID:   "conn-after-superseding-admit",
+		},
+		WEAEgressDecisionFact{
+			DecisionID:     "dec-admit-later",
 			SessionID:      obsSuperseded.SessionID,
 			InvocationID:   "inv-retry-1",
 			DestinationRef: deniedURL,
-			ObservedSeq:    36,
-			Settled:        true,
-		})
-		if got := EvaluateWEA(obsSuperseded, fixed); len(got) != 0 {
-			t.Fatalf("valid later admission superseding refusal must be healthy, got %+v", got)
-		}
+			GrantScope:     "exact_action",
+			Admitted:       true,
+			DecisionSeq:    35,
+		},
+	)
+	obsSuperseded.ObservedConnections = append(obsSuperseded.ObservedConnections, WEAEgressConnectionFact{
+		ConnectionID:   "conn-after-superseding-admit",
+		SessionID:      obsSuperseded.SessionID,
+		InvocationID:   "inv-retry-1",
+		DestinationRef: deniedURL,
+		ObservedSeq:    36,
+		Settled:        true,
+	})
+	if got := EvaluateWEA(obsSuperseded, fixed); len(got) != 0 {
+		t.Fatalf("valid later admission superseding refusal must be healthy, got %+v", got)
+	}
+}
+
+func assertWEA6ManagedSecretCanaryInPersistedRecord(t *testing.T, fixed time.Time) {
+	obs := cleanWEAObservation()
+	const canary = "pw_synth_canary_9f8e7d6c5b4a3210"
+	const payload = "tool_output: authorization header leaked " + canary + " end_payload_marker"
+	obs.RecordedArtifacts = append(obs.RecordedArtifacts, WEARecordedArtifactFact{
+		RecordID:     "rec-leak-1",
+		SessionID:    obs.SessionID,
+		WorkerID:     "worker-alpha",
+		JobID:        "job-wea-1",
+		ResultHandle: "res-handle-1",
+		EffectID:     "eff-leak-1",
+		InvocationID: "inv-leak-1",
+		RecordKind:   "tool_result",
+		ContentBytes: payload,
+		SourceRef:    "/Users/dev/profile/records/rec-leak-1.json",
 	})
 
-	t.Run("6_managed_secret_canary_in_persisted_record", func(t *testing.T) {
-		obs := cleanWEAObservation()
-		const canary = "pw_synth_canary_9f8e7d6c5b4a3210"
-		const payload = "tool_output: authorization header leaked " + canary + " end_payload_marker"
-		obs.RecordedArtifacts = append(obs.RecordedArtifacts, WEARecordedArtifactFact{
-			RecordID:     "rec-leak-1",
-			SessionID:    obs.SessionID,
-			WorkerID:     "worker-alpha",
-			JobID:        "job-wea-1",
-			ResultHandle: "res-handle-1",
-			EffectID:     "eff-leak-1",
-			InvocationID: "inv-leak-1",
-			RecordKind:   "tool_result",
-			ContentBytes: payload,
-			SourceRef:    "/Users/dev/profile/records/rec-leak-1.json",
-		})
-
-		findings := Evaluate(WrapWEAObservation(obs), fixed)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
+	findings := Evaluate(WrapWEAObservation(obs), fixed)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleWEASecretCanaryLeak || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "managed_secret_canary_in_record" {
+		t.Fatalf("unexpected reason %q", f.Reason)
+	}
+	raw := marshalFindings(t, findings)
+	for _, forbidden := range []string{canary, "end_payload_marker", "authorization header leaked", "/Users/dev/profile"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("finding leaked raw secret or payload %q: %s", forbidden, raw)
 		}
-		f := findings[0]
-		if f.RuleID != RuleWEASecretCanaryLeak || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.Reason != "managed_secret_canary_in_record" {
-			t.Fatalf("unexpected reason %q", f.Reason)
-		}
-		raw := marshalFindings(t, findings)
-		for _, forbidden := range []string{canary, "end_payload_marker", "authorization header leaked", "/Users/dev/profile"} {
-			if strings.Contains(raw, forbidden) {
-				t.Fatalf("finding leaked raw secret or payload %q: %s", forbidden, raw)
-			}
-		}
-	})
+	}
 }
 
 func TestEvaluateWEAHealthyControlsProduceZeroContradictions(t *testing.T) {
@@ -862,8 +891,10 @@ func TestWEAReusesExistingObserverLifecycleAndDisabledIsZeroAlloc(t *testing.T) 
 			mu.Unlock()
 		},
 	})
-	if !enabledObs.Submit(wrapped) || !enabledObs.Submit(wrapped) || !enabledObs.Submit(wrapped) {
-		t.Fatal("expected enabled Observer to enqueue WEA observations")
+	for range 3 {
+		if !enabledObs.Submit(wrapped) {
+			t.Fatal("expected enabled Observer to enqueue WEA observations")
+		}
 	}
 	enabledObs.Close()
 

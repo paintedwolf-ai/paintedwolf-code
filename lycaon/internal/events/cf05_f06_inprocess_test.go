@@ -29,9 +29,10 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 		rng := cf05F06RNG(i)
 		clientCount := 1 + rng.IntN(6)
 		dropCount := 1 + rng.IntN(20)
-		if i == 0 {
+		switch i {
+		case 0:
 			clientCount, dropCount = 1, 1
-		} else if i == instances-1 {
+		case instances - 1:
 			clientCount, dropCount = 6, 20
 		}
 

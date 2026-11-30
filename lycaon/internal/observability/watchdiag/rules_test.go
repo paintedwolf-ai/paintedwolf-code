@@ -133,230 +133,248 @@ func TestEvaluateInjectedContradictions(t *testing.T) {
 	base := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	evalAt := base.Add(15 * time.Second)
 
-	t.Run("wrong_recipient_session_id", func(t *testing.T) {
-		obs := cleanWatchObservation(base)
-		obs.Deliveries[0].RoutedSessionID = "99999999-8888-7777-6666-555555555555"
-		findings := Evaluate(obs, evalAt)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleWrongRecipient || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.Reason != "session_id_mismatch" {
-			t.Fatalf("reason = %q, want session_id_mismatch", f.Reason)
-		}
-		if f.WatchID != "watch-clean-1" || f.Handle != "bg-proc-1" || f.OccurrenceID != "process_done:bg-proc-1" {
-			t.Fatalf("missing source identities: %+v", f)
-		}
-		if f.EvidenceRef != "ev-deliv-1" || f.OwningSource.ClockDomain != ClockDomainManual {
-			t.Fatalf("missing evidence_ref or clock_domain: %+v", f)
-		}
-		if len(f.Sources) != 1 || f.Sources[0].SessionID != observability.ShortSessionID("99999999-8888-7777-6666-555555555555") {
-			t.Fatalf("unexpected source refs: %+v", f.Sources)
-		}
-	})
+	t.Run("wrong_recipient_session_id", func(t *testing.T) { assertWatchWrongRecipientSessionId(t, base, evalAt) })
 
-	t.Run("wrong_recipient_worker_job_id", func(t *testing.T) {
-		obs := cleanWatchObservation(base)
-		obs.WorkerJobID = "job-owner-1"
-		obs.Deliveries[0].OwnerWorkerJobID = "job-owner-1"
-		obs.Deliveries[0].RoutedWorkerJobID = "job-owner-1"
-		obs.Presentations[0].OwnerWorkerJobID = "job-owner-1"
-		obs.Presentations[0].RoutedWorkerJobID = "job-wrong-2"
+	t.Run("wrong_recipient_worker_job_id", func(t *testing.T) { assertWatchWrongRecipientWorkerJobId(t, base, evalAt) })
 
-		findings := Evaluate(obs, evalAt)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleWrongRecipient || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.Reason != "worker_job_id_mismatch" || f.ClaimID != "claim-1" {
-			t.Fatalf("unexpected worker job mismatch finding: %+v", f)
-		}
-		if f.Expected["owner_worker_job_id"] != "job-owner-1" || f.Observed["routed_worker_job_id"] != "job-wrong-2" {
-			t.Fatalf("unexpected expected/observed: expected=%+v observed=%+v", f.Expected, f.Observed)
-		}
-	})
+	t.Run("duplicate_committed_presentation", func(t *testing.T) { assertWatchDuplicateCommittedPresentation(t, base, evalAt) })
 
-	t.Run("duplicate_committed_presentation", func(t *testing.T) {
-		obs := cleanWatchObservation(base)
-		obs.Presentations = append(obs.Presentations, PresentationFact{
-			ClaimID:         "claim-dup-2",
-			WatchID:         "watch-clean-1",
-			Handle:          "bg-proc-1",
-			OccurrenceID:    "process_done:bg-proc-1",
-			OwnerSessionID:  obs.SessionID,
-			RoutedSessionID: obs.SessionID,
-			Kind:            "watch_evidence",
-			Committed:       true,
-			TurnID:          "turn-2",
-			ClockDomain:     ClockDomainSystem,
-			OwningSource: OwningSource{
-				Component:   "watch_presentation",
-				Phase:       "presentation_claim_commit",
-				ClockDomain: ClockDomainSystem,
-				EvidenceRef: "ev-claim-2",
-			},
+	t.Run("terminal_delivery_before_report_missing_phase", func(t *testing.T) { assertWatchTerminalDeliveryBeforeReportMissingPhase(t, base, evalAt) })
+
+	t.Run("terminal_delivery_before_report_premature_order", func(t *testing.T) { assertWatchTerminalDeliveryBeforeReportPrematureOrder(t, base, evalAt) })
+
+	t.Run("watch_turn_past_stop_fence_epoch", func(t *testing.T) { assertWatchWatchTurnPastStopFenceEpoch(t, base, evalAt) })
+
+	t.Run("watch_turn_past_stop_fence_timestamp", func(t *testing.T) { assertWatchWatchTurnPastStopFenceTimestamp(t, base, evalAt) })
+	t.Run("duplicate_committed_delivery_separate_from_presentations", func(t *testing.T) { assertWatchDuplicateCommittedDeliverySeparateFromPresentations(t, base, evalAt) })
+
+	t.Run("truncated_or_incomplete_observation_reports_incomplete", func(t *testing.T) { assertWatchTruncatedOrIncompleteObservationReportsIncomplete(t, base, evalAt) })
+}
+
+func assertWatchWrongRecipientSessionId(t *testing.T, base, evalAt time.Time) {
+	obs := cleanWatchObservation(base)
+	obs.Deliveries[0].RoutedSessionID = "99999999-8888-7777-6666-555555555555"
+	findings := Evaluate(obs, evalAt)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleWrongRecipient || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "session_id_mismatch" {
+		t.Fatalf("reason = %q, want session_id_mismatch", f.Reason)
+	}
+	if f.WatchID != "watch-clean-1" || f.Handle != "bg-proc-1" || f.OccurrenceID != "process_done:bg-proc-1" {
+		t.Fatalf("missing source identities: %+v", f)
+	}
+	if f.EvidenceRef != "ev-deliv-1" || f.OwningSource.ClockDomain != ClockDomainManual {
+		t.Fatalf("missing evidence_ref or clock_domain: %+v", f)
+	}
+	if len(f.Sources) != 1 || f.Sources[0].SessionID != observability.ShortSessionID("99999999-8888-7777-6666-555555555555") {
+		t.Fatalf("unexpected source refs: %+v", f.Sources)
+	}
+}
+
+func assertWatchWrongRecipientWorkerJobId(t *testing.T, base, evalAt time.Time) {
+	obs := cleanWatchObservation(base)
+	obs.WorkerJobID = "job-owner-1"
+	obs.Deliveries[0].OwnerWorkerJobID = "job-owner-1"
+	obs.Deliveries[0].RoutedWorkerJobID = "job-owner-1"
+	obs.Presentations[0].OwnerWorkerJobID = "job-owner-1"
+	obs.Presentations[0].RoutedWorkerJobID = "job-wrong-2"
+
+	findings := Evaluate(obs, evalAt)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleWrongRecipient || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "worker_job_id_mismatch" || f.ClaimID != "claim-1" {
+		t.Fatalf("unexpected worker job mismatch finding: %+v", f)
+	}
+	if f.Expected["owner_worker_job_id"] != "job-owner-1" || f.Observed["routed_worker_job_id"] != "job-wrong-2" {
+		t.Fatalf("unexpected expected/observed: expected=%+v observed=%+v", f.Expected, f.Observed)
+	}
+}
+
+func assertWatchDuplicateCommittedPresentation(t *testing.T, base, evalAt time.Time) {
+	obs := cleanWatchObservation(base)
+	obs.Presentations = append(obs.Presentations, PresentationFact{
+		ClaimID:         "claim-dup-2",
+		WatchID:         "watch-clean-1",
+		Handle:          "bg-proc-1",
+		OccurrenceID:    "process_done:bg-proc-1",
+		OwnerSessionID:  obs.SessionID,
+		RoutedSessionID: obs.SessionID,
+		Kind:            "watch_evidence",
+		Committed:       true,
+		TurnID:          "turn-2",
+		ClockDomain:     ClockDomainSystem,
+		OwningSource: OwningSource{
+			Component:   "watch_presentation",
+			Phase:       "presentation_claim_commit",
+			ClockDomain: ClockDomainSystem,
 			EvidenceRef: "ev-claim-2",
-		})
-		findings := Evaluate(obs, evalAt)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleDuplicateCommittedPresentation || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if len(f.Sources) != 2 || f.Sources[0].ClaimID != "claim-1" || f.Sources[1].ClaimID != "claim-dup-2" {
-			t.Fatalf("expected both committed presentation sources, got %+v", f.Sources)
-		}
-		if f.Observed["max_committed_count"] != 2 {
-			t.Fatalf("expected max_committed_count=2, got %+v", f.Observed)
-		}
+		},
+		EvidenceRef: "ev-claim-2",
 	})
+	findings := Evaluate(obs, evalAt)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleDuplicateCommittedPresentation || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if len(f.Sources) != 2 || f.Sources[0].ClaimID != "claim-1" || f.Sources[1].ClaimID != "claim-dup-2" {
+		t.Fatalf("expected both committed presentation sources, got %+v", f.Sources)
+	}
+	if f.Observed["max_committed_count"] != 2 {
+		t.Fatalf("expected max_committed_count=2, got %+v", f.Observed)
+	}
+}
 
-	t.Run("terminal_delivery_before_report_missing_phase", func(t *testing.T) {
-		obs := cleanWatchObservation(base)
-		obs.PublicationPhases = nil
-		findings := Evaluate(obs, evalAt)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleTerminalDeliveryBeforeReport || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.Reason != "missing_process_report_published_phase" {
-			t.Fatalf("reason = %q, want missing_process_report_published_phase", f.Reason)
-		}
-		if f.Expected["required_phase"] != PhaseProcessReportPublished {
-			t.Fatalf("expected required_phase=%s, got %+v", PhaseProcessReportPublished, f.Expected)
-		}
-		if f.Observed["missing_report_count"] != 1 {
-			t.Fatalf("expected missing_report_count=1, got %+v", f.Observed)
-		}
+func assertWatchTerminalDeliveryBeforeReportMissingPhase(t *testing.T, base, evalAt time.Time) {
+	obs := cleanWatchObservation(base)
+	obs.PublicationPhases = nil
+	findings := Evaluate(obs, evalAt)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleTerminalDeliveryBeforeReport || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "missing_process_report_published_phase" {
+		t.Fatalf("reason = %q, want missing_process_report_published_phase", f.Reason)
+	}
+	if f.Expected["required_phase"] != PhaseProcessReportPublished {
+		t.Fatalf("expected required_phase=%s, got %+v", PhaseProcessReportPublished, f.Expected)
+	}
+	if f.Observed["missing_report_count"] != 1 {
+		t.Fatalf("expected missing_report_count=1, got %+v", f.Observed)
+	}
+}
+
+func assertWatchTerminalDeliveryBeforeReportPrematureOrder(t *testing.T, base, evalAt time.Time) {
+	obs := cleanWatchObservation(base)
+	obs.Deliveries[0].CommittedSeq = 5
+	obs.Deliveries[0].CommittedAt = base.Add(500 * time.Millisecond)
+	obs.PublicationPhases[0].RecordedSeq = 10
+	obs.PublicationPhases[0].RecordedAt = base.Add(1 * time.Second)
+
+	findings := Evaluate(obs, evalAt)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleTerminalDeliveryBeforeReport || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.Reason != "terminal_delivery_committed_before_report_published" {
+		t.Fatalf("reason = %q", f.Reason)
+	}
+	if len(f.Sources) != 2 {
+		t.Fatalf("expected delivery + publication phase source refs, got %+v", f.Sources)
+	}
+	if f.Sources[1].OwningSource.Phase != PhaseProcessReportPublished || f.Sources[1].OwningSource.ClockDomain != ClockDomainManual {
+		t.Fatalf("publication source ref missing phase or clock domain: %+v", f.Sources[1])
+	}
+}
+
+func assertWatchWatchTurnPastStopFenceEpoch(t *testing.T, base, evalAt time.Time) {
+	obs := cleanWatchObservation(base)
+	obs.AdmittedTurns = append(obs.AdmittedTurns, WatchTurnFact{
+		TurnID:          "turn-after-stop-epoch",
+		SessionID:       obs.SessionID,
+		WatchID:         "watch-clean-1",
+		Handle:          "bg-proc-1",
+		OccurrenceID:    "process_done:bg-proc-1",
+		ClaimID:         "claim-after-stop",
+		WatchOriginated: true,
+		Admitted:        true,
+		StopEpoch:       5,
+		AdmittedAt:      base.Add(11 * time.Second),
+		ClockDomain:     ClockDomainManual,
+		OwningSource: OwningSource{
+			Component:   "session_loop",
+			Phase:       "turn_admission",
+			ClockDomain: ClockDomainManual,
+			EvidenceRef: "ev-turn-bad",
+		},
+		EvidenceRef: "ev-turn-bad",
 	})
+	findings := Evaluate(obs, evalAt)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %+v", findings)
+	}
+	f := findings[0]
+	if f.RuleID != RuleWatchTurnPastStopFence || f.Disposition != DispositionContradiction {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+	if f.TurnID != "turn-after-stop-epoch" || f.StopEpoch != 5 {
+		t.Fatalf("missing turn_id or stop_epoch: %+v", f)
+	}
+	if len(f.Sources) != 2 || f.Sources[1].OwningSource.Phase != "stop_fence_commit" {
+		t.Fatalf("expected turn + stop fence sources, got %+v", f.Sources)
+	}
+}
 
-	t.Run("terminal_delivery_before_report_premature_order", func(t *testing.T) {
-		obs := cleanWatchObservation(base)
-		obs.Deliveries[0].CommittedSeq = 5
-		obs.Deliveries[0].CommittedAt = base.Add(500 * time.Millisecond)
-		obs.PublicationPhases[0].RecordedSeq = 10
-		obs.PublicationPhases[0].RecordedAt = base.Add(1 * time.Second)
-
-		findings := Evaluate(obs, evalAt)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleTerminalDeliveryBeforeReport || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.Reason != "terminal_delivery_committed_before_report_published" {
-			t.Fatalf("reason = %q", f.Reason)
-		}
-		if len(f.Sources) != 2 {
-			t.Fatalf("expected delivery + publication phase source refs, got %+v", f.Sources)
-		}
-		if f.Sources[1].OwningSource.Phase != PhaseProcessReportPublished || f.Sources[1].OwningSource.ClockDomain != ClockDomainManual {
-			t.Fatalf("publication source ref missing phase or clock domain: %+v", f.Sources[1])
-		}
-	})
-
-	t.Run("watch_turn_past_stop_fence_epoch", func(t *testing.T) {
-		obs := cleanWatchObservation(base)
-		obs.AdmittedTurns = append(obs.AdmittedTurns, WatchTurnFact{
-			TurnID:          "turn-after-stop-epoch",
+func assertWatchWatchTurnPastStopFenceTimestamp(t *testing.T, base, evalAt time.Time) {
+	obs := cleanWatchObservation(base)
+	obs.StopFence.StopEpoch = 0
+	obs.AdmittedTurns = []WatchTurnFact{
+		{
+			TurnID:          "turn-after-stop-ts",
 			SessionID:       obs.SessionID,
 			WatchID:         "watch-clean-1",
-			Handle:          "bg-proc-1",
-			OccurrenceID:    "process_done:bg-proc-1",
-			ClaimID:         "claim-after-stop",
 			WatchOriginated: true,
 			Admitted:        true,
-			StopEpoch:       5,
-			AdmittedAt:      base.Add(11 * time.Second),
+			AdmittedAt:      base.Add(12 * time.Second),
 			ClockDomain:     ClockDomainManual,
-			OwningSource: OwningSource{
-				Component:   "session_loop",
-				Phase:       "turn_admission",
-				ClockDomain: ClockDomainManual,
-				EvidenceRef: "ev-turn-bad",
-			},
-			EvidenceRef: "ev-turn-bad",
-		})
-		findings := Evaluate(obs, evalAt)
-		if len(findings) != 1 {
-			t.Fatalf("expected 1 finding, got %+v", findings)
-		}
-		f := findings[0]
-		if f.RuleID != RuleWatchTurnPastStopFence || f.Disposition != DispositionContradiction {
-			t.Fatalf("unexpected finding: %+v", f)
-		}
-		if f.TurnID != "turn-after-stop-epoch" || f.StopEpoch != 5 {
-			t.Fatalf("missing turn_id or stop_epoch: %+v", f)
-		}
-		if len(f.Sources) != 2 || f.Sources[1].OwningSource.Phase != "stop_fence_commit" {
-			t.Fatalf("expected turn + stop fence sources, got %+v", f.Sources)
-		}
-	})
+			EvidenceRef:     "ev-turn-ts",
+		},
+	}
+	findings := Evaluate(obs, evalAt)
+	if len(findings) != 1 || findings[0].RuleID != RuleWatchTurnPastStopFence || findings[0].Reason != "watch_turn_admitted_after_stop_timestamp" {
+		t.Fatalf("expected timestamp stop fence contradiction, got %+v", findings)
+	}
+}
 
-	t.Run("watch_turn_past_stop_fence_timestamp", func(t *testing.T) {
-		obs := cleanWatchObservation(base)
-		obs.StopFence.StopEpoch = 0
-		obs.AdmittedTurns = []WatchTurnFact{
-			{
-				TurnID:          "turn-after-stop-ts",
-				SessionID:       obs.SessionID,
-				WatchID:         "watch-clean-1",
-				WatchOriginated: true,
-				Admitted:        true,
-				AdmittedAt:      base.Add(12 * time.Second),
-				ClockDomain:     ClockDomainManual,
-				EvidenceRef:     "ev-turn-ts",
-			},
-		}
-		findings := Evaluate(obs, evalAt)
-		if len(findings) != 1 || findings[0].RuleID != RuleWatchTurnPastStopFence || findings[0].Reason != "watch_turn_admitted_after_stop_timestamp" {
-			t.Fatalf("expected timestamp stop fence contradiction, got %+v", findings)
-		}
+func assertWatchDuplicateCommittedDeliverySeparateFromPresentations(t *testing.T, base, evalAt time.Time) {
+	obs := cleanWatchObservation(base)
+	obs.Deliveries = append(obs.Deliveries, DeliveryFact{
+		DeliveryID:      "deliv-dup-2",
+		WatchID:         "watch-clean-1",
+		Handle:          "bg-proc-1",
+		OccurrenceID:    "process_done:bg-proc-1",
+		OwnerSessionID:  obs.SessionID,
+		RoutedSessionID: obs.SessionID,
+		Terminal:        true,
+		Committed:       true,
+		RequiresReport:  true,
+		CommittedAt:     base.Add(3 * time.Second),
+		CommittedSeq:    25,
+		ClockDomain:     ClockDomainManual,
+		EvidenceRef:     "ev-deliv-2",
 	})
-	t.Run("duplicate_committed_delivery_separate_from_presentations", func(t *testing.T) {
-		obs := cleanWatchObservation(base)
-		obs.Deliveries = append(obs.Deliveries, DeliveryFact{
-			DeliveryID:      "deliv-dup-2",
-			WatchID:         "watch-clean-1",
-			Handle:          "bg-proc-1",
-			OccurrenceID:    "process_done:bg-proc-1",
-			OwnerSessionID:  obs.SessionID,
-			RoutedSessionID: obs.SessionID,
-			Terminal:        true,
-			Committed:       true,
-			RequiresReport:  true,
-			CommittedAt:     base.Add(3 * time.Second),
-			CommittedSeq:    25,
-			ClockDomain:     ClockDomainManual,
-			EvidenceRef:     "ev-deliv-2",
-		})
-		findings := Evaluate(obs, evalAt)
-		if len(findings) != 1 || findings[0].RuleID != RuleDuplicateCommittedDelivery || findings[0].Disposition != DispositionContradiction {
-			t.Fatalf("expected duplicate_committed_delivery contradiction, got %+v", findings)
-		}
-	})
+	findings := Evaluate(obs, evalAt)
+	if len(findings) != 1 || findings[0].RuleID != RuleDuplicateCommittedDelivery || findings[0].Disposition != DispositionContradiction {
+		t.Fatalf("expected duplicate_committed_delivery contradiction, got %+v", findings)
+	}
+}
 
-	t.Run("truncated_or_incomplete_observation_reports_incomplete", func(t *testing.T) {
-		obs := cleanWatchObservation(base)
-		obs.Truncated = true
-		obs.IncompleteReason = "committed_deliveries_scan_truncated"
-		findings := Evaluate(obs, evalAt)
-		if len(findings) != 1 || findings[0].RuleID != RuleObservationLoss || findings[0].Disposition != DispositionIncomplete {
-			t.Fatalf("expected observation_loss incomplete finding, got %+v", findings)
-		}
-	})
+func assertWatchTruncatedOrIncompleteObservationReportsIncomplete(t *testing.T, base, evalAt time.Time) {
+	obs := cleanWatchObservation(base)
+	obs.Truncated = true
+	obs.IncompleteReason = "committed_deliveries_scan_truncated"
+	findings := Evaluate(obs, evalAt)
+	if len(findings) != 1 || findings[0].RuleID != RuleObservationLoss || findings[0].Disposition != DispositionIncomplete {
+		t.Fatalf("expected observation_loss incomplete finding, got %+v", findings)
+	}
 }
 
 func TestEvaluateZeroFalsePositivesOnBenignEvents(t *testing.T) {

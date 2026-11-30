@@ -135,7 +135,9 @@ func (s *Store) sealLegacyTable(ctx context.Context, tx *sql.Tx, table recoveryT
 			bound = append(bound, cell)
 		}
 		if len(sets) > 0 {
-			if _, err = tx.ExecContext(ctx, "UPDATE "+table.name+" SET "+strings.Join(sets, ",")+" WHERE "+filter, append(bound, args...)...); err != nil {
+			// Identifiers come from recoveryTables. Record data uses SQL parameters.
+			statement := "UPDATE " + table.name + " SET " + strings.Join(sets, ",") + " WHERE " + filter
+			if _, err = tx.ExecContext(ctx, statement, append(bound, args...)...); err != nil { //nolint:gosec // Only fixed schema identifiers form the statement.
 				return false, err
 			}
 		}

@@ -182,38 +182,13 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "upgrade-notice.db")
 
-	// 1. Create and start an Ask session, then upgrade it to Agent between turns and close the DB.
-	sqlDB1 := testdbfixture.OpenPath(t, dbPath)
-	testdbseed.InsertProjectRoot(t, sqlDB1, testdbseed.DefaultProjectID, dir)
-	ctx = testdbseed.OwnerCaller(t, ctx, sqlDB1)
-	st1 := store.NewSQL(sqlDB1)
-	ask := api.SessionModeAsk
-	sess, err := st1.Sessions.Create(ctx, api.CreateSessionRequest{Mode: &ask, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create Ask session", err)
-	_, err = st1.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
-	testutil.FailErr(t, "latch Ask turn start", err)
-	testutil.FailErr(t, "append turn 1 messages", st1.Transcript.AppendMessages(ctx, sess.ID,
-		api.Message{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "inspect in Ask"},
-		api.Message{ID: "a1", Role: api.MessageRoleAssistant, Origin: api.MessageOriginModel, Content: "Ask reply"},
-	))
-	_, err = st1.Sessions.SetMode(ctx, sess.ID, api.SessionModeAgent)
-	testutil.FailErr(t, "upgrade Ask -> Agent between turns", err)
-
-	// Also create an ordinary Agent session (switched from Ask before starting) to verify it never gets a notice.
-	ordinary, err := st1.Sessions.Create(ctx, api.CreateSessionRequest{Mode: &ask, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create unstarted Ask session", err)
-	_, err = st1.Sessions.SetMode(ctx, ordinary.ID, api.SessionModeAgent)
-	testutil.FailErr(t, "switch unstarted session to Agent", err)
-	_, err = st1.Turns.BeginTurn(ctx, store.TurnStart{SessionID: ordinary.ID, ProjectID: ordinary.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
-	testutil.FailErr(t, "start ordinary Agent turn", err)
-
-	testutil.FailErr(t, "close store before next turn", sqlDB1.Close())
+	ctx, upgradedID, ordinaryID := seedAgentUpgradeNoticeSessions(t, ctx, dir, dbPath)
 
 	// 2. Reopen SQL store on the same DB file (simulating host restart between PATCH and the next turn).
 	sqlDB2 := testdbfixture.OpenPath(t, dbPath)
 	ctx = testdbseed.OwnerCaller(t, ctx, sqlDB2)
 	st2 := store.NewSQL(sqlDB2)
-	reopenedSess, err := st2.Sessions.Get(ctx, sess.ID)
+	reopenedSess, err := st2.Sessions.Get(ctx, upgradedID)
 	testutil.FailErr(t, "get reopened session", err)
 	if reopenedSess.Mode != api.SessionModeAgent {
 		t.Fatalf("reopened session mode = %s, want agent", reopenedSess.Mode)
@@ -294,23 +269,14 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	if len(requests) != 1 {
 		t.Fatalf("model requests after retry = %d, want 1", len(requests))
 	}
-	countSignal := func(msgs []api.Message) int {
-		n := 0
-		for _, m := range msgs {
-			if m.HostSignalID == anchor.SessionAgentEnabled.String() {
-				n++
-			}
-		}
-		return n
-	}
-	if got := countSignal(requests[0]); got != 1 {
+	if got := countAgentEnabledSignals(requests[0]); got != 1 {
 		t.Fatalf("first eligible request after reopen/retry notices = %d, want 1", got)
 	}
 
 	// 5. Subsequent turn on the upgraded session does not re-emit the notice.
 	historyNext, err := st2.Transcript.GetMessages(ctx, reopenedSess.ID)
 	testutil.FailErr(t, "load history for later turn", err)
-	if got := countSignal(historyNext); got != 1 {
+	if got := countAgentEnabledSignals(historyNext); got != 1 {
 		t.Fatalf("persisted transcript notices = %d, want 1", got)
 	}
 	_, err = loop.Run(ctx, PromptRunInput{
@@ -323,7 +289,7 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	testutil.FailErr(t, "run second Agent turn", err)
 	historyAfterSecond, err := st2.Transcript.GetMessages(ctx, reopenedSess.ID)
 	testutil.FailErr(t, "load history after second Agent turn", err)
-	if got := countSignal(historyAfterSecond); got != 1 {
+	if got := countAgentEnabledSignals(historyAfterSecond); got != 1 {
 		t.Fatalf("persisted transcript notices after second Agent turn = %d, want 1", got)
 	}
 
@@ -334,7 +300,7 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 		ctx, reopenedSess, reopenedSess.ID, turnState.history, turnState, "", "test-provider", "test-model", 1000,
 		&failure.ProviderContextTooSmallError{MaxContext: 100000},
 	)
-	if got := countSignal(compactedWindow); got != 0 || countSignal(turnState.history) != 0 {
+	if got := countAgentEnabledSignals(compactedWindow); got != 0 || countAgentEnabledSignals(turnState.history) != 0 {
 		t.Fatalf("compacted window still contains notice: %d", got)
 	}
 	authAfterDeliver, err := st2.Sessions.ResolveEffectiveMode(ctx, reopenedSess.ID)
@@ -354,17 +320,17 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	if len(requests) != beforeCompactedReqs+1 {
 		t.Fatalf("model requests after compacted turn = %d, want %d", len(requests), beforeCompactedReqs+1)
 	}
-	if got := countSignal(requests[len(requests)-1]); got != 0 {
+	if got := countAgentEnabledSignals(requests[len(requests)-1]); got != 0 {
 		t.Fatalf("compacted-window request re-emitted notice %d times, want 0", got)
 	}
 	historyAfterCompacted, err := st2.Transcript.GetMessages(ctx, reopenedSess.ID)
 	testutil.FailErr(t, "load history after compacted turn", err)
-	if got := countSignal(historyAfterCompacted); got != 1 {
+	if got := countAgentEnabledSignals(historyAfterCompacted); got != 1 {
 		t.Fatalf("persisted transcript notices after compacted turn = %d, want 1", got)
 	}
 
 	// 7. Ordinary Agent session never receives session.mode.agent_enabled.
-	reopenedOrdinary, err := st2.Sessions.Get(ctx, ordinary.ID)
+	reopenedOrdinary, err := st2.Sessions.Get(ctx, ordinaryID)
 	testutil.FailErr(t, "get reopened ordinary session", err)
 	_, err = loop.Run(ctx, PromptRunInput{
 		SessionID:  reopenedOrdinary.ID,
@@ -376,7 +342,48 @@ func TestBetweenTurnUpgradeNoticeSurvivesSQLReopenAndFailedAppendRetry(t *testin
 	testutil.FailErr(t, "run ordinary Agent turn", err)
 	ordinaryMsgs, err := st2.Transcript.GetMessages(ctx, reopenedOrdinary.ID)
 	testutil.FailErr(t, "load ordinary session messages", err)
-	if got := countSignal(ordinaryMsgs); got != 0 {
+	if got := countAgentEnabledSignals(ordinaryMsgs); got != 0 {
 		t.Fatalf("ordinary Agent session notices = %d, want 0", got)
 	}
+}
+
+func countAgentEnabledSignals(msgs []api.Message) int {
+	n := 0
+	for _, m := range msgs {
+		if m.HostSignalID == anchor.SessionAgentEnabled.String() {
+			n++
+		}
+	}
+	return n
+}
+
+func seedAgentUpgradeNoticeSessions(t *testing.T, ctx context.Context, dir, dbPath string) (context.Context, string, string) {
+	t.Helper()
+	// 1. Create and start an Ask session, then upgrade it to Agent between turns and close the DB.
+	sqlDB1 := testdbfixture.OpenPath(t, dbPath)
+	testdbseed.InsertProjectRoot(t, sqlDB1, testdbseed.DefaultProjectID, dir)
+	ctx = testdbseed.OwnerCaller(t, ctx, sqlDB1)
+	st1 := store.NewSQL(sqlDB1)
+	ask := api.SessionModeAsk
+	sess, err := st1.Sessions.Create(ctx, api.CreateSessionRequest{Mode: &ask, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create Ask session", err)
+	_, err = st1.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	testutil.FailErr(t, "latch Ask turn start", err)
+	testutil.FailErr(t, "append turn 1 messages", st1.Transcript.AppendMessages(ctx, sess.ID,
+		api.Message{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "inspect in Ask"},
+		api.Message{ID: "a1", Role: api.MessageRoleAssistant, Origin: api.MessageOriginModel, Content: "Ask reply"},
+	))
+	_, err = st1.Sessions.SetMode(ctx, sess.ID, api.SessionModeAgent)
+	testutil.FailErr(t, "upgrade Ask -> Agent between turns", err)
+
+	// Also create an ordinary Agent session (switched from Ask before starting) to verify it never gets a notice.
+	ordinary, err := st1.Sessions.Create(ctx, api.CreateSessionRequest{Mode: &ask, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create unstarted Ask session", err)
+	_, err = st1.Sessions.SetMode(ctx, ordinary.ID, api.SessionModeAgent)
+	testutil.FailErr(t, "switch unstarted session to Agent", err)
+	_, err = st1.Turns.BeginTurn(ctx, store.TurnStart{SessionID: ordinary.ID, ProjectID: ordinary.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	testutil.FailErr(t, "start ordinary Agent turn", err)
+
+	testutil.FailErr(t, "close store before next turn", sqlDB1.Close())
+	return ctx, sess.ID, ordinary.ID
 }

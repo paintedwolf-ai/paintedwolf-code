@@ -71,7 +71,7 @@ func CreateApprovedFile(loc Location, expectedParent string) (string, error) {
 		return "", err
 	}
 	file := os.NewFile(uintptr(fd), parent.name)
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	return fspath.FileIdentity(file)
 }
 
@@ -115,7 +115,7 @@ func approvedDirectoryIdentity(parent *openedParent) (string, error) {
 		return "", err
 	}
 	file := os.NewFile(uintptr(fd), parent.name)
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return "", err

@@ -60,75 +60,8 @@ func TestCF03_K07_SnapshotsAndBoundaries(t *testing.T) {
 
 		switch mode {
 		case 0:
-			// Snapshot boundaries: budget cuts + scope exclusions + unreadable dirs persisted in source_snapshot_boundaries.
-			root := t.TempDir()
-			writeSource(t, root, "src/main.go", fmt.Sprintf("package main // %d\n", idx))
-			writeSource(t, root, ".gitignore", "ignored_dir/\n")
-			writeSource(t, root, "ignored_dir/skip.txt", "ignored")
-			writeSource(t, root, "node_modules/pkg/index.js", "floor")
-			for i := range 10 {
-				writeSource(t, root, fmt.Sprintf("wide/f_%02d.txt", i), "wide")
-			}
-			lockedDir := filepath.Join(root, "locked")
-			if !isRoot {
-				writeSource(t, root, "locked/secret.txt", "locked")
-				testutil.FailErr(t, "chmod 000 locked", os.Chmod(lockedDir, 0o000))
-			}
-
-			scope := sourcescope.New(root, sourcescope.Options{
-				Floor: []string{"node_modules", "node_modules/**"},
-				Plane: sourcescope.Plane{
-					IgnoreFiles: true,
-					Budgets: sandbox.SurveyBudgets{
-						DirectoryEntries: 7,
-						SubtreeEntries:   100,
-						WalkEntries:      1000,
-					},
-				},
-			})
-			snap, err := store.Ensure(t.Context(), Request{
-				Roots:     []Root{{Path: root}},
-				Verify:    VerifyStat,
-				Scope:     scope,
-				Unwatched: true,
-			})
-			if !isRoot {
-				_ = os.Chmod(lockedDir, 0o755)
-			}
-			testutil.FailErr(t, "k07 capture boundaries", err)
-
-			if snap.AdmissionMode != AdmissionScopeBounded {
-				t.Fatalf("K07[%d] expected AdmissionScopeBounded, got %q", idx, snap.AdmissionMode)
-			}
-			// Verify persisted rows directly in source_snapshot_boundaries table.
-			rows, err := store.db.QueryContext(t.Context(),
-				`SELECT path, reason, detail FROM source_snapshot_boundaries WHERE snapshot_id = ?`, snap.ID)
-			testutil.FailErr(t, "query source_snapshot_boundaries", err)
-			byPath := map[string][2]string{}
-			for rows.Next() {
-				var p, reason, detail string
-				testutil.FailErr(t, "scan boundary", rows.Scan(&p, &reason, &detail))
-				byPath[p] = [2]string{reason, detail}
-			}
-			testutil.FailErr(t, "close boundary rows", rows.Close())
-
-			if byPath["wide"][0] != string(sandbox.BoundaryDirectoryCap) {
-				t.Fatalf("K07[%d] wide boundary=%v want directory_cap", idx, byPath["wide"])
-			}
-			if byPath["node_modules"][0] != "scope" || byPath["node_modules"][1] != sourcescope.ReasonFloor {
-				t.Fatalf("K07[%d] node_modules boundary=%v want scope/floor", idx, byPath["node_modules"])
-			}
-			if byPath["ignored_dir"][0] != "scope" || byPath["ignored_dir"][1] != sourcescope.ReasonIgnored {
-				t.Fatalf("K07[%d] ignored_dir boundary=%v want scope/ignored", idx, byPath["ignored_dir"])
-			}
-			if !isRoot {
-				if _, ok := byPath["locked"]; !ok {
-					t.Fatalf("K07[%d] unreadable dir 'locked' missing from source_snapshot_boundaries: %+v", idx, byPath)
-				}
-			}
+			assertCF03PersistedBoundaries(t, store, idx, isRoot)
 			gapCounts["catalog_bounded"]++
-			_ = os.RemoveAll(root)
-
 		case 1:
 			// Chunk reuse on small edits by count (using manifest builder over 200-2,000 entries).
 			entryCount := 200 + rng.IntN(600)
@@ -228,4 +161,76 @@ func TestCF03_K07_SnapshotsAndBoundaries(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal k07 summary", err)
 	t.Logf("CF03_SUMMARY:%s", string(raw))
+}
+
+func assertCF03PersistedBoundaries(t *testing.T, store *Store, idx int, isRoot bool) {
+	t.Helper()
+	// Snapshot boundaries: budget cuts + scope exclusions + unreadable dirs persisted in source_snapshot_boundaries.
+	root := t.TempDir()
+	writeSource(t, root, "src/main.go", fmt.Sprintf("package main // %d\n", idx))
+	writeSource(t, root, ".gitignore", "ignored_dir/\n")
+	writeSource(t, root, "ignored_dir/skip.txt", "ignored")
+	writeSource(t, root, "node_modules/pkg/index.js", "floor")
+	for i := range 10 {
+		writeSource(t, root, fmt.Sprintf("wide/f_%02d.txt", i), "wide")
+	}
+	lockedDir := filepath.Join(root, "locked")
+	if !isRoot {
+		writeSource(t, root, "locked/secret.txt", "locked")
+		testutil.FailErr(t, "chmod 000 locked", os.Chmod(lockedDir, 0o000))
+	}
+
+	scope := sourcescope.New(root, sourcescope.Options{
+		Floor: []string{"node_modules", "node_modules/**"},
+		Plane: sourcescope.Plane{
+			IgnoreFiles: true,
+			Budgets: sandbox.SurveyBudgets{
+				DirectoryEntries: 7,
+				SubtreeEntries:   100,
+				WalkEntries:      1000,
+			},
+		},
+	})
+	snap, err := store.Ensure(t.Context(), Request{
+		Roots:     []Root{{Path: root}},
+		Verify:    VerifyStat,
+		Scope:     scope,
+		Unwatched: true,
+	})
+	if !isRoot {
+		_ = os.Chmod(lockedDir, 0o755)
+	}
+	testutil.FailErr(t, "k07 capture boundaries", err)
+
+	if snap.AdmissionMode != AdmissionScopeBounded {
+		t.Fatalf("K07[%d] expected AdmissionScopeBounded, got %q", idx, snap.AdmissionMode)
+	}
+	// Verify persisted rows directly in source_snapshot_boundaries table.
+	rows, err := store.db.QueryContext(t.Context(),
+		`SELECT path, reason, detail FROM source_snapshot_boundaries WHERE snapshot_id = ?`, snap.ID)
+	testutil.FailErr(t, "query source_snapshot_boundaries", err)
+	defer rows.Close()
+	byPath := map[string][2]string{}
+	for rows.Next() {
+		var p, reason, detail string
+		testutil.FailErr(t, "scan boundary", rows.Scan(&p, &reason, &detail))
+		byPath[p] = [2]string{reason, detail}
+	}
+	testutil.FailErr(t, "iterate boundary rows", rows.Err())
+
+	if byPath["wide"][0] != string(sandbox.BoundaryDirectoryCap) {
+		t.Fatalf("K07[%d] wide boundary=%v want directory_cap", idx, byPath["wide"])
+	}
+	if byPath["node_modules"][0] != "scope" || byPath["node_modules"][1] != sourcescope.ReasonFloor {
+		t.Fatalf("K07[%d] node_modules boundary=%v want scope/floor", idx, byPath["node_modules"])
+	}
+	if byPath["ignored_dir"][0] != "scope" || byPath["ignored_dir"][1] != sourcescope.ReasonIgnored {
+		t.Fatalf("K07[%d] ignored_dir boundary=%v want scope/ignored", idx, byPath["ignored_dir"])
+	}
+	if !isRoot {
+		if _, ok := byPath["locked"]; !ok {
+			t.Fatalf("K07[%d] unreadable dir 'locked' missing from source_snapshot_boundaries: %+v", idx, byPath)
+		}
+	}
+	_ = os.RemoveAll(root)
 }

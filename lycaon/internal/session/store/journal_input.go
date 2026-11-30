@@ -59,7 +59,7 @@ func (s *sqlCore) openJournal(kind, id, project, session, value string) (string,
 	}
 	data, err := base64.RawStdEncoding.DecodeString(strings.TrimSuffix(body, `"`))
 	if err != nil {
-		return RecoveryReentryJSON, nil
+		return RecoveryReentryJSON, nil //nolint:nilerr // An unreadable entry is represented by the reentry record.
 	}
 	aead, err := credentialstore.RecoveryCipher(s.recoveryDirectory(), credentialstore.NamespacePromptRecovery)
 	if err != nil {
@@ -71,7 +71,7 @@ func (s *sqlCore) openJournal(kind, id, project, session, value string) (string,
 	}
 	plain, err := aead.Open(nil, nil, data, binding)
 	if err != nil {
-		return RecoveryReentryJSON, nil
+		return RecoveryReentryJSON, nil //nolint:nilerr // An unreadable entry is represented by the reentry record.
 	}
 	return string(plain), nil
 }

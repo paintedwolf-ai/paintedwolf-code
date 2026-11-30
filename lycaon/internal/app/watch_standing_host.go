@@ -179,6 +179,7 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if ev.Status == api.SessionStatusIdle && !tracker.isActive(ev.ID) && !sessionHasOpenCheckpoint(b, ctx, ev.ID) {
 			status := watch.RunCompleted
 			switch ev.IdleDisposition {
+			case api.SessionIdleDispositionCompleted:
 			case api.SessionIdleDispositionTurnError:
 				status = watch.RunFailed
 			case api.SessionIdleDispositionUserStopped, api.SessionIdleDispositionInterrupted:

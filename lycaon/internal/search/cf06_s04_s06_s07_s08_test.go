@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -255,61 +256,7 @@ func TestCF06_S04_FileLookup(t *testing.T) {
 	// 4 hand-written S04 edges.
 	edgePassed := 0
 	t.Run("edges", func(t *testing.T) {
-		// Edge 1: Warming root beside healthy root does not suppress healthy root matches.
-		healthyDir := t.TempDir()
-		testutil.FailErr(t, "write healthy", os.WriteFile(filepath.Join(healthyDir, "alpha_healthy.go"), []byte("package a\n"), 0o644))
-		coldDir := t.TempDir()
-		testutil.FailErr(t, "write cold", os.WriteFile(filepath.Join(coldDir, "alpha_cold.go"), []byte("package b\n"), 0o644))
-		hold, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-			Key: "s04-hold:" + coldDir, Lane: coldDir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-		})
-		testutil.FailErr(t, "hold cold lane", err)
-		defer hold()
-		testutil.FailErr(t, "await healthy", catalogtest.AwaitIndex(t.Context(), catalog, "p-s04-mix", sourcecatalog.Root{ID: "r-ok", Path: healthyDir}))
-		pMix := &project.Project{ID: "p-s04-mix", Roots: []project.Root{
-			{ID: "r-ok", Path: healthyDir},
-			{ID: "r-cold", Path: coldDir},
-		}}
-		snapMix := idxCache.Snapshot(t.Context(), pMix)
-		defer snapMix.Close()
-		matches, err := projectsource.SearchSourceIndex(t.Context(), snapMix, projectsource.SourceQuery{Path: "alpha"}, projectsource.SourcePathStyle{}, "", nil, 10)
-		testutil.FailErr(t, "search mixed roots", err)
-		if len(matches) == 0 || matches[0].Path != "alpha_healthy.go" {
-			t.Fatalf("edge1 warming root suppressed healthy root: %+v", matches)
-		}
-		edgePassed++
-
-		// Edge 2: Missing/failed root beside healthy root does not suppress healthy root matches.
-		missingDir := filepath.Join(t.TempDir(), "does-not-exist")
-		testutil.FailErr(t, "await healthy fail-proj", catalogtest.AwaitIndex(t.Context(), catalog, "p-s04-fail", sourcecatalog.Root{ID: "r-ok", Path: healthyDir}))
-		pFail := &project.Project{ID: "p-s04-fail", Roots: []project.Root{
-			{ID: "r-ok", Path: healthyDir},
-			{ID: "r-bad", Path: missingDir},
-		}}
-		snapFail := idxCache.Snapshot(t.Context(), pFail)
-		defer snapFail.Close()
-		matches2, err := projectsource.SearchSourceIndex(t.Context(), snapFail, projectsource.SourceQuery{Path: "alpha"}, projectsource.SourcePathStyle{}, "", nil, 10)
-		testutil.FailErr(t, "search with failed root", err)
-		if len(matches2) == 0 || matches2[0].Path != "alpha_healthy.go" {
-			t.Fatalf("edge2 failed root suppressed healthy root: %+v", matches2)
-		}
-		edgePassed++
-
-		// Edge 3: Empty query returns browse listing in deterministic order.
-		browse, err := projectsource.SearchSourceIndex(t.Context(), snapSmall, projectsource.SourceQuery{Path: ""}, projectsource.SourcePathStyle{}, "r-small", nil, 10)
-		testutil.FailErr(t, "empty browse", err)
-		if len(browse) != 10 {
-			t.Fatalf("edge3 empty browse len=%d want 10", len(browse))
-		}
-		edgePassed++
-
-		// Edge 4: Leading directory relaxation finds local file from CI/module path.
-		relMatches, err := projectsource.SearchSourceIndex(t.Context(), snapSmall, projectsource.SourceQuery{Path: "ci/runner/checkout/" + smallPaths[0]}, projectsource.SourcePathStyle{}, "r-small", nil, 10)
-		testutil.FailErr(t, "relaxed lookup", err)
-		if len(relMatches) == 0 || relMatches[0].Path != smallPaths[0] {
-			t.Fatalf("edge4 leading dir relaxation failed: %+v want %q", relMatches, smallPaths[0])
-		}
-		edgePassed++
+		assertCF06FileLookupEdges(t, catalog, idxCache, snapSmall, smallPaths, &edgePassed)
 	})
 
 	t.Logf("CF06_SUMMARY {\"family\":\"S04\",\"lane\":\"in_process\",\"planned\":%d,\"executed\":%d,\"passed\":%d,\"failed\":%d,\"declared_gaps\":0,\"edges_planned\":4,\"edges_passed\":%d}",
@@ -317,6 +264,65 @@ func TestCF06_S04_FileLookup(t *testing.T) {
 	if failed > 0 {
 		t.Fatalf("S04 file lookup failed %d/%d instances; first: %s", failed, totalInstances, firstFailure)
 	}
+}
+
+func assertCF06FileLookupEdges(t *testing.T, catalog *sourcecatalog.Catalog, idxCache *projectsource.SourceIndexCache, snapSmall projectsource.SourceIndexSnapshot, smallPaths []string, edgePassed *int) {
+	t.Helper()
+	// Edge 1: Warming root beside healthy root does not suppress healthy root matches.
+	healthyDir := t.TempDir()
+	testutil.FailErr(t, "write healthy", os.WriteFile(filepath.Join(healthyDir, "alpha_healthy.go"), []byte("package a\n"), 0o644))
+	coldDir := t.TempDir()
+	testutil.FailErr(t, "write cold", os.WriteFile(filepath.Join(coldDir, "alpha_cold.go"), []byte("package b\n"), 0o644))
+	hold, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
+		Key: "s04-hold:" + coldDir, Lane: coldDir, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+	})
+	testutil.FailErr(t, "hold cold lane", err)
+	defer hold()
+	testutil.FailErr(t, "await healthy", catalogtest.AwaitIndex(t.Context(), catalog, "p-s04-mix", sourcecatalog.Root{ID: "r-ok", Path: healthyDir}))
+	pMix := &project.Project{ID: "p-s04-mix", Roots: []project.Root{
+		{ID: "r-ok", Path: healthyDir},
+		{ID: "r-cold", Path: coldDir},
+	}}
+	snapMix := idxCache.Snapshot(t.Context(), pMix)
+	defer snapMix.Close()
+	matches, err := projectsource.SearchSourceIndex(t.Context(), snapMix, projectsource.SourceQuery{Path: "alpha"}, projectsource.SourcePathStyle{}, "", nil, 10)
+	testutil.FailErr(t, "search mixed roots", err)
+	if len(matches) == 0 || matches[0].Path != "alpha_healthy.go" {
+		t.Fatalf("edge1 warming root suppressed healthy root: %+v", matches)
+	}
+	(*edgePassed)++
+
+	// Edge 2: Missing/failed root beside healthy root does not suppress healthy root matches.
+	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
+	testutil.FailErr(t, "await healthy fail-proj", catalogtest.AwaitIndex(t.Context(), catalog, "p-s04-fail", sourcecatalog.Root{ID: "r-ok", Path: healthyDir}))
+	pFail := &project.Project{ID: "p-s04-fail", Roots: []project.Root{
+		{ID: "r-ok", Path: healthyDir},
+		{ID: "r-bad", Path: missingDir},
+	}}
+	snapFail := idxCache.Snapshot(t.Context(), pFail)
+	defer snapFail.Close()
+	matches2, err := projectsource.SearchSourceIndex(t.Context(), snapFail, projectsource.SourceQuery{Path: "alpha"}, projectsource.SourcePathStyle{}, "", nil, 10)
+	testutil.FailErr(t, "search with failed root", err)
+	if len(matches2) == 0 || matches2[0].Path != "alpha_healthy.go" {
+		t.Fatalf("edge2 failed root suppressed healthy root: %+v", matches2)
+	}
+	(*edgePassed)++
+
+	// Edge 3: Empty query returns browse listing in deterministic order.
+	browse, err := projectsource.SearchSourceIndex(t.Context(), snapSmall, projectsource.SourceQuery{Path: ""}, projectsource.SourcePathStyle{}, "r-small", nil, 10)
+	testutil.FailErr(t, "empty browse", err)
+	if len(browse) != 10 {
+		t.Fatalf("edge3 empty browse len=%d want 10", len(browse))
+	}
+	(*edgePassed)++
+
+	// Edge 4: Leading directory relaxation finds local file from CI/module path.
+	relMatches, err := projectsource.SearchSourceIndex(t.Context(), snapSmall, projectsource.SourceQuery{Path: "ci/runner/checkout/" + smallPaths[0]}, projectsource.SourcePathStyle{}, "r-small", nil, 10)
+	testutil.FailErr(t, "relaxed lookup", err)
+	if len(relMatches) == 0 || relMatches[0].Path != smallPaths[0] {
+		t.Fatalf("edge4 leading dir relaxation failed: %+v want %q", relMatches, smallPaths[0])
+	}
+	(*edgePassed)++
 }
 
 func TestCF06_S06_QueryLanguage(t *testing.T) {
@@ -592,58 +598,61 @@ func TestCF06_S07_PagesCancellationExport(t *testing.T) {
 
 	// 4 hand-written S07 edges.
 	edgePassed := 0
-	t.Run("edges", func(t *testing.T) {
-		rootsFor := func(pid string) ([]CodeRoot, error) {
-			if pid == "proj-A" {
-				return []CodeRoot{{ProjectID: "proj-A", RootID: "rA", Path: dirA}}, nil
-			}
-			return []CodeRoot{{ProjectID: "proj-B", RootID: "rB", Path: dirB}}, nil
-		}
-		ctxA := CompileContext{OriginProjectID: "proj-A", RootsForProject: rootsFor, Budget: BudgetComplete}
-		// Edge 1: Export CSV matches row count.
-		out, err := svc.Export(t.Context(), "project:current alpha", ctxA)
-		testutil.FailErr(t, "export csv", err)
-		var csvBuf bytes.Buffer
-		testutil.FailErr(t, "write csv", WriteExport(&csvBuf, ExportFormatCSV, out.Result.Hits, out.Truncated))
-		if !strings.Contains(csvBuf.String(), "a_00.txt") {
-			t.Fatalf("edge1 csv missing expected hit")
-		}
-		edgePassed++
-
-		// Edge 2: Export JSONL preserves match flags (case_sensitive).
-		ctxCase := ctxA
-		ctxCase.Flags = MatchFlags{CaseSensitive: true}
-		outCase, err := svc.Export(t.Context(), "project:current ALPHA", ctxCase)
-		testutil.FailErr(t, "export case", err)
-		if len(outCase.Result.Hits) != 0 {
-			t.Fatalf("edge2 case_sensitive export returned %d hits, want 0", len(outCase.Result.Hits))
-		}
-		edgePassed++
-
-		// Edge 3: Pre-canceled context never returns exhaustive complete.
-		cctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		resCancel, err := svc.Search(cctx, "project:current alpha", ctxA)
-		if err == nil && resCancel.Exhaustive {
-			t.Fatalf("edge3 canceled search claimed exhaustive")
-		}
-		edgePassed++
-
-		// Edge 4: Origin project switch isolates results cleanly.
-		ctxB := CompileContext{OriginProjectID: "proj-B", RootsForProject: rootsFor, Budget: BudgetComplete}
-		resB, err := svc.Search(t.Context(), "project:current alpha", ctxB)
-		testutil.FailErr(t, "search B", err)
-		if len(resB.Hits) != 0 {
-			t.Fatalf("edge4 proj-B returned proj-A hits: %+v", resB.Hits)
-		}
-		edgePassed++
-	})
+	t.Run("edges", func(t *testing.T) { assertCF06SearchPagesEdges(t, svc, dirA, dirB, &edgePassed) })
 
 	t.Logf("CF06_SUMMARY {\"family\":\"S07\",\"lane\":\"in_process\",\"planned\":%d,\"executed\":%d,\"passed\":%d,\"failed\":%d,\"declared_gaps\":0,\"edges_planned\":4,\"edges_passed\":%d}",
 		totalInstances, passed+failed, passed, failed, edgePassed)
 	if failed > 0 {
 		t.Fatalf("S07 pages/cancel/export failed %d/%d instances; first: %s", failed, totalInstances, firstFailure)
 	}
+}
+
+func assertCF06SearchPagesEdges(t *testing.T, svc *Service, dirA, dirB string, edgePassed *int) {
+	t.Helper()
+	rootsFor := func(pid string) ([]CodeRoot, error) {
+		if pid == "proj-A" {
+			return []CodeRoot{{ProjectID: "proj-A", RootID: "rA", Path: dirA}}, nil
+		}
+		return []CodeRoot{{ProjectID: "proj-B", RootID: "rB", Path: dirB}}, nil
+	}
+	ctxA := CompileContext{OriginProjectID: "proj-A", RootsForProject: rootsFor, Budget: BudgetComplete}
+	// Edge 1: Export CSV matches row count.
+	out, err := svc.Export(t.Context(), "project:current alpha", ctxA)
+	testutil.FailErr(t, "export csv", err)
+	var csvBuf bytes.Buffer
+	testutil.FailErr(t, "write csv", WriteExport(&csvBuf, ExportFormatCSV, out.Result.Hits, out.Truncated))
+	if !strings.Contains(csvBuf.String(), "a_00.txt") {
+		t.Fatalf("edge1 csv missing expected hit")
+	}
+	(*edgePassed)++
+
+	// Edge 2: Export JSONL preserves match flags (case_sensitive).
+	ctxCase := ctxA
+	ctxCase.Flags = MatchFlags{CaseSensitive: true}
+	outCase, err := svc.Export(t.Context(), "project:current ALPHA", ctxCase)
+	testutil.FailErr(t, "export case", err)
+	if len(outCase.Result.Hits) != 0 {
+		t.Fatalf("edge2 case_sensitive export returned %d hits, want 0", len(outCase.Result.Hits))
+	}
+	(*edgePassed)++
+
+	// Edge 3: Pre-canceled context never returns exhaustive complete.
+	cctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	resCancel, err := svc.Search(cctx, "project:current alpha", ctxA)
+	if err == nil && resCancel.Exhaustive {
+		t.Fatalf("edge3 canceled search claimed exhaustive")
+	}
+	(*edgePassed)++
+
+	// Edge 4: Origin project switch isolates results cleanly.
+	ctxB := CompileContext{OriginProjectID: "proj-B", RootsForProject: rootsFor, Budget: BudgetComplete}
+	resB, err := svc.Search(t.Context(), "project:current alpha", ctxB)
+	testutil.FailErr(t, "search B", err)
+	if len(resB.Hits) != 0 {
+		t.Fatalf("edge4 proj-B returned proj-A hits: %+v", resB.Hits)
+	}
+	(*edgePassed)++
 }
 
 func TestCF06_S08_StoreLeg(t *testing.T) {
@@ -744,98 +753,7 @@ func TestCF06_S08_StoreLeg(t *testing.T) {
 	// 4 hand-written S08 edges.
 	edgePassed := 0
 	t.Run("edges", func(t *testing.T) {
-		// Edge 1: Skipped projection write repaired via SyncMessageWriteThrough.
-		skipID := "msg-s08-skipped"
-		skipTok := "skipped_projection_unique_9911"
-		ts := time.Now().UTC()
-		tx, err := sqlDB.BeginTx(ctx, nil)
-		testutil.FailErr(t, "begin skip", err)
-		testdbseed.InsertSessionEntry(t, tx, "ent-"+skipID, "sess-A", "utterance", skipID, 9001)
-		_, err = tx.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, ts)
-			VALUES (?, ?, 'sess-A', 'user', ?, 'user', 'user', 'trusted', '', ?)`,
-			skipID, "ent-"+skipID, "body "+skipTok, timelayout.Format(ts))
-		testutil.FailErr(t, "insert skipped msg", err)
-		// Deliberately skip SyncMessageWriteThrough here!
-		testutil.FailErr(t, "commit skipped", tx.Commit())
-
-		// Confirm absent before repair.
-		planSkip, err := CompileQuery("project:current "+skipTok, CompileContext{OriginProjectID: projA, StoreOnly: true})
-		testutil.FailErr(t, "compile skip", err)
-		repBefore, err := execStore.Run(ctx, PlanLeg{Executor: ExecutorStore, Cap: 10, Store: planSkip.Store})
-		testutil.FailErr(t, "run skip before", err)
-		if len(repBefore.Hits) != 0 {
-			t.Fatalf("edge1 expected 0 hits before repair, got %d", len(repBefore.Hits))
-		}
-		// Repair projection from authoritative message row.
-		txRep, err := sqlDB.BeginTx(ctx, nil)
-		testutil.FailErr(t, "begin repair", err)
-		testutil.FailErr(t, "repair write-through", SyncMessageWriteThrough(ctx, txRep, projA, "sess-A", api.Message{
-			ID: skipID, Role: api.MessageRoleUser, Content: "body " + skipTok, CreatedAt: ts,
-		}))
-		testutil.FailErr(t, "commit repair", txRep.Commit())
-		repAfter, err := execStore.Run(ctx, PlanLeg{Executor: ExecutorStore, Cap: 10, Store: planSkip.Store})
-		testutil.FailErr(t, "query after repair", err)
-		if len(repAfter.Hits) != 1 {
-			t.Fatalf("edge1 repair failed: hits=%+v", repAfter.Hits)
-		}
-		edgePassed++
-
-		// Edge 2: Rebuild projection does not mutate authoritative messages table (verified by hash).
-		hashAuth := func() string {
-			rows, err := sqlDB.QueryContext(ctx, `SELECT id, session_id, role, content, ts FROM messages ORDER BY id`)
-			testutil.FailErr(t, "hash auth", err)
-			defer rows.Close()
-			h := sha256.New()
-			for rows.Next() {
-				var id, sid, role, content, tsStr string
-				testutil.FailErr(t, "scan auth", rows.Scan(&id, &sid, &role, &content, &tsStr))
-				fmt.Fprintf(h, "%s|%s|%s|%s|%s\n", id, sid, role, content, tsStr)
-			}
-			return hex.EncodeToString(h.Sum(nil))
-		}
-		beforeHash := hashAuth()
-		txReb, err := sqlDB.BeginTx(ctx, nil)
-		testutil.FailErr(t, "begin rebuild", err)
-		_, err = txReb.ExecContext(ctx, `DELETE FROM evidence_index WHERE message_id = ?`, skipID)
-		testutil.FailErr(t, "clear proj", err)
-		testutil.FailErr(t, "reproject", SyncMessageWriteThrough(ctx, txReb, projA, "sess-A", api.Message{
-			ID: skipID, Role: api.MessageRoleUser, Content: "body " + skipTok, CreatedAt: ts,
-		}))
-		testutil.FailErr(t, "commit rebuild", txReb.Commit())
-		afterHash := hashAuth()
-		if beforeHash != afterHash {
-			t.Fatalf("edge2 rebuild mutated authoritative messages: %s != %s", beforeHash, afterHash)
-		}
-		edgePassed++
-
-		// Edge 3: Cross-project isolation on findings & evidence rows.
-		txIso, err := sqlDB.BeginTx(ctx, nil)
-		testutil.FailErr(t, "begin iso", err)
-		testutil.FailErr(t, "upsert finding B", store.UpsertRows(ctx, txIso, []IndexRow{{
-			ID: "finding-iso-B", ProjectID: projB, Source: SourceFinding, HitKind: HitKindFinding,
-			SessionID: "sess-B", Snippet: "secret_finding_only_in_B", TS: timelayout.Format(ts),
-		}}))
-		testutil.FailErr(t, "commit iso", txIso.Commit())
-		planIsoA, err := CompileQuery("project:current kind:scan secret_finding_only_in_B", CompileContext{OriginProjectID: projA, StoreOnly: true})
-		testutil.FailErr(t, "compile iso A", err)
-		repIsoA, err := execStore.Run(ctx, PlanLeg{Executor: ExecutorStore, Cap: 10, Store: planIsoA.Store})
-		testutil.FailErr(t, "run iso A", err)
-		if len(repIsoA.Hits) != 0 {
-			t.Fatalf("edge3 finding from projB leaked to projA: %+v", repIsoA.Hits)
-		}
-		edgePassed++
-
-		// Edge 4: Clearing projection for deleted message removes it from store search.
-		txDel, err := sqlDB.BeginTx(ctx, nil)
-		testutil.FailErr(t, "begin del", err)
-		testutil.FailErr(t, "clear deleted", store.clearMessageEvidence(ctx, txDel, skipID))
-		testutil.FailErr(t, "commit del", txDel.Commit())
-		repDel, err := execStore.Run(ctx, PlanLeg{Executor: ExecutorStore, Cap: 10, Store: planSkip.Store})
-		testutil.FailErr(t, "query after del", err)
-		if len(repDel.Hits) != 0 {
-			t.Fatalf("edge4 deleted message still returned: %+v", repDel.Hits)
-		}
-		edgePassed++
+		assertCF06StoreProjectionEdges(t, ctx, sqlDB, store, execStore, projA, projB, &edgePassed)
 	})
 
 	t.Logf("CF06_SUMMARY {\"family\":\"S08\",\"lane\":\"in_process\",\"planned\":%d,\"executed\":%d,\"passed\":%d,\"failed\":%d,\"declared_gaps\":0,\"edges_planned\":4,\"edges_passed\":%d}",
@@ -843,4 +761,101 @@ func TestCF06_S08_StoreLeg(t *testing.T) {
 	if failed > 0 {
 		t.Fatalf("S08 store leg failed %d/%d instances; first: %s", failed, totalInstances, firstFailure)
 	}
+}
+
+func assertCF06StoreProjectionEdges(t *testing.T, ctx context.Context, sqlDB *db.Store, store *Store, execStore *StoreExecutor, projA, projB string, edgePassed *int) {
+	t.Helper()
+	// Edge 1: Skipped projection write repaired via SyncMessageWriteThrough.
+	skipID := "msg-s08-skipped"
+	skipTok := "skipped_projection_unique_9911"
+	ts := time.Now().UTC()
+	tx, err := sqlDB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin skip", err)
+	testdbseed.InsertSessionEntry(t, tx, "ent-"+skipID, "sess-A", "utterance", skipID, 9001)
+	_, err = tx.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, ts)
+		VALUES (?, ?, 'sess-A', 'user', ?, 'user', 'user', 'trusted', '', ?)`,
+		skipID, "ent-"+skipID, "body "+skipTok, timelayout.Format(ts))
+	testutil.FailErr(t, "insert skipped msg", err)
+	// Deliberately skip SyncMessageWriteThrough here!
+	testutil.FailErr(t, "commit skipped", tx.Commit())
+
+	// Confirm absent before repair.
+	planSkip, err := CompileQuery("project:current "+skipTok, CompileContext{OriginProjectID: projA, StoreOnly: true})
+	testutil.FailErr(t, "compile skip", err)
+	repBefore, err := execStore.Run(ctx, PlanLeg{Executor: ExecutorStore, Cap: 10, Store: planSkip.Store})
+	testutil.FailErr(t, "run skip before", err)
+	if len(repBefore.Hits) != 0 {
+		t.Fatalf("edge1 expected 0 hits before repair, got %d", len(repBefore.Hits))
+	}
+	// Repair projection from authoritative message row.
+	txRep, err := sqlDB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin repair", err)
+	testutil.FailErr(t, "repair write-through", SyncMessageWriteThrough(ctx, txRep, projA, "sess-A", api.Message{
+		ID: skipID, Role: api.MessageRoleUser, Content: "body " + skipTok, CreatedAt: ts,
+	}))
+	testutil.FailErr(t, "commit repair", txRep.Commit())
+	repAfter, err := execStore.Run(ctx, PlanLeg{Executor: ExecutorStore, Cap: 10, Store: planSkip.Store})
+	testutil.FailErr(t, "query after repair", err)
+	if len(repAfter.Hits) != 1 {
+		t.Fatalf("edge1 repair failed: hits=%+v", repAfter.Hits)
+	}
+	(*edgePassed)++
+
+	// Edge 2: Rebuild projection does not mutate authoritative messages table (verified by hash).
+	hashAuth := func() string {
+		rows, err := sqlDB.QueryContext(ctx, `SELECT id, session_id, role, content, ts FROM messages ORDER BY id`)
+		testutil.FailErr(t, "hash auth", err)
+		defer rows.Close()
+		h := sha256.New()
+		for rows.Next() {
+			var id, sid, role, content, tsStr string
+			testutil.FailErr(t, "scan auth", rows.Scan(&id, &sid, &role, &content, &tsStr))
+			fmt.Fprintf(h, "%s|%s|%s|%s|%s\n", id, sid, role, content, tsStr)
+		}
+		testutil.FailErr(t, "iterate authoritative messages", rows.Err())
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	beforeHash := hashAuth()
+	txReb, err := sqlDB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin rebuild", err)
+	_, err = txReb.ExecContext(ctx, `DELETE FROM evidence_index WHERE message_id = ?`, skipID)
+	testutil.FailErr(t, "clear proj", err)
+	testutil.FailErr(t, "reproject", SyncMessageWriteThrough(ctx, txReb, projA, "sess-A", api.Message{
+		ID: skipID, Role: api.MessageRoleUser, Content: "body " + skipTok, CreatedAt: ts,
+	}))
+	testutil.FailErr(t, "commit rebuild", txReb.Commit())
+	afterHash := hashAuth()
+	if beforeHash != afterHash {
+		t.Fatalf("edge2 rebuild mutated authoritative messages: %s != %s", beforeHash, afterHash)
+	}
+	(*edgePassed)++
+
+	// Edge 3: Cross-project isolation on findings & evidence rows.
+	txIso, err := sqlDB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin iso", err)
+	testutil.FailErr(t, "upsert finding B", store.UpsertRows(ctx, txIso, []IndexRow{{
+		ID: "finding-iso-B", ProjectID: projB, Source: SourceFinding, HitKind: HitKindFinding,
+		SessionID: "sess-B", Snippet: "secret_finding_only_in_B", TS: timelayout.Format(ts),
+	}}))
+	testutil.FailErr(t, "commit iso", txIso.Commit())
+	planIsoA, err := CompileQuery("project:current kind:scan secret_finding_only_in_B", CompileContext{OriginProjectID: projA, StoreOnly: true})
+	testutil.FailErr(t, "compile iso A", err)
+	repIsoA, err := execStore.Run(ctx, PlanLeg{Executor: ExecutorStore, Cap: 10, Store: planIsoA.Store})
+	testutil.FailErr(t, "run iso A", err)
+	if len(repIsoA.Hits) != 0 {
+		t.Fatalf("edge3 finding from projB leaked to projA: %+v", repIsoA.Hits)
+	}
+	(*edgePassed)++
+
+	// Edge 4: Clearing projection for deleted message removes it from store search.
+	txDel, err := sqlDB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin del", err)
+	testutil.FailErr(t, "clear deleted", store.clearMessageEvidence(ctx, txDel, skipID))
+	testutil.FailErr(t, "commit del", txDel.Commit())
+	repDel, err := execStore.Run(ctx, PlanLeg{Executor: ExecutorStore, Cap: 10, Store: planSkip.Store})
+	testutil.FailErr(t, "query after del", err)
+	if len(repDel.Hits) != 0 {
+		t.Fatalf("edge4 deleted message still returned: %+v", repDel.Hits)
+	}
+	(*edgePassed)++
 }

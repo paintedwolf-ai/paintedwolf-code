@@ -285,12 +285,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	sources := owners.Sources
-	if sources == nil {
-		if sc, ok := owners.Input.(commandprogram.SourceCapture); ok {
-			sources = sc
-		}
-	}
+	sources := owners.sourceCapture()
 	ports := commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
 		Publication: publication, Input: dispatcher.wrapInputRedirection(owners.Input, paths), Sources: sources,
@@ -321,6 +316,14 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		paths: paths, verification: verification, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
 
+}
+
+func (o ProgramOwners) sourceCapture() commandprogram.SourceCapture {
+	if o.Sources != nil {
+		return o.Sources
+	}
+	source, _ := o.Input.(commandprogram.SourceCapture)
+	return source
 }
 
 // bindProgramFrame resolves addressed roots and the session owner before

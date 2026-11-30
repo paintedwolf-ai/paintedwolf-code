@@ -157,48 +157,7 @@ func (a *AgentService) observeAcceptedAgentEditsWEA(batch []*agentAcceptance, re
 		ToolCallID: invocationID,
 		Fetch: func(ctx context.Context) (cmddiag.Observation, error) {
 			obs := baseObs
-			var versions []cmddiag.WEAFileVersionFact
-			for _, ref := range refs {
-				if ref.projectID == "" || ref.fileID == "" {
-					continue
-				}
-				page, err := history.QueryFileVersions(ctx, ref.projectID, ref.fileID, weaMaxRetainedVersions, 0)
-				if err != nil {
-					continue
-				}
-				var matched *sourceledger.Version
-				for i := range page.Versions {
-					ver := &page.Versions[i]
-					if (ref.heldVerID != "" && ver.ID == ref.heldVerID) ||
-						(ref.operationID != "" && (ver.OperationID == ref.operationID || ver.EffectID == ref.operationID)) {
-						matched = ver
-						break
-					}
-					if matched == nil && (ref.branchID == "" || ver.BranchID == ref.branchID) {
-						matched = ver
-					}
-				}
-				if matched != nil {
-					verAuthor := strings.TrimSpace(matched.ToolCallID)
-					if verAuthor == "" {
-						verAuthor = strings.TrimSpace(matched.SessionID)
-					}
-					effectID := ref.operationID
-					if effectID == "" {
-						effectID = strings.TrimSpace(matched.OperationID)
-					}
-					versions = append(versions, cmddiag.WEAFileVersionFact{
-						VersionID:  matched.ID,
-						EffectID:   effectID,
-						SessionID:  matched.SessionID,
-						WorkerID:   matched.JobID,
-						Path:       matched.Path,
-						AuthorID:   verAuthor,
-						AuthorKind: string(matched.Origin),
-						SourceRef:  cmddiag.DigestReference("sourceledger_version", matched.ID),
-					})
-				}
-			}
+			versions := retainedEditVersionFacts(ctx, history, refs)
 			obs.FileVersions = versions
 			if len(versions) == 0 {
 				obs.VersionWitnessUnavailable = true
@@ -206,6 +165,52 @@ func (a *AgentService) observeAcceptedAgentEditsWEA(batch []*agentAcceptance, re
 			return cmddiag.WrapWEAObservation(obs), nil
 		},
 	})
+}
+
+func retainedEditVersionFacts(ctx context.Context, history *sourceledger.History, refs []editDiagRef) []cmddiag.WEAFileVersionFact {
+	var versions []cmddiag.WEAFileVersionFact
+	for _, ref := range refs {
+		if ref.projectID == "" || ref.fileID == "" {
+			continue
+		}
+		page, err := history.QueryFileVersions(ctx, ref.projectID, ref.fileID, weaMaxRetainedVersions, 0)
+		if err != nil {
+			continue
+		}
+		var matched *sourceledger.Version
+		for i := range page.Versions {
+			ver := &page.Versions[i]
+			if (ref.heldVerID != "" && ver.ID == ref.heldVerID) ||
+				(ref.operationID != "" && (ver.OperationID == ref.operationID || ver.EffectID == ref.operationID)) {
+				matched = ver
+				break
+			}
+			if matched == nil && (ref.branchID == "" || ver.BranchID == ref.branchID) {
+				matched = ver
+			}
+		}
+		if matched != nil {
+			verAuthor := strings.TrimSpace(matched.ToolCallID)
+			if verAuthor == "" {
+				verAuthor = strings.TrimSpace(matched.SessionID)
+			}
+			effectID := ref.operationID
+			if effectID == "" {
+				effectID = strings.TrimSpace(matched.OperationID)
+			}
+			versions = append(versions, cmddiag.WEAFileVersionFact{
+				VersionID:  matched.ID,
+				EffectID:   effectID,
+				SessionID:  matched.SessionID,
+				WorkerID:   matched.JobID,
+				Path:       matched.Path,
+				AuthorID:   verAuthor,
+				AuthorKind: string(matched.Origin),
+				SourceRef:  cmddiag.DigestReference("sourceledger_version", matched.ID),
+			})
+		}
+	}
+	return versions
 }
 
 func (a *AgentService) lookupOwnedReadBasis(projectID, sessionID, documentID string) (agentReadBasis, bool) {

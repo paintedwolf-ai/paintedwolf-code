@@ -337,10 +337,10 @@ func watchMountOutage(root, physicalRoot string) func() bool {
 // A mount path that fell back to a containing mount is still unmounted.
 // Firmlinks can put the underlying mount outside the path's lexical ancestry.
 func mountFellBack(original, underlying, current string) bool {
-	switch {
-	case current == original:
+	switch current {
+	case original:
 		return false
-	case current == "" || current == underlying:
+	case "", underlying:
 		return true
 	}
 	rel, err := filepath.Rel(current, original)

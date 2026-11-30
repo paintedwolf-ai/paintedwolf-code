@@ -175,6 +175,12 @@ func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
 		t.Fatalf("publication-before-delivery violated: delivery_seq=%d <= report_published_seq=%d", dSeq, pubSeq)
 	}
 
+	writeWW02C01DeliveryEvidence(t, sessionID, handle, report, winner.Report, exitCode, len(activeAfter), gotEdgeCount, pubSeq, deliverySeq.Load())
+
+}
+
+func writeWW02C01DeliveryEvidence(t *testing.T, sessionID, handle, report, deliveredReport string, exitCode, armedLeases, leaseEdges int, pubSeq, deliverySeq int64) {
+	t.Helper()
 	// 6. Optional: write versioned checker-compatible JSON evidence if WW_EVIDENCE_OUT is set.
 	if outPath := strings.TrimSpace(os.Getenv("WW_EVIDENCE_OUT")); outPath != "" {
 		reportSum := sha256.Sum256([]byte(report))
@@ -211,8 +217,8 @@ func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
 					"observer":          "storage",
 					"clock_domain":      "manual",
 					"available":         true,
-					"armed_lease_count": len(activeAfter),
-					"lease_edge_count":  gotEdgeCount,
+					"armed_lease_count": armedLeases,
+					"lease_edge_count":  leaseEdges,
 				},
 				"admission": map[string]any{
 					"observer":     "admission",
@@ -224,7 +230,7 @@ func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
 					"clock_domain": "manual",
 					"presentations": []any{
 						map[string]any{
-							"event_seq":         deliverySeq.Load(),
+							"event_seq":         deliverySeq,
 							"turn":              1,
 							"clock_domain":      "manual",
 							"presentation_kind": "new_model_presentation",
@@ -238,8 +244,8 @@ func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
 							"revision":          1,
 							"exit_code":         exitCode,
 							"terminal":          true,
-							"report":            winner.Report,
-							"report_readable":   winner.Report != "",
+							"report":            deliveredReport,
+							"report_readable":   deliveredReport != "",
 							"report_sha256":     reportSHA,
 						},
 					},

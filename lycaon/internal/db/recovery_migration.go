@@ -24,7 +24,7 @@ func MigrateRecoveryStorage(ctx context.Context, database *Store, key string, mi
 		if err != nil {
 			return err
 		}
-		defer tx.Rollback()
+		defer func() { _ = tx.Rollback() }()
 		touched, err := migrate(ctx, tx)
 		if err != nil {
 			return err
@@ -36,7 +36,7 @@ func MigrateRecoveryStorage(ctx context.Context, database *Store, key string, mi
 		if _, err = tx.ExecContext(ctx, "INSERT INTO recovery_storage(owner,state) VALUES(?,?)", key, state); err != nil {
 			return err
 		}
-		if err = tx.Commit(); err != nil {
+		if err := tx.Commit(); err != nil {
 			return err
 		}
 		if !touched {
@@ -55,7 +55,7 @@ func MigrateRecoveryStorage(ctx context.Context, database *Store, key string, mi
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	for _, statement := range []string{
 		"INSERT INTO messages_fts(messages_fts) VALUES('delete-all')",
 		"INSERT INTO messages_fts(rowid,content,kind) SELECT rowid,content,kind FROM messages WHERE visibility='transcript' AND (kind!='draft' OR draft_status='committed')",
@@ -65,7 +65,7 @@ func MigrateRecoveryStorage(ctx context.Context, database *Store, key string, mi
 			return fmt.Errorf("reconcile recovery search index: %w", err)
 		}
 	}
-	if err = tx.Commit(); err != nil {
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	checkpoint, err := checkpointDatabase(ctx, database.writer, WALCheckpointTruncate)

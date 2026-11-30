@@ -171,6 +171,22 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 		t.Fatalf("resumed4 = %+v", resumed4)
 	}
 
+	assertTerminalWaitRecovery(t, h, phaseCtx)
+
+	// Verify phase records contain zero command bodies or stream outputs.
+	phaseMu.Lock()
+	rawPhases, err := json.Marshal(phases)
+	phaseMu.Unlock()
+	testutil.FailErr(t, "marshal phases", err)
+	for _, secret := range []string{"stdout-stream-alpha", "stderr-stream-beta", "race-stream-ok", "live-wake-output"} {
+		if strings.Contains(string(rawPhases), secret) {
+			t.Fatalf("phase diagnostics leaked stream payload %q", secret)
+		}
+	}
+}
+
+func assertTerminalWaitRecovery(t *testing.T, h *terminalWaitHarness, phaseCtx context.Context) {
+	t.Helper()
 	// 5. Missing and wrong-session handles + 6. wait/output competition + 7. Restart recovery.
 	otherHandle, _ := h.startAndSettleJob("other-session", "foreign-secret", "")
 	for _, bad := range []string{"missing-handle", otherHandle} {
@@ -213,7 +229,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 
 	// Restart recovery: arm lease on unpublished handle, publish while offline, recover into fresh LoopEngine.
 	handle7, comp7 := h.startAndSettleJob(h.sess.ID, "recovered-after-restart\n", "")
-	_, err = h.waitStore.Arm(t.Context(), awaitstore.Lease{
+	_, err := h.waitStore.Arm(t.Context(), awaitstore.Lease{
 		SessionID: h.sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{handle7}}},
 	})
@@ -228,16 +244,5 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	restarted.Turns.WaitForAsyncTurns(t.Context())
 	if !strings.Contains(recovered.Report, "recovered-after-restart") {
 		t.Fatalf("recovered report = %+v", recovered)
-	}
-
-	// Verify phase records contain zero command bodies or stream outputs.
-	phaseMu.Lock()
-	rawPhases, err := json.Marshal(phases)
-	phaseMu.Unlock()
-	testutil.FailErr(t, "marshal phases", err)
-	for _, secret := range []string{"stdout-stream-alpha", "stderr-stream-beta", "race-stream-ok", "live-wake-output"} {
-		if strings.Contains(string(rawPhases), secret) {
-			t.Fatalf("phase diagnostics leaked stream payload %q", secret)
-		}
 	}
 }

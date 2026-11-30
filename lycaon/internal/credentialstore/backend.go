@@ -166,7 +166,7 @@ func (v *vaultFile) read() (vaultDocument, error) {
 }
 
 func readBoundedFile(path string, limit int64) ([]byte, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) //nolint:gosec // This path comes from the host-configured vault location.
 	if err != nil {
 		return nil, err
 	}

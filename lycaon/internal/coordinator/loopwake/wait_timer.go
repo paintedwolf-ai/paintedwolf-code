@@ -99,7 +99,7 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 			winner := awaitstore.Condition{Kind: "timer", Outcome: "timed_out"}
 			if lease, active, _ := store.ForSession(wakeCtx, sessionID); active {
 				if won, _ := store.SettleLease(wakeCtx, lease.ID, "timed_out", winner); won {
-					l.Deliveries.rememberWaitWinner(sessionID, lease.ID, winner)
+					l.Deliveries.rememberWaitWinner(wakeCtx, sessionID, lease.ID, winner)
 				}
 			}
 		}

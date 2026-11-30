@@ -79,11 +79,12 @@ func TestCF05_F01_ChangeDifferentialInProcess(t *testing.T) {
 	for i := 0; i < instances; i++ {
 		rng := cf05SeedRNG("20261127", "F01", i)
 		writeCount := 1 + rng.IntN(200)
-		if i == 0 {
+		switch i {
+		case 0:
 			writeCount = 1
-		} else if i == 1 {
+		case 1:
 			writeCount = 200
-		} else if i == instances-1 {
+		case instances - 1:
 			// Overflow boundary: > maxChangesPerEvent (512) must set Resync=true
 			writeCount = maxChangesPerEvent + 17
 		}
