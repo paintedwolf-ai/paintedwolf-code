@@ -236,6 +236,9 @@ impl<B: Backend, F: FnMut(&Path, usize, usize, u64) -> Result<B>> Runner<B, F> {
             previous = envelope.id;
             let shutdown = matches!(envelope.command, Command::Shutdown {});
             let result = self.handle(envelope.command);
+            if matches!(&result, Err(Error::Allocation(_))) {
+                self.unload()?;
+            }
             let fatal = matches!(&result, Err(Error::Device(_) | Error::Mlx(_)));
             let response = match result {
                 Ok(result) => Response::Ok {
@@ -273,6 +276,7 @@ mod tests;
 fn code(error: &Error) -> Code {
     match error {
         Error::Capacity(_) => Code::Capacity,
+        Error::Allocation(_) => Code::Allocation,
         Error::Device(_) | Error::Mlx(_) => Code::Device,
         Error::Checkpoint(_) | Error::Tokenizer(_) | Error::Io(_) => Code::Artifact,
         Error::Protocol(_) => Code::InvalidRequest,
