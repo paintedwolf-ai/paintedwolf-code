@@ -64,6 +64,35 @@ func (r *registryCatalog) projectLocalRuntime(in []api.ProviderMeta) []api.Provi
 	return out
 }
 
+// RetainCoordinatorForPreparation covers only an already-routed local foreground
+// request. Resolve worker pools at their normal dispatch point.
+func (s *Service) RetainCoordinatorForPreparation(ctx context.Context, sess *api.Session, roots []string) func() {
+	if s == nil || s.Registry == nil || s.Registry.localRuntime == nil || s.Router == nil || sess == nil ||
+		sess.ParentSessionID != "" || MockOnlyFromEnv() || ManualOnlyFromEnv() || s.Preparation != nil {
+		return nil
+	}
+	model, current := s.Router.WithOverlayRoots(roots).residentCoordinatorRoute(ctx, sess)
+	if current == nil {
+		return nil
+	}
+	return s.Registry.localRuntime.RetainForPreparation(ctx, model, current)
+}
+
+func (router *StaticModelRouter) residentCoordinatorRoute(ctx context.Context, sess *api.Session) (string, func(context.Context) bool) {
+	route := api.Session{ProviderID: sess.ProviderID, Model: sess.Model}
+	selected, err := router.ResolveSession(ctx, &route)
+	if err != nil || selected == nil || selected.ProviderID != IncludedProviderID {
+		return "", nil
+	}
+	// During an idle check the runtime validates the installed revision itself.
+	// Recheck the live role policy without reentering discovery under its gate.
+	checkRouter := router.WithLocalDefault(func(context.Context) string { return selected.Model })
+	return selected.Model, func(check context.Context) bool {
+		now, err := checkRouter.ResolveSession(check, &route)
+		return err == nil && now != nil && now.ProviderID == selected.ProviderID && now.Model == selected.Model
+	}
+}
+
 // LoadLocalGeneration requests activation without treating deferred admission as a remote catalog error.
 func (r *Registry) LoadLocalGeneration(ctx context.Context, id string) error {
 	if r.localRuntime == nil {

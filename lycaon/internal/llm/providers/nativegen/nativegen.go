@@ -56,10 +56,11 @@ func New(id string, opts Options) *Provider {
 }
 
 type loadedProcess struct {
-	process  *rpcProcess
-	model    string
-	sampling samplingDefaults
-	request  uint64
+	preparations sync.Map // scoped preparation context to current route check
+	process      *rpcProcess
+	model        string
+	sampling     samplingDefaults
+	request      uint64
 }
 
 // Runtime retains one model process across provider snapshots and roles.
