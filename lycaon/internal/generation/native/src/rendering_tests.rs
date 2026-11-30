@@ -154,3 +154,78 @@ fn template_rejection_is_an_error() {
             .is_err()
     );
 }
+
+#[test]
+fn only_signed_stock_tool_generation_appends_closed_thought_once() {
+    const STOCK: &str = "080e17f977edb9396c50df9462e2519000dd324be0ae55b4d026f51c791d86e3";
+    const CLOSED: &str = "<|channel>thought\n<channel|>";
+    let other = "a".repeat(64);
+    for (format, id, role, boundary, generate, appended) in [
+        (
+            ConversationFormat::Canonical,
+            STOCK,
+            "tool",
+            "<tool_response|>",
+            true,
+            true,
+        ),
+        (
+            ConversationFormat::Canonical,
+            STOCK,
+            "tool",
+            CLOSED,
+            true,
+            false,
+        ),
+        (
+            ConversationFormat::Canonical,
+            STOCK,
+            "tool",
+            "<tool_response|>",
+            false,
+            false,
+        ),
+        (
+            ConversationFormat::Canonical,
+            STOCK,
+            "user",
+            "<tool_response|>",
+            true,
+            false,
+        ),
+        (
+            ConversationFormat::Canonical,
+            other.as_str(),
+            "tool",
+            "<tool_response|>",
+            true,
+            false,
+        ),
+        (
+            ConversationFormat::OrderedV1,
+            STOCK,
+            "tool",
+            "<tool_response|>",
+            true,
+            false,
+        ),
+    ] {
+        let renderer = Renderer {
+            environment: environment(boundary.to_owned()).unwrap(),
+            tokenizer: Tokenizer::new(tokenizers::models::wordlevel::WordLevel::default()),
+            bos: "<bos>".into(),
+            conversation: format.bind_artifact(id),
+        };
+        let request = RenderRequest {
+            messages: vec![serde_json::json!({"role":role})],
+            tools: vec![],
+            checkpoint_messages: 0,
+        };
+        let expected = if appended {
+            format!("{boundary}{CLOSED}")
+        } else {
+            boundary.into()
+        };
+        assert_eq!(renderer.render_text(&request, generate).unwrap(), expected);
+    }
+}
