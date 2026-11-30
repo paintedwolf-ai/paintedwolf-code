@@ -7,13 +7,16 @@ import pathlib
 import sqlite3
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from wea.observers import sha256_bytes
+from wea import tb06_sidecar_runner
 from wea.tb06_history import (
     evaluate_e04_attribution,
     evaluate_e05_restore,
@@ -113,6 +116,36 @@ def _seed_tb06_sqlite(db_path: pathlib.Path) -> None:
 
 
 class TestTB06ObserversAndEvaluators(unittest.TestCase):
+    def test_agent_edit_opens_and_completes_structured_progress(self):
+        calls = []
+
+        def request(path, body=None):
+            if path.endswith("/prompts"):
+                return {"message_id": "admitted-anchor"}
+            if path.endswith("/respond"):
+                self.assertEqual(body, {"id": "pending-finish", "content": "Done."})
+                return {}
+            self.assertEqual(path, "/v1/sessions/session")
+            return {"status": "idle"}
+
+        def send_call(app, session, name, args):
+            self.assertEqual(session, "session")
+            calls.append((name, args))
+            return "tool-call", {"outcome": "completed"}, {}
+
+        app = SimpleNamespace(request=request, wait_for=lambda observe, *args: self.assertTrue(observe()))
+        with patch.object(tb06_sidecar_runner, "_send_tool_call", side_effect=send_call), \
+                patch.object(tb06_sidecar_runner, "_wait_pending", return_value={"id": "pending-finish"}):
+            _, _, anchor = tb06_sidecar_runner._run_agent_edit_turn(app, "session", "notes.txt", "old", "new", "Edit notes.")
+
+        self.assertEqual(anchor, "admitted-anchor")
+        self.assertEqual(calls, [
+            ("update_progress", {"replace": [{"label": "Read and edit notes.txt"}]}),
+            ("command", {"command": "cat notes.txt"}),
+            ("command", {"command": "edit --path notes.txt --old-string old --new-string new"}),
+            ("update_progress", {"replace": [{"label": "Read and edit notes.txt", "state": "done"}]}),
+        ])
+
     def test_qualification_controls_pass(self) -> None:
         res = run_tb06_qualification_controls()
         self.assertTrue(res["qualified"], msg=json.dumps(res, indent=2))
