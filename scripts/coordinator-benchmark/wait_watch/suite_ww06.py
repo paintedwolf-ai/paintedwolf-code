@@ -44,6 +44,7 @@ from wait_watch.observers import (  # noqa: E402
     StorageObserver,
     canonical_sha256,
     correlate_observers,
+    parse_rfc3339_ns,
 )
 
 WW06_SIDECAR_SLOTS = (
@@ -252,27 +253,18 @@ def _extract_watch_receipt_ids(messages: list[dict[str, Any]]) -> list[str]:
     return found
 
 
-def _extract_rejection_code(tool_res: dict[str, Any] | None, parsed: dict[str, Any] | None) -> str:
-    """Extract the typed tool rejection code (e.g. WATCH_CAPACITY_REACHED) from a tool result."""
-    candidates: list[dict[str, Any]] = []
-    if isinstance(tool_res, dict):
-        candidates.append(tool_res)
-        for subkey in ("error", "data", "rejection"):
-            if isinstance(tool_res.get(subkey), dict):
-                candidates.append(tool_res[subkey])
-    if isinstance(parsed, dict):
-        candidates.append(parsed)
-        for subkey in ("error", "data", "rejection"):
-            if isinstance(parsed.get(subkey), dict):
-                candidates.append(parsed[subkey])
-    for obj in candidates:
-        for key in ("code", "error_code", "rejection_code"):
-            val = obj.get(key)
-            if isinstance(val, str) and val.strip():
-                return val.strip()
-    raw = json.dumps({"res": tool_res, "parsed": parsed}, default=str)
-    m = re.search(r"\b(WATCH_[A-Z0-9_]+)\b", raw)
-    return m.group(1) if m else ""
+def _watch_capacity_code(result: dict[str, Any] | None) -> str:
+    if not result or result.get("outcome") != "rejected":
+        return ""
+    codes = result.get("codes")
+    if not isinstance(codes, list):
+        return ""
+    return next((code for code in codes if isinstance(code, str) and code.startswith("WATCH_")), "")
+
+
+def _confirmed_cold_restart(restart_info: dict[str, Any]) -> bool:
+    before, after = restart_info.get("old_pid"), restart_info.get("new_pid")
+    return isinstance(before, int) and isinstance(after, int) and before > 0 and after > 0 and before != after
 
 
 def _check_cold_restart_delivery(
@@ -363,8 +355,11 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         watch_handle = str(watch_parsed.get("handle") or "")
         watch_id = str(watch_parsed.get("watch_id") or "")
         source_obs.record_event("watch_registered", watch_handle=watch_handle, watch_id=watch_id, outcome=(watch_res or {}).get("outcome"))
-        if not watch_handle:
-            errors.append(f"watch registration did not return handle: {watch_parsed}")
+        if not watch_handle or not watch_id:
+            raise BarrierTimeoutError(
+                "watch registration did not return an identity", phase="c19.register_watch",
+                diagnostics={"watch_result": watch_res, "watch_parsed": watch_parsed},
+            )
 
         post_watch_req = driver.await_pending("c19:finish_turn1")
         baseline_msg_ids = _message_identities(post_watch_req)
@@ -382,7 +377,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
                 (
                     m
                     for m in (snap.get("tables", {}).get("watch_matches") or [])
-                    if (not watch_id or m.get("watch_id") == watch_id) and m.get("reservation_state") == "pending"
+                    if m.get("watch_id") == watch_id and m.get("reservation_state") == "pending"
                 ),
                 None,
             ),
@@ -401,6 +396,9 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
             sse.close()
             sse = None
         restart_info = app.cold_restart()
+        checks["confirmed_cold_restart"] = _confirmed_cold_restart(restart_info)
+        if not checks["confirmed_cold_restart"]:
+            errors.append(f"fresh sidecar process was not observed: {restart_info}")
         source_obs.record_event("sidecar_cold_restarted", **restart_info)
         sse_after_path = raw_dir / "events-after-restart.jsonl"
         sse = SSECollector(app.url, app.token, sse_after_path)
@@ -412,7 +410,6 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         driver2 = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_after_path)
         resumed_req = driver2.await_pending("c19:post_restart_pending")
         new_msgs_turn2 = _new_messages_since(resumed_req, baseline_msg_ids)
-        turn2_receipt_ids = _extract_watch_receipt_ids(new_msgs_turn2)
         turn2_watch_msgs = [
             m
             for m in new_msgs_turn2
@@ -423,7 +420,8 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
                 or (occurrence_id and occurrence_id in str(m.get("content") or ""))
             )
         ]
-        presented_receipt_id = turn2_receipt_ids[0] if turn2_receipt_ids else ""
+        turn2_receipt_ids = _extract_watch_receipt_ids(turn2_watch_msgs)
+        presented_receipt_id = turn2_receipt_ids[0] if len(turn2_receipt_ids) == 1 else ""
         rendered_obs.record_pending(
             resumed_req,
             presentation_kind="new_model_presentation",
@@ -932,16 +930,17 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
                 errors.append(f"failed registering live watch {idx + 1}/8: {w_res}")
                 break
             live_handles.append(h)
+        checks["filled_live_watch_slots"] = len(set(live_handles)) == 8
 
         # 3. Attempt 9th live watch -> must be rejected with typed code WATCH_CAPACITY_REACHED.
-        _, ninth_res, ninth_parsed = driver.call_watch(
+        _, ninth_res, _ = driver.call_watch(
             {
                 "conditions": [{"kind": "timer", "delay_ms": 3700000}],
                 "delivery": "collect",
             }
         )
-        ninth_code = _extract_rejection_code(ninth_res, ninth_parsed)
-        ninth_rejected = (ninth_res or {}).get("outcome") == "rejected" and ninth_code == "WATCH_CAPACITY_REACHED"
+        ninth_code = _watch_capacity_code(ninth_res)
+        ninth_rejected = ninth_code == "WATCH_CAPACITY_REACHED"
         checks["ninth_rejected_before_restart"] = ninth_rejected
         checks["ninth_rejection_code_before_restart"] = ninth_code
         if not ninth_rejected:
@@ -962,7 +961,7 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         sess_rows_before = snap_before.get("tables", {}).get("watch_session_state") or []
         admissions_before = json.loads((sess_rows_before[0].get("wake_admissions_json") or "[]")) if sess_rows_before else []
         checks["wake_budget_recorded_before_restart"] = len(admissions_before) >= 1 and all(
-            isinstance(ts, str) and bool(ts.strip()) for ts in admissions_before
+            isinstance(ts, str) and parse_rfc3339_ns(ts) is not None for ts in admissions_before
         )
         if not checks["wake_budget_recorded_before_restart"]:
             errors.append(f"expected >= 1 RFC3339 wake admission timestamp before restart, got {admissions_before}")
@@ -972,6 +971,9 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
             sse.close()
             sse = None
         restart_info = app.cold_restart()
+        checks["confirmed_cold_restart"] = _confirmed_cold_restart(restart_info)
+        if not checks["confirmed_cold_restart"]:
+            errors.append(f"fresh sidecar process was not observed: {restart_info}")
         source_obs.record_event("sidecar_cold_restarted", **restart_info)
         sse_after_path = raw_dir / "events-after-restart.jsonl"
         sse = SSECollector(app.url, app.token, sse_after_path)
@@ -991,14 +993,14 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": sub3, "text": "WW06 C21 verify cap and reuse after restart."})
         driver2 = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_after_path)
 
-        _, still_full_res, still_full_parsed = driver2.call_watch(
+        _, still_full_res, _ = driver2.call_watch(
             {
                 "conditions": [{"kind": "timer", "delay_ms": 3750000}],
                 "delivery": "collect",
             }
         )
-        still_full_code = _extract_rejection_code(still_full_res, still_full_parsed)
-        checks["cap_preserved_after_restart"] = (still_full_res or {}).get("outcome") == "rejected" and still_full_code == "WATCH_CAPACITY_REACHED"
+        still_full_code = _watch_capacity_code(still_full_res)
+        checks["cap_preserved_after_restart"] = still_full_code == "WATCH_CAPACITY_REACHED"
         checks["ninth_rejection_code_after_restart"] = still_full_code
         if not checks["cap_preserved_after_restart"]:
             errors.append(f"live watch cap did not return WATCH_CAPACITY_REACHED after restart (code={still_full_code!r}): {still_full_res}")
@@ -1007,7 +1009,11 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         reuse_watch_id = ""
         if live_handles:
             _, cancel_res, cancel_parsed = driver2.call_watch_control({"handle": live_handles[0], "operation": "cancel"})
-            checks["cancel_after_restart_ok"] = (cancel_res or {}).get("outcome") != "rejected" and cancel_parsed.get("outcome") == "canceled"
+            checks["cancel_after_restart_ok"] = (
+                (cancel_res or {}).get("outcome") != "rejected"
+                and cancel_parsed.get("handle") == live_handles[0]
+                and cancel_parsed.get("outcome") == "canceled"
+            )
             _, reuse_res, reuse_parsed = driver2.call_watch(
                 {
                     "conditions": [{"kind": "timer", "delay_ms": 3800000}],
