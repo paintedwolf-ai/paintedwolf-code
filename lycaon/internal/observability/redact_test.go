@@ -119,3 +119,22 @@ func TestRedactingHandlerScrubsResolvedLogValuers(t *testing.T) {
 		t.Fatalf("resolved log value leaked a bearer token: %s", out)
 	}
 }
+
+func TestNativeTokenCountersPreserveCredentialScreening(t *testing.T) {
+	var sink bytes.Buffer
+	logger := slog.New(NewRedactingHandler(slog.NewJSONHandler(&sink, nil)))
+	logger.LogAttrs(t.Context(), slog.LevelInfo, NativeGenerationAttempt,
+		slog.Int("prompt_tokens", 12993), slog.String("processed_prompt_tokens", "credential-canary"),
+		slog.Int("generated_tokens", 65537), slog.Int("access_token", 9871),
+		slog.Group("nested", slog.Int("prompt_tokens", 9872)))
+	logger.LogAttrs(t.Context(), slog.LevelInfo, "unrelated", slog.Int("prompt_tokens", 9873))
+	text := sink.String()
+	if !strings.Contains(text, `"prompt_tokens":12993`) {
+		t.Fatal("native prompt length was screened")
+	}
+	for _, secret := range []string{`"processed_prompt_tokens":"credential-canary"`, `"generated_tokens":65537`, `"access_token":9871`, `"prompt_tokens":9872`, `"prompt_tokens":9873`} {
+		if strings.Contains(text, secret) {
+			t.Fatalf("leaked protected field value %q", secret)
+		}
+	}
+}
