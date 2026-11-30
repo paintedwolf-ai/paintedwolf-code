@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -17,7 +18,7 @@ from catalog_feed_search.families.cf04_common import (
     sha256_bytes,
     write_sha256sums,
 )
-from catalog_feed_search.families import cf04_f07
+from catalog_feed_search.families import cf04_f07, cf04_f07_refined
 from catalog_feed_search.families.cf04_f07 import generate_f07_script
 from catalog_feed_search.families.cf04_k05 import (
     FILES_PER_DIRECTORY,
@@ -28,6 +29,90 @@ from catalog_feed_search.families.cf04_k05 import (
 from catalog_feed_search.families.cf04_k06 import classify_retired_worker_response, generate_k06_spec
 from catalog_feed_search.families.cf04_k05_trace import parse_darwin_fs_usage_ops, parse_strace_fixture_ops
 from catalog_feed_search.seeds import BASE_SEED_PRIMARY
+
+
+class TestF07RefinedEvidence(unittest.TestCase):
+    def test_detach_requires_preexisting_watches_successful_status_and_exact_cleanup(self) -> None:
+        for defect in (None, "absent before detach", "still watched", "detach rejected"):
+            with self.subTest(defect=defect):
+                roots = []
+                client = SimpleNamespace(driver=object())
+                sidecar = SimpleNamespace(url="fixture", token="fixture", pid=123, stop=lambda: roots.append("stopped"))
+
+                def create_project(configs):
+                    roots.append(Path(configs[0]["path"]))
+                    return {"id": "project", "roots": [{"id": "surviving"}]}
+
+                def attach_root(_pid, path, *, label):
+                    self.assertEqual(label, "detached")
+                    roots.append(path)
+                    return SimpleNamespace(status=201, json_body={"roots": [{"id": "detached", "path": str(path)}]})
+
+                def detach_root(pid, rid, *, force):
+                    self.assertEqual((pid, rid, force), ("project", "detached", True))
+                    return SimpleNamespace(status=409 if defect == "detach rejected" else 204)
+
+                def read_watches(_pid):
+                    counts.append(1)
+                    if len(counts) == 1:
+                        return []
+                    watched = [roots[0]]
+                    if len(counts) == 2 and defect != "absent before detach":
+                        watched.extend((roots[1], roots[1] / "sub"))
+                    if len(counts) > 2 and defect == "still watched":
+                        watched.append(roots[1] / "sub")
+                    return [{"ino": path.stat().st_ino} for path in watched]
+
+                counts = []
+                client.create_project = create_project
+                client.attach_root = attach_root
+                client.detach_root = detach_root
+                with patch.object(cf04_f07_refined, "start_sidecar", return_value=sidecar), \
+                        patch.object(cf04_f07_refined, "CF04SidecarClient", return_value=client), \
+                        patch.object(cf04_f07_refined, "wait_root_watch_state"), \
+                        patch.object(cf04_f07_refined, "wait_catalog_settled"), \
+                        patch.object(cf04_f07_refined.time, "sleep"), \
+                        patch.object(cf04_f07_refined, "read_linux_inotify_entries", side_effect=read_watches):
+                    report = cf04_f07_refined.run_linux_inode_detach_check(Path("engine"), Path("product"))
+                self.assertEqual(report["verdict"], "PASS" if defect is None else "DEFECT")
+                self.assertEqual(report["attached_has_detached_sub"], defect != "absent before detach")
+                self.assertEqual(report["detached_root_leaked"], defect == "still watched")
+                self.assertEqual(len(report["samples_after_detach"]), 4)
+                self.assertEqual(roots[-1], "stopped")
+
+    def test_mount_exit_and_sse_resync_do_not_prove_recovery(self) -> None:
+        report = {"check": "F07-2-linux-mountinfo-unmount-remount", "verdict": "PASS"}
+        args = (Path("engine"), Path("product"), Path("harness"))
+        for child_status in (0, 1):
+            result = SimpleNamespace(returncode=child_status, stdout=json.dumps(report), stderr="runtime details")
+            with patch.object(cf04_f07_refined.subprocess, "run", return_value=result):
+                observed = cf04_f07_refined.run_linux_mountinfo_unmount_check(*args)
+            self.assertEqual(observed["verdict"], "PASS" if child_status == 0 else "BLOCKED")
+
+        resync = {"topic": "source_changed", "data": {"resync": True}}
+        other = {"topic": "source_changed", "data": {"changes": [{"path": "other.txt"}]}}
+        exact = {"topic": "source_changed", "data": {"changes": [{"path": "./post_remount.txt"}]}}
+        for frames, expected in (([resync, other], False), ([resync, other, exact], True)):
+            def wait(predicate, *, max_wait_s):
+                self.assertEqual(max_wait_s, 8)
+                return frames, predicate(frames)
+            self.assertEqual(
+                cf04_f07_refined._wait_sse_path(SimpleNamespace(wait_for_frames=wait), "post_remount.txt", max_wait_s=8),
+                (expected, frames),
+            )
+
+    def test_cli_persists_blocked_witness_and_fails_admission(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
+                patch.object(cf04_f07_refined.platform, "system", return_value="Linux"), \
+                patch.object(cf04_f07_refined, "run_linux_inode_detach_check", return_value={"verdict": "PASS"}), \
+                patch.object(cf04_f07_refined, "run_linux_mountinfo_unmount_check", return_value={"verdict": "BLOCKED"}), \
+                patch.object(cf04_f07_refined, "collect_run_provenance"), \
+                patch.object(cf04_f07_refined, "finalize_family_evidence") as finalize:
+            status = cf04_f07_refined.main(["--engine-bin", "engine", "--d1-worktree", "product", "--out-dir", tmp])
+            saved = json.loads((Path(tmp) / "f07_refined_results.json").read_text())
+        self.assertEqual(status, 1)
+        self.assertEqual(saved["f07_2_mountinfo_unmount"]["verdict"], "BLOCKED")
+        finalize.assert_called_once()
 
 
 class TestCF04GeneratorsAndHelpers(unittest.TestCase):

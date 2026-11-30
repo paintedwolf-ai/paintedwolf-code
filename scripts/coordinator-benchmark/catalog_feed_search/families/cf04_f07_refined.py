@@ -12,16 +12,13 @@ import subprocess
 import sys
 import tempfile
 import time
-import uuid
 
 from ..driver_provenance import collect_run_provenance
 from ..driver_sse import LiveSSESubscriber
 from ..live_controls import wait_catalog_settled
 from .cf04_common import (
     CF04SidecarClient,
-    count_workspace_live_watchers,
     finalize_family_evidence,
-    sha256_bytes,
     start_sidecar,
     wait_root_watch_state,
 )
@@ -65,8 +62,6 @@ def _wait_sse_path(sub: LiveSSESubscriber, expected_path: str, max_wait_s: float
             data = fr.get("data")
             if not isinstance(data, dict):
                 continue
-            if data.get("resync") is True:
-                return True
             for ch in data.get("changes") or []:
                 if isinstance(ch, dict) and str(ch.get("path") or "").removeprefix("./") == expected_path:
                     return True
@@ -112,20 +107,19 @@ def run_linux_inode_detach_check(engine_bin: Path, d1_worktree: Path) -> dict[st
             wait_root_watch_state(client, pid, rid1, {"live", "partial"}, max_wait_s=10.0)
             wait_catalog_settled(client.driver, pid, rid1, max_wait_s=10.0, poll_interval_s=0.05)
             time.sleep(0.5)
-
             attached_entries = read_linux_inotify_entries(sidecar.pid)
             attached_inos = {int(e["ino"]) for e in attached_entries}
 
             det = client.detach_root(pid, rid1, force=True)
-            # Sample across a 6-second drain boundary
+            detached_at = time.monotonic()
             samples_after_detach: list[dict[str, object]] = []
             for sec in (0.2, 1.0, 3.0, 6.0):
-                time.sleep(sec if not samples_after_detach else 2.0)
+                time.sleep(max(0.0, detached_at + sec - time.monotonic()))
                 cur = read_linux_inotify_entries(sidecar.pid)
                 cur_inos = {int(e["ino"]) for e in cur}
                 samples_after_detach.append(
                     {
-                        "elapsed_s": sec,
+                        "elapsed_s": time.monotonic() - detached_at,
                         "total_wd_count": len(cur),
                         "surviving_root_watched": ino_root0 in cur_inos,
                         "detached_root_watched": ino_root1 in cur_inos,
@@ -137,10 +131,15 @@ def run_linux_inode_detach_check(engine_bin: Path, d1_worktree: Path) -> dict[st
             final_inos = {int(e["ino"]) for e in final_entries}
             detached_leaked = (ino_root1 in final_inos) or (ino_root1_sub in final_inos)
             surviving_kept = ino_root0 in final_inos
+            all_watched_before = {ino_root0, ino_root1, ino_root1_sub} <= attached_inos
+            passed = (
+                att.status in (200, 201) and det.status in (200, 204) and bool(rid1)
+                and all_watched_before and surviving_kept and not detached_leaked
+            )
 
             return {
                 "check": "F07-1-inode-exact-detach",
-                "verdict": "DEFECT" if detached_leaked or not surviving_kept else "PASS",
+                "verdict": "PASS" if passed else "DEFECT",
                 "detach_status": det.status,
                 "inodes": {
                     "surviving_root": ino_root0,
@@ -167,14 +166,15 @@ def run_linux_mountinfo_unmount_check(engine_bin: Path, d1_worktree: Path, harne
 import json, os, pathlib, subprocess, sys, tempfile, time
 sys.path.insert(0, sys.argv[1])
 from catalog_feed_search.families.cf04_common import (
-    CF04SidecarClient, count_workspace_live_watchers, sha256_bytes, start_sidecar, wait_root_watch_state,
+    CF04SidecarClient, count_workspace_live_watchers, start_sidecar, wait_root_watch_state,
 )
 from catalog_feed_search.driver_sse import LiveSSESubscriber
+from catalog_feed_search.families.cf04_f07_refined import _wait_sse_path
 from catalog_feed_search.live_controls import wait_catalog_settled
 
 def mountinfo_has(pid, target_str):
     txt = pathlib.Path(f"/proc/{pid}/mountinfo").read_text(encoding="utf-8", errors="replace")
-    return [line for line in txt.splitlines() if target_str in line]
+    return [line for line in txt.splitlines() if line.split()[4] == target_str]
 
 engine_bin = pathlib.Path(sys.argv[2])
 d1_worktree = pathlib.Path(sys.argv[3])
@@ -229,24 +229,18 @@ with tempfile.TemporaryDirectory(prefix="cf04-f07-mi-") as tmp_s:
         sub.start()
         sse_ready = sub.wait_ready(max_wait_s=5.0)
         (repo / "post_remount.txt").write_bytes(b"post-remount-write\n")
-        def _pred(frames):
-            for fr in frames:
-                if fr.get("topic") == "source_changed" and isinstance(fr.get("data"), dict):
-                    if fr["data"].get("resync") is True:
-                        return True
-                    for ch in fr["data"].get("changes") or []:
-                        if isinstance(ch, dict) and str(ch.get("path") or "").removeprefix("./") == "post_remount.txt":
-                            return True
-            return False
-        _, post_remount_sse_observed = sub.wait_for_frames(_pred, max_wait_s=8.0)
+        post_remount_sse_observed, _ = _wait_sse_path(sub, "post_remount.txt", max_wait_s=8.0)
         sub.close()
 
         subprocess.run(["umount", "-l", str(mnt)], check=False)
 
         remained_live_all_5s = all(s["watch_state"] == "live" for s in during_samples)
+        passed = bool(mi_before and not mi_during and mi_after) and bound and not remained_live_all_5s
+        passed = passed and read_during.status != 200 and browse_during.status != 200 and read_after.status == 200
+        passed = passed and sse_ready and post_remount_sse_observed
         print(json.dumps({
             "check": "F07-2-linux-mountinfo-unmount-remount",
-            "verdict": "DEFECT" if (remained_live_all_5s or not post_remount_sse_observed) else "PASS",
+            "verdict": "PASS" if passed else "DEFECT",
             "sidecar_mountinfo_present_before": len(mi_before) > 0,
             "sidecar_mountinfo_present_during": len(mi_during) > 0,
             "sidecar_mountinfo_present_after": len(mi_after) > 0,
@@ -270,10 +264,11 @@ with tempfile.TemporaryDirectory(prefix="cf04-f07-mi-") as tmp_s:
         check=False,
         timeout=90,
     )
-    for line in reversed(proc.stdout.splitlines()):
-        line = line.strip()
-        if line.startswith("{"):
-            return json.loads(line)
+    if proc.returncode == 0:
+        for line in reversed(proc.stdout.splitlines()):
+            line = line.strip()
+            if line.startswith("{"):
+                return json.loads(line)
     return {"check": "F07-2-linux-mountinfo-unmount-remount", "verdict": "BLOCKED", "stderr": proc.stderr[-800:]}
 
 
@@ -319,7 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         replay_command=["python3", "-m", "catalog_feed_search.families.cf04_f07_refined", "--out-dir", "."],
     )
     print(json.dumps(results, indent=2, sort_keys=True))
-    return 0
+    return 0 if results and all(result["verdict"] == "PASS" for result in results.values()) else 1
 
 
 if __name__ == "__main__":  # pragma: no cover
