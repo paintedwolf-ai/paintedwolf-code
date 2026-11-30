@@ -2,10 +2,11 @@ package nativegen
 
 import (
 	"encoding/json"
-	"github.com/google/uuid"
 	"io"
 	"os"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func crashIncident(path, name string, pid int, exited time.Time) string {
@@ -13,7 +14,7 @@ func crashIncident(path, name string, pid int, exited time.Time) string {
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	// The identifying fields precede the large stack and memory dumps.
 	decoder := json.NewDecoder(io.LimitReader(file, 64<<10))
 	var header struct {
