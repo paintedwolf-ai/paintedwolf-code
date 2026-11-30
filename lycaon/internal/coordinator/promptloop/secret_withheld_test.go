@@ -407,15 +407,25 @@ func TestOpenAICompatSSEStreamLengthTruncatedToolCallRecoversInPromptLoop(t *tes
 	}
 }
 
-type truncatedTextClient struct{ sequentialLLMClient }
+type truncatedTextClient struct {
+	sequentialLLMClient
+	pendingTool bool
+}
 
 func (s *truncatedTextClient) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	s.requests = append(s.requests, req)
 	ch := make(chan modelcall.StreamChunk, 2)
-	ch <- modelcall.StreamChunk{ProviderID: "local", Model: "fixture", Content: "An unfinished sentence"}
+	if s.pendingTool && len(s.requests) > 1 {
+		ch <- modelcall.StreamChunk{Content: "Four.", FinishReason: "eos", Done: true}
+		close(ch)
+		return ch, nil
+	}
+	if !s.pendingTool {
+		ch <- modelcall.StreamChunk{ProviderID: "local", Model: "fixture", Content: "An unfinished sentence"}
+	}
 	ch <- modelcall.StreamChunk{
 		FinishReason: "max_tokens", Done: true,
-		Err: &failure.ProviderOutputTruncatedError{ProviderID: "local", Model: "fixture", FinishReason: "max_tokens", MaxTokens: 4},
+		Err: &failure.ProviderOutputTruncatedError{ProviderID: "local", Model: "fixture", FinishReason: "max_tokens", MaxTokens: 4, ToolCallTruncated: s.pendingTool, NoAutomaticRetry: s.pendingTool},
 	}
 	close(ch)
 	return ch, nil
@@ -452,5 +462,43 @@ func TestTruncatedVisibleTextRetainsBothAttemptsAndDesktopNotice(t *testing.T) {
 	}
 	if partial != 2 || notice != 1 {
 		t.Fatalf("reloaded partial records=%d, terminal notices=%d", partial, notice)
+	}
+}
+
+func TestCappedUnnamedNativeToolSettlesOnceAndSessionCanContinue(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	client := &truncatedTextClient{pendingTool: true}
+	deps := promptloop.StoreDeps(st)
+	deps.Model.LLM = client
+	deps.Context.Policy = &recordingToolPolicy{}
+	loop := promptloop.NewPromptLoopForTest(deps)
+	input := promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("Describe the project."), ProfileID: "coordinator"}
+	result, err := loop.Run(ctx, input)
+	testutil.FailErr(t, "settle capped tool", err)
+	if len(client.requests) != 1 || result.OutputTruncated == nil || !result.OutputTruncated.ToolCallTruncated || result.OutputTruncated.ToolName != "" {
+		t.Fatalf("attempts=%d outcome=%+v", len(client.requests), result.OutputTruncated)
+	}
+	rows, err := st.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "reload stopped turn", err)
+	notice := false
+	for _, row := range rows {
+		if len(row.ToolCalls) > 0 || row.ToolResult != nil {
+			t.Fatal("stopped tool call reached execution history")
+		}
+		if row.ID == result.LastAssistantID {
+			notice = strings.Contains(row.Content, "finish_reason: max_tokens") && strings.Contains(row.Content, "truncated tool call") && !strings.Contains(row.Content, "both attempts")
+		}
+	}
+	if !notice {
+		t.Fatal("reloaded transcript lost the single-attempt tool truncation")
+	}
+	input.History = append(rows, userHistory("What is two plus two?")...)
+	result, err = loop.Run(ctx, input)
+	testutil.FailErr(t, "continue stopped session", err)
+	if len(client.requests) != 2 || result.LastAssistantContent != "Four." {
+		t.Fatalf("follow-up attempts=%d reply=%q", len(client.requests), result.LastAssistantContent)
 	}
 }

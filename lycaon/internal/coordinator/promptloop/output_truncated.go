@@ -169,7 +169,7 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		st.draftSlotSeq = 0
 	}
 
-	if st.output.truncatedRetries < maxOutputTruncatedRetries {
+	if !truncated.NoAutomaticRetry && st.output.truncatedRetries < maxOutputTruncatedRetries {
 		st.output.truncatedRetries++
 		msg := buildOutputTruncatedRecoveryMessage(truncated)
 		if deferUserNudgeStore(st) {
@@ -188,7 +188,7 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		return true, nil
 	}
 
-	truncated.RecoveryAttempted = true
+	truncated.RecoveryAttempted = truncated.RecoveryAttempted || st.output.truncatedRetries > 0
 	if truncated.Attempts < st.output.truncatedRetries+1 {
 		truncated.Attempts = st.output.truncatedRetries + 1
 	}
@@ -290,7 +290,11 @@ func buildOutputTruncatedTerminalMessage(truncated *failure.ProviderOutputTrunca
 
 func formatOutputTruncatedTerminalSummary(truncated *failure.ProviderOutputTruncatedError) string {
 	var b strings.Builder
-	b.WriteString("The model reply reached the output token limit on both attempts before the reply was complete")
+	b.WriteString("The model reply reached the output token limit")
+	if truncated != nil && truncated.Attempts == 2 {
+		b.WriteString(" on both attempts")
+	}
+	b.WriteString(" before the reply was complete")
 	if truncated != nil && truncated.ToolCallTruncated {
 		if tool := strings.TrimSpace(truncated.ToolName); tool != "" {
 			fmt.Fprintf(&b, " (truncated `%s` tool call", tool)
