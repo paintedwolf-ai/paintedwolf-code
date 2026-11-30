@@ -85,9 +85,9 @@ func TestResidentPreparationHandsOffAfterFittingToNativeGeneration(t *testing.T)
 	id, err := runtimeArtifactID(manifests[DefaultModelID+"/mlx"])
 	testutil.FailErr(t, "identify manifest", err)
 	r.memoryEnvelopes = []memoryEnvelope{{Artifact: id, PrefillChunk: r.config.PrefillChunk, MaxContext: 4096, PeakBytes: 256 << 20, MarginBytes: 1 << 30}}
-	pressure := inference.PressureNormal
+	var pressure atomic.Uint32
 	r.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{Pressure: pressure, AvailableBytes: 3 << 30}, nil
+		return inference.LiveMemory{Pressure: inference.MemoryPressure(pressure.Load()), AvailableBytes: 3 << 30}, nil
 	}
 	testutil.FailErr(t, "warm model", r.Warm(t.Context(), DefaultModelID))
 	initial := r.loaded
@@ -98,7 +98,7 @@ func TestResidentPreparationHandsOffAfterFittingToNativeGeneration(t *testing.T)
 	}
 	ctx := modelcall.WithResidentPreparation(t.Context(), release)
 	defer modelcall.ReleaseResidentPreparation(ctx)
-	pressure = inference.PressureWarning
+	pressure.Store(uint32(inference.PressureWarning))
 	check := func(stage string) {
 		t.Helper()
 		for range 2 {

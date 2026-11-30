@@ -160,6 +160,7 @@ func (r *RegistrySummarizer) endLaneCall(ctx context.Context, occupy bool, callI
 }
 
 func (r *RegistrySummarizer) planeAcquire(ctx context.Context, p modelcall.Provider, class UtilityClass) (context.Context, func(), error) {
+	ctx = modelcall.WithoutResidentPreparation(ctx)
 	if r == nil || r.Plane == nil {
 		return ctx, func() {}, nil
 	}
