@@ -107,7 +107,10 @@ func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, arti
 	if err := decodeStrict(out, &measured); err != nil {
 		return measuredResult{}, err
 	}
-	return measured, measured.validate()
+	if err := measured.validate(); err != nil {
+		return measuredResult{}, err
+	}
+	return measured, nil
 }
 
 // Cold measurement touches CPU pages and exits before model admission. It can
