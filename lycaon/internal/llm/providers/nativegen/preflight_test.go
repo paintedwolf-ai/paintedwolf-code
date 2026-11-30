@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/modelstore"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -122,5 +123,34 @@ func TestWindowFitsActualRequestAndDefersUncalibratedWarningSize(t *testing.T) {
 	}
 	if _, err = r.loadWindow(65537, nil, false); !errors.Is(err, ErrContextCapacityExceeded) {
 		t.Fatalf("outside supported window: %v", err)
+	}
+}
+
+func TestWaitingForegroundRejectsReplacementDuringSustainedPressure(t *testing.T) {
+	p, r := fixtureProviderBackend(t, "mlx")
+	r.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{Pressure: inference.PressureCritical}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.Complete(t.Context(), req)
+		done <- err
+	}()
+	testutil.WaitFor(t, "defer the original selection", func() bool {
+		return r.Readiness().State == "insufficient_memory"
+	})
+	active, err := r.config.ModelStore.Active()
+	testutil.FailErr(t, "read installed model", err)
+	replacement := active[DefaultModelID+"/mlx"]
+	replacement.Revision = "replacement"
+	testutil.FailErr(t, "activate replacement", r.config.ModelStore.Activate(modelstore.SignedManifest{Manifest: replacement, Signature: "fixture"}))
+	if err := <-done; !errors.Is(err, ErrSelectionChanged) {
+		t.Fatalf("superseded foreground request = %v", err)
+	}
+	current, err := r.config.ModelStore.Selection()
+	testutil.FailErr(t, "read replacement", err)
+	if r.loaded != nil || current.Revision != replacement.Revision {
+		t.Fatalf("superseded request reloaded or changed selection: %+v", current)
 	}
 }
