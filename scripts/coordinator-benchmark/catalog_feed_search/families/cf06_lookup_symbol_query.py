@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import csv
 import hashlib
 import http.client
@@ -60,17 +61,24 @@ def run_s04_sidecar(
                 {"instance": idx, "query": lq.query_text, "got": got_paths[:5], "want": ref_paths[:5]}
             )
             continue
-        # Verify matched ranges are present and non-empty.
-        ranges_ok = True
+        ranges_ok = len(matches) == len(got_paths)
         for m in matches:
             if not isinstance(m, dict):
                 continue
             hl = m.get("highlights")
-            if not isinstance(hl, list) or not hl:
+            end = 0
+            if m.get("root_id") != roots[0] or not isinstance(hl, list) or not hl:
                 ranges_ok = False
                 break
+            for span in hl:
+                low = span.get("start") if isinstance(span, dict) else None
+                high = span.get("end") if isinstance(span, dict) else None
+                if type(low) is not int or type(high) is not int or not end <= low < high <= len(m["path"]):
+                    ranges_ok = False
+                    break
+                end = high
         if not ranges_ok:
-            summary.record_fail({"instance": idx, "query": lq.query_text, "reason": "missing highlights ranges"})
+            summary.record_fail({"instance": idx, "query": lq.query_text, "reason": "invalid scoped highlight ranges"})
             continue
         summary.record_pass()
 
@@ -155,8 +163,16 @@ def run_s05_sidecar(
     disk_v2_sha = hashlib.sha256(ren_file.read_bytes()).hexdigest()
     r_old = driver.search_raw("project:current kind:symbol OldSidecarSym", origin_project_id=pid_r, budget="complete")
     r_new = driver.search_raw("project:current kind:symbol NewSidecarSym", origin_project_id=pid_r, budget="complete")
+    def rename_hits(response, title):
+        hits = response.get("hits")
+        return (
+            isinstance(hits, list) and len(hits) == 1 and isinstance(hits[0], dict)
+            and hits[0].get("title") == title and hits[0].get("project_id") == pid_r
+            and hits[0].get("hit_kind") == "symbol" and hits[0].get("path") == "ren.go"
+        )
+
     summary.record_edge(
-        len(r1.get("hits") or []) == 1 and len(r_old.get("hits") or []) == 0 and len(r_new.get("hits") or []) == 1,
+        rename_hits(r1, "OldSidecarSym") and r_old.get("hits") == [] and rename_hits(r_new, "NewSidecarSym"),
         {
             "edge": "s05_1_rename",
             "project_id": pid_r,
@@ -249,11 +265,18 @@ def run_s06_sidecar(
                 return False, "expected HTTP 400 parse error, got 200"
             return True, ""
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
+            with closing(exc):
+                body = exc.read().decode("utf-8", errors="replace")
             if not expect_err:
                 return False, f"plain text failed with HTTP {exc.code}: {body[:200]}"
             if exc.code != 400:
                 return False, f"expected HTTP 400, got {exc.code}"
+            try:
+                detail = json.loads(body)
+            except ValueError:
+                detail = None
+            if not isinstance(detail, dict) or detail.get("code") != "search_query_invalid":
+                return False, "expected typed search_query_invalid from HTTP 400"
             return True, ""
 
     for idx in range(instances):
@@ -382,6 +405,7 @@ def run_s07_sidecar(
                 driver.search_raw("project:current kind:code gamma_s07", origin_project_id=pid_b, limit=5, cursor=cur, budget="complete")
                 summary.record_fail({"instance": idx, "reason": "cursor from query A accepted by query B"})
             except urllib.error.HTTPError as exc:
+                exc.close()
                 if exc.code == 400:
                     summary.record_pass()
                 else:
@@ -428,19 +452,21 @@ def run_s07_sidecar(
             raw_inner = getattr(driver._transport, "_inner", driver._transport)  # noqa: SLF001
             base_url = getattr(raw_inner, "_base_url", "")
             token = getattr(raw_inner, "_token", "")
-            if base_url:
-                parsed = urllib.parse.urlparse(base_url)
-                conn = http.client.HTTPConnection(parsed.hostname or "127.0.0.1", parsed.port or 80, timeout=5.0)
-                try:
-                    body_bytes = json.dumps({"query": "project:current kind:code alpha_s07", "origin_project_id": pid_a, "limit": 50}).encode("utf-8")
-                    conn.request(
-                        "POST",
-                        "/v1/search",
-                        body=body_bytes,
-                        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                    )
-                finally:
-                    conn.close()  # Aborts request mid-flight before reading response.
+            if not base_url:
+                summary.record_fail({"instance": idx, "reason": "no transport endpoint for cancellation witness"})
+                continue
+            parsed = urllib.parse.urlparse(base_url)
+            conn = http.client.HTTPConnection(parsed.hostname or "127.0.0.1", parsed.port or 80, timeout=5.0)
+            try:
+                body_bytes = json.dumps({"query": "project:current kind:code alpha_s07", "origin_project_id": pid_a, "limit": 50}).encode("utf-8")
+                conn.request(
+                    "POST",
+                    "/v1/search",
+                    body=body_bytes,
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                )
+            finally:
+                conn.close()  # Aborts request mid-flight before reading response.
             q_second = driver.search_raw("project:current kind:code shared_line_0", origin_project_id=pid_a, limit=20, budget="complete")
             s_hits = [h for h in (q_second.get("hits") or []) if isinstance(h, dict)]
             if len(s_hits) == 1 and str(s_hits[0].get("path") or "") == "a_00.txt":
@@ -462,11 +488,15 @@ def run_s07_sidecar(
 
     # Edge 2: Export CSV rows match displayed (hit_id, path, line) projection.
     shown_csv = driver.search_raw("project:current kind:code alpha_s07", origin_project_id=pid_a, limit=50, budget="complete")
-    shown_csv_pairs = [(str(h.get("path") or ""), int(h.get("line") or 0)) for h in (shown_csv.get("hits") or []) if isinstance(h, dict)]
+    shown_csv_rows = [(str(h.get("hit_id") or ""), str(h.get("path") or ""), int(h.get("line") or 0))
+                      for h in (shown_csv.get("hits") or []) if isinstance(h, dict)]
     csv_text, _ = driver.export_search("project:current kind:code alpha_s07", fmt="csv", origin_project_id=pid_a)
     reader = csv.DictReader(io.StringIO(csv_text))
-    csv_pairs = [(str(row.get("path") or ""), int(row.get("line") or 0)) for row in reader]
-    summary.record_edge(csv_pairs == shown_csv_pairs and len(csv_pairs) == 15, {"edge": "s07_2_export_csv_projection", "csv_len": len(csv_pairs), "shown_len": len(shown_csv_pairs)})
+    csv_rows = [(str(row.get("hit_id") or ""), str(row.get("path") or ""), int(row.get("line") or 0)) for row in reader]
+    summary.record_edge(
+        csv_rows == shown_csv_rows and len(csv_rows) == 15 and all(row[0] for row in csv_rows),
+        {"edge": "s07_2_export_csv_projection", "csv_len": len(csv_rows), "shown_len": len(shown_csv_rows)},
+    )
 
     # Edge 3: Export preserves case_sensitive flag.
     exp_case, _ = driver.export_search("project:current kind:code ALPHA_S07", fmt="jsonl", origin_project_id=pid_a, case_sensitive=True)
@@ -478,6 +508,7 @@ def run_s07_sidecar(
         driver.search_raw("project:current kind:code alpha_s07", origin_project_id=pid_a, limit=5, cursor="invalid-cursor-token")
         summary.record_edge(False, {"edge": "s07_4_invalid_cursor"})
     except urllib.error.HTTPError as exc:
+        exc.close()
         summary.record_edge(exc.code == 400, {"edge": "s07_4_invalid_cursor", "status": exc.code})
     return summary
 

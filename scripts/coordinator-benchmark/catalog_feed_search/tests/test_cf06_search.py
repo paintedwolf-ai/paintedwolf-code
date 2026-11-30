@@ -73,7 +73,9 @@ class _FakeTransport:
             q = str((payload or {}).get("query") or "")
             origin = str((payload or {}).get("origin_project_id") or "")
             if "kind:bogus" in q or "kind:invalid" in q or "kind:code kind:symbol" in q or "NOT kind:code" in q:
-                raise urllib.error.HTTPError(path, 400, "bad query", hdrs={}, fp=io.BytesIO(b"{}"))  # type: ignore[arg-type]
+                raise urllib.error.HTTPError(
+                    path, 400, "bad query", hdrs={}, fp=io.BytesIO(b'{"code":"search_query_invalid"}'),
+                )  # type: ignore[arg-type]
             if (payload or {}).get("cursor") == "invalid-cursor-token":
                 raise urllib.error.HTTPError(path, 400, "bad cursor", hdrs={}, fp=io.BytesIO(b"{}"))  # type: ignore[arg-type]
             if origin == "00000000-0000-0000-0000-000000000000":
