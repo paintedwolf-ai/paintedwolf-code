@@ -61,7 +61,11 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	begin := func(work context.Context, measured measuredResult) (*progressCursor, error) {
 		return p.runtime.prepare(work, measured, schema, maximum, req.Composition, priority, contract)
 	}
-	ctx, release, cursor, err := p.runtime.acquireGeneration(ctx, model, render, maximum, priority, &timing, begin)
+	var admission requestAdmission
+	start := func() (context.Context, func(), *progressCursor, error) {
+		return p.runtime.acquireGeneration(ctx, model, render, maximum, priority, &timing, &admission, begin)
+	}
+	work, release, cursor, err := start()
 	if err != nil {
 		return nil, err
 	}
@@ -70,10 +74,39 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	out := make(chan modelcall.StreamChunk, 8)
 	go func() {
 		defer close(out)
-		defer release()
-		defer p.runtime.finishRequest(ctx, cursor)
-		settlement := p.generate(ctx, req, model, cursor, out, &timing)
-		timing.log(ctx, req.Debug.CallID, cursor, settlement)
+		for retried := false; ; retried = true {
+			settlement := p.generate(work, req, model, cursor, out, &timing)
+			p.runtime.finishRequest(work, cursor)
+			timing.log(work, req.Debug.CallID, cursor, settlement)
+			if settlement.memory == nil {
+				release()
+				return
+			}
+			p.runtime.unload(work)
+			err := error(settlement.memory)
+			if retried || cursor.generated > 0 || priority != inference.Foreground {
+				p.runtime.settleReadiness(err)
+				release()
+			} else {
+				minimum := admission.prepared.measurement.InputTokens + maximum
+				warning := p.runtime.warningFor(admission.prepared.artifact, minimum)
+				err = admission.wait(ctx, p.runtime, release, err, settlement.memory, warning)
+				if err == nil {
+					var next *progressCursor
+					work, release, next, err = start()
+					if err == nil {
+						cursor = next
+						timing.begun = time.Now()
+						continue
+					}
+				}
+			}
+			chunk := modelcall.StreamChunk{ProviderID: p.id, Model: model, Done: true,
+				Err: failure.InterruptedResponse(ctx, p.id, model, err), Usage: modelcall.TokenUsage{
+					Present: true, PromptTokens: cursor.processed, CompletionTokens: cursor.generated, CacheReadInputTokens: cursor.reused}}
+			sendGenerationChunk(ctx, out, chunk)
+			return
+		}
 	}()
 	return out, nil
 }
@@ -148,6 +181,10 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 		}
 		usage := modelcall.TokenUsage{Present: true, PromptTokens: cursor.processed, CompletionTokens: cursor.generated, CacheReadInputTokens: cursor.reused}
 		if err != nil {
+			if errors.As(err, &settlement.memory) {
+				settlement.outcome = "memory_pressure"
+				return settlement
+			}
 			send(modelcall.StreamChunk{Err: failure.InterruptedResponse(ctx, p.id, model, err), Done: true, Usage: usage})
 			settlement.outcome = "interrupted"
 			if ctx.Err() != nil {

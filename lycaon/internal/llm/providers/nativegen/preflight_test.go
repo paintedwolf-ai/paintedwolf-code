@@ -2,11 +2,13 @@ package nativegen
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/modelstore"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -122,5 +124,66 @@ func TestWindowFitsActualRequestAndDefersUncalibratedWarningSize(t *testing.T) {
 	}
 	if _, err = r.loadWindow(65537, nil, false); !errors.Is(err, ErrContextCapacityExceeded) {
 		t.Fatalf("outside supported window: %v", err)
+	}
+}
+
+func TestWaitingForegroundRejectsReplacementDuringSustainedPressure(t *testing.T) {
+	p, r := fixtureProviderBackend(t, "mlx")
+	r.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{Pressure: inference.PressureCritical}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.Complete(t.Context(), req)
+		done <- err
+	}()
+	testutil.WaitFor(t, "defer the original selection", func() bool {
+		return r.Readiness().State == "insufficient_memory"
+	})
+	active, err := r.config.ModelStore.Active()
+	testutil.FailErr(t, "read installed model", err)
+	replacement := active[DefaultModelID+"/mlx"]
+	replacement.Revision = "replacement"
+	testutil.FailErr(t, "activate replacement", r.config.ModelStore.Activate(modelstore.SignedManifest{Manifest: replacement, Signature: "fixture"}))
+	if err := <-done; !errors.Is(err, ErrSelectionChanged) {
+		t.Fatalf("superseded foreground request = %v", err)
+	}
+	current, err := r.config.ModelStore.Selection()
+	testutil.FailErr(t, "read replacement", err)
+	if r.loaded != nil || current.Revision != replacement.Revision {
+		t.Fatalf("superseded request reloaded or changed selection: %+v", current)
+	}
+}
+
+func TestPrefillReleasesModelAndResumesOnceBeforeSampling(t *testing.T) {
+	for _, recover := range []bool{true, false} {
+		t.Run(fmt.Sprint("recovers=", recover), func(t *testing.T) {
+			p, r := fixtureProviderBackend(t, "mlx")
+			device, err := r.config.Devices.Bind(r.config.PhysicalDevice)
+			testutil.FailErr(t, "bind device", err)
+			refusals := 0
+			r.config.SystemMemory = func() (inference.LiveMemory, error) {
+				pressure := inference.PressureNormal
+				if active := device.Snapshot().Active; active != nil && active.Step == "advance" && (refusals == 0 || !recover) {
+					refusals++
+					pressure = inference.PressureCritical
+				}
+				return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: pressure}, nil
+			}
+			req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+			result, err := p.Complete(t.Context(), req)
+			if r.generation != 2 {
+				t.Fatalf("expected precisely two admitted generations, got %d", r.generation)
+			}
+			if recover {
+				testutil.FailErr(t, "resume the original prefill", err)
+				if result.Content != "4" {
+					t.Fatalf("replayed response: %q", result.Content)
+				}
+			} else if !errors.Is(err, inference.ErrCapacity) || r.Readiness().State != "insufficient_memory" || r.loaded != nil {
+				t.Fatalf("repeated failure left a resident or stale readiness: %v, %+v", err, r.Readiness())
+			}
+		})
 	}
 }

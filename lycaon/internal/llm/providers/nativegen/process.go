@@ -110,10 +110,12 @@ func (p *rpcProcess) close() { p.kill(); <-p.done }
 
 const modelShutdownTimeout = 2 * time.Second
 
-func (p *rpcProcess) shutdown(ctx context.Context) {
-	if err := p.call(ctx, command{Method: "shutdown"}, "shutdown", inference.Foreground, true, nil); err != nil {
+func (p *rpcProcess) shutdown(ctx context.Context) error {
+	err := p.call(ctx, command{Method: "shutdown"}, "shutdown", inference.Foreground, true, nil)
+	if err != nil {
 		p.close()
 	}
+	return err
 }
 
 func (p *rpcProcess) settleShutdown(ctx context.Context, err error) error {
@@ -130,7 +132,21 @@ func (p *rpcProcess) settleShutdown(ctx context.Context, err error) error {
 }
 
 // call settles device work before returning a permit to the shared queue.
-func (p *rpcProcess) call(ctx context.Context, request command, kind string, priority inference.Priority, compute bool, target any) error {
+func (p *rpcProcess) call(ctx context.Context, request command, kind string, priority inference.Priority, compute bool, target any) (callErr error) {
+	// The native side discarded its failed allocation under this permit.
+	// Request normal shutdown after the RPC lock and permit are released.
+	defer func() {
+		var service *ServiceError
+		if request.Method != "shutdown" && errors.As(callErr, &service) && service.Code == "allocation" {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelShutdownTimeout)
+			defer cancel()
+			if err := p.shutdown(cleanup); err != nil {
+				callErr = errors.Join(callErr, err)
+				return
+			}
+			callErr = &liveLoadError{reason: service.Message}
+		}
+	}()
 	p.callMu.Lock()
 	defer p.callMu.Unlock()
 	if err := ctx.Err(); err != nil {

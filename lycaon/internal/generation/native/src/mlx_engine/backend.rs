@@ -2,15 +2,11 @@ use super::cache::checkpoint::Checkpoint;
 use super::{Cache, Logits, Model};
 use crate::sampler::Sampling;
 use crate::{
-    error::{Error, Result},
+    error::{Error, Result, mlx_device_error as device_error},
     execution::Backend,
 };
 use mlx_rs::{Dtype, memory, ops::indexing::*};
 use std::path::Path;
-
-fn device_error(error: impl std::fmt::Display) -> Error {
-    Error::Device(error.to_string())
-}
 
 pub struct Mlx {
     model: Model,
