@@ -135,15 +135,17 @@ def _reconcile_catalog_against_reference(
         except urllib.error.HTTPError as err:
             body = ""
             try:
-                body = err.read().decode("utf-8", errors="replace")[:500]
-            except Exception:
-                pass
-            if err.code != 409 or "cursor_generation_expired" not in body:
+                with err:
+                    body = err.read().decode("utf-8", errors="replace")
+                payload = json.loads(body)
+            except (OSError, ValueError):
+                payload = None
+            if err.code != 409 or not isinstance(payload, dict) or payload.get("code") != "cursor_generation_expired":
                 raise
             if initial_409 is None:
                 initial_409 = {
                     "http_status": err.code,
-                    "http_body": body,
+                    "http_body": body[:500],
                     "attempted_revision": cur_rev,
                     "attempt": attempts,
                 }
@@ -349,13 +351,14 @@ def run_f01_instance(
         reconciled_walk = None
         ref_post_walk = None
         if any(g.reason == "resync" for g in answer.declared_gaps):
-            wait_catalog_settled(client.driver, project_id, root_id, max_wait_s=20.0)
-            reconciled = client.driver.walk_catalog_index(project_id, root_id)
-            ref_entries = [
-                e for e in reference_walk(root_dir, boundary_config=boundary_config, include_hidden=True) if e.kind == "file"
-            ]
-            reconciled_walk = reconciled.items
-            ref_post_walk = walk_entries_to_catalog_items(ref_entries, root_id=root_id)
+            settled, _, _ = wait_catalog_settled(client.driver, project_id, root_id, max_wait_s=20.0)
+            if settled:
+                reconciled = client.driver.walk_catalog_index(project_id, root_id)
+                ref_entries = [
+                    e for e in reference_walk(root_dir, boundary_config=boundary_config, include_hidden=True) if e.kind == "file"
+                ]
+                reconciled_walk = reconciled.items
+                ref_post_walk = walk_entries_to_catalog_items(ref_entries, root_id=root_id)
             answer = map_sse_source_changed_to_answer(
                 normalized_frames,
                 project_id=project_id,
@@ -498,10 +501,9 @@ def run_f02_instance(
                         expected_paths.add(p.relative_to(root_dir).as_posix())
                         p.unlink()
             elif case.storm_kind == "branch_rewrite":
-                before_tree = set(e.path for e in reference_walk(root_dir, include_hidden=True) if e.kind == "file")
+                changed = _git(root_dir, "diff", "--no-renames", "--name-only", "-z", "main", "storm-branch")
                 _git(root_dir, "checkout", "storm-branch")
-                after_tree = set(e.path for e in reference_walk(root_dir, include_hidden=True) if e.kind == "file")
-                expected_paths = before_tree | after_tree
+                expected_paths = set(changed.split("\0")) - {""}
             elif case.storm_kind == "overflow_fanout":
                 for i in range(case.write_count):
                     rel = f"fan_{i // 10:04d}/f_{i:05d}.txt"
@@ -557,7 +559,7 @@ def run_f02_instance(
         missing_named = sorted(expected_paths - named_paths)
         extra_named = sorted(named_paths - expected_paths)
         defects: list[str] = []
-        if not ok:
+        if not ok and cat_res.verdict != Verdict.UNKNOWN:
             defects.append(f"post-storm catalog mismatch: {cat_res.reason}")
         if not resync_seen and missing_named:
             defects.append(
@@ -574,6 +576,9 @@ def run_f02_instance(
         gaps = ["resync"] if resync_seen else []
         if defects:
             verdict = "DEFECT"
+        elif not ok:
+            verdict = "UNKNOWN"
+            defects.append(cat_res.reason)
         else:
             verdict = "PASS_DECLARED_GAP" if resync_seen else "PASS"
         return CaseOutcome(
@@ -671,7 +676,7 @@ def run_f03_instance(
         if not ok_cat:
             reasons.append(f"settled catalog mismatch: {cat_res.reason}")
         if not tab_matched:
-            reasons.append("open editor tab did not reflect outside edit during first walk")
+            reasons.append("open editor tab did not reflect the outside edit")
 
         during_first_walk = complete_before is False and complete_after is False
         verdict, reason = "PASS", ""
@@ -1188,8 +1193,9 @@ def _run_guarded(
     except urllib.error.HTTPError as err:
         body = ""
         try:
-            body = err.read().decode("utf-8", errors="replace")[:500]
-        except Exception:
+            with err:
+                body = err.read().decode("utf-8", errors="replace")[:500]
+        except (OSError, ValueError):
             pass
         return CaseOutcome(
             case_id=case_id,

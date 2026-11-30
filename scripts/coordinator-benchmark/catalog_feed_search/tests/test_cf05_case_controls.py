@@ -1,15 +1,19 @@
 """Test CF05 scenario verdicts with independent filesystem and feed witnesses."""
 
 import hashlib
+import io
 import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
+from catalog_feed_search.checker import ProductCatalogAnswer, walk_entries_to_catalog_items
 from catalog_feed_search.families import cf05_change_feed as feed
-from catalog_feed_search.families.cf05_generators import F04Case, F05Case, F06Case
+from catalog_feed_search.families.cf05_generators import F01Case, F02Case, F04Case, F05Case, F06Case
+from catalog_feed_search.references import reference_walk
 from catalog_feed_search.seeds import BASE_SEED_PRIMARY, ReplaySelector
 
 
@@ -19,6 +23,144 @@ def _frame(*paths, resync=False):
 
 
 class TestCF05CaseControls(unittest.TestCase):
+    def test_f01_requires_a_matching_path_feed_or_settled_resync(self):
+        for fault, expected in ((None, "PASS"), ("drop", "DEFECT"), ("resync", "PASS_DECLARED_GAP"),
+                                ("stalled resync", "UNKNOWN"), ("no drain", "UNKNOWN"), ("not ready", "UNKNOWN")):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                root = work / "mixed"
+                selector = ReplaySelector(BASE_SEED_PRIMARY, "F01", 0)
+                case = F01Case("mixed", selector, feed.TreeSpec(selector, (feed.TreeEntrySpec("old.txt", "file", b"before"),)),
+                               feed.ChangeScript(selector, (feed.ChangeOp("atomic_replace", "old.txt", content=b"after"),
+                                                                  feed.ChangeOp("create", "new/leaf.txt", content=b"leaf"))))
+                client = Mock(base_url="loopback", token="fixture", driver=Mock())
+                client.driver.attach_project.return_value = ("project", ["root"])
+                client.driver.walk_catalog_index.side_effect = lambda *_: ProductCatalogAnswer(
+                    walk_entries_to_catalog_items(tuple(e for e in reference_walk(root, include_hidden=True) if e.kind == "file"),
+                                                  root_id="root"))
+                client.get_source_walk_all.return_value = {"files": [{"path": "new/leaf.txt"}]}
+                sub = Mock()
+                sub.wait_ready.return_value = fault != "not ready"
+                initial = _frame()
+                changes = [initial]
+                if fault in ("resync", "stalled resync"):
+                    changes.append(_frame(resync=True))
+                elif fault != "no drain":
+                    changes.append(_frame((feed.DRAIN_SENTINEL_REL_PATH, "root")))
+                    if fault != "drop":
+                        event = _frame(("old.txt", "root"), ("new/leaf.txt", "root"), ("new", "root"),
+                                       (".tmp.old.txt.1", "root"))
+                        for entry in event["data"]["changes"]:
+                            entry.update(op="write", origin="external")
+                        event["data"]["changes"][-1]["op"] = "delete"
+                        changes.append(event)
+
+                def wait(predicate, *, max_wait_s):
+                    visible = [initial] if max_wait_s == 3.0 else changes
+                    return visible, predicate(visible)
+
+                sub.wait_for_frames.side_effect = wait
+                with patch.object(feed, "LiveSSESubscriber", return_value=sub), \
+                        patch.object(feed, "wait_catalog_settled", side_effect=[(True, 1, {}), (fault != "stalled resync", 2, {})]):
+                    result = feed.run_f01_instance(client, case, work, None)
+                self.assertEqual(result.verdict, expected, result.to_dict())
+                client.delete_project.assert_called_once_with("project")
+                sub.close.assert_called_once()
+                if fault == "stalled resync":
+                    client.driver.walk_catalog_index.assert_not_called()
+                if fault != "not ready":
+                    self.assertEqual((root / "old.txt").read_bytes(), b"after")
+                    self.assertEqual((root / "new/leaf.txt").read_bytes(), b"leaf")
+                    self.assertFalse((root / ".tmp.old.txt.1").exists())
+
+    def test_f02_storms_grade_scoped_paths_and_independent_settled_catalog(self):
+        initial = {f"dir_{i:02d}/item_{i:05d}.txt" for i in range(6)}
+        expected = {
+            "mass_create": {f"storm_{i:02d}/c_{i:05d}.txt" for i in range(3)},
+            "mass_rename": {f"moved_storm/m_{i:02d}/item_{i:05d}.txt" for i in range(3)} | set(sorted(initial)[:3]),
+            "mass_delete": set(sorted(initial)[:3]),
+            "overflow_fanout": {f"fan_0000/f_{i:05d}.txt" for i in range(3)},
+            "branch_rewrite": {f"pkg_{i:02d}/f_{i:05d}.txt" for i in range(6)}
+                              | {f"storm_new_{i:02d}/new_{i:05d}.txt" for i in range(2)},
+        }
+        cases = [(kind, None, "PASS") for kind in expected]
+        cases += [("mass_create", "foreign root", "DEFECT"), ("mass_create", "stale catalog", "DEFECT"),
+                  ("mass_create", "no frames", "DEFECT"), ("mass_create", "resync", "PASS_DECLARED_GAP"),
+                  ("mass_create", "stalled", "UNKNOWN")]
+        for kind, fault, verdict in cases:
+            with self.subTest(kind=kind, fault=fault), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                root = work / "storm"
+                case = F02Case("storm", ReplaySelector(BASE_SEED_PRIMARY, "F02", 0), kind, 6, 3)
+                client = Mock(base_url="loopback", token="fixture", driver=Mock())
+                client.driver.attach_project.return_value = ("project", ["root"])
+
+                def walk(*_):
+                    items = walk_entries_to_catalog_items(tuple(e for e in reference_walk(root, include_hidden=True)
+                                                                if e.kind == "file"), root_id="root")
+                    return ProductCatalogAnswer(items[:1] if fault == "stale catalog" else items, generation_revision=14)
+
+                client.driver.walk_catalog_index.side_effect = walk
+                baseline = _frame()
+                if fault == "no frames":
+                    complete = [baseline]
+                elif fault in ("resync", "stalled"):
+                    complete = [baseline, _frame(resync=True)]
+                else:
+                    paths = [(p, "foreign" if fault == "foreign root" else "root") for p in sorted(expected[kind])]
+                    complete = [baseline, _frame(*paths, (feed.DRAIN_SENTINEL_REL_PATH, "root"))]
+                sub = Mock()
+                sub.wait_ready.return_value = True
+                sub.frames.return_value = complete
+
+                def wait(predicate, *, max_wait_s):
+                    frames = [baseline] if max_wait_s == 3.0 else complete
+                    return frames, predicate(frames)
+
+                sub.wait_for_frames.side_effect = wait
+                with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}), \
+                        patch.object(feed, "LiveSSESubscriber", return_value=sub), patch.object(feed.time, "sleep"), \
+                        patch.object(feed, "wait_catalog_settled", side_effect=[(True, 1, {"revision": 12}),
+                                                                                (fault != "stalled", 2, {"revision": 14})]):
+                    result = feed.run_f02_instance(client, case, work, None)
+                self.assertEqual(result.verdict, verdict, result.to_dict())
+                self.assertEqual(result.details["expected_paths_count"], len(expected[kind]))
+                self.assertEqual(result.details["pre_storm_revision"], 12)
+                if fault is None:
+                    self.assertEqual(result.details["post_storm_revision"], 14)
+                client.delete_project.assert_called_once_with("project")
+                sub.close.assert_called_once()
+
+    def test_catalog_retries_only_typed_expirations_and_tracks_each_revision(self):
+        for revisions, failures, recovery in (((10, 11), 1, "changing_generation_retry_succeeded"),
+                                               ((10, 10), 1, "stable_generation_retry_succeeded"),
+                                               ((10, 10), 2, "stable_generation_expiration_defect"),
+                                               ((10, 11), 2, "failed_to_converge_after_409_retries")):
+            with self.subTest(recovery=recovery), tempfile.TemporaryDirectory() as tmp:
+                client = Mock()
+                bodies = [io.BytesIO(b'{"code":"cursor_generation_expired"}') for _ in range(failures)]
+                client.driver.walk_catalog_index.side_effect = [HTTPError("loopback", 409, "expired", {}, stream) for stream in bodies] + [
+                    ProductCatalogAnswer((), generation_revision=revisions[-1]),
+                ]
+                with patch.object(feed, "wait_catalog_settled", side_effect=[(True, 1, {"revision": rev}) for rev in revisions]), \
+                        patch.object(feed.time, "sleep"):
+                    passed, result, details = feed._reconcile_catalog_against_reference(client, Path(tmp), "project", "root", None,
+                                                                                        max_409_retries=1)
+                self.assertEqual(passed, recovery.endswith("succeeded"))
+                self.assertEqual(details["initial_409"]["attempted_revision"], 10)
+                self.assertEqual(details["cursor_recovery"], recovery)
+                self.assertTrue(all(stream.closed for stream in bodies))
+                self.assertEqual(client.driver.walk_catalog_index.call_count, len(revisions))
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(feed, "wait_catalog_settled", return_value=(True, 1, {})):
+            client = Mock()
+            body = io.BytesIO(b'{"code":"invalid_cursor","message":"cursor_generation_expired"}')
+            client.driver.walk_catalog_index.side_effect = HTTPError("loopback", 409, "wrong code", {}, body)
+            with self.assertRaises(HTTPError):
+                feed._reconcile_catalog_against_reference(client, Path(tmp), "project", "root", None)
+            self.assertTrue(body.closed)
+            client.driver.walk_catalog_index.assert_called_once()
+
     def test_f03_uses_real_outside_bytes_and_retains_editor_reread_evidence(self):
         for defect in (None, "missing draft", "settled during mutation", "missing index observation"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:

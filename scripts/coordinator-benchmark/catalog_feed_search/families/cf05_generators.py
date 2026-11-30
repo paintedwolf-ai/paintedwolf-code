@@ -348,7 +348,7 @@ def generate_f03_case(base_seed: str, idx: int) -> F03Case:
 
 def f03_edge_cases(base_seed: str = BASE_SEED_PRIMARY) -> list[F03Case]:
     """2 hand-written F03 edge slots."""
-    tree = generate_tree_spec(base_seed, "F03_EDGE", 0, _clean_tree_options(150, max_depth=4))
+    tree = generate_tree_spec(base_seed, "F03_EDGE", 0, _clean_tree_options(1200, max_depth=4))
     files = tree.file_paths()
     target = files[0]
     edges = [
