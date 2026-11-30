@@ -1,7 +1,10 @@
 package promptstate
 
 import (
+	"context"
 	"sync"
+
+	"golang.org/x/sync/semaphore"
 )
 
 // MutexRegistry holds one reference-counted mutex per id, dropped when the
@@ -12,7 +15,7 @@ type MutexRegistry struct {
 }
 
 type mutexEntry struct {
-	mu   sync.Mutex
+	gate *semaphore.Weighted
 	refs int
 }
 
@@ -32,7 +35,7 @@ func (r *MutexRegistry) Acquire(id string) *Lock {
 	}
 	entry := r.entries[id]
 	if entry == nil {
-		entry = &mutexEntry{}
+		entry = &mutexEntry{gate: semaphore.NewWeighted(1)}
 		r.entries[id] = entry
 	}
 	entry.refs++
@@ -40,11 +43,20 @@ func (r *MutexRegistry) Acquire(id string) *Lock {
 }
 
 func (m *Lock) Lock() {
-	m.entry.mu.Lock()
+	_ = m.entry.gate.Acquire(context.Background(), 1)
+}
+
+// LockContext releases this reference if the context ends before acquisition.
+func (m *Lock) LockContext(ctx context.Context) error {
+	if err := m.entry.gate.Acquire(ctx, 1); err != nil {
+		m.release()
+		return err
+	}
+	return nil
 }
 
 func (m *Lock) TryLock() bool {
-	if m.entry.mu.TryLock() {
+	if m.entry.gate.TryAcquire(1) {
 		return true
 	}
 	m.release()
@@ -52,7 +64,7 @@ func (m *Lock) TryLock() bool {
 }
 
 func (m *Lock) Unlock() {
-	m.entry.mu.Unlock()
+	m.entry.gate.Release(1)
 	m.release()
 }
 
