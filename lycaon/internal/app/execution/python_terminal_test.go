@@ -15,7 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -67,6 +69,8 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 	rt, _ := buildQualificationRuntime(t, t.TempDir())
 	svc := rt.Host.Commands.PortablePython()
 	defer svc.Close(t.Context())
+	// Admit the outer tool with the stock profile; the Python broker reviews the actual reached HTTP operation.
+	rt.Host.Executor = toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(rt.Host.Boundary), rt.Host.Registry, "implement")
 	installPythonStopPlane(t, rt)
 	srv, listener := newCountingTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	svc.SetDefaultHTTPClient(srv.Client())
