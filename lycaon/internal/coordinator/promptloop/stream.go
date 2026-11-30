@@ -187,7 +187,7 @@ func (l *turnProjection) settleAssistantStreamTurn(
 			Iteration: iteration, MessageID: assistantMsg.ID,
 			ProviderID: completion.ProviderID, Model: completion.Model, Scripted: completion.Scripted,
 			Content: wireAssistant.Content, ToolCallsJSON: string(callsJSON),
-			ReasoningJSON: string(reasoningJSON), CreatedAt: assistantMsg.CreatedAt,
+			ReasoningJSON: string(reasoningJSON), FinishReason: completion.FinishReason, CreatedAt: assistantMsg.CreatedAt,
 		})
 		if settleErr != nil {
 			return api.Message{}, settleErr
