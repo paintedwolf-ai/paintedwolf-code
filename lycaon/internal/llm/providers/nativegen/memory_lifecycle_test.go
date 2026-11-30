@@ -50,6 +50,11 @@ func TestLiveMemoryChoosesSmallerContextAndRechecksUnderPermit(t *testing.T) {
 			if got := runtime.ContextWindow(); got != 8192 {
 				t.Fatalf("admitted %d tokens, want 8192", got)
 			}
+			entries, err := runtime.DiscoverModels(t.Context())
+			testutil.FailErr(t, "discover the admitted MLX model", err)
+			if len(entries) != 1 || entries[0].ContextLength != 8192 || entries[0].ContextLengthSource != "native-runtime" {
+				t.Fatalf("catalog lost the admitted MLX context: %+v", entries)
+			}
 		})
 	}
 }
@@ -68,8 +73,8 @@ func TestDeferredLoadWaitsWithoutAProcessAndResumesOnHeadroom(t *testing.T) {
 	if runtime.loaded != nil || runtime.config.HostMemory.Snapshot().ReservedBytes != 0 {
 		t.Fatal("waiting retained a model or its memory reservation")
 	}
-	if entries, err := runtime.DiscoverModels(t.Context()); err != nil || len(entries) != 0 {
-		t.Fatalf("discovery tried to activate the waiting model: %v, %v", entries, err)
+	if entries, err := runtime.DiscoverModels(t.Context()); err != nil || len(entries) != 1 || entries[0].ID != DefaultModelID || runtime.loaded != nil || runtime.deferred == nil {
+		t.Fatalf("discovery changed the waiting model: %v, %v", entries, err)
 	}
 	pressure = false
 	runtime.checkModelMemory(t.Context())
@@ -132,7 +137,7 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 	pressure = false
 	runtime.checkModelMemory(t.Context())
 	entries, err := runtime.DiscoverModels(t.Context())
-	if err != nil || len(entries) != 0 || runtime.loaded != nil || runtime.deferred != nil {
+	if err != nil || len(entries) != 1 || entries[0].ID != DefaultModelID || runtime.loaded != nil || runtime.deferred != nil {
 		t.Fatalf("canceled model restarted: %v, %v", entries, err)
 	}
 	selection, err := runtime.config.ModelStore.Selection()
