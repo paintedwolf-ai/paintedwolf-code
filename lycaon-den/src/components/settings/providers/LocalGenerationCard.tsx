@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, Show, type Accessor } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show, type Accessor } from "solid-js";
 import type { ProviderMeta } from "../../../api/types.ts";
 import { localGenerationView, localModelDisplayName } from "../../../settings/providers/local-generation-model.ts";
 import { providerDisplayName } from "../../../settings/providers/models-editor-model.ts";
@@ -24,7 +24,21 @@ export function LocalGenerationCard(props: Props) {
   const view = () => localGenerationView(props.provider());
   const status = () => props.provider().local_runtime;
   const memoryBlocked = () => status()?.state === "insufficient_memory";
-  const failure = () => memoryBlocked() ? undefined : props.failure();
+  const [canceling, setCanceling] = createSignal(false);
+  const [cancelError, setCancelError] = createSignal("");
+  const failure = () => cancelError() || (memoryBlocked() ? undefined : props.failure());
+  const cancelLoad = async () => {
+    setCanceling(true);
+    setCancelError("");
+    try {
+      await props.client.cancelLocalModelTransfer(props.provider().id);
+      await props.onRefresh();
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCanceling(false);
+    }
+  };
   const detail = () => failure() || status()?.detail;
   createEffect(() => {
     if (!view().waitingForMemory && !view().ready) return;
@@ -81,6 +95,13 @@ export function LocalGenerationCard(props: Props) {
         <div class="den-settings-provider-actions">
           <DenButton variant="secondary" disabled={props.busy() || view().busy} onClick={recover}>
             {props.busy() ? "Working…" : view().actionLabel}
+          </DenButton>
+        </div>
+      </Show>
+      <Show when={view().waitingForMemory}>
+        <div class="den-settings-provider-actions">
+          <DenButton variant="secondary" disabled={canceling()} onClick={() => void cancelLoad()}>
+            Cancel load
           </DenButton>
         </div>
       </Show>

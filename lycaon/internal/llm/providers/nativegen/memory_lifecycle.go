@@ -11,6 +11,11 @@ import (
 
 const memoryCheckInterval = 5 * time.Second
 
+type parkedModel struct {
+	selection modelstore.Selection
+	admitted  bool
+}
+
 type deferredLoad struct {
 	selection modelstore.Selection
 	required  uint64
@@ -59,6 +64,37 @@ func (p *Runtime) requestLoad(ctx context.Context, selection modelstore.Selectio
 	return nil
 }
 
+// CancelModelWork cancels an install or a load deferred for memory.
+func (p *Runtime) CancelModelWork(ctx context.Context) error {
+	if err := p.CancelTransfer(ctx); err != nil || p == nil || p.config.Backend != "mlx" {
+		return err
+	}
+	ctx, release, err := p.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if p.deferred == nil {
+		return nil
+	}
+	selection := p.deferred.selection
+	p.deferred = nil
+	if p.parked == nil || !sameSelection(p.parked.selection, selection) {
+		p.parked = &parkedModel{selection: selection}
+	}
+	interrupted, err := p.interruptedMLXRuntime(selection.Model)
+	if err != nil {
+		p.ReportSelectionError(err)
+		return err
+	}
+	if interrupted {
+		p.settleReadiness(modelstore.ErrInterruptedMLXRuntime)
+	} else {
+		p.publishReadiness("idle", "retry")
+	}
+	return nil
+}
+
 func (p *Runtime) publishWaitingForMemory(err error) {
 	p.readiness.Store(&Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()})
 }
@@ -104,7 +140,10 @@ func (p *Runtime) checkModelMemory() {
 		return
 	}
 	lease := p.loaded.process.lease.Manifest
-	p.yielded = modelstore.Selection{Model: lease.Model, Device: lease.Device, Revision: lease.Revision}
+	p.parked = &parkedModel{
+		selection: modelstore.Selection{Model: lease.Model, Device: lease.Device, Revision: lease.Revision},
+		admitted:  true,
+	}
 	p.unload(ctx)
 	p.pressureSamples = 0
 	p.publishReadiness("idle", "retry")

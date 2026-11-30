@@ -101,7 +101,7 @@ func (r *Registry) RemoveLocalModel(ctx context.Context) error {
 }
 
 func (r *Registry) CancelLocalModelTransfer(ctx context.Context) error {
-	return r.localRuntime.CancelTransfer(ctx)
+	return r.localRuntime.CancelModelWork(ctx)
 }
 
 // Save the initial roles together so later edits can change them independently.

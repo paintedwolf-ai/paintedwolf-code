@@ -79,7 +79,7 @@ type Runtime struct {
 	window            atomic.Int64
 	// Model memory lifecycle fields are protected by gate.
 	deferred        *deferredLoad
-	yielded         modelstore.Selection
+	parked          *parkedModel
 	pressureSamples int
 	readiness       atomic.Pointer[Readiness]
 }

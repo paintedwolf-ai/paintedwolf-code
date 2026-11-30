@@ -89,8 +89,11 @@ func (p *Runtime) DiscoverModels(ctx context.Context) ([]modelinfo.Entry, error)
 	switch {
 	case p.deferred != nil && sameSelection(p.deferred.selection, selection):
 		return nil, nil
-	case sameSelection(p.yielded, selection):
-		// Catalog reads must not immediately reclaim memory just yielded to macOS.
+	case p.parked != nil && sameSelection(p.parked.selection, selection):
+		// Catalog reads must not undo cancellation or reclaim yielded memory.
+		if !p.parked.admitted {
+			return nil, nil
+		}
 	default:
 		if err := p.ensureLoaded(ctx, selection.Model); err != nil {
 			return nil, err

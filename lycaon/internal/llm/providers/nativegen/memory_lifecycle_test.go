@@ -118,3 +118,28 @@ func TestSustainedPressureReleasesIdleModelAndReloadsOnDemand(t *testing.T) {
 		t.Fatalf("on-demand completion = %+v, %v", reply, err)
 	}
 }
+
+func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *testing.T) {
+	_, runtime := fixtureProviderBackend(t, "mlx")
+	pressure := true
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure}, nil
+	}
+	testutil.FailErr(t, "queue model load", runtime.WarmSelected(t.Context()))
+	testutil.FailErr(t, "cancel queued model load", runtime.CancelModelWork(t.Context()))
+	pressure = false
+	runtime.checkModelMemory()
+	entries, err := runtime.DiscoverModels(t.Context())
+	if err != nil || len(entries) != 0 || runtime.loaded != nil || runtime.deferred != nil {
+		t.Fatalf("canceled model restarted: %v, %v", entries, err)
+	}
+	selection, err := runtime.config.ModelStore.Selection()
+	testutil.FailErr(t, "read installed model", err)
+	if selection.Model != DefaultModelID || selection.Revision != "fixture" {
+		t.Fatalf("cancel changed model selection: %+v", selection)
+	}
+	testutil.FailErr(t, "request model again", runtime.WarmSelected(t.Context()))
+	if got := runtime.Readiness(); got.State != "ready" {
+		t.Fatalf("explicit retry = %+v", got)
+	}
+}

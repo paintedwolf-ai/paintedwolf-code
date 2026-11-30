@@ -129,7 +129,7 @@ func (p *Runtime) importSelection(ctx context.Context, req api.LocalModelSelecti
 	}
 	defer release()
 	p.deferred = nil
-	p.yielded = modelstore.Selection{}
+	p.parked = nil
 	p.unload(ctx)
 	p.publishReadiness("idle", "none")
 	phase := "downloading"
@@ -213,7 +213,7 @@ func (p *Runtime) RemoveModel(ctx context.Context) error {
 		return err
 	}
 	p.deferred = nil
-	p.yielded = modelstore.Selection{}
+	p.parked = nil
 	p.unload(ctx)
 	if err := p.config.ModelStore.PurgeAll(); err != nil {
 		return err

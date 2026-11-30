@@ -136,7 +136,7 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string) e
 		return err
 	}
 	p.loaded = &loadedProcess{process: child, model: model, sampling: loaded.Sampling}
-	p.yielded = modelstore.Selection{}
+	p.parked = nil
 	return nil
 }
 
