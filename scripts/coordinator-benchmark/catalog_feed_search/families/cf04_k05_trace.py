@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable, Iterator
 import contextlib
 import json
 import os
@@ -37,11 +38,10 @@ _FSTATAT_FD_RE = re.compile(r"(?:newfstatat|fstatat64|statx)\(\d+<([^>]+)>,\s*\"
 _FSTATAT_CWD_RE = re.compile(r"(?:newfstatat|fstatat64|statx)\(AT_FDCWD(?:<[^>]*>)?,\s*\"([^\"]+)\".*=\s*(-?\d+)")
 
 
-def _reassemble_strace_lines(strace_text: str) -> list[str]:
+def _reassemble_strace_lines(raw_lines: Iterable[str]) -> Iterator[str]:
     """Reassemble concurrent `<unfinished ...>` / `<... syscall resumed>` pairs per TID."""
     pending: dict[str, str] = {}
-    out: list[str] = []
-    for raw in strace_text.splitlines():
+    for raw in raw_lines:
         line = raw.strip()
         if not line:
             continue
@@ -51,11 +51,8 @@ def _reassemble_strace_lines(strace_text: str) -> list[str]:
             continue
         mr = _RESUMED_RE.match(line)
         if mr and mr.group(1) in pending:
-            combined = pending.pop(mr.group(1)) + mr.group(2)
-            out.append(combined)
-            continue
-        out.append(line)
-    return out
+            line = pending.pop(mr.group(1)) + mr.group(2)
+        yield line
 
 
 def _under_root(path_str: str, root_str: str) -> str | None:
@@ -85,21 +82,15 @@ def parse_strace_fixture_ops(
     - Returns `status="unknown"` if the trace is empty OR contains zero fixture-scoped syscalls
       (preventing unrelated or missing traces from masquerading as zero reads).
     """
-    lines = _reassemble_strace_lines(strace_text)
-    if not lines:
-        return {
-            "status": "unknown",
-            "reason": "empty strace output",
-            "productive_dir_read_calls": "unknown",
-            "eof_dir_read_calls": "unknown",
-            "failed_dir_read_calls": "unknown",
-            "distinct_directories_read": "unknown",
-            "per_file_metadata_reads": "unknown",
-            "distinct_known_files_statted": "unknown",
-            "known_directory_metadata_reads": "unknown",
-            "unsuccessful_or_unknown_lookups": "unknown",
-        }
+    return _parse_strace_fixture_lines(strace_text.splitlines(), fixture_root, known_dir_rels, known_file_rels)
 
+
+def _parse_strace_fixture_lines(
+    raw_lines: Iterable[str],
+    fixture_root: Path,
+    known_dir_rels: set[str] | None,
+    known_file_rels: set[str] | None,
+) -> dict[str, object]:
     root_path = Path(fixture_root)
     root_str = str(root_path.resolve()) if root_path.exists() else os.path.normpath(str(root_path))
     dirs_known = set(known_dir_rels) if known_dir_rels is not None else set()
@@ -117,7 +108,9 @@ def parse_strace_fixture_ops(
     known_dir_stats = 0
     unsuccessful_or_unknown = 0
 
-    for line in lines:
+    total_lines = 0
+    for line in _reassemble_strace_lines(raw_lines):
+        total_lines += 1
         mg = _GETDENTS_RE.search(line)
         if mg:
             dir_path, ret_val = mg.group(1), int(mg.group(2))
@@ -158,11 +151,25 @@ def parse_strace_fixture_ops(
             else:
                 unsuccessful_or_unknown += 1
 
+    if total_lines == 0:
+        return {
+            "status": "unknown",
+            "reason": "empty strace output",
+            "productive_dir_read_calls": "unknown",
+            "eof_dir_read_calls": "unknown",
+            "failed_dir_read_calls": "unknown",
+            "distinct_directories_read": "unknown",
+            "per_file_metadata_reads": "unknown",
+            "distinct_known_files_statted": "unknown",
+            "known_directory_metadata_reads": "unknown",
+            "unsuccessful_or_unknown_lookups": "unknown",
+        }
+
     if fixture_scoped_events == 0:
         return {
             "status": "unknown",
             "reason": "no fixture-scoped syscalls observed in trace",
-            "trace_lines": len(lines),
+            "trace_lines": total_lines,
             "productive_dir_read_calls": "unknown",
             "eof_dir_read_calls": "unknown",
             "failed_dir_read_calls": "unknown",
@@ -175,7 +182,7 @@ def parse_strace_fixture_ops(
 
     return {
         "status": "ok",
-        "trace_lines": len(lines),
+        "trace_lines": total_lines,
         "fixture_scoped_events": fixture_scoped_events,
         "productive_dir_read_calls": productive_dir_reads,
         "eof_dir_read_calls": eof_dir_reads,
@@ -798,7 +805,7 @@ def run_small_fixture_strace_controls(
             proj = client.create_project([{"path": str(sidecar_tree.resolve()), "label": "k05-trace", "is_primary": True}])
             pid = str(proj["id"])
             rid = str(proj["roots"][0]["id"])  # type: ignore[index]
-            _, _, summary = wait_catalog_settled(client.driver, pid, rid, max_wait_s=20.0, poll_interval_s=0.1)
+            settled, _, summary = wait_catalog_settled(client.driver, pid, rid, max_wait_s=20.0, poll_interval_s=0.1)
             settled_file_count = int(summary.get("file_count", -1))
         finally:
             with contextlib.suppress(OSError):
@@ -837,6 +844,7 @@ def run_small_fixture_strace_controls(
                 "files_target": sidecar_shape.files,
                 "expected_total_dirs": sidecar_shape.total_directories,
                 "settled_file_count": settled_file_count,
+                "capture_spanned_index": settled,
                 "observed": obs_d1,
                 "index_db_counters": index_db_counters,
             },
@@ -881,109 +889,10 @@ def parse_strace_fixture_ops_file(
     known_file_rels: set[str] | None = None,
 ) -> dict[str, object]:
     """Streaming line-by-line equivalent of parse_strace_fixture_ops for 50k/500k scale traces."""
-    if not trace_path.is_file() or trace_path.stat().st_size == 0:
-        return parse_strace_fixture_ops("", fixture_root, known_dir_rels=known_dir_rels, known_file_rels=known_file_rels)
-
-    root_path = Path(fixture_root)
-    root_str = str(root_path.resolve()) if root_path.exists() else os.path.normpath(str(root_path))
-    dirs_known = set(known_dir_rels) if known_dir_rels is not None else set()
-    dirs_known.add(".")
-    files_known = set(known_file_rels) if known_file_rels is not None else None
-
-    pending: dict[str, str] = {}
-    total_lines = 0
-    fixture_scoped_events = 0
-    productive_dir_reads = 0
-    eof_dir_reads = 0
-    failed_dir_reads = 0
-    distinct_dirs: set[str] = set()
-    known_file_stats = 0
-    distinct_known_files: set[str] = set()
-    known_dir_stats = 0
-    unsuccessful_or_unknown = 0
-
-    with trace_path.open("r", encoding="utf-8", errors="replace") as fh:
-        for raw in fh:
-            line = raw.strip()
-            if not line:
-                continue
-            mu = _UNFINISHED_RE.match(line)
-            if mu:
-                pending[mu.group(1)] = f"{mu.group(1)} {mu.group(2)}"
-                continue
-            mr = _RESUMED_RE.match(line)
-            if mr and mr.group(1) in pending:
-                line = pending.pop(mr.group(1)) + mr.group(2)
-            total_lines += 1
-
-            mg = _GETDENTS_RE.search(line)
-            if mg:
-                dir_path, ret_val = mg.group(1), int(mg.group(2))
-                rel = _under_root(dir_path, root_str)
-                if rel is not None:
-                    fixture_scoped_events += 1
-                    if ret_val > 0:
-                        productive_dir_reads += 1
-                        distinct_dirs.add(rel)
-                    elif ret_val == 0:
-                        eof_dir_reads += 1
-                    else:
-                        failed_dir_reads += 1
-                continue
-
-            rel_stat: str | None = None
-            ret_stat: int | None = None
-            mf = _FSTATAT_FD_RE.search(line)
-            if mf:
-                base_dir, name, ret_stat = mf.group(1), mf.group(2), int(mf.group(3))
-                full = base_dir if name in ("", ".") else os.path.join(base_dir, name)
-                rel_stat = _under_root(full, root_str)
-            else:
-                mc = _FSTATAT_CWD_RE.search(line)
-                if mc:
-                    rel_stat = _under_root(mc.group(1), root_str)
-                    ret_stat = int(mc.group(2))
-
-            if rel_stat is not None and ret_stat is not None:
-                fixture_scoped_events += 1
-                if ret_stat < 0:
-                    unsuccessful_or_unknown += 1
-                elif rel_stat in dirs_known:
-                    known_dir_stats += 1
-                elif files_known is None or rel_stat in files_known:
-                    known_file_stats += 1
-                    distinct_known_files.add(rel_stat)
-                else:
-                    unsuccessful_or_unknown += 1
-
-    if fixture_scoped_events == 0:
-        return {
-            "status": "unknown",
-            "reason": "no fixture-scoped syscalls observed in trace",
-            "trace_lines": total_lines,
-            "productive_dir_read_calls": "unknown",
-            "eof_dir_read_calls": "unknown",
-            "failed_dir_read_calls": "unknown",
-            "distinct_directories_read": "unknown",
-            "per_file_metadata_reads": "unknown",
-            "distinct_known_files_statted": "unknown",
-            "known_directory_metadata_reads": "unknown",
-            "unsuccessful_or_unknown_lookups": "unknown",
-        }
-
-    return {
-        "status": "ok",
-        "trace_lines": total_lines,
-        "fixture_scoped_events": fixture_scoped_events,
-        "productive_dir_read_calls": productive_dir_reads,
-        "eof_dir_read_calls": eof_dir_reads,
-        "failed_dir_read_calls": failed_dir_reads,
-        "distinct_directories_read": len(distinct_dirs),
-        "per_file_metadata_reads": known_file_stats,
-        "distinct_known_files_statted": len(distinct_known_files),
-        "known_directory_metadata_reads": known_dir_stats,
-        "unsuccessful_or_unknown_lookups": unsuccessful_or_unknown,
-    }
+    if not trace_path.is_file():
+        return _parse_strace_fixture_lines((), fixture_root, known_dir_rels, known_file_rels)
+    with trace_path.open("r", encoding="utf-8", errors="replace") as trace:
+        return _parse_strace_fixture_lines(trace, fixture_root, known_dir_rels, known_file_rels)
 
 
 def run_linux_straced_scale_suite(
@@ -1085,20 +994,22 @@ def run_linux_straced_scale_suite(
                 other_p = client.create_project([{"path": str(other_dir.resolve()), "label": "other", "is_primary": True}])
                 other_pid = str(other_p["id"])
                 other_rid = str(other_p["roots"][0]["id"])  # type: ignore[index]
+                other_ready, _, _ = wait_catalog_settled(client.driver, other_pid, other_rid)
 
                 proj = client.create_project([{"path": str(tree_dir.resolve()), "label": f"scale-{sz}", "is_primary": True}])
                 pid = str(proj["id"])
                 rid = str(proj["roots"][0]["id"])  # type: ignore[index]
 
-                def _read_state() -> tuple[dict[str, object], dict[str, object], bool, int]:
+                def _read_state() -> tuple[dict[str, object], dict[str, object], bool | None, int]:
                     resp = client.get_source_index(pid)
                     if resp.status != 200 or not isinstance(resp.json_body, dict):
-                        return {}, {}, False, -1
+                        return {}, {}, None, -1
                     b = resp.json_body
                     cov = next((c for c in (b.get("coverage") or []) if isinstance(c, dict) and str(c.get("root_id") or "") == rid), {})
                     rent = next((r for r in (b.get("roots") or []) if isinstance(r, dict) and str(r.get("root_id") or "") == rid), {})
                     fc = int(rent.get("file_count", b.get("file_count", -1)))
-                    comp = bool(cov.get("discovery_complete")) and str(cov.get("state") or "").lower() == "ready"
+                    complete = cov.get("discovery_complete")
+                    comp = complete if isinstance(complete, bool) else None
                     return b, cov, comp, fc
 
                 settle_deadline = time.monotonic() + 600.0
@@ -1108,7 +1019,7 @@ def run_linux_straced_scale_suite(
                         rev = int(body.get("revision") or 0)
                         if not revisions_seen or revisions_seen[-1] != rev:
                             revisions_seen.append(rev)
-                        if not comp:
+                        if comp is False:
                             if fg_probe is None:
                                 bs = time.monotonic()
                                 br = client.browse_dir(pid, rid, ".")
@@ -1123,11 +1034,11 @@ def run_linux_straced_scale_suite(
                                     "after_complete": after_c,
                                     "before_file_count": fc,
                                     "after_file_count": after_fc,
-                                    "causally_during_walk": (not comp) and (not after_c),
+                                    "causally_during_walk": after_c is False,
                                 }
-                            if other_probe is None:
+                            if other_probe is None and other_ready:
                                 _, _, pre_c, pre_fc = _read_state()
-                                if not pre_c:
+                                if pre_c is False:
                                     os_t = time.monotonic()
                                     ob = client.browse_dir(other_pid, other_rid, ".")
                                     oread = client.get_source_file(other_pid, other_rid, "ping.txt")
@@ -1137,15 +1048,18 @@ def run_linux_straced_scale_suite(
                                     other_probe = {
                                         "browse_status": ob.status,
                                         "read_status": oread.status,
-                                        "search_hit_count": len(osrch.get("hits") or []),
+                                        "search_hit_count": sum(
+                                            hit.get("project_id") == other_pid and hit.get("path") == "ping.txt"
+                                            for hit in osrch.get("hits") or [] if isinstance(hit, dict)
+                                        ),
                                         "elapsed_ms_diagnostic": oms,
                                         "before_complete": pre_c,
                                         "after_complete": post_c,
                                         "before_file_count": pre_fc,
                                         "after_file_count": post_fc,
-                                        "causally_during_walk": (not pre_c) and (not post_c),
+                                        "causally_during_walk": post_c is False,
                                     }
-                        else:
+                        elif comp is True and cov.get("state") == "ready":
                             settled = True
                             settled_file_count = fc
                             bounded_dirs = int(cov.get("bounded_directories") or 0)
@@ -1182,7 +1096,9 @@ def run_linux_straced_scale_suite(
 
             ok_settled = settled and settled_file_count == shape.files and bounded_dirs == 0 and failed_dirs == 0
             ok_trace = trace_obs.get("status") == "ok" and int(trace_obs.get("distinct_directories_read", 0)) == shape.total_directories
-            ok_fg = bool(fg_probe and fg_probe.get("status") == 200 and fg_probe.get("causally_during_walk"))
+            ok_fg = bool(fg_probe and fg_probe.get("status") == 200
+                         and int(fg_probe.get("entry_count", 0)) >= shape.group_directories
+                         and fg_probe.get("causally_during_walk"))
             ok_other = bool(
                 other_probe
                 and other_probe.get("browse_status") == 200
@@ -1208,6 +1124,7 @@ def run_linux_straced_scale_suite(
                     "observed_revision_transitions_diagnostic": len(revisions_seen),
                     "elapsed_s_diagnostic": elapsed_s,
                     "foreground_browse": fg_probe,
+                    "other_project_ready_before_scale": other_ready,
                     "other_project_probe": other_probe,
                     "strace_observation": trace_obs,
                     "index_db_counters": index_db_counters,
@@ -1267,6 +1184,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.scale_sizes.strip():
         sizes = tuple(int(s.strip()) for s in args.scale_sizes.split(",") if s.strip())
+        if not sizes or any(size <= 0 for size in sizes):
+            parser.error("--scale-sizes requires one or more positive integers")
         rep = run_linux_straced_scale_suite(
             engine_bin=Path(args.engine_bin),
             d1_worktree=Path(args.d1_worktree),
@@ -1277,6 +1196,7 @@ def main(argv: list[str] | None = None) -> int:
             rg_bin=args.rg_bin,
             repo_root=Path(args.repo_root) if args.repo_root else None,
         )
+        passed = rep["executed"] > 0 and rep["failed"] == 0
     else:
         rep = run_small_fixture_strace_controls(
             engine_bin=Path(args.engine_bin),
@@ -1287,8 +1207,18 @@ def main(argv: list[str] | None = None) -> int:
             rg_bin=args.rg_bin,
             repo_root=Path(args.repo_root) if args.repo_root else None,
         )
+        controls = rep.get("controls", {})
+        fixture = rep.get("d1_small_fixture_trace", {})
+        observation = fixture.get("observed", {})
+        passed = (
+            controls.get("all_controls_passed") is True
+            and fixture.get("capture_spanned_index") is True
+            and fixture.get("settled_file_count") == fixture.get("files_target")
+            and observation.get("status") == "ok"
+            and observation.get("distinct_directories_read") == fixture.get("expected_total_dirs")
+        )
     print(json.dumps(rep, indent=2, sort_keys=True))
-    return 0
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":  # pragma: no cover
