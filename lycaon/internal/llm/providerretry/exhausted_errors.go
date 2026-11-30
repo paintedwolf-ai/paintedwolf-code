@@ -29,11 +29,16 @@ func TransportFaultError(providerID, model string, fault Fault, attempts int) er
 		}
 	}
 	if fault.Kind == FaultSilent {
+		if fault.Delivery.Attempts != 0 {
+			attempts = fault.Delivery.Attempts
+		}
 		return &failure.ProviderSilentError{
 			ProviderID: providerID,
 			Model:      model,
 			Attempts:   attempts,
 			Silence:    fault.Elapsed,
+			Writes:     fault.Delivery.Writes,
+			Elapsed:    fault.Delivery.Elapsed,
 			Cause:      fault.Err,
 		}
 	}

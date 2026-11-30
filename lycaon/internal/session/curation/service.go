@@ -140,7 +140,9 @@ func (m *Service) run(ctx context.Context, sess *wire.Session, userPrompt string
 	defer m.work.Finish(sess.ID, work)
 	defer observability.GuardPanic("session.prompt_curation")
 	m.warming.DeclaredURLs(ctx, sess.ID, sess.ProjectID, userPrompt, sess.WorkspacePath)
-	m.naming.SessionFromPrompt(ctx, sess, userPrompt)
+	if work.nameSession {
+		m.naming.SessionFromPrompt(ctx, sess, userPrompt)
+	}
 	m.naming.ProjectFromPrompt(ctx, sess, userPrompt)
 }
 
@@ -177,8 +179,9 @@ type promptCurations struct {
 }
 
 type curationWork struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	nameSession bool
+	cancel      context.CancelFunc
+	done        chan struct{}
 }
 
 func (m *promptCurations) Register(sessionID string, cancel context.CancelFunc) *curationWork {
@@ -188,7 +191,7 @@ func (m *promptCurations) Register(sessionID string, cancel context.CancelFunc) 
 		cancel()
 		return nil
 	}
-	work := &curationWork{cancel: cancel, done: make(chan struct{})}
+	work := &curationWork{cancel: cancel, done: make(chan struct{}), nameSession: len(m.bySession[sessionID]) == 0}
 	if m.bySession == nil {
 		m.bySession = make(map[string]map[*curationWork]struct{})
 	}

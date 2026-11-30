@@ -58,10 +58,7 @@ func TestCapacityGateNilIsNoop(t *testing.T) {
 	g.Reset()
 }
 
-// A slot that cannot serve holds the turn, whichever way it failed to serve.
-// A 429 is the provider answering — the request was wrong for right now, not
-// the slot being down — so it stays out.
-func TestCapacityGateHoldsEverySlotThatCannotServe(t *testing.T) {
+func TestCapacityGateRespectsTransportDelivery(t *testing.T) {
 	g := NewCapacityGate(testCapacityPolicy())
 	for _, tc := range []struct {
 		name string
@@ -70,7 +67,7 @@ func TestCapacityGateHoldsEverySlotThatCannotServe(t *testing.T) {
 	}{
 		{"rate limited", &failure.ProviderRateLimitedError{Status: 429}, false},
 		{"overloaded", &failure.ProviderOverloadedError{Status: 503}, true},
-		{"silent", &failure.ProviderSilentError{ProviderID: "p", Silence: time.Minute}, true},
+		{"silent", &failure.ProviderSilentError{ProviderID: "p", Silence: time.Minute}, false},
 		{"unreachable", &failure.ProviderUnreachableError{ProviderID: "p"}, true},
 		{"empty completion", &failure.ProviderEmptyCompletionError{ProviderID: "p"}, false},
 	} {

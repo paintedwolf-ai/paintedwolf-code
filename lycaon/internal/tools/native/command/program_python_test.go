@@ -2,11 +2,12 @@ package command_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -44,12 +45,6 @@ func (r *recordingPythonRunner) count() int {
 	return len(r.requests)
 }
 
-func (r *recordingPythonRunner) last() command.PythonExecutionRequest {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.requests[len(r.requests)-1]
-}
-
 func newPythonCommandFixture(t *testing.T, runner command.PythonRunner, directOffered bool) *programtest.Fixture {
 	t.Helper()
 	fx := programtest.New(t, programtest.Options{
@@ -67,7 +62,9 @@ func newPythonCommandFixture(t *testing.T, runner command.PythonRunner, directOf
 		}}
 	})
 	fx.Runtime.PortablePython = runner
-	fx.Runtime.DirectPythonOffered = func(tools.ToolContext) bool { return directOffered }
+	if directOffered {
+		fx.Configure = func(tc *tools.ToolContext) { tc.Turn.TurnOfferedToolNames = []string{"python", "command"} }
+	}
 	return fx
 }
 
@@ -96,26 +93,65 @@ func (s *fileStage) Publish(context.Context) (commandprogram.OutputPublished, er
 
 func (s *fileStage) Abandon(context.Context) error { return nil }
 
-func TestBarePythonCommandRoutesToPythonToolRequiredAndPreservesPriorEffects(t *testing.T) {
-	runner := &recordingPythonRunner{}
-	fx := newPythonCommandFixture(t, runner, true)
+func TestCommandPythonUsesAuthorizedEnvironment(t *testing.T) {
+	interpreter, err := exec.LookPath("python3")
+	testutil.FailErr(t, "locate test interpreter", err)
+	for _, offered := range []bool{false, true} {
+		runner := &recordingPythonRunner{}
+		fx := newPythonCommandFixture(t, runner, offered)
+		bin := filepath.Join(fx.Dir, ".venv", "bin")
+		testutil.FailErr(t, "create environment", os.MkdirAll(bin, 0755))
+		for _, alias := range []string{"python", "python3"} {
+			testutil.FailErr(t, "install interpreter marker", os.WriteFile(filepath.Join(bin, alias), []byte("#!/bin/sh\necho selected-"+alias+" >&2\nexec '"+interpreter+"' \"$@\"\n"), 0755))
+		}
+		testutil.FailErr(t, "install local module", os.WriteFile(filepath.Join(fx.Dir, "fixture.py"), []byte("print('local-fixture')\n"), 0600))
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		for _, tc := range []struct {
+			src, want, marker string
+			status            int
+		}{
+			{`python -c 'print(31)'`, "31", "selected-python", 0},
+			{"python3 <<'PYCODE'\nprint(42)\nPYCODE", "42", "selected-python3", 0},
+			{"python3 -m fixture", "local-fixture", "selected-python3", 0},
+			{"python fixture.py", "local-fixture", "selected-python", 0},
+			{"external -- python3 fixture.py", "local-fixture", "selected-python3", 0},
+			{"./.venv/bin/python fixture.py", "local-fixture", "selected-python", 0},
+			{"python3 -m nonexistent_preview_module", "No module named", "selected-python3", 1},
+		} {
+			out, err := fx.Call(t, t.Context(), tc.src)
+			testutil.FailErr(t, "run selected interpreter", err)
+			var outcome command.ProgramOutcome
+			testutil.FailErr(t, "decode Python result", json.Unmarshal([]byte(out), &outcome))
+			if outcome.Refusal != nil || outcome.Status != tc.status || !strings.Contains(outcome.Stdout+outcome.Stderr, tc.want) || strings.Count(outcome.Stderr, tc.marker) != 1 || runner.count() != 0 {
+				t.Fatalf("offered=%t command=%s: %s", offered, tc.src, out)
+			}
+		}
+		// An Ask call cannot run an arbitrary installed process. A subsequent
+		// Agent call on the same fixture gets ordinary external admission.
+		fx.Configure = func(tc *tools.ToolContext) {
+			tc.Source.AskMode = true
+			tc.Source.ReadOnly = true
+			tc.Turn.TurnOfferedToolNames = []string{"python", "command"}
+		}
+		out, err := fx.Call(t, t.Context(), "python3 fixture.py")
+		testutil.FailErr(t, "run read-only control", err)
+		var denied command.ProgramOutcome
+		testutil.FailErr(t, "decode read-only control", json.Unmarshal([]byte(out), &denied))
+		if denied.Refusal == nil || strings.Contains(denied.Stdout, "local-fixture") || denied.StopCode == "PYTHON_TOOL_REQUIRED" {
+			t.Fatalf("read-only external execution: %s", out)
+		}
+		fx.Configure = func(tc *tools.ToolContext) { tc.Turn.TurnOfferedToolNames = []string{"command"} }
+		out, err = fx.Call(t, t.Context(), "python3 fixture.py")
+		testutil.FailErr(t, "run after mode switch", err)
+		if !strings.Contains(out, "local-fixture") || runner.count() != 0 {
+			t.Fatalf("unexpected environment after mode switch: %s", out)
+		}
+		out, err = fx.Call(t, t.Context(), "./missing/bin/python3 fixture.py")
+		testutil.FailErr(t, "run missing interpreter", err)
+		if !strings.Contains(out, "COMMAND_NOT_FOUND") || strings.Contains(out, "PYTHON_TOOL_REQUIRED") {
+			t.Fatalf("missing interpreter: %s", out)
+		}
 
-	out, err := fx.Call(t, t.Context(), `echo hi > a.txt && python3 -c 'print(1)'`)
-	if err != nil {
-		testutil.FailErr(t, "Call compound command", err)
-	}
-	if !strings.Contains(out, pythoncatalog.RoutingCodePythonToolRequired) {
-		t.Fatalf("expected %s refusal in output, got:\n%s", pythoncatalog.RoutingCodePythonToolRequired, out)
-	}
-	if runner.count() != 0 {
-		t.Fatalf("interpreter launched %d times, want 0 before PYTHON_TOOL_REQUIRED stop", runner.count())
-	}
-	data, readErr := os.ReadFile(filepath.Join(fx.Dir, "a.txt"))
-	if readErr != nil {
-		testutil.FailErr(t, "read prior compound effect a.txt", readErr)
-	}
-	if string(data) != "hi\n" {
-		t.Fatalf("a.txt = %q, want %q", string(data), "hi\n")
 	}
 }
 
@@ -156,46 +192,6 @@ func TestExternalPythonAndProjectInterpreterBypassRoutingGuard(t *testing.T) {
 	}
 	if runner.count() != 0 {
 		t.Fatalf("portable runner should not run for external -- python3, got %d calls", runner.count())
-	}
-}
-
-func TestCommandLanguagePythonDispatchesToPortablePythonNeverHostFallback(t *testing.T) {
-	runner := &recordingPythonRunner{
-		fn: func(_ context.Context, req command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
-			return command.PythonExecutionResponse{
-				ExitCode: 0,
-				Stdout:   "wasi:" + req.Code + ":" + strings.Join(req.Args, ",") + "\n",
-			}, nil
-		},
-	}
-	fx := newPythonCommandFixture(t, runner, false)
-
-	out, err := fx.Call(t, t.Context(), `python3 -c 'import sys; print(sys.platform)' --extra-arg 42`)
-	if err != nil {
-		testutil.FailErr(t, "Call python3 via command-language", err)
-	}
-	if runner.count() != 1 {
-		t.Fatalf("portable runner calls = %d, want 1 (out=%s)", runner.count(), out)
-	}
-	got := runner.last()
-	if got.Mode != pythonruntime.ModeCode || got.Code != "import sys; print(sys.platform)" || !slices.Equal(got.Args, []string{"--extra-arg", "42"}) {
-		t.Fatalf("unexpected request: %+v", got)
-	}
-	if !strings.Contains(out, "wasi:import sys; print(sys.platform):--extra-arg,42") {
-		t.Fatalf("expected portable python output, got:\n%s", out)
-	}
-
-	// When PortablePython runner is nil, MUST fail closed (never silently fall back to host python3).
-	unconfigured := newPythonCommandFixture(t, nil, false)
-	out, err = unconfigured.Call(t, t.Context(), `python3 -c 'import sys; print(sys.platform)'`)
-	if err != nil {
-		testutil.FailErr(t, "Call unconfigured python3", err)
-	}
-	if !strings.Contains(out, "COMMAND_PLATFORM_UNAVAILABLE") {
-		t.Fatalf("expected COMMAND_PLATFORM_UNAVAILABLE when runtime unconfigured (no host fallback), got:\n%s", out)
-	}
-	if strings.Contains(out, "darwin") || strings.Contains(out, "linux") {
-		t.Fatalf("silent host python fallback detected:\n%s", out)
 	}
 }
 

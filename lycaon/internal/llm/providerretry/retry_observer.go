@@ -8,6 +8,7 @@ import (
 
 // RetryAttempt describes an upcoming provider retry.
 type RetryAttempt struct {
+	Delivery DeliveryProgress
 	// Attempt is the 1-based index of the attempt about to run: the first retry
 	// is attempt 2.
 	Attempt int
@@ -64,6 +65,8 @@ func ObserveRetry(ctx context.Context, a RetryAttempt) {
 		"wait_ms", a.Wait.Milliseconds(),
 		"status", a.Status,
 		"reason", string(a.Reason),
+		"elapsed_ms", a.Delivery.Elapsed.Milliseconds(),
+		"request_writes", a.Delivery.Writes,
 		"silence_ms", a.Silence.Milliseconds(),
 	)
 	fn, _ := ctx.Value(retryObserverKey{}).(RetryObserver)

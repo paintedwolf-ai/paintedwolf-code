@@ -237,7 +237,7 @@ func (g *CapacityGate) ShouldHold(err error, holdIndex int) bool {
 	if g == nil {
 		return false
 	}
-	if _, ok := slotUnavailable(err); !ok {
+	if kind, ok := slotUnavailable(err); !ok || kind == providerretry.FaultSilent {
 		return false
 	}
 	g.mu.Lock()

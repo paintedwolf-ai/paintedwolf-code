@@ -29,9 +29,13 @@ type ProviderAttempt struct {
 
 // RunProviderAttempts returns the first success or final fault.
 func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response, error) {
+	budget := requestDeliveryBudget(ctx)
 	var lastBody []byte
 	retries := 0
 	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		admission, err := a.Admission(ctx)
 		if err != nil {
 			return nil, err
@@ -39,7 +43,9 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 		obsCtx, readObs := httpclient.Observe(ctx)
 		started := time.Now()
 		resp, err := a.Send(obsCtx)
-		fault := ClassifyAttempt(ctx, resp, readObs(), time.Since(started), err)
+		obs := readObs()
+		fault := ClassifyAttempt(ctx, resp, obs, time.Since(started), err)
+		fault.Delivery = budget.observe(obs.Delivered())
 		if fault.Kind == FaultNone {
 			if err := admission.Succeeded(ctx); err != nil {
 				_ = resp.Body.Close()

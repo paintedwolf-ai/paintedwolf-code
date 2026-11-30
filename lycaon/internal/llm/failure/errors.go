@@ -446,7 +446,11 @@ type ProviderSilentError struct {
 	Model      string
 	// Attempts counts every try, including the first.
 	Attempts int
-	// Silence is the longest single stretch a request went unanswered.
+	// Writes counts observed complete request writes across transport opens.
+	Writes int
+	// Elapsed includes backoff across all opens of this request.
+	Elapsed time.Duration
+	// Silence is the last attempt’s unanswered duration.
 	Silence time.Duration
 	Cause   error
 }
@@ -456,8 +460,8 @@ func (e *ProviderSilentError) Error() string {
 		return ErrProviderSilent.Error()
 	}
 	if e.ProviderID != "" {
-		return fmt.Sprintf("provider %s accepted %d request(s) and sent no response headers within %s",
-			e.ProviderID, e.Attempts, e.Silence.Round(time.Second))
+		return fmt.Sprintf("provider %s sent no response headers within %s (%d attempts)",
+			e.ProviderID, e.Silence.Round(time.Second), e.Attempts)
 	}
 	return ErrProviderSilent.Error()
 }

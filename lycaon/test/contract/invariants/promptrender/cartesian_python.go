@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
+"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -44,12 +45,9 @@ func runPythonRoutingMatrix(ctx context.Context, s *Stock, h *oarproducers.Harne
 		roles[cell.Role] = true
 		modes[cell.Mode] = true
 		sum.markCase("Python stock routing: " + cell.Label)
-		for _, argv := range [][]string{{"python", "helper.py"}, {"python3", "helper.py"}, {"external", "--", "python3", "helper.py"}, {".venv/bin/python", "helper.py"}} {
-			// The command handler only reaches this producer after it is
-			// offered. The guard itself reads the already-frozen Python offer.
-			want := key.python == toolreach.Callable && (argv[0] == "python" || argv[0] == "python3")
-			if got := pythoncatalog.CheckBareInterpreterRouting(argv, key.python == toolreach.Callable); got.Blocked != want {
-				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("%s: Python routing for %q blocked=%t, want %t", cell.Label, argv, got.Blocked, want))
+		for _, name := range []string{"python", "python3", "./.venv/bin/python"} {
+			if _, native, err := commandprogram.ResolveCommand(commandprogram.Fields{{Value:name}}); err != nil || native {
+				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("%s: %s did not resolve as an installed program: %v",cell.Label,name,err))
 			}
 		}
 		if key.command != toolreach.Callable || key.python != toolreach.Callable {
