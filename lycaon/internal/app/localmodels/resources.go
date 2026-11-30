@@ -31,6 +31,11 @@ func AllocateResources(ram uint64, device inference.DeviceFacts, decision bialy.
 	}
 	hostCapacity := ram - max(uint64(2<<30), ram/4)
 	deviceCapacity := device.RecommendedBytes
+	if device.PhysicalDevice.Kind == "apple_silicon" && device.UnifiedMemory {
+		// Metal's recommendation describes performance, while physical RAM,
+		// the host reserve and live-pressure checks bound actual admission.
+		deviceCapacity = min(device.TotalBytes, hostCapacity)
+	}
 	if device.AvailableBytes != nil {
 		deviceCapacity = min(deviceCapacity, *device.AvailableBytes)
 	}
