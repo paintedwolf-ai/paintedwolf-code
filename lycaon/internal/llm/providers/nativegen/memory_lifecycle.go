@@ -99,42 +99,58 @@ func (p *Runtime) publishWaitingForMemory(err error) {
 	p.readiness.Store(&Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()})
 }
 
+type generationAdmission struct {
+	ctx     context.Context
+	release func()
+	wait    time.Duration
+	loading time.Duration
+	readyAt time.Time
+}
+
 // acquireGeneration waits for transient memory pressure without holding the
 // runtime gate, so a person can cancel the turn or change the selection.
-func (p *Runtime) acquireGeneration(ctx context.Context, model string, priority inference.Priority) (context.Context, func(), error) {
+func (p *Runtime) acquireGeneration(ctx context.Context, model string, priority inference.Priority) (generationAdmission, error) {
+	started := time.Now()
+	var loading time.Duration
 	var waitingFor modelstore.Selection
 	for {
 		work, release, err := p.acquire(ctx)
 		if err != nil {
-			return nil, nil, err
+			return generationAdmission{}, err
 		}
 		if waitingFor.Model != "" {
 			selection, err := p.config.ModelStore.Selection()
 			if err != nil {
 				release()
-				return nil, nil, err
+				return generationAdmission{}, err
 			}
 			if !sameSelection(selection, waitingFor) {
 				release()
-				return nil, nil, errors.New("native generation: model selection changed while waiting for memory")
+				return generationAdmission{}, errors.New("native generation: model selection changed while waiting for memory")
 			}
 		}
+		loadStarted := time.Now()
 		err = p.ensureLoaded(work, model)
+		readyAt := time.Now()
+		loading += readyAt.Sub(loadStarted)
 		if err == nil {
-			return work, release, nil
+			return generationAdmission{
+				ctx: work, release: release, wait: readyAt.Sub(started) - loading,
+				loading: loading, readyAt: readyAt,
+			}, nil
 		}
 		var capacity *liveLoadError
 		if p.config.Backend != "mlx" || priority != inference.Foreground || !errors.As(err, &capacity) {
 			release()
-			return nil, nil, err
+			return generationAdmission{}, err
 		}
 		waitingFor, err = p.config.ModelStore.Selection()
 		release()
 		if err != nil {
-			return nil, nil, err
+			return generationAdmission{}, err
 		}
 		if err := p.waitForLiveMemory(ctx, capacity.required); err != nil {
-			return nil, nil, err
+			return generationAdmission{}, err
 		}
 	}
 }

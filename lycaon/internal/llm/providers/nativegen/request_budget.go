@@ -37,13 +37,13 @@ func (p *Provider) RequestBudget(ctx context.Context, req modelcall.CompletionRe
 		budget.Err = err
 		return budget
 	}
-	ctx, release, err := p.runtime.acquireGeneration(ctx, p.ResolveModel(req), requestPriority(req))
+	admission, err := p.runtime.acquireGeneration(ctx, p.ResolveModel(req), requestPriority(req))
 	if err != nil {
 		budget.Err = err
 		return budget
 	}
-	defer release()
-	measurement, err := p.runtime.measure(ctx, render)
+	defer admission.release()
+	measurement, err := p.runtime.measure(admission.ctx, render)
 	budget.Err = err
 	if err == nil {
 		budget.Input, budget.Window, budget.Exact = measurement.InputTokens, p.runtime.ContextWindow(), true
