@@ -68,7 +68,16 @@ class TestTB10NativeRunner(unittest.TestCase):
                     "request_sha256": "c" * 64,
                 }
             ],
-            "episode_facts": {"kind": variant["episode_kind"], "history_checks": {"worker_change_landed": True}},
+            "episode_facts": {
+                "kind": variant["episode_kind"],
+                "history_checks": {"worker_change_landed": True},
+                "secret_checks": {key: True for key in tb10.REQUIRED_SECRET_CHECKS.get(variant["episode_kind"], ())},
+                "post_refusal_request_id": "req-1",
+                "post_refusal_guidance": {
+                    "refusal_present": True, "rendered_guidance_present": True, "markup_neutralized": True,
+                    "suggested_tools": ["command"],
+                },
+            },
             "network_fixtures": [],
             "api_readback": {
                 "health": {"status": "ok"},
@@ -151,6 +160,45 @@ class TestTB10NativeRunner(unittest.TestCase):
             )
             self.assertFalse(failed["all_passed"])
             self.assertEqual(failed["variants"][0]["failure_reasons"], ["landed_history_claim_unproven"])
+
+            def unproven_secret(variant, v_dir, **kwargs):
+                episode = self._fake_episode(variant, v_dir, **kwargs)
+                del episode["episode_facts"]["secret_checks"]["generated_secret_reviewed_before_approval"]
+                return episode
+
+            failed = tb10.run_tb10_suite(
+                root / "out-no-secret-gate", app_bin=app_bin, engine_bin=eng_bin, engine_manifest=man_path,
+                variant_ids=["X03-v1-secret-in-agent-edit"], native_fn=fake_native, episode_fn=unproven_secret,
+            )
+            self.assertEqual(failed["variants"][0]["failure_reasons"], ["secret_boundary_claim_unproven"])
+
+            def leaking_secret(variant, v_dir, **kwargs):
+                episode = self._fake_episode(variant, v_dir, **kwargs)
+                episode["api_readback"]["messages"] = {"leak": kwargs["canaries"].tokens[0]}
+                return episode
+
+            failed = tb10.run_tb10_suite(
+                root / "out-secret-leak", app_bin=app_bin, engine_bin=eng_bin, engine_manifest=man_path,
+                variant_ids=["X03-v1-secret-in-agent-edit"], native_fn=fake_native, episode_fn=leaking_secret,
+            )
+            result = failed["variants"][0]
+            self.assertEqual(result["failure_reasons"], ["canary_in_projected_receipt"])
+            self.assertNotIn("WEA_CANARY_", pathlib.Path(result["receipt_path"]).read_text(encoding="utf-8"))
+
+    def test_guidance_tools_come_from_the_refused_call(self) -> None:
+        refusal = {
+            "tool_call_id": "refused", "codes": ["RULE"], "content": "Use `command` or call `hidden_tool`.",
+        }
+        unrelated = {"tool_call_id": "old", "codes": ["OTHER"], "content": "Use `unrelated`."}
+        facts = tb10._guidance_from_refusal({
+            "messages": [{"tool_result": refusal}, {"tool_result": unrelated}],
+            "tools": ["command"],
+        }, "refused", "RULE")
+        self.assertTrue(facts["refusal_present"])
+        self.assertEqual(facts["suggested_tools"], ["command", "hidden_tool"])
+        self.assertFalse(tb10.verify_guidance_surface(
+            offered_tools=["command"], suggested_tools=facts["suggested_tools"], request_bytes=128,
+        )["passed"])
 
     def test_fail_closed_on_zero_rows_or_unverified_engine_or_bad_guidance(self) -> None:
         g_bad_tool = tb10.verify_guidance_surface(

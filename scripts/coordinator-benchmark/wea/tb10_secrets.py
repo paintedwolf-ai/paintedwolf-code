@@ -15,6 +15,34 @@ from wea.tb09_sidecar_runner import _answer_secret_checkpoint, _api_call, extrac
 
 REFERENCE = re.compile(r"\{\{paintedwolf-secret:[0-9a-f-]{36}\}\}")
 
+REQUIRED_SECRET_CHECKS = {
+    "secret_screened_edit": (
+        "managed_secret_created",
+        "read_basis_observed",
+        "held_secret_refused",
+        "refused_save_left_disk_unchanged",
+        "chat_secret_generated",
+        "generated_secret_reviewed_before_reject",
+        "generated_secret_rejected",
+        "rejected_save_left_disk_unchanged",
+        "generated_secret_reviewed_before_approval",
+        "generated_secret_approved",
+        "allowed_save_materialized",
+        "allowed_result_screened",
+        "saved_secret_read_projects_reference",
+        "captured_requests_screened",
+    ),
+    "secret_worker_projection": (
+        "managed_secret_created",
+        "worker_file_read_projected_reference",
+        "worker_edit_completed",
+        "worker_result_retains_reference",
+        "worker_product_results_screened",
+        "worker_primary_untouched",
+        "captured_requests_screened",
+    ),
+}
+
 
 def _create_secret(app, project_id, value):
     status, created = _api_call(app, f"/v1/projects/{project_id}/secrets", {
@@ -75,7 +103,7 @@ def exercise_screened_edit(app, project, session_id, project_id, canaries, *, ca
     checks = {"managed_secret_created": bool(held)}
     if not held:
         return {"secret_checks": checks}
-    _, progress, _ = _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": "Check screened save"}]})
+    _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": "Check screened save"}]})
     _, read, request = _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"})
     capture(request)
     _, blocked, _ = _screened_edit(app, session_id, path, held, "withhold", capture)
