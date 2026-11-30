@@ -316,7 +316,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "load command profiles", err)
 	for i := range profiles {
 		if profiles[i].ID == "worker_readonly" {
-			profiles[i].ReadGlobs = []string{".", "source.txt", "blocked.txt", "alias.txt", "public", "public/source.txt"}
+			profiles[i].ReadGlobs = []string{".", "source.txt", "blocked.txt", "alias.txt", "public-alias.txt", "public", "public/source.txt"}
 		}
 	}
 	rt.Host.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
@@ -326,6 +326,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "write permitted folder source", os.WriteFile(filepath.Join(fixture.Dir, "public", "source.txt"), []byte("PARITY_SOURCE"), 0o644))
 	testutil.FailErr(t, "write out-of-scope source", os.WriteFile(filepath.Join(fixture.Dir, "private.txt"), []byte("PRIVATE_SOURCE"), 0o644))
 	testutil.FailErr(t, "create alias to out-of-scope source", os.Symlink("private.txt", filepath.Join(fixture.Dir, "alias.txt")))
+	testutil.FailErr(t, "create alias to permitted source", os.Symlink("public/source.txt", filepath.Join(fixture.Dir, "public-alias.txt")))
 	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC("parity-writer", "implement", "", fixture.Dir))
 	if !allowed.CleanCompletion {
 		t.Fatalf("allowed write did not finish: %+v", allowed)
@@ -355,6 +356,9 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 			}
 			if out := invoke(`print(open("source.txt").read())`, "cat source.txt"); !strings.Contains(out, "PARITY_SOURCE") {
 				t.Fatalf("read-only workspace read failed: %s", out)
+			}
+			if out := invoke(`print(open("public-alias.txt").read())`, "cat public-alias.txt"); !strings.Contains(out, "PARITY_SOURCE") {
+				t.Fatalf("read-only authorized alias failed: %s", out)
 			}
 			if out := invoke(`import os; print(sorted(os.listdir("public")))`, "ls public"); !strings.Contains(out, "source.txt") {
 				t.Fatalf("read-only permitted folder listing failed: %s", out)

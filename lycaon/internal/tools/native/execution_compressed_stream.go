@@ -15,13 +15,17 @@ import (
 
 // Compressed storage has the same published byte identity as its decoded
 // contents. Hash and consumption share the held descriptor and codec profile.
-func (e ExecutionRevisions) openCompressedStream(ctx context.Context, _ tools.ToolContext, resolved projectpaths.Resolved) (ExecutionStream, error) {
+func (e ExecutionRevisions) openCompressedStream(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved) (ExecutionStream, error) {
 	release, err := e.reserveWorking(ctx, zstdcodec.StreamReaderMemoryReservation)
 	if err != nil {
 		return ExecutionStream{}, err
 	}
 	file, err := fseffect.OpenRead(resolved.EffectLocation())
 	if err != nil {
+		release()
+		return ExecutionStream{}, err
+	}
+	if err := e.admitOpenedRead(ctx, tc, resolved, file); err != nil {
 		release()
 		return ExecutionStream{}, err
 	}

@@ -365,7 +365,7 @@ func (e ExecutionRevisions) captureDestinationBytes(ctx context.Context, tctx to
 	if err != nil || !appendExisting || revision.Mode == toolcontract.AbsentRevision || st.Editor != nil || st.Disk == nil {
 		return st, revision, nil, empty, err
 	}
-	raw, release, err := e.readCapturedBytes(ctx, resolved, sourceview.AccessCommand.MaxBytes())
+	raw, release, err := e.readCapturedBytes(ctx, tctx, resolved, sourceview.AccessCommand.MaxBytes())
 	if err != nil {
 		return st, revision, nil, empty, err
 	}
