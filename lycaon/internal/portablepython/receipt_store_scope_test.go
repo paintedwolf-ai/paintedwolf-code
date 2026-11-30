@@ -203,6 +203,10 @@ func TestFileReceiptStoreReopensScopedRetainedBytes(t *testing.T) {
 		Actor: "implement", View: "project", ExecutionID: "python-1", StreamRef: &ref,
 	}
 	testutil.FailErr(t, "persist retained summary", store.PersistRetainedArtifact(ctx, artifact))
+	withoutStream := artifact
+	withoutStream.ArtifactID = "legacy-summary"
+	withoutStream.StreamRef = nil
+	testutil.FailErr(t, "persist legacy summary without a retained stream", store.PersistRetainedArtifact(ctx, withoutStream))
 	reopened, err := portablepython.NewFileReceiptStore(dir)
 	testutil.FailErr(t, "reopen receipt store", err)
 	scope := pythonevidence.ViewerScope{
@@ -223,6 +227,7 @@ func TestFileReceiptStoreReopensScopedRetainedBytes(t *testing.T) {
 		{artifactID, port, pythonevidence.ViewerScope{}, pythonevidence.ErrIncompleteScope},
 		{artifactID, nil, scope, pythonevidence.ErrMissingRetainedStreamPort},
 		{"missing", port, scope, pythonevidence.ErrArtifactNotFound},
+		{withoutStream.ArtifactID, port, scope, pythonevidence.ErrArtifactNotFound},
 		{artifactID, port, pythonevidence.ViewerScope{
 			Role: scope.Role, SessionID: "other-session", CheckoutID: scope.CheckoutID, Actor: scope.Actor, View: scope.View,
 		}, pythonevidence.ErrAccessDenied},
