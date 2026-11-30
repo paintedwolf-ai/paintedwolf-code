@@ -394,14 +394,16 @@ func ResolveNextSteps(ctx context.Context, r *Rule, gc *GuardContext) ResolvedSt
 	if r == nil || r.NextSteps == nil || gc == nil {
 		return out
 	}
+	installed := ActiveRuleBranchRecorder.Load()
+	observer := scopedNextStepObserver(ctx, installed, gc)
 	var resolutions *[]StepResolution
-	if hasActiveNextStepObserver(r, gc) {
+	if observer != nil || hasActiveNextStepObserver(r, gc) {
 		resolutions = &out.Resolutions
 	}
 	failed := map[string]error{}
 	assembleNextStepFacts("steps", r.NextSteps.Steps, gc, failed)
 	facts := activation(gc)
-	resolver := stepResolver{rule: r, gc: gc, facts: facts, resolutions: resolutions, failed: failed}
+	resolver := stepResolver{rule: r, gc: gc, facts: facts, resolutions: resolutions, failed: failed, recorder: selectRuleRecorder(ctx, installed)}
 	var sentences []string
 	for i, step := range r.NextSteps.Steps {
 		text, calls := resolver.resolve(ctx, fmt.Sprintf("steps[%d]", i), i, step)
@@ -412,7 +414,9 @@ func ResolveNextSteps(ctx context.Context, r *Rule, gc *GuardContext) ResolvedSt
 	}
 	out.Text = strings.Join(sentences, " ")
 	out.Err = resolver.joinedFailures()
-	if resolutions != nil {
+	if observer != nil {
+		observer(r, out)
+	} else if resolutions != nil {
 		recordResolvedNextSteps(r, gc, out)
 	}
 	return out
@@ -441,6 +445,7 @@ type stepResolver struct {
 	facts       map[string]any
 	resolutions *[]StepResolution
 	failed      map[string]error
+	recorder    *RuleBranchRecorder
 }
 
 func (sr stepResolver) joinedFailures() error {
@@ -480,10 +485,10 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 	applies, err := EvaluateCondition(step.When, gc)
 	switch {
 	case hasGuard && err == nil:
-		recordRuleBranch(ruleID, branchPrefix+".when", stepIndex, gc, applies)
-		observeRuleCondition(ruleID, branchPrefix+".when", step.When, nil, newEvalHolder(gc, nil, nil), gc, applies)
+		recordRuleBranch(sr.recorder, ruleID, branchPrefix+".when", stepIndex, gc, applies)
+		observeRuleCondition(sr.recorder, ruleID, branchPrefix+".when", step.When, nil, newEvalHolder(gc, nil, nil), gc, applies)
 	case hasGuard:
-		observeRuleError(ruleID, branchPrefix+".when", step.When, false, gc, err)
+		observeRuleError(sr.recorder, ruleID, branchPrefix+".when", step.When, false, gc, err)
 	}
 	if err != nil || !applies {
 		if resolutions != nil {
@@ -501,7 +506,7 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 	}
 	if call, built := stepCall(step, gc, facts); built {
 		if sequence, reachable := gc.Reach.Sequence(ctx, call); reachable {
-			recordRuleBranch(ruleID, branchPrefix+".reach", stepIndex, gc, true)
+			recordRuleBranch(sr.recorder, ruleID, branchPrefix+".reach", stepIndex, gc, true)
 			bound := make(map[string]any, len(facts)+2)
 			for name, value := range facts {
 				bound[name] = value
@@ -534,7 +539,7 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 			return say, sequence
 		}
 	}
-	recordRuleBranch(ruleID, branchPrefix+".reach", stepIndex, gc, false)
+	recordRuleBranch(sr.recorder, ruleID, branchPrefix+".reach", stepIndex, gc, false)
 	parentIdx := -1
 	if resolutions != nil {
 		parentIdx = len(*resolutions)

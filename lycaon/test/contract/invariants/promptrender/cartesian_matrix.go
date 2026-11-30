@@ -244,32 +244,43 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	if err := runKicksAndInjectsMatrix(ctx, s, tracker, sum); err != nil {
 		return nil, err
 	}
-	if err := runGuidanceCaseSweep(ctx, s, sum); err != nil {
+	if err := runGuidanceCaseSweep(ctx, s, tracker, sum); err != nil {
 		return nil, err
 	}
-	sum.markCase("OAR producers")
-	if err := runOARNextStepsMatrix(ctx, s, oarBundle, coordStates, workerStates, sum); err != nil {
-		return nil, err
-	}
-	if err := checkWatchProjection(ctx, coordStates, sum); err != nil {
-		return nil, err
-	}
-	if err := runCoordinatorPromptAndProcedureMatrix(ctx, s, coordStates, cache, sum); err != nil {
-		return nil, err
-	}
-	if err := runWorkerPersonaAndInjectMatrix(ctx, s, cache, sum); err != nil {
-		return nil, err
-	}
-	sum.markCase("skill audit")
-	skillAudit, err := AuditStockSkillSurfaces(ctx, s, cache)
+	parts, err := runTemplateSweeps(ctx, tracker, []templateSweep{
+		func(ctx context.Context, part *CartesianSummary) error {
+			part.markCase("OAR producers")
+			if err := runOARNextStepsMatrix(ctx, s, oarBundle, coordStates, workerStates, part); err != nil {
+				return err
+			}
+			return checkWatchProjection(ctx, coordStates, part)
+		},
+		func(ctx context.Context, part *CartesianSummary) error {
+			return runCoordinatorPromptAndProcedureMatrix(ctx, s, coordStates, cache, part)
+		},
+		func(ctx context.Context, part *CartesianSummary) error {
+			return runWorkerPersonaAndInjectMatrix(ctx, s, cache, part)
+		},
+		func(ctx context.Context, part *CartesianSummary) error {
+			return runSkillAuditMatrix(ctx, s, cache, part)
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
-	sum.Violations = append(sum.Violations, skillAudit.Violations...)
-	checkSkillRenderClaims(s, skillAudit.Renders, cache, sum)
-	sum.SkillTexts = skillTexts(skillAudit.Renders)
-	skillAudit.Renders = nil
-	sum.SkillAudit = skillAudit
+	for _, part := range parts {
+		sum.Violations = append(sum.Violations, part.Violations...)
+		sum.CoordinatorPromptCount += part.CoordinatorPromptCount
+		sum.CoordinatorProcCount += part.CoordinatorProcCount
+		sum.WorkerArtifactCount += part.WorkerArtifactCount
+		sum.ToolDescriptionCount += part.ToolDescriptionCount
+		sum.OARRuleEvalCount += part.OARRuleEvalCount
+	}
+	sum.FolderlessParkVerified = parts[1].FolderlessParkVerified
+	sum.PlainPersonas = parts[2].PlainPersonas
+	sum.SkillAudit = parts[3].SkillAudit
+	sum.SkillTexts = parts[3].SkillTexts
+	sum.SkillClaims = parts[3].SkillClaims
 
 	hits, misses, _ := cache.Stats()
 	sum.CacheHits = hits
@@ -277,6 +288,20 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	sum.Coverage = tracker.Report()
 	sum.Conditions = tracker.Conditions()
 	return sum, nil
+}
+
+func runSkillAuditMatrix(ctx context.Context, s *Stock, cache *hoststate.RenderCache, sum *CartesianSummary) error {
+	sum.markCase("skill audit")
+	audit, err := AuditStockSkillSurfaces(ctx, s, cache)
+	if err != nil {
+		return err
+	}
+	sum.Violations = append(sum.Violations, audit.Violations...)
+	checkSkillRenderClaims(s, audit.Renders, cache, sum)
+	sum.SkillTexts = skillTexts(audit.Renders)
+	audit.Renders = nil
+	sum.SkillAudit = audit
+	return nil
 }
 
 func registerStockTemplatesInTracker(s *Stock, tracker *hoststate.CoverageTracker) error {

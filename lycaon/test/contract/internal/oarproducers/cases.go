@@ -771,7 +771,7 @@ func (p *CaseProducer) Run(ctx context.Context, site, recipient, id string, knob
 	tracker := hoststate.NewCoverageTracker()
 	tracker.ObserveConditions(func(map[string]any) string { return "" }, p.partition)
 	tracker.SetCase(id)
-	restore := tracker.Install()
+	ctx, restore := tracker.ScopeRuleRecording(ctx)
 	err = p.deliver(ctx, entry, o)
 	restore()
 	if err != nil {
