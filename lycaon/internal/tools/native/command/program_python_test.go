@@ -148,10 +148,11 @@ func TestCommandPythonUsesAuthorizedEnvironment(t *testing.T) {
 		}
 		out, err = fx.Call(t, t.Context(), "./missing/bin/python3 fixture.py")
 		testutil.FailErr(t, "run missing interpreter", err)
-		if !strings.Contains(out, "COMMAND_NOT_FOUND") || strings.Contains(out, "PYTHON_TOOL_REQUIRED") {
+		var missing command.ProgramOutcome
+		testutil.FailErr(t, "decode missing interpreter", json.Unmarshal([]byte(out), &missing))
+		if missing.Status != 127 || missing.Refusal != nil || missing.ExecutedChildren != 1 || runner.count() != 0 {
 			t.Fatalf("missing interpreter: %s", out)
 		}
-
 	}
 }
 
