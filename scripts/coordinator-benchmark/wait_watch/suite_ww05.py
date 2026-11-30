@@ -342,7 +342,7 @@ def run_c14_cursor_burst_wrap(
 
         _, cmd_res, cmd_handle = driver.call_command(
             "python3 -u -B .ww05-c14/burst_writer.py &",
-            progress_update="- [ ] Launch C14 burst writer",
+            progress_label="Launch C14 burst writer",
         )
         source_obs.record_event("command_launched", handle=cmd_handle, outcome=(cmd_res or {}).get("outcome"))
 

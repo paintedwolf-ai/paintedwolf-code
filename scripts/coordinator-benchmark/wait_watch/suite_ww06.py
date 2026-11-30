@@ -316,7 +316,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
 
         # 1. Launch background barrier command.
         cmd_str = barrier.command_string(relative_to=project_dir, background=True)
-        _, cmd_res, cmd_handle = driver.call_command(cmd_str, progress_update="- [ ] WW06 C19 cold restart")
+        _, cmd_res, cmd_handle = driver.call_command(cmd_str, progress_label="WW06 C19 cold restart")
         source_obs.record_event("command_launched", handle=cmd_handle, outcome=(cmd_res or {}).get("outcome"))
         barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
         source_obs.record_event("barrier_reached", handle=cmd_handle, pid=barrier.child_pid)
@@ -574,7 +574,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
 
         # 1. Launch background barrier command.
         cmd_str = barrier.command_string(relative_to=project_dir, background=True)
-        _, _, cmd_handle = driver.call_command(cmd_str, progress_update="- [ ] WW06 C20 Stop fence")
+        _, _, cmd_handle = driver.call_command(cmd_str, progress_label="WW06 C20 Stop fence")
         barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
 
         # 2. Register explicit wake watch on process_done and park wait on watch_match.
@@ -776,7 +776,7 @@ def _run_c20_stop_command_observation(engine_bin: pathlib.Path, slot_dir: pathli
 
         driver = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_path)
         cmd_str = barrier.command_string(relative_to=project_dir, background=True)
-        _, cmd_res, cmd_handle = driver.call_command(cmd_str, progress_update="- [ ] WW06 C20 unjoined command")
+        _, cmd_res, cmd_handle = driver.call_command(cmd_str, progress_label="WW06 C20 unjoined command")
         reached = barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
         observation["command_handle"] = cmd_handle
         observation["command_launch_outcome"] = (cmd_res or {}).get("outcome")

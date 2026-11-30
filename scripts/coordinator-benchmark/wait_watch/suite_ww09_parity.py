@@ -195,7 +195,7 @@ def run_watch_boundary_case(
         cmd_str = barrier.command_string(relative_to=project_dir, background=True)
         _, _, handle = driver.call_command(
             cmd_str,
-            progress_update=f"- [ ] Run WW09 {case_id} watch parity check",
+            progress_label=f"Run WW09 {case_id} watch parity check",
         )
         barrier.wait_reached(timeout_s=min(10.0, timeout_s), dump_state=driver._dump_state)
         source_obs.record_event("command_launched", handle=handle)

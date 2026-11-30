@@ -381,10 +381,10 @@ class WaitWatchDriver:
             })
         return req, results
 
-    def call_command(self, command: str, *, progress_update: str | None = None) -> tuple[str, dict[str, Any], str]:
+    def call_command(self, command: str, *, progress_label: str | None = None) -> tuple[str, dict[str, Any], str]:
         args: dict[str, Any] = {"command": command}
-        if progress_update:
-            args["progress_update"] = {"content": progress_update}
+        if progress_label:
+            args["progress_update"] = {"replace": [{"label": progress_label}]}
         _, results = self.send_calls(
             [{"name": "command", "args": args}],
             phase="command",
@@ -567,7 +567,7 @@ def run_case(
         cmd_str = barrier.command_string(relative_to=project_dir, background=True)
         command_call_id, cmd_res, handle = driver.call_command(
             cmd_str,
-            progress_update=f"- [ ] Run wait/watch control {case_id}",
+            progress_label=f"Run wait/watch control {case_id}",
         )
         cmd_outcome = (cmd_res or {}).get("outcome")
         source_obs.record_event("command_launched", handle=handle, call_id=command_call_id, outcome=cmd_outcome)

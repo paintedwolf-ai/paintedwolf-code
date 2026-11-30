@@ -322,7 +322,7 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
 
         # Launch primary and sibling barriers.
         seen_handles: set[str] = set()
-        _, cmd_res_a, handle_a = driver.call_command(b_primary.command_string(relative_to=project_dir, background=True), progress_update="- [ ] C02 primary")
+        _, cmd_res_a, handle_a = driver.call_command(b_primary.command_string(relative_to=project_dir, background=True), progress_label="C02 primary")
         if handle_a:
             seen_handles.add(handle_a)
         b_primary.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
@@ -471,7 +471,7 @@ def run_slot_c03(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": submission_id, "text": "Run WW03 C03 watch_match restart."})
         driver = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_path)
 
-        _, _, proc_handle = driver.call_command(barrier.command_string(relative_to=project_dir, background=True), progress_update="- [ ] C03 watch_match")
+        _, _, proc_handle = driver.call_command(barrier.command_string(relative_to=project_dir, background=True), progress_label="C03 watch_match")
         barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
 
         # Register a process_done watch using the exact watch.yaml schema (conditions array, no extra fields).
@@ -879,7 +879,7 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         driver = WaitWatchDriver(app, session_id, rendered_observer=rendered_obs, source_observer=source_obs, timeout_s=timeout_s, sse_path=sse_path)
 
         # 1. Launch live refusal barrier and confirm running via active ping/pong.
-        _, _, handle = driver.call_command(barrier.command_string(relative_to=project_dir, background=True), progress_update="- [ ] C06 live refusal job")
+        _, _, handle = driver.call_command(barrier.command_string(relative_to=project_dir, background=True), progress_label="C06 live refusal job")
         barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
         assertions["live_command_reached_barrier"] = barrier.ping_alive(timeout_s=5.0)
 

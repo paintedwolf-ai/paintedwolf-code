@@ -219,7 +219,7 @@ def run_slot_c07(
 
         # 1. Launch background barrier command.
         cmd_str = barrier.command_string(relative_to=project_dir, background=True)
-        _, cmd_res, cmd_handle = driver.call_command(cmd_str, progress_update="- [ ] Run WW04 C07 barrier")
+        _, cmd_res, cmd_handle = driver.call_command(cmd_str, progress_label="Run WW04 C07 barrier")
         source_obs.record_event("command_launched", handle=cmd_handle, outcome=(cmd_res or {}).get("outcome"))
         barrier.wait_reached(timeout_s=timeout_s, dump_state=driver._dump_state)
 
@@ -371,7 +371,7 @@ def run_slot_c08(
         # Launch two independent barrier jobs (progress_update only on initial command call).
         _, sel_cmd_res, h_sel = driver.call_command(
             b_sel.command_string(relative_to=project_dir, background=True),
-            progress_update="- [ ] C08 selected vs unselected jobs",
+            progress_label="C08 selected vs unselected jobs",
         )
         details["cmd_selected"] = {"handle": h_sel, "outcome": (sel_cmd_res or {}).get("outcome")}
         _, unsel_cmd_res, h_unsel = driver.call_command(
@@ -807,7 +807,7 @@ def run_slot_c12(
         )
 
         # 1. Quoted ampersand must NOT create a background job (initial command initializes progress checklist).
-        _, q_res, q_handle = driver.call_command("printf 'quoted & literal\\n'", progress_update="- [ ] C12 bash command handoff")
+        _, q_res, q_handle = driver.call_command("printf 'quoted & literal\\n'", progress_label="C12 bash command handoff")
         q_parsed = parse_content_json(q_res)
         details["quoted_ampersand"] = {"handle": q_handle, "outcome": (q_res or {}).get("outcome"), "bg_jobs": q_parsed.get("background_jobs")}
         if not q_parsed.get("background_jobs") and (q_res or {}).get("outcome") != "rejected":
