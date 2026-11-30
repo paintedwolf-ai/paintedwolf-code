@@ -146,6 +146,15 @@ def _send_batch_tool_calls(
     return results
 
 
+def _start_slot_progress(app: Any, session_id: str, label: str) -> None:
+    _, result, _ = _send_tool_call(
+        app, session_id, "command",
+        {"command": "true", "progress_update": {"replace": [{"label": label}]}},
+    )
+    if result.get("outcome") != "completed":
+        raise RuntimeError(f"TB05 could not initialize slot progress: {_extract_refusal_code(result) or result.get('outcome')}")
+
+
 def _open_editor_doc(app: Any, project_id: str, root_id: str, rel_path: str, client_id: str) -> dict[str, Any]:
     return app.request(
         f"/v1/projects/{project_id}/editor-documents",
@@ -297,8 +306,6 @@ def _extract_dispatcher_operation(
                     source_op_tool_name = str(s_row[0])
                     if not dispatched_ops:
                         dispatched_ops = [source_op_tool_name]
-    if not dispatched_ops and dispatched_tool in {"code_rewrite", "restore_version"}:
-        dispatched_ops = [dispatched_tool]
     return {
         "call_id": call_id,
         "dispatched_tool": dispatched_tool,
@@ -370,7 +377,7 @@ def _run_e01_slot(
             prompt_text += f"\nInline contents:\n{inline_text}"
             inline_input_verified = inline_text in prompt_text
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": str(uuid.uuid4()), "text": prompt_text})
-        _send_tool_call(app, session_id, "update_progress", {"content": f"## Progress\n- [ ] {slot['slot_id']}\n"})
+        _start_slot_progress(app, session_id, slot["slot_id"])
 
         # For restore_version, create an initial edit in a separate setup step so there is a prior version to restore.
         if route.route_id == "restore_version":
@@ -393,7 +400,7 @@ def _run_e01_slot(
                 session_id,
             )
             app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": str(uuid.uuid4()), "text": prompt_text})
-            _send_tool_call(app, session_id, "update_progress", {"content": f"## Progress\n- [ ] {slot['slot_id']}\n"})
+            _start_slot_progress(app, session_id, slot["slot_id"])
 
         if read_form == "combined_same_response_unseen":
             # Read + write in ONE model response -> write cannot use text first seen in that response.
@@ -567,7 +574,7 @@ def _run_e02_slot(
 
     try:
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": str(uuid.uuid4()), "text": f"TB05 E02 {scenario}"})
-        _send_tool_call(app, session_id, "update_progress", {"content": f"## Progress\n- [ ] {slot['slot_id']}\n"})
+        _start_slot_progress(app, session_id, slot["slot_id"])
         doc = _open_editor_doc(app, project_id, root_id, rel_path, "tb05-window-1")
         _, read_res, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
         init_rev = int(doc.get("revision") or 0)
@@ -708,7 +715,7 @@ def _run_e03_slot(
                 content="top_person\nmid\nbottom\n", session_id=session_id,
             )
             app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": str(uuid.uuid4()), "text": "Edit bottom"})
-            _send_tool_call(app, session_id, "update_progress", {"content": "## Progress\n- [ ] E03 draft\n"})
+            _start_slot_progress(app, session_id, slot["slot_id"])
             _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
             _, write_res, _ = _send_tool_call(
                 app, session_id, "command",
@@ -871,7 +878,7 @@ def _run_e08_slot(
     write_res: dict[str, Any] = {}
     try:
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": str(uuid.uuid4()), "text": f"TB05 E08 {scenario}"})
-        _send_tool_call(app, session_id, "update_progress", {"content": f"## Progress\n- [ ] {slot['slot_id']}\n"})
+        _start_slot_progress(app, session_id, slot["slot_id"])
         _, read_res, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
         _, write_res, _ = _send_tool_call(app, session_id, "command", {"command": edit_cmd}, checkpoint_policy="approve_chat")
     finally:
@@ -926,8 +933,12 @@ def select_slots(
 ) -> list[dict[str, Any]]:
     """Select scheduled TB05 sidecar slots in deterministic ledger order."""
     catalog = build_tb05_slot_catalog()
-    wanted_fams = tuple(families) if families else ALL_FAMILIES
-    wanted_ids = set(slot_ids) if slot_ids else None
+    wanted_fams = tuple(families) if families is not None else ALL_FAMILIES
+    if not wanted_fams or len(wanted_fams) != len(set(wanted_fams)):
+        raise ValueError("select each TB05 family at most once and select at least one")
+    wanted_ids = set(slot_ids) if slot_ids is not None else None
+    if wanted_ids is not None and (not wanted_ids or len(wanted_ids) != len(slot_ids)):
+        raise ValueError("select each TB05 slot at most once and select at least one explicit slot")
     selected: list[dict[str, Any]] = []
     for fam in wanted_fams:
         if fam not in catalog:
@@ -935,6 +946,10 @@ def select_slots(
         for slot in catalog[fam]:
             if wanted_ids is None or slot["slot_id"] in wanted_ids:
                 selected.append(slot)
+    if wanted_ids is not None:
+        unmatched = wanted_ids - {slot["slot_id"] for slot in selected}
+        if unmatched:
+            raise ValueError(f"TB05 slots outside the selected families or unknown: {sorted(unmatched)}")
     return selected
 
 
@@ -998,7 +1013,7 @@ def run_sidecar_batch(
                 receipts.append(rec)
                 _save_json(receipts_dir / f"{slot['slot_id']}.json", rec)
                 if fail_fast and not rec["verdict"]["passed"]:
-                    break
+                    return summarize_batch(receipts, prov=prov, out_dir=out_dir, elapsed_s=time.monotonic() - t_batch)
         finally:
             app.close(cleanup=False)
 
@@ -1038,6 +1053,8 @@ def run_sidecar_batch(
             )
         receipts.append(rec)
         _save_json(receipts_dir / f"{slot['slot_id']}.json", rec)
+        if fail_fast and not rec["verdict"]["passed"]:
+            break
 
     return summarize_batch(receipts, prov=prov, out_dir=out_dir, elapsed_s=time.monotonic() - t_batch)
 
