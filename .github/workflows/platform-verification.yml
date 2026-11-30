@@ -129,6 +129,12 @@ jobs:
           ./task test:digest -- ./internal/portablepython \
             -run '^(TestPY06NativePerfWorkbookMatrix|TestPY10_(PairedBaseline|PerfAndSizeMatrix|StalePairAndHostExtensionRefusal))$' -count=1
 
+      - name: Provision the CPython 3.12 reference environment
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/setup-apt
+        with:
+          packages: python3.12-venv
+
       - name: Replay Portable Python workloads against CPython 3.12
         if: ${{ !cancelled() }}
         timeout-minutes: 10
