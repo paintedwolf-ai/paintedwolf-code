@@ -551,11 +551,17 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		return s.executePipModule(execID, req.Args)
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
+		var help string
+		if len(req.Args) == 0 {
+			help = s.PackageHelp()
+		} else {
+			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "))
+		}
 		return &ToolResponse{
 			ExecutionID:     execID,
 			ExitCode:        0,
 			CleanCompletion: true,
-			Stdout:          s.PackageHelp(),
+			Stdout:          help,
 		}, nil
 	}
 

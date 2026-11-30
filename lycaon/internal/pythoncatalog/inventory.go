@@ -249,6 +249,7 @@ func RenderPackageHelp(manifest ImageManifest) string {
 
 	b.WriteString("\nDiscovery and project-environment routes:\n")
 	b.WriteString("- Read-only inventory: python -m pip list | list --format=json | show NAME | freeze\n")
+	b.WriteString("- Task and import help: python -m portablepython.help QUERY\n")
 	fmt.Fprintf(&b, "- Packages cannot be added to this image; use `%s` or an explicit project interpreter path for system or project environments.\n", ExternalPythonRoute)
 	return b.String()
 }
@@ -292,7 +293,7 @@ func RenderTargetedHelp(manifest ImageManifest, query string) string {
 	hasExamples := !strings.HasPrefix(examples, "No matching on-demand examples")
 
 	if len(matchedDists) == 0 && !hasExamples {
-		return fmt.Sprintf("No matching Portable Python package or example for %q. Run `python -m pip list` for the full inventory.\n", strings.TrimSpace(query))
+		return "No matching Portable Python package or example. Run `python -m pip list` for the full inventory.\n"
 	}
 
 	var b strings.Builder
