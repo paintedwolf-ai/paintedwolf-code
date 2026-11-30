@@ -8,6 +8,7 @@ import (
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
+
 func (h *nativeWASIHost) getFD(fd uint32) (*nativeFD, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -343,16 +343,16 @@ func wasmCountedLoopModule(iters byte) []byte {
 	mod = append(mod, wasmSection(7, exp)...)
 	body := []byte{
 		0x01, 0x01, 0x7f, // 1 local of type i32 (local 0 = counter)
-		0x41, iters,      // i32.const iters
-		0x21, 0x00,       // local.set 0
-		0x03, 0x40,       // loop (void)
-		0x20, 0x00,       // local.get 0
-		0x41, 0x01,       // i32.const 1
-		0x6b,             // i32.sub
-		0x22, 0x00,       // local.tee 0
-		0x0d, 0x00,       // br_if 0 (branch back if counter != 0)
-		0x0b,             // end loop
-		0x0b,             // end func
+		0x41, iters, // i32.const iters
+		0x21, 0x00, // local.set 0
+		0x03, 0x40, // loop (void)
+		0x20, 0x00, // local.get 0
+		0x41, 0x01, // i32.const 1
+		0x6b,       // i32.sub
+		0x22, 0x00, // local.tee 0
+		0x0d, 0x00, // br_if 0 (branch back if counter != 0)
+		0x0b, // end loop
+		0x0b, // end func
 	}
 	code := []byte{0x01}
 	code = append(code, encodeULEB128(uint32(len(body)))...)
@@ -572,8 +572,8 @@ func wasmRecursiveCallsModule() []byte {
 		0x03, 0x40, // loop
 		0x10, 0x01, // call 1 (helper)
 		0x0c, 0x00, // br 0
-		0x0b,       // end loop
-		0x0b,       // end func
+		0x0b, // end loop
+		0x0b, // end func
 	}
 	body1 := []byte{0x00, 0x0b}
 	code := []byte{0x02}

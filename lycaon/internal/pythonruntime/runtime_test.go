@@ -497,7 +497,7 @@ func wasmFreshCounterModule() []byte {
 		0x41, 0x01, // i32.const 1
 		0x6b,       // i32.sub
 		0x10, 0x00, // call 0 (proc_exit)
-		0x0b,       // end
+		0x0b, // end
 	}
 	code := []byte{0x01}
 	code = append(code, encodeULEB128(uint32(len(body)))...)
@@ -521,8 +521,8 @@ func wasmInfiniteLoopModule() []byte {
 		0x00,       // 0 locals
 		0x03, 0x40, // loop (void)
 		0x0c, 0x00, // br 0
-		0x0b,       // end loop
-		0x0b,       // end func
+		0x0b, // end loop
+		0x0b, // end func
 	}
 	code := []byte{0x01}
 	code = append(code, encodeULEB128(uint32(len(body)))...)
@@ -562,14 +562,14 @@ func wasmMemoryGrowAndOOBModule() []byte {
 	exp = append(exp, 0x00, 0x00)
 	mod = append(mod, wasmSection(7, exp)...)
 	body := []byte{
-		0x00,             // 0 locals
-		0x41, 0x08,       // i32.const 8
-		0x40, 0x00,       // memory.grow 0 (fails against 4-page limit -> returns -1)
-		0x1a,             // drop
+		0x00,       // 0 locals
+		0x41, 0x08, // i32.const 8
+		0x40, 0x00, // memory.grow 0 (fails against 4-page limit -> returns -1)
+		0x1a,                   // drop
 		0x41, 0x80, 0x80, 0x14, // i32.const 327680 (5 * 64 KiB)
 		0x28, 0x02, 0x00, // i32.load -> traps out of bounds
-		0x1a,             // drop
-		0x0b,             // end
+		0x1a, // drop
+		0x0b, // end
 	}
 	code := []byte{0x01}
 	code = append(code, encodeULEB128(uint32(len(body)))...)

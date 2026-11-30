@@ -117,16 +117,16 @@ func TestStreamCRemediationCommandEffectsFailClosedProtectedPathsEditorAndEviden
 
 		// (a) Direct Service.ExecuteTool with Policy == nil fails closed.
 		respNilPol, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			ExecutionID:       "exec-http-nil-policy",
-			CallID:            "call-http-nil-policy",
-			SessionID:         "sess-http-fc",
-			Actor:             "agent:coder",
-			View:              "workspace",
-			Mode:              pythonruntime.ModeCode,
-			Code:              `import requests, sys; requests.get(sys.argv[1])`,
-			Args:              []string{srv.URL + "/probe"},
-			HTTP: portablepython.HTTPRequestOptions{AllowLoopbackHTTP: true},
-			Policy:            nil,
+			ExecutionID: "exec-http-nil-policy",
+			CallID:      "call-http-nil-policy",
+			SessionID:   "sess-http-fc",
+			Actor:       "agent:coder",
+			View:        "workspace",
+			Mode:        pythonruntime.ModeCode,
+			Code:        `import requests, sys; requests.get(sys.argv[1])`,
+			Args:        []string{srv.URL + "/probe"},
+			HTTP:        portablepython.HTTPRequestOptions{AllowLoopbackHTTP: true},
+			Policy:      nil,
 		})
 		testutil.FailErr(t, "execute http with nil policy", err)
 		if respNilPol.CleanCompletion || respNilPol.Stop == nil || respNilPol.Stop.Code != pythonruntime.StopEffectNotAllowed {

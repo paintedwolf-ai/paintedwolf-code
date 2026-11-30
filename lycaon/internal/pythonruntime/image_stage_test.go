@@ -123,11 +123,11 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 	manSHA := sha256Hex(manBytes)
 
 	archiveBytes := buildImageArchiveTarGz(t, map[string][]byte{
-		"image/bin/python.wasm":                                wasmBytes,
-		"image/lib/site.py":                                    siteBytes,
-		"image/packages/mod.py":                                pkgBytes,
-		"image/packages/__pycache__/mod.cpython-312.pyc":       validPyc,
-		"image/image-manifest.json":                            manBytes,
+		"image/bin/python.wasm":                          wasmBytes,
+		"image/lib/site.py":                              siteBytes,
+		"image/packages/mod.py":                          pkgBytes,
+		"image/packages/__pycache__/mod.cpython-312.pyc": validPyc,
+		"image/image-manifest.json":                      manBytes,
 	})
 	devDir := filepath.Join(work, "dev-artifacts")
 	if err := os.MkdirAll(filepath.Join(devDir, "PY08", "image"), 0o755); err != nil {

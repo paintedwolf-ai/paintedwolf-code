@@ -735,19 +735,19 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	}
 
 	resp := &ToolResponse{
-		ExecutionID:       res.ExecutionID,
-		Backend:           res.Backend,
-		EngineTag:         res.EngineTag,
-		ExitCode:          res.ExitCode,
-		CleanCompletion:   res.CleanCompletion,
-		Stdout:            stdoutBuf.String(),
-		Stderr:            stderrOut,
+		ExecutionID:        res.ExecutionID,
+		Backend:            res.Backend,
+		EngineTag:          res.EngineTag,
+		ExitCode:           res.ExitCode,
+		CleanCompletion:    res.CleanCompletion,
+		Stdout:             stdoutBuf.String(),
+		Stderr:             stderrOut,
 		Stop:               res.Stop,
 		Settlement:         res.Settlement,
 		RuntimeDiagnostics: res.Diagnostics,
 		Usage:              res.Usage,
-		AdmissionEvidence: memAdm,
-		DocumentEvidence:  memDoc,
+		AdmissionEvidence:  memAdm,
+		DocumentEvidence:   memDoc,
 	}
 	s.finalizeResponse(ctx, req, resp, memAdm, memDoc)
 	return resp, nil

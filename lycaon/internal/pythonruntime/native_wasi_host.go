@@ -36,11 +36,11 @@ const (
 
 // WASI preview1 filetype constants.
 const (
-	wasiFiletypeUnknown          byte = 0
-	wasiFiletypeCharacterDevice  byte = 2
-	wasiFiletypeDirectory        byte = 3
-	wasiFiletypeRegularFile      byte = 4
-	wasiFiletypeSymbolicLink     byte = 7
+	wasiFiletypeUnknown         byte = 0
+	wasiFiletypeCharacterDevice byte = 2
+	wasiFiletypeDirectory       byte = 3
+	wasiFiletypeRegularFile     byte = 4
+	wasiFiletypeSymbolicLink    byte = 7
 )
 
 // WASI preview1 open flags (oflags) and fd flags.

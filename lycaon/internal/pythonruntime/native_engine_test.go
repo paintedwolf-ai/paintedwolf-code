@@ -349,7 +349,9 @@ func TestVerifyNativeEngineHandshakeFailClosed(t *testing.T) {
 		{
 			name:      "image metered wasm skew",
 			wantStage: "metered_wasm",
-			mutate:    func(_ *NativeEngineIdentity, im *ImageManifest) { im.Interpreter.MeteredWasmSHA256 = strings.Repeat("e", 64) },
+			mutate: func(_ *NativeEngineIdentity, im *ImageManifest) {
+				im.Interpreter.MeteredWasmSHA256 = strings.Repeat("e", 64)
+			},
 		},
 	}
 

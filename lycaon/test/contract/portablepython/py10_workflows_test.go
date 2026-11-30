@@ -861,12 +861,12 @@ func TestPY10_AuthoritySettlementCancelAndLimits(t *testing.T) {
 		}
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			ExecutionID:  "py10-unsaved-draft",
-			CallID:       "py10-unsaved-draft-call",
-			SessionID:    "py10-controls",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py10-unsaved-draft",
+			CallID:      "py10-unsaved-draft-call",
+			SessionID:   "py10-controls",
+			Actor:       "coordinator",
+			View:        "primary",
+			Surface:     "implement_investigate",
 			RawArgs: map[string]any{"code": `
 import json
 from openpyxl import Workbook
