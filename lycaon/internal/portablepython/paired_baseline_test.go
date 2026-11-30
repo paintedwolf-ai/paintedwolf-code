@@ -255,7 +255,6 @@ func TestPY10_PairedBaseline(t *testing.T) {
 		t.Fatalf("read workbook.py fixture: %v", err)
 	}
 
-
 	catalog := map[string]pairedWorkload{
 		"pass_noop": {
 			name:    "pass_noop",
