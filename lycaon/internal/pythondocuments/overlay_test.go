@@ -209,7 +209,7 @@ func TestBOMCRLFAndBinaryFidelity(t *testing.T) {
 	if !bytes.Equal(gotBin, binData) {
 		t.Fatalf("binary read mismatch: got %x, want %x", gotBin, binData)
 	}
-	if pos, errno := f2.Seek(0, io.SeekEnd); errno != pythonruntime.ErrnoSuccess || pos != int64(len(binData)) {
+	if pos, errno := f2.SeekGuest(0, io.SeekEnd); errno != pythonruntime.ErrnoSuccess || pos != int64(len(binData)) {
 		t.Fatalf("Seek end = (%d, %s)", pos, errno)
 	}
 	extra := []byte{0xDE, 0xAD, 0xBE, 0xEF}
@@ -346,7 +346,7 @@ func TestOpenAppendTruncateSeekAndClosedHandleErrors(t *testing.T) {
 	if _, errno := f.Write([]byte("two\n")); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Write append: %s", errno)
 	}
-	if _, errno := f.Seek(0, io.SeekStart); errno != pythonruntime.ErrnoSuccess {
+	if _, errno := f.SeekGuest(0, io.SeekStart); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Seek start: %s", errno)
 	}
 	if got := readAllGuest(t, f); string(got) != "one\ntwo\n" {
@@ -355,7 +355,7 @@ func TestOpenAppendTruncateSeekAndClosedHandleErrors(t *testing.T) {
 	if errno := f.Truncate(3); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Truncate(3): %s", errno)
 	}
-	if _, errno := f.Seek(0, io.SeekStart); errno != pythonruntime.ErrnoSuccess {
+	if _, errno := f.SeekGuest(0, io.SeekStart); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Seek start after truncate: %s", errno)
 	}
 	if got := readAllGuest(t, f); string(got) != "one" {
@@ -422,7 +422,7 @@ func TestBytesDeliveredToGuestSemanticsAndParentOperationID(t *testing.T) {
 	}
 	two := make([]byte, 2)
 	_, _ = f2.Read(two) // [0,2)
-	_, _ = f2.Seek(10, io.SeekStart)
+	_, _ = f2.SeekGuest(10, io.SeekStart)
 	three := make([]byte, 3)
 	_, _ = f2.Read(three) // [10,13)
 	_ = f2.Close()

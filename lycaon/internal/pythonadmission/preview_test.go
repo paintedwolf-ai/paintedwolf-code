@@ -32,7 +32,7 @@ func (f *memGuestFile) Read(p []byte) (int, pythonruntime.Errno) {
 }
 
 func (f *memGuestFile) Write(_ []byte) (int, pythonruntime.Errno) { return 0, pythonruntime.ErrnoEROFS }
-func (f *memGuestFile) Seek(off int64, _ int) (int64, pythonruntime.Errno) {
+func (f *memGuestFile) SeekGuest(off int64, _ int) (int64, pythonruntime.Errno) {
 	f.pos = int(off)
 	return int64(f.pos), pythonruntime.ErrnoSuccess
 }
