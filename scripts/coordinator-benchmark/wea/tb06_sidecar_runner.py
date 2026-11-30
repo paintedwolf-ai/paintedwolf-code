@@ -279,25 +279,9 @@ def _extract_attached_root_id(
     return ""
 
 
-def _complete_progress(app: Any, session_id: str, prog_res: dict[str, Any], done_content: str) -> None:
-    """Mark the active progress checklist complete so the host allows turn settlement to idle."""
-    args: dict[str, Any] = {"content": done_content}
-    raw = str(prog_res.get("content") or "")
-    for line in raw.splitlines():
-        line = line.strip()
-        if line.startswith("{") and line.endswith("}"):
-            try:
-                parsed = json.loads(line)
-                if isinstance(parsed, dict):
-                    snap = parsed.get("snapshot") if isinstance(parsed.get("snapshot"), dict) else parsed
-                    if snap.get("revision"):
-                        args["expected_revision"] = snap["revision"]
-                    if snap.get("item_ids"):
-                        args["item_ids"] = snap["item_ids"]
-                    break
-            except Exception:
-                pass
-    _send_tool_call(app, session_id, "update_progress", args)
+def _complete_progress(app: Any, session_id: str, label: str) -> None:
+    """Mark the active fixture step complete so the turn can settle to idle."""
+    _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label, "state": "done"}]})
 
 
 def _finish_turn_text(app: Any, session_id: str, text: str = "Done.") -> None:
@@ -324,11 +308,12 @@ def _run_agent_edit_turn(
         {"operation_id": str(uuid.uuid4()), "text": prompt_text},
     )
     msg_id = str(prompt_resp.get("message_id") or prompt_resp.get("id") or "")
-    _, prog_res, _ = _send_tool_call(
+    label = f"Read and edit {rel_path}"
+    _send_tool_call(
         app,
         session_id,
         "update_progress",
-        {"content": f"## Progress\n- [ ] Read and edit {rel_path}\n"},
+        {"replace": [{"label": label}]},
     )
     _, read_res, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
     _, write_res, _ = _send_tool_call(
@@ -337,7 +322,7 @@ def _run_agent_edit_turn(
         "command",
         {"command": f"edit --path {rel_path} --old-string {old_str} --new-string {new_str}"},
     )
-    _complete_progress(app, session_id, prog_res, f"## Progress\n- [x] Read and edit {rel_path}\n")
+    _complete_progress(app, session_id, label)
     _finish_turn_text(app, session_id)
     if not msg_id:
         st_m, msgs_resp = _http_call(app, f"/v1/sessions/{session_id}/messages", method="GET")
@@ -848,11 +833,12 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                     f"/v1/sessions/{session_id}/prompts",
                     {"operation_id": str(uuid.uuid4()), "text": "Update target.txt via genuine shell command."},
                 )
-                _, prog_res, _ = _send_tool_call(
+                label = "Update target.txt via shell command"
+                _send_tool_call(
                     app,
                     session_id,
                     "update_progress",
-                    {"content": "## Progress\n- [ ] Update target.txt via shell command\n"},
+                    {"replace": [{"label": label}]},
                 )
                 _, cmd_res, _ = _send_tool_call(
                     app,
@@ -861,7 +847,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                     {"command": shell_cmd},
                     checkpoint_policy="approve_once",
                 )
-                _complete_progress(app, session_id, prog_res, "## Progress\n- [x] Update target.txt via shell command\n")
+                _complete_progress(app, session_id, label)
                 _finish_turn_text(app, session_id)
                 typed_result.update({
                     "shell_command": shell_cmd,

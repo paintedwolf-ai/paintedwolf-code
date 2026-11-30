@@ -24,7 +24,7 @@ LATER = "later human line\n"
 def exercise_landed_history(app, project, session_id, project_id, root_id, variant, prompt, *, capture):
     db = app.directory / "store.db"
     path = project / TARGET
-    progress = f"## Progress\n- [ ] Land the worker edit to {TARGET}\n"
+    progress = f"Land the worker edit to {TARGET}"
     prompts = f"/v1/sessions/{session_id}/prompts"
     messages = f"/v1/sessions/{session_id}/messages"
     rewind = f"/v1/sessions/{session_id}/rewind"
@@ -36,7 +36,7 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
     baseline = next((row for row in versions if row["content_sha256"] == baseline_sha and row["root_id"] == root_id), {})
     app.request(prompts, {"operation_id": str(uuid4()), "text": prompt})
     capture(_wait_pending(app, session_id))
-    _, progress_result, _ = _send_tool_call(app, session_id, "update_progress", {"content": progress})
+    _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": progress}]})
     worker = _run_write_worker_edit(
         app, db, session_id, goal=f"Edit {TARGET}", scope_paths=[TARGET], worker_name="tb10-history",
         commands=[f"cat {TARGET}", f"edit --path {TARGET} --old-string 'pre-landing line' --new-string 'worker landed line'"],
@@ -50,7 +50,7 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
     before_landing = hash_file(path)["sha256"]
     _, promotion, request = _send_tool_call(app, session_id, "promote_overlay", {"overlay_id": handle})
     capture(request)
-    _complete_progress(app, session_id, progress_result, progress.replace("[ ]", "[x]"))
+    _complete_progress(app, session_id, progress)
     _finish_turn_text(app, session_id)
     anchor = next((msg["id"] for msg in app.request(messages).get("messages", [])
                    if msg.get("role") == "user" and msg.get("content") == prompt), "")
