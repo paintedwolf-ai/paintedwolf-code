@@ -1151,6 +1151,14 @@ def run_linux_tauri_native(
                 time.sleep(2.0)
                 _capture_x11_window_png(xid, out / "linux-native-den-tauri-project.png")
             if open_session_hint:
+                compact_sidebar = _activate_atspi_button(proc.pid, "Widen window to restore sidebar", invoke=False)
+                if compact_sidebar.get("found") and shutil.which("xdotool"):
+                    resize = subprocess.run(
+                        ["xdotool", "windowsize", "--sync", str(xid), "1720", "1000"],
+                        capture_output=True, text=True, check=False, timeout=10,
+                    )
+                    navigation_events.append({"step": "restore_navigation_sidebar", "sent": resize.returncode == 0})
+                    time.sleep(1.0)
                 sess_hints = [f"TB10 {open_session_hint}"]
                 sess_match = _activate_atspi_match(proc.pid, sess_hints, invoke=True)
                 navigation_events.append({"step": "open_session", **sess_match})
