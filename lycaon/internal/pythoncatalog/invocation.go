@@ -156,42 +156,44 @@ func ParsePythonCommandLine(argv []string) (ParsedCommandLine, error) {
 		return ParsedCommandLine{}, fmt.Errorf("unsupported interpreter command %q (expected python or python3)", exe)
 	}
 	out := ParsedCommandLine{Executable: exe}
-	for i := 1; i < len(argv); i++ {
-		tok := argv[i]
+	pending := argv[1:]
+	for len(pending) > 0 {
+		tok := pending[0]
+		pending = pending[1:]
 		if tok == "-" {
 			out.Mode = ModeStdin
 			out.Target = "-"
-			out.Argv = append([]string(nil), argv[i+1:]...)
+			out.Argv = append([]string(nil), pending...)
 			return out, nil
 		}
 		if tok == "-c" {
-			if i+1 >= len(argv) {
+			if len(pending) == 0 {
 				return ParsedCommandLine{}, fmt.Errorf("%s: option -c requires an argument", exe)
 			}
 			out.Mode = ModeCode
-			out.Target = argv[i+1]
-			out.Argv = append([]string(nil), argv[i+2:]...)
+			out.Target = pending[0]
+			out.Argv = append([]string(nil), pending[1:]...)
 			return out, nil
 		}
 		if strings.HasPrefix(tok, "-c") && len(tok) > 2 {
 			out.Mode = ModeCode
 			out.Target = tok[2:]
-			out.Argv = append([]string(nil), argv[i+1:]...)
+			out.Argv = append([]string(nil), pending...)
 			return out, nil
 		}
 		if tok == "-m" {
-			if i+1 >= len(argv) {
+			if len(pending) == 0 {
 				return ParsedCommandLine{}, fmt.Errorf("%s: option -m requires an argument", exe)
 			}
 			out.Mode = ModeModule
-			out.Target = argv[i+1]
-			out.Argv = append([]string(nil), argv[i+2:]...)
+			out.Target = pending[0]
+			out.Argv = append([]string(nil), pending[1:]...)
 			return out, nil
 		}
 		if strings.HasPrefix(tok, "-m") && len(tok) > 2 {
 			out.Mode = ModeModule
 			out.Target = tok[2:]
-			out.Argv = append([]string(nil), argv[i+1:]...)
+			out.Argv = append([]string(nil), pending...)
 			return out, nil
 		}
 		if tok == "-V" || tok == "--version" {
@@ -207,11 +209,11 @@ func ParsePythonCommandLine(argv []string) (ParsedCommandLine, error) {
 			continue
 		}
 		if supportedInterpreterValueFlags[tok] {
-			if i+1 >= len(argv) {
+			if len(pending) == 0 {
 				return ParsedCommandLine{}, fmt.Errorf("%s: option %s requires an argument", exe, tok)
 			}
-			out.Flags = append(out.Flags, tok, argv[i+1])
-			i++
+			out.Flags = append(out.Flags, tok, pending[0])
+			pending = pending[1:]
 			continue
 		}
 		if strings.HasPrefix(tok, "-") {
@@ -219,7 +221,7 @@ func ParsePythonCommandLine(argv []string) (ParsedCommandLine, error) {
 		}
 		out.Mode = ModeScript
 		out.Target = tok
-		out.Argv = append([]string(nil), argv[i+1:]...)
+		out.Argv = append([]string(nil), pending...)
 		return out, nil
 	}
 	// No script or -c/-m operand: read program from stdin.
