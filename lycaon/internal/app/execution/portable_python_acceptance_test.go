@@ -231,7 +231,7 @@ func TestInstalledSessionAcceptanceSuite(t *testing.T) {
 
 	// 5. Per-call /tmp scratch isolation + orphaned scratch recovery on restart.
 	t.Run("per-call /tmp isolation and orphaned scratch cleanup on restart", func(t *testing.T) {
-		checkInstalledScratchIsolation(t, ctx, rt)
+		checkInstalledScratchIsolation(t, ctx, rt, cfgDir)
 	})
 
 	// 6. Held approval (approved once delivers 1 body; declined once delivers 0 bodies).
@@ -419,7 +419,7 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 	}
 }
 
-func checkInstalledScratchIsolation(t *testing.T, ctx context.Context, rt execution.Runtime) {
+func checkInstalledScratchIsolation(t *testing.T, ctx context.Context, rt execution.Runtime, cfgDir string) {
 	t.Helper()
 	wsDir := t.TempDir()
 	r1 := runInstalledPython(t, ctx, rt, map[string]any{
