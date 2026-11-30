@@ -131,7 +131,6 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 	decoder := newOutputDecoder(req)
 	decoder.provider, decoder.model = p.id, model
 	sawOutput := false
-	var repetition proseRepetition
 	send := func(chunk modelcall.StreamChunk) bool {
 		chunk.ProviderID, chunk.Model = p.id, model
 		return sendGenerationChunk(ctx, out, chunk)
@@ -157,9 +156,6 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 			return settlement
 		}
 		text, err := decoder.step(result.Progress.Token, result.Text)
-		if err == nil && !decoder.schema && !decoder.inCall && !decoder.channel && repetition.repeated(result.Progress.Token, text) {
-			err = decoder.protocolError("repeated_prose")
-		}
 		if err != nil {
 			send(modelcall.StreamChunk{Err: err, Done: true, FinishReason: "invalid_output", Usage: usage})
 			settlement.outcome = "invalid_output"
