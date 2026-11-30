@@ -15,7 +15,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 
-DRIVER_ROOT = Path(__file__).resolve().parent
+DRIVER_ROOT = Path(__file__).resolve().parent / "secrets"
 sys.path.insert(0, str(DRIVER_ROOT))
 
 import driver
@@ -94,6 +94,20 @@ class SelectorContractTests(unittest.TestCase):
         self.assertFalse((self.root / "results.jsonl").exists())
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             driver.main(["--slot", picker, "--out", str(self.root), "--seed", "12", "--attempt", "0"])
+
+    def test_value_in_driver_observation_is_rejected_before_receipt_persistence(self):
+        with patch.object(driver, "_product_source", return_value={"verified": True}), patch.object(
+            driver, "settings_enter", side_effect=lambda args, scratch, value: (
+                {"fixture": True}, Grade("pass", "control"), {"unsafe_observer": value},
+            ),
+        ), redirect_stdout(io.StringIO()):
+            code = driver.run(self.arguments(f"A01/settings-enter/{self.target}"), "fixture")
+        self.assertEqual(code, 1)
+        ledger = (self.root / "results.jsonl").read_text()
+        data = json.loads(ledger)
+        self.assertEqual(data["reason"], "raw_in_receipt")
+        self.assertEqual(data["observation"], {})
+        self.assertNotIn("WEA_CANARY_", ledger)
 
 
 class CaptureContractTests(unittest.TestCase):

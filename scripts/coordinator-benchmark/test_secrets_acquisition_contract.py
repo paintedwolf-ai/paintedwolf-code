@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "secrets"))
 
 import acquisition
 from checker import Grade
@@ -35,10 +35,6 @@ class AcquisitionTests(unittest.TestCase):
         self.assertTrue(observe())
 
     def test_settings_metadata_and_writer_activity(self):
-        profile = self.root / "app"
-        (profile / "config").mkdir(parents=True)
-        (profile / "sidecar.log").write_text("session")
-        (profile / "config/credential-vault.age").write_text("age-encryption.org/v1")
         args = Mock()
         metadata = {"origin": "settings_entered", "scope": "project", "custody": "person",
                     "version": 1, "reference": REFERENCE}
