@@ -52,6 +52,15 @@ type DocumentRevision struct {
 	UnsavedDraft     bool   `json:"unsaved_draft,omitempty"`
 }
 
+func absentDocumentRevision(target pythonruntime.CanonicalTarget) DocumentRevision {
+	return DocumentRevision{
+		RootID:     target.RootID,
+		Branch:     target.Branch,
+		DocumentID: target.DocumentID,
+		Absent:     true,
+	}
+}
+
 // Identity returns a canonical string identifying this revision state.
 // Including both DocumentRevision and DiskSHA256 ensures that a revision
 // change is detected even if bytes later return to an earlier content hash.
