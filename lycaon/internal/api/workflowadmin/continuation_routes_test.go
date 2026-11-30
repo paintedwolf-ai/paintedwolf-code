@@ -74,4 +74,12 @@ func TestWorkflowActionsReturnTheirOwnContinuation(t *testing.T) {
 	check(run, wire.ContinuationActionFeedback, wire.ContinuationStateHeld, wire.ContinuationStateContinued)
 	run = post(path+"/decisions/confirm", fmt.Sprintf(`{"choice":"yes","expected_revision":%d}`, run.Revision), http.StatusOK)
 	check(run, wire.ContinuationActionFeedback, wire.ContinuationStateFinished)
+	if run.Status != wire.WorkflowRunStatusComplete {
+		t.Fatalf("terminal decision returned workflow status %s", run.Status)
+	}
+	for _, wake := range outcomes.Wakes.Snapshot() {
+		if wake.ContinuationID == run.ContinuationID {
+			t.Fatalf("terminal decision attempted to wake the coordinator: %+v", wake)
+		}
+	}
 }

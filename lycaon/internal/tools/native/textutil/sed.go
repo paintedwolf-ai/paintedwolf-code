@@ -128,6 +128,7 @@ func (r *sedRun) execute(script commandmode.SedSource) error {
 		return r.stream(sources)
 	}
 	r.stdin = commandprogram.NewInputProjection(inv.ctx, inv.streams.Input, inv.ports.Memory)
+	defer r.stdin.Close()
 	err = r.stream(sources)
 	if err == nil {
 		err = inv.out.Flush()

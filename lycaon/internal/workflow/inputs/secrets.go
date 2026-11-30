@@ -139,6 +139,5 @@ func (m *Asks) ResolveUserSecret(
 	}
 	m.Cards.PersistCoordinatorAskAnswer(ctx, sessionID, answered)
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, result.Reference, answerer.ID)
-	m.Feedback.NotifyResolved(ctx, sessionID, runID, phaseID, result.Reference)
-	return m.Phases.TryAutoAdvance(runstate.WithExpectedRevision(ctx, stamped.Revision), runID)
+	return m.Feedback.advanceAfterFeedback(ctx, stamped, phaseID, result.Reference)
 }
