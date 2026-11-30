@@ -172,7 +172,9 @@ func (r Request) Status(tool string) Status {
 		return Callable
 	}
 	if r.plan.Deferred(tool) && slices.Contains(r.offered, LoaderTool) {
-		return Loadable
+		if schema, ok := r.ToolSchema(LoaderTool); !ok || toolschema.SchemaAdmitsStringValue(schema, "need", tool) {
+			return Loadable
+		}
 	}
 	return Absent
 }
@@ -369,19 +371,20 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 		}
 		return []Call{call}, true
 	case Loadable:
+		load := Load(call.Tool)
 		if call.Program != "" {
-			return []Call{Load(call.Tool), call}, true
+			return []Call{load, call}, true
 		}
 		if hasSchema {
 			if !callArgsAdmitted(r, "", call.Tool, canonicalMap(call.Args)) {
 				return nil, false
 			}
-			return []Call{Load(call.Tool), call}, true
+			return []Call{load, call}, true
 		}
 		if len(call.Args) > 0 {
-			return []Call{Load(call.Tool)}, true
+			return []Call{load}, true
 		}
-		return []Call{Load(call.Tool), call}, true
+		return []Call{load, call}, true
 	default:
 		return nil, false
 	}

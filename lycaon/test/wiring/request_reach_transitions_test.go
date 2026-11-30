@@ -363,7 +363,7 @@ func verifyAskUpgradeInvariants(
 	return out
 }
 
-// Ask requests expose the read-only command schema, offer task only for read-only
+// Ask requests expose read-only command and Python, offer task only for read-only
 // agents, and project ask_user without secret responses.
 func TestAskModeProjectedRequests(t *testing.T) {
 	oracle := newReachOracle(t)
@@ -390,6 +390,18 @@ func TestAskModeProjectedRequests(t *testing.T) {
 	reqs := conversationRequests(rec)
 	if len(reqs) < 2 {
 		t.Fatalf("expected >= 2 requests in the Ask turn, got %d", len(reqs))
+	}
+	for _, req := range reqs {
+		pythonSchema, hasPython := toolMetaSchemaInRequest(req, "python")
+		if !hasPython {
+			t.Fatal("Ask request omitted read-only Python")
+		}
+		pythonFields := argFields(pythonSchema)
+		for _, field := range []string{"code", "script", "module", "cwd", "args"} {
+			if !pythonFields[field] {
+				t.Fatalf("Ask request omitted python.%s", field)
+			}
+		}
 	}
 	postLoadReq := reqs[len(reqs)-1]
 	commandSchema, hasCommand := toolMetaSchemaInRequest(postLoadReq, "command")

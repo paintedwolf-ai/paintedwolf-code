@@ -50,7 +50,8 @@ def sources(root, paths):
 
 
 def requirement_files(root, suites):
-    return [REQUIREMENTS, *(Path(root) / suite["requirements"] for suite in suites.values() if suite.get("requirements"))]
+    requirements = [Path(root) / suite["requirements"] for suite in suites.values() if suite.get("requirements")]
+    return list(dict.fromkeys([REQUIREMENTS, *requirements]))
 
 
 def environment(work, tools, files):

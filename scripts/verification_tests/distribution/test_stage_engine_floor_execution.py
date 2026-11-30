@@ -15,6 +15,8 @@ GO_STUB = r"""#!{python}
 import json, os, pathlib, sys
 args = sys.argv[1:]
 if args[0] == "run":
+    if "./cmd/portable-python-artifact" in args and os.environ.get("STAGE_TEST_NO_PYTHON_IDENTITY"):
+        sys.exit(0)
     print("aWRlbnRpdHk=")
     sys.exit(0)
 assert args[0] == "build", args
@@ -52,6 +54,14 @@ class StageEngineFloorTests(unittest.TestCase):
             home = work / "home"
             home.mkdir()
             (fixture / "scripts" / "generation").mkdir(parents=True)
+            python_stager = fixture / "scripts" / "portable-python" / "stage-bundled.sh"
+            python_stager.parent.mkdir()
+            python_stager.write_text(
+                'set -eu\n'
+                '[[ "$1" == --root && "$3" == --target && "$4" == aarch64-apple-darwin ]]\n'
+                '[[ "$5" == --require-engine && "$6" == --require-image ]]\n'
+                'mkdir -p "$2/portable-python"\n'
+            )
             shutil.copy2(ROOT / "scripts" / "stage-engine.sh", fixture / "scripts" / "stage-engine.sh")
             for name in (*STUBBED_SCRIPTS, "gitengine-fetch.sh"):
                 (fixture / "scripts" / name).write_text("")
@@ -71,8 +81,13 @@ class StageEngineFloorTests(unittest.TestCase):
             env = {key: value for key, value in os.environ.items()
                    if key not in {"MACOSX_DEPLOYMENT_TARGET", "CGO_ENABLED", "LYCAON_OPENGREP_CANDIDATE"}}
             env.update(HOME=str(home), PATH=str(tools) + os.pathsep + env["PATH"], STAGE_TEST_BUILDS=str(builds))
-            result = subprocess.run(["bash", str(fixture / "scripts" / "stage-engine.sh"), "--release"],
-                                    env=env, capture_output=True, text=True)
+            command = ["bash", str(fixture / "scripts" / "stage-engine.sh"), "--release"]
+            missing_identity = subprocess.run(command, env={**env, "STAGE_TEST_NO_PYTHON_IDENTITY": "1"},
+                                              capture_output=True, text=True)
+            self.assertNotEqual(missing_identity.returncode, 0)
+            self.assertIn("Portable Python produced no build identity", missing_identity.stderr)
+            self.assertFalse(builds.exists())
+            result = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             recorded = [json.loads(line) for line in builds.read_text().splitlines()]
             self.assertEqual([build["package"] for build in recorded], ["./cmd/lycaon", "./cmd/pw-logs"])
@@ -81,9 +96,12 @@ class StageEngineFloorTests(unittest.TestCase):
                     self.assertEqual(build["deployment_target"], "13.7")
                     self.assertEqual(build["cgo"], "1")
                     self.assertIn("-trimpath", build["args"])
+                    flags = next(arg for arg in build["args"] if arg.startswith("-ldflags="))
+                    self.assertIn("internal/pythonruntime.engineBuildIdentityBase64=aWRlbnRpdHk=", flags)
             self.assertFalse((home / ".config" / "paintedwolf").exists())
             self.assertTrue((home / ".config" / "paintedwolf-dev" / "browser-cache").is_dir())
             self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/browser/chrome-headless-shell").is_file())
+            self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/portable-python").is_dir())
             self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/decide/models/model@rev/.complete").is_file())
 
     def test_verify_bundle_does_not_create_release_config_dir_in_caller_home(self):

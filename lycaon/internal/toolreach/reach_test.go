@@ -41,6 +41,28 @@ func TestSequenceLoadsADeferredTargetFirst(t *testing.T) {
 	}
 }
 
+func TestDeferredReachFollowsTheProjectedLoader(t *testing.T) {
+	plan := toolsurface.Compile([]string{LoaderTool}, []string{"ask_user", "command", "python"})
+	projected := map[string]map[string]any{
+		LoaderTool: {"properties": map[string]any{
+			"need": map[string]any{"type": "string", "enum": []string{"python"}},
+		}},
+	}
+	request := Freeze([]string{LoaderTool}, plan).WithSchemas(projected)
+	for _, tool := range []string{"ask_user", "command", "python"} {
+		want := Absent
+		if tool == "python" {
+			want = Loadable
+		}
+		if got := request.Status(tool); got != want {
+			t.Errorf("Status(%q) = %v, want %v", tool, got, want)
+		}
+		if _, ok := request.Sequence(t.Context(), Load(tool)); ok != (want == Loadable) {
+			t.Errorf("Sequence(%q) admitted = %v, want %v", tool, ok, want == Loadable)
+		}
+	}
+}
+
 func TestCallTextShowsNestedArgumentsAndPartialCalls(t *testing.T) {
 	call := Call{Tool: "command", Partial: true, Args: map[string]any{
 		"capability_request": map[string]any{"read_path": "/supplied"},
