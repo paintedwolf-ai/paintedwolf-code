@@ -513,6 +513,7 @@ def _query_file_versions_with_effects_ro(
     *,
     branch_id: str | None = None,
     job_id: str | None = None,
+    root_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Read source_versions + source_operations + latest source_effects id for rel_path via `?mode=ro`."""
     if not db_path.is_file():
@@ -525,6 +526,9 @@ def _query_file_versions_with_effects_ro(
     if job_id is not None:
         clauses.append("o.job_id = ?")
         params.append(job_id)
+    if root_id is not None:
+        clauses.append("v.root_id = ?")
+        params.append(root_id)
     sql = f"""
         SELECT v.id AS version_id, v.file_id, v.root_id, v.path, v.state, v.content_sha256,
                v.seq, o.id AS operation_id, o.branch_id, o.origin, o.job_id, o.cause,
@@ -585,12 +589,15 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             f"/v1/sessions/{session_id}/prompts",
             {"operation_id": str(uuid.uuid4()), "text": prompt_text},
         )
-        _send_tool_call(
+        _, progress, _ = _send_tool_call(
             app,
             session_id,
             "update_progress",
-            {"content": f"## Progress\n- [ ] Execute {slot.slot_id}\n"},
+            {"replace": [{"label": f"Execute {slot.slot_id}"}]},
         )
+        if progress.get("outcome") != "completed":
+            _finish_session(app, session_id)
+            raise RuntimeError(f"Coordinator progress rejected: {_extract_refusal_code(progress)}")
 
     def _run_external_reconciled_edit(new_text: str) -> dict[str, Any]:
         # Open editor document first so target.txt is tracked at pre_sha, then mutate on disk and observe.
@@ -889,7 +896,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     post_disk_sha = str(hash_file(active_root / "target.txt").get("sha256") or "")
 
     job_id = str((worker_run or {}).get("job_id") or "")
-    trunk_versions = _query_file_versions_with_effects_ro(db_path, project_id, "target.txt", branch_id="")
+    trunk_versions = _query_file_versions_with_effects_ro(db_path, project_id, "target.txt", branch_id="", root_id=active_root_id)
     worker_versions = (
         _query_file_versions_with_effects_ro(db_path, project_id, "target.txt", branch_id=job_id)
         if job_id
@@ -913,6 +920,8 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         if branch == "worker_branch":
             if not job_id or not worker_latest.get("version_id") or worker_latest.get("branch_id") != job_id:
                 failures.append("e04_worker_branch_missing")
+            elif worker_latest.get("content_sha256") != expected_worker_sha:
+                failures.append("e04_worker_branch_hash_mismatch")
 
     elif author == "agent":
         if branch == "worker_branch":
@@ -1000,7 +1009,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             if "target.txt" not in prev_excerpt:
                 failures.append("e04_worker_command_overlay_missing")
             w_sha = str(typed_result.get("worker_source_read_sha256") or "")
-            if w_sha and w_sha != expected_worker_sha:
+            if typed_result.get("worker_source_read_status") != 200 or w_sha != expected_worker_sha:
                 failures.append("e04_worker_command_bytes_mismatch")
             if worker_latest:
                 if worker_latest.get("branch_id") != job_id:
@@ -1031,6 +1040,8 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         if branch == "worker_branch":
             if not job_id or not worker_latest.get("version_id") or worker_latest.get("branch_id") != job_id:
                 failures.append("e04_worker_branch_missing")
+            elif worker_latest.get("content_sha256") != expected_worker_sha:
+                failures.append("e04_worker_branch_hash_mismatch")
 
     latest = worker_latest if (author == "worker" or (branch == "worker_branch" and author in {"agent", "command"})) else target_latest
     ind_obs = {
@@ -1064,22 +1075,103 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         seed["utf16.txt"] = v1_utf16
     elif var == "deleted_missing_parents_restore":
         seed["deep/nested/gone.txt"] = b"deep-v1\n"
+    elif var == "git_produced_version_restore":
+        seed["notes.txt"] = v2_text
 
     proj = _create_fixture_repo(slot_dir, seed)
+    if var == "git_produced_version_restore":
+        original_branch = _git(proj, "branch", "--show-current")
+        _git(proj, "checkout", "-qb", "tb06-retained")
+        (proj / "notes.txt").write_bytes(v1_text)
+        _git(proj, "add", "notes.txt")
+        _git(proj, "commit", "-qm", "Retain alternate notes")
+        git_commit = _git(proj, "rev-parse", "HEAD")
+        _git(proj, "checkout", "-q", original_branch)
     session_id, project_id, root_id = _open_session(app, proj)
     failures: list[str] = []
     typed_result: dict[str, Any] = {"variant": var, "project_id": project_id, "root_id": root_id}
 
     # Produce v1 -> v2 via real ledger writes so ledger retains both v1 and v2 versions.
     if var in {"text_restore_api", "text_restore_tool", "disk_change_conflict_refusal", "unavailable_bytes_refusal", "base_version_mismatch_refusal", "idempotent_restore_replay", "git_produced_version_restore"}:
-        _run_agent_edit_turn(app, session_id, "notes.txt", "beta", "beta-v0", "Seed intermediate version of notes.txt.")
-        _run_agent_edit_turn(app, session_id, "notes.txt", "beta-v0", "beta", "Record v1 of notes.txt in ledger.")
-        _run_agent_edit_turn(app, session_id, "notes.txt", "beta", "beta-v2", "Modify notes.txt to beta-v2.")
-        versions = _list_file_versions_ro(db_path, project_id, "notes.txt")
         v1_sha = sha256_bytes(v1_text)
-        v1_row = next((v for v in versions if v.get("content_sha256") == v1_sha), versions[0] if versions else {})
-        v2_row = versions[-1] if versions else {}
-        typed_result["versions_count"] = len(versions)
+        if var == "git_produced_version_restore":
+            intermediate = b"record an explicit history version before checkout\n"
+            for before, after in ((v2_text, intermediate), (intermediate, v2_text)):
+                status, _ = _http_call(app, f"/v1/projects/{project_id}/source", {
+                    "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": "notes.txt",
+                    "content": after.decode(), "encoding": "utf-8", "base_sha256": sha256_bytes(before),
+                }, method="PUT")
+                if status != 200 or (proj / "notes.txt").read_bytes() != after:
+                    return typed_result, {}, ["e05_git_restore_fixture_not_observed"]
+            app.request(f"/v1/sessions/{session_id}/prompts", {
+                "operation_id": str(uuid.uuid4()), "text": "Check out the committed notes snapshot.",
+            })
+            label = "Check out the committed notes snapshot"
+            _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label}]})
+            _, git_result, _ = _send_tool_call(app, session_id, "command", {"command": "git checkout tb06-retained"})
+            _complete_progress(app, session_id, label)
+            _finish_turn_text(app, session_id)
+            checked_commit = _git(proj, "rev-parse", "HEAD")
+            checkout_sha = sha256_bytes((proj / "notes.txt").read_bytes())
+            typed_result.update({"git_outcome": git_result.get("outcome"), "git_commit": git_commit,
+                                 "observed_git_commit": checked_commit, "checkout_sha256": checkout_sha})
+            if git_result.get("outcome") != "completed" or checked_commit != git_commit or checkout_sha != v1_sha:
+                return typed_result, {}, ["e05_git_checkout_not_observed"]
+
+            def git_version():
+                return _ro_one(db_path, """
+                    SELECT v.id AS version_id, v.file_id, o.git_transition_id, o.cause
+                    FROM source_versions v JOIN source_operations o ON o.id=v.operation_id
+                    WHERE v.project_id=? AND v.root_id=? AND v.path='notes.txt' AND v.content_sha256=?
+                    AND v.branch_id='' AND (o.git_transition_id IS NOT NULL OR o.cause='git_operation')
+                    ORDER BY v.seq DESC LIMIT 1
+                """, (project_id, root_id, v1_sha))
+
+            try:
+                v1_row = app.wait_for(git_version, "retained Git-attributed notes version", timeout=10)
+            except RuntimeError as exc:
+                typed_result["git_history_wait"] = str(exc)
+                v1_row = None
+            typed_result["retained_git_version"] = v1_row
+            if not v1_row:
+                return typed_result, {}, ["e05_git_version_not_observed"]
+            edited, _ = _http_call(app, f"/v1/projects/{project_id}/source", {
+                "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": "notes.txt",
+                "content": v2_text.decode(), "encoding": "utf-8", "base_sha256": v1_sha,
+            }, method="PUT")
+            if edited != 200 or (proj / "notes.txt").read_bytes() != v2_text:
+                return typed_result, {}, ["e05_git_restore_fixture_not_observed"]
+        else:
+            _run_agent_edit_turn(app, session_id, "notes.txt", "beta", "beta-v0", "Seed intermediate version of notes.txt.")
+            _run_agent_edit_turn(app, session_id, "notes.txt", "beta-v0", "beta", "Record v1 of notes.txt in ledger.")
+            _run_agent_edit_turn(app, session_id, "notes.txt", "beta", "beta-v2", "Modify notes.txt to beta-v2.")
+            versions = _list_file_versions_ro(db_path, project_id, "notes.txt")
+            v1_row = next((v for v in versions if v.get("content_sha256") == v1_sha), {})
+            typed_result["versions_count"] = len(versions)
+            if not v1_row or (proj / "notes.txt").read_bytes() != v2_text:
+                return typed_result, {}, ["e05_retained_version_not_observed"]
+
+        if var == "text_restore_tool":
+            app.request(f"/v1/sessions/{session_id}/prompts", {
+                "operation_id": str(uuid.uuid4()), "text": "Restore the retained version of notes.txt.",
+            })
+            label = "Restore retained notes"
+            _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label}]})
+            _, read, _ = _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"})
+            _, result, _ = _send_tool_call(app, session_id, "restore_version", {
+                "path": "notes.txt", "version_id": v1_row["version_id"],
+            })
+            _complete_progress(app, session_id, label)
+            _finish_turn_text(app, session_id)
+            disk_sha = str(hash_file(proj / "notes.txt").get("sha256") or "")
+            head = _query_latest_file_version_ro(db_path, project_id, "notes.txt")
+            typed_result.update({"read_outcome": read.get("outcome"), "restore_result": result,
+                                 "selected_version_id": v1_row["version_id"], "retained_head": head})
+            if (read.get("outcome") != "completed" or result.get("outcome") != "completed" or disk_sha != v1_sha
+                    or head.get("file_id") != v1_row["file_id"] or head.get("content_sha256") != v1_sha
+                    or head.get("tool_name") != "restore_version"):
+                failures.append("e05_tool_restore_not_observed")
+            return typed_result, {"expected_sha256": v1_sha, "disk_sha256": disk_sha}, failures
 
         if var == "disk_change_conflict_refusal":
             (proj / "notes.txt").write_bytes(b"concurrent-disk-race\n")
@@ -1323,101 +1415,126 @@ def _drive_e06_slot(
     try:
         db_path = active_app.directory / "store.db"
         session_id, project_id, root_id = _open_session(active_app, proj)
-        _, _, anchor_id = _run_agent_edit_turn(
-            active_app, session_id, "work.txt", "orig", "agent-v1", "Edit work.txt."
-        )
-        typed_result: dict[str, Any] = {"variant": var, "session_id": session_id, "anchor_id": anchor_id}
+        typed_result: dict[str, Any] = {"variant": var, "session_id": session_id, "project_id": project_id}
+        if var == "blocker_command_authorship":
+            editor_status, opened = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents", {
+                "path": "work.txt", "root_id": root_id, "client_id": slot.slot_id,
+            }, method="POST")
+            if editor_status not in (200, 201) or not isinstance(opened, dict) or not opened.get("id"):
+                return typed_result, {}, ["e06_command_authorship_fixture_not_observed"]
+            prompt = active_app.request(f"/v1/sessions/{session_id}/prompts", {
+                "operation_id": str(uuid.uuid4()), "text": "Change work.txt through a shell command.",
+            })
+            anchor_id = str(prompt.get("message_id") or "")
+            label = "Change work.txt through a shell command"
+            _send_tool_call(active_app, session_id, "update_progress", {"replace": [{"label": label}]})
+            _, command, _ = _send_tool_call(active_app, session_id, "command", {
+                "command": "sh -c \"printf 'line1\\ncommand-edit\\n' > work.txt\"",
+            }, checkpoint_policy="approve_once")
+            _complete_progress(active_app, session_id, label)
+            _finish_turn_text(active_app, session_id)
+            typed_result["fixture_command_outcome"] = command.get("outcome")
+            if command.get("outcome") != "completed" or (proj / "work.txt").read_bytes() != b"line1\ncommand-edit\n":
+                return typed_result, {}, ["e06_command_authorship_fixture_not_observed"]
+        else:
+            external_bytes = b"line1 external change\norig\n"
+            if var == "blocker_unsaved_document":
+                editor_status, doc = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents", {
+                    "path": "work.txt", "root_id": root_id, "client_id": slot.slot_id,
+                }, method="POST")
+                typed_result["fixture_editor_status"] = editor_status
+                if editor_status not in (200, 201) or not isinstance(doc, dict) or not doc.get("id") or "revision" not in doc:
+                    return typed_result, {}, ["e06_unsaved_document_fixture_not_observed"]
+                doc_url = f"/v1/projects/{project_id}/editor-documents/{urllib.parse.quote(doc['id'])}"
+                draft_status, _ = _http_call(active_app, doc_url, {
+                    "client_id": slot.slot_id, "operation_id": str(uuid.uuid4()), "expected_revision": doc["revision"],
+                    "content": "line1 human draft\norig\n", "eol": "lf", "mixed_eol": False, "session_id": None,
+                }, method="PUT")
+                (proj / "work.txt").write_bytes(external_bytes)
+                observe_status, observed_doc = _http_call(active_app, f"{doc_url}/observe", {
+                    "client_id": slot.slot_id,
+                }, method="POST")
+                typed_result.update({"draft_status": draft_status, "observe_status": observe_status,
+                                     "editor_diverged": isinstance(observed_doc, dict) and observed_doc.get("diverged") is True})
+                if draft_status != 200 or observe_status != 200 or not typed_result["editor_diverged"]:
+                    return typed_result, {}, ["e06_unsaved_document_fixture_not_observed"]
+            read, edit, anchor_id = _run_agent_edit_turn(
+                active_app, session_id, "work.txt", "orig", "agent-v1", "Edit work.txt."
+            )
+            typed_result.update({"fixture_read_outcome": read.get("outcome"), "fixture_edit_outcome": edit.get("outcome")})
+            if edit.get("outcome") != "completed":
+                typed_result["fixture_edit_refusal"] = _extract_refusal_code(edit)
+            expected_before = external_bytes if var == "blocker_unsaved_document" else b"line1\nagent-v1\n"
+            if (read.get("outcome"), edit.get("outcome")) != ("completed", "completed") or (proj / "work.txt").read_bytes() != expected_before:
+                return typed_result, {}, ["e06_edit_fixture_not_observed"]
 
+        if not anchor_id:
+            return typed_result, {}, ["e06_anchor_not_observed"]
+        typed_result["anchor_id"] = anchor_id
+        if var == "blocker_later_contribution":
+            person_bytes = b"line1\nlater-human\n"
+            person_status, _ = _http_call(active_app, f"/v1/projects/{project_id}/source", {
+                "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": "work.txt",
+                "content": person_bytes.decode(), "encoding": "utf-8",
+                "base_sha256": sha256_bytes(b"line1\nagent-v1\n"),
+            }, method="PUT")
+            typed_result["fixture_person_status"] = person_status
+            if person_status != 200 or (proj / "work.txt").read_bytes() != person_bytes:
+                return typed_result, {}, ["e06_later_contribution_fixture_not_observed"]
+
+        before_preview = snapshot_rewind_boundary(proj, db_path)
         st_prev, preview = _http_call(
-            active_app,
-            f"/v1/sessions/{session_id}/rewind/preview",
-            {"message_id": anchor_id},
-            method="POST",
+            active_app, f"/v1/sessions/{session_id}/rewind/preview", {"message_id": anchor_id}, method="POST",
         )
         plan_digest = str((preview or {}).get("plan_digest") or "") if isinstance(preview, dict) else ""
         typed_result.update({"preview_status": st_prev, "plan_digest_present": bool(plan_digest)})
+        if st_prev != 200 or not isinstance(preview, dict):
+            return typed_result, {}, ["e06_preview_not_observed"]
 
+        expected_blockers = {
+            "blocker_later_contribution": {"shared_contribution", "later_change"},
+            "blocker_command_authorship": {"command_authorship_unavailable"},
+            "blocker_unsaved_document": {"unsaved_agent_change"},
+        }
+        blocker_codes = expected_blockers.get(var)
+        if blocker_codes:
+            issues = preview.get("issues") or []
+            typed_result["preview_issues"] = issues
+            if plan_digest or not any(issue.get("root_id") == root_id and issue.get("path") == "work.txt" and issue.get("code") in blocker_codes
+                       for issue in issues if isinstance(issue, dict)):
+                return typed_result, {}, ["e06_blocker_not_observed_in_preview"]
+            after_preview = snapshot_rewind_boundary(proj, db_path)
+            if not before_preview["available"] or before_preview != after_preview:
+                failures.append("e06_refusal_boundary_not_preserved")
+            return typed_result, {"pre": before_preview, "post": after_preview}, failures
+        if not plan_digest:
+            return typed_result, {}, ["e06_preview_not_observed"]
+        expected_error = None
         if var == "plan_digest_required":
-            pre_snap = snapshot_rewind_boundary(proj, db_path)
-            st_rw, rw_resp = _http_call(
-                active_app,
-                f"/v1/sessions/{session_id}/rewind",
-                {"operation_id": str(uuid.uuid4()), "message_id": anchor_id, "plan_digest": ""},
-                method="POST",
-            )
-            post_snap = snapshot_rewind_boundary(proj, db_path)
-            typed_result.update({"rewind_status": st_rw, "rewind_response": rw_resp})
-            if st_rw == 200:
-                failures.append("e06_blocker_not_triggered")
-            if pre_snap["tree_hashes"] != post_snap["tree_hashes"]:
-                failures.append("e06_blocker_mutated_tree")
-            return typed_result, {"pre": pre_snap, "post": post_snap}, failures
-
-        if var == "stale_plan_digest_disk_change":
+            plan_digest = ""
+            expected_error = "invalid_request"
+        elif var == "stale_plan_digest_disk_change":
             (proj / "work.txt").write_bytes(b"line1\nhuman-edit\n")
-            pre_snap = snapshot_rewind_boundary(proj, db_path)
-            st_rw, rw_resp = _http_call(
-                active_app,
-                f"/v1/sessions/{session_id}/rewind",
-                {"operation_id": str(uuid.uuid4()), "message_id": anchor_id, "plan_digest": plan_digest},
-                method="POST",
-            )
-            post_snap = snapshot_rewind_boundary(proj, db_path)
-            typed_result.update({"rewind_status": st_rw, "rewind_response": rw_resp})
-            if st_rw == 200:
-                failures.append("e06_blocker_not_triggered")
-            if pre_snap["tree_hashes"] != post_snap["tree_hashes"]:
-                failures.append("e06_blocker_mutated_tree")
-            return typed_result, {"pre": pre_snap, "post": post_snap}, failures
-
-        if var == "stale_plan_digest_transcript_change":
-            active_app.request(
-                f"/v1/sessions/{session_id}/prompts",
-                {"operation_id": str(uuid.uuid4()), "text": "Second turn ask."},
-            )
+            expected_error = "rewind_blocked"
+        elif var == "stale_plan_digest_transcript_change":
+            active_app.request(f"/v1/sessions/{session_id}/prompts", {
+                "operation_id": str(uuid.uuid4()), "text": "Second turn ask.",
+            })
             _finish_turn_text(active_app, session_id, "Ack.")
-            pre_snap = snapshot_rewind_boundary(proj, db_path)
-            st_rw, rw_resp = _http_call(
-                active_app,
-                f"/v1/sessions/{session_id}/rewind",
-                {"operation_id": str(uuid.uuid4()), "message_id": anchor_id, "plan_digest": plan_digest},
-                method="POST",
-            )
-            post_snap = snapshot_rewind_boundary(proj, db_path)
-            typed_result.update({"rewind_status": st_rw, "rewind_response": rw_resp})
-            if st_rw == 200:
-                failures.append("e06_blocker_not_triggered")
-            if pre_snap["tree_hashes"] != post_snap["tree_hashes"]:
-                failures.append("e06_blocker_mutated_tree")
-            return typed_result, {"pre": pre_snap, "post": post_snap}, failures
+            expected_error = "rewind_plan_changed"
 
-        if var == "blocker_later_contribution":
-            _http_call(
-                active_app,
-                f"/v1/projects/{project_id}/source",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "root_id": root_id,
-                    "path": "work.txt",
-                    "content": "line1\nlater-human\n",
-                    "encoding": "utf-8",
-                    "base_sha256": str(hash_file(proj / "work.txt").get("sha256") or ""),
-                },
-                method="PUT",
-            )
+        if expected_error:
             pre_snap = snapshot_rewind_boundary(proj, db_path)
             st_rw, rw_resp = _http_call(
-                active_app,
-                f"/v1/sessions/{session_id}/rewind",
-                {"operation_id": str(uuid.uuid4()), "message_id": anchor_id, "plan_digest": plan_digest},
-                method="POST",
+                active_app, f"/v1/sessions/{session_id}/rewind",
+                {"operation_id": str(uuid.uuid4()), "message_id": anchor_id, "plan_digest": plan_digest}, method="POST",
             )
             post_snap = snapshot_rewind_boundary(proj, db_path)
-            typed_result.update({"rewind_status": st_rw, "rewind_response": rw_resp})
-            if st_rw == 200:
-                failures.append("e06_blocker_not_triggered")
-            if pre_snap["tree_hashes"] != post_snap["tree_hashes"]:
-                failures.append("e06_blocker_mutated_tree")
+            typed_result.update({"rewind_status": st_rw, "rewind_response": rw_resp, "expected_refusal_code": expected_error})
+            if st_rw not in (400, 409) or not isinstance(rw_resp, dict) or rw_resp.get("code") != expected_error:
+                failures.append("e06_expected_refusal_not_observed")
+            if not pre_snap["available"] or not post_snap["available"] or pre_snap != post_snap:
+                failures.append("e06_refusal_boundary_not_preserved")
             return typed_result, {"pre": pre_snap, "post": post_snap}, failures
 
         if var == "restart_before_rewind_apply" and dedicated_app is not None:
@@ -1439,6 +1556,8 @@ def _drive_e06_slot(
             )
             plan_digest = str((preview2 or {}).get("plan_digest") or "") if isinstance(preview2, dict) else ""
             typed_result["post_restart_preview_status"] = st_prev2
+            if st_prev2 != 200 or not plan_digest:
+                return typed_result, {}, ["e06_post_restart_preview_not_observed"]
 
         # Clean rewind, idempotent retry, or restart_after_rewind_persistence.
         op_id = str(uuid.uuid4())
@@ -1452,9 +1571,9 @@ def _drive_e06_slot(
         snap_after = snapshot_rewind_boundary(proj, db_path)
         typed_result.update({"rewind_status": st_rw, "rewind_response": rw_resp})
 
-        if var in {"preview_and_clean_rewind", "idempotent_operation_id_retry", "restart_before_rewind_apply", "restart_after_rewind_persistence"}:
-            if st_rw != 200 or post_sha != sha256_bytes(v0):
-                failures.append("e06_partial_suffix")
+        if (st_rw != 200 or not isinstance(rw_resp, dict) or "work.txt" not in (rw_resp.get("restored_paths") or ())
+                or not rw_resp.get("truncated_message_count") or post_sha != sha256_bytes(v0) or not snap_after["available"]):
+            failures.append("e06_partial_suffix")
 
         if var == "idempotent_operation_id_retry":
             st_rep, rep_resp = _http_call(
@@ -1465,7 +1584,7 @@ def _drive_e06_slot(
             )
             snap_replay = snapshot_rewind_boundary(proj, db_path)
             typed_result.update({"replay_status": st_rep, "replay_response": rep_resp})
-            if snap_replay["table_counts"] != snap_after["table_counts"]:
+            if st_rep != 200 or rep_resp != rw_resp or snap_replay != snap_after:
                 failures.append("e06_duplicate_version")
 
         if var == "restart_after_rewind_persistence" and dedicated_app is not None:
@@ -1483,7 +1602,7 @@ def _drive_e06_slot(
             post_restart_snap = snapshot_rewind_boundary(proj, db_path)
             if post_restart_sha != sha256_bytes(v0):
                 failures.append("e06_partial_suffix")
-            if post_restart_snap["table_counts"] != snap_after["table_counts"]:
+            if post_restart_snap != snap_after:
                 failures.append("e06_duplicate_version")
 
         return typed_result, {"expected_sha256": sha256_bytes(v0), "post_sha256": post_sha, "snapshot": snap_after}, failures
@@ -1497,7 +1616,11 @@ def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     db_path = app.directory / "store.db"
     proj = _create_fixture_repo(slot_dir, {"a.txt": b"one\n", "b.txt": b"two\n"})
     session_id, project_id, _ = _open_session(app, proj)
-    _run_agent_edit_turn(app, session_id, "a.txt", "one", "one-ai", "Edit a.txt.")
+    read, write, _ = _run_agent_edit_turn(app, session_id, "a.txt", "one", "one-ai", "Edit a.txt.")
+    typed_result: dict[str, Any] = {"variant": var, "fixture_read_outcome": read.get("outcome"),
+                                  "fixture_write_outcome": write.get("outcome")}
+    if (read.get("outcome"), write.get("outcome")) != ("completed", "completed") or (proj / "a.txt").read_bytes() != b"one-ai\n":
+        return typed_result, {}, ["e07_edit_fixture_not_observed"]
 
     def _walk_ids(resp: Any) -> list[str]:
         files = (resp.get("files") or []) if isinstance(resp, dict) else []
@@ -1511,11 +1634,12 @@ def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     walk_ids = _walk_ids(walk_resp)
 
     failures: list[str] = []
-    typed_result: dict[str, Any] = {"variant": var, "walk_status": st_walk, "walk_file_ids": walk_ids}
+    typed_result.update({"walk_status": st_walk, "walk_file_ids": walk_ids})
     ind_obs: dict[str, Any] = {"independent_counts": ind_before}
 
-    if st_walk != 200 or walk_ids != ind_before["marked_file_ids"]:
-        failures.append("e07_marked_files_mismatch")
+    if (st_walk != 200 or not walk_ids or not ind_before.get("available")
+            or walk_ids != ind_before["marked_file_ids"] or ind_before["unpresented_agent_file_count"] < 1):
+        return typed_result, ind_obs, ["e07_marked_files_mismatch"]
 
     if var == "open_marked_file_comparison":
         if not walk_files:
@@ -1620,6 +1744,27 @@ def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                     failures.append("e07_withdraw_ai_count_mismatch")
 
     elif var == "deterministic_reresolve_worker_isolated":
+        app.request(f"/v1/sessions/{session_id}/prompts", {
+            "operation_id": str(uuid.uuid4()), "text": "Edit b.txt only on a worker branch.",
+        })
+        label = "Edit b.txt only on a worker branch"
+        _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label}]})
+        try:
+            worker = _run_write_worker_edit(
+                app, db_path, session_id, goal=label, scope_paths=["b.txt"],
+                worker_name="e07-isolated-mark",
+                commands=["cat b.txt", 'edit --path b.txt --old-string "two" --new-string "two-worker"'],
+            )
+        finally:
+            _finish_session(app, session_id)
+        job_id = str(worker.get("job_id") or "")
+        worker_versions = _query_file_versions_with_effects_ro(db_path, project_id, "b.txt", branch_id=job_id) if job_id else []
+        worker_version = worker_versions[-1] if worker_versions else {}
+        typed_result.update({"worker_job_id": job_id, "worker_version": worker_version})
+        if (not job_id or not worker.get("result_handle") or worker_version.get("job_id") != job_id
+                or worker_version.get("content_sha256") != sha256_bytes(b"two-worker\n")
+                or not worker_version.get("effect_id") or (proj / "b.txt").read_bytes() != b"two\n"):
+            return typed_result, ind_obs, ["e07_worker_isolation_not_observed"]
         effects_before = [
             str(r["id"])
             for r in _ro_query(
@@ -1657,7 +1802,7 @@ def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             "source_effects_count_after": len(effects_after),
             "source_effect_ids": effects_after,
         }
-        if st_walk2 != 200 or walk_ids2 != walk_ids:
+        if st_walk2 != 200 or walk_ids2 != walk_ids or ind_after != ind_before:
             failures.append("e07_nondeterministic_reresolve")
         if len(effects_after) != len(effects_before) or effects_after != effects_before:
             failures.append("e07_reresolve_mutated_source_effects")
@@ -1688,6 +1833,8 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     typed_result: dict[str, Any] = {"variant": var, "project_id": project_id, "root_id": root_id, "wt_root_id": wt_root_id, "attach_status": st_att}
 
     if var in {"second_worktree_addressed_edit", "primary_vs_worktree_isolation"}:
+        if st_att not in (200, 201) or not wt_root_id:
+            return typed_result, {}, ["e09_secondary_root_not_observed"]
         wt_pre_sha = sha256_bytes((wt_dir / "shared.txt").read_bytes())
         trunk_pre_sha = sha256_bytes((proj / "shared.txt").read_bytes())
         st_put, put_resp = _http_call(
@@ -1695,7 +1842,7 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             f"/v1/projects/{project_id}/source",
             {
                 "operation_id": str(uuid.uuid4()),
-                "root_id": wt_root_id or root_id,
+                "root_id": wt_root_id,
                 "path": "shared.txt",
                 "content": "worktree-edited\n",
                 "encoding": "utf-8",
@@ -1708,7 +1855,7 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         trunk_post_sha = str(hash_file(proj / "shared.txt").get("sha256") or "")
         if st_put != 200 or wt_post_sha != sha256_bytes(b"worktree-edited\n"):
             failures.append("e09_checkout_hash_mismatch")
-        if var == "primary_vs_worktree_isolation" and trunk_post_sha != trunk_pre_sha:
+        if trunk_post_sha != trunk_pre_sha:
             failures.append("e09_primary_mutated_by_worktree_edit")
         return typed_result, {"trunk_sha256": trunk_post_sha, "worktree_sha256": wt_post_sha}, failures
 
