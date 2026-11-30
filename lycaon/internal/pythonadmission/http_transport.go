@@ -212,44 +212,8 @@ func (t *HTTPTransport) Do(ctx context.Context, req HTTPRequest) (*HTTPResponse,
 		return nil, err
 	}
 
-	// Admit initial request before opening any network connection.
-	if t.cfg.Observer != nil {
-		dec, admitErr := t.cfg.Observer.Admit(ctx, pythonruntime.ReachedOperation{
-			OperationID: opID,
-			ExecutionID: t.cfg.ExecutionID,
-			Family:      pythonruntime.EffectHTTP,
-			Operation:   "http.request",
-			Target: pythonruntime.CanonicalTarget{
-				Namespace: pythonruntime.Namespace("http"),
-				RootID:    parsedURL.Host,
-				RelPath:   parsedURL.RequestURI(),
-			},
-			Args: map[string]any{
-				"method": method,
-				"url":    parsedURL.String(),
-			},
-			DeclaredFrame: req.DeclaredFrame,
-		})
-		if admitErr != nil {
-			return nil, admitErr
-		}
-		if dec.Kind != pythonruntime.DecisionAllow {
-			rec := &HTTPRecord{
-				ExecutionID: t.cfg.ExecutionID,
-				OperationID: opID,
-				CallID:      t.cfg.CallID,
-				Method:      method,
-				URL:         parsedURL.String(),
-				Error:       dec.Reason,
-				RecordedAt:  t.clock.Now().UTC(),
-			}
-			t.evidence.RecordHTTP(*rec)
-			return nil, &HTTPAdmissionError{
-				URL:      parsedURL.String(),
-				Decision: dec,
-				Record:   rec,
-			}
-		}
+	if err := t.admitHTTPRequest(ctx, req, parsedURL, method, opID); err != nil {
+		return nil, err
 	}
 
 	timeout := req.Timeout
@@ -265,119 +229,16 @@ func (t *HTTPTransport) Do(ctx context.Context, req HTTPRequest) (*HTTPResponse,
 	}
 	httpReq.Header = headers
 
-	var (
-		redirectsMu sync.Mutex
-		redirects   []HTTPRedirectHop
-		redirectErr error
-	)
-
+	var redirects httpRedirectLog
 	clientCopy := *t.base
-	clientCopy.CheckRedirect = func(nextReq *http.Request, via []*http.Request) error {
-		fromURL := ""
-		statusCode := 0
-		if len(via) > 0 {
-			prev := via[len(via)-1]
-			fromURL = prev.URL.String()
-			if nextReq.Response != nil {
-				statusCode = nextReq.Response.StatusCode
-			}
-		}
-		if len(via) >= t.cfg.MaxRedirects {
-			return ErrTooManyRedirects
-		}
-		if err := t.checkTLS(nextReq.URL); err != nil {
-			redirectsMu.Lock()
-			redirects = append(redirects, HTTPRedirectHop{
-				FromURL:    fromURL,
-				ToURL:      nextReq.URL.String(),
-				StatusCode: statusCode,
-				Admitted:   false,
-				Reason:     err.Error(),
-			})
-			redirectsMu.Unlock()
-			return err
-		}
-		// Strip sensitive headers on cross-origin redirect before screening.
-		if len(via) > 0 && !sameOrigin(via[0].URL, nextReq.URL) {
-			nextReq.Header.Del("Authorization")
-			nextReq.Header.Del("Cookie")
-		}
-		if err := t.screenCredentials(nextReq.URL, nextReq.Header); err != nil {
-			redirectsMu.Lock()
-			redirects = append(redirects, HTTPRedirectHop{
-				FromURL:    fromURL,
-				ToURL:      nextReq.URL.String(),
-				StatusCode: statusCode,
-				Admitted:   false,
-				Reason:     err.Error(),
-			})
-			redirectsMu.Unlock()
-			return err
-		}
-		if t.cfg.Observer != nil {
-			redirOpID := fmt.Sprintf("%s-redirect-%d", opID, len(via))
-			dec, admitErr := t.cfg.Observer.Admit(nextReq.Context(), pythonruntime.ReachedOperation{
-				OperationID: redirOpID,
-				ExecutionID: t.cfg.ExecutionID,
-				Family:      pythonruntime.EffectHTTP,
-				Operation:   "http.redirect",
-				Target: pythonruntime.CanonicalTarget{
-					Namespace: pythonruntime.Namespace("http"),
-					RootID:    nextReq.URL.Host,
-					RelPath:   nextReq.URL.RequestURI(),
-				},
-				Args: map[string]any{
-					"method":   nextReq.Method,
-					"from_url": fromURL,
-					"to_url":   nextReq.URL.String(),
-					"hop":      len(via),
-				},
-				DeclaredFrame: req.DeclaredFrame,
-			})
-			if admitErr != nil {
-				return admitErr
-			}
-			hop := HTTPRedirectHop{
-				FromURL:    fromURL,
-				ToURL:      nextReq.URL.String(),
-				StatusCode: statusCode,
-				Admitted:   dec.Kind == pythonruntime.DecisionAllow,
-				Reason:     dec.Reason,
-			}
-			if dec.Stop != nil {
-				hop.StopCode = dec.Stop.Code
-			}
-			redirectsMu.Lock()
-			redirects = append(redirects, hop)
-			redirectsMu.Unlock()
+	clientCopy.CheckRedirect = t.redirectCheck(req, opID, &redirects)
 
-			if dec.Kind != pythonruntime.DecisionAllow {
-				redirectErr = &HTTPAdmissionError{
-					URL:      nextReq.URL.String(),
-					Redirect: true,
-					Decision: dec,
-				}
-				return redirectErr
-			}
-			return nil
-		}
-		redirectsMu.Lock()
-		redirects = append(redirects, HTTPRedirectHop{
-			FromURL:    fromURL,
-			ToURL:      nextReq.URL.String(),
-			StatusCode: statusCode,
-			Admitted:   true,
-		})
-		redirectsMu.Unlock()
-		return nil
-	}
-
-	resp, doErr := clientCopy.Do(httpReq)
+	resp, doErr := clientCopy.Do(httpReq) //nolint:bodyclose // The tracked body owns streaming reads and closes buffered responses below.
 	if doErr != nil {
 		cancel()
-		redirectsMu.Lock()
-		copiedRedirects := append([]HTTPRedirectHop(nil), redirects...)
-		redirectsMu.Unlock()
+		redirects.mu.Lock()
+		copiedRedirects := append([]HTTPRedirectHop(nil), redirects.hops...)
+		redirects.mu.Unlock()
 
 		partial := len(copiedRedirects) > 0 || bytesSent > 0
 		rec := &HTTPRecord{
@@ -400,17 +261,16 @@ func (t *HTTPTransport) Do(ctx context.Context, req HTTPRequest) (*HTTPResponse,
 				Error:            doErr.Error(),
 			})
 		}
-		var admErr *HTTPAdmissionError
-		if errors.As(redirectErr, &admErr) {
-			admErr.Record = rec
-			return nil, admErr
+		if redirects.denied != nil {
+			redirects.denied.Record = rec
+			return nil, redirects.denied
 		}
 		return nil, doErr
 	}
 
-	redirectsMu.Lock()
-	copiedRedirects := append([]HTTPRedirectHop(nil), redirects...)
-	redirectsMu.Unlock()
+	redirects.mu.Lock()
+	copiedRedirects := append([]HTTPRedirectHop(nil), redirects.hops...)
+	redirects.mu.Unlock()
 
 	rec := &HTTPRecord{
 		ExecutionID: t.cfg.ExecutionID,
@@ -462,6 +322,155 @@ func (t *HTTPTransport) Do(ctx context.Context, req HTTPRequest) (*HTTPResponse,
 	return httpResp, nil
 }
 
+func (t *HTTPTransport) admitHTTPRequest(ctx context.Context, req HTTPRequest, parsedURL *url.URL, method, opID string) error {
+	// Admit initial request before opening any network connection.
+	dec, admitErr := t.cfg.Observer.Admit(ctx, pythonruntime.ReachedOperation{
+		OperationID: opID,
+		ExecutionID: t.cfg.ExecutionID,
+		Family:      pythonruntime.EffectHTTP,
+		Operation:   "http.request",
+		Target: pythonruntime.CanonicalTarget{
+			Namespace: pythonruntime.Namespace("http"),
+			RootID:    parsedURL.Host,
+			RelPath:   parsedURL.RequestURI(),
+		},
+		Args: map[string]any{
+			"method": method,
+			"url":    parsedURL.String(),
+		},
+		DeclaredFrame: req.DeclaredFrame,
+	})
+	if admitErr != nil {
+		return admitErr
+	}
+	if dec.Kind != pythonruntime.DecisionAllow {
+		rec := &HTTPRecord{
+			ExecutionID: t.cfg.ExecutionID,
+			OperationID: opID,
+			CallID:      t.cfg.CallID,
+			Method:      method,
+			URL:         parsedURL.String(),
+			Error:       dec.Reason,
+			RecordedAt:  t.clock.Now().UTC(),
+		}
+		t.evidence.RecordHTTP(*rec)
+		return &HTTPAdmissionError{
+			URL:      parsedURL.String(),
+			Decision: dec,
+			Record:   rec,
+		}
+	}
+	return nil
+}
+
+type httpRedirectLog struct {
+	mu     sync.Mutex
+	hops   []HTTPRedirectHop
+	denied *HTTPAdmissionError
+}
+
+func (t *HTTPTransport) redirectCheck(req HTTPRequest, opID string, log *httpRedirectLog) func(*http.Request, []*http.Request) error {
+	return func(nextReq *http.Request, via []*http.Request) error {
+		fromURL := ""
+		statusCode := 0
+		if len(via) > 0 {
+			prev := via[len(via)-1]
+			fromURL = prev.URL.String()
+			if nextReq.Response != nil {
+				statusCode = nextReq.Response.StatusCode
+			}
+		}
+		if len(via) >= t.cfg.MaxRedirects {
+			return ErrTooManyRedirects
+		}
+		if err := t.checkTLS(nextReq.URL); err != nil {
+			log.mu.Lock()
+			log.hops = append(log.hops, HTTPRedirectHop{
+				FromURL:    fromURL,
+				ToURL:      nextReq.URL.String(),
+				StatusCode: statusCode,
+				Admitted:   false,
+				Reason:     err.Error(),
+			})
+			log.mu.Unlock()
+			return err
+		}
+		// Strip sensitive headers on cross-origin redirect before screening.
+		if len(via) > 0 && !sameOrigin(via[0].URL, nextReq.URL) {
+			nextReq.Header.Del("Authorization")
+			nextReq.Header.Del("Cookie")
+		}
+		if err := t.screenCredentials(nextReq.URL, nextReq.Header); err != nil {
+			log.mu.Lock()
+			log.hops = append(log.hops, HTTPRedirectHop{
+				FromURL:    fromURL,
+				ToURL:      nextReq.URL.String(),
+				StatusCode: statusCode,
+				Admitted:   false,
+				Reason:     err.Error(),
+			})
+			log.mu.Unlock()
+			return err
+		}
+		if t.cfg.Observer != nil {
+			redirOpID := fmt.Sprintf("%s-redirect-%d", opID, len(via))
+			dec, admitErr := t.cfg.Observer.Admit(nextReq.Context(), pythonruntime.ReachedOperation{
+				OperationID: redirOpID,
+				ExecutionID: t.cfg.ExecutionID,
+				Family:      pythonruntime.EffectHTTP,
+				Operation:   "http.redirect",
+				Target: pythonruntime.CanonicalTarget{
+					Namespace: pythonruntime.Namespace("http"),
+					RootID:    nextReq.URL.Host,
+					RelPath:   nextReq.URL.RequestURI(),
+				},
+				Args: map[string]any{
+					"method":   nextReq.Method,
+					"from_url": fromURL,
+					"to_url":   nextReq.URL.String(),
+					"hop":      len(via),
+				},
+				DeclaredFrame: req.DeclaredFrame,
+			})
+			if admitErr != nil {
+				return admitErr
+			}
+			hop := HTTPRedirectHop{
+				FromURL:    fromURL,
+				ToURL:      nextReq.URL.String(),
+				StatusCode: statusCode,
+				Admitted:   dec.Kind == pythonruntime.DecisionAllow,
+				Reason:     dec.Reason,
+			}
+			if dec.Stop != nil {
+				hop.StopCode = dec.Stop.Code
+			}
+			log.mu.Lock()
+			log.hops = append(log.hops, hop)
+			log.mu.Unlock()
+
+			if dec.Kind != pythonruntime.DecisionAllow {
+				log.denied = &HTTPAdmissionError{
+					URL:      nextReq.URL.String(),
+					Redirect: true,
+					Decision: dec,
+				}
+				return log.denied
+			}
+			return nil
+		}
+		log.mu.Lock()
+		log.hops = append(log.hops, HTTPRedirectHop{
+			FromURL:    fromURL,
+			ToURL:      nextReq.URL.String(),
+			StatusCode: statusCode,
+			Admitted:   true,
+		})
+		log.mu.Unlock()
+		return nil
+	}
+}
+
 func (t *HTTPTransport) checkTLS(u *url.URL) error {
 	scheme := strings.ToLower(u.Scheme)
 	if scheme == "https" {
@@ -484,7 +493,7 @@ func (t *HTTPTransport) screenCredentials(u *url.URL, headers http.Header) error
 		return nil
 	}
 	if err := t.cfg.CredentialScreener(u, headers); err != nil {
-		return fmt.Errorf("%w: %v", ErrCredentialRecipientDenied, err)
+		return fmt.Errorf("%w: %w", ErrCredentialRecipientDenied, err)
 	}
 	return nil
 }

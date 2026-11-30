@@ -256,7 +256,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	run.sessions = r.Sessions
 	run.custody = r.Provenance
 	run.externalHidden = r.ExternalHidden
-	run.directPythonOffered = resolveDirectPythonOffered(r, tool, tc)
+	run.directPythonOffered = resolveDirectPythonOffered(ctx, r, tool, tc)
 	run.pythonRunner = r.PortablePython
 	run.publishDocument = owners.PublishDocument
 	if err := r.bindProgramCapture(ctx, run); err != nil {

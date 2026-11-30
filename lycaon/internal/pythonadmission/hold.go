@@ -402,7 +402,7 @@ func (b *ApprovalBroker) WaitForApproval(ctx context.Context, req HoldRequest) (
 	case resolution = <-waiter.ch:
 	case <-ctx.Done():
 		if updated, err := b.registry.transition(leaseID, []LeaseState{LeasePending}, LeaseCancelled, ctx.Err().Error(), b.clock.Now()); err == nil && b.store != nil {
-			_ = b.store.SaveLease(context.Background(), updated)
+			_ = b.store.SaveLease(context.WithoutCancel(ctx), updated)
 		}
 		return HoldResult{
 			LeaseID:             leaseID,
@@ -426,7 +426,7 @@ func (b *ApprovalBroker) WaitForApproval(ctx context.Context, req HoldRequest) (
 		recheckedTarget, err := req.Recheck(ctx, lease)
 		if err != nil {
 			if updated, tErr := b.registry.transition(leaseID, []LeaseState{LeaseApproved}, LeaseDeclined, err.Error(), b.clock.Now()); tErr == nil && b.store != nil {
-				_ = b.store.SaveLease(context.Background(), updated)
+				_ = b.store.SaveLease(context.WithoutCancel(ctx), updated)
 			}
 			return HoldResult{
 				LeaseID:             leaseID,
@@ -451,7 +451,7 @@ func (b *ApprovalBroker) WaitForApproval(ctx context.Context, req HoldRequest) (
 	}
 	if b.store != nil {
 		if consumed, ok := b.registry.Get(leaseID); ok {
-			_ = b.store.SaveLease(context.Background(), consumed)
+			_ = b.store.SaveLease(context.WithoutCancel(ctx), consumed)
 		}
 	}
 

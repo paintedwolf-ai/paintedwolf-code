@@ -118,7 +118,7 @@ func hasImageManifest(dir string) bool {
 	if strings.TrimSpace(dir) == "" {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(dir, "image-manifest.json"))
+	info, err := os.Stat(filepath.Join(dir, "image-manifest.json")) //nolint:gosec // Discovery checks a fixed manifest filename in the configured install directory.
 	return err == nil && !info.IsDir()
 }
 
@@ -559,7 +559,10 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		}, nil
 	}
 
-	// Build per-invocation evidence sinks.
+	return s.executeToolInvocation(ctx, req, execID)
+}
+
+func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
 	var memAdm *pythonadmission.MemoryEvidenceStore
 	admEvidence := req.Admission.AdmissionEvidence
 	if admEvidence == nil {
@@ -615,57 +618,14 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		Evidence:       admEvidence,
 	})
 
-	// 2. Dispatch `python -m http.server` to host-managed StartPreviewListener
-	// unless shadowed by a workspace module (http/server.py or http.py).
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "http.server" {
 		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, overlay, req.CWD)
 		if selected {
-			jobReg := req.Admission.JobRegistry
-			if jobReg == nil {
-				jobReg = s.jobRegistry
+			resp, err := s.executePreview(execCtx, req, execID, overlay, observer, stopLatch, admEvidence, memAdm, memDoc)
+			if err == nil {
+				s.finalizeResponse(ctx, req, resp, memAdm, memDoc)
 			}
-			pl, err := pythonadmission.StartPreviewListener(execCtx, pythonadmission.PreviewConfig{
-				ExecutionID: execID,
-				CallID:      req.CallID,
-				CWD:         req.CWD,
-				Args:        req.Args,
-				Workspace:   overlay,
-				Observer:    observer,
-				JobRegistry: jobReg,
-				StopLatch:   stopLatch,
-				Clock:       s.clock,
-				Evidence:    admEvidence,
-			})
-			if err != nil {
-				return &ToolResponse{
-					ExecutionID:       execID,
-					ExitCode:          1,
-					CleanCompletion:   false,
-					Stderr:            err.Error() + "\n",
-					Stop:              stopLatch.Stop(),
-					AdmissionEvidence: memAdm,
-					DocumentEvidence:  memDoc,
-				}, err
-			}
-			rec := pl.Record()
-			s.previewMu.Lock()
-			if s.activePreviews == nil {
-				s.activePreviews = make(map[string]*pythonadmission.PreviewListener)
-			}
-			s.activePreviews[rec.JobID] = pl
-			s.previewMu.Unlock()
-			resp := &ToolResponse{
-				ExecutionID:       execID,
-				ExitCode:          0,
-				CleanCompletion:   true,
-				Stdout:            fmt.Sprintf("Serving preview %s on http://%s (directory: %s)\n", rec.JobID, rec.Address, rec.Directory),
-				Preview:           pl,
-				PreviewRecord:     &rec,
-				AdmissionEvidence: memAdm,
-				DocumentEvidence:  memDoc,
-			}
-			s.finalizeResponse(ctx, req, resp, memAdm, memDoc)
-			return resp, nil
+			return resp, err
 		}
 	}
 
@@ -750,6 +710,64 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		DocumentEvidence:   memDoc,
 	}
 	s.finalizeResponse(ctx, req, resp, memAdm, memDoc)
+	return resp, nil
+}
+
+func (s *Service) executePreview(
+	ctx context.Context,
+	req ToolRequest,
+	execID string,
+	overlay *pythondocuments.OverlayAdapter,
+	observer *pythonadmission.AdmissionObserver,
+	stopLatch *pythonruntime.StopLatch,
+	admEvidence pythonadmission.EvidenceSink,
+	memAdm *pythonadmission.MemoryEvidenceStore,
+	memDoc *pythondocuments.EvidenceLog,
+) (*ToolResponse, error) {
+	jobReg := req.Admission.JobRegistry
+	if jobReg == nil {
+		jobReg = s.jobRegistry
+	}
+	pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
+		ExecutionID: execID,
+		CallID:      req.CallID,
+		CWD:         req.CWD,
+		Args:        req.Args,
+		Workspace:   overlay,
+		Observer:    observer,
+		JobRegistry: jobReg,
+		StopLatch:   stopLatch,
+		Clock:       s.clock,
+		Evidence:    admEvidence,
+	})
+	if err != nil {
+		return &ToolResponse{
+			ExecutionID:       execID,
+			ExitCode:          1,
+			CleanCompletion:   false,
+			Stderr:            err.Error() + "\n",
+			Stop:              stopLatch.Stop(),
+			AdmissionEvidence: memAdm,
+			DocumentEvidence:  memDoc,
+		}, err
+	}
+	rec := pl.Record()
+	s.previewMu.Lock()
+	if s.activePreviews == nil {
+		s.activePreviews = make(map[string]*pythonadmission.PreviewListener)
+	}
+	s.activePreviews[rec.JobID] = pl
+	s.previewMu.Unlock()
+	resp := &ToolResponse{
+		ExecutionID:       execID,
+		ExitCode:          0,
+		CleanCompletion:   true,
+		Stdout:            fmt.Sprintf("Serving preview %s on http://%s (directory: %s)\n", rec.JobID, rec.Address, rec.Directory),
+		Preview:           pl,
+		PreviewRecord:     &rec,
+		AdmissionEvidence: memAdm,
+		DocumentEvidence:  memDoc,
+	}
 	return resp, nil
 }
 

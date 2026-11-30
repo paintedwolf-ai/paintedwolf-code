@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -48,7 +49,7 @@ type PythonRunner interface {
 	ExecuteCommand(ctx context.Context, req PythonExecutionRequest) (PythonExecutionResponse, error)
 }
 
-func resolveDirectPythonOffered(r *ProgramRuntime, tool string, tc tools.ToolContext) bool {
+func resolveDirectPythonOffered(ctx context.Context, r *ProgramRuntime, tool string, tc tools.ToolContext) bool {
 	if r.DirectPythonOffered != nil {
 		return r.DirectPythonOffered(tc)
 	}
@@ -59,7 +60,7 @@ func resolveDirectPythonOffered(r *ProgramRuntime, tool string, tc tools.ToolCon
 	if profileID == "" {
 		return false
 	}
-	return r.Boundary.ProfileAllowsTool(profileID, "python")
+	return r.Boundary.AssertToolAllowed(ctx, profileID, "python", sandbox.ToolAccessProfile) == nil
 }
 
 // refusePythonToolRequired stops a bare `python`/`python3` command launch

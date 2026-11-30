@@ -275,6 +275,7 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 			return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
 		}
 		return nodeStatInfo(n), pythonruntime.ErrnoSuccess
+	case pythonruntime.NamespaceWorkspace:
 	}
 
 	if target.RelPath == "" {
