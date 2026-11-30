@@ -273,7 +273,7 @@ func TestDiagnosticsDistinguishFailureClasses(t *testing.T) {
 		t.Fatalf("DiagnoseImport(BS4) = %+v", d)
 	}
 
-	// Missing distribution: scipy / polars / matplotlib must point to numpy, pandas, openpyxl/pygal and declared project runner
+	// Check the supported alternatives and declared project runner for missing distributions.
 	for _, pkg := range []string{"scipy", "polars", "matplotlib"} {
 		d = DiagnoseImport(m, pkg)
 		formatted := d.Format()

@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // legacyVerifyImageReference reproduces the pre-coalesced multi-pass VerifyImage
@@ -162,34 +164,34 @@ func buildSyntheticVerifiedImage(t *testing.T) (string, *ImageManifest, []byte) 
 	dir := t.TempDir()
 	wasmBytes := []byte("\x00asm\x01\x00\x00\x00synthetic-wasm-bytes")
 	if err := os.WriteFile(filepath.Join(dir, "python.wasm"), wasmBytes, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	stdlibDir := filepath.Join(dir, "stdlib")
 	if err := os.MkdirAll(filepath.Join(stdlibDir, "__pycache__"), 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	if err := os.WriteFile(filepath.Join(stdlibDir, "os.py"), []byte("NAME = 'wasi'\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(stdlibDir, "__pycache__", "os.cpython-312.pyc"), makeCheckedHashPyc([]byte("stdlib-os")), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	pkgRoot := filepath.Join(dir, "packages")
 	if err := os.MkdirAll(filepath.Join(pkgRoot, "alpha", "__pycache__"), 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	if err := os.MkdirAll(filepath.Join(pkgRoot, "alpha-1.0.0.dist-info"), 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	if err := os.WriteFile(filepath.Join(pkgRoot, "alpha", "__init__.py"), []byte("VAL = 42\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(pkgRoot, "alpha", "data.txt"), []byte("resource\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(pkgRoot, "alpha", "__pycache__", "__init__.cpython-312.pyc"), makeCheckedHashPyc([]byte("alpha-init")), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	recordContent := strings.Join([]string{
 		"alpha/__init__.py,sha256=abc,9",
@@ -197,29 +199,21 @@ func buildSyntheticVerifiedImage(t *testing.T) (string, *ImageManifest, []byte) 
 		"alpha-1.0.0.dist-info/RECORD,,",
 	}, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(pkgRoot, "alpha-1.0.0.dist-info", "RECORD"), []byte(recordContent), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	wasmSum := sha256.Sum256(wasmBytes)
 	stdlibSHA, err := HashTree(stdlibDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "HashTree failed", err)
 	pkgSHA, err := HashTree(pkgRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "HashTree failed", err)
 	distSHA, err := hashRelativeFiles(pkgRoot, []string{"alpha/__init__.py", "alpha/data.txt", "alpha-1.0.0.dist-info/RECORD"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "hashRelativeFiles failed", err)
 	pycTreeSHA, err := hashRelativeFiles(dir, []string{
 		"stdlib/__pycache__/os.cpython-312.pyc",
 		"packages/alpha/__pycache__/__init__.cpython-312.pyc",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "hashRelativeFiles failed", err)
 
 	im := &ImageManifest{
 		SchemaVersion: ImageManifestSchemaVersion,
@@ -284,7 +278,7 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 			name: "mutate .py file",
 			mutate: func(t *testing.T, dir string, _ *ImageManifest) {
 				if err := os.WriteFile(filepath.Join(dir, "packages", "alpha", "__init__.py"), []byte("VAL = 999\n"), 0o644); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "write file", err)
 				}
 			},
 			wantSubstr: "packages_root tree sha256 mismatch",
@@ -293,7 +287,7 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 			name: "mutate RECORD-listed file with recomputed packages tree",
 			mutate: func(t *testing.T, dir string, im *ImageManifest) {
 				if err := os.WriteFile(filepath.Join(dir, "packages", "alpha", "data.txt"), []byte("tampered\n"), 0o644); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "write file", err)
 				}
 				im.PackagesTreeSHA256, _ = HashTree(filepath.Join(dir, "packages"))
 			},
@@ -306,7 +300,7 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 				bad := makeCheckedHashPyc([]byte("alpha-init"))
 				bad[4] = 0x00 // timestamp invalidation mode
 				if err := os.WriteFile(pycPath, bad, 0o644); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "write file", err)
 				}
 				im.PackagesTreeSHA256, _ = HashTree(filepath.Join(dir, "packages"))
 				im.Bytecode.PycTreeSHA256, _ = hashRelativeFiles(dir, []string{
@@ -321,7 +315,7 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 			mutate: func(t *testing.T, dir string, im *ImageManifest) {
 				pycPath := filepath.Join(dir, "packages", "alpha", "__pycache__", "__init__.cpython-312.pyc")
 				if err := os.WriteFile(pycPath, makeCheckedHashPyc([]byte("tampered-bytecode")), 0o644); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "write file", err)
 				}
 				im.PackagesTreeSHA256, _ = HashTree(filepath.Join(dir, "packages"))
 			},
@@ -331,7 +325,7 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 			name: "mutate python.wasm",
 			mutate: func(t *testing.T, dir string, _ *ImageManifest) {
 				if err := os.WriteFile(filepath.Join(dir, "python.wasm"), []byte("corrupted-wasm"), 0o644); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "write file", err)
 				}
 			},
 			wantSubstr: "wasm sha256 mismatch",
@@ -340,7 +334,7 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 			name: "plant .so native binary",
 			mutate: func(t *testing.T, dir string, _ *ImageManifest) {
 				if err := os.WriteFile(filepath.Join(dir, "injected.so"), []byte("ELF"), 0o644); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "write file", err)
 				}
 			},
 			wantSubstr: "host native binaries forbidden",
@@ -349,7 +343,7 @@ func TestVerifyImageCoalescedEquivalenceAndTamperControls(t *testing.T) {
 			name: "plant .dylib native binary",
 			mutate: func(t *testing.T, dir string, _ *ImageManifest) {
 				if err := os.WriteFile(filepath.Join(dir, "injected.dylib"), []byte("MACHO"), 0o644); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "write file", err)
 				}
 			},
 			wantSubstr: "host native binaries forbidden",
@@ -384,7 +378,7 @@ func TestPrivateVerificationReuseAndAlternateEntryControls(t *testing.T) {
 	dirA, imA, _ := buildSyntheticVerifiedImage(t)
 	validWasm := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
 	if err := os.WriteFile(filepath.Join(dirA, "python.wasm"), validWasm, 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	wasmSum := sha256.Sum256(validWasm)
 	imA.Interpreter.WasmSHA256 = hex.EncodeToString(wasmSum[:])
@@ -416,20 +410,16 @@ func TestPrivateVerificationReuseAndAlternateEntryControls(t *testing.T) {
 		ExpectedCommit:   fx.commit,
 		ManifestPath:     filepath.Join(workDir, "bundled-manifest.yaml"),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "SelectEngineRelease failed", err)
 	goos, goarch := "darwin", "arm64"
 	fetchedDir, err := FetchEngineArtifact(ctx, m, goos, goarch, filepath.Join(workDir, "cache"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "FetchEngineArtifact failed", err)
 	m.Engine.CPythonWasmSHA256 = imA.Interpreter.WasmSHA256
 	imA.Interpreter.MeteredWasmSHA256 = fx.meteredSHA
 	imA.ImportInventorySHA256 = ExpectedNativeEngineImportInventorySHA256
 	stageRoot := filepath.Join(workDir, "stage")
 	if _, err := StageEngineArtifact(ctx, m, fetchedDir, stageRoot, goos, goarch); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "StageEngineArtifact failed", err)
 	}
 	engineDir := StagedEngineDir(stageRoot)
 	goodID := &NativeEngineIdentity{
@@ -463,7 +453,7 @@ func TestPrivateVerificationReuseAndAlternateEntryControls(t *testing.T) {
 	// 3. Tamper dirA on disk, then attempt to reuse the EXACT SAME RuntimeConfig
 	// and HandshakeVerificationInput structs: every public entry point MUST fail closed.
 	if err := os.WriteFile(filepath.Join(dirA, "packages", "alpha", "__init__.py"), []byte("TAMPERED = 1\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	if _, err := NewVerifiedRuntime(ctx, rtCfg); err == nil || !strings.Contains(err.Error(), "packages_root tree sha256 mismatch") {

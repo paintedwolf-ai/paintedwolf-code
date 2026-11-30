@@ -414,7 +414,7 @@ if [[ "${MODE}" == "compare" ]]; then
     )
   }
 
-  # Phase 1: Alternating cold rounds (A_cold_1, B_cold_1, ..., A_cold_N, B_cold_N) — each is a brand-new service + 1 fresh guest.
+  # Alternate baseline and candidate cold rounds, using a new service and guest for each.
   for ((r=1; r<=SAMPLES; r++)); do
     run_side baseline "pass_noop,frozen_workbook" "cold" 1 "${OUT_DIR}/cold-rounds/round-${r}-baseline.json" "baseline-cold-${r}"
     run_side candidate "pass_noop,frozen_workbook" "cold" 1 "${OUT_DIR}/cold-rounds/round-${r}-candidate.json" "candidate-cold-${r}"

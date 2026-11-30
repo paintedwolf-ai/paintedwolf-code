@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -648,13 +649,13 @@ func loadPY10Workloads(t *testing.T) []py10WorkloadSpec {
 			name: "frozen_workbook_gate",
 			setupWS: func(t *testing.T, ws string) {
 				if err := os.MkdirAll(filepath.Join(ws, "config"), 0o755); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "create directory", err)
 				}
 				if err := os.WriteFile(filepath.Join(ws, "config", "repos.yaml"), reposYAML, 0o644); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "write file", err)
 				}
 				if err := os.WriteFile(filepath.Join(ws, "workbook.py"), workbookPy, 0o644); err != nil {
-					t.Fatal(err)
+					testutil.FailErr(t, "write file", err)
 				}
 			},
 			script:   "workbook.py",

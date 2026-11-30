@@ -97,12 +97,12 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	}
 	runtime := &Runtime{Boundary: boundary, Web: &WebServices{boundary: boundary}, Authority: &AuthorityServices{}}
 	registry, mutationTools, err := buildNativeRegistry(buildDeps{
-		boundary:      boundary,
-		git:           gitMgr,
-		privateGit:    cfg.PrivateGit,
-		command:       commandRunner,
-		nativeConfig:  nativeCfg,
-		toolSchemas:   schemaCfg,
+		boundary:       boundary,
+		git:            gitMgr,
+		privateGit:     cfg.PrivateGit,
+		command:        commandRunner,
+		nativeConfig:   nativeCfg,
+		toolSchemas:    schemaCfg,
 		surveyCatalog:  surveyCat,
 		rerank:         cfg.Rerank,
 		portablePython: cfg.PortablePython,

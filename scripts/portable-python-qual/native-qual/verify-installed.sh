@@ -108,7 +108,7 @@ production_release_authentication:
   note: Production Developer ID + notarization (macOS) and signed release distribution artifacts (Linux) are tracked separately from development checksums and ad-hoc signing per coordination/reviews/PY07-native-engine.md.
 EOF
 
-# 2. macOS signing & entitlements verification (zero JIT / unsigned executable memory) on BOTH main binary and native dylib.
+# Verify signing and the absence of JIT and unsigned executable memory entitlements on both macOS artifacts.
 if [[ "${OS_NAME}" == "Darwin" ]]; then
   echo "=== macOS codesign & entitlements check ===" | tee "${OUT_DIR}/codesign.log"
   codesign -dvv "${BINARY}" 2>&1 | tee -a "${OUT_DIR}/codesign.log" || true
