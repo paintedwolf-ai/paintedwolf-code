@@ -54,16 +54,16 @@ func TestProtocolResponseRejectsAmbiguousOrStaleStates(t *testing.T) {
 		`{"status":"ok","id":1,"result":{"kind":"loaded"},"extra":true}`,
 		`{"status":"ok","id":1,"result":{"kind":"loaded"}} {}`,
 	} {
-		if _, err := decodeResponse([]byte(payload), 1, "loaded"); err == nil {
+		if _, err := readResponse([]byte(payload), 1, "loaded", nil); err == nil {
 			t.Fatalf("accepted %s", payload)
 		}
 	}
-	_, err := decodeResponse([]byte(`{"status":"error","id":1,"code":"capacity","message":"no memory"}`), 1, "loaded")
+	_, err := readResponse([]byte(`{"status":"error","id":1,"code":"capacity","message":"no memory"}`), 1, "loaded", nil)
 	var service *ServiceError
 	if !errors.As(err, &service) || service.Code != "capacity" {
 		t.Fatalf("lost structured error: %v", err)
 	}
-	result, err := decodeResponse([]byte(`{"status":"ok","id":1,"result":{"kind":"loaded","extra":true}}`), 1, "loaded")
+	result, err := readResponse([]byte(`{"status":"ok","id":1,"result":{"kind":"loaded","extra":true}}`), 1, "loaded", nil)
 	if err != nil {
 		testutil.FailErr(t, "decode protocol response", err)
 	}

@@ -38,10 +38,6 @@ func (e *ServiceError) Error() string {
 	return fmt.Sprintf("native generation %s: %s", e.Code, e.Message)
 }
 
-func decodeResponse(payload []byte, id uint64, kind string) (json.RawMessage, error) {
-	return readResponse(payload, id, kind, nil)
-}
-
 type memoryObservation struct {
 	KVBytes              uint64 `json:"kv_bytes"`
 	AllocatedDeviceBytes uint64 `json:"allocated_device_bytes"`
