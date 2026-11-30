@@ -459,3 +459,18 @@ func TestNewConfiguredRuntimeNoSilentFallback(t *testing.T) {
 		t.Fatalf("expected NativeEngineVerificationError (no fallback), got %T: %v", err, err)
 	}
 }
+
+func TestBundledManifestRequiresHardenedMacOSEngine(t *testing.T) {
+	manifest, err := LoadBundledEngineManifest()
+	testutil.FailErr(t, "read the pinned Python bundle", err)
+	for i, artifact := range manifest.Engine.Artifacts {
+		if artifact.GOOS == "darwin" {
+			manifest.Engine.Artifacts[i].CodesignHardened = false
+			if err := ValidateBundledEngineManifest(manifest); err == nil || !strings.Contains(err.Error(), "codesign_hardened") {
+				t.Fatalf("expected a non-hardened macOS pin to be rejected, got %v", err)
+			}
+			return
+		}
+	}
+	t.Fatal("the pinned Python release has no macOS artifact")
+}

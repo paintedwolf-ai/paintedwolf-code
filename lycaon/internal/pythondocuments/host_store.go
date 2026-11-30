@@ -126,8 +126,9 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 				ModTime: linfo.ModTime().UTC(),
 				IsDir:   true,
 				Revision: DocumentRevision{
-					RootID: target.RootID,
-					Branch: target.Branch,
+					RootID:     target.RootID,
+					Branch:     target.Branch,
+					DocumentID: target.DocumentID,
 				},
 			}, pythonruntime.ErrnoSuccess
 		}
@@ -145,6 +146,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 				Revision: DocumentRevision{
 					RootID:     target.RootID,
 					Branch:     target.Branch,
+					DocumentID: target.DocumentID,
 					DiskSHA256: SHA256Hex([]byte(linkTarget)),
 				},
 			}, pythonruntime.ErrnoSuccess
@@ -191,7 +193,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		if os.IsNotExist(lstatErr) {
 			return DocumentSnapshot{
 				Target:   target,
-				Revision: DocumentRevision{RootID: target.RootID, Branch: target.Branch, Absent: true},
+				Revision: absentDocumentRevision(target),
 			}, pythonruntime.ErrnoENOENT
 		}
 		return DocumentSnapshot{Target: target}, mapOSErrno(lstatErr)

@@ -206,7 +206,7 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoENOENT
 	}
 	if a.store == nil {
-		rev := DocumentRevision{RootID: target.RootID, Branch: target.Branch, Absent: true}
+		rev := absentDocumentRevision(target)
 		a.pins.PinEarliest(target, rev, origin)
 		return DocumentSnapshot{Target: target, Revision: rev}, pythonruntime.ErrnoENOENT
 	}
