@@ -88,9 +88,9 @@ func (r *RegistrySummarizer) noteCallOutcome(observe bool, providerID, model str
 	}
 }
 
-func (p *UtilityPlane) acquireLane(ctx context.Context, provider modelcall.Provider, class UtilityClass) (func(), error) {
+func (p *UtilityPlane) acquireLane(ctx context.Context, provider modelcall.Provider, class UtilityClass) (context.Context, func(), error) {
 	if p == nil || provider == nil {
-		return func() {}, nil
+		return ctx, func() {}, nil
 	}
 	return p.lanes.acquire(ctx, modelcall.CapacityKey(provider), provider.Profile().UtilitySingleFlight, class)
 }

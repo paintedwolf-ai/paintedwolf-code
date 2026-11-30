@@ -163,11 +163,7 @@ func (r *RegistrySummarizer) planeAcquire(ctx context.Context, p modelcall.Provi
 	if r == nil || r.Plane == nil {
 		return ctx, func() {}, nil
 	}
-	if class == UtilityClassBackground || class == UtilityClassGift {
-		return r.Plane.lanes.acquireBackground(ctx, modelcall.CapacityKey(p), p.Profile().UtilitySingleFlight)
-	}
-	release, err := r.Plane.acquireLane(ctx, p, class)
-	return ctx, release, err
+	return r.Plane.acquireLane(ctx, p, class)
 }
 
 func providerIDOf(p modelcall.Provider) string {

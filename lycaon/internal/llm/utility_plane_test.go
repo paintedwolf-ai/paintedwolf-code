@@ -112,12 +112,12 @@ func TestUtilityLaneGiftWaitsForHolder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		lanes := newUtilityLanes()
 		ctx := context.Background()
-		release, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassQuality)
+		_, release, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassQuality)
 		testutil.FailErr(t, "first acquire", err)
 
 		got := make(chan error, 1)
 		go func() {
-			rel, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassGift)
+			_, rel, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassGift)
 			if err == nil {
 				rel()
 			}
@@ -148,7 +148,7 @@ func TestUtilityLaneGiftWaitsForCoordinatorHold(t *testing.T) {
 
 		got := make(chan error, 1)
 		go func() {
-			rel, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassGift)
+			_, rel, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassGift)
 			if err == nil {
 				rel()
 			}
@@ -182,7 +182,7 @@ func TestUtilityLaneOverlaySkipsWhenCoordinatorHeld(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			_, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassOverlay)
+			_, _, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassOverlay)
 			if errors.Is(err, ErrLiteBusy) {
 				gotBusy.Store(true)
 			}
@@ -202,14 +202,14 @@ func TestUtilityLaneOverlaySkipsWhenBusy(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		lanes := newUtilityLanes()
 		ctx := context.Background()
-		release, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassQuality)
+		_, release, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassQuality)
 		testutil.FailErr(t, "first acquire", err)
 
 		var gotBusy atomic.Bool
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			_, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassOverlay)
+			_, _, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassOverlay)
 			if errors.Is(err, ErrLiteBusy) {
 				gotBusy.Store(true)
 			}
@@ -229,9 +229,9 @@ func TestUtilityLaneOverlaySkipsWhenBusy(t *testing.T) {
 func TestUtilityLaneAllowsConcurrentHosted(t *testing.T) {
 	lanes := newUtilityLanes()
 	ctx := context.Background()
-	release1, err := lanes.acquire(ctx, "openai-1", false, UtilityClassQuality)
+	_, release1, err := lanes.acquire(ctx, "openai-1", false, UtilityClassQuality)
 	testutil.FailErr(t, "first", err)
-	release2, err := lanes.acquire(ctx, "openai-1", false, UtilityClassQuality)
+	_, release2, err := lanes.acquire(ctx, "openai-1", false, UtilityClassQuality)
 	testutil.FailErr(t, "second", err)
 	release1()
 	release2()
@@ -480,7 +480,7 @@ func TestUtilityLaneQualityWaitsForRelease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		lanes := newUtilityLanes()
 		ctx := context.Background()
-		release, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassQuality)
+		_, release, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassQuality)
 		testutil.FailErr(t, "hold", err)
 
 		var waited atomic.Bool
@@ -488,7 +488,7 @@ func TestUtilityLaneQualityWaitsForRelease(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rel, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassQuality)
+			_, rel, err := lanes.acquire(ctx, "ollama-1", true, UtilityClassQuality)
 			testutil.FailErr(t, "wait acquire", err)
 			waited.Store(true)
 			rel()
@@ -572,4 +572,26 @@ func TestUtilityClassUrgency(t *testing.T) {
 	if req := requested.utilityRequest(t.Context(), modelcall.CompletionRequest{}); req.Urgency != modelcall.UrgencyInteractive {
 		t.Fatalf("requested utility request urgency=%d", req.Urgency)
 	}
+}
+
+func TestInteractiveUtilityPreemptsAnAdmittedOverlay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &admissionProvider{local: true, scriptedStreamProvider: scriptedStreamProvider{id: "local"}}
+		r := &RegistrySummarizer{Plane: NewUtilityPlane()}
+		overlay, release, err := r.planeAcquire(t.Context(), p, ClassForPurpose("warm_seed"))
+		testutil.FailErr(t, "start overlay", err)
+		defer release()
+		time.Sleep(2 * OverlayLaneWait)
+		if overlay.Err() != nil {
+			t.Fatal("overlay admission deadline expired during execution")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, done, err := r.planeAcquire(ctx, p, ClassForPurpose("file_briefing"))
+		testutil.FailErr(t, "admit requested file briefing", err)
+		defer done()
+		if !errors.Is(overlay.Err(), context.Canceled) {
+			t.Fatal("requested file briefing did not interrupt the overlay")
+		}
+	})
 }
