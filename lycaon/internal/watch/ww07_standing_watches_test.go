@@ -1114,18 +1114,18 @@ func TestWW07C26SpendOwnerLifecycle(t *testing.T) {
 
 	swPausedQueued := checkWW07PauseCancelsQueuedRun(t, h, swTakenOver)
 
-	inFlightReloaded, foundChatProvenance := checkWW07EditAndDeleteWhileRunning(t, h, swPausedQueued)
+	inFlightPrompt, survivingSessionID, watchStillExists := checkWW07EditAndDeleteWhileRunning(t, h, swPausedQueued)
 
 	emitWW07Evidence(t, "C26-spend-owner-lifecycle", map[string]any{
 		"paused_notice":           foundPausedNotice,
 		"disabled_notice":         foundDisabledNotice,
-		"in_flight_prompt":        inFlightReloaded.PromptSnapshot,
-		"surviving_chat_session":  inFlightReloaded.SessionID,
-		"provenance_watch_exists": foundChatProvenance,
+		"in_flight_prompt":        inFlightPrompt,
+		"surviving_chat_session":  survivingSessionID,
+		"provenance_watch_exists": watchStillExists,
 	})
 }
 
-func checkWW07EditAndDeleteWhileRunning(t *testing.T, h *ww07StandingHarness, swPausedQueued StandingWatch) (WatchRun, bool) {
+func checkWW07EditAndDeleteWhileRunning(t *testing.T, h *ww07StandingHarness, swPausedQueued StandingWatch) (prompt, sessionID string, watchExists bool) {
 	t.Helper()
 	ctx := t.Context()
 	// 6. Edit during active run preserves immutable in-flight prompt; Delete during active run retains chat.
@@ -1165,7 +1165,7 @@ func checkWW07EditAndDeleteWhileRunning(t *testing.T, h *ww07StandingHarness, sw
 	if !found || exists || prov.WatchName != "Governed watch" {
 		t.Fatalf("expected surviving provenance with watchExists=false, got found=%v exists=%v prov=%+v", found, exists, prov)
 	}
-	return inFlightReloaded, exists
+	return inFlightReloaded.PromptSnapshot, inFlightRun.SessionID, exists
 }
 
 func checkWW07PauseCancelsQueuedRun(t *testing.T, h *ww07StandingHarness, swTakenOver StandingWatch) StandingWatch {
