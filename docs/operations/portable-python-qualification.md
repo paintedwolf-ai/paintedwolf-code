@@ -31,6 +31,19 @@ the verified engine and its matching guest image. See the [image rebuild and
 relink guide](../../scripts/portable-python/LGPL_COMPLIANCE.md) when changing
 image contents.
 
+## Prepare changed Go coverage for an offline run
+
+Set `PW_CHANGE_BASE` to the comparison commit and
+`PW_PORTABLE_PYTHON_COVERAGE_ROOT` to a disposable directory. Run the first
+command with network access. It stages the release-pinned image, engine and
+Git when the change reaches Portable Python coverage. The second command
+verifies that pair again and measures the native cases without downloading it.
+
+```bash
+python3 scripts/coverage_changes.py go --provision
+./task coverage:changes
+```
+
 ## Check a staged product and reopen its results
 
 Set `PRODUCT_BINARY` to the staged sidecar, `ENGINE_ROOT` to its staged engine

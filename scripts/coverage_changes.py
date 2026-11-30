@@ -13,6 +13,7 @@ notice for the packages a change touches.
 """
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -214,6 +215,8 @@ PORTABLE_PYTHON_COVERAGE_PACKAGES = {
     "internal/pythonnative",
     "internal/pythonruntime",
 }
+PORTABLE_PYTHON_COVERAGE_ROOT = "PW_PORTABLE_PYTHON_COVERAGE_ROOT"
+PORTABLE_PYTHON_MANIFEST = GO_DIR / "config/runtime/portable-python/bundled-manifest.yaml"
 PORTABLE_PYTHON_IMAGE_ENV = "PW_PORTABLE_PYTHON_IMAGE_DIR"
 PORTABLE_PYTHON_ENGINE_ENV = "PW_PORTABLE_PYTHON_ENGINE_DIR"
 
@@ -233,6 +236,29 @@ def portable_python_coverage_runs(packages, targets, module):
             yield name, binaries, covered, tests
 
 
+def stage_portable_python_coverage(root, needs_git):
+    env = {**os.environ, PORTABLE_PYTHON_IMAGE_ENV: "", PORTABLE_PYTHON_ENGINE_ENV: ""}
+    stage = ["bash", str(ROOT / "scripts/portable-python/stage-bundled.sh"),
+             "--manifest", str(PORTABLE_PYTHON_MANIFEST), "--root", str(root)]
+    if subprocess.run(stage, cwd=ROOT, env=env).returncode:
+        return False
+    if not needs_git:
+        return True
+    git = ["bash", str(ROOT / "scripts/gitengine-fetch.sh")]
+    return subprocess.run(git, cwd=ROOT, env={**env, "GITENGINE_DEST": str(root / "gitengine")}).returncode == 0
+
+
+def provision_go(scope):
+    names = {Path(path).parent.as_posix().removeprefix("lycaon/") for path in go_changed_files(scope)}
+    if not PORTABLE_PYTHON_COVERAGE_PACKAGES & names:
+        return 0
+    prepared = os.environ.get(PORTABLE_PYTHON_COVERAGE_ROOT)
+    if not prepared:
+        print(f"set {PORTABLE_PYTHON_COVERAGE_ROOT} to the prepared bundle directory", file=sys.stderr)
+        return 2
+    return int(not stage_portable_python_coverage(Path(prepared), needs_git=True))
+
+
 def measure_portable_python_go(packages, targets, module):
     """Measure the existing native and installed witnesses with the release-pinned pair."""
     if not PORTABLE_PYTHON_COVERAGE_PACKAGES & {package.removeprefix(module + "/") for package in targets}:
@@ -240,19 +266,20 @@ def measure_portable_python_go(packages, targets, module):
     runs = list(portable_python_coverage_runs(packages, targets, module))
     if not runs:
         return {}
-    with tempfile.TemporaryDirectory(prefix="portable-python-coverage-", dir=artifact_root(ROOT)) as temporary:
-        root = Path(temporary)
-        env = {"LYCAON_ENGINE_ROOT": temporary, "PW_QUAL_ENGINE_ROOT": temporary, "PW_REQUIRE_NATIVE_QUAL": "1",
-               PORTABLE_PYTHON_IMAGE_ENV: "", PORTABLE_PYTHON_ENGINE_ENV: ""}
-        manifest = ROOT / "lycaon/config/runtime/portable-python/bundled-manifest.yaml"
-        stage = ["bash", str(ROOT / "scripts/portable-python/stage-bundled.sh"),
-                 "--manifest", str(manifest), "--root", temporary]
-        if subprocess.run(stage, cwd=ROOT, env={**os.environ, **env}).returncode:
-            return None
-        if any(name == "installed" for name, *_ in runs):
-            git = ["bash", str(ROOT / "scripts/gitengine-fetch.sh")]
-            if subprocess.run(git, cwd=ROOT, env={**os.environ, "GITENGINE_DEST": str(root / "gitengine")}).returncode:
+    prepared = os.environ.get(PORTABLE_PYTHON_COVERAGE_ROOT)
+    stage = nullcontext(prepared) if prepared else tempfile.TemporaryDirectory(
+        prefix="portable-python-coverage-", dir=artifact_root(ROOT))
+    with stage as directory:
+        root = Path(directory)
+        if prepared:
+            verify = ["go", "-C", str(GO_DIR), "run", "./cmd/portable-python-artifact", "-mode", "verify-bundle",
+                      "-manifest", str(PORTABLE_PYTHON_MANIFEST), "-root", str(root)]
+            if subprocess.run(verify, cwd=ROOT).returncode:
                 return None
+        elif not stage_portable_python_coverage(root, any(name == "installed" for name, *_ in runs)):
+            return None
+        env = {"LYCAON_ENGINE_ROOT": directory, "PW_QUAL_ENGINE_ROOT": directory, "PW_REQUIRE_NATIVE_QUAL": "1",
+               PORTABLE_PYTHON_IMAGE_ENV: "", PORTABLE_PYTHON_ENGINE_ENV: ""}
         blocks = {}
         for name, binaries, covered, tests in runs:
             if name == "runtime":
@@ -453,11 +480,11 @@ def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("language", choices=sorted(LANGUAGES))
     parser.add_argument("--provision", action="store_true",
-                        help="install the pinned Python coverage tools for this interpreter, then exit")
+                        help="prepare pinned dependencies for the Go or Python coverage gate, then exit")
     options = parser.parse_args(arguments)
-    if options.provision:
-        if options.language != "python":
-            parser.error("--provision applies to python")
+    if options.provision and options.language == "den":
+        parser.error("--provision applies to go and python")
+    if options.provision and options.language == "python":
         for requirements in python_coverage.requirement_files(ROOT, coverage_policy.python_suites()):
             python_tools.provision(requirements)
         return 0
@@ -466,6 +493,8 @@ def main(arguments):
     if scope is None:
         change_report.emit(ROOT, title, "no main branch is reachable, so there is no change to measure", [], False)
         return 2 if os.environ.get("GITHUB_ACTIONS") == "true" else 0
+    if options.provision:
+        return provision_go(scope)
     findings, failed, measured = run(scope)
     change_report.emit(ROOT, title, f"{scope.describe()}; {measured}", findings, failed)
     return 1 if failed else 0
