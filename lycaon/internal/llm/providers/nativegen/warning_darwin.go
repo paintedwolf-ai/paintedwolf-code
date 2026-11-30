@@ -8,13 +8,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// This 32,730-token prefill reached EOS at normal pressure with an 8,231,393,280-byte
-// peak process footprint. It admits optional context reuse only.
-var measuredNormalEnvelopes = []memoryEnvelope{{
-	Machine: "Mac14,12", OSBuild: "26B123", PhysicalBytes: 16 << 30,
-	Artifact:   "080e17f977edb9396c50df9462e2519000dd324be0ae55b4d026f51c791d86e3",
-	MaxContext: 32768, PrefillChunk: 128,
-}}
+const stock12BManifest = "080e17f977edb9396c50df9462e2519000dd324be0ae55b4d026f51c791d86e3"
+
+// Both filled-window trials reached EOS at normal pressure. These rows permit
+// optional reuse only while the current inspection, reservation and growth fit.
+var measuredNormalEnvelopes = []memoryEnvelope{
+	{Machine: "Mac14,12", OSBuild: "26B123", PhysicalBytes: 16 << 30,
+		Artifact: stock12BManifest, MaxContext: 32768, PrefillChunk: 128},
+	{Machine: "MacBookPro18,3", OSBuild: "24G720", PhysicalBytes: 32 << 30,
+		Artifact: stock12BManifest, MaxContext: 65536, PrefillChunk: 128},
+}
 
 // Warning admission requires a separately measured peak and emergency margin.
 var measuredWarningEnvelopes = []memoryEnvelope{}
