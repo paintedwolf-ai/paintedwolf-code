@@ -43,6 +43,8 @@ func runtimeFixture() {
 		}
 		var result map[string]any
 		switch request.Command.Method {
+		case "shutdown":
+			result = map[string]any{"kind": "shutdown"}
 		case "hello":
 			result = map[string]any{"kind": "hello", "protocol": protocolVersion, "artifact_id": artifact, "backend": "vulkan", "physical_device": map[string]string{"kind": "pci", "address": "0000:03:00.0"}}
 			if os.Getenv("PW_NATIVEGEN_TEST_BACKEND") == "mlx" {
@@ -136,7 +138,7 @@ func runtimeFixture() {
 			os.Exit(4)
 		}
 		payload, err = json.Marshal(map[string]any{"status": "ok", "id": request.ID, "result": result})
-		if err != nil || writeProtocolFrame(os.Stdout, payload) != nil {
+		if err != nil || writeProtocolFrame(os.Stdout, payload) != nil || request.Command.Method == "shutdown" {
 			return
 		}
 	}
