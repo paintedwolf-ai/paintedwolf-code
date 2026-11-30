@@ -157,62 +157,12 @@ func run(args []string) error {
 		return nil
 
 	case "stage-bundle":
-		m, err := loadManifest(*manifestPath)
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(*root) == "" {
-			return fmt.Errorf("-root is required for stage-bundle mode")
-		}
-		outCache := strings.TrimSpace(*cacheDir)
-		if outCache == "" {
-			return fmt.Errorf("-cache-dir is required for stage-bundle mode")
-		}
-		// 1. Stage and verify checked-hash CPython 3.12 .pyc image (fail closed).
-		imgDir, err := pythonruntime.StageImageArtifact(ctx, m, *imageSource, *root, *artifactDir, nil)
-		if err != nil {
-			return err
-		}
-		// 2. Obtain, stage, and verify native AOT engine shared library (fail closed).
-		art, err := m.ArtifactForPlatform(resolvedGOOS, resolvedGOARCH)
-		if err != nil {
-			return err
-		}
-		engineSrc := outCache
-		if _, statErr := os.Stat(filepath.Join(engineSrc, art.LibraryName)); statErr != nil {
-			platformDir := filepath.Join(outCache, m.Engine.Version, resolvedGOOS+"-"+resolvedGOARCH)
-			engineSrc, err = pythonruntime.FetchEngineArtifact(ctx, m, resolvedGOOS, resolvedGOARCH, platformDir, nil)
-			if err != nil {
-				return err
-			}
-		}
-		libPath, err := pythonruntime.StageEngineArtifact(ctx, m, engineSrc, *root, resolvedGOOS, resolvedGOARCH)
-		if err != nil {
-			return err
-		}
-		fmt.Println(imgDir)
-		fmt.Println(libPath)
-		return nil
+		return stageBundle(ctx, bundleStagePaths{
+			manifest: *manifestPath, root: *root, cache: *cacheDir, imageSource: *imageSource, artifactDir: *artifactDir,
+		}, resolvedGOOS, resolvedGOARCH)
 
 	case "verify-bundle":
-		m, err := loadManifest(*manifestPath)
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(*root) == "" {
-			return fmt.Errorf("-root is required for verify-bundle mode")
-		}
-		imgDir, err := pythonruntime.VerifyStagedImageArtifact(m, *root)
-		if err != nil {
-			return err
-		}
-		libPath, err := pythonruntime.VerifyStagedEngineArtifact(m, *root, resolvedGOOS, resolvedGOARCH)
-		if err != nil {
-			return err
-		}
-		fmt.Println(imgDir)
-		fmt.Println(libPath)
-		return nil
+		return verifyBundle(*manifestPath, *root, resolvedGOOS, resolvedGOARCH)
 
 	case "identity":
 		m, err := loadManifest(*manifestPath)
@@ -229,6 +179,70 @@ func run(args []string) error {
 	default:
 		return fmt.Errorf("unsupported mode %q", *mode)
 	}
+}
+
+type bundleStagePaths struct {
+	manifest, root, cache, imageSource, artifactDir string
+}
+
+func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resolvedGOARCH string) error {
+	m, err := loadManifest(opts.manifest)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(opts.root) == "" {
+		return fmt.Errorf("-root is required for stage-bundle mode")
+	}
+	outCache := strings.TrimSpace(opts.cache)
+	if outCache == "" {
+		return fmt.Errorf("-cache-dir is required for stage-bundle mode")
+	}
+	// 1. Stage and verify checked-hash CPython 3.12 .pyc image (fail closed).
+	imgDir, err := pythonruntime.StageImageArtifact(ctx, m, opts.imageSource, opts.root, opts.artifactDir, nil)
+	if err != nil {
+		return err
+	}
+	// 2. Obtain, stage, and verify native AOT engine shared library (fail closed).
+	art, err := m.ArtifactForPlatform(resolvedGOOS, resolvedGOARCH)
+	if err != nil {
+		return err
+	}
+	engineSrc := outCache
+	if _, statErr := os.Stat(filepath.Join(engineSrc, art.LibraryName)); statErr != nil {
+		platformDir := filepath.Join(outCache, m.Engine.Version, resolvedGOOS+"-"+resolvedGOARCH)
+		engineSrc, err = pythonruntime.FetchEngineArtifact(ctx, m, resolvedGOOS, resolvedGOARCH, platformDir, nil)
+		if err != nil {
+			return err
+		}
+	}
+	libPath, err := pythonruntime.StageEngineArtifact(ctx, m, engineSrc, opts.root, resolvedGOOS, resolvedGOARCH)
+	if err != nil {
+		return err
+	}
+	fmt.Println(imgDir)
+	fmt.Println(libPath)
+	return nil
+}
+
+func verifyBundle(manifest, root, resolvedGOOS, resolvedGOARCH string) error {
+	m, err := loadManifest(manifest)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(root) == "" {
+		return fmt.Errorf("-root is required for verify-bundle mode")
+	}
+	imgDir, err := pythonruntime.VerifyStagedImageArtifact(m, root)
+	if err != nil {
+		return err
+	}
+	libPath, err := pythonruntime.VerifyStagedEngineArtifact(m, root, resolvedGOOS, resolvedGOARCH)
+	if err != nil {
+		return err
+	}
+	fmt.Println(imgDir)
+	fmt.Println(libPath)
+	return nil
 }
 
 func loadManifest(path string) (*pythonruntime.BundledEngineManifest, error) {
