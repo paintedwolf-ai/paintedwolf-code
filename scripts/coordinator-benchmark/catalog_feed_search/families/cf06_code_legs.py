@@ -369,10 +369,29 @@ def run_s02_sidecar(
         )
         draft_dsl = "project:current kind:code unsaved_draft_s02_token"
         ans2 = _filter_code_hits(driver.search(draft_dsl, default_root_id=roots[0], origin_project_id=pid, budget="complete"))
+        opened_revision = opened_resp.get("revision")
+        draft_revision = updated_resp.get("revision")
+        witnesses = {
+            "document_reopened": (
+                bool(doc_id) and updated_resp.get("id") == doc_id and reread_resp.get("id") == doc_id
+                and reread_resp.get("project_id") == pid and reread_resp.get("root_id") == roots[0]
+                and reread_resp.get("path") == "draft_target.txt"
+            ),
+            "unsaved_revision": (
+                type(opened_revision) is int and type(draft_revision) is int and draft_revision > opened_revision
+                and reread_resp.get("revision") == draft_revision
+                and updated_resp.get("dirty") is True and reread_resp.get("dirty") is True
+            ),
+            "draft_text_decoded": upd_text == expected_draft_text and reread_text == expected_draft_text,
+            "disk_unchanged": disk_before_bytes == disk_after_bytes,
+            "draft_found": any(h.root_id == roots[0] and h.hit.path == "draft_target.txt" for h in ans2.hits),
+            "saved_control_found": any(h.root_id == roots[0] and h.hit.path == "saved_control.txt" for h in saved_pos.hits),
+        }
         summary.record_edge(
-            any(h.hit.path == "draft_target.txt" for h in ans2.hits),
+            all(witnesses.values()),
             {
                 "edge": "s02_2_unsaved_editor_draft",
+                "witnesses": witnesses,
                 "hits": len(ans2.hits),
                 "request_scope": {"origin_project_id": pid, "root_id": roots[0], "dsl": draft_dsl},
                 "draft_open": {"id": doc_id, "revision": opened_resp.get("revision")},
@@ -403,7 +422,7 @@ def run_s02_sidecar(
                     "decoder_origin": reread_origin,
                     "decode_error": reread_err,
                 },
-                "disk_unchanged": disk_before_bytes == disk_after_bytes,
+                "disk_unchanged": witnesses["disk_unchanged"],
                 "disk_bytes_len": len(disk_after_bytes),
                 "disk_sha256": hashlib.sha256(disk_after_bytes).hexdigest(),
                 "saved_control_hits": len(saved_pos.hits),
@@ -456,7 +475,6 @@ def run_s03_sidecar(
     wait_for_catalog_ready(driver, pid)
 
     stop_event = threading.Event()
-    write_counter = [0]
 
     stage_dir = work_root / "s03_stage"
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -471,17 +489,16 @@ def run_s03_sidecar(
         while not stop_event.is_set():
             fidx = idx % file_count
             fname = f"doc_{fidx:02d}.txt"
-            has_moving = (idx % 2 == 0)
+            has_moving = ((idx - 1) // file_count + fidx) % 2 == 1
             tok = "moving_token" if has_moving else "other_token"
             try:
-                _atomic_write(cdir / fname, f"base_alpha {tok} rev_{idx}\n")
                 with state_lock:
+                    _atomic_write(cdir / fname, f"base_alpha {tok} rev_{idx}\n")
                     if has_moving:
                         current_moving.add(fname)
                     else:
                         current_moving.discard(fname)
                     version_history.append(frozenset(current_moving))
-                    write_counter[0] = idx
             except OSError:
                 pass
             idx += 1
