@@ -122,6 +122,9 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, r
 	reservation, err := runtime.HostMemory.Reserve(startupHostBytes)
 	if err != nil {
 		lease.Release()
+		if errors.Is(err, inference.ErrCapacity) && runtime.HostMemory.Snapshot().CapacityBytes >= startupHostBytes {
+			return &liveLoadError{phase: "reservation", reason: "another local model holds memory needed to start the runtime", host: startupHostBytes}
+		}
 		return err
 	}
 	var attempt io.Closer

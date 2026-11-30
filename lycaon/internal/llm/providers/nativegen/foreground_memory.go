@@ -79,8 +79,8 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 				}
 			}
 		}
-		if request.reuse && errors.As(err, &capacity) && capacity.phase == "load" {
-			// Headroom can drop after inspect, before the final compute permit.
+		if request.reuse && errors.As(err, &capacity) && capacity.window > (minimum+255)/256*256 {
+			// OS headroom or app reservations can change after inspection.
 			// Retry the exact minimum without waiting for optional cache space.
 			a.exactWindow = true
 			release()
