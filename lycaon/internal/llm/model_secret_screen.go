@@ -183,12 +183,8 @@ func (s *ModelSecretScreen) ScreenWithBasis(
 ) (modelcall.CompletionRequest, screenBasis, error) {
 	original := req
 	if s == nil {
-		return req, screenBasis{
-			valid:          true,
-			destination:    destination,
-			payloadDigest:  requestScreenDigest(original),
-			policyRevision: policyRev,
-		}, nil
+		basis := snapshotScreenBasis(ctx, s, destination, policyRev, original, "", "", nil, "", nil)
+		return req, basis, nil
 	}
 	attr := curationctx.SessionFrom(ctx)
 	sessionID := firstNonEmpty(req.Debug.SessionID, attr.SessionID)
