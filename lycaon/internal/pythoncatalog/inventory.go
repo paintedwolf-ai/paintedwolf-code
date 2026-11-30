@@ -84,7 +84,10 @@ func executePipList(manifest ImageManifest, args []string) PipResult {
 		for _, d := range dists {
 			rows = append(rows, item{Name: d.Name, Version: d.Version})
 		}
-		raw, _ := json.Marshal(rows)
+		raw, err := json.Marshal(rows)
+		if err != nil {
+			return PipResult{Stderr: fmt.Sprintf("pip list: encode inventory: %v\n", err), ExitStatus: 1}
+		}
 		return PipResult{Stdout: string(raw) + "\n", ExitStatus: 0}
 	case "freeze":
 		return PipResult{Stdout: formatFreezeLines(dists), ExitStatus: 0}

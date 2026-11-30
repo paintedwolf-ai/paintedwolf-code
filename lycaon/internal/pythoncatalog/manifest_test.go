@@ -274,6 +274,16 @@ func TestParseRealPY02ManifestAndRenderInventory(t *testing.T) {
 		t.Fatalf("unexpected wasm_imports: %+v", m.WasmImports)
 	}
 
+	assertPY02InventoryRendering(t, m)
+
+	// Missing file returns error
+	if _, err := LoadImageManifest(filepath.Join(t.TempDir(), "missing.json")); err == nil {
+		t.Fatal("expected error for missing manifest file")
+	}
+}
+
+func assertPY02InventoryRendering(t *testing.T, m ImageManifest) {
+	t.Helper()
 	// Render pip list, pip list --format=json, pip show, pip freeze, and compact help directly from PY02 manifest
 	listRes, err := ExecuteReadOnlyPip(m, []string{"list"})
 	if err != nil || listRes.ExitStatus != 0 || !strings.Contains(listRes.Stdout, "pluggy") || !strings.Contains(listRes.Stdout, "pytest") {
@@ -305,11 +315,6 @@ func TestParseRealPY02ManifestAndRenderInventory(t *testing.T) {
 	}
 	if strings.Contains(help, "pluggy") {
 		t.Errorf("RenderPackageHelp(PY02) should only list public distributions, got:\n%s", help)
-	}
-
-	// Missing file returns error
-	if _, err := LoadImageManifest(filepath.Join(t.TempDir(), "missing.json")); err == nil {
-		t.Fatal("expected error for missing manifest file")
 	}
 }
 
@@ -463,5 +468,30 @@ func TestManifestLookupMisses(t *testing.T) {
 	}
 	if _, _, ok := m.FindConsoleScript("pip"); ok {
 		t.Fatal("pip should not be an exposed console script")
+	}
+}
+
+func TestLaunchCatalogReturnsIndependentRecords(t *testing.T) {
+	t.Parallel()
+	roster := LaunchDistributions()
+	for _, index := range []int{0, 22} {
+		roster[index].Features[0] = "fixture-changed-feature"
+		roster[index].Imports[0] = "fixture-changed-import"
+	}
+	for _, index := range []int{0, 22} {
+		fresh := LaunchDistributions()[index]
+		if fresh.Features[0] == "fixture-changed-feature" || fresh.Imports[0] == "fixture-changed-import" {
+			t.Fatalf("mutating %q changed the shipped catalog", fresh.Name)
+		}
+	}
+	for _, example := range OnDemandExamples() {
+		if example.ID == "pathspec" {
+			example.TaskPhrases[0] = "fixture-changed-phrase"
+		}
+	}
+	for _, example := range OnDemandExamples() {
+		if example.ID == "pathspec" && example.TaskPhrases[0] == "fixture-changed-phrase" {
+			t.Fatal("mutating a PY11 example changed the shipped catalog")
+		}
 	}
 }
