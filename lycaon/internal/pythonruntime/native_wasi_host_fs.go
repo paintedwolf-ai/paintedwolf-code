@@ -21,17 +21,22 @@ func newHostDirSysFS(root string, readOnly bool) *hostDirSysFS {
 	return &hostDirSysFS{root: filepath.Clean(root), readOnly: readOnly}
 }
 
-func (f *hostDirSysFS) resolve(rel string) (string, experimentalsys.Errno) {
+func (f *hostDirSysFS) relative(rel string) (string, experimentalsys.Errno) {
 	cleaned := cleanGuestRelPath(rel)
-	if cleaned == "." {
-		return f.root, 0
-	}
 	joined := filepath.Clean(filepath.Join(f.root, filepath.FromSlash(cleaned)))
 	within, err := filepath.Rel(f.root, joined)
 	if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) {
 		return "", experimentalsys.EACCES
 	}
-	return joined, 0
+	return within, 0
+}
+
+func (f *hostDirSysFS) resolve(rel string) (string, experimentalsys.Errno) {
+	within, errno := f.relative(rel)
+	if errno != 0 {
+		return "", errno
+	}
+	return filepath.Join(f.root, within), 0
 }
 
 func (f *hostDirSysFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.FileMode) (experimentalsys.File, experimentalsys.Errno) {
@@ -131,15 +136,20 @@ func (f *hostDirSysFS) Rename(from, to string) experimentalsys.Errno {
 	if f.readOnly {
 		return experimentalsys.EROFS
 	}
-	src, e1 := f.resolve(from)
+	src, e1 := f.relative(from)
 	if e1 != 0 {
 		return e1
 	}
-	dst, e2 := f.resolve(to)
+	dst, e2 := f.relative(to)
 	if e2 != 0 {
 		return e2
 	}
-	return osErrToSysErrno(os.Rename(src, dst))
+	root, err := os.OpenRoot(f.root)
+	if err != nil {
+		return osErrToSysErrno(err)
+	}
+	defer func() { _ = root.Close() }()
+	return osErrToSysErrno(root.Rename(src, dst))
 }
 
 type hostOSFile struct {

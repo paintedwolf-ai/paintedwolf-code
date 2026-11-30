@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 )
 
@@ -76,8 +77,11 @@ func (s *FileReceiptStore) appendJSONL(filename string, v any) error {
 	raw = append(raw, '\n')
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := filepath.Join(s.dir, filename)
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // #nosec G304 -- fixed filename inside receipt store dir.
+	root, err := filepath.Abs(s.dir)
+	if err != nil {
+		return err
+	}
+	f, err := fseffect.OpenWrite(fseffect.Location{Root: root, Rel: filename}, true, 0o600)
 	if err != nil {
 		return err
 	}

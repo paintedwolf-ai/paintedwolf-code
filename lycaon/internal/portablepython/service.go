@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,9 +49,7 @@ const (
 	defaultExecutionTimeout = 120 * time.Second
 )
 
-// DefaultProtectedPaths are workspace paths always protected against guest
-// reads/writes by default (git hooks/config/refs and credential directories).
-var DefaultProtectedPaths = []string{
+var defaultProtectedPaths = []string{
 	".git/hooks",
 	".git/config",
 	".git/HEAD",
@@ -60,6 +59,9 @@ var DefaultProtectedPaths = []string{
 	".aws",
 	".kube",
 }
+
+// DefaultProtectedPaths returns the workspace paths protected against guest access.
+func DefaultProtectedPaths() []string { return slices.Clone(defaultProtectedPaths) }
 
 // DiscoverImageDir resolves the Portable Python image directory from
 // PW_PORTABLE_PYTHON_IMAGE_DIR or standard Painted Wolf app data locations.
@@ -604,7 +606,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if broker == nil {
 		broker = s.broker
 	}
-	protectedPaths := mergeProtectedPaths(DefaultProtectedPaths, req.Admission.ProtectedPaths)
+	protectedPaths := mergeProtectedPaths(defaultProtectedPaths, req.Admission.ProtectedPaths)
 	observer := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 		ExecutionID:    execID,
 		CallID:         req.CallID,

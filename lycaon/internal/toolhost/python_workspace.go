@@ -91,7 +91,7 @@ func newPythonPathGuard(authorityCtx context.Context, boundary *sandbox.Boundary
 		if err != nil || !filepath.IsLocal(rootRel) || fspath.CanonicalPath(root) != canonicalRoot {
 			return fs.ErrPermission
 		}
-		for _, protected := range portablepython.DefaultProtectedPaths {
+		for _, protected := range portablepython.DefaultProtectedPaths() {
 			if confine.PathAtOrUnder(canonical, filepath.Join(canonicalRoot, filepath.FromSlash(protected))) {
 				return fs.ErrPermission
 			}

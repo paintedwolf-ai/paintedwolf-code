@@ -348,22 +348,36 @@ func copyImageDir(srcDir, destDir string) error {
 // replaceDirectoryAtomic swaps tmpDir into destDir, removing any pre-existing
 // directory (and any stale files inside it).
 func replaceDirectoryAtomic(tmpDir, destDir string) error {
+	parent := filepath.Dir(destDir)
+	if filepath.Dir(tmpDir) != parent {
+		return errors.New("staged directory and destination must share a parent")
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	staged, dest := filepath.Base(tmpDir), filepath.Base(destDir)
 	backup := ""
-	if _, err := os.Lstat(destDir); err == nil {
-		backup = destDir + ".old-staging"
-		_ = os.RemoveAll(backup)
-		if err := os.Rename(destDir, backup); err != nil {
+	if _, err := root.Lstat(dest); err == nil {
+		backup = dest + ".old-staging"
+		if err := root.RemoveAll(backup); err != nil {
 			return err
 		}
+		if err := root.Rename(dest, backup); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	if err := os.Rename(tmpDir, destDir); err != nil {
+	if err := root.Rename(staged, dest); err != nil {
 		if backup != "" {
-			_ = os.Rename(backup, destDir)
+			return errors.Join(err, root.Rename(backup, dest))
 		}
 		return err
 	}
 	if backup != "" {
-		_ = os.RemoveAll(backup)
+		_ = root.RemoveAll(backup)
 	}
 	return nil
 }

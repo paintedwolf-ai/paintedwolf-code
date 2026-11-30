@@ -2,8 +2,8 @@ package portablepythonconfig
 
 import _ "embed"
 
-// BundledManifestYAML holds the build-embedded Portable Python native engine
-// release manifest pinned by scripts/select-portable-python-engine.sh.
-//
 //go:embed bundled-manifest.yaml
-var BundledManifestYAML []byte
+var bundledManifestYAML string
+
+// BundledManifestYAML returns a copy of the embedded native engine manifest.
+func BundledManifestYAML() []byte { return []byte(bundledManifestYAML) }

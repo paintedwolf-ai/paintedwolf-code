@@ -238,7 +238,7 @@ func LoadBundledEngineManifest() (*BundledEngineManifest, error) {
 	if override := strings.TrimSpace(os.Getenv(EnvEngineManifest)); override != "" {
 		return LoadBundledEngineManifestFile(override)
 	}
-	return ParseBundledEngineManifest(portablepythonconfig.BundledManifestYAML)
+	return ParseBundledEngineManifest(portablepythonconfig.BundledManifestYAML())
 }
 
 // LoadBundledEngineManifestFile reads and parses a bundled-manifest.yaml file.
@@ -314,7 +314,8 @@ func ValidateBundledEngineManifest(m *BundledEngineManifest) error {
 	seen := make(map[string]struct{}, len(e.Artifacts))
 	for _, art := range e.Artifacts {
 		key := art.GOOS + "/" + art.GOARCH
-		if _, err := LibraryNameForPlatform(art.GOOS, art.GOARCH); err != nil {
+		target, err := pythonnative.ResolveTarget(art.GOOS, art.GOARCH)
+		if err != nil {
 			return err
 		}
 		if _, dup := seen[key]; dup {
@@ -330,7 +331,7 @@ func ValidateBundledEngineManifest(m *BundledEngineManifest) error {
 		if strings.TrimSpace(art.URL) == "" {
 			return fmt.Errorf("portable python engine artifact for %s missing url/path", key)
 		}
-		if art.GOOS == "darwin" && !art.CodesignHardened {
+		if target.RequiresHardenedSigning && !art.CodesignHardened {
 			return fmt.Errorf("portable python engine artifact for %s requires codesign_hardened", key)
 		}
 	}
