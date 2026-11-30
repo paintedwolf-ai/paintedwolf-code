@@ -28,6 +28,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -293,7 +294,7 @@ def _probe_atspi(target_pid: int) -> dict[str, Any]:
             "child_count": int(app_node.get_child_count()),
             "focused_role": focused_role,
             "focused_name": focused_name,
-            "focused_key": f"{focused_role}|{focused_name}",
+            "focused_key": f"{focused_role}|{focused_name}" if focused_role or focused_name else "",
         }
     except Exception as exc:  # noqa: BLE001
         return {"available": False, "observed": False, "reason": str(exc)}
@@ -383,7 +384,7 @@ def _advance_layout_choice(target_pid: int, xid: int) -> list[dict[str, Any]]:
 
 
 def _collect_atspi_nodes(target_pid: int, *, max_nodes: int = 300) -> list[dict[str, Any]]:
-    """Collect visible named AT-SPI nodes (role, name, center) under `target_pid` for UI surface verification."""
+    """Collect named AT-SPI nodes and their geometry under the selected process."""
     try:
         import gi
 
@@ -576,7 +577,7 @@ def _activate_atspi_button(target_pid: int, label: str, *, invoke: bool = True) 
 def _is_viewable_x11_window(wid: int) -> bool:
     """Return True iff `xwininfo` confirms `wid` is mapped (`IsViewable`) with non-trivial geometry."""
     if not shutil.which("xwininfo"):
-        return True
+        return False
     res = subprocess.run(
         ["xwininfo", "-id", hex(int(wid))],
         capture_output=True,
@@ -612,6 +613,8 @@ def _find_x11_window_for_pid(pid: int, *, timeout_s: float = 45.0, proc: subproc
     """
     if not shutil.which("xdotool"):
         raise RuntimeError("xdotool_not_found")
+    if not shutil.which("xwininfo"):
+        raise RuntimeError("xwininfo_not_found")
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if proc is not None and proc.poll() is not None:
@@ -636,41 +639,37 @@ def _capture_x11_window_png(xid: int, dest: pathlib.Path) -> dict[str, Any]:
     """Capture ONLY the owned X11 window (`import -window <xid>` with `xwd`+`convert` fallback)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     xid_hex = hex(int(xid))
-    if shutil.which("import"):
-        proc = subprocess.run(
-            ["import", "-window", xid_hex, str(dest)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=20,
-        )
-        info = parse_png_info(dest)
-        if proc.returncode == 0 and info["valid_png"]:
-            return {"tool": "import", **info}
-
-    if shutil.which("xwd") and shutil.which("convert"):
-        xwd_path = dest.with_suffix(".xwd")
-        p1 = subprocess.run(
-            ["xwd", "-id", xid_hex, "-out", str(xwd_path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=20,
-        )
-        if p1.returncode == 0 and xwd_path.is_file():
-            p2 = subprocess.run(
-                ["convert", str(xwd_path), str(dest)],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=20,
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".x11-capture-") as tmp:
+        staged = pathlib.Path(tmp) / "capture.png"
+        if shutil.which("import"):
+            proc = subprocess.run(
+                ["import", "-window", xid_hex, str(staged)],
+                capture_output=True, text=True, check=False, timeout=20,
             )
-            xwd_path.unlink(missing_ok=True)
-            info = parse_png_info(dest)
-            if p2.returncode == 0 and info["valid_png"]:
-                return {"tool": "xwd+convert", **info}
+            info = parse_png_info(staged)
+            if proc.returncode == 0 and info["valid_png"]:
+                staged.replace(dest)
+                return {"tool": "import", **info}
+            staged.unlink(missing_ok=True)
 
-    return {"tool": "none", **parse_png_info(dest)}
+        if shutil.which("xwd") and shutil.which("convert"):
+            xwd_path = staged.with_suffix(".xwd")
+            p1 = subprocess.run(
+                ["xwd", "-id", xid_hex, "-out", str(xwd_path)],
+                capture_output=True, text=True, check=False, timeout=20,
+            )
+            if p1.returncode == 0 and xwd_path.is_file():
+                p2 = subprocess.run(
+                    ["convert", str(xwd_path), str(staged)],
+                    capture_output=True, text=True, check=False, timeout=20,
+                )
+                info = parse_png_info(staged)
+                if p2.returncode == 0 and info["valid_png"]:
+                    staged.replace(dest)
+                    return {"tool": "xwd+convert", **info}
+                staged.unlink(missing_ok=True)
+
+        return {"tool": "none", **parse_png_info(staged)}
 
 
 def _send_x11_key(xid: int, key_name: str = "Tab") -> dict[str, Any]:
@@ -685,6 +684,13 @@ def _send_x11_key(xid: int, key_name: str = "Tab") -> dict[str, Any]:
         check=False,
         timeout=10,
     )
+    if p_focus.returncode != 0:
+        return {"sent": False, "key": key_name, "window_id": int(xid), "focus_rc": p_focus.returncode,
+                "error": "x11_focus_failed", "stderr": p_focus.stderr.strip()}
+    focused = subprocess.run(["xdotool", "getwindowfocus"], capture_output=True, text=True, check=False, timeout=10)
+    if focused.returncode != 0 or focused.stdout.strip() != xid_str:
+        return {"sent": False, "key": key_name, "window_id": int(xid), "focus_rc": p_focus.returncode,
+                "error": "x11_focus_not_owned", "stderr": focused.stderr.strip()}
     p_key = subprocess.run(
         ["xdotool", "key", "--window", xid_str, key_name],
         capture_output=True,
@@ -838,13 +844,14 @@ def run_linux_native_den(
             raise RuntimeError(f"failed to open owned WebKitGTK window: {win_line or 'timeout'}")
         win_meta = json.loads(win_line[len("window "):])
         xid = int(win_meta.get("xid") or 0)
-        pid = int(win_meta.get("pid") or page.pid)
+        pid = int(win_meta.get("pid") or 0)
         if xid <= 0:
             raise RuntimeError(f"owned WebKitGTK window reported invalid X11 xid: {win_meta}")
-
         loaded_line = await_prefix(("loaded", "terminated "), 90.0)
         if not loaded_line.startswith("loaded"):
             raise RuntimeError(f"Den page did not finish loading: {loaded_line or 'timeout'}")
+        if pid != page.pid or not _is_viewable_x11_window(xid):
+            raise RuntimeError("WebKitGTK page did not report its own visible window")
 
         setup = run_js_cmd("setup", timeout_s=120.0)
         if not isinstance(setup, dict) or setup.get("ok") is not True:
@@ -1114,7 +1121,7 @@ def run_linux_tauri_native(
                     method = "xdotool_window_fallback"
                 click_ev = _click_x11_window_point(xid, cx, cy)
                 onboarding_dismiss_events.append({"step": method, **click_ev})
-                clicked_fallback = True
+                clicked_fallback = click_ev.get("sent") is True
                 time.sleep(2.0)
             atspi_after_dismiss = _probe_atspi(proc.pid)
             if atspi_after_dismiss.get("observed"):
@@ -1284,6 +1291,8 @@ def run_linux_tauri_native(
         passed = bool(
             xid > 0
             and any(ev.get("sent") is True for ev in keyboard_events)
+            and (atspi_focus_changed or screenshot_changed)
+            and (not open_session_hint or chat_opened)
             and shot.get("valid_png") is True
             and int(shot.get("bytes") or 0) > 0
             and app_alive_after
