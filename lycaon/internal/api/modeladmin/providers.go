@@ -233,17 +233,18 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 	}
 
 	entry := llm.ProviderEntry{
-		ID:                id,
-		Kind:              kind,
-		Label:             label,
-		BaseURL:           baseURL,
-		EndpointStyle:     endpointStyle,
-		APIKeyEnv:         apiKeyEnv,
-		RequiresAPIKey:    requiresAPIKey,
-		Models:            models,
-		HTTPRetryOverride: httpRetryOverride,
-		RejectionReasons:  existing.LocalRejectionReasons(),
-		ReasoningWire:     existing.LocalReasoningWire(),
+		ID:                          id,
+		Kind:                        kind,
+		Label:                       label,
+		BaseURL:                     baseURL,
+		EndpointStyle:               endpointStyle,
+		APIKeyEnv:                   apiKeyEnv,
+		RequiresAPIKey:              requiresAPIKey,
+		Models:                      models,
+		HTTPRetryOverride:           httpRetryOverride,
+		RejectionReasons:            existing.LocalRejectionReasons(),
+		ReasoningWire:               existing.LocalReasoningWire(),
+		AdaptiveOrchestrationEffort: existing.LocalAdaptiveOrchestrationEffort,
 	}
 	trust, operation, err := s.providerSecretScreenTrust(entry, existing, f.sent("secret_screen_trusted"), f.secretScreenTrusted)
 	if err != nil {

@@ -44,8 +44,9 @@ type ProviderEntry struct {
 	// EndpointStyle controls how BaseURL resolves.
 	EndpointStyle EndpointStyle `yaml:"endpoint_style,omitempty"`
 	// ReasoningWire selects assistant reasoning replay; omitted inherits the kind.
-	ReasoningWire providerprofile.ReasoningWireStyle `yaml:"reasoning_wire,omitempty"`
-	APIKeyEnv     string                             `yaml:"api_key_env"`
+	ReasoningWire               providerprofile.ReasoningWireStyle `yaml:"reasoning_wire,omitempty"`
+	AdaptiveOrchestrationEffort string                             `yaml:"adaptive_orchestration_effort,omitempty"`
+	APIKeyEnv                   string                             `yaml:"api_key_env"`
 	// RequiresAPIKey selects stored-key or ambient authentication.
 	RequiresAPIKey *bool `yaml:"requires_api_key,omitempty"`
 	// AmbientAuth names the available credential chain.
@@ -160,6 +161,21 @@ func resolveProviderPromptCacheProfiles(cfg *ProviderConfig) error {
 	return nil
 }
 
+func (p ProviderEntry) validateThinkingControls() error {
+	if err := p.ReasoningWire.Validate(); err != nil {
+		return err
+	}
+	switch p.AdaptiveOrchestrationEffort {
+	case "":
+		return nil
+	case "low", "medium", "high":
+		if providerEntryKind(p) == "anthropic" {
+			return nil
+		}
+	}
+	return fmt.Errorf("unsupported adaptive_orchestration_effort %q for provider kind %q", p.AdaptiveOrchestrationEffort, providerEntryKind(p))
+}
+
 func decodeProviderConfig(data []byte) (ProviderConfig, error) {
 	var cfg ProviderConfig
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
@@ -168,7 +184,7 @@ func decodeProviderConfig(data []byte) (ProviderConfig, error) {
 		return ProviderConfig{}, err
 	}
 	for _, provider := range cfg.Providers {
-		if err := provider.ReasoningWire.Validate(); err != nil {
+		if err := provider.validateThinkingControls(); err != nil {
 			return ProviderConfig{}, fmt.Errorf("provider %q: %w", provider.ID, err)
 		}
 		if err := validateRejectionRules(provider.RejectionReasons); err != nil {

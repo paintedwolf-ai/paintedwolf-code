@@ -29,8 +29,10 @@ type CatalogEntry struct {
 	RequiresAPIKey         bool
 	RequiresAPIKeyOverride bool
 	// ReasoningWireOverride distinguishes a local choice from the kind default.
-	ReasoningWire         providerprofile.ReasoningWireStyle
-	ReasoningWireOverride bool
+	ReasoningWire                    providerprofile.ReasoningWireStyle
+	ReasoningWireOverride            bool
+	AdaptiveOrchestrationEffort      string
+	LocalAdaptiveOrchestrationEffort string
 	// AmbientAuth names the inherited credential chain.
 	AmbientAuth string
 	Models      []modelinfo.Entry
@@ -292,7 +294,7 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 	if p.HTTPRetryOverride != nil {
 		p.HTTPRetry = p.HTTPRetryOverride.Clone()
 	}
-	if err := p.ReasoningWire.Validate(); err != nil {
+	if err := p.validateThinkingControls(); err != nil {
 		return CatalogEntry{}, fmt.Errorf("provider %q: %w", p.ID, err)
 	}
 	entry := catalogFromEntry(p)
@@ -305,6 +307,9 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 		}
 		if p.ReasoningWire == "" {
 			entry.ReasoningWire = ship.ReasoningWire
+		}
+		if entry.AdaptiveOrchestrationEffort == "" {
+			entry.AdaptiveOrchestrationEffort = ship.AdaptiveOrchestrationEffort
 		}
 		entry.Platforms = append([]string(nil), ship.Platforms...)
 		entry.AmbientAuth = ship.AmbientAuth
@@ -431,28 +436,30 @@ func catalogFromEntry(p ProviderEntry) CatalogEntry {
 	}
 	requires := p.RequiresKey()
 	return CatalogEntry{
-		ReasoningWire:              p.ReasoningWire,
-		ReasoningWireOverride:      p.ReasoningWire != "",
-		ID:                         p.ID,
-		Kind:                       kind,
-		Label:                      label,
-		BaseURL:                    p.BaseURL,
-		EndpointStyle:              p.EndpointStyle.Normalize(),
-		APIKeyEnv:                  p.APIKeyEnv,
-		RequiresAPIKey:             requires,
-		RequiresAPIKeyOverride:     p.RequiresAPIKey != nil,
-		AmbientAuth:                p.AmbientAuth,
-		Models:                     modelinfo.CloneEntries(p.Models),
-		LocalFree:                  p.LocalFree,
-		SecretScreenTrust:          strings.TrimSpace(p.SecretScreenTrust),
-		SecretScreenTrustOperation: strings.TrimSpace(p.SecretScreenTrustOperation),
-		Platforms:                  append([]string(nil), p.Platforms...),
-		HTTPRetry:                  p.HTTPRetry.Clone(),
-		HTTPRetryOverride:          p.HTTPRetryOverride != nil,
-		RejectionReasons:           append([]ProviderRejectionRule(nil), p.RejectionReasons...),
-		RejectionReasonsOverride:   len(p.RejectionReasons) > 0,
-		PromptCache:                p.PromptCache,
-		ToolCallRejections:         p.ToolCallRejections,
+		ReasoningWire:                    p.ReasoningWire,
+		AdaptiveOrchestrationEffort:      p.AdaptiveOrchestrationEffort,
+		LocalAdaptiveOrchestrationEffort: p.AdaptiveOrchestrationEffort,
+		ReasoningWireOverride:            p.ReasoningWire != "",
+		ID:                               p.ID,
+		Kind:                             kind,
+		Label:                            label,
+		BaseURL:                          p.BaseURL,
+		EndpointStyle:                    p.EndpointStyle.Normalize(),
+		APIKeyEnv:                        p.APIKeyEnv,
+		RequiresAPIKey:                   requires,
+		RequiresAPIKeyOverride:           p.RequiresAPIKey != nil,
+		AmbientAuth:                      p.AmbientAuth,
+		Models:                           modelinfo.CloneEntries(p.Models),
+		LocalFree:                        p.LocalFree,
+		SecretScreenTrust:                strings.TrimSpace(p.SecretScreenTrust),
+		SecretScreenTrustOperation:       strings.TrimSpace(p.SecretScreenTrustOperation),
+		Platforms:                        append([]string(nil), p.Platforms...),
+		HTTPRetry:                        p.HTTPRetry.Clone(),
+		HTTPRetryOverride:                p.HTTPRetryOverride != nil,
+		RejectionReasons:                 append([]ProviderRejectionRule(nil), p.RejectionReasons...),
+		RejectionReasonsOverride:         len(p.RejectionReasons) > 0,
+		PromptCache:                      p.PromptCache,
+		ToolCallRejections:               p.ToolCallRejections,
 	}
 }
 
@@ -608,7 +615,7 @@ func (c *ProviderCatalog) Put(entry ProviderEntry) error {
 			break
 		}
 	}
-	if err := entry.ReasoningWire.Validate(); err != nil {
+	if err := entry.validateThinkingControls(); err != nil {
 		return fmt.Errorf("provider %q: %w", entry.ID, err)
 	}
 	retryOverride := entry.HTTPRetryOverride != nil

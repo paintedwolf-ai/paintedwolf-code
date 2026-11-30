@@ -37,7 +37,8 @@ var driverConstructors = map[string]catalogruntime.Factory[providerBuild, modelc
 		return ollamaprovider.New(build.entry.ID, build.entry.BaseURL, build.apiKey, build.entry.Models), nil
 	},
 	"anthropic": func(_ context.Context, build providerBuild) (modelcall.Provider, error) {
-		return anthropicprovider.New(build.entry.ID, build.entry.BaseURL, build.apiKey, build.entry.Models), nil
+		return anthropicprovider.New(build.entry.ID, build.entry.BaseURL, build.apiKey, build.entry.Models).
+			WithAdaptiveOrchestrationEffort(build.entry.AdaptiveOrchestrationEffort), nil
 	},
 	"openai": func(_ context.Context, build providerBuild) (modelcall.Provider, error) {
 		return openaicompat.New(build.entry.ID, build.entry.BaseURL, build.apiKey, build.entry.Models).

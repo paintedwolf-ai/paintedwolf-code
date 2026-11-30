@@ -192,8 +192,9 @@ func providerEntryOf(e CatalogEntry) ProviderEntry {
 		APIKeyEnv: e.APIKeyEnv, RequiresAPIKey: e.LocalRequiresAPIKey(), AmbientAuth: e.AmbientAuth,
 		Models: append([]modelinfo.Entry(nil), e.Models...), LocalFree: e.LocalFree,
 		SecretScreenTrust: e.SecretScreenTrust, SecretScreenTrustOperation: e.SecretScreenTrustOperation,
-		Platforms:        append([]string(nil), e.Platforms...),
-		RejectionReasons: e.LocalRejectionReasons(),
+		Platforms:                   append([]string(nil), e.Platforms...),
+		RejectionReasons:            e.LocalRejectionReasons(),
+		AdaptiveOrchestrationEffort: e.LocalAdaptiveOrchestrationEffort,
 	}
 	if e.HTTPRetryOverride {
 		retry := e.HTTPRetry.Clone()
@@ -295,7 +296,8 @@ func (s *Service) restoreProvider(id string, entry CatalogEntry, existed bool) e
 		RequiresAPIKey: &requires, AmbientAuth: entry.AmbientAuth,
 		Models: entry.Models, LocalFree: entry.LocalFree,
 		Platforms: entry.Platforms, HTTPRetryOverride: httpRetryOverride,
-		RejectionReasons: entry.LocalRejectionReasons(),
+		RejectionReasons:            entry.LocalRejectionReasons(),
+		AdaptiveOrchestrationEffort: entry.LocalAdaptiveOrchestrationEffort,
 	})
 }
 
