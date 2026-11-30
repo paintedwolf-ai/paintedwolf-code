@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
@@ -403,5 +404,53 @@ func TestOpenAICompatSSEStreamLengthTruncatedToolCallRecoversInPromptLoop(t *tes
 	}
 	if result.LastAssistantContent != "Recovered after splitting." {
 		t.Fatalf("content = %q", result.LastAssistantContent)
+	}
+}
+
+type truncatedTextClient struct{ sequentialLLMClient }
+
+func (s *truncatedTextClient) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	s.requests = append(s.requests, req)
+	ch := make(chan modelcall.StreamChunk, 2)
+	ch <- modelcall.StreamChunk{ProviderID: "local", Model: "fixture", Content: "An unfinished sentence"}
+	ch <- modelcall.StreamChunk{
+		FinishReason: "max_tokens", Done: true,
+		Err: &failure.ProviderOutputTruncatedError{ProviderID: "local", Model: "fixture", FinishReason: "max_tokens", MaxTokens: 4},
+	}
+	close(ch)
+	return ch, nil
+}
+
+func TestTruncatedVisibleTextRetainsBothAttemptsAndDesktopNotice(t *testing.T) {
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	client := &truncatedTextClient{}
+	deps := promptloop.StoreDeps(st)
+	deps.Model.LLM = client
+	deps.Context.Policy = &recordingToolPolicy{}
+	ctx := t.Context()
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	result, err := promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{
+		SessionID: sess.ID, Session: sess, History: userHistory("Describe the project."), ProfileID: "coordinator",
+	})
+	testutil.FailErr(t, "settle truncated turn", err)
+	if len(client.requests) != 2 || result.Outcome != promptresult.OutcomeOutputTruncated || result.OutputTruncated == nil || result.OutputTruncated.FinishReason != "max_tokens" {
+		t.Fatalf("incorrect terminal result after %d requests: %+v", len(client.requests), result)
+	}
+	rows, err := st.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "reload conversation", err)
+	partial, notice := 0, 0
+	for _, row := range rows {
+		if row.DraftStatus == api.DraftStatusWithdrawn && row.Content == "An unfinished sentence" && row.Visibility == api.MessageVisibilityInternal &&
+			len(row.ContentParts) == 2 && row.ContentParts[1].Content == "outcome: output_truncated\nfinish_reason: max_tokens" {
+			partial++
+		}
+		if row.ID == result.LastAssistantID && row.Visibility == api.MessageVisibilityTranscript &&
+			strings.Contains(row.Content, "finish_reason: max_tokens") && !strings.Contains(row.Content, "An unfinished sentence") {
+			notice++
+		}
+	}
+	if partial != 2 || notice != 1 {
+		t.Fatalf("reloaded partial records=%d, terminal notices=%d", partial, notice)
 	}
 }

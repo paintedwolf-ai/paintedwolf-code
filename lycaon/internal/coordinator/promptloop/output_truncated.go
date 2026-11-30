@@ -75,6 +75,9 @@ func handleStreamCollectError(
 	if errors.As(collectErr, &truncated) {
 		return collected.completion, modelcall.EnrichOutputTruncatedError(truncated, req, l.modelEntryForTurn(ctx, collected.providerID, collected.model), collected.completion)
 	}
+	if incompleteReplyState(collectErr) != "" {
+		return collected.completion, collectErr
+	}
 	recovered, err := recoverRejected()
 	if err == nil {
 		callFailed()

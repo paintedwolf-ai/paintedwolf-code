@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/observability"
 )
 
 type attemptTiming struct {
@@ -75,5 +76,5 @@ func (t attemptTiming) log(ctx context.Context, callID string, cursor *progressC
 			slog.Int64("decode_after_first_sample_ms", done.Sub(t.firstSample).Milliseconds()),
 		)
 	}
-	slog.LogAttrs(ctx, slog.LevelInfo, "native generation attempt", fields...)
+	slog.LogAttrs(ctx, slog.LevelInfo, observability.NativeGenerationAttempt, fields...)
 }

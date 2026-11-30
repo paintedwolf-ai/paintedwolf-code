@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -29,7 +30,7 @@ func TestNativeAttemptTiming(t *testing.T) {
 			provider, _ := fixtureProvider(t)
 			var logs bytes.Buffer
 			old := slog.Default()
-			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			slog.SetDefault(slog.New(observability.NewRedactingHandler(slog.NewJSONHandler(&logs, nil))))
 			t.Cleanup(func() { slog.SetDefault(old) })
 			stream, err := provider.Stream(t.Context(), modelcall.CompletionRequest{
 				Debug:     modelcall.RequestDebug{CallID: "timing-test"},
