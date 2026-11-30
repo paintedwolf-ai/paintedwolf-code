@@ -40,6 +40,11 @@
         "pattern": "test_[rc]*.py",
         "requirements": "scripts/generation/requirements-conversion-test.txt"
       },
+      "portable Python image": {
+        "start": "scripts/portable-python",
+        "pattern": "test_*.py",
+        "requirements": "scripts/portable-python/requirements-test.txt"
+      },
       "harness": {
         "start": "scripts/harness",
         "pattern": "test_*.py"
@@ -61,6 +66,23 @@
       "code-rank partitions": {
         "start": "scripts/bialy/rerank",
         "pattern": "test_*.py"
+      },
+      "portable Python installed qualification": {
+        "start": "scripts/portable-python-qual/native-qual",
+        "pattern": "test_*.py"
+      },
+      "portable Python benchmark fixtures": {
+        "start": "scripts/portable-python-qual/bench",
+        "pattern": "test_*.py",
+        "requirements": "scripts/portable-python/requirements-test.txt"
+      },
+      "portable Python paired qualification": {
+        "start": "scripts/portable-python-qual/paired",
+        "pattern": "test_*.py"
+      },
+      "portable Python PDF acceptance": {
+        "start": "scripts/portable-python-qual/py10",
+        "pattern": "test_pdf_render_qualification.py"
       }
     }
   }

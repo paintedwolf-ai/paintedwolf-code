@@ -1,6 +1,6 @@
 # Upgrade Python dependencies
 
-Use this workflow to move Python dependencies forward safely. On a process start that runs the toolchain, declare the resolved id (`uv` or `python`) in `capability_request.host_resources`.
+Use this workflow to move Python dependencies forward safely. On a process start that runs the toolchain, declare the resource ID of the resolved uv or Python interpreter in `capability_request.host_resources`.
 
 ## Workflow
 

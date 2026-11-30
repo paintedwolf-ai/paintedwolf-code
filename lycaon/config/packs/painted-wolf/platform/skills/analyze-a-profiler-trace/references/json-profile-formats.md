@@ -35,7 +35,7 @@ Exclude the pseudo-frames `(idle)`, `(program)`, `(root)`, and `(garbage collect
 
 ## Gecko / Firefox Profiler
 
-Times are **milliseconds**; sampling interval is `meta.interval`. Often gzipped: decompress with Python's `gzip` module in the script; `jq` cannot read compressed input.
+Times are **milliseconds**. The sampling interval is `meta.interval`. If the export is gzipped, decompress it in the aggregation script with Python's `gzip` module.
 
 The format is column-oriented: every "table" is an object of parallel arrays plus a `length`. Resolving one frame means three hops.
 

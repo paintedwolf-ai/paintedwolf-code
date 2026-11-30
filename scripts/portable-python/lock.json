@@ -1,0 +1,2162 @@
+{
+  "schema_version": "portable-python.lock/v1",
+  "interpreter": {
+    "name": "cpython",
+    "version": "3.12.0",
+    "target": "wasm32-wasi",
+    "release_tag": "pw-cpython-wasi-engine-v0.5.0",
+    "wasi_sdk": "20.0",
+    "filename": "python-3.12.0-wasi-cumulative.tar.gz",
+    "source_url": "https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/download/pw-cpython-wasi-engine-v0.5.0/python-3.12.0-wasi-cumulative.tar.gz",
+    "source_sha256": "2f231b7dfb256cbbc0ee0316d358055b2049959c0f0d659b23e56f29d251468b",
+    "builtin_extensions": {
+      "pillow": "11.1.0",
+      "lxml": "5.3.0",
+      "zlib": "1.3.1",
+      "bzip2": "1.0.8",
+      "sqlite3": "3.45.3",
+      "libjpeg": "9f",
+      "libxml2": "2.12.9",
+      "libxslt": "1.1.42",
+      "regex": "2024.11.6",
+      "numpy": "1.26.4",
+      "pandas": "2.2.3"
+    }
+  },
+  "distributions": [
+    {
+      "name": "PyYAML",
+      "normalized_name": "pyyaml",
+      "version": "6.0.2",
+      "public": true,
+      "imports": [
+        "yaml"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "safe_load",
+        "safe_load_all",
+        "safe_dump"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "sdist_pure_python",
+      "filename": "pyyaml-6.0.2.tar.gz",
+      "source_url": "https://files.pythonhosted.org/packages/54/ed/79a089b6be93607fa5cdaedf301d7dfb23af5f25c398d5ead2525b063e17/pyyaml-6.0.2.tar.gz",
+      "source_sha256": "d584d9ec91ad65861cc08d42e834324ef890a082e591037abe114850ff7bbc3e"
+    },
+    {
+      "name": "openpyxl",
+      "normalized_name": "openpyxl",
+      "version": "3.1.5",
+      "public": true,
+      "imports": [
+        "openpyxl"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "xlsx_read",
+        "xlsx_write",
+        "formulas",
+        "styles"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "openpyxl-3.1.5-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+      "source_sha256": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2"
+    },
+    {
+      "name": "et-xmlfile",
+      "normalized_name": "et-xmlfile",
+      "version": "2.0.0",
+      "public": false,
+      "imports": [
+        "et_xmlfile"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "et_xmlfile-2.0.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+      "source_sha256": "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa"
+    },
+    {
+      "name": "pytest",
+      "normalized_name": "pytest",
+      "version": "8.4.1",
+      "public": true,
+      "imports": [
+        "pytest",
+        "_pytest"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "sys_capture",
+        "tmp_path",
+        "monkeypatch",
+        "caplog"
+      ],
+      "console_scripts": [
+        "pytest"
+      ],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "pytest-8.4.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/29/16/c8a903f4c4dffe7a12843191437d7cd8e32751d5de349d45d3fe69544e87/pytest-8.4.1-py3-none-any.whl",
+      "source_sha256": "539c70ba6fcead8e78eebbf1115e8b589e7565830d7d006a8723f19ac8a0afb7"
+    },
+    {
+      "name": "iniconfig",
+      "normalized_name": "iniconfig",
+      "version": "2.1.0",
+      "public": false,
+      "imports": [
+        "iniconfig"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "iniconfig-2.1.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/2c/e1/e6716421ea10d38022b952c159d5161ca1193197fb744506875fbb87ea7b/iniconfig-2.1.0-py3-none-any.whl",
+      "source_sha256": "9deba5723312380e77435581c6bf4935c94cbfab9b1ed33ef8d238ea168eb760"
+    },
+    {
+      "name": "packaging",
+      "normalized_name": "packaging",
+      "version": "25.0",
+      "public": true,
+      "imports": [
+        "packaging"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "versions",
+        "requirements",
+        "specifiers",
+        "markers",
+        "tags"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "Apache Software License",
+      "source_kind": "wheel",
+      "filename": "packaging-25.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/20/12/38679034af332785aac8774540895e234f4d07f7545804097de4b666afd8/packaging-25.0-py3-none-any.whl",
+      "source_sha256": "29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484"
+    },
+    {
+      "name": "pluggy",
+      "normalized_name": "pluggy",
+      "version": "1.6.0",
+      "public": false,
+      "imports": [
+        "pluggy"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "pluggy-1.6.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/54/20/4d324d65cc6d9205fabedc306948156824eb9f0ee1633355a8f7ec5c66bf/pluggy-1.6.0-py3-none-any.whl",
+      "source_sha256": "e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746"
+    },
+    {
+      "name": "Pygments",
+      "normalized_name": "pygments",
+      "version": "2.19.2",
+      "public": false,
+      "imports": [
+        "pygments"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-2-Clause",
+      "source_kind": "wheel",
+      "filename": "pygments-2.19.2-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/c7/21/705964c7812476f378728bdf590ca4b771ec72385c533964653c68e86bdc/pygments-2.19.2-py3-none-any.whl",
+      "source_sha256": "86540386c03d588bb81d44bc3928634ff26449851e99741617ecb9037ee5ec0b"
+    },
+    {
+      "name": "tomlkit",
+      "normalized_name": "tomlkit",
+      "version": "0.13.3",
+      "public": true,
+      "imports": [
+        "tomlkit"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "round_trip"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "tomlkit-0.13.3-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/bd/75/8539d011f6be8e29f339c42e633aae3cb73bffa95dd0f9adec09b9c58e85/tomlkit-0.13.3-py3-none-any.whl",
+      "source_sha256": "c89c649d79ee40629a9fda55f8ace8c6a1b42deb912b2a8fd8d942ddadb606b0"
+    },
+    {
+      "name": "ruamel.yaml",
+      "normalized_name": "ruamel-yaml",
+      "version": "0.18.10",
+      "public": true,
+      "imports": [
+        "ruamel.yaml"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "round_trip",
+        "comments",
+        "anchors"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT license",
+      "source_kind": "wheel",
+      "filename": "ruamel.yaml-0.18.10-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/c2/36/dfc1ebc0081e6d39924a2cc53654497f967a084a436bb64402dfce4254d9/ruamel.yaml-0.18.10-py3-none-any.whl",
+      "source_sha256": "30f22513ab2301b3d2b577adc121c6471f28734d3d9728581245f1e76468b4f1"
+    },
+    {
+      "name": "jsonschema",
+      "normalized_name": "jsonschema",
+      "version": "4.26.0",
+      "public": true,
+      "imports": [
+        "jsonschema"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "draft202012",
+        "local_registry"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "jsonschema-4.26.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/69/90/f63fb5873511e014207a475e2bb4e8b2e570d655b00ac19a9a0ca0a385ee/jsonschema-4.26.0-py3-none-any.whl",
+      "source_sha256": "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce"
+    },
+    {
+      "name": "attrs",
+      "normalized_name": "attrs",
+      "version": "26.1.0",
+      "public": false,
+      "imports": [
+        "attr",
+        "attrs"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "attrs-26.1.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl",
+      "source_sha256": "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"
+    },
+    {
+      "name": "jsonschema-specifications",
+      "normalized_name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "public": false,
+      "imports": [
+        "jsonschema_specifications"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "metaschemas"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "jsonschema_specifications-2025.9.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl",
+      "source_sha256": "98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe"
+    },
+    {
+      "name": "referencing",
+      "normalized_name": "referencing",
+      "version": "0.37.0",
+      "public": false,
+      "imports": [
+        "referencing"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "registry"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "referencing-0.37.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/2c/58/ca301544e1fa93ed4f80d724bf5b194f6e4b945841c5bfd555878eea9fcb/referencing-0.37.0-py3-none-any.whl",
+      "source_sha256": "381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231"
+    },
+    {
+      "name": "rpds-py",
+      "normalized_name": "rpds-py",
+      "version": "0.25.1",
+      "public": false,
+      "imports": [
+        "rpds"
+      ],
+      "backend": "pure-python-wasi",
+      "features": [
+        "HashTrieMap",
+        "HashTrieSet",
+        "List",
+        "Queue"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wasi_pure_python",
+      "filename": "rpds_wasi",
+      "source_url": "repo://scripts/portable-python/rpds_wasi",
+      "source_sha256": ""
+    },
+    {
+      "name": "asttokens",
+      "normalized_name": "asttokens",
+      "version": "3.0.0",
+      "public": true,
+      "imports": [
+        "asttokens"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "ast_token_mapping"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "Apache 2.0",
+      "source_kind": "wheel",
+      "filename": "asttokens-3.0.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/25/8a/c46dcc25341b5bce5472c718902eb3d38600a903b14fa6aeecef3f21a46f/asttokens-3.0.0-py3-none-any.whl",
+      "source_sha256": "e3078351a059199dd5138cb1c706e6430c05eff2ff136af5eb4790f9d28932e2"
+    },
+    {
+      "name": "Jinja2",
+      "normalized_name": "jinja2",
+      "version": "3.1.6",
+      "public": true,
+      "imports": [
+        "jinja2"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "templates",
+        "includes",
+        "autoescape",
+        "StrictUndefined"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD License",
+      "source_kind": "wheel",
+      "filename": "jinja2-3.1.6-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl",
+      "source_sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67"
+    },
+    {
+      "name": "MarkupSafe",
+      "normalized_name": "markupsafe",
+      "version": "3.0.2",
+      "public": false,
+      "imports": [
+        "markupsafe"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "_native"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD License",
+      "source_kind": "sdist_pure_python",
+      "filename": "markupsafe-3.0.2.tar.gz",
+      "source_url": "https://files.pythonhosted.org/packages/b2/97/5d42485e71dfc078108a86d6de8fa46db44a1a9295e89c5d6d4a06e23a62/markupsafe-3.0.2.tar.gz",
+      "source_sha256": "ee55d3edf80167e48ea11a923c7386f4669df67d7994554387f84e7d8b0a2bf0"
+    },
+    {
+      "name": "beautifulsoup4",
+      "normalized_name": "beautifulsoup4",
+      "version": "4.13.4",
+      "public": true,
+      "imports": [
+        "bs4"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "html.parser",
+        "css_selectors"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT License",
+      "source_kind": "wheel",
+      "filename": "beautifulsoup4-4.13.4-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/50/cd/30110dc0ffcf3b131156077b90e9f60ed75711223f306da4db08eff8403b/beautifulsoup4-4.13.4-py3-none-any.whl",
+      "source_sha256": "9bbbb14bfde9d79f38b8cd5f8c7c85f4b8f2523190ebed90e950a8dea4cb1c4b"
+    },
+    {
+      "name": "soupsieve",
+      "normalized_name": "soupsieve",
+      "version": "2.7",
+      "public": false,
+      "imports": [
+        "soupsieve"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "css_selectors"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "soupsieve-2.7-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/e7/9c/0e6afc12c269578be5c0c1c9f4b49a8d32770a080260c333ac04cc1c832d/soupsieve-2.7-py3-none-any.whl",
+      "source_sha256": "6e60cc5c1ffaf1cebcc12e8188320b72071e922c2e897f737cadce79ad5d30c4"
+    },
+    {
+      "name": "typing-extensions",
+      "normalized_name": "typing-extensions",
+      "version": "4.14.1",
+      "public": false,
+      "imports": [
+        "typing_extensions"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "PSF-2.0",
+      "source_kind": "wheel",
+      "filename": "typing_extensions-4.14.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/b5/00/d631e67a838026495268c2f6884f3711a15a9a2a96cd244fdaea53b823fb/typing_extensions-4.14.1-py3-none-any.whl",
+      "source_sha256": "d1e1e3b58374dc93031d6eda2420a48ea44a36c2b4766a4fdeb3710755731d76"
+    },
+    {
+      "name": "markdown-it-py",
+      "normalized_name": "markdown-it-py",
+      "version": "3.0.0",
+      "public": true,
+      "imports": [
+        "markdown_it"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "commonmark",
+        "line_maps",
+        "cli"
+      ],
+      "console_scripts": [
+        "markdown-it"
+      ],
+      "has_package_data": false,
+      "license": "MIT License",
+      "source_kind": "wheel",
+      "filename": "markdown_it_py-3.0.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/42/d7/1ec15b46af6af88f19b8e5ffea08fa375d433c998b8a7639e76935c14f1f/markdown_it_py-3.0.0-py3-none-any.whl",
+      "source_sha256": "355216845c60bd96232cd8d8c40e8f9765cc86f46880e43a8fd22dc1a1a8cab1"
+    },
+    {
+      "name": "mdurl",
+      "normalized_name": "mdurl",
+      "version": "0.1.2",
+      "public": false,
+      "imports": [
+        "mdurl"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT License",
+      "source_kind": "wheel",
+      "filename": "mdurl-0.1.2-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl",
+      "source_sha256": "84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8"
+    },
+    {
+      "name": "requests",
+      "normalized_name": "requests",
+      "version": "2.32.5",
+      "public": true,
+      "imports": [
+        "requests"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "session",
+        "prepared_requests"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "Apache-2.0",
+      "source_kind": "wheel",
+      "filename": "requests-2.32.5-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/1e/db/4254e3eabe8020b458f1a747140d32277ec7a271daf1d235b70dc0b4e6e3/requests-2.32.5-py3-none-any.whl",
+      "source_sha256": "2462f94637a34fd532264295e186976db0f5d453d1cdd31473c85a6a161affb6"
+    },
+    {
+      "name": "charset-normalizer",
+      "normalized_name": "charset-normalizer",
+      "version": "3.4.3",
+      "public": false,
+      "imports": [
+        "charset_normalizer"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "charset_normalizer-3.4.3-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/8a/1f/f041989e93b001bc4e44bb1669ccdcf54d3f00e628229a85b08d330615c5/charset_normalizer-3.4.3-py3-none-any.whl",
+      "source_sha256": "ce571ab16d890d23b5c278547ba694193a45011ff86a9162a71307ed9f86759a"
+    },
+    {
+      "name": "idna",
+      "normalized_name": "idna",
+      "version": "3.10",
+      "public": false,
+      "imports": [
+        "idna"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD License",
+      "source_kind": "wheel",
+      "filename": "idna-3.10-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/76/c6/c88e154df9c4e1a2a66ccf0005a88dfb2650c1dffb6f5ce603dfbd452ce3/idna-3.10-py3-none-any.whl",
+      "source_sha256": "946d195a0d259cbba61165e88e65941f16e9b36ea6ddb97f00452bae8b1287d3"
+    },
+    {
+      "name": "urllib3",
+      "normalized_name": "urllib3",
+      "version": "2.5.0",
+      "public": false,
+      "imports": [
+        "urllib3"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "urllib3-2.5.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/a7/c2/fe1e52489ae3122415c51f387e221dd0773709bad6c6cdaa599e8a2c5185/urllib3-2.5.0-py3-none-any.whl",
+      "source_sha256": "e6b01673c0fa6a13e374b50871808eb3bf7046c4b125b216f6bf1cc604cff0dc"
+    },
+    {
+      "name": "certifi",
+      "normalized_name": "certifi",
+      "version": "2025.8.3",
+      "public": false,
+      "imports": [
+        "certifi"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "cacert_bundle"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "MPL-2.0",
+      "source_kind": "wheel",
+      "filename": "certifi-2025.8.3-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/e5/48/1549795ba7742c948d2ad169c1c8cdbae65bc450d6cd753d124b17c8cd32/certifi-2025.8.3-py3-none-any.whl",
+      "source_sha256": "f6c12493cfb1b06ba2ff328595af9350c65d6644968e5d3a2ffd78699af217a5"
+    },
+    {
+      "name": "pypdf",
+      "normalized_name": "pypdf",
+      "version": "5.9.0",
+      "public": true,
+      "imports": [
+        "pypdf"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "text_extraction",
+        "metadata",
+        "merge",
+        "write"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "pypdf-5.9.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/48/d9/6cff57c80a6963e7dd183bf09e9f21604a77716644b1e580e97b259f7612/pypdf-5.9.0-py3-none-any.whl",
+      "source_sha256": "be10a4c54202f46d9daceaa8788be07aa8cd5ea8c25c529c50dd509206382c35"
+    },
+    {
+      "name": "json5",
+      "normalized_name": "json5",
+      "version": "0.17.3",
+      "public": true,
+      "imports": [
+        "json5"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "comments",
+        "trailing_commas",
+        "json5_parse"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "Apache-2.0",
+      "source_kind": "wheel",
+      "filename": "json5-0.17.3-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/ae/39/e689b616c4279a821d5842a8a85c1874540f8d58e35028df93f2182120c2/json5-0.17.3-py3-none-any.whl",
+      "source_sha256": "2c8b22a893c35cd6a3c5ccbf1dd1c7d02c25dc1b5897fea658f9bf08c2e05f9a"
+    },
+    {
+      "name": "tzdata",
+      "normalized_name": "tzdata",
+      "version": "2026.6",
+      "public": true,
+      "imports": [
+        "tzdata"
+      ],
+      "backend": "iana-tzif-data",
+      "features": [
+        "zoneinfo",
+        "iana_timezones"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "Apache-2.0",
+      "source_kind": "wheel",
+      "filename": "tzdata-2026.6-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl",
+      "source_sha256": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec"
+    },
+    {
+      "name": "python-dateutil",
+      "normalized_name": "python-dateutil",
+      "version": "4.0.0",
+      "public": true,
+      "imports": [
+        "dateutil"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "rrule",
+        "relativedelta",
+        "tz",
+        "parser"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "python_dateutil-4.0.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/2f/a9/52b89563d154433d79b51ed1eb4842bf7334cb2696891a7fe135618853d7/python_dateutil-4.0.0-py3-none-any.whl",
+      "source_sha256": "a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c"
+    },
+    {
+      "name": "sympy",
+      "normalized_name": "sympy",
+      "version": "1.14.0",
+      "public": true,
+      "imports": [
+        "sympy"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "exact_symbolic_math",
+        "solve",
+        "diff",
+        "mpmath_pure_python"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "sympy-1.14.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl",
+      "source_sha256": "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5"
+    },
+    {
+      "name": "mpmath",
+      "normalized_name": "mpmath",
+      "version": "1.3.0",
+      "public": false,
+      "imports": [
+        "mpmath"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "mpmath-1.3.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl",
+      "source_sha256": "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c"
+    },
+    {
+      "name": "Pillow",
+      "normalized_name": "pillow",
+      "version": "11.1.0",
+      "public": true,
+      "imports": [
+        "PIL"
+      ],
+      "backend": "wasi-builtin-extension",
+      "features": [
+        "png",
+        "jpeg",
+        "exif_transpose",
+        "resize",
+        "rgba"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT-CMU",
+      "source_kind": "sdist_pure_python",
+      "filename": "pillow-11.1.0.tar.gz",
+      "source_url": "https://files.pythonhosted.org/packages/f3/af/c097e544e7bd278333db77933e535098c259609c4eb3b85381109602fb5b/pillow-11.1.0.tar.gz",
+      "source_sha256": "368da70808b36d73b4b390a8ffac11069f8a5c85f29eff1f1b01bcf3ef5b2a20"
+    },
+    {
+      "name": "lxml",
+      "normalized_name": "lxml",
+      "version": "5.3.0",
+      "public": true,
+      "imports": [
+        "lxml",
+        "lxml.etree"
+      ],
+      "backend": "wasi-builtin-extension",
+      "features": [
+        "xpath",
+        "namespaces",
+        "etree",
+        "ooxml"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "BSD-3-Clause",
+      "source_kind": "sdist_pure_python",
+      "filename": "lxml-5.3.0.tar.gz",
+      "source_url": "https://files.pythonhosted.org/packages/e7/6b/20c3a4b24751377aaa6307eb230b66701024012c29dd374999cc92983269/lxml-5.3.0.tar.gz",
+      "source_sha256": "4e109ca30d1edec1ac60cdbe341905dc3b8f55b16855e03a54aaf59e51ec8c6f"
+    },
+    {
+      "name": "python-docx",
+      "normalized_name": "python-docx",
+      "version": "1.2.0",
+      "public": true,
+      "imports": [
+        "docx"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "docx_read",
+        "docx_write",
+        "tables",
+        "images"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "python_docx-1.2.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-1.2.0-py3-none-any.whl",
+      "source_sha256": "3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7"
+    },
+    {
+      "name": "python-pptx",
+      "normalized_name": "python-pptx",
+      "version": "1.0.2",
+      "public": true,
+      "imports": [
+        "pptx"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "pptx_read",
+        "pptx_write",
+        "charts",
+        "images"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "python_pptx-1.0.2-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl",
+      "source_sha256": "160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba"
+    },
+    {
+      "name": "XlsxWriter",
+      "normalized_name": "xlsxwriter",
+      "version": "3.3.4",
+      "public": false,
+      "imports": [
+        "xlsxwriter"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-2-Clause",
+      "source_kind": "wheel",
+      "filename": "xlsxwriter-3.3.4-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/a4/f4/42d98147a0e3e2ae905a1c51bd6fcac1e551e4223b35fbf5d9769f59ffb6/xlsxwriter-3.3.4-py3-none-any.whl",
+      "source_sha256": "da62fecb24fdd0f003c874c86109b9e1245ae89533052745ab85a085eb2b04d7"
+    },
+    {
+      "name": "fpdf2",
+      "normalized_name": "fpdf2",
+      "version": "2.9.0",
+      "public": true,
+      "imports": [
+        "fpdf"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "pdf_layout",
+        "tables",
+        "images",
+        "unicode_ttf"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "LGPL-3.0-only",
+      "source_kind": "wheel",
+      "filename": "fpdf2-2.9.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/2f/b0/f0e770163d0e635c81e8ba117686e31c6b172715e1185ff00ea2eb0b2f3d/fpdf2-2.9.0-py3-none-any.whl",
+      "source_sha256": "e57f9eb183a61bbfc1a16ccb3eb68654f9ef3de0d9a78e37015a0df2eb29ab89"
+    },
+    {
+      "name": "fonttools",
+      "normalized_name": "fonttools",
+      "version": "4.69.1",
+      "public": false,
+      "imports": [
+        "fontTools"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "fonttools-4.69.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/43/ef/3575cacafe63d7d78b639e815bb3637cd0a66c6365efc5aed636a92cdb12/fonttools-4.69.1-py3-none-any.whl",
+      "source_sha256": "20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835"
+    },
+    {
+      "name": "defusedxml",
+      "normalized_name": "defusedxml",
+      "version": "0.7.1",
+      "public": false,
+      "imports": [
+        "defusedxml"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "PSF-2.0",
+      "source_kind": "wheel",
+      "filename": "defusedxml-0.7.1-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl",
+      "source_sha256": "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61"
+    },
+    {
+      "name": "pathspec",
+      "normalized_name": "pathspec",
+      "version": "1.1.1",
+      "public": true,
+      "imports": [
+        "pathspec"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "gitignore",
+        "gitignorespec",
+        "wildmatch"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MPL-2.0",
+      "source_kind": "wheel",
+      "filename": "pathspec-1.1.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl",
+      "source_sha256": "a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189"
+    },
+    {
+      "name": "networkx",
+      "normalized_name": "networkx",
+      "version": "3.7",
+      "public": true,
+      "imports": [
+        "networkx"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "graphs",
+        "cycles",
+        "ancestors",
+        "shortest_path"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "networkx-3.7-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/7e/cd/fe58041e9011f307c490e3e17dd48cc516448f7c698a3f2d9d9d65d7e6a8/networkx-3.7-py3-none-any.whl",
+      "source_sha256": "e3fd2c13a7814cee3746340d8d7f8598a67f16a58bf47fb7f8793fab6efca1b0"
+    },
+    {
+      "name": "unidiff",
+      "normalized_name": "unidiff",
+      "version": "1.0.1",
+      "public": true,
+      "imports": [
+        "unidiff"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "patchset",
+        "hunk_coordinates",
+        "no_newline_marker"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "unidiff-1.0.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/af/c9/a0529375e0162327fd1cb0dc6785c7a6e56dfae011c2d7b57d611ff84347/unidiff-1.0.1-py3-none-any.whl",
+      "source_sha256": "5e2ca461eda8a4c761ad0922e3e8a65742f359dc60301a3a055b70fd7c158680"
+    },
+    {
+      "name": "croniter",
+      "normalized_name": "croniter",
+      "version": "7.0.0",
+      "public": true,
+      "imports": [
+        "croniter"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "cron_schedules",
+        "aware_datetime"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "croniter-7.0.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/4c/89/10f9987ebdef47dbe9db94e9c00dcbd91a6ff1aa46ad58bee5b50fa454c9/croniter-7.0.0-py3-none-any.whl",
+      "source_sha256": "92090bce3cef195a037a46b78430c4cdd6250e90671d9d7dcd9e486147daaca4"
+    },
+    {
+      "name": "PyJWT",
+      "normalized_name": "pyjwt",
+      "version": "2.15.1",
+      "public": true,
+      "imports": [
+        "jwt"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "hs256",
+        "jwt_decode",
+        "jwt_encode",
+        "offline_verify"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "pyjwt-2.15.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/50/ca/44de4e75f8aadc457f0634be3b542815078ded46dca30efb960edeecad6e/pyjwt-2.15.1-py3-none-any.whl",
+      "source_sha256": "42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193"
+    },
+    {
+      "name": "python-dotenv",
+      "normalized_name": "python-dotenv",
+      "version": "1.2.4",
+      "public": true,
+      "imports": [
+        "dotenv"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "dotenv_values",
+        "stream_parse",
+        "multiline"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "python_dotenv-1.2.4-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl",
+      "source_sha256": "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc"
+    },
+    {
+      "name": "ftfy",
+      "normalized_name": "ftfy",
+      "version": "6.3.1",
+      "public": true,
+      "imports": [
+        "ftfy"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "fix_text",
+        "mojibake_repair"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "Apache-2.0",
+      "source_kind": "wheel",
+      "filename": "ftfy-6.3.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/ab/6e/81d47999aebc1b155f81eca4477a616a70f238a2549848c38983f3c22a82/ftfy-6.3.1-py3-none-any.whl",
+      "source_sha256": "7c70eb532015cd2f9adb53f101fb6c7945988d023a085d127d1573dc49dd0083"
+    },
+    {
+      "name": "wcwidth",
+      "normalized_name": "wcwidth",
+      "version": "0.9.5",
+      "public": false,
+      "imports": [
+        "wcwidth"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "wcwidth-0.9.5-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/ca/77/61587cff9534a911b3116009f42de1edb2fa12bbb7c45ca92c4a415993f1/wcwidth-0.9.5-py3-none-any.whl",
+      "source_sha256": "ef205150ff317032d633de2d8ca26d03dc8d5ba6a00294f6acfd1d0cfe1365d6"
+    },
+    {
+      "name": "sqlparse",
+      "normalized_name": "sqlparse",
+      "version": "0.6.1",
+      "public": true,
+      "imports": [
+        "sqlparse"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "split",
+        "format",
+        "parse"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "sqlparse-0.6.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/df/ff/2fee788e82e75be8f210c65c5d103bf44c880e3769c884652a4cd911b8ba/sqlparse-0.6.1-py3-none-any.whl",
+      "source_sha256": "3be5a72d04c873d690d7c6dedd33d6fae2ef82759881ceec02fc2efd0cba564f"
+    },
+    {
+      "name": "xmltodict",
+      "normalized_name": "xmltodict",
+      "version": "1.0.4",
+      "public": true,
+      "imports": [
+        "xmltodict"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "parse",
+        "unparse",
+        "attributes"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "xmltodict-1.0.4-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/38/34/98a2f52245f4d47be93b580dae5f9861ef58977d73a79eb47c58f1ad1f3a/xmltodict-1.0.4-py3-none-any.whl",
+      "source_sha256": "a4a00d300b0e1c59fc2bfccb53d7b2e88c32f200df138a0dd2229f842497026a"
+    },
+    {
+      "name": "jmespath",
+      "normalized_name": "jmespath",
+      "version": "1.1.0",
+      "public": true,
+      "imports": [
+        "jmespath"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "search",
+        "compile",
+        "json_projection"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "jmespath-1.1.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/14/2f/967ba146e6d58cf6a652da73885f52fc68001525b4197effc174321d70b4/jmespath-1.1.0-py3-none-any.whl",
+      "source_sha256": "a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64"
+    },
+    {
+      "name": "toml",
+      "normalized_name": "toml",
+      "version": "0.10.2",
+      "public": true,
+      "imports": [
+        "toml"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "loads",
+        "dumps"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "toml-0.10.2-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl",
+      "source_sha256": "806143ae5bfb6a3c6e736a764057db0e6a0e05e338b5630894a5f779cabb4f9b"
+    },
+    {
+      "name": "tomli",
+      "normalized_name": "tomli",
+      "version": "2.5.0",
+      "public": true,
+      "imports": [
+        "tomli"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "loads",
+        "load"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "tomli-2.5.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/60/3f/3e3f8fd0919249b0200c80fbc4f9a1e70be19f9883da71dfb7f8b9ab8aca/tomli-2.5.0-py3-none-any.whl",
+      "source_sha256": "32a7b79ac57a2e83670ce329ccf675798bc5a2094783a63676866b70503f2e2b"
+    },
+    {
+      "name": "pytest-mock",
+      "normalized_name": "pytest-mock",
+      "version": "3.17.0",
+      "public": true,
+      "imports": [
+        "pytest_mock"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "mocker",
+        "spy",
+        "stub"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "pytest_mock-3.17.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/e8/ea/47fbdc8f37410956fd445720e927589b1e2a47772c5f28109f0ce2fa26d9/pytest_mock-3.17.0-py3-none-any.whl",
+      "source_sha256": "1b82aa4b37137248bd687055e109723debeb07b489de1565297dc9589c5f2d6b"
+    },
+    {
+      "name": "freezegun",
+      "normalized_name": "freezegun",
+      "version": "1.5.5",
+      "public": true,
+      "imports": [
+        "freezegun"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "freeze_time",
+        "context_manager"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "Apache-2.0",
+      "source_kind": "wheel",
+      "filename": "freezegun-1.5.5-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/5e/2e/b41d8a1a917d6581fc27a35d05561037b048e47df50f27f8ac9c7e27a710/freezegun-1.5.5-py3-none-any.whl",
+      "source_sha256": "cd557f4a75cf074e84bc374249b9dd491eaeacd61376b9eb3c423282211619d2"
+    },
+    {
+      "name": "Faker",
+      "normalized_name": "faker",
+      "version": "40.63.0",
+      "public": true,
+      "imports": [
+        "faker"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "seeded_providers",
+        "locales"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "faker-40.63.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/76/54/f1a9cf45b52014d221d8ef4b29f13df8e11fbd8dba854a075ac3f3b16dcf/faker-40.63.0-py3-none-any.whl",
+      "source_sha256": "36627c20b575b4138f54b6c21f8703e9ab122fd487aca11319beec2aa6ca7232"
+    },
+    {
+      "name": "Markdown",
+      "normalized_name": "markdown",
+      "version": "3.11.4",
+      "public": true,
+      "imports": [
+        "markdown"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "markdown_to_html",
+        "extensions"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "markdown-3.11.4-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/61/54/188fcc228c71a4ae33244008af08c2e7b1945b657390f56d82dfbe4059f0/markdown-3.11.4-py3-none-any.whl",
+      "source_sha256": "2e30b19cead1968f391206e184ca67dfe6805c2eb8f383fb07b4dc90f8288075"
+    },
+    {
+      "name": "markdownify",
+      "normalized_name": "markdownify",
+      "version": "1.2.4",
+      "public": true,
+      "imports": [
+        "markdownify"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "html_to_markdown"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "markdownify-1.2.4-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/df/37/9905803c2df99e10c69df1b0ecaad16a559d51cec20e2929006975d1bedc/markdownify-1.2.4-py3-none-any.whl",
+      "source_sha256": "e0375484fdd2bb007e86779fe34c59673d0011b14f8299953aaf0bf092269220"
+    },
+    {
+      "name": "html5lib",
+      "normalized_name": "html5lib",
+      "version": "1.1",
+      "public": true,
+      "imports": [
+        "html5lib"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "html5_parse",
+        "bs4_builder"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "html5lib-1.1-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/6c/dd/a834df6482147d48e225a49515aabc28974ad5a4ca3215c18a882565b028/html5lib-1.1-py2.py3-none-any.whl",
+      "source_sha256": "0d78f8fde1c230e99fe37986a60526d7049ed4bf8a9fadbad5f00e22e58e041d"
+    },
+    {
+      "name": "six",
+      "normalized_name": "six",
+      "version": "1.17.0",
+      "public": false,
+      "imports": [
+        "six"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "six-1.17.0-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl",
+      "source_sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
+    },
+    {
+      "name": "webencodings",
+      "normalized_name": "webencodings",
+      "version": "0.6.1",
+      "public": false,
+      "imports": [
+        "webencodings"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "webencodings-0.6.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/77/c6/040cbc72480d789a5f40d63fb484d3106554c4dfa2d2b70ad5022057750f/webencodings-0.6.1-py3-none-any.whl",
+      "source_sha256": "7fab6269c8bf237c657876b52058ccb182e861518d1c695c1a9aaa8c1c105d5b"
+    },
+    {
+      "name": "xlrd",
+      "normalized_name": "xlrd",
+      "version": "2.0.2",
+      "public": true,
+      "imports": [
+        "xlrd"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "legacy_xls_read",
+        "sheets",
+        "cells"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "xlrd-2.0.2-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/1a/62/c8d562e7766786ba6587d09c5a8ba9f718ed3fa8af7f4553e8f91c36f302/xlrd-2.0.2-py2.py3-none-any.whl",
+      "source_sha256": "ea762c3d29f4cca48d82df517b6d89fbce4db3107f9d78713e48cd321d5c9aa9"
+    },
+    {
+      "name": "filetype",
+      "normalized_name": "filetype",
+      "version": "1.2.0",
+      "public": true,
+      "imports": [
+        "filetype"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "magic_bytes",
+        "guess_mime"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "filetype-1.2.0-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/18/79/1b8fa1bb3568781e84c9200f951c735f3f157429f44be0495da55894d620/filetype-1.2.0-py2.py3-none-any.whl",
+      "source_sha256": "7ce71b6880181241cf7ac8697a2f1eb6a8bd9b429f7ad6d27b8db9ba5f1c2d25"
+    },
+    {
+      "name": "pytz",
+      "normalized_name": "pytz",
+      "version": "2026.6",
+      "public": true,
+      "imports": [
+        "pytz"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "localize",
+        "olson_tz",
+        "legacy_tz_compat"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "pytz-2026.6-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/b6/25/564f3fc5b70c1398d706c51f2b1470d0ea0b1b2f96fee67877b6f5bdf3b6/pytz-2026.6-py2.py3-none-any.whl",
+      "source_sha256": "7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3"
+    },
+    {
+      "name": "icalendar",
+      "normalized_name": "icalendar",
+      "version": "7.3.2",
+      "public": true,
+      "imports": [
+        "icalendar"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "ics_parse",
+        "ics_write",
+        "tzid",
+        "rrule"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-2-Clause",
+      "source_kind": "wheel",
+      "filename": "icalendar-7.3.2-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/a5/f9/ececbb7618626dd6f70603d2b8d6faa39d7c81631b434fa242288ede4719/icalendar-7.3.2-py3-none-any.whl",
+      "source_sha256": "f95ce4ff8f41d8ad9ca253a676ef40c672abd3774458d197c215055a0d805cc4"
+    },
+    {
+      "name": "tabulate",
+      "normalized_name": "tabulate",
+      "version": "0.10.0",
+      "public": true,
+      "imports": [
+        "tabulate"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "markdown_table",
+        "grid_table",
+        "plain_table"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "tabulate-0.10.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/99/55/db07de81b5c630da5cbf5c7df646580ca26dfaefa593667fc6f2fe016d2e/tabulate-0.10.0-py3-none-any.whl",
+      "source_sha256": "f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3"
+    },
+    {
+      "name": "pygal",
+      "normalized_name": "pygal",
+      "version": "3.1.3",
+      "public": true,
+      "imports": [
+        "pygal"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "standalone_svg",
+        "bar_chart",
+        "line_chart"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "LGPL-3.0-or-later",
+      "source_kind": "wheel",
+      "filename": "pygal-3.1.3-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/c3/43/5441ea0f9a35a0f2d30a79712cc21c737cf959a3451565d41e09d2fd90de/pygal-3.1.3-py3-none-any.whl",
+      "source_sha256": "c0b9bc2d31df4094c9f65b0969b62571a47b28197aced081b1a9433c3a760f32"
+    },
+    {
+      "name": "importlib-metadata",
+      "normalized_name": "importlib-metadata",
+      "version": "10.2.0",
+      "public": false,
+      "imports": [
+        "importlib_metadata"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "Apache-2.0",
+      "source_kind": "wheel",
+      "filename": "importlib_metadata-10.2.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/7f/61/0c0fae37eb561d8fddb788cbae0f227051628d70d67498a8a116c1f547d7/importlib_metadata-10.2.0-py3-none-any.whl",
+      "source_sha256": "c7a4bf1c7479601f6b8e437cfc14f4f77028ba62a8f34ae95cd93d9774dfba51"
+    },
+    {
+      "name": "zipp",
+      "normalized_name": "zipp",
+      "version": "4.1.2",
+      "public": false,
+      "imports": [
+        "zipp"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "zipp-4.1.2-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/b8/44/7bd2007260da11cccca29ba2d4c345f1287aa663db38ee7cefeabf6386a5/zipp-4.1.2-py3-none-any.whl",
+      "source_sha256": "b30cb6cd253122169c47de245ca24a86bac2a5d3802ba15bf7ba6414eb9e144d"
+    },
+    {
+      "name": "lazy-importer",
+      "normalized_name": "lazy-importer",
+      "version": "0.1.0",
+      "public": false,
+      "imports": [
+        "lazy_importer"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "Apache-2.0",
+      "source_kind": "wheel",
+      "filename": "lazy_importer-0.1.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/0a/28/7ded071d0975dcc6d5d106ffbf7b3ca420f7caa3b8a235fa604b6e37032a/lazy_importer-0.1.0-py3-none-any.whl",
+      "source_sha256": "bd93fab7bef18e842eea02b839410954d37889140dc64ca4d9680aec6880c739"
+    },
+    {
+      "name": "tqdm",
+      "normalized_name": "tqdm",
+      "version": "4.70.1",
+      "public": true,
+      "imports": [
+        "tqdm"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "disabled_progress",
+        "iterable_wrapper"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MPL-2.0 AND MIT",
+      "source_kind": "wheel",
+      "filename": "tqdm-4.70.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl",
+      "source_sha256": "c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73"
+    },
+    {
+      "name": "colorama",
+      "normalized_name": "colorama",
+      "version": "0.4.6",
+      "public": true,
+      "imports": [
+        "colorama"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "ansi_fore_back_style"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "colorama-0.4.6-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl",
+      "source_sha256": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6"
+    },
+    {
+      "name": "termcolor",
+      "normalized_name": "termcolor",
+      "version": "3.3.0",
+      "public": true,
+      "imports": [
+        "termcolor"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "colored",
+        "cprint"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "termcolor-3.3.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/33/d1/8bb87d21e9aeb323cc03034f5eaf2c8f69841e40e4853c2627edf8111ed3/termcolor-3.3.0-py3-none-any.whl",
+      "source_sha256": "cf642efadaf0a8ebbbf4bc7a31cec2f9b5f21a9f726f4ccbb08192c9c26f43a5"
+    },
+    {
+      "name": "rich",
+      "normalized_name": "rich",
+      "version": "15.0.0",
+      "public": true,
+      "imports": [
+        "rich"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "console_stringio",
+        "table",
+        "markdown",
+        "syntax"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "rich-15.0.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/82/3b/64d4899d73f91ba49a8c18a8ff3f0ea8f1c1d75481760df8c68ef5235bf5/rich-15.0.0-py3-none-any.whl",
+      "source_sha256": "33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb"
+    },
+    {
+      "name": "click",
+      "normalized_name": "click",
+      "version": "8.5.1",
+      "public": true,
+      "imports": [
+        "click"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "cli_runner",
+        "commands",
+        "options"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "click-8.5.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+      "source_sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+    },
+    {
+      "name": "univers",
+      "normalized_name": "univers",
+      "version": "32.0.1",
+      "public": true,
+      "imports": [
+        "univers"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "npm_ranges",
+        "maven_ranges",
+        "rubygems_ranges",
+        "vers"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "Apache-2.0 AND BSD-3-Clause AND MIT",
+      "source_kind": "wheel",
+      "filename": "univers-32.0.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/a7/4f/1c7953d10a9147dc1ec8a4902a1e08d7107d1f4833e316470190039e8507/univers-32.0.1-py3-none-any.whl",
+      "source_sha256": "50a574ff2321e31e1eba7aa586bf63a9558d91c69c70316bf26c75e1b122499b"
+    },
+    {
+      "name": "semantic-version",
+      "normalized_name": "semantic-version",
+      "version": "2.10.0",
+      "public": false,
+      "imports": [
+        "semantic_version"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-2-Clause",
+      "source_kind": "wheel",
+      "filename": "semantic_version-2.10.0-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/6a/23/8146aad7d88f4fcb3a6218f41a60f6c2d4e3a72de72da1825dc7c8f7877c/semantic_version-2.10.0-py2.py3-none-any.whl",
+      "source_sha256": "de78a3b8e0feda74cabc54aab2da702113e33ac9d9eb9d2389bcf1f58b7d9177"
+    },
+    {
+      "name": "semver",
+      "normalized_name": "semver",
+      "version": "3.2.0",
+      "public": false,
+      "imports": [
+        "semver"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "semver-3.2.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/04/6b/3d136df12e661b573a66aa322b85361c13ddd6e37351dea4676612bb2a4e/semver-3.2.0-py3-none-any.whl",
+      "source_sha256": "7a90434311f2d9914b1902490439d2c37b9477cd27958ff5f67021afa3e5db0b"
+    },
+    {
+      "name": "jproperties",
+      "normalized_name": "jproperties",
+      "version": "2.1.2",
+      "public": true,
+      "imports": [
+        "jproperties"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "java_properties",
+        "escapes",
+        "continuations"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "jproperties-2.1.2-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/75/6f/55bc5837e9fe7a86a5acb553adec901257d709062bfaef7debd4d8cfee12/jproperties-2.1.2-py2.py3-none-any.whl",
+      "source_sha256": "4108e868353a9f4a12bb86a92df5462d0e18d00119169533972ce473029be79a"
+    },
+    {
+      "name": "license-expression",
+      "normalized_name": "license-expression",
+      "version": "30.4.4",
+      "public": true,
+      "imports": [
+        "license_expression"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "spdx_parse",
+        "and_or_with",
+        "symbol_table"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "Apache-2.0",
+      "source_kind": "wheel",
+      "filename": "license_expression-30.4.4-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/af/40/791891d4c0c4dab4c5e187c17261cedc26285fd41541577f900470a45a4d/license_expression-30.4.4-py3-none-any.whl",
+      "source_sha256": "421788fdcadb41f049d2dc934ce666626265aeccefddd25e162a26f23bcbf8a4"
+    },
+    {
+      "name": "boolean.py",
+      "normalized_name": "boolean-py",
+      "version": "5.0",
+      "public": false,
+      "imports": [
+        "boolean"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-2-Clause",
+      "source_kind": "wheel",
+      "filename": "boolean_py-5.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/e5/ca/78d423b324b8d77900030fa59c4aa9054261ef0925631cd2501dd015b7b7/boolean_py-5.0-py3-none-any.whl",
+      "source_sha256": "ef28a70bd43115208441b53a045d1549e2f0ec6e3d08a9d142cbc41c1938e8d9"
+    },
+    {
+      "name": "graphql-core",
+      "normalized_name": "graphql-core",
+      "version": "3.3.2",
+      "public": true,
+      "imports": [
+        "graphql"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "schema_build",
+        "parse",
+        "validate_local"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "graphql_core-3.3.2-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/9b/c0/dec5c3a96d9e47c7aaaa6a062e065e6c738d67d11a9cda15705592f45409/graphql_core-3.3.2-py3-none-any.whl",
+      "source_sha256": "d83f49ee18d2db89fb575dab6ffefa8aa1bf5f60dff8a6781db6f63420041348"
+    },
+    {
+      "name": "tinycss2",
+      "normalized_name": "tinycss2",
+      "version": "1.5.1",
+      "public": true,
+      "imports": [
+        "tinycss2"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "css_parse",
+        "at_rules",
+        "custom_properties",
+        "error_tokens"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "tinycss2-1.5.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/60/45/c7b5c3168458db837e8ceab06dc77824e18202679d0463f0e8f002143a97/tinycss2-1.5.1-py3-none-any.whl",
+      "source_sha256": "3415ba0f5839c062696996998176c4a3751d18b7edaaeeb658c9ce21ec150661"
+    },
+    {
+      "name": "regex",
+      "normalized_name": "regex",
+      "version": "2024.11.6",
+      "public": true,
+      "imports": [
+        "regex"
+      ],
+      "backend": "wasi-builtin-extension",
+      "features": [
+        "grapheme_clusters",
+        "unicode_properties",
+        "overlapped",
+        "timeout"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "Apache-2.0",
+      "source_kind": "sdist_pure_python",
+      "filename": "regex-2024.11.6.tar.gz",
+      "source_url": "https://files.pythonhosted.org/packages/8e/5f/bd69653fbfb76cf8604468d3b4ec4c403197144c7bfe0e6a5fc9e02a07cb/regex-2024.11.6.tar.gz",
+      "source_sha256": "7ab159b063c52a0333c884e4679f8d7a85112ee3078fe3d9004b2dd875585519"
+    },
+    {
+      "name": "python-hcl2",
+      "normalized_name": "python-hcl2",
+      "version": "8.2.0",
+      "public": true,
+      "imports": [
+        "hcl2"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "hcl2_parse",
+        "terraform_blocks",
+        "expressions"
+      ],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "python_hcl2-8.2.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/a3/65/bf71aaef9b8fe677e8a9d8f96f67b4f6989fe59eeeef177288de70513f8a/python_hcl2-8.2.0-py3-none-any.whl",
+      "source_sha256": "00a213df1b33e4d69b607b2f0a6a0a21f2c0df2d69ad6a2cb3d5af468f17a087"
+    },
+    {
+      "name": "lark",
+      "normalized_name": "lark",
+      "version": "1.3.1",
+      "public": false,
+      "imports": [
+        "lark"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": true,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "lark-1.3.1-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/82/3d/14ce75ef66813643812f3093ab17e46d3a206942ce7376d31ec2d36229e7/lark-1.3.1-py3-none-any.whl",
+      "source_sha256": "c629b661023a014c37da873b4ff58a817398d12635d3bbb2c5a03be7fe5d1e12"
+    },
+    {
+      "name": "jc",
+      "normalized_name": "jc",
+      "version": "1.26.2",
+      "public": true,
+      "imports": [
+        "jc"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "ss",
+        "netstat",
+        "dig",
+        "clf"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "jc-1.26.2-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/0f/5a/ee625e6fb827519a9b3cc1abe571958806d67a3bfb425d5eabb4c2d1064d/jc-1.26.2-py3-none-any.whl",
+      "source_sha256": "3250b83b55435e3f272238b2d1063eacda1458df6c90daccff459800171bfc40"
+    },
+    {
+      "name": "dpkt",
+      "normalized_name": "dpkt",
+      "version": "1.9.8",
+      "public": true,
+      "imports": [
+        "dpkt"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "pcap",
+        "pcapng",
+        "ethernet",
+        "dns",
+        "tcp"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "dpkt-1.9.8-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/11/79/479e2194c9096b92aecdf33634ae948d2be306c6011673e98ee1917f32c2/dpkt-1.9.8-py3-none-any.whl",
+      "source_sha256": "4da4d111d7bf67575b571f5c678c71bddd2d8a01a3d57d489faf0a92c748fbfd"
+    },
+    {
+      "name": "dnspython",
+      "normalized_name": "dnspython",
+      "version": "2.9.2",
+      "public": true,
+      "imports": [
+        "dns"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "offline_wire",
+        "zone_parse",
+        "no_resolver"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "ISC",
+      "source_kind": "wheel",
+      "filename": "dnspython-2.9.2-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/1e/0c/5346358b3a20275d256978c35203ddc2c8617f78c1b23795b79ba22ced6d/dnspython-2.9.2-py3-none-any.whl",
+      "source_sha256": "af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8"
+    },
+    {
+      "name": "asn1crypto",
+      "normalized_name": "asn1crypto",
+      "version": "1.5.1",
+      "public": true,
+      "imports": [
+        "asn1crypto"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "pem",
+        "der",
+        "x509_metadata",
+        "spki_fingerprint"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "asn1crypto-1.5.1-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/c9/7f/09065fd9e27da0eda08b4d6897f1c13535066174cc023af248fc2a8d5e5a/asn1crypto-1.5.1-py2.py3-none-any.whl",
+      "source_sha256": "db4e40728b728508912cbb3d44f19ce188f218e9eba635821bb4b68564f8fd67"
+    },
+    {
+      "name": "drain3",
+      "normalized_name": "drain3",
+      "version": "0.9.11",
+      "public": true,
+      "imports": [
+        "drain3"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "in_memory_miner",
+        "log_templates",
+        "rare_failure_detection"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "sdist_pure_python",
+      "filename": "drain3-0.9.11.tar.gz",
+      "source_url": "https://files.pythonhosted.org/packages/dc/83/4da2d3a11b5e0edf1a4f4c0c2dd42126d2eb1f31c733967edd3dfac1af94/drain3-0.9.11.tar.gz",
+      "source_sha256": "9ab4b1407fad74f56554ae371ef019c3c7985861631f4bab46a0e92585125f75"
+    },
+    {
+      "name": "jsonpickle",
+      "normalized_name": "jsonpickle",
+      "version": "4.1.4",
+      "public": false,
+      "imports": [
+        "jsonpickle"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "wheel",
+      "filename": "jsonpickle-4.1.4-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/c9/25/7fc775e2c25d5484a1333bb2d3d59adf024438dee1ff416675293fb6ea75/jsonpickle-4.1.4-py3-none-any.whl",
+      "source_sha256": "c46024ba4acd8adb9a8b8485d074e141cbfacafe334c2aa982e5b32efabc2f0e"
+    },
+    {
+      "name": "cachetools",
+      "normalized_name": "cachetools",
+      "version": "8.0.3",
+      "public": false,
+      "imports": [
+        "cachetools"
+      ],
+      "backend": "pure-python",
+      "features": [],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "cachetools-8.0.3-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/31/48/50e8de023394349623d6065fd4a8d2a52cc5cc06d9ac96d0e765a5bf556c/cachetools-8.0.3-py3-none-any.whl",
+      "source_sha256": "08bc12eeb7c7ab68abbe2d64d07fd7923ff532e32ff04ae27d22add1c5e8a5f9"
+    },
+    {
+      "name": "parse",
+      "normalized_name": "parse",
+      "version": "1.22.4",
+      "public": true,
+      "imports": [
+        "parse"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "typed_extraction",
+        "format_strings"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "MIT",
+      "source_kind": "wheel",
+      "filename": "parse-1.22.4-py2.py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/8f/5f/fbe039e06108eefad9e6b1f7d915a9c73ca0451700c7d48ce05eaa3a2833/parse-1.22.4-py2.py3-none-any.whl",
+      "source_sha256": "ae430a4477316eed4a9710f642b2db968ec89d5d82e6b0908b8169673b476847"
+    },
+    {
+      "name": "pyelftools",
+      "normalized_name": "pyelftools",
+      "version": "0.33",
+      "public": true,
+      "imports": [
+        "elftools"
+      ],
+      "backend": "pure-python",
+      "features": [
+        "elf_headers",
+        "dt_needed",
+        "build_id",
+        "cross_arch"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "Public-Domain",
+      "source_kind": "wheel",
+      "filename": "pyelftools-0.33-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/46/2a/f9697576603dae937727827505a6126a066affb227034e77e6f9068910da/pyelftools-0.33-py3-none-any.whl",
+      "source_sha256": "f215ad5f47d3f1373a21496a6c9e0707c622840d0622f23ff7ce08678b020036"
+    },
+    {
+      "name": "numpy",
+      "normalized_name": "numpy",
+      "version": "1.26.4",
+      "public": true,
+      "imports": [
+        "numpy"
+      ],
+      "backend": "builtin-wasi-extension",
+      "features": [
+        "arrays",
+        "broadcasting",
+        "matmul",
+        "lapack_lite",
+        "fft",
+        "random"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "sdist_pure_python",
+      "filename": "numpy-1.26.4.tar.gz",
+      "source_url": "https://files.pythonhosted.org/packages/source/n/numpy/numpy-1.26.4.tar.gz",
+      "source_sha256": "2a02aba9ed12e4ac4eb3ea9421c420301a0c6460d9830d74a9df87efa4912010"
+    },
+    {
+      "name": "pandas",
+      "normalized_name": "pandas",
+      "version": "2.2.3",
+      "public": true,
+      "imports": [
+        "pandas"
+      ],
+      "backend": "builtin-wasi-extension",
+      "features": [
+        "dataframe",
+        "read_csv",
+        "merge",
+        "groupby"
+      ],
+      "console_scripts": [],
+      "has_package_data": false,
+      "license": "BSD-3-Clause",
+      "source_kind": "sdist_pure_python",
+      "filename": "pandas-2.2.3.tar.gz",
+      "source_url": "https://files.pythonhosted.org/packages/source/p/pandas/pandas-2.2.3.tar.gz",
+      "source_sha256": "4f18ba62b61d7e192368b84517265a99b4d7ee8912f8708660fb4a366cc82667"
+    }
+  ],
+  "bundled_fonts": [
+    {
+      "name": "dejavu-fonts-ttf",
+      "version": "2.37",
+      "license": "DejaVu Fonts License (Bitstream Vera)",
+      "filename": "dejavu-fonts-ttf-2.37.tar.bz2",
+      "source_url": "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2",
+      "source_sha256": "fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7",
+      "license_member": "dejavu-fonts-ttf-2.37/LICENSE",
+      "license_dest": "LICENSE-DEJAVU.txt",
+      "files": [
+        {
+          "family": "DejaVuSans",
+          "style": "Regular",
+          "archive_member": "dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf",
+          "dest_name": "DejaVuSans.ttf"
+        },
+        {
+          "family": "DejaVuSans",
+          "style": "Bold",
+          "archive_member": "dejavu-fonts-ttf-2.37/ttf/DejaVuSans-Bold.ttf",
+          "dest_name": "DejaVuSans-Bold.ttf"
+        },
+        {
+          "family": "DejaVuSansMono",
+          "style": "Regular",
+          "archive_member": "dejavu-fonts-ttf-2.37/ttf/DejaVuSansMono.ttf",
+          "dest_name": "DejaVuSansMono.ttf"
+        }
+      ]
+    }
+  ],
+  "lgpl_sources": [
+    {
+      "distribution": "fpdf2",
+      "normalized_name": "fpdf2",
+      "version": "2.9.0",
+      "license": "LGPL-3.0-only",
+      "sdist_filename": "fpdf2-2.9.0.tar.gz",
+      "sdist_url": "https://files.pythonhosted.org/packages/ec/be/440da8ede1cf7aaff73be5c5a6d0dc6f2938df6604ffbc313f9c6dc63f55/fpdf2-2.9.0.tar.gz",
+      "sdist_sha256": "af2e7e06a5a2f9e32e24b146b56f58166142dfff45f55370ab03bfac9c8e3e21",
+      "local_patches": [
+        "packages/fpdf/image_parsing.py"
+      ]
+    },
+    {
+      "distribution": "pygal",
+      "normalized_name": "pygal",
+      "version": "3.1.3",
+      "license": "LGPL-3.0-or-later",
+      "sdist_filename": "pygal-3.1.3.tar.gz",
+      "sdist_url": "https://files.pythonhosted.org/packages/dd/b9/58bbfa4d0e2672b0f0baf84047b17d58fda0d9351427e2b6784899924a1b/pygal-3.1.3.tar.gz",
+      "sdist_sha256": "dd119c14cdeb56beb85282e3e2687ece30561225d410a822e6bb68699aa6e7b1",
+      "local_patches": []
+    }
+  ]
+}

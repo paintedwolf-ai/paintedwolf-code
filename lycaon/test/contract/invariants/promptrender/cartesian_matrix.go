@@ -25,17 +25,18 @@ import (
 // CartesianSummary aggregates reach/claim violations, render cache statistics,
 // skill audit metrics, and branch/cell coverage across every recipient host state.
 type CartesianSummary struct {
-	Violations             []string
-	Coverage               hoststate.CoverageReport
-	Conditions             []hoststate.ObservedCondition
-	SkillAudit             SkillSurfaceAudit
-	CoordinatorPromptCount int
-	CoordinatorProcCount   int
-	WorkerArtifactCount    int
-	KickAndNudgeCount      int
-	InjectAndGuidanceCount int
-	ToolDescriptionCount   int
-	OARRuleEvalCount       int
+	Violations              []string
+	PythonRoutingViolations []string
+	Coverage                hoststate.CoverageReport
+	Conditions              []hoststate.ObservedCondition
+	SkillAudit              SkillSurfaceAudit
+	CoordinatorPromptCount  int
+	CoordinatorProcCount    int
+	WorkerArtifactCount     int
+	KickAndNudgeCount       int
+	InjectAndGuidanceCount  int
+	ToolDescriptionCount    int
+	OARRuleEvalCount        int
 	// Kicks holds each kick family's renders and violations.
 	Kicks map[string]*KickFamily
 	// PlainPersonas holds the worker persona renders without host resources.
@@ -73,6 +74,17 @@ var cartesianInvariants = []invariants.Invariant{
 			invariants.Func("internal/coordinator/inject", "RenderToolProceduresBlock"),
 		},
 		Check: checkHostStateMatrix,
+	},
+	{
+		Name: "python-routing-follows-projected-authority",
+		Anchors: []invariants.Anchor{
+			invariants.Func("internal/pythoncatalog", "CheckBareInterpreterRouting"),
+		},
+		Check: func(r *invariants.Run) {
+			for _, v := range cartesianSummary(r).PythonRoutingViolations {
+				r.Report("%s", v)
+			}
+		},
 	},
 	{
 		Name: "stock-templates-and-oar-have-no-dead-or-vacuous-branches",
@@ -378,6 +390,15 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"step.when size(paintedwolf.admitted_process_capability_fields) > 0 requires request.AcceptsField(\"command\", ...), which structurally implies Sequence(command) == true")
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when size(paintedwolf.text_action_command_forms) > 0 requires gc.Reach.Status(\"command\") == Callable, which structurally implies Sequence(command) == true")
+	const loaderReach = "toolreach.Request.Status treats a deferred tool as loadable only when request_tools can accept that tool in need; the production guard and the step use that same request"
+	for _, rule := range []string{"CREDENTIAL_LITERAL", "WEAK_CREDENTIAL_LITERAL"} {
+		tracker.ExpectZeroRuleBranch(rule, "steps[2].reach", hoststate.ExpectedZeroFalse,
+			"ask_user_loadable_without_schema requires Status(ask_user) == Loadable; "+loaderReach)
+	}
+	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[1].reach", hoststate.ExpectedZeroFalse,
+		"command_loadable_without_schema requires Status(command) == Loadable; "+loaderReach)
+	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[1].reach", hoststate.ExpectedZeroFalse,
+		"text_action_loadable_tools contains only targets with Status == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_COMMAND_OPERATION", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.command_operation_reachable requires ObserveCommandOperationReach() to verify command is Callable/Loadable with >=1 admitted program form, which structurally implies Sequence(command) == true")
 }

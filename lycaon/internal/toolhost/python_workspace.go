@@ -1,0 +1,123 @@
+package toolhost
+
+import (
+	"context"
+	"io/fs"
+	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+)
+
+// buildPythonRoots preserves logical root IDs and labels while addressing the
+// same physical view as command. Worker writes go to the worker branch.
+func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, readOnly bool) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
+	roots := make([]pythondocuments.HostRootConfig, 0, len(tc.Source.Roots))
+	specs := make([]pythondocuments.RootSpec, 0, len(tc.Source.Roots))
+	active, _ := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
+	for _, root := range tc.Source.Roots {
+		if root.Path == "" || root.ID == "" {
+			continue
+		}
+		dir := root.Path
+		if branchRoot := tc.Source.WorkerBranchRoot; branchRoot != "" {
+			dir = branchRoot
+			if len(tc.Source.Roots) > 1 {
+				subdir, err := projectroot.BranchDirForID(root.ID)
+				if err != nil {
+					continue
+				}
+				dir = filepath.Join(dir, subdir)
+			}
+		}
+		branch, err := tc.SourceBranch(root.ID)
+		if err != nil {
+			continue
+		}
+		label := root.Label
+		if label == "" {
+			label = root.ID
+		}
+		guard := newPythonPathGuard(ctx, boundary, tc, dir)
+		roots = append(roots, pythondocuments.HostRootConfig{
+			ID: root.ID, Branch: branch.String(), Dir: dir, ReadOnly: readOnly, AdmitPath: guard,
+		})
+		specs = append(specs, pythondocuments.RootSpec{
+			ID: root.ID, Label: label, Branch: branch.String(), Default: root.ID == active.ID, ReadOnly: readOnly,
+		})
+	}
+	return roots, specs
+}
+
+// newPythonPathGuard admits paths after the guest overlay has resolved its
+// virtual aliases. It keeps project grants, protected paths and profile scopes
+// in the same host boundary used by command.
+func newPythonPathGuard(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, root string) func(context.Context, string, bool, bool) error {
+	profile := tc.ProfileID()
+	canonicalRoot := fspath.CanonicalPath(root)
+	scopeRoot := root
+	scopePrefix := ""
+	if branchRoot := tc.Source.WorkerBranchRoot; branchRoot != "" {
+		scopeRoot = branchRoot
+		scopePrefix, _ = filepath.Rel(branchRoot, root)
+	}
+	var readFilter sandbox.ReadFilter
+	var filterErr error
+	if boundary != nil {
+		readFilter, filterErr = boundary.CompileReadFilter(authorityCtx, scopeRoot, profile)
+	}
+	// Runtime settlement may outlive the guest context. Keep the call's frozen
+	// profile, document policy and turn scope when publishing its staged changes.
+	authorityCtx = context.WithoutCancel(authorityCtx)
+	return func(ctx context.Context, rel string, write, directory bool) error {
+		if filterErr != nil {
+			return filterErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if reject := tools.ValidateRootsCurrent(tc); reject != nil {
+			return reject
+		}
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		canonical := fspath.CanonicalPath(abs)
+		rootRel, err := filepath.Rel(canonicalRoot, canonical)
+		if err != nil || !filepath.IsLocal(rootRel) || fspath.CanonicalPath(root) != canonicalRoot {
+			return fs.ErrPermission
+		}
+		for _, protected := range portablepython.DefaultProtectedPaths {
+			if confine.PathAtOrUnder(canonical, filepath.Join(canonicalRoot, filepath.FromSlash(protected))) {
+				return fs.ErrPermission
+			}
+		}
+		if confine.ControlPlanePathDenied(canonical, write, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
+			return fs.ErrPermission
+		}
+		if err := tools.ValidateWorkerBranch(ctx, tc); err != nil {
+			return err
+		}
+		scopeRel := filepath.ToSlash(filepath.Join(scopePrefix, rootRel))
+		if write {
+			if boundary != nil {
+				if err := boundary.AssertWriteScope(authorityCtx, scopeRoot, scopeRel, profile); err != nil {
+					return err
+				}
+			}
+			if confine.ClassifyBlockedWrite(canonical).Kind != confine.WriteSubjectOrdinary {
+				return fs.ErrPermission
+			}
+			if _, err := projectpaths.ResolveWrite(authorityCtx, boundary, tc, canonical); err != nil {
+				return err
+			}
+		} else if readFilter != nil && !readFilter(scopeRel, directory) {
+			return fs.ErrPermission
+		}
+		return tc.CheckPathPolicy(authorityCtx, canonical, write)
+	}
+}
