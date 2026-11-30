@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
@@ -21,6 +22,11 @@ func (r *RewindService) ResolveSourceRewind(ctx context.Context, p *project.Proj
 	if ledger == nil {
 		return nil
 	}
+	held, err := s.activeHeldRewindIssues(ctx, p, sessionID, anchors)
+	if err != nil {
+		return err
+	}
+	plan.Issues = append(plan.Issues, held...)
 	docs, err := s.store.ListProject(ctx, p.ID, "")
 	if err != nil {
 		return err
@@ -89,6 +95,45 @@ func (r *RewindService) ResolveSourceRewind(ctx context.Context, p *project.Proj
 		}
 	}
 	return nil
+}
+
+// Held agent text has a retained version but no working-file effect. The
+// current document pointer scopes the blocker to an unpublished version.
+func (s *Service) activeHeldRewindIssues(ctx context.Context, p *project.Project, sessionID string, anchors []string) ([]sourceledger.RewindIssue, error) {
+	encoded, err := json.Marshal(anchors)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.store.db.QueryContext(ctx, `WITH selected AS (
+	  SELECT session_id, turn FROM session_source_turns
+	  WHERE session_id=? AND opening_message_id IN (SELECT value FROM json_each(?))
+	)
+	SELECT d.root_id, d.path, d.branch_id FROM editor_documents d
+	JOIN source_versions v ON v.id=d.held_agent_version_id AND v.project_id=d.project_id
+	  AND v.file_id=d.file_id AND v.branch_id=d.branch_id AND v.root_id=d.root_id
+	JOIN source_operations o ON o.id=v.operation_id AND o.project_id=d.project_id AND o.branch_id=d.branch_id
+	JOIN selected t ON t.session_id=o.session_id AND t.turn=o.turn
+	WHERE d.project_id=? AND d.dirty=1 AND d.held_agent_version_id<>'' AND v.landing=?
+	  AND o.origin='agent' AND o.cause=?
+	ORDER BY d.root_id,d.path`, sessionID, string(encoded), p.ID, sourceledger.LandingEditorDocument, sourceledger.CauseAgentEditHeld)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var issues []sourceledger.RewindIssue
+	for rows.Next() {
+		var issue sourceledger.RewindIssue
+		var branch sourcebranch.ID
+		if err := rows.Scan(&issue.RootID, &issue.Path, &branch); err != nil {
+			return nil, err
+		}
+		if branch.IsWorker() || branch != p.BranchForRoot(issue.RootID) {
+			continue
+		}
+		issue.Code = "unsaved_agent_change"
+		issues = append(issues, issue)
+	}
+	return issues, rows.Err()
 }
 
 func semanticRewindIssue(code string) bool {
