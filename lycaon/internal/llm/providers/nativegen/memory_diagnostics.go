@@ -32,7 +32,7 @@ func atMemoryPhase(err error, phase string, required uint64) error {
 }
 
 // Record the sample that refused allocation, before waiting changes the machine.
-func (a *requestAdmission) logWait(ctx context.Context, p *Runtime, need *liveLoadError, reason error, warning *warningEnvelope) {
+func (a *requestAdmission) logWait(ctx context.Context, p *Runtime, need *liveLoadError, reason error, warning *memoryEnvelope) {
 	key := need.phase + "/" + reason.Error()
 	if a.lastWait == key {
 		return

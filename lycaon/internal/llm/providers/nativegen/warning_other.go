@@ -2,4 +2,4 @@
 
 package nativegen
 
-func hostWarningEnvelopes(RuntimeConfig) []warningEnvelope { return nil }
+func hostMemoryEnvelopes(RuntimeConfig) []memoryEnvelope { return nil }

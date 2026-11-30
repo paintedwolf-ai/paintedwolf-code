@@ -21,7 +21,7 @@ func (p *Runtime) ensureLoadedWithRecovery(ctx context.Context, model, repairRev
 	return p.ensureWindow(ctx, model, repairRevision, windowRequest{}, "", nil)
 }
 
-func (p *Runtime) ensureWindow(ctx context.Context, model, repairRevision string, request windowRequest, expectedArtifact string, warning *warningEnvelope) (err error) {
+func (p *Runtime) ensureWindow(ctx context.Context, model, repairRevision string, request windowRequest, expectedArtifact string, warning *memoryEnvelope) (err error) {
 	if p.loaded != nil && p.loaded.model != model {
 		selection, selectionErr := p.config.ModelStore.Selection()
 		if selectionErr != nil {
@@ -45,7 +45,7 @@ func (p *Runtime) ensureWindow(ctx context.Context, model, repairRevision string
 	return p.loadModel(ctx, model, repairRevision, request, expectedArtifact, warning)
 }
 
-func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, request windowRequest, expectedArtifact string, warning *warningEnvelope) error {
+func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, request windowRequest, expectedArtifact string, warning *memoryEnvelope) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
@@ -168,7 +168,7 @@ func runtimeArtifactID(manifest modelstore.Manifest) (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
-func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact string, available uint64, request windowRequest, warning *warningEnvelope, underWarning bool) (loadedResult, error) {
+func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact string, available uint64, request windowRequest, warning *memoryEnvelope, underWarning bool) (loadedResult, error) {
 	runtime := &p.config
 	var hello helloResult
 	if err := child.call(ctx, command{Method: "hello"}, "hello", inference.Foreground, false, &hello); err != nil {
