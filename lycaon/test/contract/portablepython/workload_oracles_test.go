@@ -261,7 +261,8 @@ func TestWorkloadMarkdownLinksProvenanceMathAndSplitOracles(t *testing.T) {
 		"README.md,MISSING.md,False\n" +
 		"docs/guide/index.md,../my%20doc.md,True\n")
 	contractcheck.FailErr(t, "grade markdown links", GradeMarkdownLinks(mdFiles, goodLinksCSV))
-	badLinksCSV := append(goodLinksCSV, []byte("README.md,https://example.com,False\n")...)
+	badLinksCSV := bytes.Clone(goodLinksCSV)
+	badLinksCSV = append(badLinksCSV, "README.md,https://example.com,False\n"...)
 	if err := GradeMarkdownLinks(mdFiles, badLinksCSV); err == nil {
 		t.Fatal("expected CSV including web link to fail")
 	}

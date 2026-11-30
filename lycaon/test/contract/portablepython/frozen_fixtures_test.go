@@ -75,9 +75,10 @@ func TestFrozenSourceFixturesIntegrityAndOracles(t *testing.T) {
 	}
 	var lockRows, reqRows int
 	for _, r := range depExp.Rows {
-		if r.Source == "uv.lock" {
+		switch r.Source {
+		case "uv.lock":
 			lockRows++
-		} else if r.Source == "train-host/requirements-cuda.txt" {
+		case "train-host/requirements-cuda.txt":
 			reqRows++
 		}
 	}

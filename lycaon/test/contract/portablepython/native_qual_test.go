@@ -117,7 +117,7 @@ func (e *qualEditorBridge) PublishDraft(
 		return pythondocuments.DocumentRevision{}, false, nil
 	}
 	d.Bytes = append([]byte(nil), data...)
-	d.Revision = d.Revision + "+1"
+	d.Revision += "+1"
 	e.drafts[relPath] = d
 	return pythondocuments.DocumentRevision{
 		RootID: rootID, Branch: branch, DocumentID: d.DocumentID,

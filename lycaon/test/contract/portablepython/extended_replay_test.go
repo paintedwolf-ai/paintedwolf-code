@@ -2,6 +2,7 @@ package portablepython
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -171,7 +172,8 @@ func TestExtendedWorkloadsReferenceReplay(t *testing.T) {
 	failOut, failErr := failCmd.CombinedOutput()
 	failCode := 0
 	if failErr != nil {
-		if ee, ok := failErr.(*exec.ExitError); ok {
+		var ee *exec.ExitError
+		if errors.As(failErr, &ee) {
 			failCode = ee.ExitCode()
 		} else {
 			failCode = 1
