@@ -147,7 +147,7 @@ def _run_k05_tree_instance(
             if fc >= 0 and (not file_count_progression or file_count_progression[-1] != fc):
                 file_count_progression.append(fc)
 
-            if not complete:
+            if root_cov.get("discovery_complete") is False:
                 # K05-E01 causal in-walk proof: verify incomplete BOTH before and after foreground browse!
                 if foreground_browse_during_walk is None:
                     b_start = time.monotonic()
@@ -163,12 +163,12 @@ def _run_k05_tree_instance(
                         "before_file_count": fc,
                         "after_discovery_complete": after_complete,
                         "after_file_count": after_fc,
-                        "causally_during_walk": (not complete) and (not after_complete),
+                        "causally_during_walk": after_cov.get("discovery_complete") is False,
                     }
                 # K05-E02 causal in-walk proof: verify incomplete BOTH before and after other-project requests!
                 if other_project_during_walk is None:
                     _, pre_cov, pre_complete, pre_fc = _read_root_index_state()
-                    if not pre_complete:
+                    if pre_cov.get("discovery_complete") is False:
                         o_start = time.monotonic()
                         o_browse = client.browse_dir(other_project_id, other_root_id, ".")
                         o_read = client.get_source_file(other_project_id, other_root_id, "ping.txt")
@@ -180,15 +180,18 @@ def _run_k05_tree_instance(
                         other_project_during_walk = {
                             "browse_status": o_browse.status,
                             "read_status": o_read.status,
-                            "search_hit_count": len(o_search.get("hits") or []),
+                            "search_hit_count": sum(
+                                hit.get("project_id") == other_project_id and hit.get("path") == "ping.txt"
+                                for hit in o_search.get("hits") or [] if isinstance(hit, dict)
+                            ),
                             "elapsed_ms_diagnostic": o_ms,
                             "before_discovery_complete": pre_complete,
                             "before_file_count": pre_fc,
                             "after_discovery_complete": post_complete,
                             "after_file_count": post_fc,
-                            "causally_during_walk": (not pre_complete) and (not post_complete),
+                            "causally_during_walk": post_cov.get("discovery_complete") is False,
                         }
-            else:
+            elif complete:
                 settled = True
                 break
 
@@ -268,7 +271,10 @@ def _run_k05_tree_instance(
             defects.append({"code": "other_project_unresponsive", "probe": other_project_during_walk})
 
     sample_lookup = client.driver.file_lookup(project_id, "f000.go", root_id=root_id, limit=25)
-    sample_matches = len(sample_lookup.get("matches") or [])
+    sample_matches = sum(
+        hit.get("root_id") == root_id and Path(str(hit.get("path") or "")).name == "f000.go"
+        for hit in sample_lookup.get("matches") or [] if isinstance(hit, dict)
+    )
     if sample_matches == 0:
         defects.append({"code": "settled_scale_lookup_empty", "sample_lookup": sample_lookup})
 
@@ -511,7 +517,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", default="")
     args = parser.parse_args(argv)
 
-    sizes = tuple(int(s.strip()) for s in args.sizes.split(",") if s.strip())
+    try:
+        sizes = tuple(int(s.strip()) for s in args.sizes.split(","))
+    except ValueError:
+        parser.error("--sizes must be a comma-separated list of positive file counts")
+    if not sizes or min(sizes) <= 0:
+        parser.error("--sizes must be a comma-separated list of positive file counts")
     report = run_k05_suite(
         engine_bin=Path(args.engine_bin),
         d1_worktree=Path(args.d1_worktree),
@@ -537,7 +548,8 @@ def main(argv: list[str] | None = None) -> int:
             sort_keys=True,
         )
     )
-    return 0
+    passed = report["generated_passed"] == len(sizes) and report["edges_passed"] == report["edges_planned"]
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":  # pragma: no cover
