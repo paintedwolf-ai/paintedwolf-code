@@ -341,6 +341,7 @@ class CF05SidecarClient:
         files: list[dict[str, object]] = []
         git_changes: list[dict[str, object]] = []
         seen_git: set[str] = set()
+        seen_cursors: set[str] = set()
         cursor: str | None = None
         last_resp: dict[str, object] = {}
         for _ in range(50):
@@ -361,9 +362,14 @@ class CF05SidecarClient:
                         seen_git.add(gid)
                         git_changes.append(gc)
             nxt = str(resp.get("next_cursor") or "")
-            if not nxt or nxt == cursor:
+            if not nxt:
                 break
+            if nxt in seen_cursors:
+                raise RuntimeError("source walk repeated a continuation cursor")
+            seen_cursors.add(nxt)
             cursor = nxt
+        else:
+            raise RuntimeError("source walk did not finish within 50 pages")
         return {
             "baseline": last_resp.get("baseline", baseline),
             "files": files,
@@ -506,7 +512,8 @@ class CF05SidecarClient:
             with urllib.request.urlopen(req, timeout=5.0) as resp:
                 return resp.status, {}
         except urllib.error.HTTPError as err:
-            raw = err.read().decode("utf-8", errors="replace")
+            with contextlib.closing(err):
+                raw = err.read().decode("utf-8", errors="replace")
             try:
                 body = json.loads(raw)
             except ValueError:
@@ -544,6 +551,7 @@ class CursorSSESubscriber:
         self._http_status: int | None = None
         self._error_body: dict[str, object] | None = None
         self._conn: http.client.HTTPConnection | None = None
+        self._socket: socket.socket | None = None
         self._error: Exception | None = None
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -593,6 +601,7 @@ class CursorSSESubscriber:
 
     def _run(self) -> None:
         conn: http.client.HTTPConnection | None = None
+        resp: http.client.HTTPResponse | None = None
         try:
             host = self._parsed.hostname or "127.0.0.1"
             port = self._parsed.port
@@ -609,6 +618,9 @@ class CursorSSESubscriber:
                     "Accept": "text/event-stream",
                 },
             )
+            self._socket = conn.sock
+            if self._stop.is_set():
+                return
             resp = conn.getresponse()
             self._http_status = resp.status
             if resp.status != 200:
@@ -620,8 +632,8 @@ class CursorSSESubscriber:
                     self._error_body = {"raw": raw}
                 self._error = RuntimeError(f"HTTP {resp.status}")
                 return
-            if conn.sock is not None:
-                conn.sock.settimeout(None)
+            if self._socket is not None:
+                self._socket.settimeout(None)
             self._ready.set()
 
             while not self._stop.is_set():
@@ -650,6 +662,9 @@ class CursorSSESubscriber:
             self._stop.set()
             with self._cond:
                 self._cond.notify_all()
+            if resp is not None:
+                with contextlib.suppress(OSError):
+                    resp.close()
             if conn is not None:
                 with contextlib.suppress(OSError):
                     conn.close()
@@ -658,7 +673,7 @@ class CursorSSESubscriber:
         self._stop.set()
         conn = self._conn
         if conn is not None:
-            sock = conn.sock
+            sock = self._socket if self._socket is not None else conn.sock
             if sock is not None:
                 with contextlib.suppress(OSError):
                     sock.shutdown(socket.SHUT_RDWR)
