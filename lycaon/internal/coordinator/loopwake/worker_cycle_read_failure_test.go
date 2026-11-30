@@ -27,7 +27,7 @@ func TestWorkerCycleReadFailureDoesNotStallTheLoop(t *testing.T) {
 	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
 		return false, errors.New("worker queue read failed")
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -57,7 +57,7 @@ func TestWorkerCycleGenuinelyBusyStillDefers(t *testing.T) {
 		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
 			return false, nil
 		}
-		deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
 			return &promptresult.Result{}, nil
 		}

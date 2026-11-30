@@ -247,6 +247,25 @@ func (q *Queries) FinishTurnHead(ctx context.Context, arg FinishTurnHeadParams) 
 	return result.RowsAffected()
 }
 
+const getLatestCompletedTurnOutcome = `-- name: GetLatestCompletedTurnOutcome :one
+SELECT turn.completed_at, turn.result_json FROM session_turn_heads head
+JOIN turns turn ON turn.id = head.turn_id
+WHERE head.session_id = ? AND turn.status = 'complete' AND turn.completed_at IS NOT NULL
+  AND turn.result_json IS NOT NULL AND turn.result_json <> ''
+`
+
+type GetLatestCompletedTurnOutcomeRow struct {
+	CompletedAt sql.NullString `json:"completed_at"`
+	ResultJson  sql.NullString `json:"result_json"`
+}
+
+func (q *Queries) GetLatestCompletedTurnOutcome(ctx context.Context, sessionID string) (GetLatestCompletedTurnOutcomeRow, error) {
+	row := q.db.QueryRowContext(ctx, getLatestCompletedTurnOutcome, sessionID)
+	var i GetLatestCompletedTurnOutcomeRow
+	err := row.Scan(&i.CompletedAt, &i.ResultJson)
+	return i, err
+}
+
 const getLatestTurnStatus = `-- name: GetLatestTurnStatus :one
 SELECT turn.status FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
