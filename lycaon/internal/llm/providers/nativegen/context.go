@@ -136,6 +136,7 @@ func (p *Runtime) contextFits(plan resourcePlan) error {
 const liveLoadHeadroomBytes = 1 << 30
 
 type liveLoadError struct {
+	renderer     bool
 	reason       string
 	required     uint64
 	host, device uint64
@@ -154,16 +155,12 @@ func (p *Runtime) liveLoadBudget() (uint64, error) {
 }
 
 func (p *Runtime) loadBudget(warning *warningEnvelope, resident uint64) (uint64, bool, error) {
-	sample := p.config.SystemMemory
-	if !p.config.UnifiedMemory || (sample == nil && p.config.Backend != "mlx") {
+	if !p.config.UnifiedMemory || (p.config.SystemMemory == nil && p.config.Backend != "mlx") {
 		return math.MaxUint64, false, nil
 	}
-	if sample == nil {
-		sample = inference.ReadLiveMemory
-	}
-	memory, err := sample()
-	if err != nil || memory.AvailableBytes > p.config.PhysicalBytes {
-		return 0, false, errors.Join(inference.ErrCapacity, ErrMemoryProbe)
+	memory, err := p.systemMemory()
+	if err != nil {
+		return 0, false, err
 	}
 	margin := uint64(liveLoadHeadroomBytes)
 	switch memory.Pressure {
@@ -193,4 +190,16 @@ func (p *Runtime) checkLiveMemory(plan resourcePlan, warning *warningEnvelope) e
 		return &liveLoadError{reason: "macOS has too little memory headroom to load the model", required: plan.HostReservationBytes + plan.DeviceReservationBytes}
 	}
 	return nil
+}
+
+func (p *Runtime) systemMemory() (inference.LiveMemory, error) {
+	sample := p.config.SystemMemory
+	if sample == nil {
+		sample = inference.ReadLiveMemory
+	}
+	memory, err := sample()
+	if err != nil || memory.AvailableBytes > p.config.PhysicalBytes {
+		return inference.LiveMemory{}, errors.Join(inference.ErrCapacity, ErrMemoryProbe)
+	}
+	return memory, nil
 }
