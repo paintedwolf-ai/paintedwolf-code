@@ -40,7 +40,7 @@ func (p *Provider) RequestBudget(ctx context.Context, req modelcall.CompletionRe
 		budget.Err = err
 		return budget
 	}
-	ctx, release, err := p.runtime.acquire(ctx)
+	ctx, release, err := p.runtime.acquireRequest(ctx, requestPriority(req))
 	if err != nil {
 		budget.Err = err
 		return budget

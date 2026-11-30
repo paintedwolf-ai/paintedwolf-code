@@ -108,7 +108,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 	var prepared *preparedPrompt
 	var deadline time.Time
 	for {
-		work, release, err := p.acquire(ctx)
+		work, release, err := p.acquireRequest(ctx, priority)
 		if err != nil {
 			return nil, nil, nil, err
 		}
