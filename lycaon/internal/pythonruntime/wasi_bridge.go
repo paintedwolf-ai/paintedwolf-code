@@ -304,9 +304,9 @@ func (w *WorkspaceSysFS) admit(family EffectFamily, operation, relPath string, a
 func (w *WorkspaceSysFS) recordOutcome(opID string, errno Errno) {
 	if w.observer != nil && opID != "" {
 		w.observer.RecordOutcome(w.ctx, opID, OperationOutcome{
-			Succeeded:        errno == ErrnoSuccess,
-			Errno:            errno,
-			HostWorkCharged:  1,
+			Succeeded:       errno == ErrnoSuccess,
+			Errno:           errno,
+			HostWorkCharged: 1,
 		})
 	}
 }
