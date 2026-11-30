@@ -71,6 +71,8 @@ func (p *Runtime) settleReadiness(err error) {
 	switch {
 	case errors.Is(err, modelstore.ErrInterruptedMLXRuntime):
 		result.State, result.Action = "repair_required", "repair"
+	case errors.Is(err, ErrMemoryProbe):
+		result.State = "unavailable"
 	case errors.Is(err, inference.ErrCapacity):
 		result.State = "insufficient_memory"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
