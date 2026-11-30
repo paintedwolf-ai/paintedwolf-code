@@ -1,0 +1,80 @@
+package nativegen
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
+	execpkg "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/inference/driverenv"
+	"github.com/lycaon/lycaon/internal/modelstore"
+)
+
+// preflight runs under the runtime gate. Only token IDs survive a cold render.
+func (p *Runtime) preflight(ctx context.Context, model string, render renderRequest) (*preparedPrompt, error) {
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
+	lease, err := p.config.ModelStore.AcquireLease(model, p.config.Backend, "prompt-measurement", p.generation)
+	if err != nil {
+		return nil, err
+	}
+	defer lease.Release()
+	selection := modelstore.Selection{Model: model, Revision: lease.Manifest.Revision, Device: p.config.Backend}
+	body, err := json.Marshal(render)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxFrameBytes {
+		return nil, errors.New("native generation: render request exceeds its bound")
+	}
+	key := sha256.Sum256(body)
+	if cached := p.prepared; cached != nil && cached.key == key && sameSelection(cached.selection, selection) && cached.generation == p.generation {
+		return cached, nil
+	}
+	var measured measuredResult
+	if p.loaded != nil && p.loaded.model == model && p.loaded.process.lease.Manifest.Revision == selection.Revision {
+		measured, err = p.measure(ctx, render)
+	} else {
+		measured, err = p.measureCold(ctx, lease, body)
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.prepared = &preparedPrompt{selection: selection, key: key, generation: p.generation, measurement: measured}
+	return p.prepared, nil
+}
+
+func (p *Runtime) measureCold(ctx context.Context, lease *modelstore.Lease, body []byte) (measuredResult, error) {
+	reservation, err := p.config.HostMemory.Reserve(startupHostBytes)
+	if err != nil {
+		return measuredResult{}, err
+	}
+	defer reservation.Release()
+	if err := lease.AuditFiles(ctx, "tokenizer_config.json", "tokenizer.json", "chat_template.jinja"); err != nil {
+		return measuredResult{}, err
+	}
+	environment, cleanup, err := driverenv.Prepare(configlayout.EngineRoot())
+	if err != nil {
+		return measuredResult{}, err
+	}
+	defer cleanup()
+	out, _, code, err := execpkg.RunSeparate(ctx, p.config.BinaryPath, []string{"--measure-only", lease.CheckpointDir()}, execpkg.ExecOpts{
+		Launch: execpkg.HostLaunch("generation_engine"), Timeout: 2 * time.Minute, AppendEnv: environment, MaxOutputBytes: maxFrameBytes, Stdin: &execpkg.StdinSpec{Literal: body},
+	})
+	if err != nil {
+		return measuredResult{}, err
+	}
+	if code != 0 {
+		return measuredResult{}, fmt.Errorf("native generation: CPU prompt measurement exited with status %d", code)
+	}
+	var measured measuredResult
+	if err := json.Unmarshal(out, &measured); err != nil {
+		return measuredResult{}, err
+	}
+	return measured, measured.validate()
+}

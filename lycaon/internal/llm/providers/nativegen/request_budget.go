@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/modelstore"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,6 +18,7 @@ type measuredResult struct {
 }
 
 type preparedPrompt struct {
+	selection   modelstore.Selection
 	key         [32]byte
 	generation  uint64
 	measurement measuredResult
@@ -37,16 +39,16 @@ func (p *Provider) RequestBudget(ctx context.Context, req modelcall.CompletionRe
 		budget.Err = err
 		return budget
 	}
-	ctx, release, err := p.runtime.acquireGeneration(ctx, p.ResolveModel(req), requestPriority(req), nil)
+	ctx, release, err := p.runtime.acquire(ctx)
 	if err != nil {
 		budget.Err = err
 		return budget
 	}
 	defer release()
-	measurement, err := p.runtime.measure(ctx, render)
+	prepared, err := p.runtime.preflight(ctx, p.ResolveModel(req), render)
 	budget.Err = err
 	if err == nil {
-		budget.Input, budget.Window, budget.Exact = measurement.InputTokens, p.runtime.ContextWindow(), true
+		budget.Input, budget.Window, budget.Exact = prepared.measurement.InputTokens, p.runtime.config.ContextLimit, true
 	}
 	return budget
 }

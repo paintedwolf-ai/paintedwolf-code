@@ -7,6 +7,14 @@ import (
 )
 
 func runtimeFixture() {
+	if len(os.Args) > 1 && os.Args[1] == "--measure-only" {
+		var render renderRequest
+		if json.NewDecoder(os.Stdin).Decode(&render) != nil {
+			os.Exit(4)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"input_tokens": 3, "prompt_tokens": []uint32{2, 7, 8}, "checkpoint_tokens": 1})
+		return
+	}
 	artifact := ""
 	for i, argument := range os.Args {
 		if argument == "--artifact-id" && i+1 < len(os.Args) {

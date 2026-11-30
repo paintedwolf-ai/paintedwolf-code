@@ -25,7 +25,7 @@ func TestWarmAdmitsAndPublishesContextWithinSharedBudgets(t *testing.T) {
 		t.Fatalf("warm: %v", err)
 	}
 	entry, _ := provider.ModelEntry(DefaultModelID)
-	if entry.ContextLength != 8192 || runtime.ContextWindow() != 8192 || runtime.config.ContextLimit != 32768 {
+	if entry.ContextLength != 32768 || runtime.ContextWindow() != 8192 || runtime.config.ContextLimit != 32768 {
 		t.Fatalf("admitted window: %+v, %d", entry, runtime.ContextWindow())
 	}
 	if runtime.config.DeviceMemory.Snapshot().ReservedBytes != 384<<20 {
@@ -69,7 +69,7 @@ func TestContextAdmissionUsesAvailableCacheBlocks(t *testing.T) {
 				t.Fatalf("warm: %v", err)
 			}
 			entry, _ := provider.ModelEntry(DefaultModelID)
-			if want := min(limit, availableTokens); entry.ContextLength != want {
+			if want := min(limit, availableTokens); entry.ContextLength != limit || runtime.ContextWindow() != want {
 				t.Fatalf("context=%d, want %d", entry.ContextLength, want)
 			}
 			if err := runtime.Close(); err != nil {

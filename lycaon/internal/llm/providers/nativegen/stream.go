@@ -56,17 +56,13 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		return nil, errors.New("native generation: model is not configured")
 	}
 	timing := attemptTiming{started: time.Now()}
-	ctx, release, err := p.runtime.acquireGeneration(ctx, model, requestPriority(req), &timing)
+	maximum := outputLimit(req)
+	ctx, release, prepared, err := p.runtime.acquireGeneration(ctx, model, render, maximum, requestPriority(req), &timing)
 	if err != nil {
 		return nil, err
 	}
-	maximum := outputLimit(req)
-	if maximum <= 0 || maximum >= p.runtime.ContextWindow() {
-		release()
-		return nil, ErrContextCapacityExceeded
-	}
 	req.RecordBudget(maximum, nil, nil)
-	cursor, err := p.runtime.prepare(ctx, render, schema, maximum, req.Composition, requestPriority(req), contract)
+	cursor, err := p.runtime.prepare(ctx, prepared.measurement, schema, maximum, req.Composition, requestPriority(req), contract)
 	if err != nil {
 		release()
 		return nil, err
@@ -91,12 +87,8 @@ func requestPriority(req modelcall.CompletionRequest) inference.Priority {
 	return inference.Foreground
 }
 
-func (p *Runtime) prepare(ctx context.Context, render renderRequest, schema json.RawMessage, maximum int, composition modelcall.RequestComposition, priority inference.Priority, contract outputContract) (*progressCursor, error) {
+func (p *Runtime) prepare(ctx context.Context, measured measuredResult, schema json.RawMessage, maximum int, composition modelcall.RequestComposition, priority inference.Priority, contract outputContract) (*progressCursor, error) {
 	child := p.loaded.process
-	measured, err := p.measure(ctx, render)
-	if err != nil {
-		return nil, err
-	}
 	if measured.InputTokens+maximum > p.ContextWindow() {
 		return nil, ErrContextCapacityExceeded
 	}

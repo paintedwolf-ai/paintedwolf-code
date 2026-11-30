@@ -41,6 +41,15 @@ func fixtureProviderBackend(t *testing.T, backend string) (*Provider, *Runtime) 
 		testutil.FailErr(t, "stage fixture artifact", err)
 	}
 	manifest := modelstore.Manifest{Model: DefaultModelID, Revision: "fixture", Device: backend, Artifact: artifact}
+	for _, name := range []string{"tokenizer_config.json", "tokenizer.json", "chat_template.jinja"} {
+		contents := []byte(name)
+		digest := sha256.Sum256(contents)
+		a := modelstore.Artifact{Name: name, Digest: hex.EncodeToString(digest[:]), Bytes: int64(len(contents)), Format: "fixture"}
+		if err := store.Stage(bytes.NewReader(contents), a); err != nil {
+			testutil.FailErr(t, "stage fixture renderer asset", err)
+		}
+		manifest.Files = append(manifest.Files, a)
+	}
 	if err := store.Activate(modelstore.SignedManifest{Manifest: manifest, Signature: "fixture"}); err != nil {
 		testutil.FailErr(t, "activate fixture model", err)
 	}
