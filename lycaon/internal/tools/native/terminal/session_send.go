@@ -7,7 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/ptyinput"
+
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
@@ -51,21 +51,27 @@ func SendHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		subject, _ := bg.CommandLine(tctx.Identity.SessionID, in.ID)
 		tctx.SetDisplaySubject(subject)
-		payload, err := ptyinput.ExpandControlInput(in.Input)
+		input, err := tctx.Effects.Secrets.RenderTerminalInput(in.Input)
 		if err != nil {
 			return "", &toolrejection.ToolReject{
 				Code: "TERMINAL_CONTROL_UNKNOWN",
 				Data: map[string]any{"reason": err.Error()},
 			}
 		}
-		if err := tctx.Effects.Secrets.HandOff(ctx, nil); err != nil {
+		if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 			return "", toolrejection.HeldHandOffReject("terminal_send", err)
 		}
 		drafts, err := tools.SaveLaunchDrafts(ctx, tctx)
 		if err != nil {
 			return "", err
 		}
-		if err := bg.Terminal.WritePTY(tctx.Identity.SessionID, in.ID, payload); err != nil {
+		ack, err := input.Prepare(ctx)
+		if err != nil {
+			return "", toolrejection.HeldHandOffReject("terminal_send", err)
+		}
+		n, err := bg.Terminal.WritePTYCount(tctx.Identity.SessionID, in.ID, input.Bytes())
+		ack(n)
+		if err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
 		running := bg.RequireRunning(tctx.Identity.SessionID, in.ID) == nil

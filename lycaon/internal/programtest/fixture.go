@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -65,7 +67,7 @@ type OwnerPorts struct {
 type Fixture struct {
 	Runtime    *command.ProgramRuntime
 	Recorder   *invocation.SQLRecorder
-	Database   db.Handle
+	Database   *db.Store
 	Session    string
 	Dir        string
 	ScratchDir string
@@ -106,12 +108,21 @@ func (f *Fixture) Delivered() []evidence.Record {
 type progressFacts struct{ store progress.Store }
 
 func (p progressFacts) ProgramProgressState(ctx context.Context, id string) (progress.PrerequisiteState, error) {
-	return progress.PrerequisiteState{SessionID: id, RootSessionID: id, Content: p.store.Get(ctx, id)}, nil
+	snap, err := p.store.Snapshot(ctx, id)
+	if err != nil {
+		return progress.PrerequisiteState{}, err
+	}
+	return progress.PrerequisiteState{
+		SessionID:     id,
+		RootSessionID: id,
+		Missing:       snap.Missing(),
+		OpenSteps:     snap.OpenStepCount(),
+	}, nil
 }
 
 func (p progressFacts) ProgramProgressStore() progress.Store { return p.store }
 
-func (p progressFacts) ProgramProgressReconciler() progress.Reconciler { return nil }
+func (p progressFacts) ProgramProgressReconciler() progress.TxReconciler { return nil }
 
 // New composes the entry. Structured tools exist only as owner identities.
 func New(t testing.TB, options Options) *Fixture {
@@ -145,10 +156,13 @@ func New(t testing.TB, options Options) *Fixture {
 	}
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
 	testutil.FailErr(t, "compile profile effects", err)
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true}, CommandEffects: classes}})
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true, "wait": true}, WaitConditions: []string{"process_done"}, CommandEffects: classes}})
 	executor := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), registry, "fixture")
 	owner := progress.NewSQLStore(database)
-	testutil.FailErr(t, "set actual progress", owner.Set(session, "- [ ] Run the fixture program"))
+	_, err = owner.Apply(context.Background(), session, progress.Mutation{
+		Replace: []progress.RowSpec{{Label: "Run the fixture program", State: progress.ProgressStatePending}},
+	}, progress.ApplyOptions{})
+	testutil.FailErr(t, "set actual progress", err)
 	background := options.Background
 	if background == nil {
 		background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
@@ -170,6 +184,9 @@ func New(t testing.TB, options Options) *Fixture {
 	ports, err := hostprocess.New()
 	testutil.FailErr(t, "host process service", err)
 	scratchDir := fspath.CanonicalPath(t.TempDir())
+	if err := os.Mkdir(enginepaths.ProgramTempUnder(scratchDir), 0o700); err != nil {
+		t.Fatalf("prepare program temp: %v", err)
+	}
 	f := &Fixture{Recorder: recorder, Database: database, Session: session, Dir: dir, ScratchDir: scratchDir, OutputDir: t.TempDir(), Background: background, Boundary: boundary, progress: owner}
 	runtime := &command.ProgramRuntime{
 		Executor: executor, Registry: registry, Recorder: recorder, Blobs: blobstore.Store{Root: t.TempDir()},
@@ -207,11 +224,27 @@ func (f *Fixture) AttachLedger(t testing.TB, timing sourceledger.Timing) *source
 	return ledger
 }
 
-// SetProgress changes the session checklist observed by reached command writes.
-func (f *Fixture) SetProgress(content string) error { return f.progress.Set(f.Session, content) }
+// ClearProgress clears session progress rows observed by reached command writes.
+func (f *Fixture) ClearProgress() error {
+	return f.progress.Clear(context.Background(), f.Session)
+}
+
+// ReplaceProgress replaces session progress rows observed by reached command writes.
+func (f *Fixture) ReplaceProgress(rows ...progress.RowSpec) error {
+	if len(rows) == 0 {
+		return f.ClearProgress()
+	}
+	_, err := f.progress.Apply(context.Background(), f.Session, progress.Mutation{Replace: rows}, progress.ApplyOptions{})
+	return err
+}
 
 // Progress returns the session's current checklist content.
-func (f *Fixture) Progress(ctx context.Context) string { return f.progress.Get(ctx, f.Session) }
+func (f *Fixture) Progress(t testing.TB, ctx context.Context) string {
+	t.Helper()
+	snapshot, err := f.progress.Snapshot(ctx, f.Session)
+	testutil.FailErr(t, "read fixture progress", err)
+	return snapshot.RenderMarkdown()
+}
 
 // ProgressStore returns the fixture's backing progress store.
 func (f *Fixture) ProgressStore() progress.Store { return f.progress }

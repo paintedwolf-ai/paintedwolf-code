@@ -152,6 +152,33 @@ func (r *Registry) HasRunningHandles(sessionID string, handles []string) bool {
 	return false
 }
 
+// DeliverableFinishedHandles returns ended handles whose completion delivers to the session.
+func DeliverableFinishedHandles(r *Registry, sessionID string, handles []string) []string {
+	if r == nil {
+		return nil
+	}
+	wanted := make(map[string]struct{}, len(handles))
+	for _, handle := range handles {
+		if handle = strings.TrimSpace(handle); handle != "" {
+			wanted[handle] = struct{}{}
+		}
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	var out []string
+	for handle, proc := range r.jobs.ownedProcessesLocked(strings.TrimSpace(sessionID)) {
+		if len(wanted) > 0 {
+			if _, ok := wanted[handle]; !ok {
+				continue
+			}
+		}
+		if !proc.running && !proc.discarded && proc.hasExit && proc.reason.DeliversToSession() {
+			out = append(out, handle)
+		}
+	}
+	return out
+}
+
 // RawOutput is unscreened retained output read from a byte offset.
 type RawOutput struct {
 	Handle string
@@ -171,6 +198,7 @@ type RawOutput struct {
 type OutputSnapshot struct {
 	ExitObservation   *ExitObservation
 	ProgramStopCode   string
+	Activity          *api.BackgroundProcessActivity
 	TerminationReason TerminationReason
 	Output            RawOutput
 	Confinement       JobConfinement
@@ -190,6 +218,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	confinement := proc.confinementLocked()
 	awaiting := running && proc.personWaits > 0
 	observation, stopCode := proc.exitObservationLocked(), proc.programStopCode
+	activity := proc.settledActivityLocked()
 	var terminationReason TerminationReason
 	if hasExit {
 		terminationReason = proc.reason
@@ -207,7 +236,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	if hasExit {
 		out.ExitCode = &exitCode
 	}
-	return OutputSnapshot{Output: out, Confinement: confinement, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode}, nil
+	return OutputSnapshot{Output: out, Confinement: confinement, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, Activity: activity}, nil
 }
 
 // ReadOutput returns the safe Den-facing projection of the whole retained window.
@@ -226,6 +255,7 @@ func (r *Output) ReadOutput(ctx context.Context, sessionID, handle string) (api.
 		Running:           raw.Running,
 		Truncated:         raw.Truncated,
 		ExitCode:          raw.ExitCode,
+		Activity:          snapshot.Activity,
 		TerminationReason: api.BackgroundProcessTerminationReason(snapshot.TerminationReason),
 	}
 	proc.publishMu.Lock()
@@ -287,6 +317,7 @@ func (r *Output) List(ctx context.Context, sessionID string) []api.BackgroundPro
 		if proc.hasExit {
 			code := proc.exitCode
 			item.ExitCode = &code
+			item.Activity = proc.settledActivityLocked()
 			item.TerminationReason = api.BackgroundProcessTerminationReason(proc.reason)
 		}
 		out = append(out, item)

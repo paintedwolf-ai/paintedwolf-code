@@ -2,6 +2,7 @@ package checkpointcontrol
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,9 +10,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/people"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -70,6 +73,55 @@ func TestPromptRewindReplaysReceiptWithoutReplacingLaterWork(t *testing.T) {
 	testutil.FailErr(t, "read later work", err)
 	if string(raw) != "later work" {
 		t.Fatalf("replay replaced later bytes=%q", raw)
+	}
+}
+
+func TestRewindPublishesLastTranscriptMessage(t *testing.T) {
+	rewinds, repository, _, sessionID, _ := newRewindControlFixture(t)
+	person, err := repository.People.HostOwner(t.Context())
+	testutil.FailErr(t, "read host person", err)
+	ctx := people.WithCaller(t.Context(), person)
+	visible := api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, Content: "visible answer"}
+	internal := api.Message{
+		ID: uuid.NewString(), Role: api.MessageRoleAssistant, Content: "citation repair draft",
+		Visibility: api.MessageVisibilityInternal,
+	}
+	anchor := api.Message{
+		ID: uuid.NewString(), Role: api.MessageRoleUser, Content: "rewind this turn",
+		Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted,
+	}
+	testutil.FailErr(t, "append messages", repository.Transcript.AppendMessages(ctx, sessionID, visible, internal, anchor))
+
+	hub := events.NewMemoryHub()
+	rewinds.SetPublisher(&events.Publisher{Hub: hub})
+	stream, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Project: testdbseed.DefaultProjectID, Viewer: person})
+	testutil.FailErr(t, "subscribe to session changes", err)
+	defer unsubscribe()
+
+	rewinds.runtime.ResetWorkers = func(context.Context, *api.Session, string) {}
+	rewinds.runtime.ResetCoordinator = func(context.Context, string) {}
+	rewinds.runtime.ResetTurnLedgers = func(string, string) {}
+	rewinds.runtime.ResetProgress = func(string) {}
+	rewinds.runtime.ResetQueue = func(context.Context, string) {}
+	digest := controlPreviewDigest(t, rewinds, ctx, sessionID, anchor.ID)
+	_, err = rewinds.RewindToPrompt(ctx, uuid.NewString(), sessionID, anchor.ID, digest)
+	testutil.FailErr(t, "rewind prompt", err)
+	hub.FlushDebounced()
+	select {
+	case event := <-stream:
+		var update api.SessionEvent
+		testutil.FailErr(t, "decode session update", json.Unmarshal(event.Data, &update))
+		if event.Topic != api.EventTopicSession || update.ID != sessionID || update.LastMessage != visible.Content {
+			t.Fatalf("rewind event topic=%q update=%+v, want session %s with preview %q", event.Topic, update, sessionID, visible.Content)
+		}
+	default:
+		t.Fatal("rewind did not publish a session update")
+	}
+
+	retained, err := repository.Transcript.GetMessage(ctx, sessionID, internal.ID)
+	testutil.FailErr(t, "read retained internal row", err)
+	if retained.Visibility != internal.Visibility || retained.Content != internal.Content {
+		t.Fatalf("retained internal row = %+v", retained)
 	}
 }
 

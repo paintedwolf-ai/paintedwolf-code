@@ -100,3 +100,22 @@ func TestStateSeparatesLiveCapabilitiesFromRetiredEvidence(t *testing.T) {
 		t.Fatalf("shape hit = %q, want detected", got)
 	}
 }
+
+func TestManagedShapeHasOneTrackedEditorSpan(t *testing.T) {
+	const value = "AKIAQYJK5TXV4NZR7SGB"
+	reference := secretmatch.ReferenceToken("38044527-5c08-4702-aa1a-66722b55533e")
+	screen := bundledScreener(t)
+	control := screen.Screen(t.Context(), value)
+	if len(control.Spans) != 1 || control.Spans[0].State != StateDetected {
+		t.Fatal("fixture must be detected before it is managed")
+	}
+	screen.matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{Name: "Editor fixture", Secret: value,
+			RuleID: secretmatch.ManagedRuleID, Reference: reference, NonDisclosable: true}}
+	})
+	got := screen.Screen(t.Context(), value)
+	if len(got.Spans) != 1 || got.Spans[0].State != StateTracked ||
+		got.Spans[0].RuleID != secretmatch.ManagedRuleID || got.Spans[0].Reference != reference {
+		t.Fatal("managed catalog match did not produce one tracked reference")
+	}
+}

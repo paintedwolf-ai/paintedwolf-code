@@ -11,6 +11,7 @@ func TestDecideSocketCalls(t *testing.T) {
 	t.Parallel()
 	deny := Network{Mode: NetworkDeny}
 	session := Network{Mode: NetworkDeny, SessionSocketRoot: "/scratch/one"}
+	reviewed := Network{Mode: NetworkDeny, SessionSocketRoot: "/scratch/one", ReviewedSocketRoots: []string{"/ordinary/reviewed"}}
 	loopback := Network{Mode: NetworkProxyOnly, ProxyAddr: "127.0.0.1:9", LoopbackConnect: true, LoopbackConnectPorts: []uint16{5432}}
 	anyLoopback := Network{Mode: NetworkDeny, LoopbackConnect: true}
 	listen := Network{Mode: NetworkDeny, Listen: true, ListenPorts: []uint16{3000}}
@@ -35,6 +36,9 @@ func TestDecideSocketCalls(t *testing.T) {
 		{"session connection", session, SocketRequest{Op: OpConnect, Unix: "/scratch/one/peer", Seqpacket: true}, SessionSocket, ""},
 		{"session datagram", session, SocketRequest{Op: OpBind, Unix: "/scratch/one/peer"}, Refuse, "network-bind /scratch/one/peer"},
 		{"session sibling", session, SocketRequest{Op: OpConnect, Unix: "/scratch/one-more/peer", Stream: true}, Refuse, "network-outbound /scratch/one-more/peer"},
+		{"reviewed listener", reviewed, SocketRequest{Op: OpBind, Unix: "/ordinary/reviewed/peer", Stream: true}, SessionSocket, ""},
+		{"reviewed connection", reviewed, SocketRequest{Op: OpConnect, Unix: "/ordinary/reviewed/peer", Stream: true}, SessionSocket, ""},
+		{"reviewed sibling", reviewed, SocketRequest{Op: OpConnect, Unix: "/ordinary/reviewed-other/peer", Stream: true}, Refuse, "network-outbound /ordinary/reviewed-other/peer"},
 		{"host listener", session, SocketRequest{Op: OpBind, Unix: "/scratch/one/peer", Stream: true, HostSocket: true}, Refuse, "network-bind /scratch/one/peer"},
 		{"unix grant", grant, SocketRequest{Op: OpConnect, Unix: "/run/user/1/agent.sock", Stream: true}, Perform, ""},
 		{"unix seqpacket grant", grant, SocketRequest{Op: OpConnect, Unix: "/run/user/1/agent.sock", Seqpacket: true}, Perform, ""},

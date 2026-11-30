@@ -41,8 +41,8 @@ keyed to the session's attached roots. The model-facing grammar:
   projects label their scratch root `Draft`, and single-root projects still
   carry a mandatory label — so the grammar is uniform across layouts.
 - **`.` or an empty path in discovery operations** (`find`, `grep`, `ls` in
-  `command`, `survey_repo`) walks **every attached folder**; bare file operands
-  and `cwd` still resolve in the session folder.
+  `command`, `survey_repo`) walks the standing workspace scope. Use a specific
+  `@label/<path>` to request an exact protected operation.
 - **`@scratch/<path>`** addresses the session's temporary scratch directory and
   **`@output/<path>`** addresses retained command/tool output spills. These
   virtual labels are host-owned; no attached root may carry a virtual label.
@@ -52,8 +52,8 @@ keyed to the session's attached roots. The model-facing grammar:
 
 The prompt partials teach the same rule
 ([`workspace-roots.md`](../lycaon/config/packs/painted-wolf/platform/shared/partials/workspace-roots.md)
-lists every attached folder as an `@<label>` row with `(session folder)` on the
-active one), and [Compatibility](compatibility.md#agent-public-vocabulary)
+lists attached folders by `@<label>` and marks the active ordinary working
+folder as `(session folder)`), and [Compatibility](compatibility.md#agent-public-vocabulary)
 records the grammar as agent-public vocabulary. Git operations are the one
 deliberate exception: their pathspecs stay repository-relative on the session
 folder rather than root-labelled, because they name Git revisions and index
@@ -432,7 +432,11 @@ leftmost-longest matching, with GNU back references, `\<`, `\>`, `\b`, `\w` and
 on the bounded backtracking engine; it is never RE2. A construct outside a
 dialect refuses with `GREP_REGEX_UNSUPPORTED`, never a reinterpretation. rg's
 default dialect is RE2. Each record search is metered against the catalog
-regex ceilings, and an overrun refuses with `GREP_MATCH_BUDGET`.
+regex ceilings. An overrun refuses a single-input search with
+`GREP_MATCH_BUDGET`, naming the input, line and record length. A multi-file or
+recursive search ends only that input, keeps its earlier output, searches the
+rest and exits 2; the `command` call carries `GREP_STOPPED_FILES` naming each
+stopped input and line.
 Native rg JSON uses stream-backed ripgrep 15 record semantics. Reference checks
 use `--no-mmap` because file mapping changes binary records and searched-byte
 statistics on some platforms. Input pins and offsets retain the original bytes.
@@ -630,11 +634,13 @@ Domain tools expose intent and consequences as fields. `command` expresses progr
 
 Native file tools may change files in attached folders, session scratch, and locations covered by a reviewed grant. Strict also reviews confined writes. A write to another absolute path requires approval at every posture. Paths are normalized, symlink escapes are refused, and write scope is checked at the final mutation boundary. See [filesystem grants](authorization.md#the-filesystem-axis).
 
-Native reads also resolve under the operating system’s temporary, cache, and tool data folders. Protected-path and worker restrictions still apply. Scratch files stay outside project identity, editor presence, and rewind. Place deliverables in attached folders so they show in Files.
+Native reads also resolve under the operating system’s temporary, cache, and tool data folders. Protected-path and worker restrictions still apply. Scratch files stay outside project identity, editor presence, and rewind, and show in Files and Review under the chat's `@scratch` location; files in `@scratch/.tmp` do not.
 
 Multi-root calls use explicit root addressing when a relative path is ambiguous. Host-data-relative spill paths are a separate jailed namespace that never exposes the absolute config directory.
 
-`@scratch/<path>` addresses the invoking session's private scratch folder, a host namespace no attached root may share, and `@label/<path>` an attached folder. One grammar resolves them for native tools, `cwd` and redirects. In a `command` program an unquoted leading `@label` or `@scratch` expands to the folder's absolute path in every argument and assignment value, external programs included; a quoted one stays literal, and a label no folder carries stays literal for the program to read. Expansion grants nothing; the operation or launch that uses the path checks it. `native_path` converts a computed path explicitly. `TMPDIR`, `TMP`, `TEMP` and `SCRATCH_DIR` name the same folder for native utilities and processes, and `mktemp` creates there; literal `/tmp` names the machine’s shared temp folder. `pwd` and `$PWD` are absolute, and the command guidance lists each folder's label and absolute path with the scratch path ([paths in command programs](projects.md#paths-in-command-programs)). A path or label of a folder that was removed, moved or renamed refuses with `ROOT_NOT_ATTACHED` and lists the current folders ([root changes](projects.md#root-changes-during-a-session)). A worker's scratch is its own, so a worker returns findings in its result rather than as a scratch path.
+`@scratch/<path>` addresses the invoking session's private scratch folder, a host namespace no attached root may share, and `@label/<path>` an attached folder. One grammar resolves them for native tools, `cwd` and redirects. In a `command` program an unquoted leading `@label` or `@scratch` expands to the folder's absolute path in every argument and assignment value, external programs included; a quoted one stays literal, and a label no folder carries stays literal for the program to read. Expansion grants nothing; the operation or launch that uses the path checks it. `native_path` converts a computed path explicitly. `SCRATCH_DIR` names the same folder, and `TMPDIR`, `TMP` and `TEMP` name its untracked `.tmp` folder for native utilities and processes, where `mktemp` creates; literal `/tmp` names the machine’s shared temp folder. `pwd` and `$PWD` are absolute, and the command guidance lists each folder's label and absolute path with the scratch path ([paths in command programs](projects.md#paths-in-command-programs)). A path or label of a folder that was removed, moved or renamed refuses with `ROOT_NOT_ATTACHED` and lists the current folders ([root changes](projects.md#root-changes-during-a-session)). A worker's scratch is its own, so a worker returns findings in its result rather than as a scratch path.
+
+Each chat has a stable 10-character scratch folder name. A longer home directory or custom state root leaves fewer bytes for a program's Unix socket path under `TMPDIR`. The kernel's path buffer has 104 bytes on macOS and 108 on Linux, including the terminating byte.
 
 `@output/<program>.stdout` and `.stderr` address the invoking chat's retained
 command output copies. Failed child diagnostics use
@@ -806,14 +812,18 @@ progress update remains separate from program success and is never inferred
 from utility output.
 
 `PrepareProgramEnvelope` requires the actual parsed program's live validated
-identity before admitting the optional payload through the existing
-`update_progress` schema and author validation. `ApplyProgramProgress` uses the
-existing policy, secret screens, review and progress store, checking the held
-program identity and current root again before application. Its host envelope
-execution id has no invented shell node or source span. The progress recorder
-marker and `AuthorUpdateResult` remain separate from program-child settlement;
-a committed checklist is preserved after a later denied operation. These typed
-ports do not activate the replacement command entry.
+identity before admitting the optional payload through `update_progress` DML
+validation and capturing a `PreparedProgressBasis` (`BaseVersion`,
+`WasEmpty`, and targeted `RowLabels`) from the current store snapshot.
+`ApplyProgramProgress` uses the existing policy, secret screens, review and
+progress store, checking the held program identity, current root, and
+`PreparedProgressBasis` before application (`PROGRESS_STALE_BASIS` rejects a
+held edit when a targeted row was relabeled or a held `replace` when the plan
+changed meanwhile). Its host envelope execution id has no invented shell node
+or source span. The progress recorder marker and `MutationResult` remain
+separate from program-child settlement; committed progress rows are preserved
+after a later denied operation. These typed ports do not activate the
+replacement command entry.
 
 A listen request alone grants no connection. Automatic paired loopback access
 requires narrowed per-action conditional admission, current policy, and a fresh
@@ -1102,6 +1112,8 @@ their terminal setup.
 
 ### Command job lifecycle
 
+When offered, `command(until_complete=true)` parks the originating call if its program outlives the inline budget, then resumes that call with the terminal result. Use `wait(until_complete=true, conditions=...)` to follow handles you already have.
+
 A bounded foreground command may settle with captured output. A long-running command becomes a durable job reference with process-local control: spawn under the compiled confinement profile; record the handle and `owner_ref`; expose bounded output reads and an explicit stop action; settle on exit, stop, session teardown, or interruption. The host stops only processes it launched; process discovery by command-line or binary name is never authority.
 
 `command_stop` reports `stop_requested` separately from `running`. Request stop once, then wait or read the handle until it settles; a kill request is not proof of exit.
@@ -1110,7 +1122,9 @@ A bounded foreground command may settle with captured output. A long-running com
 
 `wait` parks the calling agent without occupying a worker slot. A wait has a bounded timer backstop (60 seconds by default) and may subscribe to role-appropriate host events, exact process handles, an HTTP status range, or an exact loopback port. The published schema is pruned to the calling profile, so worker-only roles never receive coordinator-only event kinds.
 
-For a known command, `wait(until_complete=true, conditions=[{"kind":"process_done","handles":["<handle>"]}])` requires exact handles owned by the calling session and wakes on the first selected completion, loss of process ownership, or kernel refusal no earlier result showed. A `next_worker_done` condition may likewise name task ids in `handles`; other workers finishing do not wake it. A refusal settles the condition with `outcome: refused` while the job keeps running. Every process wake carries the host's report of the job: how it ended, or what was refused, with the recovery guidance that applies. Omit `timeout_ms` to wait without a deadline, or pass it as an explicit backstop. The host reconciles process state without periodic model turns, including exits before subscription and unavailable handles after restart. `resume=true`, restart recovery, and host re-arms keep both the conditions and the deadline mode unless explicitly replaced. `scan_done` concerns scans the session requested; automatic scans of the same tree neither hold it open nor wake it. A denied HTTP readiness destination ends the wait with `HTTP_REQUEST_HOST_DENIED`; it is not disguised as a later timeout.
+For a known command or watch, `wait(until_complete=true, conditions=[{"kind":"process_done","handles":["<handle>"]}])` or `{"kind":"watch_match","handles":["watch-1"]}` requires exact handles owned by the caller and wakes on the first selected completion, loss of process ownership, terminal watch settlement, or kernel refusal no earlier result showed. A `next_worker_done` condition may likewise name task ids in `handles`; other workers finishing do not wake it. A refusal settles the condition with `outcome: refused` while the job keeps running. Every process wake carries the host's report of the job: how it ended, or what was refused, with the recovery guidance that applies. An omitted `timeout_ms` takes the call mode's default (60 seconds, or 1,800 seconds with `until_complete`) whatever the conditions; pass `timeout_ms` for an explicit backstop. Reaching `timeout_ms` ends only the `wait` call and leaves selected watches live. The host reconciles process and watch state without periodic model turns, including exits before subscription and unavailable handles after restart. `resume=true`, restart recovery, and host re-arms keep both the conditions and the deadline mode unless explicitly replaced. `scan_done` concerns scans the session requested; automatic scans of the same tree neither hold it open nor wake it. A denied HTTP readiness destination ends the wait with `HTTP_REQUEST_HOST_DENIED`; it is not disguised as a later timeout.
+
+`watch` registers 1–8 condition alternatives asynchronously while the caller continues working, returning a `watch-<n>` handle, effective `expires_at`, and a reusable `{"kind":"watch_match","handles":["watch-<n>"]}` object for `wait`. `watch_control` provides read-only `inspect`, `set_delivery`, and idempotent `cancel`.
 
 A wait lease is durable: it persists the addressed session, optional worker job, active profile, optional deadline, conditions, and exact loopback ports, and restart reconstructs subscriptions and probes. The first condition or deadline settles it. Worker waits return through the durable worker queue, coordinator waits keep coordinator workflow gating, and direct agent modes re-enter the same session. Delivery uses the lease id as an idempotent receipt; live delivery retries with bounded backoff, and restart recovery can replay a settled wake without duplicating an admitted one.
 
@@ -1214,7 +1228,7 @@ OAR policies select the actual operation and typed rejection facts. A host refus
 
 ## Portable command cutover inventory
 
-[`tool-audit.csv`](../tool-audit.csv) and the [command disposition catalog](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/dispositions.json) enumerate the live tool and operation declarations. Its `runtime_authority` column names the subsystem that governs each operation; `surface_disposition` says how the tool is presented. The catalog has one primary `command` entry, 67 retained domain tools, 3 structured tools also available as command forms, and 36 command-only operation contracts. Host process controls, Git mutations and conversational document edits retain useful structured surfaces beside command forms.
+The [command disposition catalog](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/dispositions.json) records how each stock tool or operation is exposed. Each entry names the responsible subsystem in `owner`, the tool surface in `disposition`, and the available command spellings in `command_forms`. To look up the replacement for a retired tool name, see the `tools` entries in the [agent-public retirement registry](../schemas/agent-public-retirements.json). Host process controls, Git mutations, and conversational document edits retain structured tool forms alongside command forms.
 
 The current command entry parses and admits ordinary bash programs, dispatches cataloged utilities natively, and launches other programs through confinement. It returns child output and status, effects, a program receipt, and typed host refusals. Utility errors retain bounded stdout and stderr diagnostics with the utility's exit status. A withheld redirect records `output_withheld` without claiming the write owner ran. Verification verdicts apply to the submitted program; bounded `nonzero_executions` preserve earlier child statuses even when a later statement succeeds. OAR renders host decisions from typed facts; it does not classify a command by reading its output. The stopped statement's shell-voice stderr accompanies the structured refusal, and earlier child results remain available. The [feedback contract](agent-tool-feedback.md) and [command language](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) define those surfaces.
 

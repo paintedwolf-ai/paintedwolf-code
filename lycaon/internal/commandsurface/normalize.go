@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 var (
@@ -141,12 +142,18 @@ func ResolvePlan(args map[string]any, substitute func(string) (string, error)) (
 	for i := range plan.Stages {
 		stage := &plan.Stages[i]
 		stage.Canonical = stage.CommandLine()
-		stage.Name, err = substitute(stage.Name)
+		substituteInput := func(field string) (string, error) {
+			if secretmatch.ContainsReferenceToken(field) {
+				stage.CanonicalInputs = append(stage.CanonicalInputs, field)
+			}
+			return substitute(field)
+		}
+		stage.Name, err = substituteInput(stage.Name)
 		if err != nil {
 			return Plan{}, err
 		}
 		for j := range stage.Args {
-			stage.Args[j], err = substitute(stage.Args[j])
+			stage.Args[j], err = substituteInput(stage.Args[j])
 			if err != nil {
 				return Plan{}, err
 			}
@@ -154,7 +161,7 @@ func ResolvePlan(args map[string]any, substitute func(string) (string, error)) (
 		if len(stage.Env) > 0 {
 			subEnv := make(map[string]string, len(stage.Env))
 			for k, v := range stage.Env {
-				subV, err := substitute(v)
+				subV, err := substituteInput(v)
 				if err != nil {
 					return Plan{}, err
 				}

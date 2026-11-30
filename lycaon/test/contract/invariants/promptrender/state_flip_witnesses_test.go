@@ -142,7 +142,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 	})
 
-	t.Run("temporary_storage_follows_granted_locations", func(t *testing.T) {
+	t.Run("temporary_storage_follows_session_scratch", func(t *testing.T) {
 		t.Parallel()
 		temp := func(ts hoststate.TempState) hoststate.CoordinatorState {
 			return pickCoordState(t, states, func(c hoststate.CoordinatorState) bool {
@@ -150,17 +150,13 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 					c.TurnProfile.SurfaceID == "implement_investigate" && c.RootCount > 0 && c.TempState == ts
 			})
 		}
-		for _, ts := range []hoststate.TempState{hoststate.TempNone, hoststate.TempScratchOnly, hoststate.TempScratchAndShared} {
+		for _, ts := range []hoststate.TempState{hoststate.TempNone, hoststate.TempScratchOnly} {
 			st := temp(ts)
 			out := renderStandingForWitness(t, s, st, "")
 			if got, want := strings.Contains(out, "@scratch"), st.SessionScratchDir != ""; got != want {
 				t.Errorf("%s: scratch label delivered=%t, scratch granted=%t", st.ID, got, want)
 			}
-			for _, loc := range st.SharedTempLocations {
-				if !strings.Contains(out, loc) {
-					t.Errorf("%s: granted shared temp location %s not delivered", st.ID, loc)
-				}
-			}
+
 		}
 	})
 

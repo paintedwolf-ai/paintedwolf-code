@@ -2,6 +2,7 @@ import { expect, it, vi, beforeEach } from "vitest";
 import { createSignal } from "solid-js";
 import { render, waitFor } from "@solidjs/testing-library";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import type { CommandProgramReceipt } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { useCommandActivitySnapshots } from "./command-activity-snapshots.ts";
@@ -33,6 +34,26 @@ it("preserves a command fallback when the host summary is unavailable", async ()
   return <span>{snapshot(entry.part)?.activities === undefined ? "Recorded command" : "Loading"}</span>;
  });
  await waitFor(()=>expect(view.container.textContent).toBe("Recorded command"));
+});
+
+it("keeps the recorded failure when the command receipt expired", async () => {
+ const expired = row({ id: "expired-program", state: "failed", activity_revision: 4 } as CommandProgramReceipt, "expired-call");
+ const get = vi.fn().mockRejectedValue(new LycaonApiError("Command program not found", 404, "command_program_not_found"));
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+
+ let resolve!: ReturnType<typeof useCommandActivitySnapshots>;
+ const view = render(() => {
+  resolve = useCommandActivitySnapshots(() => [expired], () => "session");
+  return null;
+ });
+ await waitFor(() => expect(get).toHaveBeenCalledWith("session", "expired-program", { limit: 1 }));
+ await new Promise((done) => setTimeout(done, 0));
+
+ const shown = resolve(expired.part);
+ expect(shown?.activities).toBeUndefined();
+ expect(shown?.state).toBe("failed");
+ expect(shown?.status_code).toBeUndefined();
+ view.unmount();
 });
 
 const STATES: CommandProgramReceipt["state"][] = ["running", "waiting", "completed", "failed", "rejected", "interrupted"];
@@ -72,6 +93,118 @@ it("resolves every saved program to its newest view", async () => {
   if (requested) expect(get).toHaveBeenCalledWith("session", persisted.id, { limit: 1 });
   view.unmount();
  }
+});
+
+it("shares one read across concurrent consumers and reuses empty terminal summaries on remount", async () => {
+ const get = vi.fn().mockResolvedValue({ program: { ...program, activity_revision: 11 }, activities: [], executions: [], nodes: [] });
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+ const mount = () => render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [entry], () => "session");
+  return <span>{snapshot(entry.part)?.activity_revision}</span>;
+ });
+ const a = mount();
+ const b = mount();
+ await waitFor(() => expect([a.container.textContent, b.container.textContent]).toEqual(["11", "11"]));
+ expect(get).toHaveBeenCalledTimes(1);
+ a.unmount();
+ b.unmount();
+
+ const c = mount();
+ expect(c.container.textContent).toBe("11");
+ expect(get).toHaveBeenCalledTimes(1);
+ c.unmount();
+});
+
+it("refreshes on revision or client change, retries after failure, and evicts beyond 32 entries", async () => {
+ const revision = 20;
+ const firstClient = stubClient({
+  getCommandProgramReceipt: vi.fn(async (_sid, id) => {
+   if (id === "fail-program") throw new Error("transient");
+   return { program: { id, state: "completed", activity_revision: revision }, activities: [], executions: [], nodes: [] };
+  }),
+ });
+ vi.mocked(getLycaonClient).mockReturnValue(firstClient);
+
+ // Failed read is not cached and retries cleanly.
+ const failEntry = row({ id: "fail-program", state: "completed", activity_revision: 1 } as CommandProgramReceipt, "fail-call");
+ const failView = render(() => {
+  const s = useCommandActivitySnapshots(() => [failEntry], () => "session");
+  return <span>{s(failEntry.part)?.activities === undefined ? "err" : "ok"}</span>;
+ });
+ await waitFor(() => expect(failView.container.textContent).toBe("err"));
+ failView.unmount();
+
+ // Traverse 39 distinct keys under the 32-entry budget; oldest is evicted and re-fetched.
+ for (let i = 0; i < 39; i++) {
+  const e = row({ id: `prog-${i}`, state: "completed", activity_revision: 1 } as CommandProgramReceipt, `call-${i}`);
+  const v = render(() => {
+   const s = useCommandActivitySnapshots(() => [e], () => "session");
+   return <span>{s(e.part)?.id ?? ""}</span>;
+  });
+  await waitFor(() => expect(v.container.textContent).toBe(`prog-${i}`));
+  v.unmount();
+ }
+ const callsBefore = vi.mocked(firstClient.getCommandProgramReceipt).mock.calls.length;
+ const evictedEntry = row({ id: "prog-0", state: "completed", activity_revision: 1 } as CommandProgramReceipt, "call-0");
+ const evictedView = render(() => {
+  const s = useCommandActivitySnapshots(() => [evictedEntry], () => "session");
+  return <span>{s(evictedEntry.part)?.id ?? ""}</span>;
+ });
+ await waitFor(() => expect(evictedView.container.textContent).toBe("prog-0"));
+ expect(vi.mocked(firstClient.getCommandProgramReceipt).mock.calls.length).toBe(callsBefore + 1);
+ evictedView.unmount();
+
+ // Client change does not reuse the previous client's cache.
+ const secondClient = stubClient({
+  getCommandProgramReceipt: vi.fn(async (_sid, id) => ({
+   program: { id, state: "completed", activity_revision: 99 },
+   activities: [], executions: [], nodes: [],
+  })),
+ });
+ vi.mocked(getLycaonClient).mockReturnValue(secondClient);
+ const warmOnFirst = row({ id: "prog-38", state: "completed", activity_revision: 1 } as CommandProgramReceipt, "call-38");
+ const secondView = render(() => {
+  const s = useCommandActivitySnapshots(() => [warmOnFirst], () => "session");
+  return <span>{s(warmOnFirst.part)?.activity_revision ?? ""}</span>;
+ });
+ await waitFor(() => expect(secondView.container.textContent).toBe("99"));
+ expect(secondClient.getCommandProgramReceipt).toHaveBeenCalledTimes(1);
+ secondView.unmount();
+});
+
+it("refuses to cache a stale receipt revision and retries on remount to recover", async () => {
+ let attempt = 0;
+ const get = vi.fn(async () => {
+  attempt += 1;
+  // First response lags at revision 9 despite program requesting revision 10.
+  const rev = attempt === 1 ? 9 : 10;
+  return {
+   program: { ...program, activity_revision: rev },
+   activities: rev === 10 ? [{ id: "done", label: "Run", subject: "ok", group: "Run", state: "completed", outcome: "ok", execution_ids: [], spans: [], steps: [] }] : [],
+   executions: [],
+   nodes: [],
+  };
+ });
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+
+ const first = render(() => {
+  const s = useCommandActivitySnapshots(() => [entry], () => "session");
+  return <span>{s(entry.part)?.activity_revision ?? ""}</span>;
+ });
+ await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+ await new Promise((resolve) => setTimeout(resolve, 0));
+ // Stale revision 9 never downgrades the canonical revision 10.
+ expect(first.container.textContent).toBe("10");
+ first.unmount();
+
+ // Remount must re-fetch rather than serving stale revision 9 from cache.
+ const second = render(() => {
+  const s = useCommandActivitySnapshots(() => [entry], () => "session");
+  return <span>{`${s(entry.part)?.activity_revision}:${s(entry.part)?.activities?.length ?? 0}`}</span>;
+ });
+ await waitFor(() => expect(second.container.textContent).toBe("10:1"));
+ expect(get).toHaveBeenCalledTimes(2);
+ second.unmount();
 });
 
 it("does not re-fetch already-settled programs when pagination appends new entries", async () => {

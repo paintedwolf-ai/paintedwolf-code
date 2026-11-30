@@ -4,15 +4,18 @@ import (
 	"context"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/fileops"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
@@ -33,10 +36,12 @@ type options struct {
 	installedPackDirs       []string
 	changeDebounce          time.Duration
 	fileOperationHold       func(context.Context, fileops.Request)
+	programClock            commandprogram.Clock
 	storeCommitObserver     db.CommitObserver
 	globalApprovalPosture   gate.Posture
 	configRoot              *string
 	modelFeedFixture        bool
+	gitStartSSH             func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 }
 
 // A scripted model calls surface tools outright, so the default decider
@@ -95,6 +100,11 @@ func WithSecretMatcher(m *secretmatch.Matcher) Option {
 // is still cancelable.
 func WithFileOperationHold(hold func(context.Context, fileops.Request)) Option {
 	return func(o *options) { o.fileOperationHold = hold }
+}
+
+// WithProgramClock overrides the clock used for program inline wait budgets.
+func WithProgramClock(clock commandprogram.Clock) Option {
+	return func(o *options) { o.programClock = clock }
 }
 
 // WithStoreCommitObserver hands each store write transaction to observe as it
@@ -173,4 +183,9 @@ func withConfigRoot(dir string) Option {
 // WithWebResearchExchange supplies the harness's bounded research exchange.
 func WithWebResearchExchange(exchange webresearch.Exchange) Option {
 	return func(o *options) { o.webResearchExchange = exchange }
+}
+
+// WithGitStartSSH overrides the managed Git SSH transport service factory.
+func WithGitStartSSH(fn func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)) Option {
+	return func(o *options) { o.gitStartSSH = fn }
 }

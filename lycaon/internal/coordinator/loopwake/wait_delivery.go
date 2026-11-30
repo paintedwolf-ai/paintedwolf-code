@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 )
@@ -23,8 +24,10 @@ type WaitDelivery struct {
 }
 
 type waitWinner struct {
+	handoff        actionoutcome.Handoff
 	LeaseID        string
 	Condition      awaitstore.Condition
+	activity       WaitLease
 	deliveryActive atomic.Bool
 	retryScheduled atomic.Bool
 	retryAttempt   atomic.Uint32

@@ -3,6 +3,7 @@
 package backup
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,21 +17,26 @@ import (
 
 func TestRecoveryCaptureDoesNotPublishWithoutReadableDurablePayloads(t *testing.T) {
 	t.Parallel()
-	for _, relative := range []string{historyretention.PolicyFilename, filepath.Join(editoroutbox.Directory(), "document", "records.log")} {
+	for _, relative := range []string{historyretention.PolicyFilename, editoroutbox.Directory()} {
 		t.Run(relative, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			database := testdbfixture.OpenPath(t, filepath.Join(root, storeRelPath))
-			payload := filepath.Join(root, relative)
-			testutil.FailErr(t, "create durable parent", os.MkdirAll(filepath.Dir(payload), 0o700))
-			testutil.FailErr(t, "seed unreadable durable payload", os.WriteFile(payload, []byte("retained user work"), 0o000))
+			want := []byte("retained user work")
+			path := relative
+			if relative == editoroutbox.Directory() {
+				path, want = SeedEditorOutbox(t, root)
+			}
+			payload := filepath.Join(root, path)
+			testutil.FailErr(t, "seed readable durable payload", os.WriteFile(payload, want, 0600))
+			testutil.FailErr(t, "deny read permission", os.Chmod(payload, 0))
 			t.Cleanup(func() { _ = os.Chmod(payload, 0o600) })
 			destination := filepath.Join(root, "snapshot")
 			_, _, err := captureRecoveryDirectory(t.Context(), CreateOpts{ConfigDir: root, SQLDB: database, SchemaUserVersion: db.SchemaVersion}, destination)
 			if os.Geteuid() == 0 {
 				testutil.FailErr(t, "privileged process can read the retained payload", err)
 			} else {
-				if !os.IsPermission(err) {
+				if !errors.Is(err, os.ErrPermission) {
 					t.Fatalf("unreadable payload capture error = %v", err)
 				}
 				if _, err := os.Stat(destination); !os.IsNotExist(err) {
@@ -40,7 +46,7 @@ func TestRecoveryCaptureDoesNotPublishWithoutReadableDurablePayloads(t *testing.
 			testutil.FailErr(t, "restore original permissions", os.Chmod(payload, 0o600))
 			got, err := os.ReadFile(payload)
 			testutil.FailErr(t, "read retained original work", err)
-			if string(got) != "retained user work" {
+			if string(got) != string(want) {
 				t.Fatal("failed capture changed the retained payload")
 			}
 		})

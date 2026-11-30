@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -352,7 +353,7 @@ func (m *Checkpoints) PatchPendingToolApprovalAIRationale(ctx context.Context, c
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(observability.RedactCaptureText(text))
 	if checkpointID == "" || text == "" {
 		return false, nil
 	}

@@ -47,13 +47,13 @@ func (c savePublisher) pinCurrent(ctx context.Context, d *Document, pin *savePin
 	d.CRDTUpdate, d.StateVector, d.Epoch = snapshot.Checkpoint, snapshot.Vector, entry.head.Epoch
 	d.PublishedRevision = entry.head.PublishedRevision
 	s.projectWorkspacePresentation(ctx, d)
-	return s.withParticipants(d), nil
+	return s.withParticipants(ctx, d), nil
 }
 
 func (c savePublisher) pinnedDocument(ctx context.Context, current *Document, revision int64) (*Document, error) {
 	s := c.s
 	var payload []byte
-	err := s.store.db.QueryRowContext(ctx, `SELECT payload FROM editor_document_snapshots WHERE document_id=? AND revision=?`, current.ID, revision).Scan(&payload)
+	err := s.store.db.QueryRowContext(ctx, `SELECT payload FROM editor_document_snapshots WHERE document_id=? AND revision=?`, current.ID, revision).Scan(s.store.bytes(&current.ID, &revision, "snapshot_payload", &payload))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrRevisionConflict
 	}
@@ -105,7 +105,7 @@ func (c *SnapshotService) PinSave(ctx context.Context, projectID, id, clientID, 
 			return nil, err
 		}
 		d.SaveRevision = existing.DraftRevision
-		return s.withParticipants(d), nil
+		return s.withParticipants(ctx, d), nil
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return nil, err

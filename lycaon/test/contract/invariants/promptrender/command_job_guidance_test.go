@@ -111,7 +111,6 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 				Posture:               cs.ApprovalPosture,
 				CommandExternalHidden: cs.CommandExternalHidden,
 				SessionScratchDir:     cs.SessionScratchDir,
-				SharedTempLocations:   cs.SharedTempLocations,
 			}
 		},
 		WebSearchEnabled: func() bool { return cs.WebSearch },

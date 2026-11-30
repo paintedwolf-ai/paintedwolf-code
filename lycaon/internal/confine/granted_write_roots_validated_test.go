@@ -23,12 +23,17 @@ func TestDefaultConfinementValidatesGrantedWriteRoots(t *testing.T) {
 		t.Fatal("a plain attached root must confine")
 	}
 
-	// A reviewed ancestor cannot move the host state tree.
+	// A reviewed ancestor confines normally and retains the state-tree write floor.
 	home, err := os.UserHomeDir()
 	testutil.FailErr(t, "home dir", err)
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "fixture-state"))
-	if _, on := confine.DefaultConfinement(confine.Request{Roots: []string{"/proj"}, GrantedWriteRoots: []string{home}}); on {
-		t.Fatal("state ancestor grant admitted")
+	c, on := confine.DefaultConfinement(confine.Request{Roots: []string{"/proj"}, GrantedWriteRoots: []string{home}})
+	if !on {
+		t.Fatal("reviewed state ancestor failed to confine")
+	}
+	path := filepath.Join(home, ".config", "fixture-state", "approvals.yaml")
+	if got := confine.BoundaryOf(c).Filesystem.Verdict(confine.AccessWrite, path); got.Allowed || got.Layer != confine.FloorControlPlane {
+		t.Fatalf("state write floor after ancestor approval: %+v", got)
 	}
 
 	if _, on := confine.DefaultConfinement(confine.Request{

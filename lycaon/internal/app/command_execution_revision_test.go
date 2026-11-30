@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -61,7 +62,7 @@ func newRevisionFixture(t *testing.T, files map[string]string) *revisionFixture 
 	}
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := editordoc.New(editordoc.NewStore(sqlDB), ledger, ledger.History, adapterRoots{p: p})
+	service := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, adapterRoots{p: p})
 	adapter := editorDocumentsAdapter{service: service}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "coordinator", Tools: map[string]bool{"read": true, "write": true}}})
 	f := &revisionFixture{service: service, adapter: adapter, project: p, rootID: rootID, root: root, revisions: native.ExecutionRevisions{Boundary: boundary},

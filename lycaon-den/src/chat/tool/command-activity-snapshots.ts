@@ -5,9 +5,76 @@ import type { ActivitySpanEntry } from "../transcript/projection/transcript-item
 import type { ToolPartView } from "./tool-part-model.ts";
 import { liveCommandProgram } from "./command-activity-live.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import { ByteCache, retainedValueBytes } from "../../utils/byte-cache.ts";
 
-const MAX_CACHED_SNAPSHOTS = 256;
-const settledSnapshots = new WeakMap<LycaonClient, Map<string, CommandProgramReceipt>>();
+const COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_ENTRIES = 32;
+const COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_BYTES = 512 * 1024;
+
+type ClientSnapshotCache = {
+  inFlight: Map<string, Promise<CommandProgramReceipt>>;
+  settled: ByteCache<string, CommandProgramReceipt>;
+};
+
+const clientCaches = new WeakMap<LycaonClient, ClientSnapshotCache>();
+
+function cacheForClient(client: LycaonClient): ClientSnapshotCache {
+  let cache = clientCaches.get(client);
+  if (!cache) {
+    cache = {
+      inFlight: new Map(),
+      settled: new ByteCache(
+        COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_BYTES,
+        COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_ENTRIES,
+      ),
+    };
+    clientCaches.set(client, cache);
+  }
+  return cache;
+}
+
+function summaryCacheKey(sessionId: string, programId: string, revision: number | undefined): string {
+  return `${sessionId}\0${programId}\0${revision ?? "none"}`;
+}
+
+function fetchSharedSummary(
+  client: LycaonClient,
+  session: string,
+  program: CommandProgramReceipt,
+): Promise<CommandProgramReceipt> {
+  const cache = cacheForClient(client);
+  const key = summaryCacheKey(session, program.id, program.activity_revision);
+  const warm = cache.settled.get(key);
+  if (warm) return Promise.resolve(warm);
+  const pending = cache.inFlight.get(key);
+  if (pending) return pending;
+
+  const request = client
+    .getCommandProgramReceipt(session, program.id, { limit: 1 })
+    .then((page) => {
+      const receipt: CommandProgramReceipt = { ...page.program, activities: page.activities };
+      const requestedRev = program.activity_revision;
+      const returnedRev = receipt.activity_revision;
+      const staleForRequest =
+        requestedRev !== undefined && (returnedRev ?? 0) < requestedRev;
+      if (!commandProgramActive(receipt) && !staleForRequest) {
+        const bytes = retainedValueBytes(receipt) + key.length * 2;
+        cache.settled.set(key, receipt, bytes);
+        if (returnedRev !== undefined && returnedRev !== requestedRev) {
+          const revKey = summaryCacheKey(session, program.id, returnedRev);
+          cache.settled.set(revKey, receipt, retainedValueBytes(receipt) + revKey.length * 2);
+        }
+      }
+      cache.inFlight.delete(key);
+      return receipt;
+    })
+    .catch((err) => {
+      cache.inFlight.delete(key);
+      throw err;
+    });
+
+  cache.inFlight.set(key, request);
+  return request;
+}
 
 export function commandProgramActive(program: CommandProgramReceipt): boolean {
   return program.state === "running" || program.state === "waiting";
@@ -20,57 +87,6 @@ export function preferredCommandProgram(canonical: CommandProgramReceipt | null 
   return (observed.activity_revision ?? 0) >= (canonical.activity_revision ?? 0) ? observed : canonical;
 }
 
-function cacheKey(session: string, programId: string): string {
-  return `${session}:${programId}`;
-}
-
-function cachedSnapshot(client: LycaonClient, session: string, program: CommandProgramReceipt): CommandProgramReceipt | undefined {
-  const map = settledSnapshots.get(client);
-  if (!map) return undefined;
-  const key = cacheKey(session, program.id);
-  const hit = map.get(key);
-  if (!hit) return undefined;
-  if ((hit.activity_revision ?? 0) < (program.activity_revision ?? 0)) {
-    map.delete(key);
-    return undefined;
-  }
-  map.delete(key);
-  map.set(key, hit);
-  return hit;
-}
-
-function storeSnapshot(client: LycaonClient, session: string, snapshot: CommandProgramReceipt): CommandProgramReceipt {
-  const key = cacheKey(session, snapshot.id);
-  let map = settledSnapshots.get(client);
-  const existing = map?.get(key);
-  const nextRev = snapshot.activity_revision ?? 0;
-  const existingRev = existing?.activity_revision ?? 0;
-
-  if (commandProgramActive(snapshot)) {
-    if (existing && nextRev > existingRev) {
-      map?.delete(key);
-    }
-    return existing && existingRev >= nextRev ? existing : snapshot;
-  }
-
-  if (existing && existingRev > nextRev) {
-    return existing;
-  }
-
-  if (!map) {
-    map = new Map();
-    settledSnapshots.set(client, map);
-  }
-  map.delete(key);
-  map.set(key, snapshot);
-  while (map.size > MAX_CACHED_SNAPSHOTS) {
-    const oldest = map.keys().next().value;
-    if (oldest === undefined) break;
-    map.delete(oldest);
-  }
-  return snapshot;
-}
-
 /**
  * Retained transcripts resolve their activity projection before mounting its rows.
  * A persisted program needs the host's receipt unless a live event already
@@ -81,13 +97,14 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
     const session = sessionId();
     const client = getLycaonClient();
     if (!session || !client) return undefined;
+    const cache = cacheForClient(client);
     const byId = new Map<string, CommandProgramReceipt>();
     for (const entry of entries()) {
       if (entry.kind !== "tool") continue;
       const program = entry.part.commandProgram;
       if (!program || liveCommandProgram(session, entry.part.toolCallId)) continue;
       if (!commandProgramActive(program) && program.activities?.some(fact => fact.steps !== undefined)) continue;
-      if (cachedSnapshot(client, session, program)) continue;
+      if (cache.settled.get(summaryCacheKey(session, program.id, program.activity_revision))) continue;
       const previous = byId.get(program.id);
       byId.set(program.id, previous ? preferredCommandProgram(previous, program) ?? program : program);
     }
@@ -100,17 +117,11 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
     const results = new Map<string, CommandProgramReceipt>();
     for (let offset = 0; offset < programs.length; offset += 2) {
       await Promise.all(programs.slice(offset, offset + 2).map(async program => {
-        const hit = cachedSnapshot(client, session, program);
-        if (hit) {
-          results.set(program.id, hit);
-          return;
-        }
-        const page = await client.getCommandProgramReceipt(session, program.id, { limit: 1 });
-        const snapshot: CommandProgramReceipt = { ...page.program, activities: page.activities };
-        results.set(program.id, storeSnapshot(client, session, snapshot));
+        const receipt = await fetchSharedSummary(client, session, program);
+        results.set(program.id, receipt);
       }));
     }
-    return results;
+    return { session, client, results };
   });
   return (part: ToolPartView): CommandProgramReceipt | undefined => {
     const session = sessionId();
@@ -119,11 +130,23 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
     const program = part.commandProgram;
     if (!program) return undefined;
     const client = getLycaonClient();
-    const cached = session && client ? cachedSnapshot(client, session, program) : undefined;
-    if (cached) return cached;
+    if (session && client) {
+      const warm = cacheForClient(client).settled.get(
+        summaryCacheKey(session, program.id, program.activity_revision),
+      );
+      if (warm) return warm;
+    }
     if (snapshots.state === "errored") return { ...program, activities: undefined };
-    const retained = snapshots.latest?.get(program.id);
-    if (retained && (retained.activity_revision ?? 0) >= (program.activity_revision ?? 0)) return retained;
+    const latest = snapshots.latest;
+    const retained = latest?.session === session && latest?.client === client
+      ? latest?.results.get(program.id)
+      : undefined;
+    if (retained) {
+      if (program.activity_revision !== undefined && (retained.activity_revision ?? 0) < program.activity_revision) {
+        return { ...program, activities: program.activities };
+      }
+      return retained;
+    }
     if (!requests()?.programs.some(value => value.id === program.id)) return undefined;
     // An unsettled program keeps its recorded rows until the receipt arrives.
     return commandProgramActive(program) ? program : { ...program, activities: [] };

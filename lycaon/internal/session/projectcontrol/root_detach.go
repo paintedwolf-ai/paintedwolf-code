@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,7 +48,7 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 	var roots []projectroot.RootRef
 	if m.projects != nil {
 		if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
-			roots = project.RootRefsFrom(p)
+			roots = p.SourceRoots()
 		}
 	}
 	detachedLabel := ""

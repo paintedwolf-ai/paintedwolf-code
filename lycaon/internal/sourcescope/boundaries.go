@@ -13,32 +13,37 @@ import (
 const (
 	BoundaryCurated        = "curated"
 	BoundaryNestedCheckout = "nested_checkout"
-	// BoundaryEditorOnly marks a root agents do not use.
-	BoundaryEditorOnly = "editor_only"
+	// BoundaryProtectedPath is an observation boundary for sensitive storage.
+	BoundaryProtectedPath = "protected_path"
 	// BoundaryControlPlane marks the engine's own state, which no recursive
 	// disclosure crosses.
 	BoundaryControlPlane = "control_plane"
 )
 
 // observationFacts reads the host facts that bound observation of root.
-func observationFacts(root string) (editorOnly bool, controlPlane *confine.ControlPlane) {
+func observationFacts(root string) (boundary string, controlPlane *confine.ControlPlane) {
 	root = strings.TrimSpace(root)
 	if root == "" || !filepath.IsAbs(root) {
-		return false, nil
+		return "", nil
 	}
-	editorOnly, _ = confine.AttachedWriteRootRefused(root)
+	canonical := fspath.CanonicalPath(root)
 	layout := confine.CurrentControlPlane()
-	if !layout.Meets(fspath.CanonicalPath(root)) {
-		return editorOnly, nil
+	if layout.Contains(canonical) {
+		return BoundaryControlPlane, &layout
 	}
-	return editorOnly, &layout
+	if confine.PathObservationRestricted(canonical) {
+		boundary = BoundaryProtectedPath
+	}
+	if !layout.Meets(canonical) {
+		return boundary, nil
+	}
+	return boundary, &layout
 }
 
-// ObservedOnDemand reports whether root is an editor-only root, which is never
-// walked eagerly or watched.
+// ObservedOnDemand reports roots that automatic walks and watchers skip.
 func ObservedOnDemand(root string) bool {
-	editorOnly, _ := observationFacts(root)
-	return editorOnly
+	boundary, _ := observationFacts(root)
+	return boundary != ""
 }
 
 // InControlPlane reports whether rel is in the engine's own state.
@@ -50,19 +55,17 @@ func (s *Scope) InControlPlane(rel string) bool {
 	return s.controlPlane.Contains(fspath.CanonicalPath(filepath.Join(s.root, filepath.FromSlash(rel))))
 }
 
-// BoundaryDir classifies eager discovery without changing path admission. An
-// editor-only root is a boundary at the root, and every directory in the
-// control plane is one.
+// BoundaryDir classifies directories where eager discovery stops.
 func (s *Scope) BoundaryDir(rel string) string {
 	rel = cleanRel(rel)
 	if rel == ".." || strings.HasPrefix(rel, "../") {
 		return ""
 	}
 	if rel == "." {
-		if s.editorOnly {
-			return BoundaryEditorOnly
-		}
-		return ""
+		return s.rootBoundary
+	}
+	if s.rootBoundary != "" {
+		return s.rootBoundary
 	}
 	if s.InControlPlane(rel) {
 		return BoundaryControlPlane
@@ -93,8 +96,8 @@ func (s *Scope) BoundaryPath(rel string, isDir bool) string {
 	if rel == ".." || strings.HasPrefix(rel, "../") {
 		return ""
 	}
-	if s.editorOnly {
-		return BoundaryEditorOnly
+	if s.rootBoundary != "" {
+		return s.rootBoundary
 	}
 	if rel == "." {
 		return ""

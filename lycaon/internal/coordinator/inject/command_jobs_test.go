@@ -208,3 +208,42 @@ func TestCommandJobsBoundCommandPreviewWithoutDroppingHandle(t *testing.T) {
 		t.Fatalf("unbounded preview or missing recovery handle: %q", block)
 	}
 }
+
+func TestRenderCommandJobsBlockBranchesOnWatchedJobs(t *testing.T) {
+	now := time.Now().UTC()
+	renderer := promptstest.InjectRenderer(t)
+	jobs := []bgprocess.JobSnapshot{{
+		Handle: "cmd-bg-1", WatchHandle: "watch-2", Mode: bgprocess.JobModeBackground,
+		OriginTool: "command", StartedAt: now.Add(-10 * time.Second),
+		Stages: []hostcmd.StageResult{{Command: "go test ./... &"}},
+	}}
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load profiles", err)
+	host := prompts.HostFacts{Profiles: profiles, RootCount: 1}
+	reader, err := prompts.NewReader(host, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		Declared:  true,
+		Offered:   []string{"command_output", "command_stop", "wait", "watch_control"},
+	})
+	testutil.FailErr(t, "watched reader", err)
+	waitSchema := projectedWaitSchemaForTest(t, []string{"watch_match", "process_done"})
+	block := inject.RenderCommandJobsBlock(context.Background(), renderer, reader, waitSchema, "sess-watched", jobs, nil, now, "coordinator")
+	for _, want := range []string{"handle=cmd-bg-1", "watch=watch-2", "watch_match", "watch_control", "next_cursor"} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("watched ledger missing %q: %q", want, block)
+		}
+	}
+	if strings.Contains(block, `"kind":"process_done"`) {
+		t.Fatalf("watched-only ledger should not instruct direct process_done wait: %q", block)
+	}
+	withoutControls, err := prompts.NewReader(host, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		Declared:  true,
+		Offered:   []string{"wait"},
+	})
+	testutil.FailErr(t, "reader without Watch controls", err)
+	narrowed := inject.RenderCommandJobsBlock(context.Background(), renderer, withoutControls, projectedWaitSchemaForTest(t, []string{"process_done"}), "sess-watched", jobs, nil, now, "coordinator")
+	if !strings.Contains(narrowed, "watch=watch-2") || strings.Contains(narrowed, "watch_match") || strings.Contains(narrowed, "watch_control") {
+		t.Fatalf("narrowed Watch ledger = %q", narrowed)
+	}
+}

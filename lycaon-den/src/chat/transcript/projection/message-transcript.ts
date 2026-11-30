@@ -25,20 +25,3 @@ export function isDenTranscriptMessage(msg: Message): boolean {
 export function hasDenTranscriptMessages(messages: readonly Message[]): boolean {
   return messages.some(isDenTranscriptMessage);
 }
-
-/** Tool result with the exact durable assistant/call parent identity. */
-export function findToolResult(
-  messages: readonly Message[],
-  assistantMessageId: string,
-  toolCallId: string,
-): Message | undefined {
-  const parentId = assistantMessageId.trim();
-  const id = toolCallId.trim();
-  if (!parentId || !id) return undefined;
-  return messages.find(
-    (candidate) =>
-      candidate.role === "tool" &&
-      candidate.tool_result?.assistant_message_id?.trim() === parentId &&
-      candidate.tool_result?.tool_call_id?.trim() === id,
-  );
-}

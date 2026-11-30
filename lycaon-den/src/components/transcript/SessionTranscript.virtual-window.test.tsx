@@ -15,7 +15,7 @@ import { finalizeTranscriptItems, messagesToTranscriptItems } from "../../chat/t
 import {
   clearTranscriptEntryMemory,
   hasTranscriptEntryMemory,
-  noteTranscriptEntryBaseline,
+  markTranscriptSessionHydrated,
 } from "../../chat/transcript/presentation/transcript-entry.ts";
 import { TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT } from "../../chat/transcript/presentation/transcript-disclosure.tsx";
 import { requireScrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
@@ -37,7 +37,7 @@ function heightKey(presentation: string): string {
 }
 /** Content revisions of the rows the transcript projects from these messages. */
 function revisionsOf(messages: readonly Message[]): Record<string, string> {
-  const items = finalizeTranscriptItems(messagesToTranscriptItems(messages, { layout: "chat" }), { layout: "chat" });
+  const items = finalizeTranscriptItems(messagesToTranscriptItems(messages, { layout: "chat" }), { layout: "chat", messages });
   return Object.fromEntries(items.map((item) => [item.key, transcriptRowContentRevision(item)]));
 }
 function seedTranscriptRowHeightsForTests(
@@ -592,7 +592,7 @@ describe("SessionTranscript virtual window", () => {
     let expanded = false;
     // A real measurement includes the row's seam; the persisted height excludes it.
     const restoreRowHeight = mockTranscriptRowHeight((row) =>
-      (row.dataset.msgId?.startsWith("checkpoint:") && expanded ? 180 : 32) +
+      (row.dataset.msgId === "activity-group:checkpoint:allow-1" && expanded ? 180 : 32) +
       transcriptSeamPx(row.dataset.seam as TranscriptSeam | undefined),
     );
     try {
@@ -633,7 +633,7 @@ describe("SessionTranscript virtual window", () => {
       expect(chicklet).toBeTruthy();
       await waitFor(() => expect(transcriptRowHeightForScope(
         { projectId: "p-chicklet-layout", sessionId: "s-chicklet-layout" },
-        "checkpoint:allow-1", "collapsed",
+        "activity-group:checkpoint:allow-1", "collapsed",
       )).toBe(32));
       const before = Number(following!.dataset.virtualStart);
 
@@ -646,7 +646,7 @@ describe("SessionTranscript virtual window", () => {
       await waitFor(() => expect(
         transcriptRowHeightForScope(
           { projectId: "p-chicklet-layout", sessionId: "s-chicklet-layout" },
-          "checkpoint:allow-1",
+          "activity-group:checkpoint:allow-1",
           "collapsed",
         ),
       ).toBe(180));
@@ -855,7 +855,7 @@ describe("SessionTranscript virtual window", () => {
     });
     const tail = Array.from({ length: 20 }, (_, i) => row(i + 100));
     const older = Array.from({ length: 60 }, (_, i) => row(i));
-    noteTranscriptEntryBaseline("s-older", [...older, ...tail].map((m) => m.id));
+    markTranscriptSessionHydrated("s-older");
 
     const [messages, setMessages] = createSignal<Message[]>(tail);
     const { container } = render(() => (
@@ -866,5 +866,95 @@ describe("SessionTranscript virtual window", () => {
     setMessages([...older, ...tail]);
     expect(container.querySelector(".den-enter-fade")).toBeNull();
     clearTranscriptEntryMemory("s-older");
+  });
+
+  it("plays the arrival fade for a live upsertMessage on an already-mounted store subscriber", async () => {
+    const { createAppStore } = await import("../../store/app-state.ts");
+    const sid = "s-live-mounted-subscriber";
+    clearTranscriptEntryMemory(sid);
+    const store = createAppStore();
+    store.actions.installTranscriptBaseline(
+      sid,
+      [
+        {
+          id: "hist-1",
+          ord: 1,
+          seq: 1,
+          role: "user",
+          origin: "user",
+          authority: "user",
+          trust_tier: "trusted",
+          content: "hello",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+      1,
+    );
+
+    const view = render(() => (
+      <SessionTranscript layout="chat" sessionId={sid} messages={store.state.messages} />
+    ));
+    try {
+      await Promise.resolve();
+      expect(view.container.querySelector(".den-enter-fade")).toBeNull();
+
+      const applied = store.actions.upsertMessage({
+        id: "live-2",
+        ord: 2,
+        seq: 2,
+        role: "assistant",
+        origin: "model",
+        authority: "none",
+        trust_tier: "trusted",
+        content: "",
+        tool_calls: [{ id: "tc-live-2", name: "instruct_worker", args: { worker_id: "w-1", message: "Check files" } }],
+        created_at: "2026-01-01T00:00:01Z",
+      });
+      expect(applied).toBe(true);
+      await Promise.resolve();
+
+      expect(view.container.querySelector(".den-enter-fade")).toBeTruthy();
+
+      expect(
+        store.actions.upsertMessage({
+          id: "live-3",
+          ord: 3,
+          seq: 3,
+          role: "assistant",
+          origin: "model",
+          authority: "none",
+          trust_tier: "trusted",
+          content: "",
+          tool_calls: [{ id: "tc-live-3", name: "task", args: { agent_type: "researcher", description: "Audit module" } }],
+          created_at: "2026-01-01T00:00:02Z",
+        }),
+      ).toBe(true);
+      expect(
+        store.actions.upsertMessage({
+          id: "live-4",
+          ord: 4,
+          seq: 4,
+          role: "tool",
+          origin: "tool",
+          authority: "none",
+          trust_tier: "untrusted",
+          content: "done",
+          tool_result: {
+            assistant_message_id: "live-3",
+            tool_call_id: "tc-live-3",
+            tool: "task",
+            content: "done",
+          },
+          created_at: "2026-01-01T00:00:03Z",
+        }),
+      ).toBe(true);
+      await Promise.resolve();
+
+      expect(view.container.querySelector('[data-testid="worker-group-card"].den-enter-fade')).toBeTruthy();
+      expect(view.container.querySelector('[data-testid="task-card"].den-enter-fade')).toBeTruthy();
+    } finally {
+      view.unmount();
+      clearTranscriptEntryMemory(sid);
+    }
   });
 });

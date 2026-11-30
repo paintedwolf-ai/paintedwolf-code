@@ -28,6 +28,7 @@ type Props = {
   chrome?: "card" | "row";
   /** Transcript identity of this file's disclosure. */
   disclosureKey?: TranscriptDisclosureKey;
+  onShowActivity?: (target: { toolCallId: string; path: string }) => void;
 };
 
 /** The writes one reply recorded, composed into the file's net change. */
@@ -43,9 +44,18 @@ export function FileEditDiff(props: Props) {
     get rootRefs() { return props.rootRefs; },
     navigationTarget: (revision) => {
       const edit = shown(revision);
-      if (edit.deleted || edit.root_id || !isAbsolutePath(edit.path)) return undefined;
+      if (edit.deleted) return undefined;
       const target = (revision === null ? steps().at(-1) : steps()[revision])?.navigationTarget;
+      if (target?.worktree_id) {
+        return target.project_id === props.projectId ? target : null;
+      }
+      if (edit.root_id || !isAbsolutePath(edit.path)) return undefined;
       return target && target.project_id === props.projectId ? target : null;
+    },
+    activityTarget: (revision) => {
+      const step = revision === null ? steps().at(-1) : steps()[revision];
+      const toolCallId = step?.toolCallId?.trim();
+      return step && toolCallId ? { toolCallId, path: step.snapshot.path } : undefined;
     },
     get revisions() {
       const held = steps();
@@ -84,6 +94,7 @@ export function FileEditDiff(props: Props) {
       netStat={props.netStat}
       chrome={props.chrome}
       disclosureKey={props.disclosureKey}
+      onShowActivity={props.onShowActivity}
     />
   );
 }

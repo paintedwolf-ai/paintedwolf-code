@@ -352,20 +352,20 @@ func (r *ProcessLifecycle) OnExit(sessionID, handle string, fn func()) {
 	}()
 }
 
-func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
+func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Observation {
 	if r == nil || proc == nil {
-		return
+		return confine.Observation{}
 	}
 	r.jobs.mu.Lock()
 	if proc.discarded {
 		// The retained physical drain owns release and closes only after it
 		// finishes; terminal publication must not take that custody away.
 		r.jobs.mu.Unlock()
-		return
+		return confine.Observation{}
 	}
 	if proc.silent || !proc.hasExit || proc.terminalPublished {
 		r.jobs.mu.Unlock()
-		return
+		return confine.Observation{}
 	}
 	proc.terminalPublished = true
 	endEv, emitEnd := r.jobs.finishProjectProcessLocked(proc)
@@ -374,18 +374,22 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 		ExitObservation: proc.exitObservationLocked(),
 		IsCheck:         proc.isCheck,
 		SourceRevision:  proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, Cwd: proc.cwd,
-		Handle: proc.Handle, SessionID: proc.SessionID, ProjectID: proc.ProjectID,
+		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, RunID: proc.runID,
+		UserIntentID: proc.userIntentID, WorkflowRunID: proc.workflowRunID,
 		Mode: proc.mode, StartedAt: proc.startedAt, FinishedAt: proc.finishedAt, PersonWait: proc.personWaitedLocked(proc.finishedAt),
 		TerminationReason: proc.reason, ExitCode: proc.exitCode, Failure: proc.failure,
 		Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
 	}
 	owned := proc.resources.take()
 	completion.ProgramStop = owned.programStop
+	completion.ProgramReceipt = proc.programReceipt
 	completion.ReleaseNotices = owned.releaseNotices
 	completion.IndexWatch = owned.indexWatch
 	exitCode := proc.exitCode
+	activity := proc.settledActivityLocked()
 	confinement := proc.confinementLocked()
+	shown := proc.refusalsShown
 	originTool := proc.originTool
 	sessionID := proc.SessionID
 	publish := r.publish
@@ -396,16 +400,26 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 	}
 	body, _, screening := r.safeOutput(ctx, proc)
 	completion.Tail = screenedOrSuppressed(CutTail(body, r.ringBufferBytes), screening)
+	r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
 	stamped := confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
 		MediatedNetwork:        confinement.Network(),
 		RemotePackageExecution: confinement.Report.RemotePackageExecution,
 		FailedStages:           hostcmd.FailedStages(completion.Stages, exitCode),
 		TerminationReason:      string(completion.TerminationReason),
 		Refusals:               confinement.SettledRefusals(ctx),
+		GitTransports:          confinement.GitTransports(),
 	})
+	stamped.Observation = confinement.MergedObservation(stamped.Observation)
 	completion.BoundaryRefusal = string(stamped.Attribution)
 	completion.GuidanceCodes = append([]string(nil), stamped.GuidanceCodes...)
 	completion.Observation = stamped.Observation
+	completion.UnshownRefusals = max(0, len(stamped.Observation.Refusals.Refusals)-shown)
+	r.jobs.mu.Lock()
+	proc.terminalUnshownRefusals = &completion.UnshownRefusals
+	if proc.stopResultReported && completion.UnshownRefusals == 0 {
+		completion.ExitObservation.Observe()
+	}
+	r.jobs.mu.Unlock()
 	if publish != nil {
 		publish(ctx, proc.ProjectID, proc.SessionID, api.BackgroundProcessEvent{
 			ProcessID:         proc.Handle,
@@ -414,12 +428,14 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) {
 			EndOffset:         proc.buffer.NextCursor(),
 			Running:           false,
 			ExitCode:          &exitCode,
+			Activity:          activity,
 			TerminationReason: api.BackgroundProcessTerminationReason(completion.TerminationReason),
 		})
 	}
 	if complete != nil {
 		complete(ctx, completion)
-		return
+		return completion.Observation
 	}
 	owned.release()
+	return completion.Observation
 }

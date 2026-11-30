@@ -21,7 +21,7 @@ describe("stage registry", () => {
       artifacts: "Artifacts",
       blueprints: "Blueprints",
       extensions: "Extensions",
-      running: "Running",
+      running: "Activity",
     };
     for (const id of CONTEXT_NAV_CATALOG) {
       const def = STAGE_REGISTRY[id];
@@ -76,8 +76,6 @@ describe("stage registry", () => {
             is_primary: true,
             added_at: "2026-01-01T00:00:00Z",
             kind: "attached",
-            admitted: true,
-            admission_code: null,
           },
         ],
       },

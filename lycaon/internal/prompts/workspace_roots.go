@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -18,12 +19,16 @@ func WorkspaceRootRows(roots []projectroot.RootRef, activeRootID string) ([]map[
 	}
 	rows := make([]map[string]any, 0, limit)
 	for _, r := range roots[:limit] {
-		rows = append(rows, map[string]any{
+		row := map[string]any{
 			"label":      r.Label,
 			"path":       r.Path,
 			"is_primary": r.IsPrimary,
 			"is_active":  active.ID != "" && r.ID == active.ID,
-		})
+		}
+		if confine.PathObservationRestricted(r.Path) {
+			row["requires_exact_approval"] = true
+		}
+		rows = append(rows, row)
 	}
 	return rows, len(roots) - len(rows)
 }
@@ -49,7 +54,7 @@ func MergeWorkspaceRootsVars(vars map[string]any, roots []projectroot.RootRef, a
 	rows, omitted := WorkspaceRootRows(roots, activeRootID)
 	vars["workspace_roots"] = rows
 	vars["workspace_roots_omitted_count"] = omitted
-	if active, ok := activeWorkspaceRoot(roots, activeRootID); ok && active.Path != "" {
+	if active, ok := activeWorkspaceRoot(roots, activeRootID); ok && active.Path != "" && !confine.PathObservationRestricted(active.Path) {
 		vars["project_dir"] = active.Path
 	}
 }
@@ -89,7 +94,7 @@ func RootsChangedKickData(change projectroot.RootChange, after []projectroot.Roo
 	}
 	if active, err := projectroot.ActiveRoot(after, activeRootID); err == nil {
 		activeID = active.ID
-		data["active_root"] = map[string]any{"id": active.ID, "label": active.Label}
+		data["active_root"] = map[string]any{"id": active.ID, "label": active.Label, "requires_exact_approval": confine.PathObservationRestricted(active.Path)}
 	}
 	afterRows := rootsKickRows(after, activeID)
 	data["after"] = afterRows
@@ -104,11 +109,15 @@ func rootsKickRows(roots []projectroot.RootRef, activeID string) []map[string]an
 	}
 	out := make([]map[string]any, 0, limit)
 	for _, r := range roots[:limit] {
-		out = append(out, map[string]any{
+		row := map[string]any{
 			"id":        r.ID,
 			"label":     r.Label,
 			"is_active": activeID != "" && r.ID == activeID,
-		})
+		}
+		if confine.PathObservationRestricted(r.Path) {
+			row["requires_exact_approval"] = true
+		}
+		out = append(out, row)
 	}
 	return out
 }

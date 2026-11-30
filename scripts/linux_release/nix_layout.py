@@ -3,28 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import os
 from pathlib import Path
-import stat
 import struct
 
-from . import nix_apparmor
+from . import nix_apparmor, payload_inventory
 
-FORMAT_VERSION = 2
-ROLES = ("painted-wolf-code", "pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen", "pw-desktop-settings")
+FORMAT_VERSION = payload_inventory.FORMAT_VERSION
+ROLES = ("painted-wolf-code", "pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen", "pw-desktop-settings",
+         "pw-launch-entry", "pw-mount-intake-transition")
 MACHINES = {"x86_64": 62, "aarch64": 183}
-
-
-def entry(path: Path) -> dict:
-    digest = hashlib.sha256()
-    size = 0
-    with path.open("rb") as source:
-        while chunk := source.read(1 << 20):
-            digest.update(chunk)
-            size += len(chunk)
-    return {"path": str(path), "sha256": digest.hexdigest(), "size": size}
 
 
 def elf_architecture(path: Path, architecture: str, required=False):
@@ -62,29 +50,15 @@ def seal(output: Path, architecture: str, version: str, nix_store: Path) -> dict
     receipt = {"format_version": 1, "output": str(output), "nix_store": str(nix_store)}
     (root / "nix-layout.json").write_text(json.dumps(receipt, indent=2) + "\n")
     executables = []
-    payload = []
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root).as_posix()
-        if rel == "manifest.json":
+    payload = payload_inventory.tree(root)
+    for item in payload:
+        if item["kind"] != "file":
             continue
-        info = path.lstat()
-        mode = stat.S_IMODE(info.st_mode)
-        if mode & (stat.S_ISUID | stat.S_ISGID):
-            raise ValueError(f"Nix application payload must not install privileged executable modes: {path}")
-        if stat.S_ISLNK(info.st_mode):
-            payload.append({"path": rel, "kind": "symlink", "mode": mode, "target": os.readlink(path)})
-            continue
-        if stat.S_ISDIR(info.st_mode):
-            payload.append({"path": rel, "kind": "directory", "mode": mode})
-            continue
-        if not stat.S_ISREG(info.st_mode):
-            continue
+        path = root / item["path"]
         elf_architecture(path, architecture)
-        file_entry = entry(path)
-        if mode & 0o111:
-            executables.append(file_entry)
-        payload.append({"path": rel, "kind": "file", "mode": mode,
-                        "sha256": file_entry["sha256"], "size": file_entry["size"]})
+        if item["mode"] & 0o111:
+            executables.append({"path": str(path), "sha256": item["sha256"], "size": item["size"]})
+    payload_inventory.validate_payload(payload, executables, str(root))
     manifest = {"format_version": FORMAT_VERSION, "package": "painted-wolf-code", "version": version,
                 "architecture": architecture, "install_root": str(root),
                 "executables": executables, "payload": payload}

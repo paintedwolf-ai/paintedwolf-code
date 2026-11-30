@@ -47,6 +47,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
@@ -110,7 +111,7 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
 	}
-	if err := native.RegisterUpdateProgressTool(reg, progress.NewSQLStore(sqlDB), func(_ context.Context, id string) string {
+	if err := native.RegisterUpdateProgressTool(reg, progress.NewSQLStore(sqlDB, store.NewSQL(sqlDB)), func(_ context.Context, id string) string {
 		return id
 	}, nil); err != nil {
 		contractcheck.FailErr(t, "native.RegisterUpdateProgressTool failed", err)
@@ -239,6 +240,11 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		WorkerKnown: func(context.Context, string, string) bool { return true },
 	}); err != nil {
 		contractcheck.FailErr(t, "loopwake.RegisterWaitTool failed", err)
+	}
+	if err := watch.RegisterWatchTools(rt.Registry, watch.ToolDeps{
+		Store: watch.NewStore(sqlDB, nil),
+	}); err != nil {
+		contractcheck.FailErr(t, "watch.RegisterWatchTools failed", err)
 	}
 	renderBudgets, err := browser.LoadRenderBudgets()
 	contractcheck.FailErr(t, "browser.LoadRenderBudgets failed", err)

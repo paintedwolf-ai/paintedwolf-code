@@ -434,10 +434,10 @@
       "summary": "This exact command execution is already live ({{ paintedwolf.handles_text }})."
     },
     "COMMAND_EFFECT_NOT_ALLOWED": {
-      "branch_instruction": "Branch on Code; preserve earlier outcomes and use an operation permitted by the current profile. Do not retry through external execution or replay the whole program.",
+      "branch_instruction": "{% if paintedwolf.mode_denied %}Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.{% else %}{% if paintedwolf.session_mode %}Use the read-only observation or gathered evidence to answer, and explain that the user can switch to Agent mode if they want you to apply the change.{% else %}Branch on Code; preserve earlier outcomes and use an operation permitted by the current profile{% if paintedwolf.worker_leg %} or report the required change to the coordinator{% endif %}. Do not retry through external execution or replay the whole program.{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:command_effect_admission",
-      "summary": "This operation{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}."
+      "summary": "{% if paintedwolf.redirect %}Output redirect{% if paintedwolf.operator %} `{{ paintedwolf.operator }}`{% endif %}{% else %}{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% if paintedwolf.mode %} (`{{ paintedwolf.mode }}`){% endif %}{% else %}This operation{% endif %}{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.mode_denied %} was refused under launch-time Ask authority{% else %}{% if paintedwolf.session_mode %} is unavailable in Ask mode{% else %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}{% endif %}{% endif %}."
     },
     "COMMAND_EXEC_DENIED": {
       "category": "recoverable",
@@ -602,6 +602,9 @@
       "emit": "guard:content_apply",
       "summary": "The user reviewed the proposed edit to `{{ paintedwolf.path }}` and rejected it at the edit-review checkpoint."
     },
+    "COORDINATOR_APPROVAL_SEAL_FAILED": {
+      "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Tell the user the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."
+    },
     "COORDINATOR_BATCH_ALREADY_CLOSED": {
       "branch_instruction": "Do not repeat the board or the closing report for the batch that is already closed.",
       "category": "recoverable",
@@ -657,7 +660,7 @@
       "summary": "The coordinator request names a private worker workspace path: {{ paintedwolf.path }}."
     },
     "COORDINATOR_PROGRESS_SHADOW_BOARD": {
-      "branch_instruction": "Keep the checklist in the progress record.",
+      "branch_instruction": "Keep progress rows in the host progress record.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} targets a parallel progress board."
@@ -667,6 +670,9 @@
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read scope"
+    },
+    "COORDINATOR_SPEND_WIND_DOWN": {
+      "summary": "[host:coordinator-spend-soft-stop]\n\nThis running session has reached the user's spend ceiling. This is one bounded wind-down round with tools. It withholds starting workers, instructing workers, and answering worker decisions; workers at the ceiling were fenced with reason `limit`, and you can preview, promote, reject, or shelve the changes they kept. If the requested result is nearly complete, use only the essential tool calls needed to resolve those changes or finish verification already in flight; after those calls, the host will request one prose-only closeout. Otherwise, use no tools and give the best usable result now, clearly naming what remains. Prefer a smaller honest result over an unfinished stub, placeholder, skipped test, or abrupt silence."
     },
     "COORDINATOR_SYNTHESIS_WRAPUP_ONLY": {
       "branch_instruction": "Report any unresolved work honestly and end this turn. A formatting or citation repair does not authorize a new execution phase.",
@@ -1152,6 +1158,30 @@
       "emit": "guard:git_signing",
       "summary": "This action asked for a signed commit or tag; signing is not supported yet."
     },
+    "GIT_SSH_TRANSPORT_DENIED": {
+      "branch_instruction": "Do not speculate about SSH keys or signing agents when the host refused the transport endpoint.",
+      "category": "recoverable",
+      "emit": "guard:command_git_remote",
+      "summary": "The host refused the mediated SSH connection{% if paintedwolf.git_transport_command %} for `{{ paintedwolf.git_transport_command }}`{% endif %}{% if paintedwolf.git_transport_destination %} to `{{ paintedwolf.git_transport_destination }}`{% endif %} (exit {{ paintedwolf.git_transport_exit_code }})."
+    },
+    "GIT_SSH_TRANSPORT_DIAL_FAILED": {
+      "branch_instruction": "Do not request additional sandbox capabilities for an upstream network dial failure.",
+      "category": "recoverable",
+      "emit": "guard:command_git_remote",
+      "summary": "The upstream SSH TCP dial failed{% if paintedwolf.git_transport_command %} for `{{ paintedwolf.git_transport_command }}`{% endif %}{% if paintedwolf.git_transport_destination %} to `{{ paintedwolf.git_transport_destination }}`{% endif %}{% if paintedwolf.git_transport_error_class %} (`{{ paintedwolf.git_transport_error_class }}`){% endif %} (exit {{ paintedwolf.git_transport_exit_code }})."
+    },
+    "GIT_SSH_TRANSPORT_LEASE_ENDED": {
+      "branch_instruction": "Do not speculate about SSH keys or signing agents when the action lease ended.",
+      "category": "recoverable",
+      "emit": "guard:command_git_remote",
+      "summary": "The mediated SSH connection{% if paintedwolf.git_transport_command %} for `{{ paintedwolf.git_transport_command }}`{% endif %}{% if paintedwolf.git_transport_destination %} to `{{ paintedwolf.git_transport_destination }}`{% endif %} stopped because its action lease ended (exit {{ paintedwolf.git_transport_exit_code }})."
+    },
+    "GIT_SSH_TRANSPORT_SETUP_FAILED": {
+      "branch_instruction": "Do not request SSH agent sockets or host keys for a failed host transport setup.",
+      "category": "recoverable",
+      "emit": "guard:command_git_remote",
+      "summary": "Painted Wolf Code could not mediate the SSH connection{% if paintedwolf.git_transport_command %} for `{{ paintedwolf.git_transport_command }}`{% endif %}{% if paintedwolf.git_transport_destination %} to `{{ paintedwolf.git_transport_destination }}`{% endif %} (exit {{ paintedwolf.git_transport_exit_code }})."
+    },
     "GREP_DEADLINE_EXCEEDED": {
       "branch_instruction": "Branch on Code; partition the search scope and retry",
       "category": "recoverable",
@@ -1159,10 +1189,10 @@
       "summary": "Search exceeded its {{ paintedwolf.timeout_ms }}ms execution budget after {{ paintedwolf.files_searched }} files; coverage is incomplete."
     },
     "GREP_MATCH_BUDGET": {
-      "branch_instruction": "Use a fixed string search when regular expressions are unnecessary.",
+      "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",
       "category": "recoverable",
       "emit": "guard:grep",
-      "summary": "{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}{% if paintedwolf.grep_nested_repeat %}grep: nested repetition exceeds the pattern budget.{% else %}{% if paintedwolf.max_len %}grep: pattern exceeds the {{ paintedwolf.max_len }}-byte limit.{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}{% if paintedwolf.grep_nested_repeat %}grep: nested repetition exceeds the pattern budget.{% else %}{% if paintedwolf.max_len %}grep: pattern exceeds the {{ paintedwolf.max_len }}-byte limit.{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GREP_PATH_NOT_FOUND": {
       "branch_instruction": "Branch on Code; pick an existing path before retrying grep",
@@ -1181,6 +1211,12 @@
       "category": "recoverable",
       "emit": "guard:grep",
       "summary": "The search pattern uses a construct outside its declared regex dialect."
+    },
+    "GREP_STOPPED_FILES": {
+      "branch_instruction": "A fixed-string search (-F) bounds work by record length when regular expressions are unnecessary.",
+      "category": "informational",
+      "emit": "guard:grep_stopped_files",
+      "summary": "grep stopped searching {{ paintedwolf.grep_stopped_inputs }} at that line; the first stopped file printed {{ paintedwolf.grep_lines_emitted_before_stop }} lines before it stopped."
     },
     "HELD_CALL_CAP_REACHED": {
       "branch_instruction": "Free a held call before starting another",
@@ -1879,6 +1915,12 @@
       "emit": "guard:coordinator",
       "summary": "`{{ tool }}` cannot start workers while a question, workflow feedback request, or decision is still open."
     },
+    "PLAN_FINAL_ITEM_COVERAGE": {
+      "summary": "After this last step, what part of the user’s request, if any, will still need work or verification?"
+    },
+    "PLAN_OUTCOME_COVERAGE": {
+      "summary": "Which planned outcomes does the evidence so far support?"
+    },
     "POLICY_CONTEXT_CHANGED": {
       "branch_instruction": "Continue read-only investigation, then propose only the remaining effects after fresh guidance is delivered.",
       "category": "recoverable",
@@ -1945,11 +1987,11 @@
       "emit": "guard:host_process",
       "summary": "This host does not support instance-bound process operations."
     },
-    "PROGRESS_DOCUMENT_TOO_LARGE": {
-      "branch_instruction": "Submit one concise row per deliverable within the reported character limit.",
+    "PROGRESS_CONFLICTING_OPERATIONS": {
+      "branch_instruction": "Branch on Code; separate replace from incremental edits, deduplicate target IDs, and retry update_progress",
       "category": "recoverable",
       "emit": "guard:update_progress",
-      "summary": "The checklist exceeds its document size budget."
+      "summary": "update_progress combined incompatible row edits in one call."
     },
     "PROGRESS_ITEM_NOT_CLOSED": {
       "branch_instruction": "Record the completed work, then retry on the next call.",
@@ -1957,71 +1999,65 @@
       "emit": "guard:coordinator",
       "summary": "Worker output completed while progress steps were open, and a progress-gated tool was called before the checklist recorded it."
     },
+    "PROGRESS_ITEM_NOT_FOUND": {
+      "branch_instruction": "Branch on Code; use row IDs from the current snapshot and retry update_progress",
+      "category": "recoverable",
+      "emit": "guard:update_progress",
+      "summary": "update_progress referenced unknown row IDs: {{ paintedwolf.unknown_ids }}."
+    },
     "PROGRESS_MISSING": {
-      "branch_instruction": "Record the checklist, then retry the same rejected call.",
+      "branch_instruction": "Seed the progress rows, then retry the same rejected call.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "**`{{ tool }}`** did not run: the current request has no progress checklist."
-    },
-    "PROGRESS_NESTED_LINE": {
-      "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; flatten to top-level lines and retry update_progress{% else %}Branch on Code; flatten checklist rows to top-level lines{% endif %}",
-      "category": "recoverable",
-      "emit": "guard:update_progress",
-      "summary": "Checklist line \"{{ paintedwolf.line }}\" is indented — only top-level `- [ ]`/`- [x]`/`- [~]`/`- [\u003e]` rows are allowed."
+      "summary": "**`{{ tool }}`** did not run: the current request has no active progress rows."
     },
     "PROGRESS_NO_OPEN_STEP": {
-      "branch_instruction": "Branch on Code; include at least one open `- [ ]` step or continue without update_progress if no work remains",
+      "branch_instruction": "Branch on Code; include at least one `\"pending\"` row or continue without update_progress if no work remains",
       "category": "recoverable",
       "emit": "guard:update_progress",
-      "summary": "Initial progress checklist contains no open `- [ ]` steps."
+      "summary": "Initial progress plan contains no `state: \"pending\"` rows."
     },
     "PROGRESS_OPEN_BEFORE_CLOSEOUT": {
-      "branch_instruction": "Repeating the same pending checklist does not resolve this rejection. Do not close unfinished rows to clear it. For a concrete blocker or authorized scope change, mark only the work you will not pursue `- [~]` and report the limitation.",
+      "branch_instruction": "Repeating unchanged pending rows does not resolve this rejection. Do not mark unfinished rows `\"done\"` to clear it. For a concrete blocker or authorized scope change, update only the work you will not pursue to `state: \"na\"` and report the limitation.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "This tool-free response would end the turn with {{ paintedwolf.progress_open_items }} progress {% if paintedwolf.progress_has_one_open_item %}step{% else %}steps{% endif %} still pending."
     },
     "PROGRESS_PENDING_AFTER_OPTIONAL": {
-      "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; reorder so optional `- [\u003e]` lines are last and retry update_progress{% else %}Branch on Code; reorder so optional `- [\u003e]` lines are last{% endif %}",
+      "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows and retry update_progress{% else %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows{% endif %}",
       "category": "recoverable",
       "emit": "guard:update_progress",
-      "summary": "Pending checklist label \"{{ paintedwolf.label }}\" appears after a `- [\u003e]` optional line."
-    },
-    "PROGRESS_RECONCILIATION_CHANGED": {
-      "branch_instruction": "Review the current listed worker rounds and submit their reconciliation_token with expected_revision.",
-      "category": "recoverable",
-      "emit": "guard:update_progress",
-      "summary": "The unacknowledged worker-round settlement set changed."
+      "summary": "Pending row \"{{ paintedwolf.label }}\" appears after a `state: \"optional\"` row."
     },
     "PROGRESS_RECONCILIATION_REQUIRED": {
-      "branch_instruction": "Acknowledge the listed worker rounds with the current reconciliation_token and expected_revision, then retry the authorized action",
+      "branch_instruction": "Acknowledge the settled result handles{% if paintedwolf.unaccounted_handles %} ({{ paintedwolf.unaccounted_handles }}){% endif %} via acknowledge_results, then retry the authorized action",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "Settled worker rounds await acknowledgement before **`{{ tool }}`**{% if paintedwolf.settled_work %}: {{ paintedwolf.settled_work }}{% endif %}."
     },
-    "PROGRESS_REVISION_CHANGED": {
-      "branch_instruction": "Reconcile the replacement against the current snapshot and submit its expected_revision and item_ids.",
+    "PROGRESS_RESULT_HANDLE_UNKNOWN": {
+      "branch_instruction": "Branch on Code; pass settled result_handle values from this session and retry update_progress",
       "category": "recoverable",
       "emit": "guard:update_progress",
-      "summary": "The checklist revision or row item_ids did not match the current snapshot."
+      "summary": "acknowledge_results named unknown or unsettled result handles: {{ paintedwolf.unknown_handles }}."
     },
-    "PROGRESS_REVISION_REQUIRED": {
-      "branch_instruction": "Use the current snapshot revision as expected_revision and pass aligned item_ids when replacing the checklist.",
+    "PROGRESS_STALE_BASIS": {
+      "branch_instruction": "Branch on Code; inspect the returned snapshot and submit a fresh update_progress call",
       "category": "recoverable",
       "emit": "guard:update_progress",
-      "summary": "Replacing an existing checklist requires its current revision and row item_ids."
+      "summary": "{% if paintedwolf.changed_ids %}Prepared update_progress targeted rows whose labels changed since preparation: {{ paintedwolf.changed_ids }}.{% else %}Prepared update_progress ran after the progress plan was replaced or cleared.{% endif %}"
     },
     "PROGRESS_SYNTHESIS_RECONCILE_ONLY": {
-      "branch_instruction": "Reconcile the existing **`## Progress`** in place — close or N/A rows only — then deliver the final report",
+      "branch_instruction": "Reconcile existing rows in place with `update` (`state` set to `\"done\"` or `\"na\"` only), then deliver the final report",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "You called **`update_progress`** on **`implement_synthesis`**, but the proposed checklist would add new scope or reopen finished rows."
+      "summary": "You called **`update_progress`** on **`implement_synthesis`**, but the call attempted `replace`, `add`, `remove`, row relabeling, or reopening a finished row."
     },
-    "PROGRESS_TOO_MANY_LINES": {
-      "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; shorten to ≤ {{ paintedwolf.max_lines }} top-level lines and retry update_progress{% else %}Branch on Code; shorten checklist rows to ≤ {{ paintedwolf.max_lines }} top-level lines{% endif %}",
+    "PROGRESS_TOO_MANY_ROWS": {
+      "branch_instruction": "Branch on Code; group related sub-steps within {{ paintedwolf.max_rows }} rows and retry update_progress",
       "category": "recoverable",
       "emit": "guard:update_progress",
-      "summary": "update_progress had {{ paintedwolf.line_count }} checklist lines; the limit is {{ paintedwolf.max_lines }}."
+      "summary": "update_progress produced {{ paintedwolf.row_count }} rows; the limit is {{ paintedwolf.max_rows }}."
     },
     "PROJECT_HAS_NO_ROOTS": {
       "branch_instruction": "Chat, web research, and plan-read tools remain available until a folder is attached",
@@ -2365,7 +2401,7 @@
       "summary": "The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}."
     },
     "SANDBOX_CONTROL_PLANE_DENIED": {
-      "branch_instruction": "Continue without this path. Ask the person to export needed content or change the app settings.",
+      "branch_instruction": "Ask the person to export the needed content or change the app settings.",
       "category": "control-plane",
       "emit": "guard:sandbox_control_plane",
       "summary": "This operation would reach the app's own state through {{ paintedwolf.path }}."
@@ -2442,16 +2478,6 @@
       "emit": "guard:sandbox_read_path",
       "summary": "{{ tool }} was not granted read access to {{ paintedwolf.path }}."
     },
-    "SANDBOX_SHARED_TEMP_REFUSED": {
-      "category": "informational",
-      "emit": "guard:sandbox",
-      "summary": "The sandbox refused writes under {{ paintedwolf.refused_shared_temp }}.{% if paintedwolf.process_running %} The job is still running. A new grant would apply only to a later launch.{% endif %}"
-    },
-    "SANDBOX_SHARED_TEMP_TOLERATED": {
-      "category": "informational",
-      "emit": "guard:sandbox",
-      "summary": "The program exited successfully after the sandbox refused a write under {{ paintedwolf.refused_shared_temp }}."
-    },
     "SANDBOX_SOCKET_PATH_CHANGED": {
       "branch_instruction": "Branch on Code; re-request after the socket path is stable",
       "category": "recoverable",
@@ -2520,7 +2546,7 @@
     "SANDBOX_TRY_CREDENTIAL_STORE": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused access to the host OS credential store at {{ paintedwolf.refused_credential_store_paths }}{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`{% if paintedwolf.failed_stages %} ({{ paintedwolf.failed_stages }}){% endif %}, the sandbox refused access to the host OS credential store at {{ paintedwolf.refused_credential_store_paths }}{% if paintedwolf.process_running %} while the job runs{% endif %}."
     },
     "SANDBOX_TRY_HOST_EXECUTION": {
       "category": "recoverable",
@@ -2782,12 +2808,12 @@
     "SESSION_ASK_MODE_ACTIVE": {
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "This operation is unavailable in Ask mode."
+      "summary": "{% if paintedwolf.rejection_field %}`{{ paintedwolf.rejection_field }}` on {{ tool }} is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.command %}External launch `{{ paintedwolf.command }}` inside {{ tool }} is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.response_type %}Secret collection via {{ tool }} is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.missing %}Connected tool `{{ tool }}` is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% else %}{% if paintedwolf.ask_worker_writes %}{{ tool }} cannot dispatch or continue a write-capable worker{% if paintedwolf.mode_denied %} under launch-time Ask authority{% else %} in Ask mode{% endif %}.{% else %}{% if paintedwolf.profile_mutation_capable %}{{ tool }} cannot dispatch or continue a write-capable worker{% if paintedwolf.mode_denied %} under launch-time Ask authority{% else %} in Ask mode{% endif %}.{% else %}{% if paintedwolf.scope_mode %}{{ tool }} cannot use `{{ paintedwolf.scope_mode }}` worker scope{% if paintedwolf.mode_denied %} under launch-time Ask authority{% else %} in Ask mode{% endif %}.{% else %}`{{ tool }}` is{% if paintedwolf.mode_denied %} refused under launch-time Ask authority{% else %} unavailable in Ask mode{% endif %}.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "SESSION_ASK_MODE_WORKFLOW_REQUIRES_AGENT": {
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "This workflow phase requires Agent mode."
+      "summary": "{% if paintedwolf.requested %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} phase `{{ paintedwolf.requested }}` requires Agent mode.{% else %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} requires Agent mode to advance via `{{ tool }}`.{% endif %}"
     },
     "SESSION_OUTPUT_UNAVAILABLE": {
       "branch_instruction": "Keep the delivered result until output storage is available",
@@ -2986,6 +3012,35 @@
       "category": "recoverable",
       "emit": "rule:spec",
       "summary": "Establish spec posture via /plan or write a blueprint file first"
+    },
+    "SSH_AGENT_IDENTITIES_REQUESTED": {
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "Git accepted the server host key and asked its SSH agent for signing identities before the operation failed."
+    },
+    "SSH_AGENT_UNAVAILABLE": {
+      "branch_instruction": "Distinguish an absent host SSH agent from a refused socket grant.",
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "SSH authentication failed{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} to `{{ paintedwolf.ssh_destination }}`{% endif %}."
+    },
+    "SSH_HOST_KEY_CHANGED": {
+      "branch_instruction": "Preserve host-key verification policy; do not bypass `known_hosts` with `StrictHostKeyChecking=no` or `UserKnownHostsFile=/dev/null`.",
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "SSH host key verification failed{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} for `{{ paintedwolf.ssh_destination }}`{% endif %}."
+    },
+    "SSH_HOST_KEY_UNVERIFIED": {
+      "branch_instruction": "Preserve host-key verification policy; do not bypass `known_hosts` with `StrictHostKeyChecking=no`.",
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "SSH host key verification failed{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} for `{{ paintedwolf.ssh_destination }}`{% endif %}."
+    },
+    "SSH_REMOTE_AUTH_REJECTED": {
+      "branch_instruction": "Do not re-request the SSH agent socket grant or request default private-key path grants.",
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "The remote SSH server rejected public-key authentication{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} at `{{ paintedwolf.ssh_destination }}`{% endif %}."
     },
     "STRUCTURAL_APPLY_FAILED": {
       "branch_instruction": "Account for blocked files separately from completed changes",
@@ -3471,6 +3526,60 @@
       "emit": "guard:wait",
       "summary": "A durable readiness probe cannot contain a detected secret."
     },
+    "WATCH_CAPACITY_REACHED": {
+      "branch_instruction": "Do not open duplicate watches for the same dependency",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "Cannot register another watch because the active or retained handle cap is full."
+    },
+    "WATCH_CONDITION_INVALID": {
+      "branch_instruction": "Do not guess field names or pass watch_match into watch",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "{{ tool }} rejected invalid field values: {{ paintedwolf.watch_invalid_fields }}."
+    },
+    "WATCH_DRAFT_DISMISSED": {
+      "branch_instruction": "Drop the proposal; do not retry with reworded name or prompt fields",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "A standing watch draft with these conditions was already dismissed in this chat ({{ paintedwolf.handle }})."
+    },
+    "WATCH_DRAFT_INVALID": {
+      "branch_instruction": "Do not attach standing drafts on worker turns, chats without a project, or session-bound condition kinds",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "Standing watch draft rejected ({{ paintedwolf.watch_invalid_fields }}): {{ paintedwolf.rejection_reason }}."
+    },
+    "WATCH_EXPIRY_INVALID": {
+      "branch_instruction": "Do not pass past, sub-minute, or \u003e30-day expiry timestamps",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "{{ paintedwolf.rejection_reason }}"
+    },
+    "WATCH_HANDLE_UNKNOWN": {
+      "branch_instruction": "Do not pass a command handle, PID, or worker name where a watch handle is required",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "Handle {{ paintedwolf.handle }} does not name a watch owned by this session or worker job."
+    },
+    "WATCH_REPEAT_UNSUPPORTED": {
+      "branch_instruction": "Do not mark one-shot completion conditions as repeating",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "Cannot set repeat=true when every condition alternative is terminal and cannot recur."
+    },
+    "WATCH_TERMINAL": {
+      "branch_instruction": "Do not call set_delivery on an ended watch",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "Cannot change delivery on {{ paintedwolf.handle }} because the watch is already in a terminal state."
+    },
+    "WATCH_WAKE_NOT_ALLOWED": {
+      "branch_instruction": "Do not request wake on worker watches, repeating timers, or standing drafts",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "{{ tool }} cannot set delivery=\"wake\" on this watch."
+    },
     "WEAK_CREDENTIAL_LITERAL": {
       "branch_instruction": "Check whether this value is a credential. Use protected generation or input when needed; continue when the value is ordinary data or an intentionally weak fixture.",
       "category": "informational",
@@ -3649,11 +3758,20 @@
       "severity": "info",
       "summary": "This workflow phase uses host auto-advance when gates pass"
     },
+    "WORKFLOW_COMPOSE_SUCCEEDED": {
+      "summary": "Compose succeeded — paraphrase `coordinator_brief` from host context, then start the workflow run."
+    },
     "WORKFLOW_DELEGATION_NOT_READY": {
       "branch_instruction": "Use the active workflow requirements before delegation",
       "category": "recoverable",
       "emit": "rule:coordinator",
       "summary": "The current workflow has not admitted this delegation."
+    },
+    "WORKFLOW_FEEDBACK_ANSWER_RECEIVED": {
+      "summary": "User answered — read the answered question's tool result and continue. Prose is not the answer."
+    },
+    "WORKFLOW_FEEDBACK_CARD_PENDING": {
+      "summary": "User feedback is pending — a host question card is already in the transcript. Read **pending_feedback** and wait for the card to resolve (host parks; do not re-ask in chat)."
     },
     "WORKFLOW_FEEDBACK_PENDING": {
       "branch_instruction": "Continue after the host records the response and updates workflow readiness.",
@@ -3699,6 +3817,12 @@
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "Tried to deliver the workflow's completion report while the durable run is still in phase `{{ paintedwolf.phase }}`."
+    },
+    "WORKFLOW_REVIEW_CAP_REACHED": {
+      "summary": "At this phase's review cap, weigh the required reviewer envelopes and any extra completed reviews, then submit a terminal verdict with `submit_verdict`. Another non-terminal verdict is rejected at the cap. Follow the phase's remaining gates and advancement rules."
+    },
+    "WORKFLOW_REVIEW_ROUND_CONTINUES": {
+      "summary": "The review phase remains open. Continue its work and record the next verdict with `submit_verdict`."
     },
     "WORKFLOW_SESSION_COMPOSE_REQUIRED": {
       "branch_instruction": "Use the current workflow contract and explicit human start action; do not invent a start or composition API call.",

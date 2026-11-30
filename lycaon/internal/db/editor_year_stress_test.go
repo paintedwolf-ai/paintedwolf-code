@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/editoroutbox"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -37,7 +38,7 @@ func TestStressEditorWorkingYearWithRecovery(t *testing.T) {
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, rootID, root)
 	p := &project.Project{ID: testdbseed.DefaultProjectID, Roots: []project.Root{{ID: rootID, ProjectID: testdbseed.DefaultProjectID, Path: root, IsPrimary: true}}}
 	sourceHistory13 := sourceledger.New(database, filepath.Join(config, "source-content"), sourceledger.Timing{})
-	service := editordoc.New(editordoc.NewStore(database), sourceHistory13, sourceHistory13.History, storageStressRoots{p})
+	service := editordoc.New(editordoctest.NewStore(database), sourceHistory13, sourceHistory13.History, storageStressRoots{p})
 	t.Cleanup(func() { _ = service.Close(context.Background()) })
 	random := rand.New(rand.NewPCG(31, 47))
 	var body strings.Builder

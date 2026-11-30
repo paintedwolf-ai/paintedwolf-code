@@ -21,6 +21,11 @@ func (s *Server) setupRoutes() {
 		s.registerV1Operation(r, operationGetHost, s.Routes.Activity.handleGetHost)
 		s.registerV1Operation(r, operationGetPreflight, s.Routes.Activity.handlePreflight)
 		s.registerV1Operation(r, operationExportDiagnostics, s.Routes.Activity.handleExportDiagnostics)
+		s.registerV1Operation(r, operationGetHomeStartCapabilities, s.Admin.HomeStart.HandleGetCapabilities)
+		s.registerV1Operation(r, operationReserveHomeStart, s.Admin.HomeStart.HandlePut)
+		s.registerV1Operation(r, operationGetHomeStart, s.Admin.HomeStart.HandleGet)
+		s.registerV1Operation(r, operationStopHomeStart, s.Admin.HomeStart.HandleStop)
+		s.registerV1Operation(r, operationReissueHomeStartFirstPrompt, s.Admin.HomeStart.HandleReissueFirstPrompt)
 		s.registerV1Operation(r, operationCreateSession, s.Admin.SessionAdmin.Lifecycle.HandleCreateSession)
 		s.registerV1Operation(r, operationGetSession, s.handleGetSession)
 		s.registerV1Operation(r, operationGetSessionBootstrap, s.Admin.SessionAdmin.Bootstrap.HandleSessionBootstrap)
@@ -55,6 +60,11 @@ func (s *Server) setupRoutes() {
 		s.registerV1Operation(r, operationListSessionBackgroundProcesses, s.Routes.Conversation.handleListBackgroundProcesses)
 		s.registerV1Operation(r, operationGetSessionBackgroundProcessOutput, s.Routes.Conversation.handleGetBackgroundProcessOutput)
 		s.registerV1Operation(r, operationStopBackgroundProcess, s.Routes.Conversation.handleStopBackgroundProcess)
+		s.registerV1Operation(r, operationListWatches, s.Routes.Watches.handleListWatches)
+		s.registerV1Operation(r, operationGetWatch, s.Routes.Watches.handleGetWatch)
+		s.registerV1Operation(r, operationUpdateWatchDelivery, s.Routes.Watches.handleUpdateWatchDelivery)
+		s.registerV1Operation(r, operationCancelWatch, s.Routes.Watches.handleCancelWatch)
+		s.registerV1Operation(r, operationKeepWatch, s.Routes.Watches.handleKeepWatch)
 		s.registerV1Operation(r, operationListSessionPreviews, s.Routes.Conversation.handleListSessionPreviews)
 		s.registerV1Operation(r, operationWatchPreview, s.Routes.Conversation.handleWatchPreview)
 		s.registerV1Operation(r, operationGetSessionQueue, s.Admin.Prompt.Queue.HandleGetQueue)
@@ -136,20 +146,7 @@ func (s *Server) setupRoutes() {
 		s.registerWebResearchRoutes(r)
 		s.registerHostResourceRoutes(r)
 
-		s.registerV1Operation(r, operationGetLocalData, s.Routes.LocalData.handleGetLocalData)
-		s.registerV1Operation(r, operationGetHistoryStorage, s.Admin.historyAdmin.Status)
-		s.registerV1Operation(r, operationUpdateHistoryStorage, s.Admin.historyAdmin.UpdateStorage)
-		s.registerV1Operation(r, operationPreviewHistoryRetention, s.Admin.historyAdmin.Preview)
-		s.registerV1Operation(r, operationPruneHistory, s.Admin.historyAdmin.Prune)
-		s.registerV1Operation(r, operationCreateHistoryProtection, s.Admin.historyAdmin.CreateProtection)
-		s.registerV1Operation(r, operationDeleteHistoryProtection, s.Admin.historyAdmin.DeleteProtection)
-		s.registerV1Operation(r, operationClearLocalData, s.Routes.LocalData.handleClearLocalData)
-
-		s.registerV1Operation(r, operationExportBackup, s.Routes.Storage.handleBackup)
-		s.registerV1Operation(r, operationGetBackupCapabilities, s.Routes.Storage.handleBackupCapabilities)
-		s.registerV1Operation(r, operationRestoreBackup, s.Routes.Storage.handleRestoreBackup)
-		s.registerV1Operation(r, operationRestoreRecoverySnapshot, s.Routes.Storage.handleRestoreRecoverySnapshot)
-		s.registerV1Operation(r, operationResetStore, s.Routes.Storage.handleResetStore)
+		s.registerStorageRoutes(r)
 
 		s.registerExtensionsRoutes(r)
 		s.registerGitRoutes(r)
@@ -161,6 +158,23 @@ func (s *Server) setupRoutes() {
 	}
 	s.router.NotFound(s.handleRouteNotFound)
 	s.router.MethodNotAllowed(s.handleMethodNotAllowed)
+}
+
+func (s *Server) registerStorageRoutes(r chi.Router) {
+	s.registerV1Operation(r, operationGetLocalData, s.Routes.LocalData.handleGetLocalData)
+	s.registerV1Operation(r, operationGetHistoryStorage, s.Admin.historyAdmin.Status)
+	s.registerV1Operation(r, operationUpdateHistoryStorage, s.Admin.historyAdmin.UpdateStorage)
+	s.registerV1Operation(r, operationPreviewHistoryRetention, s.Admin.historyAdmin.Preview)
+	s.registerV1Operation(r, operationPruneHistory, s.Admin.historyAdmin.Prune)
+	s.registerV1Operation(r, operationCreateHistoryProtection, s.Admin.historyAdmin.CreateProtection)
+	s.registerV1Operation(r, operationDeleteHistoryProtection, s.Admin.historyAdmin.DeleteProtection)
+	s.registerV1Operation(r, operationClearLocalData, s.Routes.LocalData.handleClearLocalData)
+
+	s.registerV1Operation(r, operationExportBackup, s.Routes.Storage.handleBackup)
+	s.registerV1Operation(r, operationGetBackupCapabilities, s.Routes.Storage.handleBackupCapabilities)
+	s.registerV1Operation(r, operationRestoreBackup, s.Routes.Storage.handleRestoreBackup)
+	s.registerV1Operation(r, operationRestoreRecoverySnapshot, s.Routes.Storage.handleRestoreRecoverySnapshot)
+	s.registerV1Operation(r, operationResetStore, s.Routes.Storage.handleResetStore)
 }
 
 // sourceOperations are the routes whose file requests the source handler journals and replays.
@@ -209,6 +223,15 @@ func (s *Server) registerProjectRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationGetProject, s.Admin.Project.Projects.HandleGetProject)
 	s.registerV1Operation(r, operationListProjectBackgroundProcesses, s.Admin.Project.Projects.HandleListProjectBackgroundProcesses)
 	s.registerV1Operation(r, operationStopProjectBackgroundProcess, s.Admin.Project.Projects.HandleStopProjectBackgroundProcess)
+	s.registerV1Operation(r, operationListProjectWatches, s.Routes.Watches.handleListProjectWatches)
+	s.registerV1Operation(r, operationCreateStandingWatch, s.Routes.Watches.handleCreateStandingWatch)
+	s.registerV1Operation(r, operationGetProjectWatch, s.Routes.Watches.handleGetProjectWatch)
+	s.registerV1Operation(r, operationUpdateStandingWatch, s.Routes.Watches.handleUpdateStandingWatch)
+	s.registerV1Operation(r, operationDeleteStandingWatch, s.Routes.Watches.handleDeleteStandingWatch)
+	s.registerV1Operation(r, operationPauseStandingWatch, s.Routes.Watches.handlePauseStandingWatch)
+	s.registerV1Operation(r, operationResumeStandingWatch, s.Routes.Watches.handleResumeStandingWatch)
+	s.registerV1Operation(r, operationRunStandingWatchNow, s.Routes.Watches.handleRunStandingWatchNow)
+	s.registerV1Operation(r, operationListWatchRuns, s.Routes.Watches.handleListWatchRuns)
 	s.registerV1Operation(r, operationListProjectSessions, s.Admin.SessionAdmin.Transcript.HandleListProjectSessions)
 	s.registerV1Operation(r, operationGetAgentPresence, s.Routes.Activity.handleGetAgentPresence)
 	s.registerV1Operation(r, operationUpdateProject, s.Admin.Project.Projects.HandleUpdateProject)
@@ -371,6 +394,9 @@ func (s *Server) registerMCPRoutes(r chi.Router) {
 
 func (s *Server) registerGitRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationListGitRepos, s.Admin.Git.HandleGitRepos)
+	s.registerV1Operation(r, operationListGitWorktrees, s.Admin.Git.HandleGitWorktrees)
+	s.registerV1Operation(r, operationGetGitDiff, s.Admin.Git.HandleGitDiff)
+	s.registerV1Operation(r, operationListGitStashes, s.Admin.Git.HandleGitStashes)
 	s.registerV1Operation(r, operationGetGitStatus, s.Admin.Git.HandleGitStatus)
 	s.registerV1Operation(r, operationListGitChanges, s.Admin.Git.HandleGitChanges)
 	s.registerV1Operation(r, operationListGitBranches, s.Admin.Git.HandleGitBranches)

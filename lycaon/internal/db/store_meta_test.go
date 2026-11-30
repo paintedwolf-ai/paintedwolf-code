@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -50,5 +51,24 @@ func TestOpenBumpStoreRevisionMatchesBootSequence(t *testing.T) {
 	testutil.FailErr(t, "BumpStoreRevision", err)
 	if rev != 1 {
 		t.Fatalf("boot revision = %d, want 1", rev)
+	}
+}
+
+func TestHomeStartStoreIDIsInitializedBeforeReadAndSurvivesReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.db")
+	store, err := Open(path)
+	testutil.FailErr(t, "open new store", err)
+	firstID, err := HomeStartStoreID(t.Context(), store)
+	testutil.FailErr(t, "read initialized identity", err)
+	testutil.FailErr(t, "validate identity", uuid.Validate(firstID))
+	testutil.FailErr(t, "close first store", store.Close())
+
+	reopened, err := Open(path)
+	testutil.FailErr(t, "reopen store", err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	reopenedID, err := HomeStartStoreID(t.Context(), reopened)
+	testutil.FailErr(t, "read existing identity", err)
+	if reopenedID != firstID {
+		t.Fatalf("identity after reopen = %q, want %q", reopenedID, firstID)
 	}
 }

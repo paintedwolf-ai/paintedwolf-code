@@ -16,11 +16,21 @@ import (
 	"github.com/lycaon/lycaon/internal/workscope"
 )
 
+// replacementFence coordinates an in-flight Ensure replacement against a
+// concurrent CloseRoot without retaining per-path state after completion.
+type replacementFence struct {
+	retired bool
+}
+
 // watcherRegistry tracks per-project-dir worktree watchers.
 type watcherRegistry struct {
-	mu      sync.Mutex
-	byDir   map[string]*worktreeWatcher
-	maxDirs int
+	mu    sync.Mutex
+	byDir map[string]*worktreeWatcher
+	// replacing tracks only currently in-flight Ensure replacements keyed by
+	// canonical root; entries are removed on completion or CloseRoot so closed
+	// paths never accumulate in memory.
+	replacing map[string]*replacementFence
+	maxDirs   int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
 	budget   *watchfd.Budget
 	closed   bool
@@ -31,10 +41,11 @@ type watcherRegistry struct {
 // newWatcherRegistry returns an empty registry.
 func newWatcherRegistry() *watcherRegistry {
 	return &watcherRegistry{
-		byDir:    map[string]*worktreeWatcher{},
-		maxDirs:  watchfd.MaxDirs,
-		budget:   watchfd.NewProcessBudget(),
-		debounce: newDebouncer(DefaultDebounce),
+		byDir:     map[string]*worktreeWatcher{},
+		replacing: map[string]*replacementFence{},
+		maxDirs:   watchfd.MaxDirs,
+		budget:    watchfd.NewProcessBudget(),
+		debounce:  newDebouncer(DefaultDebounce),
 	}
 }
 
@@ -47,9 +58,10 @@ type WatchDirectory struct {
 // EnsureRoot starts watching a root.
 func EnsureRoot(ctx context.Context, root string) { processWatchers().Ensure(ctx, root) }
 
-// SeedWatch registers catalog directories without walking the tree again.
-func SeedWatch(ctx context.Context, root string, directories []WatchDirectory) {
-	processWatchers().Seed(ctx, root, directories)
+// SeedExistingWatch registers catalog directories only when root already holds
+// an active watcher, so delayed seeding never resurrects a closed root watch.
+func SeedExistingWatch(ctx context.Context, root string, directories []WatchDirectory) {
+	processWatchers().SeedExisting(ctx, root, directories)
 }
 
 // CoverageRevalidationInterval bounds how stale an unwatched subtree may be.
@@ -160,9 +172,33 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		r.mu.Unlock()
 		return
 	}
-	if _, ok := r.byDir[key]; ok {
+	if existing, ok := r.byDir[key]; ok {
 		r.mu.Unlock()
-		return
+		if !existing.needsRebind() {
+			return
+		}
+		r.mu.Lock()
+		if r.closed || r.byDir[key] != existing {
+			r.mu.Unlock()
+			return
+		}
+		delete(r.byDir, key)
+		if r.replacing == nil {
+			r.replacing = map[string]*replacementFence{}
+		}
+		fence := &replacementFence{}
+		r.replacing[key] = fence
+		r.mu.Unlock()
+		existing.close()
+		r.mu.Lock()
+		if r.replacing[key] == fence {
+			delete(r.replacing, key)
+		}
+		// A concurrent CloseRoot retires fence, invalidating this replacement.
+		if r.closed || fence.retired || r.byDir[key] != nil {
+			r.mu.Unlock()
+			return
+		}
 	}
 	w, err := newWorktreeWatcher(ctx, key, r.maxDirs, r.budget)
 	if err != nil {
@@ -182,6 +218,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		r.mu.Unlock()
 		return
 	}
+	w.loopContext = loopCtx
 	r.byDir[key] = w
 	r.mu.Unlock()
 	coverage := w.coverage()
@@ -203,10 +240,9 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	}()
 }
 
-// Seed extends an existing root watcher from deterministic catalog metadata.
-// Each pass recomputes the root's truncation from what it could register, so
-// coverage heals on a later pass once capacity frees.
-func (r *watcherRegistry) Seed(ctx context.Context, root string, directories []WatchDirectory) {
+// SeedExisting extends an already-active root watcher without creating one if
+// the root has been closed or retired.
+func (r *watcherRegistry) SeedExisting(ctx context.Context, root string, directories []WatchDirectory) {
 	if r == nil {
 		return
 	}
@@ -214,13 +250,16 @@ func (r *watcherRegistry) Seed(ctx context.Context, root string, directories []W
 	if err != nil || key == "" {
 		return
 	}
-	r.Ensure(ctx, key)
 	r.mu.Lock()
 	w := r.byDir[key]
 	r.mu.Unlock()
 	if w == nil {
 		return
 	}
+	r.seedWatcher(ctx, key, w, directories)
+}
+
+func (r *watcherRegistry) seedWatcher(ctx context.Context, key string, w *worktreeWatcher, directories []WatchDirectory) {
 	policyUnwatched := 0
 	filtered := make([]WatchDirectory, 0, len(directories))
 	for _, directory := range directories {
@@ -322,6 +361,10 @@ func (r *watcherRegistry) CloseAll() {
 	defer r.mu.Unlock()
 	r.closed = true
 	r.work.Seal()
+	for k, fence := range r.replacing {
+		fence.retired = true
+		delete(r.replacing, k)
+	}
 	for k, w := range r.byDir {
 		w.close()
 		delete(r.byDir, k)
@@ -338,6 +381,10 @@ func (r *watcherRegistry) CloseRoot(root string) {
 		return
 	}
 	r.mu.Lock()
+	if fence := r.replacing[key]; fence != nil {
+		fence.retired = true
+		delete(r.replacing, key)
+	}
 	w := r.byDir[key]
 	delete(r.byDir, key)
 	r.mu.Unlock()

@@ -16,7 +16,7 @@ If the assignment or board already names the needed files, **skip repeated enume
 ## File content discipline
 
 - **Do not** paste entire large files into your summary unless the coordinator prompt names a **specific line range**.
-- Single-file surveys: {% if profile_has_summarize %}**`summarize`** when the ask is how/what. {% endif %}{% if profile_has_command %}For cited excerpts, bounded **`command`** (`grep -n`, `rg -n`, `sed -n`).{% elif profile_has_inspect_source %}For cited excerpts, bounded **`inspect_source`**.{% else %}No offered tool reads file lines, so list the files you could not read under **Unknowns**.{% endif %}
+- Single-file surveys: {% if profile_has_summarize %}**`summarize`** when the ask is how/what. {% endif %}{% if profile_has_command %}For cited excerpts, bounded **`command`** (`grep -n`, `rg -n`, `sed -n`).{% else %}No offered tool reads file lines, so list the files you could not read under **Unknowns**.{% endif %}
 {% if profile_has_complete_leg %}- `WORKER_EVIDENCE_HANDLE_UNKNOWN`: cite the canonical `findings[].path` from the tool result (bare in the session folder, `@label/path` in other folders; plus `line`/`excerpt` when verifying content) for paths you actually inspected — search-hit lists and pattern names are not source reads; re-emit JSON if the path was never observed.
 - Prefer verbatim `findings[].excerpt` at the cited `line`; paraphrase completes the round but surfaces reviewer-confirm on the audit panel.
 {% endif %}

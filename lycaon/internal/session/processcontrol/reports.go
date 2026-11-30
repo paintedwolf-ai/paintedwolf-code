@@ -1,57 +1,64 @@
 package processcontrol
 
 import (
-	"sync"
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
 
-	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/watch"
 )
 
-// maxProcessReports bounds retained completion reports for wait reconciliation.
-const maxProcessReports = 256
-
-type processReport struct {
-	digest string
-	exit   *bgprocess.ExitObservation
-}
-
-// processReports preserves completion digests for waits settled by reconciliation.
-type processReports struct {
-	mu      sync.Mutex
-	reports map[string]processReport
-	order   []string
-}
-
-func processReportKey(sessionID, handle string) string { return sessionID + "\x00" + handle }
-
-func (p *processReports) publish(sessionID, handle string, report processReport) {
-	key := processReportKey(sessionID, handle)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.reports == nil {
-		p.reports = map[string]processReport{}
+func (m *Service) recordReport(ctx context.Context, sessionID string, fact watch.ProcessCompletionFact, finishedAt, publishedAt time.Time, observed bool) (bool, error) {
+	ctx = context.WithoutCancel(ctx)
+	tx, err := m.database.BeginTx(ctx, nil)
+	if err != nil {
+		slog.ErrorContext(ctx, "begin command completion", "session_id", sessionID, "handle", fact.Handle, "err", err)
+		return false, err
 	}
-	if _, seen := p.reports[key]; !seen {
-		p.order = append(p.order, key)
+	defer func() { _ = tx.Rollback() }()
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO command_completions (session_id, handle, occurrence_id, outcome, code, digest, finished_at, published_at, observed)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(session_id, handle) DO UPDATE SET observed = (command_completions.observed OR excluded.observed)
+		RETURNING observed
+	`, sessionID, fact.Handle, fact.OccurrenceID, fact.Outcome, fact.Code, fact.Report,
+		timelayout.Format(finishedAt), timelayout.Format(publishedAt), observed).Scan(&observed)
+	if err == nil {
+		err = tx.Commit()
 	}
-	p.reports[key] = report
-	for len(p.order) > maxProcessReports {
-		delete(p.reports, p.order[0])
-		p.order = p.order[1:]
+	if err != nil {
+		slog.ErrorContext(ctx, "publish command completion", "session_id", sessionID, "handle", fact.Handle, "err", err)
 	}
+	return observed, err
 }
 
-func (p *processReports) lookup(sessionID, handle string) (processReport, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	report, ok := p.reports[processReportKey(sessionID, handle)]
-	return report, ok
+// ProcessCompletion reads the terminal fact for one exact session handle.
+func (m *Service) ProcessCompletion(ctx context.Context, sessionID, handle string) (watch.ProcessCompletionFact, bool, error) {
+	handle = strings.TrimSpace(handle)
+	fact := watch.ProcessCompletionFact{Handle: handle}
+	err := m.database.QueryRowContext(ctx, `
+		SELECT occurrence_id, outcome, code, digest FROM command_completions
+		WHERE session_id = ? AND handle = ?
+	`, sessionID, handle).Scan(&fact.OccurrenceID, &fact.Outcome, &fact.Code, &fact.Report)
+	if errors.Is(err, sql.ErrNoRows) {
+		return watch.ProcessCompletionFact{}, false, nil
+	}
+	return fact, err == nil, err
 }
 
-// Report reads completion digests for process and held-call handles.
+// Report reads the screened digest for a process or held call.
 func (m *Service) Report(sessionID, handle string) (string, bool) {
-	if m == nil {
+	if m == nil || m.database == nil {
 		return "", false
 	}
-	report, ok := m.processReports.lookup(sessionID, handle)
-	return report.digest, ok
+	ctx := context.Background()
+	fact, ok, err := m.ProcessCompletion(ctx, sessionID, handle)
+	if err != nil {
+		slog.ErrorContext(ctx, "read command completion", "session_id", sessionID, "handle", handle, "err", err)
+	}
+	return fact.Report, ok
 }

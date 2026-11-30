@@ -148,7 +148,8 @@ def extract_recovery(case_id, payload, raw_result, audit, unexpected_cmd):
         cause, remedy = code.lower(), ('focused_command_help' if has_help else '')
     pre_execution = (
         payload.get('completed_effects', 0) == 0 and payload.get('uncertain_effects', 0) == 0
-        and not audit['invocation_program_executions'] and details.get('command_execution') in {None, 'not_started'}
+        and all(e.get('state') in {'refused', 'rejected'} and e.get('effect_certainty') in {None, '', 'none'} for e in audit['invocation_program_executions'])
+        and details.get('command_execution') in {None, 'not_started'}
     )
     zero_effects = pre_execution or (code == 'WRITE_SCOPE_DENIED' and _scope_denial_without_effects(
         payload, details, audit['invocation_program_executions']))

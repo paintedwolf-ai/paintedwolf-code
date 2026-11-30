@@ -40,6 +40,7 @@ import (
 	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/projectignore"
 	"github.com/lycaon/lycaon/internal/projectliveness"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -58,6 +59,7 @@ import (
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/visual"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/webindex"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -92,6 +94,7 @@ type CoreDependencies struct {
 	UserNotices   *usernotice.Catalog
 	Invocations   invocation.Recorder
 	MutationGate  *project.MutationGate
+	Watches       *watch.Store
 }
 
 type ProvidersDependencies struct {
@@ -181,6 +184,7 @@ type SourceDependencies struct {
 	SourceInventory sourceapi.InventoryService
 	CatalogSnapshot sourceapi.CatalogSnapshotFunc
 	WatchNeedsSeed  func(rootPath string) bool
+	Worktrees       *worktrees.Inventory
 }
 
 type ExtensionsDependencies struct {

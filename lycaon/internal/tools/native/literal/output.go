@@ -2,6 +2,7 @@ package literal
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -20,6 +21,7 @@ type output struct {
 	maximum, written int64
 	// printedLine is the number just printed for the next literal bytes.
 	printedLine int64
+	projection  *commandprogram.InputProjection
 }
 
 func newOutput(ctx context.Context, w io.Writer, maximum int64) *output {
@@ -48,24 +50,51 @@ func (o *output) literal(in *input, p []byte, offset int64) error {
 		return nil
 	}
 	outStart := o.written
-	if _, err := o.Write(p); err != nil {
-		return err
+	written, writeErr := o.Write(p)
+	if written == 0 || (writeErr != nil && !errors.Is(writeErr, commandprogram.ErrConsumerClosed)) {
+		return writeErr
 	}
 	if o.mappings == nil || in.pin == nil {
+		if o.mappings != nil && in.stdin {
+			o.projection.Copied(offset, outStart, int64(written))
+		}
 		o.printedLine = 0
-		return nil
+		return writeErr
 	}
-	next := toolcontract.StreamSourceMapping{Source: *in.pin, SourceStartByte: offset, SourceEndByte: offset + int64(len(p)), OutputStartByte: outStart, OutputEndByte: o.written, PrintedLine: o.printedLine}
+	next := toolcontract.StreamSourceMapping{Source: *in.pin, SourceStartByte: offset, SourceEndByte: offset + int64(written), OutputStartByte: outStart, OutputEndByte: o.written, PrintedLine: o.printedLine}
 	o.printedLine = 0
 	if last := o.pending; last != nil && next.PrintedLine == 0 && last.Source == next.Source && last.SourceEndByte == next.SourceStartByte && last.OutputEndByte == next.OutputStartByte {
 		last.SourceEndByte, last.OutputEndByte = next.SourceEndByte, next.OutputEndByte
-		return nil
+		return writeErr
 	}
 	if err := o.flush(); err != nil {
 		return err
 	}
 	o.pending = &next
-	return nil
+	return writeErr
+}
+
+// mapStdin carries mapped stdin through the line window that run writes.
+func (o *output) mapStdin(ctx context.Context, input io.Reader, memory *toolcontract.ProgramMemory, run func() error) error {
+	if o.mappings == nil {
+		return run()
+	}
+	o.projection = commandprogram.NewInputProjection(ctx, input, memory)
+	defer func() {
+		o.projection.Close()
+		o.projection = nil
+	}()
+	err := run()
+	if err != nil && !errors.Is(err, commandprogram.ErrConsumerClosed) {
+		return err
+	}
+	if flushErr := o.flush(); flushErr != nil {
+		return flushErr
+	}
+	if projectionErr := o.projection.Record(o.mappings); projectionErr != nil {
+		return projectionErr
+	}
+	return err
 }
 
 // flush records the mapping still being extended.

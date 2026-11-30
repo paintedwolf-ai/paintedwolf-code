@@ -20,16 +20,18 @@ import (
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // SessionJobs puts a program's & jobs in the session's process registry, so
 // jobs, wait, kill, command_output and command_stop share one set of handles.
 // A native job has a session numeric identifier; its stop cancels its context.
 type SessionJobs struct {
-	Registry   *bgprocess.Registry
-	Supervisor *ProgramSupervisor
-	SessionID  string
-	ProjectID  string
+	Registry       *bgprocess.Registry
+	Supervisor     *ProgramSupervisor
+	DerivedWatches DerivedWatchRegistrar
+	SessionID      string
+	ProjectID      string
 
 	mu        sync.Mutex
 	closed    atomic.Bool
@@ -47,11 +49,29 @@ type SessionJobs struct {
 	beforeSetStop func(handle string)
 }
 
+func jobActivityState(result toolcontract.ProducerResult, err error) string {
+	switch result.Terminal {
+	case toolcontract.ProducerCompleted:
+	case toolcontract.ProducerInterrupted:
+		return "interrupted"
+	case toolcontract.ProducerRefused:
+		return "refused"
+	case toolcontract.ProducerFailed:
+		return "failed"
+	}
+	if err == nil && (result.Status == 0 || (result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication)) {
+		return "completed"
+	}
+	return "failed"
+}
+
 type jobWaiter struct{ unblock func() }
 
 // ProgramJobOrigin binds a job to the call that started its program.
 type ProgramJobOrigin struct {
 	Tool, ToolCallID, RootSessionID string
+	ToolContext                     tools.ToolContext
+	reviewPathRefusals              PathRefusalReviewer
 }
 
 type programJobsBinding struct {
@@ -62,8 +82,11 @@ type programJobsBinding struct {
 // sessionJobsKey binds program provenance to its retained session owner.
 type sessionJobsKey struct{}
 
-// programJobs holds one program's bare-wait set under SessionJobs.mu.
-type programJobs struct{ handles []string }
+// programJobs holds one program's bare-wait and same-call join sets under SessionJobs.mu.
+type programJobs struct {
+	handles []string
+	joined  map[string]bool
+}
 type programJobsKey struct{}
 
 type jobOutcome struct {
@@ -93,8 +116,6 @@ type jobProcessTracker struct {
 	once     sync.Once
 	ready    chan struct{}
 	onRecord func(jobProcess)
-	// attachStage counts an external stage's confinement toward the job.
-	attachStage func(bgprocess.ProgramStage) func(confine.SandboxRefusals, []confine.EgressHost)
 }
 
 func noteJobProcess(ctx context.Context, pid int, args []string) {
@@ -119,16 +140,6 @@ func noteJobProcess(ctx context.Context, pid int, args []string) {
 
 func noteJobNative(ctx context.Context, args []string) {
 	noteJobProcess(ctx, 0, args)
-}
-
-// attachJobStage counts an external stage launched inside a & job toward that
-// job's confinement. The returned func records the stage's settled reports.
-func attachJobStage(ctx context.Context, stage bgprocess.ProgramStage) func(confine.SandboxRefusals, []confine.EgressHost) {
-	t, _ := ctx.Value(jobProcessKey{}).(*jobProcessTracker)
-	if t == nil || t.attachStage == nil {
-		return func(confine.SandboxRefusals, []confine.EgressHost) {}
-	}
-	return t.attachStage(stage)
 }
 
 // BeginProgram prunes finished jobs from prior programs before a new program
@@ -197,9 +208,14 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 	ready := make(chan struct{})
 	done := make(chan struct{})
 	tracker := &jobProcessTracker{ready: make(chan struct{})}
+	var stages *stageTracker
 	handle, err = j.Registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 		SessionID: j.SessionID, RootSessionID: binding.origin.RootSessionID, ProjectID: j.ProjectID,
 		CommandLine: commandLine, OriginTool: binding.origin.Tool, ToolCallID: binding.origin.ToolCallID,
+		OnSettlement: func(ctx context.Context, handle string, observation confine.Observation) {
+			review := binding.origin.reviewPathRefusals
+			reviewSettledPathRefusals(ctx, review, binding.origin.ToolContext, binding.origin.Tool, commandLine, handle, observation)
+		},
 		Run: func(stopCtx context.Context, stdout, stderr io.Writer) (bgprocess.ProgramJobResult, error) {
 			defer close(done)
 			defer release()
@@ -207,6 +223,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 			ctx, cancel := context.WithCancelCause(jobCtx)
 			defer cancel(nil)
 			ctx = context.WithValue(ctx, jobProcessKey{}, tracker)
+			ctx = withStageTracker(ctx, stages)
 			stopAfter := context.AfterFunc(stopCtx, func() { cancel(context.Cause(stopCtx)) })
 			defer stopAfter()
 			if stopCtx.Err() != nil {
@@ -216,7 +233,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 				status := j.signalStatus(handle)
 				result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}
 				j.record(handle, result, ctx.Err())
-				return bgprocess.ProgramJobResult{ExitCode: result.Status}, ctx.Err()
+				return bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: "interrupted"}, ctx.Err()
 			}
 			result, err := run(ctx, handle, commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr})
 			if ctx.Err() != nil && (result.Terminal == "" || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
@@ -228,7 +245,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 				result = toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: certainty}
 			}
 			j.record(handle, result, err)
-			settled := bgprocess.ProgramJobResult{ExitCode: result.Status}
+			settled := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: jobActivityState(result, err)}
 			return settled, err
 		},
 	})
@@ -255,9 +272,9 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 	tracker.onRecord = func(process jobProcess) {
 		j.recordProcess(handle, process)
 	}
-	tracker.attachStage = func(stage bgprocess.ProgramStage) func(confine.SandboxRefusals, []confine.EgressHost) {
+	stages = boundStageTracker(func(stage bgprocess.ProgramStage) stageSettler {
 		return j.Registry.AttachProgramStage(context.WithoutCancel(jobCtx), j.SessionID, handle, stage)
-	}
+	})
 	if beforeSetStop != nil {
 		beforeSetStop(handle)
 	}
@@ -408,6 +425,29 @@ func (j *SessionJobs) Unwaited(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
+// UnjoinedFromCall returns handles actually started by & during this call and not joined by wait in the same call.
+func (j *SessionJobs) UnjoinedFromCall(ctx context.Context) []string {
+	if j == nil {
+		return nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	own, ok := ctx.Value(programJobsKey{}).(*programJobs)
+	if !ok || len(own.handles) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, h := range own.handles {
+		if h == "" || seen[h] || own.joined[h] {
+			continue
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	return out
+}
+
 // Number is a handle's %N job number in this session, or 0.
 func (j *SessionJobs) Number(handle string) int {
 	j.mu.Lock()
@@ -467,6 +507,15 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	}
 	j.mu.Lock()
 	outcome, ok := j.results[handle]
+	if ok {
+		if own, hasOwn := ctx.Value(programJobsKey{}).(*programJobs); hasOwn {
+			if own.joined == nil {
+				own.joined = map[string]bool{}
+			}
+			own.joined[handle] = true
+		}
+	}
+	registrar := j.DerivedWatches
 	j.mu.Unlock()
 	// The registry keeps few finished jobs; this table keeps every outcome.
 	if waitErr != nil && !(ok && errors.Is(waitErr, bgprocess.ErrProcessNotFound)) {
@@ -474,6 +523,19 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	}
 	if !ok {
 		return toolcontract.ProducerResult{}, fmt.Errorf("job %s settled without an outcome", handle)
+	}
+	if registrar != nil {
+		var tc tools.ToolContext
+		if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
+			tc = binding.origin.ToolContext
+		}
+		if tc.Identity.SessionID == "" {
+			tc.Identity.SessionID = j.SessionID
+		}
+		if tc.Identity.ProjectID == "" {
+			tc.Identity.ProjectID = j.ProjectID
+		}
+		_ = registrar.ReconcileShellJoin(context.WithoutCancel(ctx), tc, handle)
 	}
 	j.reap(handle)
 	if outcome.result.Terminal == toolcontract.ProducerInterrupted && errors.Is(outcome.err, context.Canceled) {

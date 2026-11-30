@@ -287,15 +287,6 @@ func (q *Queries) DeleteSessionEntriesFromOrd(ctx context.Context, arg DeleteSes
 	return result.RowsAffected()
 }
 
-const deleteSessionProgress = `-- name: DeleteSessionProgress :exec
-DELETE FROM session_progress WHERE session_id = ?
-`
-
-func (q *Queries) DeleteSessionProgress(ctx context.Context, sessionID string) error {
-	_, err := q.db.ExecContext(ctx, deleteSessionProgress, sessionID)
-	return err
-}
-
 const finishPromptSubmission = `-- name: FinishPromptSubmission :execrows
 UPDATE prompt_submissions
 SET status = ?, result_json = ?, error = ?, error_code = ?, completed_at = ?
@@ -619,20 +610,26 @@ func (q *Queries) GetSessionMessageOrdBounds(ctx context.Context, sessionID stri
 }
 
 const getSessionModeAuthority = `-- name: GetSessionModeAuthority :one
-SELECT root_session_id, mode, started
+SELECT root_session_id, mode, started, upgraded_from_ask
 FROM session_mode_authority WHERE session_id = ? AND mode IS NOT NULL
 `
 
 type GetSessionModeAuthorityRow struct {
-	RootSessionID sql.NullString `json:"root_session_id"`
-	Mode          sql.NullString `json:"mode"`
-	Started       sql.NullInt64  `json:"started"`
+	RootSessionID   sql.NullString `json:"root_session_id"`
+	Mode            sql.NullString `json:"mode"`
+	Started         sql.NullInt64  `json:"started"`
+	UpgradedFromAsk sql.NullInt64  `json:"upgraded_from_ask"`
 }
 
 func (q *Queries) GetSessionModeAuthority(ctx context.Context, sessionID string) (GetSessionModeAuthorityRow, error) {
 	row := q.db.QueryRowContext(ctx, getSessionModeAuthority, sessionID)
 	var i GetSessionModeAuthorityRow
-	err := row.Scan(&i.RootSessionID, &i.Mode, &i.Started)
+	err := row.Scan(
+		&i.RootSessionID,
+		&i.Mode,
+		&i.Started,
+		&i.UpgradedFromAsk,
+	)
 	return i, err
 }
 
@@ -969,13 +966,14 @@ func (q *Queries) InsertPromptSubmission(ctx context.Context, arg InsertPromptSu
 	return result.RowsAffected()
 }
 
-const insertSession = `-- name: InsertSession :exec
+const insertSession = `-- name: InsertSession :execrows
 
 INSERT INTO sessions (
     id, project_id, owner_person_id, workspace_root_id, posture, workflow_id, workflow_version,
     agent_type, provider_id, model, parent_session_id, compaction_generation,
-    title, status, created_at, activity_at, updated_at, root_session_id, mode
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+    title, status, created_at, activity_at, updated_at, root_session_id, mode, scratch_name
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(scratch_name) WHERE scratch_name != '' DO NOTHING
 `
 
 type InsertSessionParams struct {
@@ -997,11 +995,12 @@ type InsertSessionParams struct {
 	UpdatedAt       string         `json:"updated_at"`
 	RootSessionID   string         `json:"root_session_id"`
 	Mode            sql.NullString `json:"mode"`
+	ScratchName     string         `json:"scratch_name"`
 }
 
 // Sessions, their transcript messages, and the compaction view sidecar.
-func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
-	_, err := q.db.ExecContext(ctx, insertSession,
+func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertSession,
 		arg.ID,
 		arg.ProjectID,
 		arg.OwnerPersonID,
@@ -1020,8 +1019,12 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.UpdatedAt,
 		arg.RootSessionID,
 		arg.Mode,
+		arg.ScratchName,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const insertSessionEntry = `-- name: InsertSessionEntry :exec
@@ -1102,7 +1105,7 @@ func (q *Queries) InvalidateMessageCompactionView(ctx context.Context, arg Inval
 
 const lastAssistantMessageContent = `-- name: LastAssistantMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role = 'assistant'
+WHERE session_id = ? AND role = 'assistant' AND visibility = 'transcript'
 ORDER BY ord DESC
 LIMIT 1
 `
@@ -1116,7 +1119,7 @@ func (q *Queries) LastAssistantMessageContent(ctx context.Context, sessionID str
 
 const lastTurnMessageContent = `-- name: LastTurnMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role IN ('user', 'assistant')
+WHERE session_id = ? AND role IN ('user', 'assistant') AND visibility = 'transcript'
 ORDER BY ord DESC
 LIMIT 1
 `
@@ -1201,8 +1204,6 @@ ORDER BY id
 LIMIT ?
 `
 
-// Startup recovery reads ids without hydrating session projections. Each id
-// leaves the filter once settled, so the order only needs to be stable.
 func (q *Queries) ListBusySessionIDs(ctx context.Context, limit int64) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listBusySessionIDs, limit)
 	if err != nil {
@@ -1450,6 +1451,38 @@ func (q *Queries) ListPinnedSessions(ctx context.Context, projectID string) ([]L
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPreparingSessionIDs = `-- name: ListPreparingSessionIDs :many
+SELECT id
+FROM sessions
+WHERE status = 'preparing'
+ORDER BY created_at, id
+`
+
+// Startup recovery reads ids without hydrating session projections. Each id
+// leaves the filter once settled, so the order only needs to be stable.
+func (q *Queries) ListPreparingSessionIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPreparingSessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -3005,6 +3038,17 @@ func (q *Queries) ListWorkerJobMessagesTail(ctx context.Context, arg ListWorkerJ
 	return items, nil
 }
 
+const markRootSessionAgentNoticeDelivered = `-- name: MarkRootSessionAgentNoticeDelivered :exec
+UPDATE sessions
+SET upgraded_from_ask = 2
+WHERE id = ? AND parent_session_id IS NULL AND upgraded_from_ask = 1
+`
+
+func (q *Queries) MarkRootSessionAgentNoticeDelivered(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, markRootSessionAgentNoticeDelivered, id)
+	return err
+}
+
 const markSessionSeen = `-- name: MarkSessionSeen :exec
 UPDATE sessions SET seen_at = ?1, updated_at = ?2 WHERE id = ?3
 `
@@ -3198,6 +3242,17 @@ func (q *Queries) RequeueRunningUserPromptSubmissions(ctx context.Context) error
 	return err
 }
 
+const sessionByScratchName = `-- name: SessionByScratchName :one
+SELECT id FROM sessions WHERE scratch_name = ? AND scratch_name != ''
+`
+
+func (q *Queries) SessionByScratchName(ctx context.Context, scratchName string) (string, error) {
+	row := q.db.QueryRowContext(ctx, sessionByScratchName, scratchName)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const sessionHasMessageAfterOrd = `-- name: SessionHasMessageAfterOrd :one
 SELECT EXISTS(
   SELECT 1 FROM messages WHERE session_id = ? AND ord > ?
@@ -3270,6 +3325,17 @@ func (q *Queries) SessionHasMessageBeforeOrd(ctx context.Context, arg SessionHas
 	return has_more, err
 }
 
+const sessionScratchName = `-- name: SessionScratchName :one
+SELECT scratch_name FROM sessions WHERE id = ?
+`
+
+func (q *Queries) SessionScratchName(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, sessionScratchName, id)
+	var scratch_name string
+	err := row.Scan(&scratch_name)
+	return scratch_name, err
+}
+
 const sessionSeenCrossesLatestFinish = `-- name: SessionSeenCrossesLatestFinish :one
 WITH latest_finish AS (
     SELECT completed_at FROM turns
@@ -3324,21 +3390,25 @@ func (q *Queries) SetRewindOperationPhase(ctx context.Context, arg SetRewindOper
 
 const setRootSessionMode = `-- name: SetRootSessionMode :exec
 UPDATE sessions
-SET mode = ?1, started = ?2, updated_at = ?3
-WHERE id = ?4 AND parent_session_id IS NULL
+SET mode = ?1, started = ?2,
+    upgraded_from_ask = MAX(upgraded_from_ask, ?3),
+    updated_at = ?4
+WHERE id = ?5 AND parent_session_id IS NULL
 `
 
 type SetRootSessionModeParams struct {
-	Mode      sql.NullString `json:"mode"`
-	Started   int64          `json:"started"`
-	UpdatedAt string         `json:"updated_at"`
-	ID        string         `json:"id"`
+	Mode            sql.NullString `json:"mode"`
+	Started         int64          `json:"started"`
+	UpgradedFromAsk interface{}    `json:"upgraded_from_ask"`
+	UpdatedAt       string         `json:"updated_at"`
+	ID              string         `json:"id"`
 }
 
 func (q *Queries) SetRootSessionMode(ctx context.Context, arg SetRootSessionModeParams) error {
 	_, err := q.db.ExecContext(ctx, setRootSessionMode,
 		arg.Mode,
 		arg.Started,
+		arg.UpgradedFromAsk,
 		arg.UpdatedAt,
 		arg.ID,
 	)

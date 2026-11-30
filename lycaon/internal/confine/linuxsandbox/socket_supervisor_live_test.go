@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -68,7 +69,7 @@ func TestLinuxApprovedSocketSupervisorCannotReachSwappedListener(t *testing.T) {
 				testutil.FailErr(t, "test executable", err)
 				python := "/usr/bin/python3"
 				client := "import socket,sys; s=socket.socket(socket.AF_UNIX,int(sys.argv[2])); s.connect(sys.argv[1]); s.sendall(b'approved-original')"
-				command, cleanup, err := confine.Command(ctx, self, python, []string{"-c", client, path, strconv.Itoa(kind)}, c)
+				command, cleanup, err := confinetest.Command(ctx, self, python, []string{"-c", client, path, strconv.Itoa(kind)}, c)
 				testutil.FailErr(t, "real command descriptor handoff", err)
 				defer cleanup()
 				process := startSocketSupervisorProcess(t, command)

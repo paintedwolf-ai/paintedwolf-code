@@ -13,7 +13,8 @@ import (
 type PreparedDelivery struct {
 	once       sync.Once
 	resolution *Resolution
-	included   func(string) bool
+	ids        map[string]bool
+	localOnly  bool
 	unlockID   string
 }
 
@@ -31,9 +32,12 @@ func (r *Resolution) prepareDelivery(ctx context.Context, included func(string) 
 	if r == nil {
 		return nil, nil
 	}
+	return r.prepareIDs(ctx, r.selectedIDs(included), recordRefusal, false)
+}
+
+func (r *Resolution) prepareIDs(ctx context.Context, selected map[string]bool, recordRefusal, localOnly bool) (*PreparedDelivery, error) {
 	r.mu.Lock()
-	selected := r.selectedIDs(included)
-	unreleased, held := r.heldWithoutRelease(included)
+	unreleased, held := r.heldWithoutRelease(selected)
 	var activeIDs []string
 	for id := range selected {
 		if !r.delivery[id].redacted {
@@ -43,7 +47,7 @@ func (r *Resolution) prepareDelivery(ctx context.Context, included func(string) 
 	r.mu.Unlock()
 	if len(unreleased) > 0 {
 		if recordRefusal {
-			r.recordDelivery(ctx, DeliveryWithheld, included, "")
+			r.recordIDs(ctx, DeliveryWithheld, selected, "", false)
 		}
 		return nil, &HeldUnreleasedError{Names: unreleased}
 	}
@@ -52,18 +56,18 @@ func (r *Resolution) prepareDelivery(ctx context.Context, included func(string) 
 		for _, id := range activeIDs {
 			if err := r.service.checkCapabilityActive(ctx, id, r.access); err != nil {
 				if recordRefusal {
-					r.recordDelivery(ctx, DeliveryWithheld, included, "")
+					r.recordIDs(ctx, DeliveryWithheld, selected, "", false)
 				}
 				return nil, err
 			}
 		}
 	}
-	delivery := &PreparedDelivery{resolution: r, included: included}
+	delivery := &PreparedDelivery{resolution: r, ids: selected, localOnly: localOnly}
 	if held {
 		unlock, open := r.unlocks.Active(r.access.ChatSessionID)
 		if !open {
 			if recordRefusal {
-				r.recordDelivery(ctx, DeliveryWithheld, included, "")
+				r.recordIDs(ctx, DeliveryWithheld, selected, "", false)
 			}
 			return nil, ErrVaultLocked
 		}
@@ -106,9 +110,34 @@ func (d *PreparedDelivery) Commit(ctx context.Context) {
 	}
 	d.once.Do(func() {
 		if d.unlockID != "" {
-			d.resolution.unlocks.UseIfCurrent(d.resolution.access.ChatSessionID, d.unlockID)
+			d.resolution.mu.Lock()
+			_, held := d.resolution.heldWithoutRelease(d.ids)
+			d.resolution.mu.Unlock()
+			if held {
+				d.resolution.unlocks.UseIfCurrent(d.resolution.access.ChatSessionID, d.unlockID)
+			}
 		}
-		d.resolution.recordDelivery(ctx, DeliveryHandedOff, d.included, d.unlockID)
+		d.resolution.recordIDs(ctx, DeliveryHandedOff, d.ids, d.unlockID, d.localOnly)
+	})
+}
 
+// Unconfirmed retains the pending use when a released native target loses its acknowledgement.
+// A later confirmed stage can still establish that the same capability was handed off.
+func (d *PreparedDelivery) Unconfirmed() {
+	if d == nil {
+		return
+	}
+	d.once.Do(func() {
+		r := d.resolution
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.delivery == nil {
+			r.delivery = map[string]deliveryState{}
+		}
+		for id := range d.ids {
+			state := r.delivery[id]
+			state.unconfirmed = true
+			r.delivery[id] = state
+		}
 	})
 }

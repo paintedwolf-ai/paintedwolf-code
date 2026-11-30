@@ -27,6 +27,7 @@ const (
 	NamespaceManagedSecrets    = "managed-secrets"
 	NamespaceGitCredentials    = "git-credentials"
 	NamespaceCredentialFiles   = "credential-file-evidence"
+	NamespacePromptRecovery    = "prompt-recovery"
 	NamespaceHostIdentity      = "host-identity"
 	NamespaceDaemonToken       = "daemon-token"
 )

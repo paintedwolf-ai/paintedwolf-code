@@ -79,7 +79,7 @@ func TestResultsUpgradeOnlyFallbacksAndHonorBounds(t *testing.T) {
 
 func request(target, section, text string) (briefing.Request, briefing.SectionPlan) {
 	plan := briefing.SectionPlan{ID: section, Mode: briefing.Generated, Manifest: manifest(section, text), Prompt: briefing.Prompt{System: "s", User: text, MaxTokens: 60}}
-	return briefing.Request{ProjectID: project, ProfileID: "tool_activity", Version: "1", TargetKey: target, TargetKind: "activity",
+	return briefing.Request{ProjectID: project, ProfileID: "tool_activity", Version: "1", TargetKey: target, TargetKind: briefing.TargetActivity,
 		ScopeFingerprint: "scope-" + target, Policy: briefing.QueuedPolicy, Sections: []briefing.SectionPlan{plan}}, plan
 }
 

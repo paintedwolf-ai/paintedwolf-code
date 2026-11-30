@@ -91,6 +91,7 @@ func (l *modelTurn) buildTurnRequest(
 	if st != nil {
 		st.reader = reader
 	}
+	messages = l.appendCompletionCue(ctx, sess, sessionID, profileID, history, messages, callable, toolUse, st)
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentInput, oar.ContentObservation{Segments: oarContentSegments(messages)}, "", nil); blocked {
 		return coordinatorTurnRequest{}, reject
 	}
@@ -215,7 +216,6 @@ func (l *modelTurn) buildCommandGuidanceDebug(
 		ProjectDir:            projectDir,
 		SessionScratchDir:     frame.Machine.Surface.SessionScratchDir,
 		Posture:               frame.Machine.Surface.Posture,
-		SharedTempLocations:   frame.Machine.Surface.SharedTempLocations,
 		CommandExternalHidden: frame.Machine.Surface.CommandExternalHidden,
 	})
 	if len(templates) == 0 && len(facts) == 0 {

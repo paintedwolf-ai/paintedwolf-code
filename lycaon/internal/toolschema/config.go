@@ -51,8 +51,17 @@ func ValidToolName(name string) bool {
 	return toolNameStem.MatchString(strings.TrimSpace(name))
 }
 
-// ParseEntry unmarshals a single-tool unit body (Entry at document root).
-func ParseEntry(data []byte) (Entry, error) {
+// ParseEntry unmarshals tool name's unit body (Entry at document root) and fills
+// its capability_request from the shared field schemas.
+func ParseEntry(name string, data []byte) (Entry, error) {
+	entry, err := parseEntry(data)
+	if err != nil {
+		return Entry{}, err
+	}
+	return entry.withCapabilityRequest(name)
+}
+
+func parseEntry(data []byte) (Entry, error) {
 	var entry Entry
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -134,7 +143,7 @@ func LoadSchemaDir(dir string) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		entry, err := ParseEntry(data)
+		entry, err := ParseEntry(stem, data)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -206,15 +215,17 @@ func ArgFieldSummary(schema map[string]any) (required, optional []string) {
 	return required, optional
 }
 
-// commandReadOnlyPrunedFields lists top-level command argument fields removed
+// CommandReadOnlyPrunedFields lists top-level command argument fields removed
 // when a surface or posture restricts command to read-only native utilities.
-var commandReadOnlyPrunedFields = []string{
-	"capability_request",
-	"secret_use",
-	"snapshot_capture",
-	"socks_proxy",
-	"terminal_capture",
-	"verification",
+func CommandReadOnlyPrunedFields() [6]string {
+	return [6]string{
+		"capability_request",
+		"secret_use",
+		"snapshot_capture",
+		"socks_proxy",
+		"terminal_capture",
+		"verification",
+	}
 }
 
 // ArgFieldPaths returns accepted top-level and nested argument paths.

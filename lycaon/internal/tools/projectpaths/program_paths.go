@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -73,28 +75,7 @@ func (p BoundPath) Validate() error {
 
 // Open reads through the existing confined filesystem door, never an argv path.
 func (p BoundPath) Open() (*os.File, error) {
-	if p.Null {
-		return nil, &PathError{Code: "COMMAND_OPERAND_INVALID", Cause: errors.New("null input is an empty stream, not a file")}
-	}
-	if settingsoverlay.IsRecoveryRelPath(p.Resolved.ScopeRel) || settingsoverlay.HasRecoverySegment(p.Resolved.Abs) || settingsoverlay.IsRecoveryOnlyDir(p.Resolved.Abs) {
-		return nil, PathOperationError(p.Resolved.DisplayPath, &os.PathError{Op: "open", Path: p.Resolved.DisplayPath, Err: os.ErrNotExist})
-	}
-	root, err := p.openRoot()
-	if err != nil {
-		return nil, PathOperationError(p.Resolved.DisplayPath, err)
-	}
-	defer func() { _ = root.Close() }()
-	file, err := root.OpenExact(p.exactRelative)
-	if err != nil {
-		return nil, PathOperationError(p.Resolved.DisplayPath, err)
-	}
-	if p.admitRead != nil {
-		if err := p.admitRead(file.Name()); err != nil {
-			_ = file.Close()
-			return nil, PathOperationError(p.Resolved.DisplayPath, err)
-		}
-	}
-	return file, nil
+	return p.OpenWithRoot(nil)
 }
 
 // ProgramPaths is one invocation's logical cwd. It never changes process cwd,
@@ -452,13 +433,17 @@ func (p BoundPath) OpenReader() (io.ReadCloser, error) {
 	return p.Open()
 }
 
-// TemporaryDirectory is the same real session root supplied to child processes.
-// Creation of individual temporary files is a separate filesystem operation.
+// TemporaryDirectory is the program temporary folder child processes receive
+// as TMPDIR. Creation of individual temporary files is a separate operation.
 func (p *ProgramPaths) TemporaryDirectory(ctx context.Context) (string, error) {
 	if p.context.Host.SessionScratchDir == "" {
 		return "", tools.ErrSessionScratchUnavailable
 	}
-	bound, err := p.Bind(ctx, p.context.Host.SessionScratchDir, false)
+	// Program temp is recreated if a program removed it.
+	if _, err := fseffect.MkdirAll(fseffect.Location{Root: p.context.Host.SessionScratchDir, Rel: enginepaths.ProgramTempDirName}, 0o700); err != nil {
+		return "", err
+	}
+	bound, err := p.Bind(ctx, enginepaths.ProgramTempUnder(p.context.Host.SessionScratchDir), false)
 	if err != nil {
 		return "", err
 	}

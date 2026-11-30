@@ -7,12 +7,16 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/loading"
@@ -26,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
+	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -73,11 +78,13 @@ type Context struct {
 	Policy                *policyfacts.Service
 	Processes             *processcontrol.Service
 	Profiles              *profiles.Service
+	Progress              progress.Store
 	Prompts               prompts.PromptTemplateEngine
 	Runtime               *coordinator.Runtime
 	Sessions              Sessions
 	ToolContext           *toolcontext.Service
 	Tools                 tools.ToolRegistry
+	Verification          *verification.Service
 	WebResearch           *webresearch.ConfigStore
 	WorkerState           *workeroutcomes.State
 	Workspace             *sessionscope.Service
@@ -105,10 +112,33 @@ func (m *Context) Build() promptloop.ContextDeps {
 			_, count, _, _ := m.Workspace.PromptRootRows(ctx, sess)
 			return count
 		},
-		WritableSharedTemp: m.Profiles.WritableSharedTemp,
-		HostFacts:          m.ReaderFacts.HostFacts,
-		LoadedTools:        m.Loading.LoadedTools,
-		LiveResources: func(sessionID string) toolcontract.ResourcePresence {
+		CompletionCues: rt.CompletionCues(),
+		CompletionCueRules: func(ctx context.Context, sessionID string) *oar.RuleSet {
+			return anchor.RegistryFor(ctx, sessionID).Rules()
+		},
+		PendingProgressCount: func(ctx context.Context, sess *api.Session) (int, bool) {
+			if m == nil || m.Progress == nil || sess == nil {
+				return 0, false
+			}
+			root := sessiontree.RootID(ctx, m.Sessions, sess.ID)
+			if strings.TrimSpace(root) == "" {
+				return 0, false
+			}
+			snap, err := m.Progress.Snapshot(ctx, root)
+			if err != nil || len(snap.Rows) == 0 {
+				return 0, false
+			}
+			return progress.Summarize(snap.Rows).Pending, true
+		},
+		ConfirmCheckCurrent: func(ctx context.Context, sess *api.Session, check completioncue.CheckFact) bool {
+			if m == nil || m.Verification == nil || sess == nil {
+				return false
+			}
+			return m.Verification.CheckMatchesCurrentSource(ctx, sess, check.CheckID, check.SourceRevision, check.SourceRootDigest)
+		},
+		HostFacts:   m.ReaderFacts.HostFacts,
+		LoadedTools: m.Loading.LoadedTools,
+		LiveResources: func(ctx context.Context, sessionID string) toolcontract.ResourcePresence {
 			presence := toolcontract.ResourcePresence{}
 			if m != nil && m.Processes.Background != nil {
 				presence.CommandJobs = m.Processes.Background.HasPipelineHandles(sessionID)
@@ -119,6 +149,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 			}
 			if m != nil {
 				presence.HeldCalls = m.Processes.Held.HasHandles(sessionID)
+				presence.Watches = m.Processes.HasActionableWatches(ctx, sessionID)
 			}
 			return presence
 		},

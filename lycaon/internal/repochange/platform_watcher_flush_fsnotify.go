@@ -27,11 +27,11 @@ func (w *fsnotifyPlatformWatcher) Flush(ctx context.Context) SettleStatus {
 		return SettleUnsettled
 	}
 	if m.sentinels == nil {
-		m.sentinels = make(map[string]chan struct{})
+		m.sentinels = make(map[string]chan SettleStatus)
 	}
 	m.sentinelSeq++
 	token := fmt.Sprintf("s-%d", m.sentinelSeq)
-	barrier := make(chan struct{})
+	barrier := make(chan SettleStatus, 1)
 	m.sentinels[token] = barrier
 	m.mu.Unlock()
 
@@ -43,8 +43,8 @@ func (w *fsnotifyPlatformWatcher) Flush(ctx context.Context) SettleStatus {
 	_ = os.Remove(sentinelPath)
 
 	select {
-	case <-barrier:
-		return SettleQuiet
+	case status := <-barrier:
+		return status
 	case <-ctx.Done():
 		m.cancelSentinel(token)
 		return SettleUnsettled
@@ -61,6 +61,9 @@ func (m *fsnotifyMux) ensureSentinel(w *fsnotifyPlatformWatcher) (string, Settle
 		return "", SettleUnproven
 	}
 	if m.sentinelDir != "" {
+		if !m.fw.Has(m.sentinelStream) {
+			return "", SettleUnproven
+		}
 		return m.sentinelDir, SettleQuiet
 	}
 	dir, err := os.MkdirTemp("", "pw-inotify-barrier-*")
@@ -68,7 +71,7 @@ func (m *fsnotifyMux) ensureSentinel(w *fsnotifyPlatformWatcher) (string, Settle
 		return "", SettleUnproven
 	}
 	stream := streamPath(dir)
-	if err := m.fw.Add(stream); err != nil {
+	if _, err := m.fw.Add(stream); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", SettleUnproven
 	}
@@ -97,8 +100,15 @@ func (m *fsnotifyMux) handleSentinelEventLocked(name string) bool {
 		token := filepath.Base(clean)
 		if ch, ok := m.sentinels[token]; ok {
 			delete(m.sentinels, token)
-			close(ch)
+			ch <- SettleQuiet
 		}
 	}
 	return true
+}
+
+func (m *fsnotifyMux) interruptSentinelsLocked(status SettleStatus) {
+	for token, ch := range m.sentinels {
+		delete(m.sentinels, token)
+		ch <- status
+	}
 }

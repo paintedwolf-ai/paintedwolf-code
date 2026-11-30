@@ -2,11 +2,13 @@ package capabilityadmin
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -225,5 +227,38 @@ func TestInstallGrantedPathTreeCoversDescendants(t *testing.T) {
 	}
 	if _, ok := rt.Covers("chat-1", "", folder+"/release.go", grantedpath.ModeWrite); ok {
 		t.Fatal("a read tree must not grant writes")
+	}
+}
+
+func TestControlPlanePermitInstallationKeepsReadAndWriteSeparate(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	target := filepath.Join(state, "authority")
+	testutil.FailErr(t, "seed state", os.WriteFile(target, []byte("fixture"), 0o600))
+	handler := &Installation{
+		ReadPaths: approvalstate.NewSandboxPathGrantRuntime(), WriteRoots: approvalstate.NewSandboxPathGrantRuntime(),
+	}
+	identity := confine.ControlPlaneInvocation{ProjectID: "project", SessionID: "chat", ToolCallID: "call"}
+	read, err := confine.CaptureControlPlaneAccess(target, confine.AccessRead, confine.ControlPlaneAccessScope{})
+	testutil.FailErr(t, "capture read binding", err)
+	write, err := confine.CaptureControlPlaneAccess(target, confine.AccessWrite, confine.ControlPlaneAccessScope{})
+	testutil.FailErr(t, "capture write binding", err)
+	delta := hitl.ApprovalAuthorityDelta{
+		Kind:      hitl.AuthorityControlPlanePermit,
+		SessionID: identity.SessionID, ToolCallID: identity.ToolCallID, ActionDigest: "read-digest",
+		ControlPlaneAccess: &hitl.ApprovalControlPlaneAccess{ProjectID: identity.ProjectID, Binding: read},
+	}
+	rollback, err := handler.installApprovalDelta(t.Context(), "checkpoint", delta)
+	testutil.FailErr(t, "install control-plane read", err)
+	if rollback == nil || handler.ReadPaths.ControlPlaneAccess(identity, read, delta.ActionDigest) == nil {
+		t.Fatal("the chosen option did not install its read")
+	}
+	if handler.WriteRoots.ControlPlaneAccess(identity, write, delta.ActionDigest) != nil ||
+		handler.ReadPaths.ControlPlaneAccess(identity, write, delta.ActionDigest) != nil {
+		t.Fatal("the read option installed write permission")
+	}
+	rollback()
+	if handler.ReadPaths.ControlPlaneAccess(identity, read, delta.ActionDigest) != nil {
+		t.Fatal("rollback left the permit live")
 	}
 }

@@ -14,7 +14,7 @@ func TestEditorOnlyRootsAreNeverScheduled(t *testing.T) {
 	facts := rootfacts.Install(t)
 	cadence, store := newTestCadence(t, newTestClock())
 	ctx := t.Context()
-	for _, root := range facts.EditorOnly() {
+	for _, root := range facts.Protected() {
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root.Path, "main.go"), []byte("package main\n"), 0o600))
 		testutil.FailErr(t, "baseline", cadence.BaselineRoot(ctx, root.Path))
 		testutil.FailErr(t, "inventory", cadence.NoteTree(ctx, root.Path, 1))

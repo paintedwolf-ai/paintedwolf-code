@@ -28,6 +28,10 @@ func putPromptSubmissionSQL(ctx context.Context, s *sqlCore, in PromptSubmission
 	if err := in.validateAuthorship(); err != nil {
 		return nil, false, err
 	}
+	protected, err := s.protectJournal("submission", in.ID, in.ProjectID, in.SessionID, in.InputJSON)
+	if err != nil {
+		return nil, false, err
+	}
 	unlock, err := lockModeAdmission(ctx, s, in.SessionID)
 	if err != nil {
 		return nil, false, err
@@ -41,7 +45,7 @@ func putPromptSubmissionSQL(ctx context.Context, s *sqlCore, in PromptSubmission
 	qtx := s.queries.WithTx(tx)
 	rows, err := qtx.InsertPromptSubmission(ctx, db.InsertPromptSubmissionParams{
 		ID: in.ID, SessionID: in.SessionID, ProjectID: in.ProjectID,
-		InputDigest: in.InputDigest, InputJson: in.InputJSON, CreatedAt: createdAt.Format(time.RFC3339Nano),
+		InputDigest: in.InputDigest, InputJson: protected, CreatedAt: createdAt.Format(time.RFC3339Nano),
 		Origin: string(in.Origin), SubmittedBy: db.NullString(in.SubmittedBy),
 	})
 	if err != nil {
@@ -51,7 +55,7 @@ func putPromptSubmissionSQL(ctx context.Context, s *sqlCore, in PromptSubmission
 	if err != nil {
 		return nil, false, err
 	}
-	row, err := promptSubmissionFromRow(rowData)
+	row, err := s.promptSubmissionFromRow(rowData)
 	if err != nil {
 		return nil, false, err
 	}
@@ -59,6 +63,9 @@ func putPromptSubmissionSQL(ctx context.Context, s *sqlCore, in PromptSubmission
 		return nil, false, &PromptSubmissionConflictError{ID: in.ID}
 	}
 	if rows == 1 {
+		if err := fenceHomeStartOperation(ctx, qtx, in, createdAt); err != nil {
+			return nil, false, err
+		}
 		if err := admitModeSQL(ctx, s, tx, in.SessionID, in.Mode, nil); err != nil {
 			return nil, false, err
 		}
@@ -86,7 +93,7 @@ func (sub *sqlSubmissions) GetPromptSubmission(ctx context.Context, id string) (
 	if err != nil {
 		return nil, fmt.Errorf("get prompt submission: %w", err)
 	}
-	return promptSubmissionFromRow(row)
+	return sub.core.promptSubmissionFromRow(row)
 }
 
 func (sub *sqlSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {
@@ -96,7 +103,7 @@ func (sub *sqlSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, 
 	}
 	out := make([]PromptSubmission, 0, len(rows))
 	for _, row := range rows {
-		converted, convertErr := promptSubmissionFromValues(
+		converted, convertErr := sub.core.promptSubmissionFromValues(
 			row.ID, row.SessionID, row.AdmissionSeq, row.ProjectID, row.InputDigest, row.InputJson, row.Status,
 			row.ClaimToken, row.ResultJson, PromptSubmissionFailure{Message: row.Error, Code: row.ErrorCode},
 			row.CreatedAt, row.StartedAt, row.CompletedAt, row.Origin, row.SubmittedBy,
@@ -149,7 +156,7 @@ func claimPromptSubmissionSQL(ctx context.Context, s *sqlCore, id string) (*Prom
 	if err != nil {
 		return nil, false, err
 	}
-	row, err := promptSubmissionFromRow(rowData)
+	row, err := s.promptSubmissionFromRow(rowData)
 	if err != nil {
 		return nil, false, err
 	}
@@ -208,7 +215,7 @@ func claimPromptSubmissionsSQL(ctx context.Context, s *sqlCore, ids []string) ([
 		if getErr != nil {
 			return nil, false, fmt.Errorf("read claimed prompt submission %s: %w", id, getErr)
 		}
-		converted, convertErr := promptSubmissionFromRow(row)
+		converted, convertErr := s.promptSubmissionFromRow(row)
 		if convertErr != nil {
 			return nil, false, convertErr
 		}
@@ -246,15 +253,29 @@ func (sub *sqlSubmissions) UpdateQueuedPromptSubmissionInputs(
 	updates []PromptSubmissionInputUpdate,
 ) (bool, error) {
 	s := sub.core
+	protected := make([]string, len(updates))
+	for i, update := range updates {
+		row, err := s.queries.GetPromptSubmission(ctx, update.ID)
+		if db.IsNoRows(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		protected[i], err = s.protectJournal("submission", update.ID, row.ProjectID, row.SessionID, update.InputJSON)
+		if err != nil {
+			return false, err
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin queued prompt input update: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	queries := s.queries.WithTx(tx)
-	for _, update := range updates {
+	for i, update := range updates {
 		rows, updateErr := queries.UpdateQueuedPromptSubmissionInput(ctx, db.UpdateQueuedPromptSubmissionInputParams{
-			InputJson: update.InputJSON,
+			InputJson: protected[i],
 			ID:        update.ID,
 		})
 		if updateErr != nil {

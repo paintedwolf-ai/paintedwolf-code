@@ -159,7 +159,8 @@ func TestWatcherObservesHiddenAndMetadataChildren(t *testing.T) {
 		}
 	}))
 	ensureLiveRoot(t, dir)
-	repochange.SeedWatch(t.Context(), dir, directories)
+	repochange.EnsureRoot(t.Context(), dir)
+	repochange.SeedExistingWatch(t.Context(), dir, directories)
 	for _, name := range []string{".hidden/new.txt", ".paintedwolf/new.txt", ".git/objects/new.txt", ".git/config"} {
 		testutil.FailErr(t, "write metadata child", os.WriteFile(filepath.Join(dir, name), nil, 0600))
 	}

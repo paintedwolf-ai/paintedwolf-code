@@ -44,11 +44,31 @@ func (r *Registry) CheckLedger(ctx context.Context, database DBTX, revision int)
 			return err
 		}
 		step, ok := r.byID[id]
-		if !ok || step.Checksum != checksum || step.From.Revision != from || step.To.Revision != to || to > revision {
+		if !ok || step.From.Revision != from || step.To.Revision != to || to > revision || !r.matchesLedgerChecksum(step, checksum) {
 			return fmt.Errorf("migration ledger entry %q differs from registered history", id)
 		}
 	}
 	return rows.Err()
+}
+
+func (r *Registry) matchesLedgerChecksum(step Step, checksum string) bool {
+	if checksum == step.Checksum {
+		return true
+	}
+	if len(r.formatSteps) == 0 || step.ID != "source-manifests-and-command-records" ||
+		step.From.Revision != 4 || step.To.Revision != 5 {
+		return false
+	}
+	// The shape gate independently proves the exact physical precursor or
+	// destination. Keep its recorded revision history through the format move.
+	switch checksum {
+	case "975a289c2ead3db716cea465c7c185ca9754e12dafb7dc1e5c73f7ec34f9fa1a",
+		"9610745efdb16f2ac4e052250ed0f5a578fb850ab2cecccf84885ad61c3a5631",
+		"0003f4e8975ec9e73682d7e7e886f9116d5c17e2d34309e12a9cb946a7281741":
+		return true
+	default:
+		return false
+	}
 }
 
 // Execute applies the whole route atomically inside one immediate transaction;
@@ -150,6 +170,11 @@ func applyStep(ctx context.Context, tx *sql.Tx, step Step, inspect Inspect, prog
 	}
 	if actual != step.To {
 		return fmt.Errorf("destination schema differs from registered revision %d", step.To.Revision)
+	}
+	// The physical recovery-format table is the durable stamp for the RC's
+	// same-revision transition. The released revision ledger has one slot per revision.
+	if step.From.Revision == step.To.Revision {
+		return nil
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations(id, checksum, from_revision, to_revision, applied_at) VALUES(?,?,?,?,?)`,
 		step.ID, step.Checksum, step.From.Revision, step.To.Revision, time.Now().UTC().Format(time.RFC3339Nano))

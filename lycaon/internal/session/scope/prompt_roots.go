@@ -3,6 +3,7 @@ package scope
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -17,7 +18,7 @@ func (m *Service) PromptRootRows(ctx context.Context, sess *api.Session) ([]map[
 	if m == nil || sess == nil {
 		return nil, 0, "", 0
 	}
-	refs, err := m.Roots(ctx, sess)
+	refs, err := m.checkedWorktreeRoots(ctx, sess, m.project(ctx, sess.ProjectID).SourceRoots())
 	if err != nil {
 		return nil, 0, "", 0
 	}
@@ -27,6 +28,9 @@ func (m *Service) PromptRootRows(ctx context.Context, sess *api.Session) ([]map[
 		activePath = r.Path
 	} else if r, err := projectroot.PrimaryRoot(refs); err == nil {
 		activePath = r.Path
+	}
+	if confine.PathObservationRestricted(activePath) {
+		activePath = ""
 	}
 	return rows, len(refs), activePath, omitted
 }

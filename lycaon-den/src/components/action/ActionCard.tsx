@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createSignal, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { ActionFact, ActionRan } from "../../api/types.ts";
@@ -6,6 +6,12 @@ import { ACTION_FACT_LABELS, formatActionRow, formatFact } from "../../chat/acti
 import type { CardAction } from "../../chat/action/action-merge.ts";
 import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
+import {
+  getBackgroundProcessSnapshot,
+  getRecordedBackgroundTerminationReason,
+  subscribeBackgroundProcessStore,
+} from "../../chat/tool/background-process-store.ts";
+import { formatBackgroundTerminationReason } from "../../project/background-termination-reason.ts";
 import { writeClipboardText } from "../../utils/clipboard.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { RedactedText } from "../transcript/RedactionMark.tsx";
@@ -13,8 +19,9 @@ import { useNetworkActions } from "../../chat/network-action-context.ts";
 import type { ToolBriefingSlots } from "../tool/tool-briefing-slots.ts";
 import { ToolPartShell } from "../tool/ToolPartShell.tsx";
 import { ActionLinks } from "./ActionLinks.tsx";
-import { liveToolProcess } from "../../chat/tool/tool-part-model.ts";
+import { liveToolProcess, toolPartDisplayStatus } from "../../chat/tool/tool-part-model.ts";
 import { ActionProcess } from "./ActionProcess.tsx";
+import { ActionWatchControls } from "./ActionWatchControls.tsx";
 import { visualFromPart } from "../../chat/visual/visual-artifact-model.ts";
 import { visualProducerEntryKey } from "../../chat/visual/visual-artifact-canonical.ts";
 import { TranscriptVisualSlot } from "../transcript/TranscriptVisualSlot.tsx";
@@ -26,6 +33,7 @@ const RAN_FIELD = "ran.text";
 type Props = {
   part: ToolPartView;
   action: CardAction;
+  liveOutcome?: string;
   layout: TranscriptLayout;
   sessionId?: string;
   projectId?: string;
@@ -37,8 +45,16 @@ type Props = {
 /** Every action's card: what ran, its summary, facts, preview, latest capture and records. */
 export function ActionCard(props: Props) {
   const action = useActionCoverage(() => props.action, props);
-  const status = () => (props.action.status === "done" ? "completed" : props.action.status);
+  const [processRevision, setProcessRevision] = createSignal(0);
   const members = () => [props.part, ...(props.part.foldMembers ?? [])];
+  const jobHandle = () =>
+    props.part.commandActivity?.fact.job_handle ??
+    members().map(liveToolProcess).find((live) => live !== null)?.handle;
+  onCleanup(
+    subscribeBackgroundProcessStore(() => {
+      setProcessRevision((n) => n + 1);
+    }, () => ({ sessionId: props.sessionId, processId: jobHandle(), statusOnly: true })),
+  );
   // Hosts the host let through, which the network fact offers to block.
   const allowedHosts = () => new Set(members().flatMap((member) =>
     (member.externalAccess?.endpoints ?? []).filter((endpoint) => endpoint.decision === "allow").map((endpoint) => endpoint.host)));
@@ -46,6 +62,32 @@ export function ActionCard(props: Props) {
     const sessionId = props.sessionId;
     const handle = sessionId ? members().map(liveToolProcess).find((live) => live !== null) : undefined;
     return sessionId && handle ? { sessionId, handle } : undefined;
+  };
+  const snapshot = () => {
+    processRevision();
+    const sessionId = props.sessionId;
+    const handle = jobHandle();
+    return sessionId && handle ? getBackgroundProcessSnapshot(sessionId, handle) : undefined;
+  };
+  const status = () => {
+    processRevision();
+    if (action().status === "error") return "error";
+    const handle = jobHandle();
+    const member = handle ? members().find((candidate) =>
+      candidate.commandActivity?.fact.job_handle === handle || liveToolProcess(candidate)?.handle === handle) : undefined;
+    return member
+      ? toolPartDisplayStatus(member, props.sessionId)
+      : action().status === "done" ? "completed" : "running";
+  };
+  const outcome = () => {
+    const live = snapshot();
+    if (action().status === "error" || live?.running) return formatActionRow(action());
+    const sessionId = props.sessionId;
+    const handle = jobHandle();
+    const reason = live?.terminationReason ?? process()?.handle.termination_reason ??
+      (sessionId && handle ? getRecordedBackgroundTerminationReason(sessionId, handle) : undefined);
+    if (reason && reason !== "exited") return formatBackgroundTerminationReason(reason);
+    return live?.activity?.outcome ?? formatActionRow(action());
   };
   // A live process states its own state, so the card drops the recorded one.
   const facts = () => (process() ? action().facts.filter((fact) => fact.kind !== "process") : action().facts);
@@ -66,7 +108,7 @@ export function ActionCard(props: Props) {
       projectId={props.projectId}
       client={props.client}
       name={props.action.label}
-      outcome={formatActionRow(action())}
+      outcome={props.liveOutcome || outcome()}
       status={status()}
       testId="action-card"
     >
@@ -77,6 +119,13 @@ export function ActionCard(props: Props) {
         <Show when={process()} keyed>
           {(live) => <ActionProcess sessionId={live.sessionId} processId={live.handle.handle} initialRunning={live.handle.running} terminationReason={live.handle.termination_reason} port={port()} />}
         </Show>
+        <ActionWatchControls
+          part={props.part}
+          sessionId={props.sessionId}
+          projectId={props.projectId}
+          processId={process()?.handle.handle}
+          client={props.client}
+        />
         <Show when={props.action.preview} keyed>
           {(preview) => <ActionPreview preview={preview} action={props.action} part={props.part} sessionId={props.sessionId} client={props.client} />}
         </Show>

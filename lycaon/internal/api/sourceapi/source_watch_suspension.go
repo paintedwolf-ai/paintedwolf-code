@@ -28,6 +28,34 @@ func (s *Watch) bindWorkspaceWatch(ctx context.Context, p *project.Project) bool
 	})
 }
 
+// RebindProjectWatch updates an active project watch to the project's current
+// roots without interrupting surviving roots, or stops it when no roots remain.
+func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) error {
+	if p == nil {
+		return nil
+	}
+	s.watchBindingMu.Lock()
+	defer s.watchBindingMu.Unlock()
+	if len(p.Roots) == 0 {
+		return sourcefeed.StopProjectWatch(ctx, p.ID)
+	}
+	if s.suspendedWatches[p.ID] > 0 {
+		return nil
+	}
+	current, err := s.ProjectRegistry.Get(ctx, p.ID)
+	if err != nil || current.RootsGeneration != p.RootsGeneration {
+		return nil
+	}
+	roots := make([]sourcefeed.RootSpec, 0, len(p.Roots))
+	for _, r := range p.Roots {
+		roots = append(roots, sourcefeed.RootSpec{ID: r.ID, WorkspaceID: p.WorkspaceID(), Path: r.Path})
+	}
+	sourcefeed.EnsureProjectWatch(ctx, &s.watches, p.ID, p.SourceBranch.String(), roots, func(ctx context.Context, _ string, batch sourcefeed.ExternalBatch) {
+		s.observeWorkspaceChanges(ctx, p, batch)
+	})
+	return nil
+}
+
 // SuspendProjectWatch closes binding admission and drains callbacks until resume.
 func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func(), error) {
 	s.watchBindingMu.Lock()
@@ -48,11 +76,25 @@ func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func
 	return resume, sourcefeed.StopProjectWatch(ctx, projectID)
 }
 
-// A newly bound stream cannot account for edits made while it was absent.
-func resyncWorkspaceWatch(ctx context.Context, p *project.Project) {
+// Uncovered roots cannot account for edits made before binding; roots whose
+// physical watcher already held continuous complete coverage stay valid.
+func uncoveredWorkspaceRoots(p *project.Project) []string {
+	if p == nil {
+		return nil
+	}
+	var out []string
 	for _, root := range p.Roots {
+		if !repochange.Coverage(root.Path).Complete {
+			out = append(out, root.Path)
+		}
+	}
+	return out
+}
+
+func resyncUncoveredRoots(ctx context.Context, paths []string) {
+	for _, rootPath := range paths {
 		repochange.Notify(ctx, repochange.Event{
-			ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+			ProjectDir: rootPath, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
 			Changes: []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 		})
 	}

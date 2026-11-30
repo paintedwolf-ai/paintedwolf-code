@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	wire "github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/api/apitest"
 )
 
 // Every transcript event carries the ordinal minted by its store write.
@@ -100,7 +99,7 @@ func appendSSEOrdCases() []sseOrdCase {
 			ToolResult: &wire.ToolResult{Content: `{"ok":true}`, Outcome: wire.ToolResultOutcomeCompleted},
 		}},
 	}
-	for _, kind := range apitest.AllMessageKinds() {
+	for _, kind := range wire.AllMessageKindValues() {
 		msg := wire.Message{
 			Role:       wire.MessageRoleSystem,
 			Kind:       kind,

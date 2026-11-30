@@ -69,6 +69,10 @@ func (m *Service) retireSessionForProjectDelete(
 	lock.Lock()
 	defer lock.Unlock()
 
+	scratchNames, err := m.scratchNames(ctx, tree)
+	if err != nil {
+		return err
+	}
 	for _, id := range tree {
 		if m.workers != nil && strings.TrimSpace(id) == strings.TrimSpace(sess.ID) {
 			_ = m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "project deleted")
@@ -84,7 +88,7 @@ func (m *Service) retireSessionForProjectDelete(
 	if err := m.sessionStore.Delete(ctx, sess.ID); err != nil && !errors.Is(err, store.ErrSessionNotFound) {
 		return err
 	}
-	m.removeScratch(ctx, tree)
+	m.removeScratch(ctx, scratchNames)
 	for _, id := range tree {
 		m.Gate.Forget(id)
 	}

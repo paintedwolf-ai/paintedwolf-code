@@ -201,8 +201,11 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if err == nil {
 		err = ctx.Err()
 	}
-	if err == nil {
-		err = inv.out.flush()
+	if err == nil || errors.Is(err, commandprogram.ErrConsumerClosed) {
+		// The downstream stage may have consumed the prefix of the last write.
+		if mappingErr := inv.out.flush(); mappingErr != nil {
+			err = mappingErr
+		}
 	}
 	// The utility consumed what it needed; closing stdin is a consumer stop.
 	if streams.Input != nil {

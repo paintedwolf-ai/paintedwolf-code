@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -65,12 +66,14 @@ const (
 // Filesystem is the mount and Landlock expression of the filesystem rules.
 // Landlock grants are positive; mounts express the denials inside them.
 type Filesystem struct {
-	// SharedTemp names machine directories whose denied writes reach the action.
-	SharedTemp []string `json:"shared_temp,omitempty"`
 	// WriteRoots are directories the process may read and change.
 	WriteRoots []string `json:"write_roots"`
 	// WriteFiles are exact files the process may read and change.
 	WriteFiles []string `json:"write_files"`
+	// ControlPlaneWriteFiles are exact file writes that cannot move or link the entry.
+	ControlPlaneWriteFiles []string `json:"control_plane_write_files,omitempty"`
+	// WriteOnlyFiles excludes reads when only the write was reviewed.
+	WriteOnlyFiles []string `json:"write_only_files,omitempty"`
 	// ReadOnly are paths below a write grant the process may read but not change.
 	ReadOnly []string `json:"read_only"`
 	// Hidden are paths replaced by an empty read-only placeholder.
@@ -81,6 +84,8 @@ type Filesystem struct {
 	// ReadOnlyNames are basenames protected at any depth below a directory,
 	// including entries created after launch.
 	ReadOnlyNames []NamedFloor `json:"read_only_names,omitempty"`
+	// PinnedAncestors hold directory entries against unlink and rename.
+	PinnedAncestors []string `json:"pinned_ancestors,omitempty"`
 }
 
 // Network modes, matching the confinement's network mode names.
@@ -101,6 +106,7 @@ const (
 // datagram itself.
 type Network struct {
 	SessionSocketRoot    string           `json:"session_socket_root,omitempty"`
+	ReviewedSocketRoots  []string         `json:"reviewed_socket_roots,omitempty"`
 	Mode                 string           `json:"mode"`
 	LoopbackConnect      bool             `json:"loopback_connect,omitempty"`
 	LoopbackConnectPorts []uint16         `json:"loopback_connect_ports,omitempty"`
@@ -235,8 +241,31 @@ func (p Plan) Validate() error {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "protected name " + named.Name + " below " + named.Below}
 		}
 	}
+	for _, path := range p.Filesystem.ControlPlaneWriteFiles {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || !slices.Contains(p.Filesystem.WriteFiles, path) {
+			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid exact control-plane write"}
+		}
+	}
+	for _, path := range p.Filesystem.WriteOnlyFiles {
+		if !slices.Contains(p.Filesystem.ControlPlaneWriteFiles, path) {
+			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid write-only control-plane entry"}
+		}
+	}
+	for _, pin := range p.Filesystem.PinnedAncestors {
+		if !filepath.IsAbs(pin) || pin != filepath.Clean(pin) || pin == "/" || strings.ContainsRune(pin, 0) {
+			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid pinned ancestor"}
+		}
+	}
 	if root := n.SessionSocketRoot; root != "" && (!filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" || strings.ContainsRune(root, 0)) {
 		return &Unsupported{Code: UnsupportedNetworkGrant, Detail: "invalid session socket root"}
+	}
+	seenSocketRoots := map[string]bool{n.SessionSocketRoot: true}
+	for _, root := range n.ReviewedSocketRoots {
+		if n.SessionSocketRoot == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" ||
+			strings.ContainsRune(root, 0) || seenSocketRoots[root] || !slices.Contains(p.Filesystem.WriteRoots, root) {
+			return &Unsupported{Code: UnsupportedNetworkGrant, Detail: "reviewed socket directory needs session custody and write authority"}
+		}
+		seenSocketRoots[root] = true
 	}
 	if len(n.SocketGrants) > 8 {
 		return &Unsupported{Code: UnsupportedNetworkGrant, Detail: "too many socket references"}
@@ -272,7 +301,7 @@ func (p Plan) Validate() error {
 
 // sorted orders every list so plans compare and apply deterministically.
 func (f Filesystem) sorted() Filesystem {
-	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ReadOnly, &f.Hidden, &f.Restored} {
+	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors} {
 		*list = dedupeSorted(*list)
 	}
 	sort.Slice(f.ReadOnlyNames, func(i, j int) bool {

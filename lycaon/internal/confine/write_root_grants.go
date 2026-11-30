@@ -6,6 +6,9 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
@@ -45,7 +48,12 @@ func ControlPlaneTree(path string) bool {
 	if p == "" || p == "." {
 		return false
 	}
-	return CurrentControlPlane().Contains(fspath.CanonicalPath(p))
+	return controlPlaneContains(fspath.CanonicalPath(p))
+}
+
+func controlPlaneContains(canonicalPath string) bool {
+	return underAny(canonicalPath, controlPlaneReadDenyRootsResolved()) &&
+		!underAny(canonicalPath, resolveEach(agentWorkspaceRootsUnderControlPlane()))
 }
 
 // ControlPlane is a snapshot of the control-plane layout for callers that ask
@@ -88,26 +96,56 @@ func (c ControlPlane) Meets(p string) bool {
 // sessionScratch is the invocation's own scratch root; like the confinement floor,
 // the verdict leaves it to the invocation and still denies every other session's.
 func ControlPlanePathDenied(path string, write bool, sessionScratch, sessionOutput string) bool {
-	if write && writeRootContainsStateTree(fspath.CanonicalPath(path)) {
-		return true
-	}
-	if WithinSessionDirectory(path, sessionScratch) || (!write && WithinSessionDirectory(path, sessionOutput)) {
+	p := filepath.Clean(strings.TrimSpace(path))
+	if p == "." {
 		return false
 	}
-	if write {
-		return ControlPlaneTree(path)
+	canonical := fspath.CanonicalPath(p)
+	if !write {
+		if !underSecretReadDeny(canonical) {
+			return false
+		}
+		return !filepath.IsAbs(p) ||
+			(!withinCanonicalSessionDirectory(canonical, sessionScratch) &&
+				!withinCanonicalSessionDirectory(canonical, sessionOutput))
 	}
-	return ControlPlaneReadDenied(path)
+	if writeRootContainsStateTree(canonical) {
+		return true
+	}
+	if filepath.IsAbs(p) && withinCanonicalSessionDirectory(canonical, sessionScratch) {
+		return false
+	}
+	return controlPlaneContains(canonical)
+}
+
+// ControlPlaneWriteRootDenied checks a declaration to grant a folder. A
+// reviewed ancestor grant keeps the control-plane floors and ancestor pins.
+func ControlPlaneWriteRootDenied(root, sessionScratch string) bool {
+	if WithinSessionDirectory(root, sessionScratch) {
+		return WriteRootContainsControlPlane(root)
+	}
+	return ControlPlaneWriteDenied(root)
+}
+
+// SessionScratchOwner names the session scratch folder holding path, if any,
+// under the host's current state root.
+func SessionScratchOwner(path string) (scratch, folderName string, ok bool) {
+	state, err := configdir.Root()
+	if err != nil || strings.TrimSpace(state) == "" {
+		return "", "", false
+	}
+	return enginepaths.SessionScratchOwner(fspath.CanonicalPath(state), fspath.CanonicalPath(path))
 }
 
 // WithinSessionDirectory reports whether path lies in a session folder.
 func WithinSessionDirectory(path, directory string) bool {
-	root := filepath.Clean(strings.TrimSpace(directory))
 	p := filepath.Clean(strings.TrimSpace(path))
-	if root == "." || !filepath.IsAbs(root) || p == "." || !filepath.IsAbs(p) {
-		return false
-	}
-	return PathAtOrUnder(fspath.CanonicalPath(p), fspath.CanonicalPath(root))
+	return filepath.IsAbs(p) && withinCanonicalSessionDirectory(fspath.CanonicalPath(p), directory)
+}
+
+func withinCanonicalSessionDirectory(canonicalPath, directory string) bool {
+	root := filepath.Clean(strings.TrimSpace(directory))
+	return filepath.IsAbs(root) && PathAtOrUnder(canonicalPath, fspath.CanonicalPath(root))
 }
 
 // ControlPlaneReadDenied refuses active host reads outside managed workspaces.
@@ -141,12 +179,12 @@ func AttachedWriteRootRefused(root string) (refused bool, code string) {
 		return true, structuralCode
 	}
 	// Resolve aliases before comparing protected roots.
-	resolved := fspath.CanonicalPath(p)
-	if attachedWriteRootForbidden(resolved) {
+	return attachedCanonicalWriteRootRefused(fspath.CanonicalPath(p))
+}
+
+func attachedCanonicalWriteRootRefused(path string) (bool, string) {
+	if attachedWriteRootForbidden(path) {
 		return true, WriteRootCodeSecretStore
-	}
-	if writeRootContainsStateTree(resolved) {
-		return true, WriteRootCodeContainsState
 	}
 	return false, ""
 }
@@ -163,9 +201,6 @@ func GrantedWriteRootRefused(root string) (refused bool, code string) {
 	}
 	if ClassifyBlockedWrite(resolved).Kind != WriteSubjectOrdinary {
 		return true, WriteRootCodeSecretStore
-	}
-	if writeRootContainsStateTree(resolved) {
-		return true, WriteRootCodeContainsState
 	}
 	return false, ""
 }
