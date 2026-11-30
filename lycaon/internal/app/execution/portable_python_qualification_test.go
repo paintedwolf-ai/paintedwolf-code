@@ -87,6 +87,9 @@ func combinedTLSClient(srvs ...*httptest.Server) *http.Client {
 // that real staged distribution directly with zero test symlink helpers.
 func buildQualificationRuntime(t *testing.T, cfgDir string) (execution.Runtime, *settings.ApprovalStore) {
 	t.Helper()
+	if root := os.Getenv("PW_QUAL_ENGINE_ROOT"); root != "" {
+		t.Setenv(configlayout.EnvEngineRoot, root)
+	}
 	existingEngineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
 	hasStagedDist := existingEngineRoot != "" && fileExists(filepath.Join(existingEngineRoot, "portable-python", "image", "image-manifest.json"))
 	if !hasStagedDist {

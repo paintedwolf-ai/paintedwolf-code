@@ -404,6 +404,8 @@ type InvocationLocal struct {
 
 // InvocationEffects carries invocation results and observations.
 type InvocationEffects struct {
+	// ReportTerminalStop delivers a host stop alongside the owner's settled result.
+	ReportTerminalStop func(*toolrejection.ToolReject)
 	// CheckMutationProgress admits a reached project file creation or edit.
 	// Command programs install this at their native write boundary.
 	CheckMutationProgress func(context.Context, string, string) error
