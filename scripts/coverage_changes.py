@@ -224,7 +224,7 @@ def portable_python_coverage_runs(packages, targets, module):
         ("runtime", ("internal/pythonruntime", "internal/portablepython"),
          "^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation)"),
         ("installed", ("internal/app/execution", "test/contract/portablepython"),
-         "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13))"),
+         "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13|14))"),
     ]
     for name, paths, tests in recipes:
         binaries = {f"{module}/{path}" for path in paths} & packages.keys()
