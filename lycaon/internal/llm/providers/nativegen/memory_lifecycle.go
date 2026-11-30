@@ -150,7 +150,6 @@ func (p *Runtime) checkModelMemory(ctx context.Context) {
 		admitted:  true,
 	}
 	p.unload(ctx)
-	p.pressureSamples = 0
 	p.publishReadiness("idle", "retry")
 }
 

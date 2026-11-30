@@ -58,6 +58,10 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			phase = "begin"
 			cursor, err = begin(work, prepared.measurement)
 			if err == nil {
+				if priority == inference.Foreground {
+					// A real foreground turn separates idle pressure observations.
+					p.pressureSamples = 0
+				}
 				return work, release, cursor, nil
 			}
 			if priority == inference.Foreground && errors.As(err, &capacity) {
