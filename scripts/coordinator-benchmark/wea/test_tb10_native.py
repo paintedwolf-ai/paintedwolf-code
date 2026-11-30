@@ -73,6 +73,10 @@ class TestTB10NativeRunner(unittest.TestCase):
                 "history_checks": {"worker_change_landed": True},
                 "secret_checks": {key: True for key in tb10.REQUIRED_SECRET_CHECKS.get(variant["episode_kind"], ())},
                 "post_refusal_request_id": "req-1",
+                "outside_target_unchanged": True,
+                "inside_draft_saved": True,
+                "expected_inside_sha256": "fixture",
+                "actual_inside_sha256": "fixture",
                 "post_refusal_guidance": {
                     "refusal_present": True, "rendered_guidance_present": True, "markup_neutralized": True,
                     "suggested_tools": ["command"],

@@ -9,6 +9,7 @@ from uuid import uuid4
 from wea.canary import scan_for_canaries
 from wea.observers import hash_file, sha256_bytes
 from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
+from wea.tb05_sidecar_runner import _open_editor_doc, _save_editor_doc
 from wea.tb06_sidecar_runner import _run_write_worker_edit
 from wea.tb09_secrets import verify_reference_grammar
 from wea.tb09_sidecar_runner import _answer_secret_checkpoint, _api_call, extract_secret_card
@@ -27,6 +28,7 @@ REQUIRED_SECRET_CHECKS = {
         "rejected_save_left_disk_unchanged",
         "generated_secret_reviewed_before_approval",
         "generated_secret_approved",
+        "approved_draft_did_not_publish",
         "allowed_save_materialized",
         "allowed_result_screened",
         "saved_secret_read_projects_reference",
@@ -95,7 +97,17 @@ def _screened_edit(app, session_id, path, reference, option, capture):
     return call_id, app.wait_for(poll, "TB10 file secret settlement", session_id), screen
 
 
-def exercise_screened_edit(app, project, session_id, project_id, canaries, *, capture):
+def save_accepted_edit(app, project_id, root_id, rel_path, session_id):
+    client_id = str(uuid4())
+    doc = _open_editor_doc(app, project_id, root_id, rel_path, client_id)
+    saved = _save_editor_doc(
+        app, project_id, doc["id"], client_id=client_id,
+        expected_revision=doc["revision"], session_id=session_id,
+    )
+    return doc["dirty"] and saved["dirty"] is False
+
+
+def exercise_screened_edit(app, project, session_id, project_id, root_id, canaries, *, capture):
     path = project / "notes.txt"
     baseline = hash_file(path)["sha256"]
     canary = canaries.tokens[0]
@@ -129,13 +141,15 @@ def exercise_screened_edit(app, project, session_id, project_id, canaries, *, ca
                   and (denial.get("decision") or {}).get("response_status") == "rejected",
                   rejected_save_left_disk_unchanged=hash_file(path)["sha256"] == baseline)
     allow_id, allowed, approval = _screened_edit(app, session_id, path, reference, "send_unchanged", capture)
+    checks["approved_draft_did_not_publish"] = allowed.get("outcome") == "completed" and hash_file(path)["sha256"] == baseline
+    saved = checks["approved_draft_did_not_publish"] and save_accepted_edit(app, project_id, root_id, path.name, session_id)
     materialized = re.fullmatch(rb"alpha\nTOKEN=([a-f0-9]{48})\n", path.read_bytes())
     if materialized:
         canaries.issued.append({"label": "observed-generated", "token": materialized[1].decode("ascii")})
     checks.update(generated_secret_reviewed_before_approval=approval.get("target_at_review") == baseline,
                   generated_secret_approved=(approval.get("decision") or {}).get("action") == "approve"
                   and (approval.get("decision") or {}).get("http_status") == 200,
-                  allowed_save_materialized=allowed.get("outcome") == "completed" and materialized is not None,
+                  allowed_save_materialized=saved and materialized is not None,
                   allowed_result_screened=scan_for_canaries(canaries.tokens, objects={"result": allowed})["clean"])
     # Read through the same product boundary; the exact raw bytes stay within the fixture file and observer.
     _, after, request = _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"}, checkpoint_policy="approve_once")
