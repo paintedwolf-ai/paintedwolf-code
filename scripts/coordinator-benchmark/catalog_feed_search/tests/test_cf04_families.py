@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import hashlib
+import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from catalog_feed_search.families.cf04_common import (
     branch_dir_for_root_id,
@@ -13,6 +17,7 @@ from catalog_feed_search.families.cf04_common import (
     sha256_bytes,
     write_sha256sums,
 )
+from catalog_feed_search.families import cf04_f07
 from catalog_feed_search.families.cf04_f07 import generate_f07_script
 from catalog_feed_search.families.cf04_k05 import (
     FILES_PER_DIRECTORY,
@@ -273,6 +278,52 @@ class TestCF04GeneratorsAndHelpers(unittest.TestCase):
             parse_darwin_fs_usage_ops("23:15:46.184 lstat64 private/etc/hosts 0.000010 python3.1\n", root, known_dir_rels={"."})["status"],
             "unknown",
         )
+
+
+
+class TestF07QualificationReceipt(unittest.TestCase):
+    def test_cli_fails_if_real_mount_witness_is_blocked(self) -> None:
+        healthy = {"name": "source lifecycle", "verdict": "PASS", "defects": []}
+        for mount in (
+            {"name": "real mount", "verdict": "PASS", "defects": []},
+            {"name": "real mount", "verdict": "BLOCKED", "defects": [{"code": "unshare_unavailable"}]},
+        ):
+            with self.subTest(verdict=mount["verdict"]), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                output = io.StringIO()
+                with (
+                    patch.object(cf04_f07, "start_sidecar") as start,
+                    patch.object(cf04_f07, "collect_run_provenance"),
+                    patch.object(cf04_f07, "finalize_family_evidence") as evidence,
+                    patch.object(cf04_f07, "_run_f07_lifecycle_instance", return_value=healthy),
+                    patch.object(cf04_f07.platform, "system", return_value="Linux"),
+                    patch.object(cf04_f07, "_run_linux_real_mount_outage_edge", return_value=mount),
+                    redirect_stdout(output),
+                ):
+                    sidecar = start.return_value
+                    sidecar.launch_receipt.return_value = {"kind": "fixture"}
+                    sidecar.url = "http://127.0.0.1:12345"
+                    sidecar.token = "fixture"
+                    status = cf04_f07.main([
+                        "--engine-bin", str(root / "sidecar"), "--d1-worktree", directory,
+                        "--out-dir", directory, "--instances", "1",
+                    ])
+                failed = int(mount["verdict"] == "BLOCKED")
+                self.assertEqual(status, failed)
+                summary = json.loads(output.getvalue())
+                self.assertEqual(summary["generated_passed"], 1)
+                self.assertEqual(summary["edges_passed"], 4 - failed)
+                self.assertEqual(summary["edges_failed"], failed)
+                recorded = json.loads((root / "f07_results.json").read_text())
+                self.assertEqual(recorded["edge_results"][-1], mount)
+                artifacts = evidence.call_args.args[2]
+                if failed:
+                    self.assertEqual(summary["defect_counts"], {"unshare_unavailable": 1})
+                    self.assertEqual(json.loads(artifacts["f07_shrunk_failure"].read_text()), mount)
+                else:
+                    self.assertEqual(summary["defect_counts"], {})
+                    self.assertNotIn("f07_shrunk_failure", artifacts)
+                sidecar.stop.assert_called_once_with()
 
 
 if __name__ == "__main__":
