@@ -136,12 +136,10 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string) e
 		return err
 	}
 	p.loaded = &loadedProcess{process: child, model: model, sampling: loaded.Sampling}
-	if runtime.Backend == "mlx" {
-		p.catalogAdmission.Store(&catalogAdmission{
-			selection: modelstore.Selection{Model: lease.Manifest.Model, Device: lease.Manifest.Device, Revision: lease.Manifest.Revision},
-			window:    loaded.ContextTokens,
-		})
-	}
+	p.catalogAdmission.Store(&catalogAdmission{
+		selection: modelstore.Selection{Model: lease.Manifest.Model, Device: lease.Manifest.Device, Revision: lease.Manifest.Revision},
+		window:    loaded.ContextTokens,
+	})
 	p.parked = nil
 	return nil
 }

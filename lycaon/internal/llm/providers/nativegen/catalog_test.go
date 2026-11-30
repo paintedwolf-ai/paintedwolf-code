@@ -18,6 +18,12 @@ func TestDiscoveryUsesAdmittedContextAndRetainsRuntime(t *testing.T) {
 	if provider.Profile().Discovery != providerprofile.DiscoveryNativeGeneration {
 		t.Fatal("native provider selected network discovery")
 	}
+	cold, err := runtime.DiscoverModels(t.Context())
+	testutil.FailErr(t, "discover cold revision", err)
+	if len(cold) != 1 || cold[0].ContextLengthSource != "native-configured-limit" || runtime.generation != 0 {
+		t.Fatalf("cold catalog changed runtime: %+v, generation=%d", cold, runtime.generation)
+	}
+	testutil.FailErr(t, "explicitly load selected model", runtime.WarmSelected(t.Context()))
 	for range 2 {
 		entries, err := runtime.DiscoverModels(t.Context())
 		if err != nil {
