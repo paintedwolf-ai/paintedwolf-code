@@ -72,51 +72,11 @@ type catalogAdmission struct {
 	window    int
 }
 
-// DiscoverModels advertises the selected installed MLX revision without competing
-// for the GPU. Other backends report successfully admitted models.
+// DiscoverModels reads the installed revision without occupying the runtime gate.
 func (p *Runtime) DiscoverModels(ctx context.Context) ([]modelinfo.Entry, error) {
 	if p == nil {
 		return nil, errors.New("native generation: host runtime is unavailable")
 	}
-	if p.config.Backend == "mlx" {
-		return p.discoverInstalledMLX(ctx)
-	}
-	ctx, release, err := p.acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	if p.config.ModelStore == nil {
-		return nil, errors.New("native generation: model store is unavailable")
-	}
-	selection, err := p.config.ModelStore.Selection()
-	if err != nil {
-		return nil, err
-	}
-	if selection.Model == "" || selection.Device != p.config.Backend || !KnownModel(selection.Model) {
-		return nil, nil
-	}
-	switch {
-	case p.deferred != nil && sameSelection(p.deferred.selection, selection):
-		return nil, nil
-	case p.parked != nil && sameSelection(p.parked.selection, selection):
-		// Catalog reads must not undo cancellation or reclaim yielded memory.
-		if !p.parked.admitted {
-			return nil, nil
-		}
-	default:
-		if err := p.ensureLoaded(ctx, selection.Model); err != nil {
-			return nil, err
-		}
-	}
-	entry := DefaultModelEntry()
-	entry.ID = selection.Model
-	entry.ContextLength = p.ContextWindow()
-	entry.ContextLengthSource = "native-runtime"
-	return []modelinfo.Entry{entry}, nil
-}
-
-func (p *Runtime) discoverInstalledMLX(ctx context.Context) ([]modelinfo.Entry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
