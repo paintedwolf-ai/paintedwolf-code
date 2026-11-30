@@ -105,6 +105,24 @@ class WatchStorageControls(unittest.TestCase):
                 untouched = db.execute("SELECT status FROM prompt_submissions WHERE session_id='other'").fetchone()
                 self.assertEqual(untouched, ("running",))
 
+    def test_cold_restart_delivery_accepts_coalescing_and_requires_the_explicit_match_once(self):
+        row = {"delivery_id": "receipt", "watch_ids_json": '["derived", "explicit"]'}
+        for match_ids, qualified in (
+            (["derived-match", "explicit-match"], True),
+            (["derived-match"], False),
+            (["explicit-match", "explicit-match"], False),
+        ):
+            with self.subTest(match_ids=match_ids):
+                checks, errors = {}, []
+                delivery = {**row, "match_ids_json": json.dumps(match_ids)}
+                suite_ww06._check_cold_restart_delivery(
+                    [delivery], "receipt", "explicit", "explicit-match", checks, errors,
+                )
+                self.assertEqual(checks["committed_delivery_count"], 1)
+                self.assertTrue(checks["receipt_correlated_to_sqlite_delivery"])
+                self.assertEqual(checks["sqlite_delivery_contains_match"], qualified)
+                self.assertEqual(not errors, qualified)
+
     def test_standing_watch_audit_scopes_rows_and_orders_restarted_runs(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "store.db"

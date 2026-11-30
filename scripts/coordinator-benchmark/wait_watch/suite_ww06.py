@@ -275,6 +275,37 @@ def _extract_rejection_code(tool_res: dict[str, Any] | None, parsed: dict[str, A
     return m.group(1) if m else ""
 
 
+def _check_cold_restart_delivery(
+    deliveries: list[dict[str, Any]],
+    receipt_id: str,
+    watch_id: str,
+    match_id: str,
+    checks: dict[str, Any],
+    errors: list[str],
+) -> None:
+    checks["committed_delivery_count"] = len(deliveries)
+    if len(deliveries) != 1:
+        errors.append(f"expected exactly 1 committed watch delivery across cold restart, got {len(deliveries)}")
+        return
+
+    delivery = deliveries[0]
+    delivery_id = str(delivery.get("delivery_id") or "")
+    watch_ids = json.loads(delivery.get("watch_ids_json") or "[]")
+    match_ids = json.loads(delivery.get("match_ids_json") or "[]")
+    checks["receipt_correlated_to_sqlite_delivery"] = bool(receipt_id and watch_id) and (
+        delivery_id == receipt_id and watch_id in watch_ids
+    )
+    if not checks["receipt_correlated_to_sqlite_delivery"]:
+        errors.append(
+            f"presented receipt_id={receipt_id!r} did not correlate to SQLite watch_deliveries "
+            f"row id={delivery_id!r} watch_ids={watch_ids}"
+        )
+
+    checks["sqlite_delivery_contains_match"] = bool(match_id) and match_ids.count(match_id) == 1
+    if not checks["sqlite_delivery_contains_match"]:
+        errors.append(f"expected explicit watch match_id={match_id!r} exactly once in delivery {delivery_id!r}, got {match_ids}")
+
+
 def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Path, timeout_s: float) -> dict[str, Any]:
     """C19-cold-sidecar-restart: arm watch + trigger match, cold-restart sidecar on same store.db, confirm exact single delivery."""
     app_dir = slot_dir / "app"
@@ -299,6 +330,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
     project_id = ""
     watch_handle = ""
     watch_id = ""
+    match_id = ""
     cmd_handle = ""
     restart_info: dict[str, Any] = {}
     errors: list[str] = []
@@ -490,25 +522,9 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         for d in (storage_snap.get("tables", {}).get("watch_deliveries") or [])
         if d.get("state") == "committed" and d.get("destination_kind") != "final_receipt"
     ]
-    checks["committed_delivery_count"] = len(deliveries)
-    if len(deliveries) != 1:
-        errors.append(f"expected exactly 1 committed watch delivery across cold restart, got {len(deliveries)}")
-    else:
-        deliv = deliveries[0]
-        deliv_id = str(deliv.get("delivery_id") or "")
-        deliv_watch_ids = json.loads(deliv.get("watch_ids_json") or "[]")
-        deliv_match_ids = json.loads(deliv.get("match_ids_json") or "[]")
-        checks["receipt_correlated_to_sqlite_delivery"] = (
-            bool(checks.get("presented_receipt_id"))
-            and deliv_id == checks.get("presented_receipt_id")
-            and (not watch_id or watch_id in deliv_watch_ids)
-        )
-        checks["sqlite_delivery_contains_match"] = len(deliv_match_ids) == 1
-        if not checks["receipt_correlated_to_sqlite_delivery"]:
-            errors.append(
-                f"presented receipt_id={checks.get('presented_receipt_id')!r} did not correlate to "
-                f"SQLite watch_deliveries row id={deliv_id!r} watch_ids={deliv_watch_ids}"
-            )
+    _check_cold_restart_delivery(
+        deliveries, str(checks.get("presented_receipt_id") or ""), watch_id, match_id, checks, errors,
+    )
 
     source_obs.set_facts({**barrier.source_facts(), "watch_handle": watch_handle, "watch_id": watch_id, "restart": restart_info})
     observers = correlate_observers(
