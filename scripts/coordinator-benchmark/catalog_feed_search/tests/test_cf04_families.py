@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from catalog_feed_search.families.cf04_common import (
     branch_dir_for_root_id,
@@ -113,6 +113,74 @@ class TestF07RefinedEvidence(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(saved["f07_2_mountinfo_unmount"]["verdict"], "BLOCKED")
         finalize.assert_called_once()
+
+
+class TestF07LifecycleEvidence(unittest.TestCase):
+    def test_watcher_lifecycle_moves_bytes_and_detaches_only_the_attributed_root(self) -> None:
+        for defect in (None, "no attributed second root", "stale root identity", "missing write frame"):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                root = work / "root0"
+                second = work / "root1-3"
+                driver = object()
+                client = Mock(driver=driver)
+                client.create_project.return_value = {"id": "project", "roots": [{"id": "root0"}]}
+                client.attach_root.return_value = SimpleNamespace(status=201, json_body={"roots": [
+                    {"id": "root1", "path": str(work / "other" if defect == "no attributed second root" else second)},
+                ]})
+                client.detach_root.return_value = SimpleNamespace(status=204)
+                root_rows = [{"id": "root0", "watch": {"state": "live"}}]
+                second_rows = root_rows + [{"id": "root1", "watch": {"state": "live"}}]
+                workspace = {"roots": [{"id": "new", "watch": {"state": "live"}}]} if defect == "stale root identity" else {"roots": root_rows}
+                client.get_source_workspace.side_effect = [SimpleNamespace(status=200, json_body=workspace),
+                                                           SimpleNamespace(status=200, json_body={"roots": root_rows})]
+
+                def read(_project_id, root_id, path):
+                    self.assertEqual((root_id, path), ("root0", "main.txt"))
+                    file = root / path
+                    if not file.exists():
+                        self.assertTrue((work / "root0-moved-2" / path).is_file())
+                        return SimpleNamespace(status=404, json_body={})
+                    return SimpleNamespace(status=200, json_body={"sha256": sha256_bytes(file.read_bytes())})
+
+                def browse(_project_id, root_id, path):
+                    self.assertEqual((root_id, path), ("root0", "."))
+                    self.assertFalse(root.exists())
+                    return SimpleNamespace(status=404)
+
+                def frames(predicate, *, max_wait_s):
+                    self.assertEqual(max_wait_s, 8.0)
+                    self.assertEqual((root / "edit_1.txt").read_bytes(), b"edit-1\n")
+                    change_path = "different.txt" if defect == "missing write frame" else "./edit_1.txt"
+                    observed = [{"topic": "source_changed", "data": {"changes": [{"path": change_path}]}}]
+                    return observed, predicate(observed)
+
+                client.get_source_file.side_effect = read
+                client.browse_dir.side_effect = browse
+                subscriber = Mock()
+                subscriber.wait_ready.return_value = True
+                subscriber.wait_for_frames.side_effect = frames
+                with patch.object(cf04_f07, "LiveSSESubscriber", return_value=subscriber), \
+                        patch.object(cf04_f07, "count_linux_inotify_watches", side_effect=[0, 1, 1, 3, 1]), \
+                        patch.object(cf04_f07, "wait_catalog_settled") as settled, \
+                        patch.object(cf04_f07, "wait_root_watch_state",
+                                     side_effect=[(True, {"roots": root_rows}), (True, {"roots": second_rows})]):
+                    report = cf04_f07._run_f07_lifecycle_instance(
+                        client, 123, "http://127.0.0.1", "fixture", work, name="controlled",
+                        selector={"seed": "fixed"}, steps=("attach", "write_observe", "move_away_and_back", "attach_second_then_detach"),
+                    )
+                self.assertEqual(report["verdict"], "PASS" if defect is None else "DEFECT")
+                self.assertEqual((root / "main.txt").read_bytes(), b"f07-controlled-initial\n")
+                self.assertEqual(report["step_logs"][2]["read_during_status"], 404)
+                self.assertEqual(report["step_logs"][2]["read_after_status"], 200)
+                subscriber.close.assert_called_once()
+                client.delete_project_async.assert_called_once()
+                settled.assert_called_once()
+                if defect == "no attributed second root":
+                    client.detach_root.assert_not_called()
+                    self.assertEqual(report["defects"][-1]["code"], "second_root_not_attributed")
+                else:
+                    client.detach_root.assert_called_once_with("project", "root1", force=True)
 
 
 class TestCF04GeneratorsAndHelpers(unittest.TestCase):

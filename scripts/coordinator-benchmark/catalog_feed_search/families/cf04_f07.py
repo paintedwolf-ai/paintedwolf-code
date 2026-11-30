@@ -122,11 +122,13 @@ def _run_f07_lifecycle_instance(
         elif step == "write_observe":
             sub = LiveSSESubscriber(sidecar_url, sidecar_token, project_id=project_id, client_id=f"f07-{name}-{s_idx}")
             sub.start()
-            ready = sub.wait_ready(max_wait_s=5.0)
-            rel = f"edit_{s_idx}.txt"
-            (root0 / rel).write_bytes(f"edit-{s_idx}\n".encode("utf-8"))
-            observed, frame_count = _wait_sse_path(sub, rel, max_wait_s=8.0)
-            sub.close()
+            try:
+                ready = sub.wait_ready(max_wait_s=5.0)
+                rel = f"edit_{s_idx}.txt"
+                (root0 / rel).write_bytes(f"edit-{s_idx}\n".encode("utf-8"))
+                observed, frame_count = _wait_sse_path(sub, rel, max_wait_s=8.0)
+            finally:
+                sub.close()
             step_logs.append({"step": step, "sse_ready": ready, "observed": observed, "frame_count": frame_count})
             if not ready or not observed:
                 defects.append({"code": "watcher_missed_write", "step_idx": s_idx, "path": rel, "sse_ready": ready})
@@ -195,7 +197,10 @@ def _run_f07_lifecycle_instance(
             root1_id = ""
             for r in att.json_body.get("roots") or []:
                 if isinstance(r, dict) and str(Path(str(r.get("path") or "")).resolve()) == str(root1.resolve()):
-                    root1_id = str(r["id"])
+                    root1_id = str(r.get("id") or "")
+            if not root1_id:
+                defects.append({"code": "second_root_not_attributed", "status": att.status})
+                continue
             bound1, ws1 = wait_root_watch_state(client, project_id, root1_id, {"live", "partial"}, max_wait_s=10.0)
             w_attached = count_linux_inotify_watches(sidecar_pid)
             sum_attached = count_workspace_live_watchers(ws1)
