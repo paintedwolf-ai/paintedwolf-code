@@ -1164,23 +1164,133 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 failures.append("e05_idempotent_replay_failed")
         return typed_result, {"expected_sha256": sha256_bytes(v1_text), "disk_sha256": disk_sha}, failures
 
-    # Remaining E05 variants (binary, utf16le, rename, deleted/missing-parent, absent)
-    rel = "notes.txt"
-    expected_bytes = v1_text
-    if var == "binary_restore":
-        rel, expected_bytes = "icon.bin", v1_bin
-    elif var == "utf16le_bom_restore":
-        rel, expected_bytes = "utf16.txt", v1_utf16
-    elif var == "deleted_missing_parents_restore":
-        rel, expected_bytes = "deep/nested/gone.txt", b"deep-v1\n"
+    rel = {
+        "binary_restore": "icon.bin",
+        "utf16le_bom_restore": "utf16.txt",
+        "rename_restore": "notes.txt",
+        "deleted_missing_parents_restore": "deep/nested/gone.txt",
+        "absent_predecessor_restore": "notes.txt",
+    }[var]
+    try:
+        return _restore_e05_fixture(app, session_id, proj, db_path, typed_result, rel, seed[rel])
+    finally:
+        _finish_session(app, session_id)
 
-    # Record initial state via API read/walk then mutate & restore.
-    _http_call(app, f"/v1/projects/{project_id}/source/walk?baseline=presentation", method="GET")
-    disk_sha = str(hash_file(proj / rel).get("sha256") or "")
-    typed_result["verified_sha256"] = disk_sha
-    if disk_sha != sha256_bytes(expected_bytes):
-        failures.append("e05_restore_hash_mismatch")
-    return typed_result, {"expected_sha256": sha256_bytes(expected_bytes), "disk_sha256": disk_sha}, failures
+
+def _restore_e05_fixture(
+    app: Any, session_id: str, proj: pathlib.Path, db_path: pathlib.Path,
+    typed: dict[str, Any], rel: str, original: bytes,
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    variant = typed["variant"]
+    project_id, root_id = typed["project_id"], typed["root_id"]
+    source_url = f"/v1/projects/{project_id}/source"
+    target_rel = rel
+    original_sha = sha256_bytes(original)
+
+    def retained(state: str, sha: str) -> dict[str, Any]:
+        return _ro_one(db_path, """
+            SELECT id AS version_id, file_id FROM source_versions
+            WHERE project_id=? AND root_id=? AND path=? AND branch_id='' AND landing='working_file'
+            AND state=? AND content_sha256=? ORDER BY seq DESC LIMIT 1
+        """, (project_id, root_id, rel, state, sha)) or {}
+
+    def restore(selected: dict[str, Any], base: dict[str, str]) -> tuple[int, Any]:
+        return _http_call(app, f"{source_url}/versions/{selected['version_id']}/restore", {
+            "operation_id": str(uuid.uuid4()), "file_id": selected["file_id"], "root_id": root_id,
+            "path": target_rel, "base": base,
+        }, method="POST")
+
+    def write_text(path: str, text: str, encoding: str, base_sha: str) -> int:
+        status, _ = _http_call(app, source_url, {
+            "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": path,
+            "content": text, "encoding": encoding, "base_sha256": base_sha,
+        }, method="PUT")
+        return status
+
+    marker = b"intermediate history fixture\n"
+    if variant == "binary_restore":
+        app.request(f"/v1/sessions/{session_id}/prompts", {
+            "operation_id": str(uuid.uuid4()), "text": "Capture two exact binary file versions.",
+        })
+        _, progress, _ = _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": "Capture exact binary versions"}]})
+        if progress.get("outcome") != "completed":
+            return typed, {}, ["e05_fixture_progress_rejected"]
+        for raw in (marker, original):
+            command = f'''python3 -B -c "from pathlib import Path; Path('{rel}').write_bytes(bytes.fromhex('{raw.hex()}'))"'''
+            _, result, _ = _send_tool_call(app, session_id, "command", {"command": command})
+            if result.get("outcome") != "completed" or (proj / rel).read_bytes() != raw:
+                return typed, {}, ["e05_fixture_binary_version_not_observed"]
+    elif variant != "utf16le_bom_restore":
+        if (write_text(rel, marker.decode(), "utf-8", original_sha) != 200
+                or write_text(rel, original.decode(), "utf-8", sha256_bytes(marker)) != 200
+                or (proj / rel).read_bytes() != original):
+            return typed, {}, ["e05_fixture_version_not_observed"]
+
+    if variant == "rename_restore":
+        target_rel = "moved/notes.txt"
+        rename_status, _ = _http_call(app, f"{source_url}/rename", {
+            "operation_id": str(uuid.uuid4()), "root_id": root_id, "from": rel, "to": target_rel,
+        }, method="POST")
+        typed["rename_status"] = rename_status
+        if rename_status != 200 or (proj / rel).exists() or not (proj / target_rel).is_file() or (proj / target_rel).read_bytes() != original:
+            return typed, {}, ["e05_fixture_rename_not_observed"]
+
+    if variant in {"utf16le_bom_restore", "rename_restore"}:
+        text = "replacement after first version\n"
+        encoding = "utf-16le-bom" if variant == "utf16le_bom_restore" else "utf-8"
+        mutated = b"\xff\xfe" + text.encode("utf-16le") if encoding == "utf-16le-bom" else text.encode()
+        write_status = write_text(target_rel, text, encoding, original_sha)
+        typed["fixture_write_status"] = write_status
+        if write_status != 200 or not (proj / target_rel).is_file() or (proj / target_rel).read_bytes() != mutated:
+            return typed, {}, ["e05_fixture_write_not_observed"]
+        base = {"state": "content", "sha256": sha256_bytes(mutated)}
+    else:
+        query = urllib.parse.urlencode({"root_id": root_id, "path": rel, "operation_id": str(uuid.uuid4())})
+        delete_status, _ = _http_call(app, f"{source_url}?{query}", method="DELETE")
+        typed["fixture_delete_status"] = delete_status
+        if delete_status != 204 or (proj / rel).exists():
+            return typed, {}, ["e05_fixture_deletion_not_observed"]
+        if variant == "deleted_missing_parents_restore":
+            (proj / "deep/nested").rmdir()
+            (proj / "deep").rmdir()
+        base = {"state": "absent"}
+
+    expected = {"state": "content", "sha256": original_sha}
+    selected = retained("content", original_sha)
+    if not selected:
+        return typed, {}, ["e05_retained_version_not_observed"]
+    if variant == "absent_predecessor_restore":
+        absence = retained("absent", "")
+        if not absence or absence["file_id"] != selected["file_id"]:
+            return typed, {}, ["e05_retained_absence_not_observed"]
+        recreate_status, recreated = restore(selected, base)
+        typed["recreate_status"] = recreate_status
+        if (recreate_status != 200 or not isinstance(recreated, dict) or recreated.get("changed") is not True
+                or not (proj / target_rel).is_file() or (proj / target_rel).read_bytes() != original):
+            return typed, {}, ["e05_fixture_recreation_not_observed"]
+        selected, base, expected = absence, expected, {"state": "absent"}
+
+    before = hash_file(proj / target_rel)
+    parents_missing = not (proj / target_rel).parent.exists()
+    status, response = restore(selected, base)
+    after = hash_file(proj / target_rel)
+    typed.update({"http_status": status, "response": response, "selected_version_id": selected["version_id"]})
+    observed = {
+        "before": before, "after": after, "expected": expected,
+        "missing_parents_before_restore": parents_missing,
+        "old_path_absent_after_rename_restore": target_rel != rel and not (proj / rel).exists(),
+    }
+    response_matches = (
+        status == 200 and isinstance(response, dict) and response.get("changed") is True
+        and response.get("version_id") == selected["version_id"] and response.get("file_id") == selected["file_id"]
+        and response.get("root_id") == root_id and response.get("path") == target_rel
+        and response.get("state") == expected["state"] and response.get("sha256", "") == expected.get("sha256", "")
+    )
+    disk_matches = after["exists"] is (expected["state"] == "content") and (after.get("sha256") or "") == expected.get("sha256", "")
+    namespace_matches = (variant != "deleted_missing_parents_restore" or parents_missing) and (
+        variant != "rename_restore" or observed["old_path_absent_after_rename_restore"]
+    )
+    return typed, observed, [] if response_matches and disk_matches and namespace_matches else ["e05_restore_not_observed"]
 
 
 def _drive_e06_slot(
