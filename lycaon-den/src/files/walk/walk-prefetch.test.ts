@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { SourceWalkResponse } from "../../api/types.ts";
 import { loadWalk, resetWalkLoadsForTests } from "./walk-loader.ts";
+import { gitReviewStep } from "../review/git-review-fixtures.ts";
 import { prepareWalk, resetWalkPrefetchForTests } from "./walk-prefetch.ts";
 
 beforeEach(() => { resetWalkPrefetchForTests(); resetWalkLoadsForTests(); });
@@ -33,4 +34,17 @@ it("replaces obsolete queued entry targets for the same project", async () => {
   release(empty);
   await vi.waitFor(() => expect(listProjectSourceWalk).toHaveBeenCalledTimes(3));
   expect(listProjectSourceWalk.mock.calls[2]?.[1].sessionId).toBe("latest");
+});
+
+
+it("does not prefetch a movement with no destination", async () => {
+  const step = gitReviewStep();
+  const change = { ...step.change, from_commit: "", to_commit: "" };
+  const listProjectSourceWalk = vi.fn().mockResolvedValue({ ...empty, git_changes: [change] });
+  const getProjectSourceGitReview = vi.fn();
+  const client = stubClient({ listProjectSourceWalk, getProjectSourceGitReview });
+  prepareWalk(client, "p", "s1");
+  await loadWalk(client, "p", "s1");
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
+  expect(getProjectSourceGitReview).not.toHaveBeenCalled();
 });
