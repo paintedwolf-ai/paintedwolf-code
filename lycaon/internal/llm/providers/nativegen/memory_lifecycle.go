@@ -133,7 +133,19 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			release()
 			return nil, nil, nil, fmt.Errorf("%w: need %d tokens, supported window %d", ErrContextCapacityExceeded, minimum, p.config.ContextLimit)
 		}
-		err = p.ensureWindow(work, model, "", minimum, prepared.selection.Revision)
+		var warning *warningEnvelope
+		if priority == inference.Foreground {
+			warning = p.warningFor(prepared.artifact, minimum)
+		}
+		err = p.ensureWindow(work, model, "", minimum, prepared.artifact, warning)
+		if err == nil && p.loaded.process.beforeGrowth != nil {
+			child := p.loaded.process
+			err = child.beforeGrowth(child.memory, priority)
+			if err != nil && priority == inference.Foreground {
+				// Release our idle weights and prefix before waiting for competing work.
+				p.unload(work)
+			}
+		}
 		if err == nil {
 			if timing != nil {
 				timing.loaded = time.Now()
@@ -152,7 +164,7 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if deadline.IsZero() {
 			deadline = time.Now().Add(foregroundMemoryWait)
 		}
-		if err := p.waitForLiveMemory(ctx, prepared.selection, capacity.required, deadline); err != nil {
+		if err := p.waitForLiveMemory(ctx, prepared.selection, capacity.required, deadline, warning); err != nil {
 			if errors.Is(err, ErrMemoryPressureTimeout) {
 				p.readiness.CompareAndSwap(state, &Readiness{State: "insufficient_memory", Action: "retry", Detail: err.Error()})
 			} else {
@@ -169,7 +181,7 @@ var ErrMemoryPressureTimeout = errors.New("native generation: memory is still bu
 var ErrSelectionChanged = errors.New("native generation: model selection changed while waiting for memory")
 var ErrMemoryProbe = errors.New("native generation: macOS memory headroom is unavailable")
 
-func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, required uint64, deadline time.Time) error {
+func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, required uint64, deadline time.Time, warning *warningEnvelope) error {
 	ticks := time.NewTicker(memoryCheckInterval)
 	defer ticks.Stop()
 	timer := time.NewTimer(time.Until(deadline))
@@ -190,7 +202,7 @@ func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Se
 			if !sameSelection(current, selection) {
 				return ErrSelectionChanged
 			}
-			available, err := p.liveLoadBudget()
+			available, _, err := p.loadBudget(warning, 0)
 			if errors.Is(err, ErrMemoryProbe) {
 				return err
 			}

@@ -27,6 +27,10 @@ func (p *Runtime) preflight(ctx context.Context, model string, render renderRequ
 	}
 	defer lease.Release()
 	selection := modelstore.Selection{Model: model, Revision: lease.Manifest.Revision, Device: p.config.Backend}
+	artifact, err := runtimeArtifactID(lease.Manifest)
+	if err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(render)
 	if err != nil {
 		return nil, err
@@ -35,7 +39,7 @@ func (p *Runtime) preflight(ctx context.Context, model string, render renderRequ
 		return nil, errors.New("native generation: render request exceeds its bound")
 	}
 	key := sha256.Sum256(body)
-	if cached := p.prepared; cached != nil && cached.key == key && sameSelection(cached.selection, selection) && cached.generation == p.generation {
+	if cached := p.prepared; cached != nil && cached.artifact == artifact && cached.key == key && sameSelection(cached.selection, selection) && cached.generation == p.generation {
 		return cached, nil
 	}
 	var measured measuredResult
@@ -59,7 +63,7 @@ func (p *Runtime) preflight(ctx context.Context, model string, render renderRequ
 	if err != nil {
 		return nil, err
 	}
-	p.prepared = &preparedPrompt{selection: selection, key: key, generation: p.generation, measurement: measured}
+	p.prepared = &preparedPrompt{artifact: artifact, selection: selection, key: key, generation: p.generation, measurement: measured}
 	return p.prepared, nil
 }
 

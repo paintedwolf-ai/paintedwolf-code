@@ -18,6 +18,7 @@ type measuredResult struct {
 }
 
 type preparedPrompt struct {
+	artifact    string
 	selection   modelstore.Selection
 	key         [32]byte
 	generation  uint64

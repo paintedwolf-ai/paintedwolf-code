@@ -8,14 +8,18 @@ import (
 	"github.com/lycaon/lycaon/internal/inference"
 )
 
-func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64, requested int) (command, error) {
+func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64, requested int, warning *warningEnvelope, underWarning bool) (command, error) {
 	minimum := min(4096, p.config.ContextLimit)
 	limits := command{Method: "inspect", ContextTokens: p.config.ContextLimit, PrefillChunk: p.config.PrefillChunk}
-	if requested > p.config.ContextLimit {
+	if underWarning && warning != nil {
+		limits.ContextTokens = min(limits.ContextTokens, warning.MaxContext)
+	}
+	highest := limits.ContextTokens
+	if requested > highest {
 		return command{}, ErrContextCapacityExceeded
 	}
-	minimum = max(minimum, requested)
-	low, high := (minimum+255)/256, (p.config.ContextLimit-1)/256
+	minimum = min(highest, max(minimum, requested))
+	low, high := (minimum+255)/256, (highest-1)/256
 	var selected command
 	var selectedPlan resourcePlan
 	var minimumLiveBytes uint64
@@ -38,18 +42,18 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 		}
 		if fits {
 			selected, selectedPlan = limits, plan
-			if limits.ContextTokens == p.config.ContextLimit {
+			if limits.ContextTokens == highest {
 				break
 			}
 			low = limits.ContextTokens/256 + 1
-		} else if limits.ContextTokens != p.config.ContextLimit {
+		} else if limits.ContextTokens != highest {
 			high = limits.ContextTokens/256 - 1
 		}
-		if low > high || p.config.ContextLimit <= minimum {
+		if low > high || highest <= minimum {
 			break
 		}
 		// Cache reservations increase monotonically in 256-token blocks.
-		if requested > 0 && limits.ContextTokens == p.config.ContextLimit {
+		if requested > 0 && limits.ContextTokens == highest {
 			// A cold generation only needs this request's rounded window.
 			limits.ContextTokens = low * 256
 			high = low
@@ -66,9 +70,19 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 	if err := reserveLoaded(child, &p.config, selectedPlan); err != nil {
 		return command{}, err
 	}
-	child.beforeLoad = func() error { return p.checkLiveMemory(selectedPlan) }
+	if warning != nil && selected.ContextTokens > warning.MaxContext {
+		warning = nil
+	}
+	child.beforeLoad = func() error { return p.checkLiveMemory(selectedPlan, warning) }
 	if p.config.Backend == "mlx" {
-		child.beforeGrowth = func(m memoryObservation) error { return p.checkGrowth(selectedPlan, m) }
+		growthEnvelope := p.warningForArtifact(child, selected.ContextTokens)
+		child.beforeGrowth = func(m memoryObservation, priority inference.Priority) error {
+			allowed := growthEnvelope
+			if priority != inference.Foreground {
+				allowed = nil
+			}
+			return p.checkGrowth(selectedPlan, m, allowed)
+		}
 	}
 	selected.Method = "load"
 	selected.DeviceBudgetBytes, selected.HostBudgetBytes = selectedPlan.DeviceReservationBytes, selectedPlan.HostReservationBytes
@@ -104,25 +118,43 @@ func (plan resourcePlan) fitsLiveBudget(available uint64) bool {
 }
 
 func (p *Runtime) liveLoadBudget() (uint64, error) {
+	available, _, err := p.loadBudget(nil, 0)
+	return available, err
+}
+
+func (p *Runtime) loadBudget(warning *warningEnvelope, resident uint64) (uint64, bool, error) {
 	sample := p.config.SystemMemory
 	if !p.config.UnifiedMemory || (sample == nil && p.config.Backend != "mlx") {
-		return math.MaxUint64, nil
+		return math.MaxUint64, false, nil
 	}
 	if sample == nil {
 		sample = inference.ReadLiveMemory
 	}
 	memory, err := sample()
 	if err != nil || memory.AvailableBytes > p.config.PhysicalBytes {
-		return 0, errors.Join(inference.ErrCapacity, ErrMemoryProbe)
+		return 0, false, errors.Join(inference.ErrCapacity, ErrMemoryProbe)
 	}
-	if memory.Pressure != inference.PressureNormal {
-		return 0, &liveLoadError{reason: "macOS is under memory pressure"}
+	margin := uint64(liveLoadHeadroomBytes)
+	switch memory.Pressure {
+	case inference.PressureNormal:
+	case inference.PressureWarning:
+		if warning == nil {
+			return 0, true, &liveLoadError{reason: "macOS is under memory pressure"}
+		}
+		margin = max(margin, warning.MarginBytes)
+		available := memory.AvailableBytes - min(memory.AvailableBytes, margin)
+		required := warning.PeakBytes - min(warning.PeakBytes, resident)
+		if required > available {
+			return 0, true, &liveLoadError{reason: "macOS warning headroom is below the measured peak", required: required}
+		}
+	default:
+		return 0, false, &liveLoadError{reason: "macOS is under critical memory pressure"}
 	}
-	return memory.AvailableBytes - min(memory.AvailableBytes, liveLoadHeadroomBytes), nil
+	return memory.AvailableBytes - min(memory.AvailableBytes, margin), memory.Pressure == inference.PressureWarning, nil
 }
 
-func (p *Runtime) checkLiveMemory(plan resourcePlan) error {
-	available, err := p.liveLoadBudget()
+func (p *Runtime) checkLiveMemory(plan resourcePlan, warning *warningEnvelope) error {
+	available, _, err := p.loadBudget(warning, 0)
 	if err != nil {
 		return err
 	}
