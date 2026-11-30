@@ -29,7 +29,7 @@ func (p *rpcProcess) watchCancellation(ctx context.Context, step bool) func() bo
 			}
 		}
 		forced = true
-		p.kill()
+		p.cancelKill(ctx.Err())
 	}()
 	var once sync.Once
 	return func() bool {
