@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/modelstore"
 )
@@ -59,6 +60,9 @@ func (p *rpcProcess) reap() {
 		revision := ""
 		if p.lease != nil {
 			revision = p.lease.Manifest.Revision
+		}
+		if p.attempt != nil && errors.Is(p.exitErr, modelstore.ErrInterruptedMLXRuntime) {
+			go recordCrashIncident(p.cmd.Path, p.cmd.Process.Pid, revision, p.phase, time.Now())
 		}
 		slog.Warn("native generation process ended", "revision", revision, "phase", p.phase,
 			"pid", p.cmd.Process.Pid, "exit", p.cmd.ProcessState.String(), "interrupted", errors.Is(p.exitErr, modelstore.ErrInterruptedMLXRuntime))
