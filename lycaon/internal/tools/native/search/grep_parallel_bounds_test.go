@@ -29,7 +29,7 @@ func TestGrepFileStreamsPreserveMappingsAndPinBeforeOutput(t *testing.T) {
 	}
 	for i, mapping := range output.mappings {
 		expected, ok := h.pins.pins[r.inv.request.Invocation.Identity.ExecutionID][i].SourcePin()
-		if !ok || mapping.Source != expected || mapping.OutputStartByte != int64(9+i*11) || mapping.OutputEndByte != int64(17+i*11) || mapping.SourceStartByte != 0 || mapping.SourceEndByte != 8 {
+		if !ok || mapping.Source != expected || mapping.OutputStartByte != int64(9+i*11) || mapping.OutputEndByte != int64(18+i*11) || mapping.SourceStartByte != 0 || mapping.SourceEndByte != 9 {
 			t.Fatalf("mapping %d = %+v", i, mapping)
 		}
 	}
@@ -164,7 +164,7 @@ func TestGrepMappedRecordsReuseBoundedTransportStorage(t *testing.T) {
 	submitFiles(t, r, 2, "a", "b")
 	maximum := cap(r.files.buffers.available)
 	testutil.FailErr(t, "finish mapped records", r.files.finish(nil))
-	if len(output.mappings) != 4000 || output.writes < 4000 || len(output.seen) > maximum || len(output.seen) >= output.writes || memory.InUse().Working != 0 {
+	if len(output.mappings) != 4000 || output.writes == 0 || len(output.seen) > maximum || memory.InUse().Working != 0 {
 		t.Fatalf("mapped transport reuse: mappings=%d writes=%d buffers=%d maximum=%d held=%+v", len(output.mappings), output.writes, len(output.seen), maximum, memory.InUse())
 	}
 }

@@ -2,12 +2,14 @@ package loopwake
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/workscope"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type WaitsDeps struct {
@@ -41,12 +43,10 @@ func (l *Waits) loopDeps() WaitsDeps {
 // result.
 func (l *Waits) InterruptSleep(ctx context.Context, sessionID string) {
 	l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
-	if store := l.Subscriptions.durableWaitStore(); store != nil {
-		_ = store.InterruptSession(ctx, sessionID, "interrupted")
-	}
-	l.Deliveries.ForgetSession(strings.TrimSpace(sessionID))
+	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted")
+	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), api.WakeReasonPromptInterrupted)
 	l.breakSleep(ctx, sessionID, "user_prompt", false)
-	l.Nudges.ClearPending(sessionID)
+	l.Nudges.ClearPending(sessionID, api.WakeReasonPromptInterrupted)
 }
 func (l *Waits) EnterSleep(ctx context.Context, sessionID string, until time.Time, reason string, triggers []WaitTrigger, processHandles []string, mover SleepMover) {
 	l.enterSleep(ctx, sessionID, sleepArm{until: until, reason: reason, triggers: triggers, processHandles: processHandles, mover: mover})
@@ -264,6 +264,9 @@ func (l *Waits) runtimeWaitSubscription(sessionID string) (waitSubscription, boo
 	state := value.(*sessionSleep)
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	if len(state.watchHandles) > 0 {
+		return waitSubscription{}, false
+	}
 	if len(state.waitTriggers) == 0 {
 		return waitSubscription{}, false
 	}
@@ -323,6 +326,21 @@ func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 		return false
 	}
 	return handleMatches(l.ActiveProcessHandles(sessionID), handle)
+}
+
+// SessionSleepingOnRefusal reports whether a refusal by handle ends the
+// session's wait: a wait on the process, or a watch on it.
+func (l *Waits) SessionSleepingOnRefusal(sessionID, handle string) bool {
+	if l.SessionSleepingOnProcess(sessionID, handle) {
+		return true
+	}
+	return l.IsSleeping(sessionID) && slices.Contains(l.activeRefusalHandles(sessionID), strings.TrimSpace(handle))
+}
+func (l *Waits) activeRefusalHandles(sessionID string) []string {
+	st := l.sleep.state(sessionID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return append([]string(nil), st.refusalHandles...)
 }
 func (l *Waits) Triggers(sessionID string) []WaitTrigger {
 	st := l.sleep.state(sessionID)

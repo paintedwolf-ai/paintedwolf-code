@@ -36,6 +36,8 @@ func TestVerifyDurableValidatesSlotAndReadback(t *testing.T) {
 
 func TestVerifyDurableFailsOnUnreadableVault(t *testing.T) {
 	slot := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: NamespaceMCPCredentials, Context: "mcp-credentials"}
+	backend := newDevelopmentBackend(slot.Path, slot.Namespace)
+	testutil.FailErr(t, "seed readable vault and identity", backend.Set("anthropic", "fixture"))
 	if err := os.WriteFile(slot.Path, []byte("not an age document"), fileMode); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
@@ -151,7 +153,7 @@ func TestLoadOrInitRestoresVaultWhenDurableVerificationFails(t *testing.T) {
 		}
 		return "generated", nil
 	}, nil)
-	if err == nil || !errors.Is(err, ErrVaultCorrupt) {
+	if err == nil || !errors.Is(err, ErrIdentityMissing) {
 		t.Fatalf("verification failure = %v", err)
 	}
 	if _, statErr := os.Stat(slot.Path); statErr != nil {
@@ -170,7 +172,7 @@ func TestLoadOrInitFailsWhenExistingSecretCannotBeVerified(t *testing.T) {
 		}
 		return nil
 	}, nil, nil)
-	if err == nil || !errors.Is(err, ErrVaultCorrupt) {
+	if err == nil || !errors.Is(err, ErrIdentityMissing) {
 		t.Fatalf("existing verification failure = %v", err)
 	}
 }

@@ -94,3 +94,15 @@ func newGitleaksScanner(t *testing.T) *library.GitleaksScanner {
 	testutil.FailErr(t, "NewGitleaksScanner", err)
 	return scanner
 }
+
+func TestProjectScanKeepsReferencesLiteralAlongsideFindings(t *testing.T) {
+	dir := t.TempDir()
+	const reference = "{{paintedwolf-secret:7b3e1234-abcd-4567-8901-23456789abcd}}"
+	const content = "KEYCLOAK_CLIENT_SECRET=" + reference + "\nAWS_ACCESS_KEY_ID=AKIAQYJK5TXV4NZR7SGB\n"
+	testutil.FailErr(t, "write scanner fixture", os.WriteFile(filepath.Join(dir, "sample.env"), []byte(content), 0o600))
+	result, err := newGitleaksScanner(t).Run(t.Context(), scan.ScanRequest{ProjectDir: dir})
+	testutil.FailErr(t, "scan references and neighboring value", err)
+	if len(result.Findings) != 1 || result.Findings[0].RuleID != "gitleaks:aws-access-token" {
+		t.Fatal("expected one finding for the neighboring value")
+	}
+}

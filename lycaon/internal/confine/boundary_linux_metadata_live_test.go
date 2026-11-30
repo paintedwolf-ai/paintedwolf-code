@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -38,7 +39,7 @@ func runMetadata(t *testing.T, c confine.Confinement, script []string, input *os
 	self := requireLinuxSandbox(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{"-test.run=^TestLinuxMetadataProbeProcess$"}, c)
+	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{"-test.run=^TestLinuxMetadataProbeProcess$"}, c)
 	testutil.FailErr(t, "prepare metadata command", err)
 	defer cleanup()
 	cmd.Stdin = input
@@ -265,7 +266,7 @@ func TestLinuxMetadataPreservesReadOnlySourceMount(t *testing.T) {
 	}
 }
 
-func TestLinuxSharedTempMetadataReportsTheObservedInode(t *testing.T) {
+func TestLinuxTemporaryMetadataRefusalReportsTheObservedInode(t *testing.T) {
 	self := requireLinuxSandbox(t)
 	confinefixture.RequireRefusalReports(t)
 	project, custom := t.TempDir(), outsideTemporaryWriteRoots(t)
@@ -286,7 +287,7 @@ with open(p,"rb") as f:
 		refusals, out := refusalsOf(t, self, liveBoundaryRoots(project), "/usr/bin/python3", "-I", "-c", probe, target)
 		got := map[string]bool{}
 		for _, r := range refusals.Refusals {
-			if r.Target == target && r.Layer == confine.FloorSharedTemp && r.Recovery == confine.RecoverWriteRoot && r.Grant == root {
+			if r.Target == target && r.Layer == confine.FloorOutsideWriteRoots && r.Recovery == confine.RecoverWriteRoot && r.Grant == root {
 				got[r.Operation] = true
 			}
 		}

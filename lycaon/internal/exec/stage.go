@@ -24,6 +24,8 @@ type Stage struct {
 	Connector argv.Connector
 	// Canonical is the reference-bearing display form. Empty uses CommandLine.
 	Canonical string `json:"-"`
+	// CanonicalInputs retains reference-bearing target, argument and environment fields before substitution.
+	CanonicalInputs []string `json:"-"`
 	// Redirects are the stage's redirections as written; Streams is their effect.
 	Redirects []argv.Redirect `json:"redirects,omitempty"`
 	Streams   argv.Streams    `json:"streams,omitzero"`

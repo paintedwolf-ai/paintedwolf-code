@@ -63,7 +63,6 @@ type Observation struct {
 	ApprovalPosture       gate.Posture
 	CommandExternalHidden bool
 	SessionScratchDir     string
-	SharedTempLocations   []string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
 	AllowedAgents []string
 	// IsRepo reports whether a path is inside a Git repository.
@@ -99,7 +98,6 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		ReviewsConfinedWrites: obs.ApprovalPosture.ReviewsConfinedWrites(),
 		CommandExternalHidden: obs.CommandExternalHidden,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
-		SharedTempLocations:   obs.SharedTempLocations,
 	}
 	if !sess.IsWorkerChild() {
 		facts.SpawnAllowlist = append([]string(nil), obs.AllowedAgents...)
@@ -162,7 +160,6 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
-		SharedTempLocations:   src.Profiles.WritableSharedTemp(ctx, sess),
 		IsRepo:                isRepo,
 	}
 	// A child the spawn has not created yet has no scratch folder.

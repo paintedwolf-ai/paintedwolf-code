@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -83,6 +84,7 @@ type indexStore struct {
 	pins            generationPins
 	collapse        collapseCache
 	storeCore
+	updatedPolicy        atomic.Pointer[walkPolicy]
 	observations         pagedview.Preparation[string, DirectoryObservation]
 	observationInterests observationInterests
 	// content holds the per-projection bloom builds this index feeds.
@@ -92,7 +94,20 @@ type indexStore struct {
 	projections int
 	// holders counts open views that keep this root resident between reads;
 	// guarded by mu. Eviction passes over a held store.
-	holders int
+	holders         int
+	work            atomicWorkCounters
+	diagCancel      context.CancelFunc
+	diagDone        chan struct{}
+	diagHook        func()
+	diagBeforeAdmit func()
+}
+
+// walkPolicy snapshots the latest policy without taking the store's lifecycle lock.
+func (s *indexStore) walkPolicy() walkPolicy {
+	if policy := s.updatedPolicy.Load(); policy != nil {
+		return *policy
+	}
+	return s.policy
 }
 
 func (s *indexStore) schema() string { return indexSchema }
@@ -119,9 +134,10 @@ func (s *indexStore) scopeChanges(changed []string) ([]string, bool) {
 	if !valid {
 		return nil, true
 	}
+	policy := s.walkPolicy()
 	kept := paths[:0]
 	for _, rel := range paths {
-		if s.policy.boundaryPath(rel, true) == "" && !skippedIndexPath(rel) && validateObservationDirectory(s.root, rel) == nil {
+		if policy.boundaryPath(rel, true) == "" && !skippedIndexPath(rel) && validateObservationDirectory(s.root, rel) == nil {
 			kept = append(kept, rel)
 		}
 	}
@@ -195,6 +211,7 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		full: true, lastUsed: time.Now(), policy: policy,
 	}}
 	s.invalidateObservationsLocked(nil)
+	s.invalidation.initial = s.invalidation.full
 	c.trees[key] = s
 	c.evictTreeStores(key)
 	return s, nil
@@ -346,6 +363,15 @@ func (r *IndexReader) FilePage(ctx context.Context, scope FileScope, after strin
 	}
 	defer func() { _ = rows.Close() }()
 	entries := make([]Entry, 0, limit)
+	rowsRead := 0
+	defer func() {
+		if rowsRead > 0 {
+			r.RowsRead += rowsRead
+			if r.store != nil {
+				r.store.work.rowsRead.Add(int64(rowsRead))
+			}
+		}
+	}()
 	for rows.Next() {
 		var e Entry
 		var modified int64
@@ -355,7 +381,7 @@ func (r *IndexReader) FilePage(ctx context.Context, scope FileScope, after strin
 		e.Modified = time.Unix(0, modified).UTC()
 		e.RootID = r.store.root.ID
 		entries = append(entries, e)
-		r.RowsRead++
+		rowsRead++
 	}
 	return entries, rows.Err()
 }
@@ -473,13 +499,22 @@ func (r *IndexReader) filePaths(ctx context.Context, scope FileScope, index, cla
 	}
 	defer func() { _ = rows.Close() }()
 	var paths []string
+	rowsRead := 0
+	defer func() {
+		if rowsRead > 0 {
+			r.RowsRead += rowsRead
+			if r.store != nil {
+				r.store.work.rowsRead.Add(int64(rowsRead))
+			}
+		}
+	}()
 	for rows.Next() {
 		var path string
 		if err := rows.Scan(&path); err != nil {
 			return nil, err
 		}
 		paths = append(paths, path)
-		r.RowsRead++
+		rowsRead++
 	}
 	return paths, rows.Err()
 }
@@ -490,5 +525,8 @@ func (r *IndexReader) FileCount(ctx context.Context, scope FileScope) (int, erro
 	var count int
 	err := r.tx.QueryRowContext(ctx, "SELECT "+scope.countColumn()+" FROM totals WHERE id=1").Scan(&count)
 	r.RowsRead++
+	if r.store != nil {
+		r.store.work.rowsRead.Add(1)
+	}
 	return count, err
 }

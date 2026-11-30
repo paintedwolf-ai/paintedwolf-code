@@ -133,6 +133,14 @@ export function stageSurfaceKey(
   return `stage:${projectId ?? "app"}:${stage}`;
 }
 
+export function launchSurfaceKey(launchId: string): string {
+  return `launch:${launchId}`;
+}
+
+export function parseLaunchSurfaceKey(key: string): string | null {
+  return key.startsWith("launch:") && key.length > "launch:".length ? key.slice("launch:".length) : null;
+}
+
 export function chatsSurfaceKey(projectId: string): string {
   return `chats:${projectId}`;
 }
@@ -166,8 +174,9 @@ export function parseStageSurfaceKey(key: string): string | null {
 export function retainStageSurface(
   key: string,
   projectId: string | null,
+  foregroundLaunchKey: string | null = null,
 ): boolean {
-  if (key === SURFACE_SETTINGS || key === SURFACE_HOME) return true;
+  if (key === SURFACE_SETTINGS || key === SURFACE_HOME || key === foregroundLaunchKey) return true;
   if (key.startsWith("stage:app:")) return projectId == null;
   if (!projectId) return false;
   return (

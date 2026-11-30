@@ -23,7 +23,6 @@ type FloorLayer string
 const (
 	// FloorOutsideWriteRoots is the profile's default write deny.
 	FloorOutsideWriteRoots FloorLayer = "outside_write_roots"
-	FloorSharedTemp        FloorLayer = "shared_temp"
 	// FloorBaseline protects read-only roots and the host config ancestor.
 	// A validated reviewed root or managed workspace may override it.
 	FloorBaseline FloorLayer = "baseline"
@@ -51,7 +50,6 @@ type FloorGrant string
 const (
 	// GrantContainingDirectory asks for the directory that holds the path.
 	GrantContainingDirectory FloorGrant = "containing_directory"
-	GrantTempLocation        FloorGrant = "temp_location"
 	// GrantExactPath asks for the path itself.
 	GrantExactPath FloorGrant = "exact_path"
 	// GrantRepositoryTree asks for the nearest enclosing repository work tree,
@@ -79,10 +77,8 @@ func (r FloorRecovery) Terminal() bool { return r.Capability == "" }
 // Recovery returns the route from this layer's deny to an ask.
 func (l FloorLayer) Recovery() FloorRecovery {
 	switch l {
-	case FloorSharedTemp:
-		return FloorRecovery{Capability: "write_root", Grant: GrantTempLocation}
 	case FloorOutsideWriteRoots:
-		return FloorRecovery{Capability: "write_root", Grant: GrantRepositoryTree}
+		return FloorRecovery{Capability: "write_root", Grant: GrantContainingDirectory}
 	case FloorBaseline:
 		return FloorRecovery{Capability: "write_root", Grant: GrantContainingDirectory}
 	case FloorProtected:
@@ -101,8 +97,6 @@ func (l FloorLayer) Recovery() FloorRecovery {
 // GrantPath is the path a recovery names for a denied path below roots.
 func (r FloorRecovery) GrantPath(path string, roots ...string) string {
 	switch r.Grant {
-	case GrantTempLocation:
-		return SharedTempLocation(path)
 	case GrantContainingDirectory:
 		return filepath.Dir(path)
 	case GrantRepositoryTree:
@@ -127,6 +121,8 @@ const (
 	opRead fsOperation = iota
 	opReadMetadata
 	opWrite
+	opWriteData
+	opUnlink
 )
 
 func (op fsOperation) sbpl() string {
@@ -135,6 +131,10 @@ func (op fsOperation) sbpl() string {
 		return "file-read*"
 	case opReadMetadata:
 		return "file-read-metadata"
+	case opWriteData:
+		return "file-write-data"
+	case opUnlink:
+		return "file-write-unlink"
 	default:
 		return "file-write*"
 	}
@@ -151,8 +151,10 @@ type fsMatch struct {
 
 // fsRule is one SBPL filesystem block; later blocks override earlier ones.
 type fsRule struct {
-	op    fsOperation
-	allow bool
+	controlPlaneWrite bool
+	writeOnly         bool
+	op                fsOperation
+	allow             bool
 	// everywhere matches every path, rendering an unfiltered block.
 	everywhere bool
 	matches    []fsMatch
@@ -161,9 +163,8 @@ type fsRule struct {
 // FilesystemRules is the ordered filesystem policy the profile renders. The
 // same list answers host verdicts, so the two cannot disagree.
 type FilesystemRules struct {
-	sharedTemp []string
-	rules      []fsRule
-	patterns   map[string]*regexp.Regexp
+	rules    []fsRule
+	patterns map[string]*regexp.Regexp
 	// roots are the invocation's project roots, which agent-policy grants
 	// resolve against.
 	roots []string
@@ -247,6 +248,10 @@ func (m fsMatch) render(b *strings.Builder) {
 // Verdict answers whether the boundary permits access to path, reading the
 // rules in profile order so the last matching block decides.
 func (r FilesystemRules) Verdict(access FilesystemAccess, path string) FloorVerdict {
+	return r.verdict(access, path, "file-write-data")
+}
+
+func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string) FloorVerdict {
 	path = fspath.CanonicalPath(strings.TrimSpace(path))
 	if path == "" || !filepath.IsAbs(path) {
 		return FloorVerdict{Allowed: true}
@@ -258,7 +263,9 @@ func (r FilesystemRules) Verdict(access FilesystemAccess, path string) FloorVerd
 		verdict = FloorVerdict{Layer: FloorOutsideWriteRoots}
 	}
 	for _, rule := range r.rules {
-		if rule.op != op {
+		matchUnlink := operation == "file-write-unlink" && rule.op == opUnlink
+		matchWriteData := access == AccessWrite && operation == "file-write-data" && rule.op == opWriteData
+		if rule.op != op && !matchUnlink && !matchWriteData {
 			continue
 		}
 		if rule.everywhere {
@@ -276,9 +283,6 @@ func (r FilesystemRules) Verdict(access FilesystemAccess, path string) FloorVerd
 			}
 			break
 		}
-	}
-	if verdict.Layer == FloorOutsideWriteRoots && underAny(path, r.sharedTemp) {
-		verdict.Layer = FloorSharedTemp
 	}
 	return verdict
 }

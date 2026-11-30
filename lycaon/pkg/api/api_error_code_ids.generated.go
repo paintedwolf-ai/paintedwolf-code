@@ -224,6 +224,15 @@ const (
 	// ApiErrorCodeWorktreeLandBlocked bind/land refused for a machine-checked
 	// base-checkout or merge reason
 	ApiErrorCodeWorktreeLandBlocked ApiErrorCode = "worktree_land_blocked"
+	// ApiErrorCodeWorktreeNotFound named worktree_id is not registered for this
+	// project repository
+	ApiErrorCodeWorktreeNotFound ApiErrorCode = "worktree_not_found"
+	// ApiErrorCodeWorktreeUnavailable named worktree checkout is retired, missing
+	// on disk, or failed registration verification
+	ApiErrorCodeWorktreeUnavailable ApiErrorCode = "worktree_unavailable"
+	// ApiErrorCodeGitStateChanged checkout HEAD or working-tree state changed
+	// since preview; refresh before retrying
+	ApiErrorCodeGitStateChanged ApiErrorCode = "git_state_changed"
 	// ApiErrorCodeInternalError unhandled server error fallthrough
 	ApiErrorCodeInternalError ApiErrorCode = "internal_error"
 	// ApiErrorCodeInvalidJson request body is not one well-formed JSON value of
@@ -237,6 +246,19 @@ const (
 	// ApiErrorCodeIdempotencyConflict operation id was reused with different input
 	// (every operation_id-bearing endpoint)
 	ApiErrorCodeIdempotencyConflict ApiErrorCode = "idempotency_conflict"
+	// ApiErrorCodeHomeStartNotFound The caller has no Home start under this launch
+	// id.
+	ApiErrorCodeHomeStartNotFound ApiErrorCode = "home_start_not_found"
+	// ApiErrorCodeHomeStartConflict The launch id was reused with different
+	// choices, another person holds it, or a replacement named a stale revision or
+	// operation.
+	ApiErrorCodeHomeStartConflict ApiErrorCode = "home_start_conflict"
+	// ApiErrorCodeHomeStartClosed The Home start was stopped or retired, or its
+	// operation was replaced; it admits no further work.
+	ApiErrorCodeHomeStartClosed ApiErrorCode = "home_start_closed"
+	// ApiErrorCodeHomeStartAdmitted The first prompt was already admitted; a
+	// changed prompt is a follow-up turn.
+	ApiErrorCodeHomeStartAdmitted ApiErrorCode = "home_start_admitted"
 	// ApiErrorCodeInvalidArguments contribution command arguments failed
 	// validation
 	ApiErrorCodeInvalidArguments ApiErrorCode = "invalid_arguments"
@@ -708,6 +730,9 @@ const (
 	// ApiErrorCodeSessionSpendCeilingReached opt-in per-session USD spend ceiling
 	// reached (SSE host_error)
 	ApiErrorCodeSessionSpendCeilingReached ApiErrorCode = "session_spend_ceiling_reached"
+	// ApiErrorCodeCoordinatorNotContinued the host could not continue an accepted
+	// workflow action (SSE host_error)
+	ApiErrorCodeCoordinatorNotContinued ApiErrorCode = "coordinator_not_continued"
 	// ApiErrorCodePromptFailed generic async prompt turn failure (SSE host_error)
 	ApiErrorCodePromptFailed ApiErrorCode = "prompt_failed"
 	// ApiErrorCodeTurnCloseoutToolCall the model answered its final, tool-less
@@ -957,6 +982,35 @@ const (
 	ApiErrorCodePreparationReceiptNotFound ApiErrorCode = "preparation_receipt_not_found"
 	// ApiErrorCodeHistoryProtectionNotFound history protection owner not found
 	ApiErrorCodeHistoryProtectionNotFound ApiErrorCode = "history_protection_not_found"
+	// ApiErrorCodeWatchNotFound watch id or session watch handle not found
+	ApiErrorCodeWatchNotFound ApiErrorCode = "watch_not_found"
+	// ApiErrorCodeWatchRevisionConflict standing watch revision no longer matches
+	// the stored record
+	ApiErrorCodeWatchRevisionConflict ApiErrorCode = "watch_revision_conflict"
+	// ApiErrorCodeWatchRunActive standing watch already has a queued, running, or
+	// held run
+	ApiErrorCodeWatchRunActive ApiErrorCode = "watch_run_active"
+	// ApiErrorCodeWatchDailyCapReached standing watch reached its configured daily
+	// run cap
+	ApiErrorCodeWatchDailyCapReached ApiErrorCode = "watch_daily_cap_reached"
+	// ApiErrorCodeWatchNameTaken another standing watch in the project already
+	// uses this name
+	ApiErrorCodeWatchNameTaken ApiErrorCode = "watch_name_taken"
+	// ApiErrorCodeWatchSpendUnenforceable selected model lacks pricing data and
+	// allow_unpriced is false
+	ApiErrorCodeWatchSpendUnenforceable ApiErrorCode = "watch_spend_unenforceable"
+	// ApiErrorCodeWatchNotOwner only the standing watch owner may perform this
+	// mutation
+	ApiErrorCodeWatchNotOwner ApiErrorCode = "watch_not_owner"
+	// ApiErrorCodeWatchNotPersonOwned standing-watch mutation targeted a session
+	// or worker agent watch
+	ApiErrorCodeWatchNotPersonOwned ApiErrorCode = "watch_not_person_owned"
+	// ApiErrorCodeWatchKeepUnavailable agent watch has already ended or uses a
+	// condition a person cannot own
+	ApiErrorCodeWatchKeepUnavailable ApiErrorCode = "watch_keep_unavailable"
+	// ApiErrorCodeWatchConditionInvalid standing watch condition, gate, or field
+	// failed domain validation
+	ApiErrorCodeWatchConditionInvalid ApiErrorCode = "watch_condition_invalid"
 )
 
 var allApiErrorCodeValues = []ApiErrorCode{
@@ -1036,11 +1090,18 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWorktreeDirty,
 	ApiErrorCodeWorktreeStale,
 	ApiErrorCodeWorktreeLandBlocked,
+	ApiErrorCodeWorktreeNotFound,
+	ApiErrorCodeWorktreeUnavailable,
+	ApiErrorCodeGitStateChanged,
 	ApiErrorCodeInternalError,
 	ApiErrorCodeInvalidJson,
 	ApiErrorCodeInvalidPath,
 	ApiErrorCodeBlueprintContentConflict,
 	ApiErrorCodeIdempotencyConflict,
+	ApiErrorCodeHomeStartNotFound,
+	ApiErrorCodeHomeStartConflict,
+	ApiErrorCodeHomeStartClosed,
+	ApiErrorCodeHomeStartAdmitted,
 	ApiErrorCodeInvalidArguments,
 	ApiErrorCodeInvalidQuery,
 	ApiErrorCodeCommandDisabled,
@@ -1211,6 +1272,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeSecurityDisabled,
 	ApiErrorCodeGroundingEscalated,
 	ApiErrorCodeSessionSpendCeilingReached,
+	ApiErrorCodeCoordinatorNotContinued,
 	ApiErrorCodePromptFailed,
 	ApiErrorCodeTurnCloseoutToolCall,
 	ApiErrorCodeHostFault,
@@ -1308,6 +1370,16 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeManualLlmRequestNotFound,
 	ApiErrorCodePreparationReceiptNotFound,
 	ApiErrorCodeHistoryProtectionNotFound,
+	ApiErrorCodeWatchNotFound,
+	ApiErrorCodeWatchRevisionConflict,
+	ApiErrorCodeWatchRunActive,
+	ApiErrorCodeWatchDailyCapReached,
+	ApiErrorCodeWatchNameTaken,
+	ApiErrorCodeWatchSpendUnenforceable,
+	ApiErrorCodeWatchNotOwner,
+	ApiErrorCodeWatchNotPersonOwned,
+	ApiErrorCodeWatchKeepUnavailable,
+	ApiErrorCodeWatchConditionInvalid,
 }
 
 // AllApiErrorCodeValues returns every ApiErrorCode in vocab order.
@@ -1389,7 +1461,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeForbidden,
 		ApiErrorCodeWorkflowStartRequiresHumanApproval,
 		ApiErrorCodePresenceDenied,
-		ApiErrorCodePresenceRequired:
+		ApiErrorCodePresenceRequired,
+		ApiErrorCodeWatchNotOwner:
 		return 403
 	case ApiErrorCodeSourceViewNotFound,
 		ApiErrorCodeBackgroundProcessNotFound,
@@ -1401,6 +1474,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeFileBriefingNotFound,
 		ApiErrorCodeChoiceTransitionNotFound,
 		ApiErrorCodeGitRepoNotFound,
+		ApiErrorCodeWorktreeNotFound,
+		ApiErrorCodeHomeStartNotFound,
 		ApiErrorCodeChoiceSourceNotFound,
 		ApiErrorCodeSearchSourceNotFound,
 		ApiErrorCodeMessageNotFound,
@@ -1453,7 +1528,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeChatContentNotFound,
 		ApiErrorCodeManualLlmRequestNotFound,
 		ApiErrorCodePreparationReceiptNotFound,
-		ApiErrorCodeHistoryProtectionNotFound:
+		ApiErrorCodeHistoryProtectionNotFound,
+		ApiErrorCodeWatchNotFound:
 		return 404
 	case ApiErrorCodeMethodNotAllowed:
 		return 405
@@ -1487,8 +1563,13 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWorktreeDirty,
 		ApiErrorCodeWorktreeStale,
 		ApiErrorCodeWorktreeLandBlocked,
+		ApiErrorCodeWorktreeUnavailable,
+		ApiErrorCodeGitStateChanged,
 		ApiErrorCodeBlueprintContentConflict,
 		ApiErrorCodeIdempotencyConflict,
+		ApiErrorCodeHomeStartConflict,
+		ApiErrorCodeHomeStartClosed,
+		ApiErrorCodeHomeStartAdmitted,
 		ApiErrorCodeCommandDisabled,
 		ApiErrorCodeContributionSourceUnavailable,
 		ApiErrorCodeSourceMutationDiverged,
@@ -1545,6 +1626,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeSecurityDisabled,
 		ApiErrorCodeGroundingEscalated,
 		ApiErrorCodeSessionSpendCeilingReached,
+		ApiErrorCodeCoordinatorNotContinued,
 		ApiErrorCodeSessionArchived,
 		ApiErrorCodeSessionModeLocked,
 		ApiErrorCodeSessionAskModeWorkflowRequiresAgent,
@@ -1574,7 +1656,13 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeChatContentChanged,
 		ApiErrorCodeHistoryPreviewChanged,
 		ApiErrorCodePricingSourceDisabled,
-		ApiErrorCodeAskUserRejected:
+		ApiErrorCodeAskUserRejected,
+		ApiErrorCodeWatchRevisionConflict,
+		ApiErrorCodeWatchRunActive,
+		ApiErrorCodeWatchDailyCapReached,
+		ApiErrorCodeWatchNameTaken,
+		ApiErrorCodeWatchNotPersonOwned,
+		ApiErrorCodeWatchKeepUnavailable:
 		return 409
 	case ApiErrorCodeArtifactUnavailable,
 		ApiErrorCodeArtifactDeleted,
@@ -1616,7 +1704,9 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeProviderToolCallsUnsupported,
 		ApiErrorCodeThinkingOverrideUnavailable,
 		ApiErrorCodeModelRefused,
-		ApiErrorCodeWorkflowValidationFailed:
+		ApiErrorCodeWorkflowValidationFailed,
+		ApiErrorCodeWatchSpendUnenforceable,
+		ApiErrorCodeWatchConditionInvalid:
 		return 422
 	case ApiErrorCodeBriefingBusy,
 		ApiErrorCodeRateLimited,
@@ -1685,5 +1775,23 @@ func (c ApiErrorCode) HTTPStatus() int {
 		return 507
 	default:
 		return 500
+	}
+}
+
+// Recovery returns the next action declared for the error code.
+func (c ApiErrorCode) Recovery() string {
+	switch c {
+	case ApiErrorCodeProviderCatalogUnavailable:
+		return "provider_setup"
+	case ApiErrorCodeProviderNotFound:
+		return "provider_setup"
+	case ApiErrorCodeProviderNotConfigured:
+		return "provider_setup"
+	case ApiErrorCodeModelCatalogUnreachable:
+		return "provider_setup"
+	case ApiErrorCodeModelCatalogRefreshFailed:
+		return "provider_setup"
+	default:
+		return ""
 	}
 }

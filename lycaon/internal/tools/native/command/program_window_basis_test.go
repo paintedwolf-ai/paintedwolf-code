@@ -81,7 +81,7 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 			parentReceipt: "resp-1",
 			windows:       windows,
 		}
-		rt.commitProgramWindows(ctx, run, "prog-1", "output:program:prog-1:stdout", []deliveredOutputPart{{data: []byte(delivered)}})
+		commitProgramWindows(ctx, rt.SourceObserver, run, "prog-1", "output:program:prog-1:stdout", []deliveredOutputPart{{data: []byte(delivered)}})
 		return docs, obs
 	}
 

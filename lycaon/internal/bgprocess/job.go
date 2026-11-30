@@ -152,6 +152,8 @@ type PipelineSpec struct {
 	OriginTool      string
 	ToolCallID      string
 	RunID           string
+	UserIntentID    string
+	WorkflowRunID   string
 	Timeout         time.Duration
 	AllowConcurrent bool
 	Facts           confine.SpawnFacts
@@ -159,12 +161,13 @@ type PipelineSpec struct {
 
 // JobSnapshot is the bounded command ledger exposed to coordinator assembly.
 type JobSnapshot struct {
-	Handle     string
-	Mode       JobMode
-	OriginTool string
-	StartedAt  time.Time
-	Timeout    time.Duration
-	Stages     []hostcmd.StageResult
+	Handle      string
+	WatchHandle string
+	Mode        JobMode
+	OriginTool  string
+	StartedAt   time.Time
+	Timeout     time.Duration
+	Stages      []hostcmd.StageResult
 	// Exited marks a job that ended on its own before the agent observed it.
 	Exited   bool
 	ExitCode int
@@ -194,10 +197,19 @@ func (e *StartConflict) Error() string {
 
 func (e *StartConflict) Unwrap() error { return e.Kind }
 
+// ProgramReceipt summarizes the settled durable receipt handles of a continued program job.
+type ProgramReceipt struct {
+	ProgramID       string
+	StdoutRef       string
+	StderrRef       string
+	EffectCertainty string
+}
+
 // Completion is the terminal, host-authoritative result for one command job.
 type Completion struct {
 	ExitObservation *ExitObservation
 	ProgramStop     ProgramStop
+	ProgramReceipt  *ProgramReceipt
 	// ReleaseNotices returns admission after the completion consumer finishes.
 	ReleaseNotices   func()
 	IsCheck          bool
@@ -206,10 +218,13 @@ type Completion struct {
 	Cwd              string
 	Handle           string
 	SessionID        string
+	RootSessionID    string
 	ProjectID        string
 	OriginTool       string
 	ToolCallID       string
 	RunID            string
+	UserIntentID     string
+	WorkflowRunID    string
 	Mode             JobMode
 	StartedAt        time.Time
 	FinishedAt       time.Time
@@ -227,6 +242,8 @@ type Completion struct {
 	GuidanceCodes []string
 	// Observation records the confinement boundary.
 	Observation confine.Observation
+	// UnshownRefusals counts the refusals no result or notice showed.
+	UnshownRefusals int
 	// IndexWatch is the Git index captured at spawn; the consumer releases it.
 	IndexWatch indexwatch.Snapshot
 }

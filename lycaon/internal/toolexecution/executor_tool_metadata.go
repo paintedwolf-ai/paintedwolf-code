@@ -3,7 +3,9 @@ package toolexecution
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -48,6 +50,17 @@ func (e *Metadata) argsSchemaFor(ctx context.Context, sessionID, tool string) ma
 	return nil
 }
 
+func (e *Metadata) invocationArgsSchema(ctx context.Context, sessionID, tool string, filter platform.ToolFilter) map[string]any {
+	schema := e.argsSchemaFor(ctx, sessionID, tool)
+	if schema == nil {
+		return nil
+	}
+	if tool == "command" && !e.ProfileCanPark(ctx, filter) {
+		return toolschema.PruneCommandParkSchema(schema)
+	}
+	return schema
+}
+
 // List returns tools from the underlying registry filtered by profile when set.
 func (e *Metadata) List(ctx context.Context, filter platform.ToolFilter) ([]tools.ToolMeta, error) {
 	all := e.registry.List()
@@ -86,6 +99,14 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 				WaitConditions:      source.WaitConditions(profileID),
 			})
 		}
+	case "watch":
+		var allowed []string
+		if source, ok := e.policy.(interface{ WatchConditions(string) []string }); ok {
+			allowed = source.WatchConditions(profileID)
+		}
+		meta.ArgsSchema = pruneWatchSchema(meta.ArgsSchema, allowed, profileID, filter)
+	case "watch_control":
+		meta.ArgsSchema = pruneWatchControlSchema(meta.ArgsSchema, profileID)
 	case "command":
 		if len(meta.DescriptionEffects) == 0 {
 			if cfg := e.schemasFor(ctx, ""); cfg != nil {
@@ -100,8 +121,58 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 				CommandHideProgress: true,
 			})
 		}
+		if !e.ProfileCanPark(ctx, filter) {
+			meta.ArgsSchema = toolschema.PruneCommandParkSchema(meta.ArgsSchema)
+		}
 	}
 	return meta
+}
+
+// ProfileCanPark reports whether the request can wait on its originating command.
+func (e *Metadata) ProfileCanPark(ctx context.Context, filter platform.ToolFilter) bool {
+	if e == nil || e.policy == nil || filter.ProfileID == "" {
+		return false
+	}
+	conditions, ok := e.policy.(interface{ WaitConditions(string) []string })
+	return ok && toolschema.CanParkCommand(filter.ProfileID, e.toolVisibleForFilter(ctx, filter, "wait"), conditions.WaitConditions(filter.ProfileID))
+}
+
+func pruneWatchSchema(schema map[string]any, allowed []string, profileID string, filter platform.ToolFilter) map[string]any {
+	if filter.Rootless {
+		filtered := make([]string, 0, len(allowed))
+		for _, value := range allowed {
+			if value == "file_change" || value == "git_ref" {
+				continue
+			}
+			filtered = append(filtered, value)
+		}
+		allowed = filtered
+	}
+	cloned := toolschema.PruneWaitConditionSchema(schema, allowed)
+	properties, _ := cloned["properties"].(map[string]any)
+	isCoordinator := profileID == toolcontract.CoordinatorProfileID
+	if !isCoordinator {
+		if delivery, ok := properties["delivery"].(map[string]any); ok {
+			delivery["enum"] = []any{"collect"}
+		}
+		delete(properties, "standing")
+	}
+	if filter.OmitStandingDraft {
+		delete(properties, "standing")
+	}
+	return cloned
+}
+
+func pruneWatchControlSchema(schema map[string]any, profileID string) map[string]any {
+	if profileID == toolcontract.CoordinatorProfileID {
+		return schema
+	}
+	cloned := jsonvalue.CloneMap(schema)
+	properties, _ := cloned["properties"].(map[string]any)
+	if delivery, ok := properties["delivery"].(map[string]any); ok {
+		delivery["enum"] = []any{"collect"}
+	}
+	return cloned
 }
 
 func (e *Metadata) toolVisibleForFilter(ctx context.Context, filter platform.ToolFilter, tool string) bool {

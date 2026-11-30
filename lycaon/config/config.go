@@ -122,6 +122,11 @@ func Read(rel Rel) ([]byte, error) {
 	return ExpandOverlayDir(data), nil
 }
 
+// ReadEmbedded returns the stock file even when a checkout overlays config reads.
+func ReadEmbedded(rel Rel) ([]byte, error) {
+	return embedded.ReadFile(rel.fsPath())
+}
+
 // DecodeYAML rejects unknown fields and multiple documents.
 func DecodeYAML(data []byte, target any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))

@@ -48,7 +48,6 @@ host_anchors:
   - content.output
   - content.tool_result
   - credential.assignment
-  - sandbox.shared_temp
   - tool.rejected
 
 profiles:
@@ -237,28 +236,10 @@ host_facts:
    observation: Paths the kernel refused the invocation's processes for writing, at any layer; empty when none.
  - name: paintedwolf.ordinary_write_paths
    type: list<string>
-   observation: Refused paths eligible for write-root recovery outside shared temporary directories.
+   observation: Refused paths eligible for write-root recovery.
  - name: paintedwolf.ordinary_write_grants
    type: list<string>
-   observation: Requestable write-root grants for filesystem refusals outside shared temporary directories.
- - name: paintedwolf.refused_shared_temp
-   type: list<string>
-   observation: Shared temporary directories refused for writing in this occurrence.
- - name: paintedwolf.shared_temp_allowed
-   type: list<string>
-   observation: Refused shared temporary directories now authorized for this chat.
- - name: paintedwolf.shared_temp_declined
-   type: list<string>
-   observation: Refused shared temporary directories denied for this chat.
- - name: paintedwolf.shared_temp_unanswered
-   type: list<string>
-   observation: Refused shared temporary directories without a completed authorization.
- - name: paintedwolf.shared_temp_tolerated
-   type: bool
-   observation: The command exited successfully after a refused shared temp write.
- - name: paintedwolf.session_scratch_available
-   type: bool
-   observation: The invocation has a session scratch folder.
+   observation: Requestable write-root grants for filesystem refusals.
  - name: paintedwolf.refused_write_grants
    type: list<string>
    observation: The capability_request.write_root path whose approval would open each refused write path that a reviewed grant can open; empty when none.
@@ -493,6 +474,60 @@ host_facts:
  - name: paintedwolf.git_no_repository_on_write_leg
    type: bool
    observation: True when a native Git read in this command's program, on a worker branch, found no repository.
+ - name: paintedwolf.git_transport_cause
+   type: string
+   observation: Verified host transport mediation outcome for a failed network Git execution, or empty when none failed.
+ - name: paintedwolf.git_transport_stage
+   type: string
+   observation: Transport mediation stage recorded on the failing network Git execution.
+ - name: paintedwolf.git_transport_destination
+   type: string
+   observation: Normalized host and port recorded on the failing network Git execution.
+ - name: paintedwolf.git_transport_port
+   type: string
+   observation: Decimal port recorded on the failing network Git execution when known.
+ - name: paintedwolf.git_transport_loopback_retryable
+   type: bool
+   observation: True when the failing network Git destination was refused solely for a missing loopback port grant.
+ - name: paintedwolf.git_transport_policy_reason
+   type: string
+   observation: Policy or setup decision reason recorded on the failing network Git execution.
+ - name: paintedwolf.git_transport_error_class
+   type: string
+   observation: Upstream dial error classification recorded on the failing network Git execution.
+ - name: paintedwolf.git_transport_command
+   type: string
+   observation: Exact Git command line of the failing network Git execution.
+ - name: paintedwolf.git_transport_exit_code
+   type: int
+   observation: Exit code of the failing network Git execution.
+ - name: paintedwolf.completed_stages
+   type: list<string>
+   observation: Command lines of stages in this invocation that completed with exit code zero.
+ - name: paintedwolf.gh_credential_store_refused
+   type: bool
+   observation: True when a failed gh stage in this invocation encountered a host OS credential-store refusal.
+ - name: paintedwolf.ssh_failure_cause
+   type: string
+   observation: Host-evidenced SSH trust or signing failure cause for the failing SSH stage, or empty when none applies.
+ - name: paintedwolf.ssh_stage
+   type: string
+   observation: Command line of the failing SSH stage.
+ - name: paintedwolf.ssh_destination
+   type: string
+   observation: Normalized host and port of the failing SSH stage.
+ - name: paintedwolf.ssh_trust_path
+   type: string
+   observation: Single known_hosts file associated with the failing SSH stage.
+ - name: paintedwolf.ssh_agent_socket
+   type: string
+   observation: Exact host agent socket associated with the witnessed SSH identity request or refusal.
+ - name: paintedwolf.ssh_probed_paths
+   type: list<string>
+   observation: Optional SSH config or default key paths probed by the client and withheld from capability grants.
+ - name: paintedwolf.ssh_client_is_native_git
+   type: bool
+   observation: True when the failing SSH stage ran through native Git rather than external ssh.
  - name: paintedwolf.syntax_check_overridden
    type: bool
  - name: paintedwolf.source_analysis_unavailable
@@ -591,11 +626,24 @@ host_facts:
    type: string
  - name: paintedwolf.search_provider_statuses
    type: list<string>
+ - name: paintedwolf.web_fallback_empty_count
+   type: int
+   observation: Fallback providers that ran without results when no provider found a hit.
+ - name: paintedwolf.web_credential_rejected_providers
+   type: list<string>
+   observation: Search providers that rejected their configured API key.
+ - name: paintedwolf.web_has_retryable_provider
+   type: bool
+   observation: A search provider rejected the request itself, so a corrected query may succeed.
  - name: paintedwolf.period_max_year
    type: int
  - name: paintedwolf.period_min_year
    type: int
  - name: paintedwolf.wait_allowed_conditions
+   type: list<string>
+ - name: paintedwolf.watch_invalid_fields
+   type: list<string>
+ - name: paintedwolf.watch_reclaimable_handles
    type: list<string>
  - name: paintedwolf.condition
    type: string
@@ -701,6 +749,39 @@ host_facts:
    type: string
  - name: paintedwolf.grep_nested_repeat
    type: bool
+ - name: paintedwolf.grep_input_path
+   type: string
+   observation: Path of the grep input whose record search stopped on a work or memory budget.
+ - name: paintedwolf.grep_stop_line
+   type: int
+   observation: Line number of the record where that search stopped.
+ - name: paintedwolf.grep_record_bytes
+   type: int
+   observation: Byte length of the record where that search stopped.
+ - name: paintedwolf.grep_stop_resource
+   type: string
+   observation: Budget that stopped the record search, regex_work_steps or evaluation_memory_bytes.
+ - name: paintedwolf.grep_stop_memory
+   type: bool
+   observation: True when the record search stopped on evaluation_memory_bytes, so the record is too long for the pattern.
+ - name: paintedwolf.grep_lines_emitted_before_stop
+   type: int
+   observation: Lines the stopped input printed before its stop.
+ - name: paintedwolf.grep_pattern_literal
+   type: bool
+   observation: True when every record is searched by byte comparison.
+ - name: paintedwolf.grep_stopped_count
+   type: int
+   observation: Inputs a completed multi-file grep stopped on a record budget.
+ - name: paintedwolf.grep_stopped_inputs
+   type: list<string>
+   observation: Each stopped input as path:line.
+ - name: paintedwolf.grep_searched_files
+   type: int
+   observation: Inputs a completed multi-file grep searched, stopped ones included.
+ - name: paintedwolf.grep_matched_files
+   type: int
+   observation: Inputs with at least one selected line.
  - name: paintedwolf.can_page_act
    type: bool
  - name: paintedwolf.can_page_snapshot
@@ -1164,8 +1245,8 @@ host_facts:
    type: string
  - name: paintedwolf.line
    type: string
- - name: paintedwolf.line_count
-   type: string
+ - name: paintedwolf.row_count
+   type: int
  - name: paintedwolf.listed
    type: bool
  - name: paintedwolf.locators
@@ -1190,8 +1271,16 @@ host_facts:
    type: string
  - name: paintedwolf.max_len
    type: string
- - name: paintedwolf.max_lines
-   type: string
+ - name: paintedwolf.max_rows
+   type: int
+ - name: paintedwolf.unknown_ids
+   type: list<string>
+ - name: paintedwolf.unknown_handles
+   type: list<string>
+ - name: paintedwolf.changed_ids
+   type: list<string>
+ - name: paintedwolf.unaccounted_handles
+   type: list<string>
  - name: paintedwolf.max_pages
    type: string
  - name: paintedwolf.max_path_bytes
@@ -1519,6 +1608,18 @@ host_facts:
    type: bool
  - name: paintedwolf.replacement_args_json
    type: string
+ - name: paintedwolf.purpose_list_delete_targets
+   type: bool
+ - name: paintedwolf.purpose_preview_stream
+   type: bool
+ - name: paintedwolf.purpose_preview_query
+   type: bool
+ - name: paintedwolf.purpose_dry_run_preview
+   type: bool
+ - name: paintedwolf.purpose_check_patch
+   type: bool
+ - name: paintedwolf.purpose_inspect_target
+   type: bool
  - name: paintedwolf.missing_capability_credential_store
    type: bool
  - name: paintedwolf.missing_capability_direct_ip

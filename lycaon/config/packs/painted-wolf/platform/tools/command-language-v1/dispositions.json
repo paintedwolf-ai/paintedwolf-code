@@ -926,23 +926,6 @@
       ]
     },
     {
-      "tool": "inspect_source",
-      "owner": "source_ledger",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "read_only",
-      "reuse": "File inspection reuses native read operations. Git HEAD uses bounded metadata reads.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/inspect_source.yaml",
-      "test": "lycaon/internal/tools/native/inspect_source_test.go",
-      "cleanup": "Expose the inspection tool on read-only surfaces.",
-      "selected_disposition": "Retain typed source inspection",
-      "behavior_change_or_retention": "Select one read operation with typed arguments.",
-      "existing_semantic_difference": "One bounded source inspection per tool call.",
-      "implementing_issues": [],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
       "tool": "instruct_worker",
       "owner": "workers",
       "disposition": "retain-domain-structured",
@@ -2223,6 +2206,44 @@
         "P22",
         "P32",
         "P33"
+      ],
+      "existing_rejection_code": "USE_NATIVE_TOOL",
+      "command_forms": []
+    },
+    {
+      "tool": "watch",
+      "owner": "watches",
+      "disposition": "retain-domain-structured",
+      "command": "",
+      "lifecycle": "db_transaction",
+      "reuse": "Native watch registration over durable session, job, source, readiness, and timer conditions; returns a watch_match wait condition and standing-watch draft metadata.",
+      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/watch.yaml",
+      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
+      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
+      "selected_disposition": "Retain domain capability",
+      "behavior_change_or_retention": "Asynchronous host observation over owned jobs, workers, readiness probes, source paths, Git refs, and timers; unjoined Bash background jobs also emit derived one-shot watch handoffs.",
+      "existing_semantic_difference": "Host-owned durable watch state, delivery modes, and standing drafts",
+      "implementing_issues": [
+        "SW04"
+      ],
+      "existing_rejection_code": "USE_NATIVE_TOOL",
+      "command_forms": []
+    },
+    {
+      "tool": "watch_control",
+      "owner": "watches",
+      "disposition": "retain-domain-structured",
+      "command": "",
+      "lifecycle": "db_transaction",
+      "reuse": "Resource-implied control over live or pending owned watches for non-consuming inspect, delivery mode updates, and idempotent cancellation.",
+      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/watch_control.yaml",
+      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
+      "cleanup": "Offered as a resource-implied structured control tool; the name keeps its meaning in receipts and history.",
+      "selected_disposition": "Retain domain capability",
+      "behavior_change_or_retention": "Implied by live or pending session/job watches on management-permitted surfaces.",
+      "existing_semantic_difference": "Host-owned watch handle lifecycle and final receipts",
+      "implementing_issues": [
+        "SW04"
       ],
       "existing_rejection_code": "USE_NATIVE_TOOL",
       "command_forms": []

@@ -153,7 +153,7 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 		if row.Ord > record.ThroughOrd {
 			record.ThroughOrd = row.Ord
 		}
-		if !row.CompactionCheckpoint && !isContinuationSummary(row) {
+		if !row.CompactionCheckpoint && !messageview.IsCompactionSummary(row.ContentParts) {
 			record.RemovedRows++
 		}
 	}
@@ -171,8 +171,4 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 	record.Summary = messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed,
 		Pending: summary.Pending, Reacquire: summary.Reacquire, Constraints: summary.Constraints}
 	return record
-}
-
-func isContinuationSummary(row ContextMessage) bool {
-	return len(row.ContentParts) == 1 && row.ContentParts[0].Source == "compaction_summary"
 }

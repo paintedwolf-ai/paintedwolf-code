@@ -63,9 +63,6 @@ func TestCredentialTemplatesAreNeitherCredentialsNorSensitive(t *testing.T) {
 		"config/.env.example.local",
 		"certs/server.pem.example",
 	} {
-		if !protectedpath.IsCredentialTemplate(rel) {
-			t.Errorf("IsCredentialTemplate(%q) = false, want true", rel)
-		}
 		if protectedpath.IsCredentialFile(rel) {
 			t.Errorf("IsCredentialFile(%q) = true, want false — a template holds no credential", rel)
 		}
@@ -77,9 +74,6 @@ func TestCredentialTemplatesAreNeitherCredentialsNorSensitive(t *testing.T) {
 
 func TestRealCredentialPathsAreNotMistakenForTemplates(t *testing.T) {
 	for _, rel := range []string{".env", ".env.production", ".env.local", "certs/server.pem"} {
-		if protectedpath.IsCredentialTemplate(rel) {
-			t.Errorf("IsCredentialTemplate(%q) = true, want false", rel)
-		}
 		if !protectedpath.IsCredentialFile(rel) {
 			t.Errorf("IsCredentialFile(%q) = false, want true", rel)
 		}

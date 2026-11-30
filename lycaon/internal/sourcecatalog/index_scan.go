@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -30,7 +31,7 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 		return err
 	}
 	defer releaseResources()
-	w := &indexWalk{store: s, db: db, root: root, budget: indexBudget{limits: s.policy.budgets}}
+	w := newIndexWalk(s, db, root)
 	defer w.discard()
 	if err := w.prepare(ctx, full, changed); err != nil {
 		return err
@@ -58,6 +59,7 @@ type indexWalk struct {
 	store         *indexStore
 	db            *sql.DB
 	root          *os.Root
+	policy        walkPolicy
 	budget        indexBudget
 	tx            *sql.Tx
 	releaseWriter func()
@@ -66,6 +68,11 @@ type indexWalk struct {
 	lastPublish time.Time
 	// Subtree passes retain coverage; root passes gain it on completion.
 	covering bool
+}
+
+func newIndexWalk(store *indexStore, db *sql.DB, root *os.Root) *indexWalk {
+	policy := store.walkPolicy()
+	return &indexWalk{store: store, db: db, root: root, policy: policy, budget: indexBudget{limits: policy.budgets}}
 }
 
 func (w *indexWalk) begin(ctx context.Context) error {
@@ -105,6 +112,7 @@ func (w *indexWalk) commit(ctx context.Context) (TreeStatus, bool, error) {
 		return TreeStatus{}, false, err
 	}
 	w.pending, w.lastPublish = 0, time.Now()
+	w.store.work.publishedBatches.Add(1)
 	return status, true, nil
 }
 
@@ -130,7 +138,12 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 	}
 	w.store.mu.Lock()
 	w.store.publishFinalLocked(status, epoch)
+	beforeAdmit := w.store.diagBeforeAdmit
 	w.store.mu.Unlock()
+	if beforeAdmit != nil {
+		beforeAdmit()
+	}
+	w.store.scheduleDiagnostic(ctx, status)
 	return nil
 }
 
@@ -193,6 +206,11 @@ func (w *indexWalk) prepare(ctx context.Context, full bool, changed []string) er
 		if skippedIndexPath(rel) {
 			continue
 		}
+		if !wholeTree {
+			if symPrefix, isSym := symlinkBoundaryPrefix(w.root, rel); isSym {
+				rel = symPrefix
+			}
+		}
 		if err := w.enqueueDir(ctx, rel); err != nil {
 			return err
 		}
@@ -218,11 +236,11 @@ func (w *indexWalk) nextDir(ctx context.Context) (string, error) {
 }
 
 func (w *indexWalk) enqueueDir(ctx context.Context, rel string) error {
-	if !w.store.policy.selects(rel, true) || w.store.policy.boundaryPath(rel, true) != "" {
+	if !w.policy.selects(rel, true) || w.policy.boundaryPath(rel, true) != "" {
 		return nil
 	}
 	_, err := w.tx.ExecContext(ctx, "INSERT OR IGNORE INTO frontier(path,deferred) VALUES(?,?)",
-		rel, w.store.policy.deferDir(rel))
+		rel, w.policy.deferDir(rel))
 	return err
 }
 
@@ -338,7 +356,15 @@ func (w *indexWalk) writeLeaf(ctx context.Context, rel string, info os.FileInfo)
 		return err
 	}
 	defer writer.close()
-	if err := writer.write(ctx, w.node(rel, info)); err != nil {
+	node := w.node(rel, info)
+	if node.isSymlink {
+		if targetPath, targetErr := observationPath(w.root, rel); targetErr == nil {
+			if target, statErr := w.root.Stat(filepath.FromSlash(targetPath)); statErr == nil {
+				node.isDir = target.IsDir()
+			}
+		}
+	}
+	if err := writer.write(ctx, node); err != nil {
 		return err
 	}
 	if _, err := w.tx.ExecContext(ctx, "DELETE FROM faults WHERE path=?", rel); err != nil {

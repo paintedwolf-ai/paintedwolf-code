@@ -311,10 +311,10 @@ type ProgramRecorder interface {
 
 // OutputDestination is one reached output redirection after target expansion.
 type OutputDestination struct {
-	RequestedWriteRoot string
-	Invocation         toolcontract.OperationInvocation
-	Redirect           commandsurface.ProgramRedirect
-	Target             Field
+	RequestedWriteRoots []string
+	Invocation          toolcontract.OperationInvocation
+	Redirect            commandsurface.ProgramRedirect
+	Target              Field
 }
 
 // OutputPublication opens a redirect destination through its owner. Bytes are

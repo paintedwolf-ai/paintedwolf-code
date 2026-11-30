@@ -4,23 +4,29 @@ package confine
 
 import (
 	"os"
+	"path/filepath"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
 // renderProfile is the Seatbelt profile on this platform, ending with the
-// engine's ownership mark.
+// engine ownership mark.
 func renderProfile(c Confinement) (string, error) {
 	profile, err := renderSeatbeltProfile(c)
 	if err != nil {
 		return "", err
 	}
-	if own := sandboxmark.OwnPath(); own != "" {
-		// Last, so no earlier deny overrides it.
-		profile += "(allow file-write-data (literal " + sbplString(own) + "))\n"
+	root, err := configdir.Root()
+	if err != nil {
+		return "", err
 	}
-	return profile, nil
+	markers := fspath.CanonicalPath(filepath.Join(root, sandboxmark.DirectoryName))
+	profile += "(deny file-write* (subpath " + sbplString(markers) + "))\n"
+	// Last, so no earlier deny overrides it.
+	return profile + sandboxMarkerRule(sandboxmark.OwnPath()), nil
 }
 
 // applyAndExec applies the profile to this process, confirms kernel membership,

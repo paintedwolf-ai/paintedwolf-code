@@ -12,9 +12,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PreserveBlockedPrompt retains accepted input when a later spending check
-// prevents execution. It does not resolve feedback or advance workflow state.
-func (m *Service) PreserveBlockedPrompt(ctx context.Context, sessionID string, in promptinput.Input) error {
+// PreserveAcceptedPrompt retains user input when execution stops before
+// appending a turn. It does not resolve feedback or advance workflow state.
+func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, in promptinput.Input) error {
 	if in.HostSignal != nil || (strings.TrimSpace(in.SubmissionID) == "" && len(in.SubmissionIDs) == 0) {
 		return nil
 	}
@@ -37,7 +37,7 @@ func (m *Service) PreserveBlockedPrompt(ctx context.Context, sessionID string, i
 	}
 	StampUserVisibility(&msg)
 	if err := m.Append(ctx, sessionID, msg); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
-		return fmt.Errorf("retain spending-blocked prompt: %w", err)
+		return fmt.Errorf("retain accepted prompt: %w", err)
 	}
 	return nil
 }

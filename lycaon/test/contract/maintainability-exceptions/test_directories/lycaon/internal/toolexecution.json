@@ -1,0 +1,6 @@
+{
+  "category": "test_directories",
+  "artifact": "lycaon/internal/toolexecution",
+  "cap": 102,
+  "reason": "Prepared actions, resumed approvals, replay, and crossing refusal paths use the same internal harness. Separate their scenarios so fixture reuse and operation-specific assertions remain visible."
+}

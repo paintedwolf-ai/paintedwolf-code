@@ -10,14 +10,14 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestAuxiliaryProgramEvidenceQuotesOnlyDeliveredText(t *testing.T) {
+func TestProgramEvidenceQuotesOnlyDeliveredText(t *testing.T) {
 	for _, tc := range []struct {
 		tool, body, quote string
 	}{
 		{"command_output", `{"handle":"job-1","cursor":"0","next_cursor":"1","chunks":[{"cursor":1,"stream":"stdout","text":"the background pipeline printed this line"}],"running":false,"exit_code":0}`, "the background pipeline printed this line"},
 		{"command_stop", `{"handle":"job-1","stop_requested":true,"running":false,"exit_code":130,"termination_reason":"stopped_by_agent"}`, "stopped_by_agent"},
 		{"verify", `{"program_id":"program-test","state":"completed","status":0,"stdout":"the selected tests passed","stderr":""}`, "the selected tests passed"},
-		{"inspect_source", `{"program_id":"program-test","state":"completed","status":0,"stdout":"the source fixture was inspected","stderr":""}`, "the source fixture was inspected"},
+		{"command", `{"program_id":"program-test","state":"completed","status":0,"stdout":"the command read the source fixture","stderr":""}`, "the command read the source fixture"},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			h := BuildForTest(t)

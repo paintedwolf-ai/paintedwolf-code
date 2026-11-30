@@ -363,7 +363,6 @@ type Asks struct {
 	SecretCapture   SecretCapture
 	Approvals       AskApprovals
 	Feedback        *Feedback
-	Phases          PhaseProgress
 	OnToolAskOpened func(context.Context, string, string)
 	guards          sync.Map
 }

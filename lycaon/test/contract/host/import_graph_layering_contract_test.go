@@ -66,6 +66,7 @@ func layeringRules() []layeringRule {
 			// publication use the same filesystem primitives as other durable writers.
 			allowImports: []string{
 				modulePath + "/internal/configdir",
+				modulePath + "/internal/enginepaths",
 				modulePath + "/internal/fileclone",
 				modulePath + "/internal/fseffect",
 				modulePath + "/internal/fspath",

@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -185,7 +185,7 @@ func TestLinuxSharedMemoryIsPrivateBetweenLaunches(t *testing.T) {
 	path := fmt.Sprintf("/dev/shm/pwc-shm-%d", os.Getpid())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	owner, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{shmTestFlag}, c)
+	owner, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{shmTestFlag}, c)
 	testutil.FailErr(t, "build shared memory owner", err)
 	defer cleanup()
 	owner.Env = shmEnv("hold", path)

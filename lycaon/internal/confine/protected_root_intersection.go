@@ -2,6 +2,7 @@ package confine
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -11,10 +12,7 @@ import (
 // underSecretReadDeny reports whether path sits in the control-plane read floor.
 // Comparison folds case where the filesystem does — see path_case.go.
 func underSecretReadDeny(path string) bool {
-	if underSecretReadAllowBack(path) {
-		return false
-	}
-	return underAny(path, SecretReadDenyRoots())
+	return underAny(path, SecretReadDenyRoots()) && !underSecretReadAllowBack(path)
 }
 
 func underSecretReadAllowBack(path string) bool {
@@ -23,7 +21,23 @@ func underSecretReadAllowBack(path string) bool {
 
 // Store descendants stay protected within an admitted standing root.
 func attachedWriteRootForbidden(path string) bool {
-	return underSecretReadDeny(path) || underAny(path, KeyMaterialWritePaths()) || underAny(path, CredentialStorePaths())
+	return controlPlaneContains(path) || underConfiguredReadDeny(path) ||
+		underAny(path, KeyMaterialWritePaths()) || underAny(path, CredentialStorePaths())
+}
+
+func underConfiguredReadDeny(path string) bool {
+	if secretReadDenyDisabled() {
+		return false
+	}
+	return underAny(path, resolveEach(configuredReadDenyRoots())) && !underSecretReadAllowBack(path)
+}
+
+// PathObservationRestricted keeps protected paths out of automatic project discovery.
+func PathObservationRestricted(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	return attachedWriteRootForbidden(fspath.CanonicalPath(path))
 }
 
 // NormalizeWriteRootKey returns a stable deny-set / pending-map key for a write root.
@@ -53,7 +67,11 @@ func defaultRootAbovePlacementOnly(path string) bool {
 	return false
 }
 
-// writeRootContainsStateTree prevents an ancestor rename from moving host state.
+// WriteRootContainsControlPlane reports whether a root covers host state.
+func WriteRootContainsControlPlane(path string) bool {
+	return writeRootContainsStateTree(fspath.CanonicalPath(path))
+}
+
 func writeRootContainsStateTree(path string) bool {
 	for _, state := range controlPlaneReadDenyRootsResolved() {
 		if PathAtOrUnder(state, path) {
@@ -61,4 +79,19 @@ func writeRootContainsStateTree(path string) bool {
 		}
 	}
 	return false
+}
+
+// controlPlaneAncestorPins protects directory entries whose movement would
+// carry host state out of its protected location.
+func controlPlaneAncestorPins(writeRoots, controlTops []string) []string {
+	var pins []string
+	for _, top := range controlTops {
+		for path := filepath.Dir(top); filepath.Dir(path) != path; path = filepath.Dir(path) {
+			if underAny(path, writeRoots) && !slices.Contains(pins, path) {
+				pins = append(pins, path)
+			}
+		}
+	}
+	slices.Sort(pins)
+	return pins
 }

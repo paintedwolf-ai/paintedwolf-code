@@ -6,8 +6,6 @@ import (
 	"math"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolreach"
-
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -16,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerprogress"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -148,7 +147,7 @@ loop:
 				return nil, err
 			}
 		}
-		if modeUpgraded {
+		if shouldDeliverAgentEnabledNudge(sess, previous, authority, st) {
 			st.history, err = l.appendAgentEnabledNudge(ctx, sess, id, profileID, st)
 			if err != nil {
 				return nil, err
@@ -223,6 +222,9 @@ loop:
 			if err := l.Context.Deps.CommitTurnContext(turnCtx, id, assistantMsg.ID); err != nil {
 				return nil, err
 			}
+		}
+		if err := l.Model.commitCompletionCue(turnCtx, st); err != nil {
+			return nil, err
 		}
 		// Persist worker progress at round boundaries.
 		completed = step + 1
@@ -320,6 +322,11 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	if err := l.Projection.seedModelIteration(ctx, in.AttemptID, setup.state); err != nil {
 		return nil, err
 	}
+	history, err := l.Nudges.expireSettledRepairs(ctx, in.SessionID, in.History)
+	if err != nil {
+		return nil, err
+	}
+	setup.state.history = history
 	if guard.IsCoordinatorProfile(setup.profileID) && l.Closeout.Deps.CloseoutStallState != nil {
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, setup.sessionID)
 		setup.state.closeoutRetry = closeoutRetryState{
@@ -330,7 +337,6 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	if l.Context.Deps.Limits != nil {
 		setup.limits = l.Context.Deps.Limits(ctx, setup.sess)
 	}
-	var err error
 	setup.surfaceID, err = l.Context.refreshCoordinatorSurface(
 		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state, "")
 	if err != nil {
@@ -354,11 +360,6 @@ func (l *promptContext) refreshCoordinatorSurface(
 	st *promptLoopTurnState,
 	current string,
 ) (string, error) {
-	if l.Deps.WritableSharedTemp != nil && st.machine.Compiled() {
-		surface := &st.machine.Surface
-		surface.SharedTempLocations = l.Deps.WritableSharedTemp(ctx, sess)
-		surface.Fingerprint = surface.CacheFingerprint()
-	}
 	if !guard.IsCoordinatorProfile(profileID) {
 		st.coordinatorFrame = inject.CoordinatorTurnFrame{}
 		inject.StampMachine(&st.coordinatorFrame, st.machine)
@@ -368,7 +369,7 @@ func (l *promptContext) refreshCoordinatorSurface(
 	st.coordinatorFrame = inject.CoordinatorTurnFrame{}
 	st.observePrompt = nil
 	if l.Deps.ObservePrompt != nil {
-		st.observePrompt = l.Deps.ObservePrompt(sessionID)
+		st.observePrompt = l.Deps.ObservePrompt(ctx, sessionID)
 	}
 	st.coordinatorFrameReady = true
 	if l.Deps.CoordinatorFrame != nil {

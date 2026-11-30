@@ -107,6 +107,7 @@ var noneClassifiedPathArgs = map[string]bool{
 	"scan_query/path":                                              false,
 	"submit_verdict/cited_evidence.path":                           false,
 	"task/scope.paths":                                             false,
+	"watch/conditions.path":                                        false,
 	"http_request/capture_tokens.from":                             false,
 }
 

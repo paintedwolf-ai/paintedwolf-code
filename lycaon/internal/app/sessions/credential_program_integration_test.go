@@ -44,16 +44,13 @@ func TestScratchAndWorkspaceCopiesKeepCredentialIndexReady(t *testing.T) {
 	ctx := t.Context()
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
-	capture := &credentialRoot{
-		projectID: "proj-1", id: "r1", path: root,
-		known: map[string]bool{}, epoch: repochange.CurrentEpoch(root), ready: true,
-	}
-	files.index.roots["proj-1\x00r1"] = capture
+	testutil.FailErr(t, "admit credential root", awaitCredentials(ctx, files))
 	testutil.FailErr(t, "seed copy source", os.WriteFile(filepath.Join(root, "fixture.txt"), []byte("TOKEN=workspace-fixture-4411\n"), 0o600))
-	updates := make(chan error, 4)
+	updates := make(chan struct{}, 4)
 	stop := repochange.RegisterObserver(func(ctx context.Context, event repochange.Event) {
 		if event.Kind == repochange.WorktreeChanged && event.ProjectDir == root {
-			updates <- files.index.changed(ctx, event)
+			files.index.changed(ctx, event)
+			updates <- struct{}{}
 		}
 	})
 	defer stop()
@@ -66,9 +63,15 @@ func TestScratchAndWorkspaceCopiesKeepCredentialIndexReady(t *testing.T) {
 	}
 	_, err := f.Invoke(t, ctx, "copy", map[string]any{"copies": pairs}, copyTool.Run)
 	testutil.FailErr(t, "copy into scratch and the workspace", err)
-	testutil.FailErr(t, "refresh credential index", testutil.Receive(t, "workspace update", updates))
-	if !capture.ready || capture.epoch != repochange.CurrentEpoch(root) || !capture.known[".env"] {
-		t.Fatalf("credential index lost its workspace revision: %+v", capture)
+	testutil.Receive(t, "workspace update", updates)
+	testutil.FailErr(t, "refresh credential index", awaitCredentials(ctx, files))
+	epoch := repochange.CurrentEpoch(root)
+	files.index.mu.Lock()
+	capture := files.index.roots["proj-1\x00r1"]
+	current := capture != nil && capture.ready && capture.epoch == epoch && capture.known[".env"]
+	files.index.mu.Unlock()
+	if !current {
+		t.Fatal("credential index lost its workspace revision")
 	}
 	values := files.harvest.FileValues("proj-1")
 	if len(values) != 1 || values[0].Secret() != "workspace-fixture-4411" {

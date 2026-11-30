@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 )
 
@@ -27,10 +28,14 @@ type ProgramJobSpec struct {
 	OriginTool    string
 	ToolCallID    string
 	StartedAt     time.Time
+	// History is the confinement a continued program gathered in the foreground.
+	History ProgramHistory
 	// OnStop runs synchronously before an explicit Stop acknowledgment returns,
 	// outside registry locks, and is not invoked on ordinary exit.
 	OnStop func(reason TerminationReason)
-	Run    func(ctx context.Context, stdout, stderr io.Writer) (ProgramJobResult, error)
+	// OnSettlement receives the published refusal facts after the job finishes.
+	OnSettlement func(context.Context, string, confine.Observation)
+	Run          func(ctx context.Context, stdout, stderr io.Writer) (ProgramJobResult, error)
 }
 
 // ProgramStop carries the evaluator's terminal decision and its rendered feedback.
@@ -42,9 +47,13 @@ type ProgramStop struct {
 // ProgramJobResult carries host notice facts separately from command bytes.
 // The producing program collects them before releasing its lifetime hold.
 type ProgramJobResult struct {
-	ExitCode    int
-	ProgramStop ProgramStop
-	FinishedAt  time.Time
+	ExitCode            int
+	ActivityState       string
+	ProgramStop         ProgramStop
+	ProgramReceipt      *ProgramReceipt
+	Observation         *confine.Observation
+	FinishedAt          time.Time
+	ExitAlreadyObserved bool
 	// PersonWait includes any waits before the registry took over the job.
 	PersonWait     *time.Duration
 	ReleaseNotices func()
@@ -74,6 +83,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		processConfinementState: processConfinementState{cwd: spec.Cwd},
 		Stages:                  []hostcmd.StageResult{{Command: spec.CommandLine}},
 	}
+	proc.seed(spec.History)
 	if proc.RootSessionID == "" {
 		proc.RootSessionID = sessionID
 	}
@@ -114,10 +124,22 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		cancel(nil)
 		r.jobs.mu.Lock()
 		proc.running, proc.hasExit, proc.exitCode = false, true, exitCode
+		proc.activityState = settled.ActivityState
+		if settled.ExitAlreadyObserved {
+			proc.exitObservationLocked().Observe()
+		}
 		proc.onStop = nil
 		proc.programStopCode = settled.ProgramStop.Code
 		proc.resources.programStop = settled.ProgramStop
 		proc.resources.releaseNotices = settled.ReleaseNotices
+		proc.programReceipt = settled.ProgramReceipt
+		if settled.Observation != nil {
+			obs := *settled.Observation
+			proc.settledObservation = &obs
+			if !proc.boundary.Applied && obs.Applied {
+				proc.boundary.Applied = true
+			}
+		}
 		proc.Stages[0].ExitCode, proc.Stages[0].Failed = &exitCode, exitCode != 0
 		proc.failure = hostcmd.ExecFailureOf(err)
 		proc.finishedAt = settled.FinishedAt
@@ -132,8 +154,12 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		}
 		r.jobs.pruneCompletedLocked(proc.SessionID)
 		r.jobs.mu.Unlock()
-		r.Output.publishTerminal(context.WithoutCancel(ctx), proc)
+		settleCtx := context.WithoutCancel(ctx)
+		observation := r.Output.publishTerminal(settleCtx, proc)
 		r.sweeper.onJobEnded()
+		if spec.OnSettlement != nil && len(observation.Refusals.Refusals) > 0 {
+			spec.OnSettlement(settleCtx, handle, observation)
+		}
 		close(proc.done)
 	}()
 	return handle, nil

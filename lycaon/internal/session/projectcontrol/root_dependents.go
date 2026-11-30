@@ -215,7 +215,7 @@ func (m *Service) RootDependents(ctx context.Context, projectID, rootID string) 
 	if err != nil {
 		return RootDependents{}, err
 	}
-	roots := project.RootRefsFrom(p)
+	roots := p.SourceRoots()
 	detached, ok := projectroot.RootRefByID(roots, rootID)
 	if !ok {
 		return RootDependents{}, fmt.Errorf("%w: %s", project.ErrRootNotFound, rootID)
@@ -232,11 +232,11 @@ func (m *Service) ProjectDependents(ctx context.Context, projectID string) (Root
 	if projectID == "" {
 		return RootDependents{}, fmt.Errorf("project_id required")
 	}
-	p, err := m.projects.Get(ctx, projectID)
+	p, err := project.GetForRemoval(ctx, m.projects, projectID)
 	if err != nil {
 		return RootDependents{}, err
 	}
-	roots := project.RootRefsFrom(p)
+	roots := p.SourceRoots()
 	var all RootDependents
 	for _, root := range roots {
 		dep, err := m.rootDependentsFor(ctx, projectID, root, roots)

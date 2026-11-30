@@ -21,6 +21,8 @@ type SandboxRefusal struct {
 	Grant string `json:"grant,omitempty"`
 	// Layer is the filesystem layer that refused a path.
 	Layer FloorLayer `json:"-"`
+	// ControlPlaneSubject identifies an exact protected file that may be reviewed.
+	ControlPlaneSubject ControlPlaneSubject `json:"-"`
 }
 
 // RefusalRecovery identifies the capability that permits a refused operation.
@@ -227,7 +229,7 @@ func routeRefusal(rules FilesystemRules, operation, target string, truncated boo
 		r.Target += truncatedReportSuffix
 		switch r.Recovery {
 		case RecoverWriteRoot, RecoverReadPath, RecoverCredentialStore, RecoverSocketPath:
-			r.Recovery, r.Grant, r.Layer = RecoverNone, "", ""
+			r.Recovery, r.Grant, r.Layer, r.ControlPlaneSubject = RecoverNone, "", "", ""
 		case RecoverLocalListen, RecoverProcessControl, RecoverOutboundPort, RecoverHostExecution, RecoverNone:
 			// These recoveries do not grant a path from the truncated target.
 		}
@@ -266,7 +268,7 @@ func routeOperation(rules FilesystemRules, operation, target string) SandboxRefu
 
 func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access FilesystemAccess) SandboxRefusal {
 	r.Recovery = RecoverNone
-	verdict := rules.Verdict(access, r.Target)
+	verdict := rules.verdict(access, r.Target, r.Operation)
 	if verdict.Allowed {
 		// The rendered rules admit the path, so no grant would change the answer.
 		return r
@@ -274,10 +276,29 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 	r.Layer = verdict.Layer
 	recovery := verdict.Layer.Recovery()
 	if recovery.Terminal() {
-		return r
+		return routeControlPlaneFileRefusal(r, access)
 	}
 	r.Recovery = RefusalRecovery(recovery.Capability)
 	r.Grant = recovery.GrantPath(r.Target, rules.roots...)
+	return r
+}
+
+// Protected operations beyond exact file data access retain the denied outcome.
+func routeControlPlaneFileRefusal(r SandboxRefusal, access FilesystemAccess) SandboxRefusal {
+	var recovery RefusalRecovery
+	switch {
+	case r.Layer == FloorReadControlPlane && r.Operation == "file-read-data":
+		recovery = RecoverReadPath
+	case r.Layer == FloorControlPlane && (r.Operation == "file-write-data" || r.Operation == "file-write-create"):
+		recovery = RecoverWriteRoot
+	default:
+		return r
+	}
+	binding, err := CaptureControlPlaneAccess(r.Target, access, ControlPlaneAccessScope{})
+	if err != nil || !binding.ReviewComplete() || binding.Subject != ControlPlaneStateTree && binding.Subject != ControlPlanePlacement {
+		return r
+	}
+	r.Recovery, r.Grant, r.ControlPlaneSubject = recovery, binding.Path, binding.Subject
 	return r
 }
 
@@ -321,16 +342,4 @@ func operationAccess(operation string) FilesystemAccess {
 	default:
 		return ""
 	}
-}
-
-// SharedTempRoots lists the shared directories identified by observed write refusals.
-func (s SandboxRefusals) SharedTempRoots() []string {
-	var roots []string
-	for _, path := range s.Paths(AccessWrite) {
-		if path.Layer == FloorSharedTemp && path.Grant != "" && !slices.Contains(roots, path.Grant) {
-			roots = append(roots, path.Grant)
-		}
-	}
-	slices.Sort(roots)
-	return roots
 }

@@ -71,3 +71,22 @@ func (r *Registry) Observe(sessionID, handle string) {
 		proc.exitObservationLocked().Observe()
 	}
 }
+
+// ObserveStopResult records an exit shown by command_stop when the completion
+// has no unread refusals. A completion still being assembled applies the same
+// decision before delivery.
+func (r *Registry) ObserveStopResult(sessionID, handle string) {
+	if r == nil {
+		return
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
+	if proc == nil || !proc.hasExit {
+		return
+	}
+	proc.stopResultReported = true
+	if proc.terminalUnshownRefusals != nil && *proc.terminalUnshownRefusals == 0 {
+		proc.exitObservationLocked().Observe()
+	}
+}

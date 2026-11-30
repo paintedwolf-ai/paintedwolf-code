@@ -1,0 +1,21 @@
+name: BriefingFailureKind
+go_const_prefix: BriefingFailureKind
+values:
+  - id: unavailable_generator
+    comment: No compatible generator was available.
+  - id: slot_busy
+    comment: No summarizer slot was available.
+  - id: queue_expired
+    comment: The attempt expired while waiting.
+  - id: screening_failed
+    comment: The host could not screen the request.
+  - id: deadline_exceeded
+    comment: The caller deadline expired.
+  - id: canceled
+    comment: The attempt was canceled.
+  - id: provider_failed
+    comment: The configured provider could not complete the call.
+  - id: empty_output
+    comment: The completion contained no text.
+  - id: malformed_output
+    comment: The returned text failed its section contract.

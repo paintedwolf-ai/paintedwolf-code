@@ -158,14 +158,8 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"arg_validation_errors":               strList(gc.Invocation.ArgValidationErrors),
 		"worker_leg":                          gc.Session.WorkerLeg,
 		"action_host_resource_denials":        strList(gc.Access.ActionHostResourceDenials),
-		"confine_applied":                     gc.Execution.ConfineApplied,
-		"network_mode":                        gc.Execution.NetworkMode,
-		"denial_subject":                      gc.Execution.DenialSubject,
-		"confine_signals":                     strList(gc.Execution.ConfineSignals),
-		"failed_stages":                       strList(gc.Execution.FailedStages),
 		"response_tools_callable":             gc.Response.ToolsCallable,
 		"response_structured_output":          gc.Response.StructuredOutput,
-		"process_running":                     gc.Execution.ProcessRunning,
 		"ordinary_write_paths":                strList(gc.Refusals.OrdinaryWritePaths),
 		"ordinary_write_grants":               strList(gc.Refusals.OrdinaryWriteGrants),
 		"refused_write_paths":                 strList(gc.Refusals.RefusedWritePaths),
@@ -253,6 +247,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"reproduced_source_end_line":          gc.Source.ReproducedSourceEndLine,
 	}
 	maps.Copy(out, mcpActivation(gc))
+	maps.Copy(out, executionActivation(gc))
 	maps.Copy(out, rejectObservationActivation(gc))
 	maps.Copy(out, sessionActivation(gc))
 	maps.Copy(out, workflowActivation(gc))
@@ -272,6 +267,35 @@ func mcpActivation(gc *GuardContext) map[string]any {
 		"mcp_call_ok":            gc.MCP.MCPCallOK,
 		"mcp_error_code":         gc.MCP.MCPErrorCode,
 		"mcp_schema_matched":     gc.MCP.MCPSchemaMatched,
+	}
+}
+
+func executionActivation(gc *GuardContext) map[string]any {
+	return map[string]any{
+		"confine_applied":                  gc.Execution.ConfineApplied,
+		"network_mode":                     gc.Execution.NetworkMode,
+		"denial_subject":                   gc.Execution.DenialSubject,
+		"confine_signals":                  strList(gc.Execution.ConfineSignals),
+		"failed_stages":                    strList(gc.Execution.FailedStages),
+		"process_running":                  gc.Execution.ProcessRunning,
+		"git_transport_cause":              gc.Execution.GitTransportCause,
+		"git_transport_stage":              gc.Execution.GitTransportStage,
+		"git_transport_destination":        gc.Execution.GitTransportDestination,
+		"git_transport_port":               gc.Execution.GitTransportPort,
+		"git_transport_loopback_retryable": gc.Execution.GitTransportLoopbackRetryable,
+		"git_transport_policy_reason":      gc.Execution.GitTransportPolicyReason,
+		"git_transport_error_class":        gc.Execution.GitTransportErrorClass,
+		"git_transport_command":            gc.Execution.GitTransportCommand,
+		"git_transport_exit_code":          gc.Execution.GitTransportExitCode,
+		"completed_stages":                 strList(gc.Execution.CompletedStages),
+		"gh_credential_store_refused":      gc.Execution.GHCredentialStoreRefused,
+		"ssh_failure_cause":                gc.Execution.SSHFailureCause,
+		"ssh_stage":                        gc.Execution.SSHStage,
+		"ssh_destination":                  gc.Execution.SSHDestination,
+		"ssh_trust_path":                   gc.Execution.SSHTrustPath,
+		"ssh_agent_socket":                 gc.Execution.SSHAgentSocket,
+		"ssh_probed_paths":                 strList(gc.Execution.SSHProbedPaths),
+		"ssh_client_is_native_git":         gc.Execution.SSHClientIsNativeGit,
 	}
 }
 

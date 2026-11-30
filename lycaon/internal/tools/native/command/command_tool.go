@@ -46,6 +46,12 @@ func CaptureInvocation(args map[string]any) bool {
 
 // Run executes a v1 program through the program entry, or one retained capture.
 func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+	if tctx.Source.AskMode {
+		if reject := tools.AskModeCommandFieldReject("command", args); reject != nil {
+			return "", reject
+		}
+		tctx.Source.ReadOnly = true
+	}
 	tctx.Execution.VerificationCheck = VerificationRequested(args)
 	if t.DeclaredCommand != nil {
 		declared := t.DeclaredCommand(tctx.ActiveRootPath())
@@ -72,11 +78,12 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 	}
 	if !outcome.Finished {
 		result, err := EncodeCommandRunning(tctx, outcome, WaitBudget(args))
-		t.Programs.reviewSharedTemp(ctx, tctx, "command", CanonicalCommandKey(tctx, args), true)
 		return result, err
 	}
 	StampBoundaryRefusal(tctx, res)
-	t.Programs.reviewSharedTemp(ctx, tctx, "command", CanonicalCommandKey(tctx, args), outcome.Terminal != nil && outcome.Terminal.TimedOut)
+	if out := tctx.Effects.Out; out != nil && (outcome.Terminal == nil || !outcome.Terminal.TimedOut) {
+		t.Programs.reviewPathRefusals(ctx, tctx, "command", CanonicalCommandKey(tctx, args), out.Facts.Confine)
+	}
 	StampIndexWatch(tctx, outcome.IndexWatch)
 	commandVerdict, _ := VerdictFor(res)
 	StampSourceRun(tctx, res, commandVerdict, outcome)
@@ -262,5 +269,6 @@ func StampSourceRun(tctx tools.ToolContext, res *hostcmd.Result, verdict string,
 		ExitCode:       res.ExitCode,
 		Verdict:        verdict,
 		SourceRevision: outcome.SourceRevision, SourceRootDigest: outcome.SourceRootDigest, Cwd: outcome.Cwd,
+		UserIntentID: tctx.Turn.UserIntentID, WorkflowRunID: tctx.Turn.WorkflowRunID,
 	}
 }

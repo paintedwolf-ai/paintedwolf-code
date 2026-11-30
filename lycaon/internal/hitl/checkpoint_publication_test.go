@@ -3,11 +3,13 @@ package hitl_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -143,10 +145,20 @@ func TestPatchPendingAIRationaleNoSSEAfterResolve(t *testing.T) {
 	testutil.FailErr(t, "RequestCheckpoint", err)
 	assertCheckpointEvent(t, ch, resp.CheckpointID, api.CheckpointStatusPending)
 
-	// Successful patch while pending publishes and surfaces ai_rationale.
-	if _, err := mgr.PatchPendingToolApprovalAIRationale(ctx, resp.CheckpointID, "Pushes the fix the user asked for.", rationaleRecord); err != nil {
+	const marker = "qualification-private-note"
+	const expected = "Pushes the fix for [REDACTED]."
+	t.Cleanup(observability.SetCaptureRedactor(func(input string) string {
+		return strings.ReplaceAll(input, marker, "[REDACTED]")
+	}))
+	if _, err := mgr.PatchPendingToolApprovalAIRationale(ctx, resp.CheckpointID, "Pushes the fix for "+marker+".", rationaleRecord); err != nil {
 		testutil.FailErr(t, "PatchPending while pending", err)
 	}
+	pending, err := mgr.Store.Get(ctx, resp.CheckpointID)
+	testutil.FailErr(t, "load patched checkpoint", err)
+	if pending.Payload["ai_rationale"] != expected {
+		t.Fatal("stored rationale omitted the screened projection")
+	}
+
 	select {
 	case envelope := <-ch:
 		var ev api.CheckpointEvent
@@ -156,7 +168,7 @@ func TestPatchPendingAIRationaleNoSSEAfterResolve(t *testing.T) {
 		if ev.Status != api.CheckpointStatusPending {
 			t.Fatalf("patched status = %q", ev.Status)
 		}
-		if ev.ToolApproval == nil || ev.ToolApproval.AIRationale != "Pushes the fix the user asked for." {
+		if ev.ToolApproval == nil || ev.ToolApproval.AIRationale != expected {
 			t.Fatalf("ai_rationale = %+v", ev.ToolApproval)
 		}
 		if ref := ev.ToolApproval.AIRationaleEvidenceRef; ref == nil || ref.RecordID != rationaleRecord || ref.ProjectID != projectID {

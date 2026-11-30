@@ -216,6 +216,10 @@ func TestCustodyIgnoresRelabeledMetadata(t *testing.T) {
 	if custody.ChatGenerated || len(custody.Held) != 1 {
 		t.Fatalf("relabeled custody = %+v", custody)
 	}
+	_, err = service.RevokeByAgent(t.Context(), testdbseed.DefaultProjectID, "root-1", person.Reference)
+	if !errors.Is(err, ErrHumanAuthored) {
+		t.Fatalf("revoke after metadata change: got %v, want person custody refusal", err)
+	}
 }
 
 // HandOff is the vault's way out: a held value leaves only under a reviewed

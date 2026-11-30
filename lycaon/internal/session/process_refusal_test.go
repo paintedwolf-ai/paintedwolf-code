@@ -73,7 +73,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	reports := make(chan anchor.Envelope, 1)
 	deps := mgr.Coordinator.Loop.Build()
-	deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) bool { return true }
+	deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" }
 	deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
 		if inform == anchor.ProcessRefused {
 			reports <- env
@@ -318,9 +318,9 @@ func TestInterruptedToolProjectionRetainsIdentityAcrossRecoveryPaths(t *testing.
 			testutil.FailErr(t, "interrupt tool owners", err)
 			for range 2 {
 				if scoped {
-					err = manager.Stops.Recovery.RecoverInterruptedToolResultPagesForSession(t.Context(), recorder, sess.ID)
+					err = manager.Stops.Recovery.ReconcileToolResults(t.Context(), sess.ID)
 				} else {
-					err = manager.Stops.Recovery.RecoverInterruptedToolResults(t.Context())
+					err = manager.Stops.Recovery.RecoverSettledToolResults(t.Context())
 				}
 				testutil.FailErr(t, "recover tool projections", err)
 			}

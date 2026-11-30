@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -377,7 +378,7 @@ func TestLinuxLocalListenDatagramGrantIsReachableFromTheHost(t *testing.T) {
 		}
 		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		cmd, cleanup, err := confine.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
+		cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
 		testutil.FailErr(t, "confine.Command", err)
 		cmd.Env = append(probeEnv("udpserve"), linuxProbePathsEnv+"="+addr)
 		var out terminalWatch

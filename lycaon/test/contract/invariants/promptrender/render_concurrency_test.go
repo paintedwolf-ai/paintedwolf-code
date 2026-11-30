@@ -60,7 +60,7 @@ func TestRenderMachineryIsRaceFree(t *testing.T) {
 	contractcheck.FailErr(t, "freeze coordinator authority", err)
 	reg, err := anchor.LoadRegistryFromConfigRoot()
 	contractcheck.FailErr(t, "load kick registry", err)
-	sweep := newKickSweep(stock, fixture.cache, func(v string) { t.Error(v) })
+	sweep := newKickSweep(stock, reg, fixture.cache, func(v string) { t.Error(v) })
 	sweep.inputs = fixture.inputs
 	sweep.envelopes = canonicalKickEnvelope
 	err = sweep.parallelCoordinatorKicks(ctx, tracker, reg, representativeKicks, []coordRep{{state: coord, auth: auth}})

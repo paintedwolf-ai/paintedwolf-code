@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -24,11 +25,19 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 	var reasons []api.ApprovalGate
 	var reasonKeys []string
 	var held *HeldRelease
+	expectedCallID := action.Invocation.ToolCallID
+	if expectedCallID == "" {
+		expectedCallID = action.Invocation.ActionID
+	}
 	plans := make([]*ApprovalPlan, 0, len(reviews))
 	for _, review := range reviews {
 		req := review.Request
 		if req.ApprovalPlan == nil || req.Decision == nil || req.ProposedAction == nil || req.ProjectID != action.Scope.ProjectID ||
-			req.SessionID != action.Scope.SessionID || req.ToolCallID != action.Invocation.ActionID {
+			req.SessionID != action.Scope.SessionID || req.ToolCallID != expectedCallID {
+			return nil, nil, fmt.Errorf("capability review has incomplete or foreign contributions")
+		}
+		partActionID := req.ProposedAction.Invocation.ActionID
+		if partActionID != "" && action.Invocation.ActionID != "" && partActionID != action.Invocation.ActionID && partActionID != expectedCallID {
 			return nil, nil, fmt.Errorf("capability review has incomplete or foreign contributions")
 		}
 		plan := req.ApprovalPlan
@@ -202,11 +211,13 @@ func (p ApprovalPlan) OptionContinues(option ApprovalOption) bool {
 				return true
 			}
 		case ApprovalSubjectWriteRootSet:
-			if delta.Kind == AuthorityWriteRootChat || delta.Kind == AuthorityGrantedPath {
+			if delta.Kind == AuthorityWriteRootChat || delta.Kind == AuthorityGrantedPath ||
+				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessWrite) {
 				return true
 			}
 		case ApprovalSubjectReadPathSet:
-			if delta.Kind == AuthorityReadPathChat {
+			if delta.Kind == AuthorityReadPathChat ||
+				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessRead) {
 				return true
 			}
 		case ApprovalSubjectActionSet:
@@ -229,10 +240,12 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			required["loopback_connect"] = true
 		case "secret":
 			required["secret"] = true
-		case "write_root", "credential_file", "key_material", "shared_temp":
+		case "write_root", "credential_file", "key_material":
 			required["write_path"] = true
 		case "read_path":
 			required["read_path"] = true
+		case "control_plane_read", "control_plane_write":
+			required[target.Kind] = true
 		default:
 			required["action"] = true
 		}
@@ -264,6 +277,8 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			covered["write_path"] = true
 		case AuthorityReadPathChat:
 			covered["read_path"] = true
+		case AuthorityControlPlanePermit:
+			covered["control_plane_"+string(delta.ControlPlaneAccess.Binding.Access)] = true
 		case AuthorityAskQuiet, AuthorityTrustDestination:
 		}
 	}

@@ -7,7 +7,9 @@ import (
 	"sync"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,9 +28,11 @@ type WaitSubscriptionsDeps struct {
 type WaitSubscriptions struct {
 	Policy *HostWakePolicy
 
-	depsMu    sync.RWMutex
-	deps      WaitSubscriptionsDeps
-	waitStore *awaitstore.Store
+	depsMu     sync.RWMutex
+	deps       WaitSubscriptionsDeps
+	waitStore  *awaitstore.Store
+	watchStore *watch.Store
+	clockVal   commandprogram.Clock
 	// parkedPrograms holds each session's parked command call.
 	parkedPrograms    sync.Map
 	lostProgramResult func(ctx context.Context, sessionID, programID string) (string, error)
@@ -60,6 +64,25 @@ func (l *WaitSubscriptions) SetWaitStore(store *awaitstore.Store) {
 	l.waitStore = store
 	l.depsMu.Unlock()
 }
+func (l *WaitSubscriptions) SetClock(c commandprogram.Clock) {
+	if l == nil {
+		return
+	}
+	l.depsMu.Lock()
+	l.clockVal = c
+	l.depsMu.Unlock()
+}
+func (l *WaitSubscriptions) clock() commandprogram.Clock {
+	if l == nil {
+		return commandprogram.SystemClock()
+	}
+	l.depsMu.RLock()
+	defer l.depsMu.RUnlock()
+	if l.clockVal == nil {
+		return commandprogram.SystemClock()
+	}
+	return l.clockVal
+}
 func (l *WaitSubscriptions) durableWaitStore() *awaitstore.Store {
 	l.depsMu.RLock()
 	defer l.depsMu.RUnlock()
@@ -68,16 +91,16 @@ func (l *WaitSubscriptions) durableWaitStore() *awaitstore.Store {
 func (l *WaitSubscriptions) settleDurableWaitWake(
 	ctx context.Context,
 	sessionID string,
-	wake, inform anchor.ID,
-	legID, completingJobID string,
-	env anchor.Envelope,
+	pending pendingLoopWake,
 ) bool {
+	wake, legID, completingJobID, env := pending.wake, pending.legID, pending.completingJobID, pending.env
 	store := l.durableWaitStore()
 	if store == nil {
 		return false
 	}
 	lease, active, err := store.ForSession(ctx, sessionID)
 	if err != nil {
+		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
 		return true
 	}
 	if !active {
@@ -89,9 +112,10 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		Wake: wake, CompletingJobID: completingJobID, Subject: legID,
 		Worker:            l.workerName(ctx, completingJobID, legID),
 		ProcessHandles:    processHandles,
+		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		WorkerHandles:     workerHandlesFromConditions(lease.Conditions),
 		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID),
-		OverlayPromoteDue: l.overlayPromoteDue(ctx, sessionID),
+		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 		NeedsDecision:     env.HasWorkerDecision(),
 	})
 	condition.Report = processWakeReport(wake, env)
@@ -101,13 +125,15 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 	if strings.TrimSpace(lease.WorkerJobID) != "" {
 		// Only a subscribed event settles a worker-owned wait.
 		if !matched {
-			loopLogNudge(sessionID, wake, inform, legID, completingJobID, "worker_wait_subscription_filtered")
+			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 			return true
 		}
 		won, settleErr := store.SettleLease(ctx, lease.ID, "resolved", condition)
 		if settleErr != nil || !won {
+			pending.recordLeaseRefusal(settleErr)
 			return true
 		}
+		pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 		l.Waits.breakSleep(ctx, sessionID, string(wake), true)
 		return true
 	}
@@ -121,10 +147,13 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		won, err = store.SettleLease(ctx, lease.ID, "interrupted", awaitstore.Condition{})
 	}
 	if err != nil || !won {
+		pending.recordLeaseRefusal(err)
 		return true
 	}
 	if matched {
-		l.Deliveries.rememberWaitWinner(sessionID, lease.ID, condition)
+		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
+		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ID, condition, activity)
+		pending.ticket.Routed(lease.ID, &winner.handoff)
 		l.Waits.breakSleep(ctx, sessionID, string(wake), false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 		return true
@@ -153,33 +182,50 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	if err != nil || !won {
 		return
 	}
-	l.Deliveries.rememberWaitWinner(sessionID, lease.ID, winner)
-	l.Waits.breakSleep(ctx, sessionID, string(anchor.WorkerTaskFinished), false)
-	l.Deliveries.runWaitResumeAsync(ctx, sessionID)
+	l.resumeResolvedLease(ctx, lease, winner)
 }
-func (l *WaitSubscriptions) processConditionOutcome(sessionID string, condition awaitstore.Condition) (awaitstore.Condition, bool) {
+func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, sessionID string, condition awaitstore.Condition) (awaitstore.Condition, bool) {
 	deps := l.loopDeps()
+	now := l.clock().Now()
 	for _, handle := range condition.Handles {
 		known, running := false, false
 		if deps.ProcessState != nil {
 			known, running = deps.ProcessState(sessionID, handle)
 		}
 		if known && running {
+			awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
+				SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
+				Outcome: "running", RecordedAt: now,
+			})
 			continue
 		}
-		condition.Handles = []string{handle}
 		if !known {
+			condition.Handles = []string{handle}
 			condition.Outcome = "unavailable"
+			awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
+				SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
+				Outcome: "unavailable", RecordedAt: now,
+			})
 			return condition, true
 		}
 		if deps.ProcessReport != nil {
 			report, published := deps.ProcessReport(sessionID, handle)
 			if !published {
+				l.Waits.WaitReportPending(ctx, sessionID, handle)
+				awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
+					SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
+					Outcome: "unpublished", RecordedAt: now,
+				})
 				continue
 			}
 			condition.Report = report
 		}
+		condition.Handles = []string{handle}
 		condition.Outcome = "satisfied"
+		awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
+			SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
+			Outcome: "satisfied", RecordedAt: now,
+		})
 		return condition, true
 	}
 	return awaitstore.Condition{}, false
@@ -221,6 +267,10 @@ func (l *WaitSubscriptions) workerName(ctx context.Context, completingJobID, sub
 	return deps.WorkerName(ctx, job)
 }
 
+func (l *WaitSubscriptions) OverlayPromoteDue(ctx context.Context, sessionID string) bool {
+	return l.overlayPromoteDue(ctx, sessionID)
+}
+
 func (l *WaitSubscriptions) overlayPromoteDue(ctx context.Context, sessionID string) bool {
 	deps := l.loopDeps()
 	if deps.HostWakeOverlayPromoteDue == nil {
@@ -249,9 +299,10 @@ func (l *WaitSubscriptions) waitWakeAccepted(
 		Subject:           legID,
 		Worker:            l.workerName(ctx, completingJobID, legID),
 		ProcessHandles:    l.Waits.ActiveProcessHandles(sessionID),
+		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		WorkerHandles:     l.Waits.activeWorkerHandles(sessionID),
 		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID),
-		OverlayPromoteDue: l.overlayPromoteDue(ctx, sessionID),
+		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 		NeedsDecision:     env.HasWorkerDecision(),
 	}
 	return waitEventMatches(triggers, in)
@@ -264,39 +315,41 @@ func (l *WaitSubscriptions) matchesActiveWait(ctx context.Context, sessionID str
 		Wake: pending.wake, CompletingJobID: pending.completingJobID, Subject: pending.legID,
 		Worker:         l.workerName(ctx, pending.completingJobID, pending.legID),
 		ProcessHandles: l.Waits.ActiveProcessHandles(sessionID), WorkerHandles: l.Waits.activeWorkerHandles(sessionID),
+		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, pending.completingJobID),
-		OverlayPromoteDue: l.overlayPromoteDue(ctx, sessionID), NeedsDecision: pending.env.HasWorkerDecision(),
+		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID), NeedsDecision: pending.env.HasWorkerDecision(),
 	})
 	return matched
 }
 func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
 	wake, inform, legID, completingJobID, env := pending.wake, pending.inform, pending.legID, pending.completingJobID, pending.env
-	if l.resumePendingWait(ctx, sessionID, wake) {
+	if l.resumePendingWait(ctx, sessionID, pending) {
 		return true
 	}
 	triggers := l.Waits.Triggers(sessionID)
 	if !l.waitWakeAccepted(ctx, sessionID, wake, inform, legID, completingJobID, env) {
 		if shouldDeferForAllWorkersIdle(triggers, wake, completingJobID) && !l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID) {
-			loopLogNudge(sessionID, wake, inform, legID, completingJobID, "defer_subscription_all_idle")
 			l.Nudges.deferNudge(ctx, sessionID, pending)
 		} else {
-			loopLogNudge(sessionID, wake, inform, legID, completingJobID, "subscription_filtered")
+			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", "")
 		}
 		return true
 	}
 	if l.Waits.IsSleeping(sessionID) || alwaysBreaksSleep(wake, completingJobID) {
-		if l.settleDurableWaitWake(ctx, sessionID, wake, inform, legID, completingJobID, env) {
+		if l.settleDurableWaitWake(ctx, sessionID, pending) {
 			return true
 		}
 		l.Waits.breakSleep(ctx, sessionID, string(wake), true)
 	}
 	return false
 }
-func (l *WaitSubscriptions) resumePendingWait(ctx context.Context, sessionID string, wake anchor.ID) bool {
-	if _, ready := l.Deliveries.waitWinner(sessionID); !ready {
+func (l *WaitSubscriptions) resumePendingWait(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
+	winner, ready := l.Deliveries.waitWinner(sessionID)
+	if !ready {
 		return false
 	}
-	l.Waits.breakSleep(ctx, sessionID, string(wake), false)
+	pending.ticket.Routed(winner.LeaseID, &winner.handoff)
+	l.Waits.breakSleep(ctx, sessionID, string(pending.wake), false)
 	l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 	return true
 }

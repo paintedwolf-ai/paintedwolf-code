@@ -777,6 +777,9 @@ func collectNextStepConditionRefs(rule *oar.Rule) map[string]bool {
 					out[r] = true
 				}
 			}
+			for _, fact := range st.Pick {
+				out[fact] = true
+			}
 			walk(st.Or)
 		}
 	}

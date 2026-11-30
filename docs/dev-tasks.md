@@ -8,11 +8,14 @@ Toolchain setup, local dev stacks, debug capture, and the `./task` targets with 
 
 ## Prerequisites
 
-- macOS on Apple Silicon at or above the floor in `lycaon/internal/platformfloor/macos_floor.txt`, with Xcode Command Line Tools (`xcode-select --install`)
+- macOS on Apple Silicon at or above the floor in `lycaon/internal/platformfloor/macos_floor.txt`, with Xcode Command Line Tools (`xcode-select --install`), or Linux on x86-64 or ARM64 with a C/C++ toolchain, CMake, pkg-config, OpenSSL and Vulkan development libraries, and the native build dependencies listed in `.github/actions/setup-linux-native/packages.txt`
 - Go at the `go` directive in `lycaon/go.mod`
 - [Bun](https://bun.sh) at `.bun-version` for `lycaon-den/`
 - Node at `.node-version` for OpenAPI lint, bundle, and codegen
 - Rust with Cargo for the Tauri shell, installed through [rustup](https://rustup.rs) so `rust-toolchain.toml` selects the version
+- The matching Bialy head artifacts, restored to the shared artifact bin's `decide-heads/` directory or selected with `BIALY_HEADS_DIR`; see [decision dependencies](dependencies.md). Without them, the development engine build and managed browser provisioning cannot complete.
+
+Linux ARM64 also needs a compatible system `glslc` for the native generation runtime.
 
 `./task setup-dev` checks each of these. Current pins and upstream versions are linked from the [dependency inventory](operations/dependency-inventory.md).
 
@@ -373,7 +376,7 @@ python3 scripts/harness/manual.py --url 'http://127.0.0.1:<sidecar-port>'
 
 The terminal creates a disposable draft project and build session. Open that project and chat in the harness Den window to answer approvals and questions. Each entered program becomes an assistant `command` call through the ordinary model boundary, with the real offered tools, prompt, executor, progress gates, approvals and feedback. Nothing executes in the terminal's shell. The transcript remains available in Den. The driver restores auto-reply and waits for the turn to settle between inputs, so thinking time does not consume a pending completion's timeout.
 
-Use `:begin` and `:end` for multiline programs, `:call NAME JSON` for another offered tool (including `update_progress` and `request_tools`), `:prompt` for the full last model request, `:tools` for its schemas, and `:quit` to leave. For a checklist, use `:call update_progress {"content":"- [ ] Test command writes"}`. No progress, permission, or approval is seeded for you. `--project UUID` creates a session on an existing harness project; `--session UUID` reuses an idle session. To use a nondefault harness token, set `LYCAON_E2E_TOKEN` or pass `--token-file FILE`. The URL must name the isolated loopback harness, whose manual endpoints are absent from ordinary app engines.
+Use `:begin` and `:end` for multiline programs, `:call NAME JSON` for another offered tool (including `update_progress` and `request_tools`), `:prompt` for the full last model request, `:tools` for its schemas, and `:quit` to leave. For progress rows, use `:call update_progress {"replace":[{"label":"Test command writes"}]}`. No progress, permission, or approval is seeded for you. `--project UUID` creates a session on an existing harness project; `--session UUID` reuses an idle session. To use a nondefault harness token, set `LYCAON_E2E_TOKEN` or pass `--token-file FILE`. The URL must name the isolated loopback harness, whose manual endpoints are absent from ordinary app engines.
 
 Scripts: `scripts/den-harness.sh`, `scripts/den-harness-test.sh`, `scripts/harness/supervise.py`, `scripts/harness/lib.sh` (reuses `e2e-sidecar-bg.sh`, `e2e-vite.sh`, `e2e-sidecar-stop.sh`, `scripts/e2e/env.sh`).
 
@@ -542,6 +545,19 @@ On macOS, the release profile requires `APPLE_SIGNING_IDENTITY` and
 by the [bundle build](../scripts/den-build-bundle.sh). Use
 `./task den:app -- --debug` for development without provisioning; it uses the
 separate development credential store.
+
+To run a self-contained development build on macOS:
+
+```bash
+./task setup-dev -- --frontend
+./task den:app -- --debug --open
+```
+
+Den opens the app from this checkout and starts its bundled backend. The
+default profile is `~/.config/paintedwolf-dev`. Set `LYCAON_CONFIG_DIR` to an
+absolute directory before building and opening to use a different development
+profile. If that exact app is already running, the command brings it forward
+with its current profile. Quit it before switching profiles.
 
 Then Safari → Settings → Advanced → "Show features for web developers" → Develop
 → *(this Mac)* → Painted Wolf Code. Before pressing record, in the Timelines tab:

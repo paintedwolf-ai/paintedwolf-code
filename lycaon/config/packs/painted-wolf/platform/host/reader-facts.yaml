@@ -107,6 +107,9 @@ facts:
   - name: on_worker_branch
     type: bool
     states: The workspace is on an isolated worker branch.
+  - name: profile_can_park_command
+    type: bool
+    states: The offered command schema accepts until_complete.
   - name: profile_command_external_exec
     type: bool
     states: The executor admits command programs that run external executables.
@@ -209,12 +212,6 @@ facts:
   - name: session_scratch_dir
     type: string
     states: Session-private scratch directory path when allocated.
-  - name: shared_temp_locations
-    type: "[]string"
-    states: Shared temporary directory paths writable without review.
-  - name: shared_temp_writable
-    type: bool
-    states: At least one shared temporary directory is writable without review.
   - name: surface_card_label
     type: string
     states: Human-readable label for the active coordinator surface card.

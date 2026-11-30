@@ -72,7 +72,7 @@ def run_cancellation_turn(app, session_id, project_id, db_path, surface, send_ca
         app.request('/harness/model-limit', {'session_id': rec_sid, 'limit': 12})
         _wait_settled(app, rec_sid)
         app.request(f'/v1/sessions/{rec_sid}/prompts', {'operation_id': str(uuid.uuid4()), 'text': 'Post-cancellation recovery check.'})
-        send_calls(app, rec_sid, [{'name': 'update_progress', 'args': {'content': '- [ ] Post-cancel recovery'}}], surface=surface)
+        send_calls(app, rec_sid, [{'name': 'update_progress', 'args': {'replace': [{'label': 'Post-cancel recovery'}]}}], surface=surface)
         [(_, rec_res)] = send_calls(app, rec_sid, [{'name': 'command', 'args': {'command': "printf 'post-cancel-ok\\n'"}}], surface=surface)
         recovery_ok = rec_res.get('outcome') == 'completed' and 'post-cancel-ok' in str(rec_res.get('content') or '')
     finally:

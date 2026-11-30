@@ -695,9 +695,16 @@ func apiConventionPatchMerges(r *invariants.Run) {
 		_, required := spec.objectShape(spec.effective(body))
 		var fields []string
 		for _, name := range sortedNames(required) {
-			if name != patchRevisionProperty && name != idempotencyProperty {
-				fields = append(fields, name)
+			if name == patchRevisionProperty || name == idempotencyProperty {
+				continue
 			}
+			// These shipped Watch routes use revision for concurrency and
+			// require a delivery value when switching that setting.
+			if (op.ID == "updateStandingWatch" && name == "revision") ||
+				(op.ID == "updateWatchDelivery" && name == "delivery") {
+				continue
+			}
+			fields = append(fields, name)
 		}
 		if len(fields) > 0 {
 			violations = append(violations, fmt.Sprintf("%s: patch-merges: PATCH merges but requires %v", op.ID, fields))

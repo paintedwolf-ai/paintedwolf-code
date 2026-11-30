@@ -10,12 +10,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestStateTreeAncestorRootsRefuseBeforeLaunch(t *testing.T) {
-	self, err := os.Executable()
-	testutil.FailErr(t, "locate confinement helper", err)
+func TestStateTreeAncestorStillDeniesRelocation(t *testing.T) {
+	self := requireLiveBoundary(t)
 	for _, lane := range []string{"attached", "reviewed", "scratch", "durable"} {
 		t.Run(lane, func(t *testing.T) {
 			base := t.TempDir()
@@ -36,19 +36,31 @@ func TestStateTreeAncestorRootsRefuseBeforeLaunch(t *testing.T) {
 				t.Cleanup(func() { confine.SetGrantedWriteRootsSource(nil) })
 			}
 			moved := filepath.Join(base, "moved")
-			cmd, cleanup, launchErr := confine.Command(t.Context(), self, "/bin/mv", []string{parent, moved}, c)
+			ordinary := filepath.Join(base, "ordinary")
+			script := `printf ordinary > "$1" && mv "$2" "$3"`
+			cmd, cleanup, launchErr := confinetest.Command(t.Context(), self, "/bin/sh", []string{"-c", script, "fixture", ordinary, parent, moved}, c)
 			defer cleanup()
-			if launchErr == nil {
+			if lane == "scratch" {
+				var refusal *confine.WriteRootRefusalError
+				if !errors.As(launchErr, &refusal) {
+					t.Fatalf("a scratch root cannot contain host state: %v", launchErr)
+				}
+			} else {
+				testutil.FailErr(t, "launch through the ancestor root", launchErr)
 				out, runErr := cmd.CombinedOutput()
-				_, stateErr := os.Stat(filepath.Join(moved, "state"))
-				t.Fatalf("ancestor reached launch: run=%v moved_state=%v output=%s", runErr, stateErr == nil, out)
-			}
-			var refusal *confine.WriteRootRefusalError
-			if !errors.As(launchErr, &refusal) {
-				t.Fatalf("launch lost typed root refusal: %v", launchErr)
+				if runErr == nil {
+					t.Fatalf("ancestor relocation succeeded: %s", out)
+				}
+				got, err := os.ReadFile(ordinary)
+				if err != nil || string(got) != "ordinary" {
+					t.Fatalf("ordinary write under the ancestor = %q, %v; launch output: %s", got, err, out)
+				}
+				if _, err := os.Stat(moved); !os.IsNotExist(err) {
+					t.Fatalf("denied relocation changed the destination: %v", err)
+				}
 			}
 			if _, err := os.Stat(state); err != nil {
-				t.Fatalf("refused launch changed state: %v", err)
+				t.Fatalf("ancestor operation changed state: %v", err)
 			}
 		})
 	}
@@ -82,7 +94,7 @@ func TestOrdinaryReviewedRootStillLaunches(t *testing.T) {
 	marker := filepath.Join(granted, "result")
 	self, err := os.Executable()
 	testutil.FailErr(t, "locate helper", err)
-	cmd, cleanup, err := confine.Command(t.Context(), self, "/bin/sh", []string{"-c", "printf approved > \"$1\"", "fixture", marker}, confine.Confinement{Roots: []string{project}, GrantedWriteRoots: []string{granted}, Network: confine.NetworkDeny})
+	cmd, cleanup, err := confinetest.Command(t.Context(), self, "/bin/sh", []string{"-c", "printf approved > \"$1\"", "fixture", marker}, confine.Confinement{Roots: []string{project}, GrantedWriteRoots: []string{granted}, Network: confine.NetworkDeny})
 	testutil.FailErr(t, "prepare ordinary reviewed launch", err)
 	defer cleanup()
 	out, err := cmd.CombinedOutput()

@@ -188,7 +188,7 @@ describe("WorkerHistorySection", () => {
       status: "idle" as const,
       pending_sections: [],
       outcome: { state: "succeeded" as const },
-      error_code: "",
+      section_failures: [], error_code: "",
       error_message: "",
       result: {
         summary: [

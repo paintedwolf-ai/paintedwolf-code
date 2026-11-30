@@ -38,27 +38,56 @@ type agentView struct {
 	RootHistoryVersion int
 }
 
-// Everything an agent consumer receives for a project with editor-only
-// roots equals what it receives for the same project without them.
-func TestEditorOnlyRootsDoNotExistForAgents(t *testing.T) {
+func TestProtectedAttachmentsAppearWithoutExpandingStandingScope(t *testing.T) {
 	h := BuildForTest(t)
 	facts := rootfacts.Install(t)
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, facts.Work)
 	testutil.FailErr(t, "create session", err)
-	for _, root := range facts.EditorOnly() {
+	for _, root := range facts.Protected() {
 		testutil.FailErr(t, "write project policy", os.WriteFile(filepath.Join(root.Path, "AGENTS.md"), []byte("policy\n"), 0o600))
 	}
 
 	before := captureAgentView(t, h, sess)
-	for _, root := range facts.EditorOnly() {
+	var attachedRoots []wire.ProjectRoot
+	for _, root := range facts.Protected() {
 		attached := attachRootOverHTTP(t, h, sess.ProjectID, root.Path)
-		if attached.Admitted || attached.AdmissionCode == nil || *attached.AdmissionCode != root.Code {
-			t.Fatalf("%s: attached root admitted=%v code=%v, want editor-only with %q", root.Name, attached.Admitted, attached.AdmissionCode, root.Code)
+		if attached.ID == "" || attached.Path != root.Path {
+			t.Fatalf("%s: attached root = %+v", root.Name, attached)
 		}
+		attachedRoots = append(attachedRoots, attached)
 	}
 	after := captureAgentView(t, h, sess)
+	if after.PromptRootCount != 1+len(facts.Protected()) {
+		t.Fatalf("prompt roots = %+v", after.PromptRows)
+	}
+	for _, root := range facts.Protected() {
+		found := false
+		for _, row := range after.PromptRows {
+			found = found || row["path"] == root.Path && row["requires_exact_approval"] == true
+		}
+		if !found {
+			t.Errorf("prompt is missing exact-approval root %s", root.Name)
+		}
+	}
+	if after.RootHistoryVersion <= before.RootHistoryVersion {
+		t.Fatal("protected attachment changes did not advance root history")
+	}
+	after.PromptRows, after.PromptRootCount = before.PromptRows, before.PromptRootCount
+	after.RootHistoryVersion = before.RootHistoryVersion
 	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("agent view changed after attaching editor-only roots\nbefore: %+v\nafter:  %+v", before, after)
+		t.Fatalf("standing scope changed after attaching protected folders\nbefore: %+v\nafter:  %+v", before, after)
+	}
+	for _, attached := range attachedRoots {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/projects/"+sess.ProjectID+"/roots/"+attached.ID, nil)
+		req.Header.Set("Authorization", "Bearer "+h.APIToken)
+		w := httptest.NewRecorder()
+		h.Server.ServeHTTP(w, req)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("detach protected root %s: status %d body %s", attached.Label, w.Code, w.Body.String())
+		}
+		if _, err := os.Stat(filepath.Join(attached.Path, "AGENTS.md")); err != nil {
+			t.Fatalf("detach must preserve the person's files: %v", err)
+		}
 	}
 }
 

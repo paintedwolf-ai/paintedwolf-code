@@ -1,4 +1,4 @@
-{ lib, stdenvNoCC, callPackage, python3, makeShellWrapper, wrapGAppsHook3, gtk3, apparmor-parser, apparmor-profiles, mesa
+{ lib, stdenv, stdenvNoCC, callPackage, python3, makeShellWrapper, wrapGAppsHook3, gtk3, apparmor-parser, apparmor-profiles, mesa
 , gsettings-desktop-schemas, glib-networking, nix, source, shell, engine
 , bialy, nativegen, document-core, resources
 , desktopSettings ? callPackage ./desktop-settings.nix { inherit source; }
@@ -31,9 +31,14 @@ stdenvNoCC.mkDerivation {
     cp ${source}/VERSION "$root/release-version"
     install -m755 ${shell}/bin/painted-wolf-code "$root/bin/painted-wolf-code"
     install -m755 ${desktopSettings}/bin/pw-desktop-settings "$root/bin/pw-desktop-settings"
-    for executable in pw pw-logs pw-vault-identity; do
+    for executable in pw pw-logs pw-vault-identity pw-launch-entry; do
       install -m755 ${engine}/bin/$executable "$root/bin/$executable"
     done
+    # The privileged entry must stay outside the GTK bin and libexec wrapper scan.
+    install -Dm755 ${engine}/bin/pw-launch "$out/lib/painted-wolf-code-bootstrap/pw-launch"
+    (cd ${source} && PATH=${lib.makeBinPath [ stdenv.cc ]}:$PATH python3 -m scripts.linux_release.mount_intake \
+      --architecture ${if architecture == "x86_64" then "amd64" else "arm64"} \
+      --output "$root/bin/pw-mount-intake-transition")
     install -m755 ${bialy}/bin/bialy "$root/bin/bialy"
     install -m755 ${nativegen}/bin/nativegen "$root/bin/nativegen"
     mkdir -p "$root/engine-root/generation"
@@ -66,6 +71,8 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
   postFixup = ''
+    cmp ${engine}/bin/pw-launch "$out/lib/painted-wolf-code-bootstrap/pw-launch"
+    cmp ${engine}/bin/pw-launch-entry "$out/lib/painted-wolf-code/bin/pw-launch-entry"
     ${scannerTools}/bin/opengrep-artifact -mode audit \
       -artifact-directory ${resources.inputs.scannerOriginal}/artifact \
       -packaged-directory "$out/lib/painted-wolf-code/engine-root/bundled/opengrep-${resources.inputs.pins.scannerVersion}" \

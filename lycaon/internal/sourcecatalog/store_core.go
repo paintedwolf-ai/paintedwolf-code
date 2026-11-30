@@ -83,7 +83,7 @@ type storeCore struct {
 	lastUsed time.Time
 	// touched records the last retention timestamp written to the file.
 	touched time.Time
-	// policy bounds and orders every walk of this store.
+	// policy is the initial walk policy and is immutable once the store opens.
 	policy walkPolicy
 }
 
@@ -425,9 +425,10 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string) {
 			continue
 		}
 		if index, ok := s.(*indexStore); ok {
+			policy := index.walkPolicy()
 			filtered := changed[:0]
 			for _, rel := range changed {
-				if index.policy.boundaryPath(rel, false) == "" {
+				if policy.boundaryPath(rel, false) == "" {
 					filtered = append(filtered, rel)
 				}
 			}
@@ -482,13 +483,64 @@ func (c *TreeStores) observeTreeEpoch(rootPath string) {
 // their workers. Existing generation pins remain readable until released.
 
 func treeChangesForRoot(eventRoot, indexRoot string, paths []string) ([]string, bool) {
-	eventRoot, indexRoot = cleanAbs(eventRoot), cleanAbs(indexRoot)
+	if out, ok := treeChangesBetweenCleaned(cleanAbs(eventRoot), cleanAbs(indexRoot), paths); ok {
+		return out, true
+	}
+	evCanon, idxCanon := canonicalCatalogDir(eventRoot), canonicalCatalogDir(indexRoot)
+	if evCanon == "" || idxCanon == "" {
+		return nil, false
+	}
+	return treeChangesBetweenCleaned(evCanon, idxCanon, paths)
+}
+
+func canonicalCatalogDir(value string) string {
+	cleaned := cleanAbs(value)
+	if cleaned == "" {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return cleaned
+}
+
+func treeChangesBetweenCleaned(eventRoot, indexRoot string, paths []string) ([]string, bool) {
+	if eventRoot == "" || indexRoot == "" {
+		return nil, false
+	}
 	if eventRoot == indexRoot {
 		return paths, true
 	}
 	base, err := filepath.Rel(eventRoot, indexRoot)
 	if err != nil || base == ".." || hasParentPrefix(base) {
-		return nil, false
+		sub, subErr := filepath.Rel(indexRoot, eventRoot)
+		if subErr != nil || sub == "." || sub == ".." || hasParentPrefix(sub) {
+			return nil, false
+		}
+		if len(paths) == 0 {
+			return []string{filepath.ToSlash(sub)}, true
+		}
+		var mapped []string
+		for _, p := range paths {
+			rel := p
+			if filepath.IsAbs(rel) {
+				var relErr error
+				rel, relErr = filepath.Rel(eventRoot, rel)
+				if relErr != nil {
+					continue
+				}
+			}
+			rel = filepath.Clean(filepath.FromSlash(rel))
+			if rel == ".." || hasParentPrefix(rel) {
+				continue
+			}
+			if rel == "." {
+				mapped = append(mapped, filepath.ToSlash(sub))
+			} else {
+				mapped = append(mapped, filepath.ToSlash(filepath.Join(sub, rel)))
+			}
+		}
+		return mapped, len(mapped) > 0
 	}
 	if len(paths) == 0 {
 		return nil, true

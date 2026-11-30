@@ -16,9 +16,11 @@ mod probe;
 #[cfg(target_os = "macos")]
 mod scroll_invariants;
 #[cfg(target_os = "macos")]
+mod wea_native_probe;
+#[cfg(target_os = "macos")]
 mod wheel_glide;
 
-const USAGE: &str = "usage: webkit-harness probe | scroll-invariants <harness URL> | command-receipt-smoke <harness URL> | wheel-glide";
+const USAGE: &str = "usage: webkit-harness probe | scroll-invariants <harness URL> | command-receipt-smoke <harness URL> | wheel-glide | wea-native-probe <harness URL> <screenshot PNG>";
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -28,6 +30,7 @@ fn main() {
         ["scroll-invariants", url] => scroll_invariants::run(url),
         ["command-receipt-smoke", url] => command_receipt_smoke::run(url),
         ["wheel-glide"] => wheel_glide::run(),
+        ["wea-native-probe", url, screenshot_path] => wea_native_probe::run(url, screenshot_path),
         _ => {
             eprintln!("{USAGE}");
             2

@@ -306,7 +306,10 @@ func (o *OpenGrepScanner) consoleTail(console []byte) string {
 // the host-prepared read-only engine runtime when present.
 func opengrepSubprocessEnv(files opengrepRunFiles) []string {
 	return overrideEnv(os.Environ(), map[string]string{
+		"XDG_CONFIG_HOME":            files.dir(),
 		"XDG_CACHE_HOME":             files.cache(),
+		"XDG_DATA_HOME":              files.dir(),
+		"XDG_STATE_HOME":             files.dir(),
 		"TMPDIR":                     files.dir(),
 		"TMP":                        files.dir(),
 		"TEMP":                       files.dir(),

@@ -165,6 +165,11 @@ func (r externalReconciler) retargetDocumentsLocked(ctx context.Context, intent 
 	s.forgetDocuments(ctx, superseded)
 	for _, row := range updates {
 		document, err := s.store.Get(ctx, row.id)
+		// Retargeted metadata is already durable. A foreign-vault document has
+		// no readable draft to broadcast to active editor clients.
+		if errors.Is(err, ErrRecoveryUnavailable) {
+			continue
+		}
 		if err != nil {
 			return err
 		}

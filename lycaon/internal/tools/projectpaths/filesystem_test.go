@@ -6,9 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -16,35 +14,17 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-func TestNativeSharedTempReadPreservesExternalScope(t *testing.T) {
-	project, scratch := t.TempDir(), t.TempDir()
-	path := filepath.Join(scratch, "scratch.txt")
-	root := confine.SharedTempLocation(path)
-	if root == "" {
-		t.Fatal("fixture outside shared temp")
-	}
-	recorder := &mutationRecorder{}
-	tc := tools.ToolContext{
-		Identity: tools.InvocationIdentity{ProjectID: "project"},
-		Host:     tools.InvocationHost{SessionScratchDir: t.TempDir()},
-		Source: tools.InvocationSource{MutationRecorder: recorder,
-			Roots:        []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
-			ActiveRootID: "root"},
-	}
-	read, err := projectpaths.ResolveRead(t.Context(), nil, tc, path)
-	testutil.FailErr(t, "resolve native scratch read", err)
+func TestMachineTempUsesOrdinaryNativePathScope(t *testing.T) {
+	project, temp := t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	path := filepath.Join(temp, "input.txt")
+	tc := tools.ToolContext{Source: tools.InvocationSource{
+		Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}}, ActiveRootID: "root",
+	}}
+	_, err := projectpaths.ResolveRead(t.Context(), nil, tc, path)
+	requireReject(t, err, "SURVEY_PATH_ESCAPE")
 	_, err = projectpaths.ResolveWrite(t.Context(), nil, tc, path)
 	requireReject(t, err, "SURVEY_PATH_ESCAPE")
-	if read.Root.Path != root || read.Abs != fspath.CanonicalPath(path) || !read.External || len(recorder.paths) != 0 {
-		t.Fatalf("scratch became project state or changed authority: read=%+v recorded=%v", read, recorder.paths)
-	}
-	if _, err := projectpaths.ResolveWrite(t.Context(), nil, tc, filepath.Join(scratch, ".git", "config")); err == nil {
-		t.Fatal("scratch authority bypassed protected metadata")
-	}
-	tc.Source.WorkerBranchRoot = project
-	if _, err := projectpaths.ResolveRead(t.Context(), nil, tc, path); err == nil {
-		t.Fatal("scratch authority escaped worker isolation")
-	}
 }
 
 func TestReviewedNativeWriteCreatesAnAbsentCacheRoot(t *testing.T) {

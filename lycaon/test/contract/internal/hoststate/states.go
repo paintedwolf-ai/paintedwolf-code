@@ -48,13 +48,12 @@ const (
 	LoadingAllLoaded    LoadingMode = "all_loaded"
 )
 
-// TempState classifies session scratch and shared temporary directory availability.
+// TempState classifies session scratch availability.
 type TempState string
 
 const (
-	TempNone             TempState = "none"
-	TempScratchOnly      TempState = "scratch_only"
-	TempScratchAndShared TempState = "scratch_and_shared"
+	TempNone        TempState = "none"
+	TempScratchOnly TempState = "scratch_only"
 )
 
 // MCPState classifies attached MCP tool declarations on the turn.
@@ -89,13 +88,13 @@ type CoordinatorState struct {
 	TempState             TempState
 	MCPState              MCPState
 
-	Roots               []RootSpec
-	RootCount           int
-	HasGit              bool
-	HasAnyGitRoot       bool
-	SessionScratchDir   string
-	SharedTempLocations []string
-	SpawnAllowlist      []string
+	Roots             []RootSpec
+	RootCount         int
+	ProjectChat       bool
+	HasGit            bool
+	HasAnyGitRoot     bool
+	SessionScratchDir string
+	SpawnAllowlist    []string
 
 	RunContext     api.CoordinatorRunContext
 	PhaseBinding   *PhaseBinding
@@ -408,7 +407,7 @@ func buildOverlayAndEnvSeeds(
 		for _, p := range []api.SessionPosture{api.SessionPostureBuild, api.SessionPostureSpec} {
 			for _, extH := range []bool{false, true} {
 				for _, app := range allApprovals {
-					for _, tmp := range []TempState{TempNone, TempScratchOnly, TempScratchAndShared} {
+					for _, tmp := range []TempState{TempNone, TempScratchOnly} {
 						for _, mcp := range []MCPState{MCPNone, MCPReadOnlyHint, MCPMutating} {
 							seeds = append(seeds, coordinatorSeed{
 								mode: mode, posture: p, wf: WorkflowAmbientIdle, roots: RootsSingleGit,
@@ -432,7 +431,7 @@ func resolveCoordinatorSeed(
 	planCache map[string]toolsurface.Plan,
 ) (CoordinatorState, error) {
 	roots, hasGit, anyGit := buildRootsForTopology(seed.roots)
-	scratch, shared := buildTempPaths(seed.temp)
+	scratch := buildTempPath(seed.temp)
 	allowlist := slices.Clone(overlay.SpawnAllowlist)
 	// A bound run's roster is the one its manifest declares (SessionPolicy.RosterFor).
 	if seed.binding != nil && len(seed.binding.AllowedAgents) > 0 {
@@ -504,10 +503,10 @@ func resolveCoordinatorSeed(
 		WorkflowState: seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
 		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
-		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, RootCount: len(roots),
+		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, RootCount: len(roots), ProjectChat: len(roots) > 0,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
-		SharedTempLocations: shared, SpawnAllowlist: allowlist,
-		RunContext: runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,
+		SpawnAllowlist: allowlist,
+		RunContext:     runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,
 		TurnProfile: tp, Plan: plan, Loaded: loaded, Overlay: overlay,
 		Excluded: excludedReason != "", ExcludedReason: excludedReason,
 	}, nil
