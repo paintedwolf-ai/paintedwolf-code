@@ -127,6 +127,7 @@ fn schema_mask_and_envelope_support_intersect() {
 fn contracts_preserve_exact_names_and_canonical_header_bytes() {
     let tokenizer = tokenizer();
     let contract = Contract {
+        allow_thought: true,
         allowed_tools: vec!["read".into(), "read_file".into()],
     };
     let mut envelope = contract.compile(&tokenizer, false).unwrap();
@@ -146,7 +147,7 @@ fn contracts_preserve_exact_names_and_canonical_header_bytes() {
     let plain = Contract::default().compile(&tokenizer, false).unwrap();
     assert!(!plain.allowed(48));
     assert!(plain.allowed(52));
-    assert!(plain.allowed(100));
+    assert!(!plain.allowed(100));
 }
 
 #[test]
@@ -162,6 +163,7 @@ fn contract_bounds_and_call_limits_are_enforced() {
     ] {
         assert!(
             Contract {
+                allow_thought: true,
                 allowed_tools: names
             }
             .validate(false)
@@ -173,6 +175,7 @@ fn contract_bounds_and_call_limits_are_enforced() {
         .collect();
     assert!(
         Contract {
+            allow_thought: true,
             allowed_tools: names
         }
         .validate(false)
@@ -212,6 +215,7 @@ fn maximum_catalog_and_output_length_keep_bounded_header_storage() {
         .map(|index| format!("{index:03}{}", "x".repeat(125)))
         .collect();
     let mut envelope = Contract {
+        allow_thought: true,
         allowed_tools: names,
     }
     .compile(&tokenizer(), false)

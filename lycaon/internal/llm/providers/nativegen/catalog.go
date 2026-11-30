@@ -14,10 +14,10 @@ const (
 	DefaultModelID = "gemma4-e4b-paintedwolf"
 	// DefaultContextWindowTokens caps the artifact context window.
 	DefaultContextWindowTokens = 65536
-	// DefaultOutputReserveTokens applies when MaxTokens is unset.
+	// DefaultOutputReserveTokens applies to an open turn without an explicit budget.
 	DefaultOutputReserveTokens = 2048
 	// MaxOutputReserveTokens bounds requested completion tokens on the local model.
-	MaxOutputReserveTokens = 4096
+	MaxOutputReserveTokens = modelcall.OrchestrationMaxTokens
 )
 
 // ErrContextCapacityExceeded includes the requested output reserve.
@@ -60,11 +60,10 @@ func (p *Provider) ModelEntry(model string) (modelinfo.Entry, bool) {
 }
 
 func outputLimit(req modelcall.CompletionRequest) int {
-	limit := modelcall.CompletionTokenLimit(req, MaxOutputReserveTokens, DefaultOutputReserveTokens, modelcall.ThinkOff, false)
-	if req.MaxTokens <= 0 {
-		limit = min(limit, DefaultOutputReserveTokens)
+	if req.MaxTokens == 0 && modelcall.ClassifyTurn(req) == modelcall.TurnClassOpen {
+		return DefaultOutputReserveTokens
 	}
-	return limit
+	return modelcall.CompletionTokenLimit(req, MaxOutputReserveTokens, DefaultOutputReserveTokens, modelcall.ThinkOff, false)
 }
 
 type catalogAdmission struct {
