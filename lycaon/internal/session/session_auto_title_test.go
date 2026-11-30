@@ -210,7 +210,7 @@ func TestKickPromptCurationDoesNotBlockOnNaming(t *testing.T) {
 	ctx := context.Background()
 
 	reg := project.NewSQLRegistry(sessionFixture.DB())
-	p, err := reg.Create(ctx, project.CreateParams{Draft: true})
+	p, err := reg.Create(ctx, project.CreateParams{Draft: true, Name: "Named project"})
 	testutil.FailErr(t, "create project", err)
 
 	sessionStore := sessionFixture
@@ -273,6 +273,9 @@ func TestKickPromptCurationDoesNotBlockOnNaming(t *testing.T) {
 		t.Fatalf("title set before naming finished: %q", got.Title)
 	}
 
+	mgr.Runner.Curation.Kick(ctx, sess, "A different follow-up request")
+	_, err = mgr.Chats.Naming.SetTitle(ctx, sess.ID, "User rename")
+	testutil.FailErr(t, "rename during inference", err)
 	close(blocker.release)
 	select {
 	case <-namingFinished:
@@ -282,8 +285,8 @@ func TestKickPromptCurationDoesNotBlockOnNaming(t *testing.T) {
 
 	got, err = sessionStore.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "get session after name", err)
-	if got.Title != "Background title" {
-		t.Fatalf("title = %q want %q", got.Title, "Background title")
+	if got.Title != "User rename" || len(blocker.entered) != 0 {
+		t.Fatalf("title after rename = %q, additional calls = %d", got.Title, len(blocker.entered))
 	}
 }
 
