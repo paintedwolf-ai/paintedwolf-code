@@ -890,7 +890,8 @@ WHERE id = ?
   AND NOT EXISTS (SELECT 1 FROM source_git_transitions g WHERE g.command_window_id = source_command_windows.id)
   AND NOT EXISTS (SELECT 1 FROM source_command_window_coverage c WHERE c.window_id = source_command_windows.id AND c.coverage != 'complete');
 
--- A coverage notice outlives its window only while its chat does.
+-- Published receipt IDs continue to resolve after startup. Unpublished reservations
+-- have no transcript reference and can be collected.
 -- name: DeleteUnreferencedEndedSourceCommandWindows :execrows
 DELETE FROM source_command_windows
 WHERE state != 'running'
@@ -899,6 +900,15 @@ WHERE state != 'running'
   AND NOT (
     EXISTS (SELECT 1 FROM source_command_window_coverage c WHERE c.window_id = source_command_windows.id AND c.coverage != 'complete')
     AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = source_command_windows.session_id)
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM messages m,
+      json_each(m.tool_result_json, '$.card_facts') fact,
+      json_each(fact.value, '$.source_windows') ref
+    WHERE source_command_windows.state = 'ended' AND m.session_id = source_command_windows.session_id
+      AND m.tool_result_call_id != '' AND m.tool_result_call_id = source_command_windows.tool_call_id
+      AND json_extract(fact.value, '$.kind') = 'source_observation'
+      AND ref.value = source_command_windows.id
   );
 
 -- name: UpsertSourceCommandWindowCoverage :exec
