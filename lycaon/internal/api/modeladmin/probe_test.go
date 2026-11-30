@@ -45,7 +45,7 @@ func TestRefreshIncludedModelReportsLocalRuntimeState(t *testing.T) {
 	if response.Code != http.StatusOK || meta.ID != llm.IncludedProviderID || meta.Kind != "nativegen" {
 		t.Fatalf("refresh returned %d for provider %q of kind %q", response.Code, meta.ID, meta.Kind)
 	}
-	if meta.Configured || meta.ReadyToAssign || meta.LocalRuntime == nil || meta.LocalRuntime.State != initial.State || meta.LocalRuntime.Detail != initial.Detail {
+	if meta.Configured || meta.ReadyToAssign || meta.LocalRuntime == nil || meta.LocalRuntime.State != string(initial.State) || meta.LocalRuntime.Detail != initial.Detail {
 		t.Fatalf("refresh provider state = %+v, want unavailable local runtime", meta)
 	}
 }

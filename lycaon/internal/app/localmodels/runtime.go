@@ -77,7 +77,7 @@ func Build(ctx context.Context, options Options) (*Runtime, error) {
 	}
 	r := &Runtime{
 		Decision: decision, Store: store, Resources: resources, Backend: inventory.Backend,
-		Generation: nativegen.NewRuntime(nativegen.RuntimeConfig{
+		Generation: nativegen.NewRuntime(nativegen.RuntimeConfig{ //nolint:contextcheck // The runtime owns its lifetime beyond Build.
 			DecisionDeviceBytes: plan.DeviceBytes, PhysicalBytes: physicalBytes, BinaryPath: options.Binary, MetalLibrary: options.MetalLibrary,
 			Backend: inventory.Backend, PhysicalDevice: device.PhysicalDevice,
 			Devices: resources.Devices, HostMemory: resources.GenerationHost,
