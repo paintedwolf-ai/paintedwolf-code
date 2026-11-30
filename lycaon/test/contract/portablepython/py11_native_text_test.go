@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -37,12 +36,17 @@ func TestPY11_NativeTextAndHCL(t *testing.T) {
 		if info.NativeEngine == nil || info.NativeEngine.EngineTag != "pw-cpython-wasi-engine-v0.5.0" {
 			t.Fatalf("expected v0.5.0 native engine tag, got %+v", info.NativeEngine)
 		}
-		m := pythoncatalog.DefaultLaunchManifest()
-		if got := pythoncatalog.RenderTargetedHelp(m, "Unicode text boundaries"); !strings.Contains(got, "regex") {
-			t.Fatalf("targeted help for 'Unicode text boundaries' missing regex:\n%s", got)
-		}
-		if got := pythoncatalog.RenderTargetedHelp(m, "read Terraform blocks"); !strings.Contains(got, "hcl2") {
-			t.Fatalf("targeted help for 'read Terraform blocks' missing hcl2:\n%s", got)
+		for _, test := range []struct{ query, want string }{
+			{"Unicode text boundaries", "regex"},
+			{"read Terraform blocks", "hcl2"},
+		} {
+			resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+				Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{test.query},
+			})
+			contractcheck.FailErr(t, "request targeted help from the installed interpreter", err)
+			if !resp.CleanCompletion || !strings.Contains(resp.Stdout, test.want) || strings.Contains(resp.Stdout, "Public packages") {
+				t.Fatalf("targeted help for %q missed its installed capability %q: %s", test.query, test.want, resp.Stdout)
+			}
 		}
 	})
 
