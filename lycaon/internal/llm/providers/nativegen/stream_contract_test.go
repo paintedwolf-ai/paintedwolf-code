@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -113,9 +114,7 @@ func TestLongRepeatedSourceReachesNaturalEOS(t *testing.T) {
 		MaxTokens: 8192,
 	}
 	completion, err := provider.Complete(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "complete long native source", err)
 	if completion.Content != strings.Repeat("count += 1\n", 1000) ||
 		completion.FinishReason != "eos" || completion.Usage.CompletionTokens != 5001 {
 		t.Fatalf("got %d bytes, %s, %d tokens", len(completion.Content), completion.FinishReason, completion.Usage.CompletionTokens)
