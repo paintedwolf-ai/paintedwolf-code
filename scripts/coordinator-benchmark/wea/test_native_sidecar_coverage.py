@@ -1,0 +1,97 @@
+"""Run the declared Workers and Approvals sidecar families during changed coverage."""
+
+from concurrent.futures import ThreadPoolExecutor
+import functools
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from wea.provenance import REPO_ROOT, file_sha256, inspect_product_source
+from wea.tb03_tb04_sidecar_runner import select_slots
+from wea.tb07_sidecar_runner import TB07_SIDECAR_SLOT_SPECS
+
+
+def verify_runtime(runtime):
+    sidecar = runtime / "sidecar"
+    document_core = runtime / "pw-document-core"
+    receipt = runtime / "coverage-inputs.json"
+    if not (os.access(sidecar, os.X_OK) and os.access(document_core, os.X_OK)
+            and (runtime / "engine-root").is_dir() and receipt.is_file()):
+        raise RuntimeError(f"incomplete native WEA inputs in {runtime}")
+    expected = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, text=True).strip()
+    recorded = json.loads(receipt.read_text(encoding="utf-8"))
+    if recorded != {"source": expected, "document_core_sha256": file_sha256(document_core)}:
+        raise RuntimeError(f"native WEA document core must be built from source {expected}")
+    source = inspect_product_source(engine_bin=sidecar)
+    if not (source["verified"] and source["go_build_id"] and source["vcs_revision"] == expected
+            and source["vcs_modified"] == "false"):
+        raise RuntimeError(f"native WEA sidecar must be built from clean source {expected}")
+
+
+def run_family(runner, family, family_flag, binary_flag, output_flag, summary_name, expected_count, runtime):
+    with tempfile.TemporaryDirectory(prefix=f"wea-coverage-{family.lower()}-") as output:
+        command = [sys.executable, str(Path(__file__).with_name(runner)), family_flag, family,
+                   binary_flag, str(runtime / "sidecar"), "--engine-root", str(runtime / "engine-root"),
+                   output_flag, output]
+        with subprocess.Popen(command, cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, start_new_session=True) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=600)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate()
+                raise AssertionError(f"native WEA {family} exceeded 600 seconds") from None
+        summary_path = Path(output) / summary_name
+        summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
+        if process.returncode or summary.get("passed_count", summary.get("passed")) != expected_count:
+            failed_slots = [result["slot_id"] for result in summary.get("results", []) if not result["passed"]]
+            raise AssertionError(f"native WEA {family} failed the {expected_count}-case batch {failed_slots}:"
+                                 f"\n{stdout}\n{stderr}")
+
+
+def run_batches(batches):
+    runtime = Path(os.environ.get("PW_WEA_COVERAGE_STATE", "")) / "runtime"
+    if not runtime.is_absolute():
+        raise RuntimeError("native WEA coverage requires prepared PW_WEA_COVERAGE_STATE")
+    verify_runtime(runtime)
+    failures = []
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        for task in [executor.submit(run, runtime) for run in batches]:
+            try:
+                task.result()
+            except AssertionError as error:
+                failures.append(str(error))
+    if failures:
+        raise AssertionError("\n".join(failures))
+
+
+def load_tests(loader, tests, pattern):
+    selected = set(os.environ.get("PW_WEA_COVERAGE_SELECTION", "").split(","))
+    batches = []
+    if "workers" in selected:
+        slots = select_slots()
+        for family in sorted({spec.family for spec in slots}):
+            count = sum(spec.family == family for spec in slots)
+            run = functools.partial(run_family, "tb03_tb04_sidecar_runner.py", family,
+                                    "--family", "--engine", "--out", "summary.json", count)
+            batches.append(run)
+    if "approvals" in selected:
+        for family in sorted({spec["family"] for spec in TB07_SIDECAR_SLOT_SPECS}):
+            count = sum(spec["family"] == family for spec in TB07_SIDECAR_SLOT_SPECS)
+            run = functools.partial(run_family, "tb07_sidecar_runner.py", family,
+                                    "--families", "--engine-bin", "--out-dir", "tb07_sidecar_summary.json", count)
+            batches.append(run)
+    if batches:
+        def run_selected_batches():
+            run_batches(batches)
+
+        tests.addTest(unittest.FunctionTestCase(run_selected_batches, description="native WEA sidecar families"))
+    return tests

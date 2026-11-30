@@ -1,0 +1,131 @@
+"""Control OS calls while checking the macOS participant and receipt boundary."""
+
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from wea import native_den_macos as mac
+
+
+class TestOwnedMacosDen(unittest.TestCase):
+    def test_window_lookup_and_every_key_retain_owned_process_identity(self) -> None:
+        cg = SimpleNamespace(returncode=0, stdout="17\n", stderr="")
+        with patch.object(mac.subprocess, "run", return_value=cg) as run:
+            self.assertEqual(mac._resolve_owned_window_id(42), 17)
+            script = run.call_args.args[0][-1]
+            self.assertIn("kCGWindowOwnerPID === 42", script)
+            self.assertIn("kCGWindowLayer === 0", script)
+        with patch.object(mac.subprocess, "run", side_effect=subprocess.TimeoutExpired("osascript", 2)), \
+                patch.object(mac, "_osascript", return_value=(0, "31", "")) as ax:
+            self.assertEqual(mac._resolve_owned_window_id(42), 31)
+            self.assertIn("unix id is 42", ax.call_args.args[0])
+        with patch.object(mac.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="", stderr="")), \
+                patch.object(mac, "_osascript", return_value=(0, "0", "")):
+            self.assertIsNone(mac._resolve_owned_window_id(42))
+
+        with patch.object(mac.time, "sleep"), patch.object(mac, "_osascript", side_effect=[
+            (0, "", ""), (0, "", ""), (1, "", "Owned process lost focus"),
+        ]) as run:
+            with self.assertRaisesRegex(RuntimeError, "failed to send key code 53"):
+                mac._send_owned_keystrokes(42, [48, 53, 99])
+            self.assertEqual(run.call_count, 3)
+            for call in run.call_args_list[1:]:
+                script = call.args[0]
+                self.assertIn("unix id is 42", script)
+                self.assertLess(script.index("frontmost of ownedProcess"), script.index("key code"))
+
+    def test_screenshot_requires_new_bytes_from_the_requested_window(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "next.png"
+            dest.write_bytes(b"stale")
+            with patch.object(mac.subprocess, "run", return_value=SimpleNamespace(returncode=0, stderr="")):
+                receipt = mac.capture_owned_window_screenshot(37, dest)
+            self.assertFalse(receipt["captured"])
+            self.assertEqual(receipt["bytes"], 0)
+            self.assertEqual(dest.read_bytes(), b"stale")
+
+            def capture(command, **_):
+                self.assertEqual(command[:5], ["screencapture", "-l", "37", "-o", "-x"])
+                self.assertNotEqual(Path(command[-1]), dest)
+                Path(command[-1]).write_bytes(b"new screenshot bytes")
+                return SimpleNamespace(returncode=0, stderr="")
+
+            with patch.object(mac.subprocess, "run", side_effect=capture):
+                receipt = mac.capture_owned_window_screenshot(37, dest)
+            self.assertTrue(receipt["captured"])
+            self.assertEqual(receipt["bytes"], len(b"new screenshot bytes"))
+            self.assertEqual(dest.read_bytes(), b"new screenshot bytes")
+            with patch.object(mac.subprocess, "run", side_effect=subprocess.TimeoutExpired("screencapture", 2)):
+                receipt = mac.capture_owned_window_screenshot(37, dest)
+            self.assertFalse(receipt["captured"])
+            self.assertEqual(receipt["stderr"], "screencapture_timeout")
+
+    def test_fixture_identity_is_checked_before_any_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            with patch.object(mac.platform, "system", return_value="Darwin"), \
+                    patch.object(mac, "collect_provenance", return_value={"product_source": {"verified": True}}), \
+                    patch.object(mac, "read_host_process_table", return_value={"alive": {"42": {}}}), \
+                    patch.object(mac, "_resolve_owned_window_id", return_value=19), \
+                    patch.object(mac, "_api_readback", side_effect=[{"id": "different"}, OSError("unavailable")]), \
+                    patch.object(mac, "_send_owned_keystrokes") as keyboard:
+                for failure in ("different fixture", "unavailable fixture"):
+                    with self.subTest(failure=failure):
+                        evidence = mac.run_macos_native_den(
+                            out, api_url="http://127.0.0.1", token="synthetic", session_id="fixture",
+                            profile_dir=Path(tmp) / "profile", owned_pid=42,
+                        )
+                        self.assertEqual(evidence["blocked_reason"], "fixture_session_readback_mismatch")
+                        self.assertFalse(evidence["passed"])
+                        self.assertEqual(json.loads((out / "native-den-macos-receipt.json").read_text()), evidence)
+            keyboard.assert_not_called()
+
+    def test_owned_app_runs_produce_evidence_and_close_only_their_launch(self) -> None:
+        for launcher in ("decision-driver", "tauri"):
+            with self.subTest(launcher=launcher), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                profile = root / "profile"
+                process = Mock(pid=42)
+                process.poll.return_value = None
+                process.wait.side_effect = [subprocess.TimeoutExpired("owned-app", 2), 0]
+                desktop = root / "app-bin"
+                desktop.write_bytes(b"synthetic desktop")
+
+                def apple_script(script, **_kwargs):
+                    self.assertIn("unix id is 42", script)
+                    if "AXFocusedUIElement" in script:
+                        return 0, next(focus), ""
+                    return 0, "", ""
+
+                focus = iter(("AXButton:Sidebar", "AXTextArea:Chat"))
+                with patch.object(mac.platform, "system", return_value="Darwin"), \
+                        patch.object(mac, "collect_provenance", return_value={"product_source": {"verified": True}}), \
+                        patch.object(mac, "read_host_process_table", return_value={"alive": {"42": {"pid": 42}}}), \
+                        patch.object(mac, "_resolve_owned_window_id", return_value=51), \
+                        patch.object(mac, "_api_readback", return_value={"id": "fixture", "status": "idle"}), \
+                        patch.object(mac.subprocess, "Popen", return_value=process) as launch, \
+                        patch.object(mac, "_osascript", side_effect=apple_script), \
+                        patch.object(mac.time, "sleep"), \
+                        patch.object(mac, "capture_owned_window_screenshot", return_value={"captured": True}) as capture:
+                    if launcher == "tauri":
+                        report = mac.run_macos_tauri_native(
+                            desktop, root / "out", api_url="http://127.0.0.1", token="synthetic", profile_dir=profile,
+                        )
+                    else:
+                        report = mac.run_macos_native_den(
+                            root / "out", api_url="http://127.0.0.1", token="synthetic", session_id="fixture",
+                            profile_dir=profile, launch_den=True,
+                        )
+                self.assertEqual(report["status"], "passed")
+                self.assertTrue(report["focus_transition"]["transitioned"])
+                self.assertEqual([step.get("code") for step in report["keyboard_steps"]], [None, 48, 48, 53])
+                self.assertEqual(capture.call_args.args[0], 51)
+                self.assertEqual(launch.call_args.kwargs["env"]["LYCAON_CONFIG_DIR"],
+                                 str(profile / "config" if launcher == "tauri" else profile))
+                self.assertTrue(launch.call_args.kwargs["stdout"].closed)
+                process.terminate.assert_called_once()
+                process.kill.assert_called_once()

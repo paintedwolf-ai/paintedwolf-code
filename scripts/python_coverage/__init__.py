@@ -132,14 +132,14 @@ def run(root, suites):
     return failed
 
 
-def measure(root, files, suites, work):
+def measure(root, files, suites, work, *, suite_env=None):
     """{path: Measurement, or the error that kept it from being read} under every suite whose tree holds a changed
     source; None when a suite fails."""
     root = Path(root)
     tools = [python_tools.provision(requirements) for requirements in requirement_files(root, suites)]
     shutil.rmtree(work, ignore_errors=True)
     python, data = environment(work, tools, files)
-    env = {**os.environ, "PATH": f"{python.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    env = {**os.environ, **(suite_env or {}), "PATH": f"{python.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
     for name, suite in sorted(suites.items()):
         start = suite["start"].rstrip("/")
         if not any(path.startswith(start + "/") for path in files):
