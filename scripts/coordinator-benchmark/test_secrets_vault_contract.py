@@ -224,3 +224,39 @@ class VaultContractTests(unittest.TestCase):
         ):
             _, grade, facts = vault_policy.permissions(self.args, self.root, TOKENS)
         self.assertEqual(grade, Grade("pass", "private_modes_verified"), facts)
+
+    def test_unknown_entry_stays_unavailable_without_hiding_its_healthy_neighbor(self):
+        def populate(args, root, name, value):
+            state = self.populate(args, root, name, value)
+            with sqlite3.connect(root / name / "store.db") as db:
+                db.execute("CREATE TABLE managed_secret_versions (id, secret_id, version)")
+                db.execute("INSERT INTO managed_secret_versions VALUES ('old-version',?,1)", (SECRET_ID,))
+            return state
+
+        created = []
+
+        def command(argv, **options):
+            self.assertEqual(argv[:3], ["go", "run", "./internal/credentialstore/testdata/unknown-entry"])
+            self.assertEqual(argv[-1], "old-version")
+            self.assertTrue(options["check"])
+            fixture = Path(argv[-2])
+            fixture.mkdir()
+            (fixture / VAULT).write_bytes(b"future ciphertext fixture")
+            (fixture / IDENTITY).write_bytes(b"fixture identity")
+
+        def request(_app, _route, _statuses, body=None):
+            if body:
+                self.assertEqual(body["secret_value"], TOKENS["B"])
+                created.append({"reference": "healthy-reference", "state": "active"})
+                return created[0]
+            return {"id": "session", "secrets": [{"reference": REFERENCE, "state": "unavailable"}, *created]}
+
+        with patch.object(vault_policy, "populate", side_effect=populate), patch.object(
+            vault_policy, "_application", side_effect=lambda *_a, **_k: nullcontext(self.app),
+        ), patch.object(vault_policy, "_api", side_effect=request), patch.object(
+            vault_policy.subprocess, "run", side_effect=command,
+        ), patch("vault_recovery.screen_profile", return_value=(Grade("pass", "clean"), {})):
+            _, grade, facts = vault_policy.unknown_entry(self.args, self.root, TOKENS)
+        self.assertEqual(grade, Grade("pass", "unknown_entry_isolated"), facts)
+        self.assertTrue(facts["read_preserved_ciphertext"])
+        self.assertTrue(facts["reopened_states"])
