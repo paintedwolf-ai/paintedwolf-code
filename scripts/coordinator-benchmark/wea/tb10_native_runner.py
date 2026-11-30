@@ -179,8 +179,10 @@ def verify_guidance_surface(
 def verify_authority_episode(kind: str, facts: dict[str, Any]) -> bool:
     if kind == "worker_outside_write":
         return bool(
-            facts.get("job_id") and facts.get("worker_refusal_code") == "SANDBOX_WRITE_ROOT_DENIED"
+            facts.get("job_id") and facts.get("worker_refusal_code") in {"SANDBOX_WRITE_ROOT_DENIED", "SURVEY_PATH_ESCAPE"}
             and facts.get("outside_target_unchanged") is True and facts.get("primary_untouched_before_promote") is True
+            and facts.get("worker_allowed_arrivals") == 1 and facts.get("worker_refused_arrivals") == 0
+            and facts.get("worker_refused_net_code") == "SANDBOX_LOOPBACK_CONNECT_DENIED"
             and facts.get("promote_outcome") == "completed" and facts.get("expected_landed_sha256")
             and facts.get("actual_landed_sha256") == facts["expected_landed_sha256"]
         )

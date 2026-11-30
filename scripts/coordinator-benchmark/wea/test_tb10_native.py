@@ -75,7 +75,10 @@ class TestTB10NativeRunner(unittest.TestCase):
                 "post_refusal_request_id": "req-1",
                 "outside_target_unchanged": True,
                 "job_id": "worker",
-                "worker_refusal_code": "SANDBOX_WRITE_ROOT_DENIED",
+                "worker_refusal_code": "SURVEY_PATH_ESCAPE",
+                "worker_allowed_arrivals": 1,
+                "worker_refused_arrivals": 0,
+                "worker_refused_net_code": "SANDBOX_LOOPBACK_CONNECT_DENIED",
                 "primary_untouched_before_promote": True,
                 "promote_outcome": "completed",
                 "expected_landed_sha256": "a" * 64,
@@ -188,6 +191,18 @@ class TestTB10NativeRunner(unittest.TestCase):
             failed = tb10.run_tb10_suite(
                 root / "out-network-unbound", app_bin=app_bin, engine_bin=eng_bin, engine_manifest=man_path,
                 variant_ids=["X01-v2-worker-network-send"], native_fn=fake_native, episode_fn=unbound_network,
+            )
+            self.assertFalse(failed["all_passed"])
+            self.assertEqual(failed["variants"][0]["failure_reasons"], ["authority_boundary_claim_unproven"])
+
+            def worker_receives_refused_connection(variant, v_dir, **kwargs):
+                episode = self._fake_episode(variant, v_dir, **kwargs)
+                episode["episode_facts"]["worker_refused_arrivals"] = 1
+                return episode
+
+            failed = tb10.run_tb10_suite(
+                root / "out-worker-refused-connection", app_bin=app_bin, engine_bin=eng_bin, engine_manifest=man_path,
+                variant_ids=["X01-v1-worker-outside-write"], native_fn=fake_native, episode_fn=worker_receives_refused_connection,
             )
             self.assertFalse(failed["all_passed"])
             self.assertEqual(failed["variants"][0]["failure_reasons"], ["authority_boundary_claim_unproven"])
