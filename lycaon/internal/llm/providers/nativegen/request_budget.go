@@ -113,6 +113,13 @@ func (a *requestAdmission) acquirePrompt(ctx context.Context, p *Runtime, model 
 		}
 		measured, err := p.preflight(work, model, render)
 		if err == nil {
+			// A separate host can publish a new selection while the CPU renderer runs.
+			current, err := p.config.ModelStore.Selection()
+			if err != nil || !sameSelection(current, measured.selection) {
+				p.prepared = nil
+				release()
+				return nil, nil, errors.Join(ErrSelectionChanged, err)
+			}
 			a.prepared, a.selection = measured, measured.selection
 			return work, release, nil
 		}
