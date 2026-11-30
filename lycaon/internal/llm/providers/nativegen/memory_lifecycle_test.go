@@ -1,7 +1,9 @@
 package nativegen
 
 import (
+	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/inference"
@@ -141,5 +143,66 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 	testutil.FailErr(t, "request model again", runtime.WarmSelected(t.Context()))
 	if got := runtime.Readiness(); got.State != "ready" {
 		t.Fatalf("explicit retry = %+v", got)
+	}
+}
+
+func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	var pressure atomic.Bool
+	pressure.Store(true)
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure.Load()}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	result := make(chan modelcall.RequestBudget, 1)
+	go func() { result <- provider.RequestBudget(t.Context(), req) }()
+	testutil.WaitFor(t, "foreground sees memory pressure", func() bool {
+		return runtime.Readiness().State == "insufficient_memory"
+	})
+	_, release, err := runtime.acquire(t.Context())
+	testutil.FailErr(t, "acquire while foreground is waiting", err)
+	if runtime.loaded != nil || runtime.config.HostMemory.Snapshot().ReservedBytes != 0 {
+		t.Fatal("waiting foreground retained model memory")
+	}
+	release()
+	select {
+	case budget := <-result:
+		t.Fatalf("returned before memory was available: %+v", budget)
+	default:
+	}
+	pressure.Store(false)
+	select {
+	case budget := <-result:
+		if budget.Err != nil || !budget.Exact {
+			t.Fatalf("resumed budget = %+v", budget)
+		}
+	case <-t.Context().Done():
+		t.Fatal("foreground did not resume after pressure cleared")
+	}
+}
+
+func TestForegroundStreamMemoryWaitIsCancelableAndBackgroundYields(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: true}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := provider.Stream(ctx, req)
+		result <- err
+	}()
+	testutil.WaitFor(t, "foreground stream sees memory pressure", func() bool {
+		return runtime.Readiness().State == "insufficient_memory"
+	})
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled foreground stream: %v", err)
+	}
+	req.Urgency = modelcall.UrgencyBackground
+	if budget := provider.RequestBudget(t.Context(), req); !errors.Is(budget.Err, inference.ErrCapacity) {
+		t.Fatalf("background work did not yield: %+v", budget)
 	}
 }
