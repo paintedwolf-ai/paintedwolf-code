@@ -151,7 +151,7 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 	}
 }
 
-func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
+func TestForegroundDispatchWaitsForLiveMemory(t *testing.T) {
 	provider, runtime := fixtureProviderBackend(t, "mlx")
 	var pressure atomic.Bool
 	pressure.Store(true)
@@ -159,8 +159,12 @@ func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
 		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure.Load()}, nil
 	}
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
-	result := make(chan modelcall.RequestBudget, 1)
-	go func() { result <- provider.RequestBudget(t.Context(), req) }()
+	budget := provider.RequestBudget(t.Context(), req)
+	if budget.Err != nil || !budget.Exact || runtime.loaded != nil {
+		t.Fatalf("CPU budget under pressure: %+v", budget)
+	}
+	result := make(chan error, 1)
+	go func() { _, err := provider.Complete(t.Context(), req); result <- err }()
 	testutil.WaitFor(t, "foreground sees memory pressure", func() bool {
 		return runtime.Readiness().State == "insufficient_memory"
 	})
@@ -177,10 +181,8 @@ func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
 	}
 	pressure.Store(false)
 	select {
-	case budget := <-result:
-		if budget.Err != nil || !budget.Exact {
-			t.Fatalf("resumed budget = %+v", budget)
-		}
+	case err := <-result:
+		testutil.FailErr(t, "resume waiting dispatch", err)
 	case <-t.Context().Done():
 		t.Fatal("foreground did not resume after pressure cleared")
 	}
@@ -207,7 +209,7 @@ func TestForegroundStreamMemoryWaitIsCancelableAndBackgroundYields(t *testing.T)
 		t.Fatalf("canceled foreground stream: %v", err)
 	}
 	req.Urgency = modelcall.UrgencyBackground
-	if budget := provider.RequestBudget(t.Context(), req); !errors.Is(budget.Err, inference.ErrCapacity) {
-		t.Fatalf("background work did not yield: %+v", budget)
+	if _, err := provider.Stream(t.Context(), req); !errors.Is(err, inference.ErrCapacity) {
+		t.Fatalf("background work did not yield: %+v", err)
 	}
 }

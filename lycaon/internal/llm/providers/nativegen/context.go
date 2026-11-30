@@ -8,10 +8,14 @@ import (
 	"github.com/lycaon/lycaon/internal/inference"
 )
 
-func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64) (command, error) {
+func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64, requested int) (command, error) {
 	minimum := min(4096, p.config.ContextLimit)
 	limits := command{Method: "inspect", ContextTokens: p.config.ContextLimit, PrefillChunk: p.config.PrefillChunk}
-	low, high := minimum/256, (p.config.ContextLimit-1)/256
+	if requested > p.config.ContextLimit {
+		return command{}, ErrContextCapacityExceeded
+	}
+	minimum = max(minimum, requested)
+	low, high := (minimum+255)/256, (p.config.ContextLimit-1)/256
 	var selected command
 	var selectedPlan resourcePlan
 	var minimumLiveBytes uint64
@@ -45,7 +49,13 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 			break
 		}
 		// Cache reservations increase monotonically in 256-token blocks.
-		limits.ContextTokens = ((low + high) / 2) * 256
+		if requested > 0 && limits.ContextTokens == p.config.ContextLimit {
+			// A cold generation only needs this request's rounded window.
+			limits.ContextTokens = low * 256
+			high = low
+		} else {
+			limits.ContextTokens = ((low + high) / 2) * 256
+		}
 	}
 	if selected.ContextTokens == 0 {
 		if minimumLiveBytes != 0 {
@@ -100,7 +110,7 @@ func (p *Runtime) liveLoadBudget() (uint64, error) {
 	}
 	memory, err := sample()
 	if err != nil || memory.AvailableBytes > p.config.PhysicalBytes {
-		return 0, &liveLoadError{reason: "macOS memory headroom is unavailable"}
+		return 0, errors.Join(inference.ErrCapacity, ErrMemoryProbe)
 	}
 	if memory.UnderPressure {
 		return 0, &liveLoadError{reason: "macOS is under memory pressure"}
