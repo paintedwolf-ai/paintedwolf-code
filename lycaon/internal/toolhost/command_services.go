@@ -144,7 +144,7 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 				ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(),
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedWriteRoot: root,
-				DeclaredDirectory: declared != nil && slices.Contains(declared.DirectoryWriteRoots, root),
+				CreateDirectory:   declared != nil && slices.Contains(declared.DirectoryWriteRoots, root),
 				ReviewExecutionID: toolexecution.RedirectReviewExecution(ctx),
 				ExecutionID:       executionID, ControlPlaneScope: scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,

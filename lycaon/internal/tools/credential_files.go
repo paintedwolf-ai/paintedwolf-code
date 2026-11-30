@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/secretharvest"
@@ -26,6 +27,15 @@ type CredentialFiles interface {
 // there is one, that is shown the wait.
 type CredentialWait struct {
 	ProjectID, SessionID string
+	ObserveRootWait      func(CredentialRootWait)
+}
+
+// CredentialRootWait describes one completed wait on an active root pass.
+type CredentialRootWait struct {
+	RootID    string
+	Duration  time.Duration
+	Failed    bool
+	Withdrawn bool
 }
 
 // CredentialFileRead is the text one read delivered from a credential file.

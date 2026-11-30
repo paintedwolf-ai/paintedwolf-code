@@ -162,6 +162,52 @@ class PythonChangedCoverageTests(unittest.TestCase):
         (self.scripts / "notes.md").write_text("")
         self.assertEqual(coverage_changes.python_coverage.sources(self.root, paths), ["scripts/sample.py"])
 
+    def test_native_wea_preparation_keeps_unrelated_changes_engine_free(self):
+        (self.scripts / "sample.py").write_text(BASE + ADDED)
+        with patch.object(coverage_changes.subprocess, "run", wraps=subprocess.run) as calls:
+            self.assertEqual(coverage_changes.main(["python", "--prepare-native-wea"]), 0)
+        self.assertTrue(calls.call_args_list)
+        self.assertTrue(all(call.args[0][0] == "git" for call in calls.call_args_list))
+
+    def test_native_wea_preparation_requires_an_explicit_clean_checkout(self):
+        source = self.scripts / "coordinator-benchmark/wea/tb03_tb04_sidecar_runner.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("print('fixture')\n")
+        scope = change_report.resolve(self.root)
+        with patch.dict(os.environ, {"PW_WEA_COVERAGE_STATE": "relative"}):
+            with self.assertRaisesRegex(RuntimeError, "absolute PW_WEA_COVERAGE_STATE"):
+                coverage_changes.prepare_native_wea(scope)
+        state = Path(self.temp.name) / "engine-state"
+        with patch.dict(os.environ, {"PW_WEA_COVERAGE_STATE": str(state)}):
+            with self.assertRaisesRegex(RuntimeError, "clean source checkout"):
+                coverage_changes.prepare_native_wea(scope)
+            git(self.root, "add", str(source))
+            git(self.root, "commit", "-qm", "worker runner")
+            marker = self.scripts / "e2e-sidecar-build.sh"
+            marker.write_text('mkdir -p "$LYCAON_E2E_STATE_DIR/runtime"\n'
+                              'printf "%s" "$1" > "$LYCAON_E2E_STATE_DIR/call"\n'
+                              'printf "fixture" > "$LYCAON_E2E_STATE_DIR/runtime/pw-document-core"\n')
+            git(self.root, "add", str(marker))
+            git(self.root, "commit", "-qm", "test-only engine builder")
+            self.assertEqual(coverage_changes.main(["python", "--prepare-native-wea"]), 0)
+        self.assertEqual((state / "call").read_text(), "--engine-only")
+        receipt = json.loads((state / "runtime/coverage-inputs.json").read_text())
+        self.assertEqual(receipt, {"source": git(self.root, "rev-parse", "HEAD"),
+                                  "document_core_sha256": "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"})
+
+    def test_native_wea_selection_reaches_the_measured_suite(self):
+        prefix = "scripts/coordinator-benchmark/wea/"
+        paths = [prefix + name for name in ("tb03_tb04_sidecar_runner.py", "tb07_sidecar_runner.py",
+                                            "tb07_approvals.py", "tb06_sidecar_runner.py")]
+        for path in paths:
+            source = self.root / path
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text("pass\n")
+        self.write_test("self.assertEqual(os.environ.get('PW_WEA_COVERAGE_SELECTION'), 'approvals,workers')")
+        findings, failed = self.run_gate()
+        self.assertTrue(failed)  # The fixture deliberately does not import the selected modules.
+        self.assertTrue(any("tb07_approvals.py: 0 of 1 changed statements covered" in f.text for f in findings))
+
 
 class ProvisionTests(unittest.TestCase):
     def test_each_requirements_file_installs_once_per_interpreter(self):
@@ -212,7 +258,6 @@ class ProvisionTests(unittest.TestCase):
                                      ROOT / "scripts/bialy/custom_model/requirements-test.txt"])
         with patch("sys.stderr"), self.assertRaises(SystemExit):
             coverage_changes.main(["den", "--provision"])
-
 
 class DeclaredSuiteTests(unittest.TestCase):
     def test_runner_suite_is_the_test_runner_discovery(self):

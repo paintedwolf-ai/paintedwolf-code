@@ -206,6 +206,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 		return OverlayWorkspaceChangedPaths(ctx, task, roots, "")
 	}})
 	m.Coordinator.Loading = loading.New(store.Sessions, store.Compaction, store.Turns, m.Workspace, router, models, tracker, nil, m.Profiles.EffectiveSkillsForProfile, workerState.ForSession)
+	m.Coordinator.Loading.SetTextScreen(turnTranscript.ScreenSessionText)
 	m.ToolPolicy.SetSources(store.Sessions, store.Evidence, m.Workspace, m.Coordinator.Feedback, m.Coordinator.Loading.Ledger)
 	turnHistory := history.New(store.Sessions, store.Transcript, store.Compaction, gate, m.Workspace, m.Limits, router, m.Profiles.RecallAvailable)
 	m.Admission = turnadmission.New(store.Sessions, store.Submissions, gate, m.Workspace, turnTurns, queueStore)

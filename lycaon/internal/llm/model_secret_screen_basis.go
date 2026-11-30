@@ -6,12 +6,14 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // screenBasis captures the private one-attempt evidence and policy state of one Screen pass.
@@ -43,15 +45,15 @@ func (s *ModelSecretScreen) FreshBasis(
 	req modelcall.CompletionRequest,
 	basis screenBasis,
 ) bool {
-	if s == nil {
-		return basis.valid && destination == basis.destination && policyRev == basis.policyRevision &&
-			requestScreenDigest(req) == basis.payloadDigest
-	}
 	if !basis.valid || destination != basis.destination || policyRev != basis.policyRevision {
 		return false
 	}
-	if requestScreenDigest(req) != basis.payloadDigest {
+	payloadDigest, err := requestScreenDigest(req)
+	if err != nil || payloadDigest != basis.payloadDigest {
 		return false
+	}
+	if s == nil {
+		return true
 	}
 	attr := curationctx.SessionFrom(ctx)
 	sessionID := firstNonEmpty(req.Debug.SessionID, attr.SessionID)
@@ -99,12 +101,16 @@ func snapshotScreenBasis(
 	classificationRev string,
 	values []secretmatch.Remembered,
 ) screenBasis {
+	payloadDigest, err := requestScreenDigest(originalReq)
+	if err != nil {
+		return screenBasis{}
+	}
 	basis := screenBasis{
 		valid:             true,
 		destination:       destination,
 		projectID:         projectID,
 		rootSessionID:     rootSessionID,
-		payloadDigest:     requestScreenDigest(originalReq),
+		payloadDigest:     payloadDigest,
 		policyRevision:    policyRev,
 		evidenceDigest:    rememberedDigest(values),
 		classification:    classification,
@@ -116,34 +122,30 @@ func snapshotScreenBasis(
 	return basis
 }
 
-func requestScreenDigest(req modelcall.CompletionRequest) [32]byte {
-	h := sha256.New()
-	writeStr := func(s string) {
-		var b [4]byte
-		binary.BigEndian.PutUint32(b[:], uint32(len(s))) // #nosec G115 -- request strings fit within memory bounds.
-		_, _ = h.Write(b[:])
-		_, _ = h.Write([]byte(s))
+func requestScreenDigest(req modelcall.CompletionRequest) ([32]byte, error) {
+	encoded, err := json.Marshal(struct {
+		Model                 string
+		Think                 modelcall.ThinkLevel
+		Composition           modelcall.RequestComposition
+		ThinkingOverride      *modelcall.ThinkingOverride
+		ThinkingOverrideStyle modelinfo.ThinkStyle
+		ResponseFormat        *modelcall.ResponseFormat
+		Messages              []api.Message
+		Tools                 []tools.ToolMeta
+	}{
+		Model:                 req.Model,
+		Think:                 req.Think,
+		Composition:           req.Composition,
+		ThinkingOverride:      req.ThinkingOverride,
+		ThinkingOverrideStyle: req.ThinkingOverrideStyle,
+		ResponseFormat:        req.ResponseFormat,
+		Messages:              req.Messages,
+		Tools:                 req.Tools,
+	})
+	if err != nil {
+		return [32]byte{}, err
 	}
-	writeStr(req.Model)
-	writeStr(strconv.Itoa(int(req.Think)))
-	writeStr(string(req.Composition))
-	if req.ThinkingOverride != nil {
-		if raw, err := json.Marshal(req.ThinkingOverride); err == nil {
-			writeStr("override:" + string(raw))
-		}
-	}
-	if req.ResponseFormat != nil {
-		if raw, err := json.Marshal(req.ResponseFormat); err == nil {
-			writeStr(string(raw))
-		}
-	}
-	if raw, err := json.Marshal(req.Messages); err == nil {
-		_, _ = h.Write(raw)
-	}
-	if raw, err := json.Marshal(req.Tools); err == nil {
-		_, _ = h.Write(raw)
-	}
-	return sha256.Sum256(h.Sum(nil))
+	return sha256.Sum256(encoded), nil
 }
 
 func rememberedDigest(values []secretmatch.Remembered) [32]byte {

@@ -120,24 +120,26 @@ func (m *Requests) PrepareUserRequest(ctx context.Context, sessionID, text strin
 }
 
 func (m *Requests) stampResolvedRequest(ctx context.Context, runID string, request *workflowdef.ManifestRequest, text, source string) (*api.WorkflowRun, error) {
-	return m.Vars.Stamp(ctx, runID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	return m.Vars.Stamp(ctx, runID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		state, _ := runstate.RequestStateFromVars(vars)
 		sequence := 1
 		if state != nil {
 			sequence = state.Sequence + 1
 		}
-		return runstate.SetRequestState(vars, request, runstate.RequestStatusResolved, strings.TrimSpace(text), source, sequence, true), true, nil
+		storedText := m.ScreenRequest(ctx, run.SessionID, strings.TrimSpace(text))
+		return runstate.SetRequestState(vars, request, runstate.RequestStatusResolved, storedText, source, sequence, true), true, nil
 	})
 }
 
 func (m *Requests) MarkRequestPhaseActive(ctx context.Context, runID string) (*api.WorkflowRun, error) {
-	return m.Vars.Stamp(ctx, runID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	return m.Vars.Stamp(ctx, runID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		state, ok := runstate.RequestStateFromVars(vars)
 		if !ok || runstate.RequestPhaseActive(vars) {
 			return vars, false, nil
 		}
 		request := &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadence(state.Cadence)}
-		return runstate.SetRequestState(vars, request, state.Status, state.Text, state.Source, state.Sequence, true), true, nil
+		storedText := m.ScreenRequest(ctx, run.SessionID, state.Text)
+		return runstate.SetRequestState(vars, request, state.Status, storedText, state.Source, state.Sequence, true), true, nil
 	})
 }
 
@@ -180,6 +182,14 @@ func (m *Requests) NotifyAccepted(ctx context.Context, sessionID, text string) {
 	}
 }
 
+// ScreenRequest prepares the durable copy of workflow request text.
+func (m *Requests) ScreenRequest(ctx context.Context, sessionID, text string) string {
+	if m.RequestTextScreen == nil {
+		return text
+	}
+	return m.RequestTextScreen(ctx, sessionID, text)
+}
+
 type Requests struct {
 	Approvals         RequestApprovals
 	Runs              runstate.RunsRepository
@@ -193,9 +203,11 @@ type Requests struct {
 	Feedback          *Feedback
 	Cards             *Cards
 	OnRequestAccepted func(context.Context, string, string)
+	RequestTextScreen func(context.Context, string, string) string
 }
 
 func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessionID string, run *api.WorkflowRun, manifest workflowdef.Manifest, response string) (*api.WorkflowRun, error) {
+	storedResponse := m.ScreenRequest(ctx, sessionID, response)
 	phaseWasActive := false
 	var card *api.Message
 	var resolvedVars map[string]any
@@ -211,8 +223,8 @@ func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessi
 			sequence = state.Sequence
 		}
 		phaseWasActive = runstate.RequestPhaseActive(vars)
-		vars = runstate.SetFeedbackResponse(vars, runstate.WorkflowRequestFeedbackID, response)
-		vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, response, "answer", sequence, phaseWasActive)
+		vars = runstate.SetFeedbackResponse(vars, runstate.WorkflowRequestFeedbackID, storedResponse)
+		vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, storedResponse, "answer", sequence, phaseWasActive)
 		if !phaseWasActive {
 			var err error
 			sess, err := m.SessionStore.Get(ctx, sessionID)

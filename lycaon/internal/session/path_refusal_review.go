@@ -58,6 +58,7 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			ask := in.SandboxWriteRootAsk
 			ask.AfterRefusal = true
 			ask.ProposedWriteRoot = path
+			ask.CreateDirectory = refusal.ReviewsDirectoryCreation()
 			_, _ = b.authorizeWriteRoot(ctx, ask, reviews.prepare)
 		case confine.RecoverCredentialStore, confine.RecoverSocketPath, confine.RecoverLocalListen,
 			confine.RecoverProcessControl, confine.RecoverOutboundPort, confine.RecoverHostExecution, confine.RecoverNone:
@@ -103,6 +104,9 @@ func reviewedRefusalPath(refusal confine.SandboxRefusal) string {
 	case confine.FloorReadConfigured, confine.FloorReadKeyMaterial, confine.FloorProtected:
 		return refusal.Target
 	case confine.FloorOutsideWriteRoots, confine.FloorBaseline:
+		if refusal.ReviewsDirectoryCreation() {
+			return refusal.Target
+		}
 		return refusal.Layer.Recovery().GrantPath(refusal.Target)
 	default:
 		return ""

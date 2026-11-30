@@ -1,0 +1,6 @@
+{
+  "category": "source_files",
+  "artifact": "scripts/coordinator-benchmark/wait_watch/suite_ww08.py",
+  "cap": 1160,
+  "reason": "The suite dispatches live sidecar and native desktop lanes with distinct evidence criteria. Keep the platform adapters and receipt checks adjacent to the routing that selects them."
+}

@@ -14,7 +14,7 @@ import {
 import { IndexWarmingChicklet } from "./IndexWarmingChicklet.tsx";
 
 describe("IndexWarmingChicklet", () => {
-  it("uses the tool chicklet shell with a done status dot", () => {
+  it("uses the tool chicklet shell for a completed activity", () => {
     const { container } = render(() => (
       <IndexWarmingChicklet
         layout="chat"
@@ -32,9 +32,7 @@ describe("IndexWarmingChicklet", () => {
     expect(container.querySelector(".den-tool-part-name")?.textContent).toBe(
       indexWarmingToolName,
     );
-    expect(
-      container.querySelector(".den-tool-part-status-dot")?.getAttribute("data-status"),
-    ).toBe("done");
+    expect(chicklet?.getAttribute("data-status")).toBe("done");
   });
 
   it("keeps the summary off the row and topic text out of the spoken label", () => {

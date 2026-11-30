@@ -6,7 +6,7 @@ import (
 )
 
 // SandboxRefusal is one operation the kernel refused a process of an action.
-// Repeats of one operation on one target fold into Count.
+// Repeated observations of the same operation, target, and creation kind fold into Count.
 type SandboxRefusal struct {
 	// Operation is the kernel's name for the refused operation.
 	Operation string `json:"operation"`
@@ -23,7 +23,17 @@ type SandboxRefusal struct {
 	Layer FloorLayer `json:"-"`
 	// ControlPlaneSubject identifies an exact protected file that may be reviewed.
 	ControlPlaneSubject ControlPlaneSubject `json:"-"`
+	// CreatesDirectory records observed directory creation intent.
+	CreatesDirectory bool `json:"-"`
 }
+
+// ReviewsDirectoryCreation reports when a known mkdir can receive ordinary exact-folder review.
+func (r SandboxRefusal) ReviewsDirectoryCreation() bool {
+	return r.CreatesDirectory && r.Recovery == RecoverWriteRoot &&
+		(r.Layer == FloorOutsideWriteRoots || r.Layer == FloorBaseline)
+}
+
+const fileWriteCreateOperation = "file-write-create"
 
 // RefusalRecovery identifies the capability that permits a refused operation.
 type RefusalRecovery string
@@ -81,12 +91,12 @@ func (s SandboxRefusals) Merge(other SandboxRefusals) SandboxRefusals {
 		Refusals: append([]SandboxRefusal(nil), s.Refusals...),
 		Omitted:  s.Omitted + other.Omitted,
 	}
-	keys := make(map[string]int, len(out.Refusals))
+	keys := make(map[refusalIdentity]int, len(out.Refusals))
 	for i, r := range out.Refusals {
-		keys[refusalKey(r.Operation, r.Target)] = i
+		keys[refusalIdentity{r.Operation, r.Target, r.CreatesDirectory}] = i
 	}
 	for _, r := range other.Refusals {
-		key := refusalKey(r.Operation, r.Target)
+		key := refusalIdentity{r.Operation, r.Target, r.CreatesDirectory}
 		if i, seen := keys[key]; seen {
 			if i >= 0 {
 				out.Refusals[i].Count += r.Count
@@ -289,7 +299,7 @@ func routeControlPlaneFileRefusal(r SandboxRefusal, access FilesystemAccess) San
 	switch {
 	case r.Layer == FloorReadControlPlane && r.Operation == "file-read-data":
 		recovery = RecoverReadPath
-	case r.Layer == FloorControlPlane && (r.Operation == "file-write-data" || r.Operation == "file-write-create"):
+	case r.Layer == FloorControlPlane && (r.Operation == "file-write-data" || r.Operation == fileWriteCreateOperation):
 		recovery = RecoverWriteRoot
 	default:
 		return r

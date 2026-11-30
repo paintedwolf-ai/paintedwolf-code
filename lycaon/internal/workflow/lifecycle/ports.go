@@ -77,6 +77,7 @@ type Phases interface {
 
 type RequestAdmission interface {
 	NotifyAccepted(context.Context, string, string)
+	ScreenRequest(context.Context, string, string) string
 }
 type RequestRecovery interface {
 	ResumeResolvedRequestPhase(context.Context, *api.WorkflowRun) (bool, error)

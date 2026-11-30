@@ -31,6 +31,10 @@ display: grid;
   background: transparent;
   box-shadow: none;
 
+  &:has(> .den-activity-span-running) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
   &:has(> .den-activity-span-hint) {
     min-height: max(48px, calc(var(--text-den-compact) * 2.7 + 1em));
   }
@@ -46,6 +50,13 @@ display: inline-flex;
 }
 
 
+@utility den-activity-span-running {
+  margin-left: auto;
+  color: var(--den-text-muted);
+  font-size: var(--text-den-hint);
+  flex: 0 0 auto;
+}
+
 @utility den-activity-span-count {
 font-size: var(--text-den-caption);
   font-weight: 600;
@@ -58,7 +69,7 @@ font-size: var(--text-den-caption);
 flex: 0 0 auto;
   font-size: var(--text-den-caption);
   font-weight: 600;
-  color: var(--den-danger-text);
+  color: var(--den-text-muted);
   line-height: 1.5;
   white-space: nowrap;
 }

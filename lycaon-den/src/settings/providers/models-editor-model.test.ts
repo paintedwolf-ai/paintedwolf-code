@@ -128,6 +128,38 @@ describe("models-editor-model", () => {
     );
   });
 
+  it("assigns only the verified installed MLX model while admission is pending", () => {
+    const selected = "gemma4-12b-paintedwolf";
+    const local: ProviderMeta = {
+      ...providers[0]!,
+      id: "nativegen",
+      kind: "nativegen",
+      label: "Included model",
+      configured: false,
+      ready_to_assign: false,
+      discovery_status: "ok",
+      models: [providerModel(selected), providerModel("gemma4-e4b-paintedwolf")],
+      local_runtime: {
+        state: "insufficient_memory",
+        recovery_action: "none",
+        memory_kind: "system",
+        selection_state: "selected",
+        selected_model: selected,
+      },
+    };
+    expect(modelAssignmentOptions([local]).map((model) => model.model)).toEqual([selected]);
+    expect(providerIsReady(local)).toBe(false);
+    expect(modelAssignmentOptions([{ ...local, discovery_status: "error" }])).toEqual([]);
+    expect(modelAssignmentOptions([{
+      ...local,
+      local_runtime: { ...local.local_runtime!, state: "repair_required" },
+    }])).toEqual([]);
+    expect(modelAssignmentOptions([{
+      ...local,
+      local_runtime: { ...local.local_runtime!, memory_kind: "gpu" },
+    }])).toEqual([]);
+  });
+
   it("modelAssignmentOptions carries title and rates separately", () => {
     const priced: ProviderMeta[] = [
       {

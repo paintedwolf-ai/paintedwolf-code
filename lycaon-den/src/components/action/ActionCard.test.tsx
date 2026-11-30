@@ -278,7 +278,8 @@ describe("ActionCard", () => {
   it("formats every action fact kind and compact row outcome", () => {
     expect(formatFact({ kind: "took", duration_ms: 250 })).toBe("250 ms");
     expect(formatFact({ kind: "took", duration_ms: 125_000 })).toBe("2m 5s");
-    expect(formatFact({ kind: "result", outcome: "failed", exit_code: 2 })).toBe("Failed · exit 2");
+    expect(formatFact({ kind: "result", outcome: "failed", exit_code: 2 })).toBe("Did not complete · exit 2");
+    expect(formatFact({ kind: "result", outcome: "refused" })).toBe("Declined");
     expect(formatFact({ kind: "result", exit_code: 1 })).toBe("Exit 1");
     expect(formatFact({ kind: "result", outcome: "passed", http_status: 200 })).toBe("Passed · 200");
     expect(formatFact({ kind: "result", outcome: "committed", ref: "abc1234" })).toBe("Committed abc1234");
@@ -287,7 +288,7 @@ describe("ActionCard", () => {
     expect(formatFact({ kind: "found", items: ["read_file", "grep"] })).toBe("read_file · grep");
     expect(formatFact({ kind: "found", high: 1, low: 2 })).toBe("1 high · 2 low");
     expect(formatFact({ kind: "found", count: 3, noun: "matches", files: 2 })).toBe("3 matches in 2 files");
-    expect(formatFact({ kind: "steps", count: 3, unit: "calls", failed: 1 })).toBe("3 calls · 1 failed");
+    expect(formatFact({ kind: "steps", count: 3, unit: "calls", failed: 1 })).toBe("3 calls · 1 did not complete");
     expect(formatFact({ kind: "stopped_by", by: "approval", decided_by: "policy", decided_at: "2026-11-16T10:00:00Z" })).toContain("Approved by policy · ");
     expect(formatFact({ kind: "stopped_by", by: "budget" })).toBe("Budget limit");
     expect(formatFact({ kind: "stopped_by", by: "policy", code: "DENY_NET" })).toBe("Policy · DENY_NET");

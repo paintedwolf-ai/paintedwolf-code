@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/argdiag"
@@ -174,5 +175,47 @@ func TestReviewPhaseOffersItsVerdictSchema(t *testing.T) {
 	}
 	if outside := phaseVerdictSchema(inject.CoordinatorTurnFrame{}); outside != nil {
 		t.Fatal("a turn outside a review phase got a phase verdict schema")
+	}
+}
+
+func TestAskOffersProgressOnlyForAnActiveWorkflow(t *testing.T) {
+	command := tools.ToolMeta{Name: "command", ArgsSchema: map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"line":            map[string]any{"type": "string"},
+			"progress_update": map[string]any{"type": "object"},
+		},
+	}}
+	loop := NewPromptLoop(PromptLoopDeps{Context: ContextDeps{
+		Policy: registryTestPolicy{metas: []tools.ToolMeta{command, {Name: "update_progress"}}},
+	}})
+	sess := &api.Session{ID: "ask", AgentType: "coordinator", Mode: api.SessionModeAsk, WorkspacePath: "/project"}
+	for _, tt := range []struct {
+		name, runID string
+		want        bool
+	}{
+		{"ordinary conversation", "", false},
+		{"active workflow", "run-1", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{RunID: tt.runID}}
+			offered, err := loop.Context.coordinatorToolsForTurn(t.Context(), sess, "coordinator", nil, 0, 8, frame, nil)
+			testutil.FailErr(t, "compile Ask tool plan", err)
+			if got := offered.Plan.Addressable("update_progress"); got != tt.want {
+				t.Fatalf("update_progress addressable = %t, want %t", got, tt.want)
+			}
+			for _, meta := range offered.Metas {
+				if meta.Name == "command" {
+					properties := meta.ArgsSchema["properties"].(map[string]any)
+					if _, got := properties["progress_update"]; got != tt.want {
+						t.Fatalf("command progress_update offered = %t, want %t", got, tt.want)
+					}
+					return
+				}
+			}
+			if tools.AllowedInAsk(command) {
+				t.Fatal("read-only command was not offered")
+			}
+		})
 	}
 }

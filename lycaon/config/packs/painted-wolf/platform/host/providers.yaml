@@ -44,6 +44,12 @@ model_thinking:
     continuation_policy: require_fields
     default_on: true
     controls: {state: supported, efforts: [low, medium, high, xhigh, max], can_disable: true, default_effort: high}
+  - match: ["claude-opus-5-5", "claude-opus-5.5"]
+    style: adaptive
+    continuation_policy: require_fields
+    always_on: true
+    default_on: true
+    controls: {state: supported, efforts: [low, medium, high, xhigh, max], default_effort: medium}
   - match: ["claude-opus-4-7", "claude-opus-4.7", "claude-opus-4-8", "claude-opus-4.8", "claude-opus-5"]
     style: adaptive
     continuation_policy: require_fields
@@ -446,6 +452,7 @@ providers:
 
   - id: anthropic
     kind: anthropic
+    adaptive_orchestration_effort: low
     label: Anthropic
     base_url: https://api.anthropic.com/v1
     api_key_env: ANTHROPIC_API_KEY

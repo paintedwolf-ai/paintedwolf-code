@@ -167,6 +167,12 @@ jobs:
           PYTHONPATH: scripts
         run: python3 -m ci_policy.decide_sidecar_transport restore "$RUNNER_TEMP"
 
+      - name: Prepare native WEA coverage inputs
+        if: matrix.lane == 'ready' || matrix.lane == 'runner'
+        env:
+          PW_WEA_COVERAGE_STATE: ${{ runner.temp }}/wea-coverage
+        run: python3 scripts/coverage_changes.py python --prepare-native-wea
+
       - name: Run verification
         # The lane backstop needs time to report stacks, reap children and publish its digest.
         timeout-minutes: ${{ matrix.step_minutes }}
@@ -180,6 +186,7 @@ jobs:
           PW_CI_PACKAGE_TIMINGS: ${{ needs.plan.outputs.package-timings }}
           # A lane sharded by its selection runs the packages its row names.
           PW_CI_SHARD_PACKAGES: ${{ toJSON(matrix.packages) }}
+          PW_WEA_COVERAGE_STATE: ${{ runner.temp }}/wea-coverage
           PROFILE: ${{ inputs.profile }}
           PW_FUZZ_FINDINGS_DIR: ${{ matrix.lane == 'fuzz' && format('{0}/fuzz-findings', runner.temp) || '' }}
           PW_FUZZ_SOURCE_SHA: ${{ inputs.source-sha || github.sha }}

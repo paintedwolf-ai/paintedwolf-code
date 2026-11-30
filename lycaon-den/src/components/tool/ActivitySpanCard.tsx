@@ -276,20 +276,19 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
         disclosure={disclosure}
         onClick={handleSummaryClick}
         aria-label={[
-          label(), summary().status, announcedCount(),
-          summary().failureCount > 0 ? `${summary().failureCount} failed` : null,
+          label(), summary().status === "error" ? "did not complete" : summary().status, announcedCount(),
+          summary().failureCount > 0 ? `${summary().failureCount} did not complete` : null,
         ].filter(Boolean).join(", ")}
       >
         <span class={asSection() ? "den-activity-span-chicklet--section" : "den-activity-span-chicklet"}>
           <span class="den-activity-span-chip">
-            <span class="den-tool-part-status-dot" data-status={summary().status} aria-hidden="true" />
             <span class="den-activity-span-name">{label()}</span>
             <Show when={countChip()}>
               {(chip) => <span class="den-activity-span-count" data-testid="activity-span-count">{chip()}</span>}
             </Show>
             <Show when={summary().failureCount > 0}>
               <span class="den-activity-span-failed" data-testid="activity-span-failed">
-                {summary().failureCount} failed
+                {summary().failureCount} did not complete
               </span>
             </Show>
           </span>
@@ -297,6 +296,9 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
             <span class="den-activity-span-hint den-activity-span-hint--inline" data-tip={props.sequence || undefined} data-tip-when-clipped="">
               {props.sequence}
             </span>
+          </Show>
+          <Show when={summary().status === "running"}>
+            <span class="den-activity-span-running">Running</span>
           </Show>
           <span class={asSection() ? "den-disclosure-chevron" : "den-tool-chicklet-caret"} aria-hidden="true" />
           <Show when={!asSection() && props.sequence !== undefined}>

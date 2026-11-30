@@ -441,3 +441,70 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 		t.Fatalf("pending approval installed read paths: %v", paths)
 	}
 }
+
+func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		layer     confine.FloorLayer
+		directory bool
+	}{
+		{name: "observed directory", layer: confine.FloorOutsideWriteRoots, directory: true},
+		{name: "generic file creation", layer: confine.FloorOutsideWriteRoots},
+		{name: "protected control plane", layer: confine.FloorControlPlane, directory: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCapabilityReviewFixture(t, false)
+			broker := &WriteRootCheckpointBroker{Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve existing parent", err)
+			target := filepath.Join(parent, "new")
+			in := command.PathRefusalReview{
+				SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+					SessionID: f.context.Identity.SessionID, ProjectID: f.context.Identity.ProjectID,
+					ToolCallID: "finished-call", ProjectDir: f.context.ActiveRootPath(), ToolName: "command", Command: "build",
+				},
+				ActionID: "finished-action",
+				Observation: confine.Observation{
+					Applied: true, TerminationReason: "exited", FailedStages: []string{"build"},
+					Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+						Operation: "file-write-create", Layer: tc.layer, Recovery: confine.RecoverWriteRoot,
+						Target: target, Count: 1, CreatesDirectory: tc.directory,
+					}}},
+				},
+			}
+			broker.ReviewPathRefusals(t.Context(), in)
+			if tc.layer == confine.FloorControlPlane {
+				if len(f.checkpoints.requests) != 0 {
+					t.Fatal("a protected path received ordinary folder review")
+				}
+				return
+			}
+			if len(f.checkpoints.requests) != 1 || f.invocations != 0 {
+				t.Fatalf("reviews = %d, executions = %d", len(f.checkpoints.requests), f.invocations)
+			}
+			plan := f.checkpoints.requests[0].ApprovalPlan
+			wantRoot := parent
+			if tc.directory {
+				wantRoot = target
+			}
+			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != wantRoot ||
+				(plan.Subject.Targets[0].Details["creates_folder"] == true) != tc.directory {
+				t.Fatalf("unexpected folder review: %+v", plan.Subject.Targets)
+			}
+			option, ok := plan.Option(plan.RecommendedOptionID)
+			if !ok || len(option.Authority) != 1 || !slices.Equal(option.Authority[0].WriteRoots, []string{wantRoot}) {
+				t.Fatalf("unexpected proposed write authority: %+v", option)
+			}
+			creation := option.Authority[0].CreateDirectories
+			if tc.directory && (len(creation) != 1 || creation[0].Path != target) || !tc.directory && len(creation) != 0 {
+				t.Fatalf("unexpected proposed directory creation: %+v", creation)
+			}
+			if _, err := os.Lstat(target); !os.IsNotExist(err) {
+				t.Fatalf("pending approval created the directory: %v", err)
+			}
+			if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+				t.Fatalf("pending approval installed write roots: %v", roots)
+			}
+		})
+	}
+}

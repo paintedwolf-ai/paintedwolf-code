@@ -26,7 +26,7 @@ func TestWriteRootApprovalDisclosesNewDirectoryBeforeAnyMutation(t *testing.T) {
 	}
 	got, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 		SessionID: "chat", ProjectDir: t.TempDir(), ToolCallID: "call", ToolName: "command",
-		ProposedWriteRoot: root, DeclaredDirectory: true,
+		ProposedWriteRoot: root, CreateDirectory: true,
 	})
 	testutil.FailErr(t, "decline directory creation", err)
 	if !got.Raised || !got.Denied || got.Authorized || checkpoints.requested == nil {

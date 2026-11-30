@@ -183,12 +183,8 @@ func (s *ModelSecretScreen) ScreenWithBasis(
 ) (modelcall.CompletionRequest, screenBasis, error) {
 	original := req
 	if s == nil {
-		return req, screenBasis{
-			valid:          true,
-			destination:    destination,
-			payloadDigest:  requestScreenDigest(original),
-			policyRevision: policyRev,
-		}, nil
+		basis := snapshotScreenBasis(ctx, s, destination, policyRev, original, "", "", nil, "", nil)
+		return req, basis, nil
 	}
 	attr := curationctx.SessionFrom(ctx)
 	sessionID := firstNonEmpty(req.Debug.SessionID, attr.SessionID)
@@ -225,6 +221,7 @@ func (s *ModelSecretScreen) ScreenWithBasis(
 	classification := s.matcher.ClassificationSnapshot(ctx)
 	classificationRev := s.matcher.ClassificationRevision(ctx)
 	ctx = s.matcher.WithClassifications(ctx, classification)
+	req, openingIndex := restoreOpeningUser(ctx, s.matcher, req)
 	req = redactModelRequest(ctx, s.matcher, req, keepOnlyReferences)
 	hits := inspectModelRequest(ctx, s.matcher, req)
 	if len(hits) == 0 {
@@ -302,6 +299,11 @@ func (s *ModelSecretScreen) ScreenWithBasis(
 		out, refreshed, adoptErr := s.trackAndReplace(ctx, req, projectID, rootSessionID, sessionID, hits, values)
 		if adoptErr != nil {
 			return modelcall.CompletionRequest{}, screenBasis{}, adoptErr
+		}
+		if openingIndex >= 0 {
+			if err := commitOpeningUserTracking(ctx, original.Messages[openingIndex], out.Messages[openingIndex]); err != nil {
+				return modelcall.CompletionRequest{}, screenBasis{}, &ModelRequestSecretScreenFaultError{Stage: secretmatch.FaultStageManagedSecretStore, Err: err}
+			}
 		}
 		basis := snapshotScreenBasis(ctx, s, destination, policyRev, original, projectID, rootSessionID, classification, classificationRev, refreshed)
 		return out, basis, nil

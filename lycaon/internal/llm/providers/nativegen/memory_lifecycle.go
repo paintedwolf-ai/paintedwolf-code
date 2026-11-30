@@ -99,6 +99,78 @@ func (p *Runtime) publishWaitingForMemory(err error) {
 	p.readiness.Store(&Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()})
 }
 
+type generationAdmissionTiming struct {
+	wait    time.Duration
+	loading time.Duration
+	readyAt time.Time
+}
+
+// acquireGeneration waits for transient memory pressure without holding the
+// runtime gate, so a person can cancel the turn or change the selection.
+func (p *Runtime) acquireGeneration(ctx context.Context, model string, priority inference.Priority, timing *generationAdmissionTiming) (context.Context, func(), error) {
+	started := time.Now()
+	var loading time.Duration
+	var waitingFor modelstore.Selection
+	for {
+		work, release, err := p.acquire(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if waitingFor.Model != "" {
+			selection, err := p.config.ModelStore.Selection()
+			if err != nil {
+				release()
+				return nil, nil, err
+			}
+			if !sameSelection(selection, waitingFor) {
+				release()
+				return nil, nil, errors.New("native generation: model selection changed while waiting for memory")
+			}
+		}
+		loadStarted := time.Now()
+		err = p.ensureLoaded(work, model)
+		readyAt := time.Now()
+		loading += readyAt.Sub(loadStarted)
+		if err == nil {
+			if timing != nil {
+				*timing = generationAdmissionTiming{wait: readyAt.Sub(started) - loading, loading: loading, readyAt: readyAt}
+			}
+			return work, release, nil
+		}
+		var capacity *liveLoadError
+		if p.config.Backend != "mlx" || priority != inference.Foreground || !errors.As(err, &capacity) {
+			release()
+			return nil, nil, err
+		}
+		waitingFor, err = p.config.ModelStore.Selection()
+		release()
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := p.waitForLiveMemory(ctx, capacity.required); err != nil {
+			return nil, nil, err
+		}
+	}
+}
+
+func (p *Runtime) waitForLiveMemory(ctx context.Context, required uint64) error {
+	ticks := time.NewTicker(memoryCheckInterval)
+	defer ticks.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-p.lifetime.Done():
+			return p.lifetime.Err()
+		case <-ticks.C:
+			available, err := p.liveLoadBudget()
+			if err == nil && available >= required {
+				return nil
+			}
+		}
+	}
+}
+
 func (p *Runtime) maintainMemory(ctx context.Context) {
 	ticks := time.NewTicker(memoryCheckInterval)
 	defer ticks.Stop()

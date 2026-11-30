@@ -65,6 +65,7 @@ type Service struct {
 	workerQueue     Workers
 	skillBody       SkillBodyRenderer
 	hostFacts       func(context.Context, *api.Session) (prompts.HostFacts, error)
+	screenText      func(context.Context, string, string) string
 	events          *events.Publisher
 }
 
@@ -79,3 +80,7 @@ func (m *Service) SetHostFacts(hostFacts func(context.Context, *api.Session) (pr
 }
 
 func (m *Service) SetPolicy(policy func() toolpolicy.Engine) { m.policy = policy }
+
+func (m *Service) SetTextScreen(screen func(context.Context, string, string) string) {
+	m.screenText = screen
+}

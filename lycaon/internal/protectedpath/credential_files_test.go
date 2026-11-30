@@ -9,7 +9,7 @@ func scalarIsCredentialFile(path string) bool {
 	return MatchPathGlobs(credentialFileGlobs, path) && !MatchPathGlobs(credentialTemplateGlobs, path)
 }
 
-func TestCompiledCredentialClassifierMatchesScalarReferenceAndSegmentsOnce(t *testing.T) {
+func TestCompiledCredentialClassifierMatchesScalarReference(t *testing.T) {
 	if got := staticRuleSetCompilations.Load(); got != 2 {
 		t.Fatalf("static rule-set compilations = %d, want 2 (positive + template)", got)
 	}
@@ -65,23 +65,11 @@ func TestCompiledCredentialClassifierMatchesScalarReferenceAndSegmentsOnce(t *te
 		"weird[name]/.npmrc",
 	}
 
-	// Each non-empty normalized path must segment exactly once per IsCredentialFile call,
-	// even when matching a positive rule that also checks template exclusions.
 	for _, p := range paths {
-		before := candidateSegmentations.Load()
 		got := IsCredentialFile(p)
-		after := candidateSegmentations.Load()
 		want := scalarIsCredentialFile(p)
 		if got != want {
 			t.Fatalf("IsCredentialFile(%q) = %v, scalar = %v", p, got, want)
-		}
-		_, valid := normalizeCredentialRel(p)
-		wantSegs := int64(0)
-		if valid {
-			wantSegs = 1
-		}
-		if delta := after - before; delta != wantSegs {
-			t.Fatalf("IsCredentialFile(%q) segmented %d times, want %d", p, delta, wantSegs)
 		}
 		candidate, ok := prepareCredentialCandidate(p)
 		if gotFile, wantFile := ok && compiledCredentialFiles.MatchCandidate(candidate), MatchPathGlobs(credentialFileGlobs, p); gotFile != wantFile {
@@ -90,6 +78,12 @@ func TestCompiledCredentialClassifierMatchesScalarReferenceAndSegmentsOnce(t *te
 		if gotTmpl, wantTmpl := ok && compiledCredentialTemplates.MatchCandidate(candidate), MatchPathGlobs(credentialTemplateGlobs, p); gotTmpl != wantTmpl {
 			t.Fatalf("compiled template match for %q = %v, scalar = %v", p, gotTmpl, wantTmpl)
 		}
+	}
+
+	allocs := testing.AllocsPerRun(100, func() { IsCredentialFile("packages/service/.env") })
+	// Normalization and one shared segmentation each allocate for this path.
+	if allocs > 2 {
+		t.Fatalf("credential classification allocations = %v, want at most two", allocs)
 	}
 
 	// Concurrent callers share the immutable compiled rule sets without recompiling.
@@ -109,5 +103,14 @@ func TestCompiledCredentialClassifierMatchesScalarReferenceAndSegmentsOnce(t *te
 
 	if got := staticRuleSetCompilations.Load(); got != 2 {
 		t.Fatalf("static rule sets recompiled under concurrency: %d", got)
+	}
+}
+
+func BenchmarkIsCredentialFile(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if !IsCredentialFile("packages/service/.env") {
+			b.Fatal("credential path was not classified")
+		}
 	}
 }

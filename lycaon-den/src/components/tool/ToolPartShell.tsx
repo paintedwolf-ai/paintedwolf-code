@@ -64,8 +64,8 @@ function formatToolLabel(name: string): string {
   return TOOL_LABELS[name.toLowerCase()] ?? formatSentenceCase(name);
 }
 
-/** Also the spoken word in the row's aria-label. */
-function statusDot(status: ToolPartStatus): "done" | "error" | "running" {
+/** The status used by the row and its accessible label. */
+function displayStatus(status: ToolPartStatus): "done" | "error" | "running" {
   return status === "completed" ? "done" : status;
 }
 
@@ -102,7 +102,8 @@ export function ToolPartShell(props: Props) {
   const accessibleSummary = () => {
     const title = summary().title;
     const target = title !== toolName() && title !== toolLabel() ? title : "";
-    return [toolLabel(), target, completion(), statusDot(summary().status)].filter(Boolean).join(", ");
+    const status = displayStatus(summary().status);
+    return [toolLabel(), target, completion(), status === "error" ? "did not complete" : status].filter(Boolean).join(", ");
   };
   const completion = () => { processRevision(); return props.outcome ?? toolCompletionLabel(props.part, props.sessionId); };
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
@@ -217,7 +218,7 @@ export function ToolPartShell(props: Props) {
       data-invocation-lifecycle={props.part.invocation?.lifecycle}
       data-invocation-status={props.part.invocation?.status}
       data-layout={props.layout}
-      data-status={statusDot(summary().status)}
+      data-status={displayStatus(summary().status)}
       data-accordion-row={accordion ? "" : undefined}
     >
       <TranscriptChickletSummary
@@ -227,13 +228,8 @@ export function ToolPartShell(props: Props) {
         label={accessibleSummary()}
         accordion={!!accordion}
       >
-        <span
-          class="den-tool-part-status-dot"
-          data-status={statusDot(summary().status)}
-          aria-hidden="true"
-        />
         <span class="den-tool-part-name">{toolLabel()}</span>
-        <Show when={completion()}>
+        <Show when={completion() || (summary().status === "running" ? "Running" : undefined)}>
           {(label) => <span data-testid="tool-part-completion" data-tip={label()} data-tip-when-clipped="" class="den-tool-part-outcome">{label()}</span>}
         </Show>
       </TranscriptChickletSummary>

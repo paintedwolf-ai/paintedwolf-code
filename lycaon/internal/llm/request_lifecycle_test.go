@@ -14,11 +14,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 type lifecycleLogBuffer struct {
@@ -57,6 +59,17 @@ func TestRequestLifecycleScreensBeforeTransportAndRecordsSafeTimings(t *testing.
 	screen := NewModelSecretScreen(modelScreenMatcher(t), func(_ context.Context, _ secretmatch.Alert) (secretmatch.Resolution, error) {
 		return secretmatch.Resolution{Decision: decision}, nil
 	})
+	screen.SetManagedSecretEvidence(func(ctx context.Context, _, _ string) ([]secretmatch.Remembered, error) {
+		observe := CredentialRootWaitRecorder(ctx)
+		if observe == nil {
+			t.Fatal("provider evidence wait has no lifecycle recorder")
+		}
+		observe(tools.CredentialRootWait{RootID: "root-fixture", Duration: 7 * time.Millisecond})
+		return nil, nil
+	})
+	if observe := CredentialRootWaitRecorder(t.Context()); observe != nil {
+		t.Fatal("request-less context has a credential wait recorder")
+	}
 	driver := openaicompat.New("local", server.URL, "", []modelinfo.Entry{{ID: "model"}})
 	provider := &lifecycleProvider{Provider: &secretScreenedProvider{
 		inner: &dispatchProvider{Provider: driver}, screen: screen, destination: ScreenDestination{ID: "local"},
@@ -89,15 +102,20 @@ func TestRequestLifecycleScreensBeforeTransportAndRecordsSafeTimings(t *testing.
 		var row struct {
 			CallID string `json:"call_id"`
 			Phase  string `json:"phase"`
+			RootID string `json:"root_id"`
+			WaitMS int    `json:"wait_ms"`
 		}
 		testutil.FailErr(t, "decode timing log", json.Unmarshal(line, &row))
+		if row.Phase == "root_readiness_wait" && (row.RootID != "root-fixture" || row.WaitMS != 7) {
+			t.Fatalf("incorrect root wait record: %+v", row)
+		}
 		if row.Phase != "" {
 			phases[row.CallID] = append(phases[row.CallID], row.Phase)
 		}
 	}
-	want := []string{"preparing", "screened", "dispatch", "connection_wait", "connected", "request_written", "response_started", "finished"}
+	want := []string{"preparing", "root_readiness_wait", "screened", "dispatch", "connection_wait", "connected", "request_written", "response_started", "finished"}
 	got := phases["second"]
-	if len(got) != len(want) || !slices.Equal(got[:3], want[:3]) || got[len(got)-1] != "finished" {
+	if len(got) != len(want) || !slices.Equal(got[:4], want[:4]) || got[len(got)-1] != "finished" {
 		t.Fatalf("request phases = %v", got)
 	}
 	for _, phase := range want {
@@ -105,7 +123,7 @@ func TestRequestLifecycleScreensBeforeTransportAndRecordsSafeTimings(t *testing.
 			t.Fatalf("missing phase %s", phase)
 		}
 	}
-	if !slices.Equal(phases["first"], []string{"preparing", "screened", "finished"}) {
+	if !slices.Equal(phases["first"], []string{"preparing", "root_readiness_wait", "screened", "finished"}) {
 		t.Fatalf("refused phases = %v", phases["first"])
 	}
 }

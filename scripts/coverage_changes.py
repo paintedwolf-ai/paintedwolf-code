@@ -14,6 +14,7 @@ notice for the packages a change touches.
 
 import argparse
 from contextlib import nullcontext
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,11 @@ GENERATED_GO = re.compile(r"^// Code generated .* DO NOT EDIT\.$", re.M)
 FUNCTION = re.compile(r"^func .*\{", re.M)
 DEN_SOURCE = re.compile(r"^lycaon-den/src/.+\.tsx?$")
 DEN_EXCLUDED = re.compile(r"(\.test\.|\.spec\.|\.d\.ts$|\.generated\.|/test/|/mocks/|/__tests__/)")
+NATIVE_WEA_SOURCES = {
+    "scripts/coordinator-benchmark/wea/tb03_tb04_sidecar_runner.py": "workers",
+    "scripts/coordinator-benchmark/wea/tb07_approvals.py": "approvals",
+    "scripts/coordinator-benchmark/wea/tb07_sidecar_runner.py": "approvals",
+}
 
 
 class Unit:
@@ -436,6 +442,29 @@ def run_den(scope):
 
 # Python
 
+def native_wea_selection(changed):
+    return sorted({NATIVE_WEA_SOURCES[path] for path in changed if path in NATIVE_WEA_SOURCES})
+
+
+def prepare_native_wea(scope):
+    if not native_wea_selection(python_coverage.sources(ROOT, scope.paths)):
+        return
+    location = os.environ.get("PW_WEA_COVERAGE_STATE", "")
+    if not Path(location).is_absolute():
+        raise RuntimeError("native WEA preparation needs an absolute PW_WEA_COVERAGE_STATE")
+    if change_report.git(ROOT, "status", "--porcelain").stdout:
+        raise RuntimeError("native WEA artifacts must be prepared from a clean source checkout")
+    runtime = Path(location) / "runtime"
+    receipt = runtime / "coverage-inputs.json"
+    receipt.unlink(missing_ok=True)
+    subprocess.run(["bash", str(ROOT / "scripts/e2e-sidecar-build.sh"), "--engine-only"], cwd=ROOT,
+                   env={**os.environ, "LYCAON_E2E_STATE_DIR": location}, check=True)
+    with (runtime / "pw-document-core").open("rb") as document_core:
+        document_sha256 = hashlib.file_digest(document_core, "sha256").hexdigest()
+    source = change_report.git(ROOT, "rev-parse", "HEAD").stdout.strip()
+    receipt.write_text(json.dumps({"source": source, "document_core_sha256": document_sha256}), encoding="utf-8")
+
+
 def run_python(scope):
     floor = coverage_policy.changed("python")
     changed = python_coverage.sources(ROOT, scope.paths)
@@ -454,7 +483,8 @@ def run_python(scope):
         return findings, bool(failed), f"{measured}; no changed source to measure"
     measured = f"{len(changed)} changed file(s)"
     measurements = python_coverage.measure(ROOT, changed, coverage_policy.python_suites(),
-                                           artifact_root(ROOT) / "coverage" / "changes-python")
+                                           artifact_root(ROOT) / "coverage" / "changes-python",
+                                           suite_env={"PW_WEA_COVERAGE_SELECTION": ",".join(native_wea_selection(changed))})
     if measurements is None:
         return [Finding("error", "python", "tests failed, so changed coverage was not measured; fix the tests above")], \
             True, measured
@@ -481,7 +511,11 @@ def main(arguments):
     parser.add_argument("language", choices=sorted(LANGUAGES))
     parser.add_argument("--provision", action="store_true",
                         help="prepare pinned dependencies for the Go or Python coverage gate, then exit")
+    parser.add_argument("--prepare-native-wea", action="store_true",
+                        help="prepare an exact sidecar for changed native WEA coverage, then exit")
     options = parser.parse_args(arguments)
+    if options.prepare_native_wea and (options.language != "python" or options.provision):
+        parser.error("--prepare-native-wea applies only to Python measurement")
     if options.provision and options.language == "den":
         parser.error("--provision applies to go and python")
     if options.provision and options.language == "python":
@@ -495,6 +529,9 @@ def main(arguments):
         return 2 if os.environ.get("GITHUB_ACTIONS") == "true" else 0
     if options.provision:
         return provision_go(scope)
+    if options.prepare_native_wea:
+        prepare_native_wea(scope)
+        return 0
     findings, failed, measured = run(scope)
     change_report.emit(ROOT, title, f"{scope.describe()}; {measured}", findings, failed)
     return 1 if failed else 0

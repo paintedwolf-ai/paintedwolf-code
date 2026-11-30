@@ -40,7 +40,6 @@ var credentialTemplateGlobs = []string{
 
 var (
 	staticRuleSetCompilations   atomic.Int64
-	candidateSegmentations      atomic.Int64
 	compiledCredentialFiles     = compileStaticCredentialRules(credentialFileGlobs)
 	compiledCredentialTemplates = compileStaticCredentialRules(credentialTemplateGlobs)
 )
@@ -64,7 +63,6 @@ func prepareCredentialCandidate(path string) (pathglob.Candidate, bool) {
 	if !ok {
 		return pathglob.Candidate{}, false
 	}
-	candidateSegmentations.Add(1)
 	return pathglob.PrepareCandidate(rel), true
 }
 

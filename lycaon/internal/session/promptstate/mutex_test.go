@@ -1,6 +1,8 @@
 package promptstate
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
 )
@@ -67,6 +69,21 @@ func TestPromptLockFailedTryReleasesReference(t *testing.T) {
 	first.Unlock()
 	if got := state.len(); got != 0 {
 		t.Fatalf("failed try retained %d idle lock entries", got)
+	}
+}
+
+func TestCanceledPromptLockReleasesReference(t *testing.T) {
+	var state MutexRegistry
+	owner := state.Acquire("session")
+	owner.Lock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := state.Acquire("session").LockContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lock canceled before acquisition: %v", err)
+	}
+	owner.Unlock()
+	if got := state.len(); got != 0 {
+		t.Fatalf("canceled wait retained %d idle lock entries", got)
 	}
 }
 

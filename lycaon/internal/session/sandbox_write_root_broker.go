@@ -70,7 +70,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return out, nil
 	}
 	if confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot) {
-		if !in.AfterRefusal && !in.DeclaredDirectory && in.ToolCallID != "" {
+		if !in.AfterRefusal && !in.CreateDirectory && in.ToolCallID != "" {
 			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessWrite, in.ControlPlaneScope)
 			if err == nil && binding.ReviewComplete() {
 				return b.authorizeControlPlaneWrite(ctx, in, binding, review)
@@ -151,7 +151,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}
 	}
 	var creation *hitl.ApprovedWriteRootCreation
-	if in.DeclaredDirectory && subject.Kind == confine.WriteSubjectOrdinary {
+	if in.CreateDirectory && subject.Kind == confine.WriteSubjectOrdinary {
 		target, err := approvedWriteRootCreation(proposed)
 		if err != nil {
 			return out, err

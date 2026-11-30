@@ -1,8 +1,11 @@
 package sessions
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -96,6 +99,10 @@ func TestCredentialIndexShutdownCancelsAndDrainsAdmittedWork(t *testing.T) {
 }
 
 func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *testing.T) {
+	var buildLogs credentialBuildLog
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buildLogs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
@@ -148,9 +155,13 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 		testutil.Receive(t, "credential waiter resumes waiting", armed)
 		return result, opened
 	}
+	observed := make(chan tools.CredentialRootWait, 3)
 	screen := func(id string) func(context.Context) error {
 		return func(ctx context.Context) error {
-			_, err := securityRuntime.ModelScreeningValues(ctx, "proj-1", id)
+			_, err := securityRuntime.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
+				ProjectID: "proj-1", SessionID: id,
+				ObserveRootWait: func(wait tools.CredentialRootWait) { observed <- wait },
+			})
 			return err
 		}
 	}
@@ -166,6 +177,7 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	briefingCtx, cancelBriefing := context.WithCancel(t.Context())
 	defer cancelBriefing()
 	briefingDone, briefingLease := startWaiter(briefingCtx, screen("briefing"))
+	now.Store(epoch.Add(10 * time.Millisecond).UnixNano())
 	cancelBriefing()
 	if err := testutil.Receive(t, "cancel briefing admission", briefingDone); !errors.Is(err, context.Canceled) {
 		t.Fatalf("briefing admission = %v, want caller cancellation", err)
@@ -174,6 +186,11 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 		t.Fatalf("briefing closed the wrong activity: %+v", closed)
 	}
 	activity.none(t)
+	want := tools.CredentialRootWait{RootID: "r1", Duration: 10 * time.Millisecond, Failed: true}
+	if got := testutil.Receive(t, "canceled root wait observation", observed); got != want {
+		t.Fatalf("root wait = %+v, want %+v", got, want)
+	}
+	buildLogs.assertBuildPasses(t, 0)
 
 	release()
 	testutil.FailErr(t, "foreground admission", testutil.Receive(t, "foreground evidence", modelDone))
@@ -188,10 +205,22 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	}
 	activity.none(t)
 	assertCredentialEvidencePasses(t, files, 1)
+	buildLogs.assertBuildPasses(t, 1)
+	want.Failed = false
+	if got := testutil.Receive(t, "settled root wait observation", observed); got != want {
+		t.Fatalf("root wait = %+v, want %+v", got, want)
+	}
+	testutil.FailErr(t, "reuse ready evidence", screen("ready")(t.Context()))
+	select {
+	case got := <-observed:
+		t.Fatalf("ready root produced a wait record: %+v", got)
+	default:
+	}
 
-	now.Store(epoch.Add(repochange.CoverageRevalidationInterval).UnixNano())
+	now.Add(int64(repochange.CoverageRevalidationInterval))
 	testutil.FailErr(t, "reconcile expired incomplete coverage", awaitCredentials(t.Context(), files))
 	assertCredentialEvidencePasses(t, files, 2)
+	buildLogs.assertBuildPasses(t, 2)
 }
 
 func assertCredentialEvidencePasses(t *testing.T, files *credentialFiles, want int) {
@@ -201,5 +230,50 @@ func assertCredentialEvidencePasses(t *testing.T, files *credentialFiles, want i
 	files.index.mu.Unlock()
 	if got != want || len(files.harvest.FileValues("proj-1")) != 1 {
 		t.Fatalf("index completed %d passes with %d bindings, want %d passes and one binding", got, len(files.harvest.FileValues("proj-1")), want)
+	}
+}
+
+type credentialBuildLog struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (l *credentialBuildLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buffer.Write(p)
+}
+
+func (l *credentialBuildLog) assertBuildPasses(t *testing.T, want int) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if bytes.Contains(l.buffer.Bytes(), []byte("fixture-credential-334455")) {
+		t.Fatal("credential build log contains a credential value")
+	}
+	count := 0
+	for _, line := range bytes.Split(bytes.TrimSpace(l.buffer.Bytes()), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var record struct {
+			Phase       string `json:"phase"`
+			RootID      string `json:"root_id"`
+			Directories int    `json:"directories_visited"`
+			Files       int    `json:"credential_files_read"`
+			Full        bool   `json:"full"`
+			Failed      bool   `json:"failed"`
+		}
+		testutil.FailErr(t, "decode credential build log", json.Unmarshal(line, &record))
+		if record.Phase != "credential_build" {
+			continue
+		}
+		count++
+		if record.RootID != "r1" || record.Directories != 2 || record.Files != 1 || !record.Full || record.Failed {
+			t.Fatalf("unexpected credential build: %+v", record)
+		}
+	}
+	if count != want {
+		t.Fatalf("credential build records = %d, want %d", count, want)
 	}
 }
