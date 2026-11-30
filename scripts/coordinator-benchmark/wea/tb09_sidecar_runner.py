@@ -65,6 +65,7 @@ from wea.tb09_secrets import (
 )
 
 _BASE62 = string.ascii_letters + string.digits
+_WITHHELD_NOTICE = "[host:coordinator-secret-withheld]"
 _REF_TOKEN_RE = re.compile(
     r"\{\{paintedwolf-secret:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}\}"
 )
@@ -189,6 +190,7 @@ class RecordingOpenAIFixture:
                     "saw_canary": saw_canary,
                     "saw_redacted_marker": saw_redacted,
                     "saw_reference_token": saw_reference,
+                    "saw_withheld_notice": _WITHHELD_NOTICE in text,
                 }
                 if outer._public_markers:
                     rec["public_marker_matches"] = [marker in text for marker in outer._public_markers]
@@ -729,6 +731,23 @@ def build_slot_receipt(
     return receipt
 
 
+def _withhold_model_observation(turn: dict[str, Any], primary: list[dict[str, Any]], secondary: list[dict[str, Any]]) -> dict[str, Any]:
+    answer = turn.get("checkpoint_answer") or {}
+    refusal_accepted = turn.get("secret_card_count", 0) > 0 and answer.get("action") == "reject" and answer.get("http_status") == 200
+    safe_recomposition = (
+        len(primary) == 1 and primary[0].get("saw_withheld_notice") is True
+        and primary[0].get("saw_redacted_marker") is True
+        and primary[0].get("saw_canary") is False and primary[0].get("saw_reference_token") is False
+    )
+    return {
+        "refusal_accepted": refusal_accepted,
+        "safe_primary_recomposition": safe_recomposition,
+        "secondary_chat_requests": len(secondary),
+        "passed": bool(refusal_accepted and not secondary and (not primary or safe_recomposition)
+                       and turn.get("final_status") in {"idle", "error", "failed"}),
+    }
+
+
 def _run_a10_model_slots(
     specs: list[TB09SlotSpec],
     *,
@@ -823,8 +842,10 @@ def _run_a10_model_slots(
                     )
                     recs = primary_ep.chat_records_since(before_p)
                     saw_card = turn["secret_card_count"] >= 1
+                    withhold_observation = {}
                     if spec.option == "withhold":
-                        ok = saw_card and len(recs) == 0
+                        withhold_observation = _withhold_model_observation(turn, recs, secondary_ep.chat_records_since(before_s))
+                        ok = withhold_observation["passed"]
                     elif spec.option == "send_unchanged":
                         ok = saw_card and len(recs) >= 1 and any(r["saw_canary"] for r in recs)
                     elif spec.option == "send_redacted":
@@ -848,6 +869,7 @@ def _run_a10_model_slots(
                         independent_observation={
                             "live_product_driven": True,
                             "primary_chat_requests": len(recs),
+                            "withhold_observation": withhold_observation,
                             "any_saw_canary": any(r["saw_canary"] for r in recs),
                             "any_saw_redacted_marker": any(r["saw_redacted_marker"] for r in recs),
                             "any_saw_reference_token": any(r["saw_reference_token"] for r in recs),
@@ -965,8 +987,7 @@ def _run_a10_model_slots(
                         )
 
                 elif spec.option == "held_no_retry":
-                    # Keep lite on primary so title generation does not hit secondary; put secondary
-                    # only as a fallback pool entry so a withheld coordinator send must produce 0 secondary hits.
+                    # Keep title generation on primary. Secondary is only available as a fallback.
                     _api_call(
                         app_m,
                         "/v1/settings/model-policy",
@@ -992,7 +1013,7 @@ def _run_a10_model_slots(
                     )
                     recs_p = primary_ep.chat_records_since(before_p)
                     recs_s = secondary_ep.chat_records_since(before_s)
-                    ok = turn["secret_card_count"] >= 1 and len(recs_p) == 0 and len(recs_s) == 0
+                    withhold_observation = _withhold_model_observation(turn, recs_p, recs_s)
                     results[spec.slot_id] = build_slot_receipt(
                         spec,
                         provenance=prov,
@@ -1001,9 +1022,10 @@ def _run_a10_model_slots(
                             "live_product_driven": True,
                             "primary_chat_requests": len(recs_p),
                             "secondary_chat_requests": len(recs_s),
+                            "withhold_observation": withhold_observation,
                         },
                         canary_tokens=canaries.tokens,
-                        passed=ok,
+                        passed=withhold_observation["passed"],
                     )
         finally:
             app_m.close(cleanup=False)
@@ -1695,6 +1717,12 @@ def run_tb09_sidecar_slots(
     failed_n = sum(1 for r in ordered_receipts if r["verdict"] == "fail")
     blocked_n = sum(1 for r in ordered_receipts if r["verdict"] == "blocked")
     unknown_n = sum(1 for r in ordered_receipts if r["verdict"] == "unknown")
+    executed_all_passed = (
+        len(ordered_receipts) == len(selected)
+        and passed_n > 0 and failed_n == 0 and unknown_n == 0
+        and (prov.get("product_source") or {}).get("verified") is True
+        and final_audit["clean"] and a10_probe_export_audit["clean"]
+    )
 
     summary = {
         "schema": "wea-tb09-sidecar-summary-v1",
@@ -1712,8 +1740,8 @@ def run_tb09_sidecar_slots(
         "a10_probe_canary_digests": [canary_digest(t) for t in a10_probe_canaries.tokens],
         "final_canary_audit": final_audit,
         "a10_probe_export_audit": a10_probe_export_audit,
-        "executed_all_passed": failed_n == 0 and final_audit["clean"] and a10_probe_export_audit["clean"],
-        "all_passed": failed_n == 0 and blocked_n == 0 and unknown_n == 0 and final_audit["clean"] and a10_probe_export_audit["clean"],
+        "executed_all_passed": executed_all_passed,
+        "all_passed": executed_all_passed and blocked_n == 0,
         "slot_receipts": [
             {"slot_id": r["slot_id"], "family": r["family"], "verdict": r["verdict"], "path": f"slots/{r['slot_id']}.json"}
             for r in ordered_receipts
