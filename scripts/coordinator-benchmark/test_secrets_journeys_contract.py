@@ -12,12 +12,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "secrets"))
 
 import app_journeys as journeys
 from checker import Grade
+from sweep import inspect
 import generated_origin
 from model import expect_presence_unavailable
 import presence_journey
@@ -60,11 +62,16 @@ class AppJourneyTests(unittest.TestCase):
                 request_record(primary, MARKER + " " + REFERENCE)
                 return {"option_id": "track_and_replace", "http_status": 200}
 
+            requests_seen = []
             with patch.object(journeys, "_api", side_effect=api), patch.object(
                 journeys, "_answer_secret_checkpoint", side_effect=answer,
             ) as reviewer:
-                outcome = journeys._deliver(app, "session", (primary, neighbor), MARKER + " " + VALUE, 0, protect=True)
+                outcome = journeys._deliver(app, "session", (primary, neighbor), MARKER + " " + VALUE, 0,
+                                            protect=True, captured_requests=requests_seen)
             self.assertEqual(reviewer.call_count, 1)
+            self.assertEqual(len(requests_seen), 1)
+            self.assertIn(MARKER, json.dumps(requests_seen))
+            self.assertNotIn(VALUE, json.dumps(requests_seen))
             self.assertEqual(outcome["accepted_options"], ["track_and_replace"])
             self.assertEqual([r["request_count"] for r in outcome["receivers"]], [1, 0])
             digest = sha256(REFERENCE.encode()).hexdigest()
@@ -103,7 +110,7 @@ class AppJourneyTests(unittest.TestCase):
                 }]}}]}
             return {"status": "idle"}
 
-        def deliver(_app, _session, _providers, text, index, *, protect):
+        def deliver(_app, _session, _providers, text, index, *, protect, captured_requests):
             if protect:
                 marker[0] = text.split()[0]
                 self.assertEqual(index, 0)
@@ -124,7 +131,9 @@ class AppJourneyTests(unittest.TestCase):
             journeys, "_application", side_effect=(nullcontext(application), nullcontext(app2)),
         ), patch.object(journeys, "_api", side_effect=lambda *args, **kwargs: api(*args)), patch.object(
             journeys, "_deliver", side_effect=deliver,
-        ), patch.object(journeys, "mint_detectable_canary", return_value=VALUE):
+        ), patch.object(journeys, "mint_detectable_canary", return_value=VALUE), patch.object(
+            journeys, "_capture_protect_custody", return_value=([], []),
+        ):
             grade, facts = journeys.run_protect(SimpleNamespace(), "reopened-follow-up", Path(temporary), object())
         self.assertEqual(grade, Grade("unobserved", "writer_unobserved"))
         self.assertTrue(facts["host_transcript"]["managed_reference_span"])
@@ -132,6 +141,51 @@ class AppJourneyTests(unittest.TestCase):
         self.assertTrue(facts["reopen"]["process_changed"])
         self.assertIn("den_decoded_projection", facts["sweep"]["missing_locations"])
         self.assertNotIn(VALUE, json.dumps(facts))
+
+    def test_protect_captures_live_wal_archives_exports_search_and_debug_without_waiving_other_sinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(tmp)
+            profile = scratch / "app"
+            profile.mkdir()
+            wal_file = profile / "store.db-wal"
+            wal_file.write_bytes(b"sqlite fixture " + MARKER.encode())
+            wal = journeys._snapshot_wal(profile, MARKER, "sqlite_wal")
+            wal_file.unlink()
+            self.assertIsNone(journeys._snapshot_wal(profile, MARKER, "missing"))
+            debug_files = {"HTTP": scratch / "http.jsonl", "LLM": scratch / "llm.jsonl"}
+            debug_files["HTTP"].write_text('{"path":"/v1/sessions/session/prompts"}')
+            debug_files["LLM"].write_text(json.dumps({"content": MARKER}))
+
+            def transfer(_, route):
+                archive = io.BytesIO()
+                with ZipFile(archive, "w") as z:
+                    payload = MARKER if route == "/v1/backup" else MARKER + " " + VALUE
+                    z.writestr("fixture.txt", payload)
+                return archive.getvalue()
+
+            def api(_app, route, statuses, body):
+                self.assertEqual((route, statuses, body), ("/v1/search", (200,), {
+                    "query": MARKER, "origin_project_id": "project",
+                }))
+                return {"hits": [{"project_id": "foreign", "snippet": MARKER},
+                                 {"project_id": "project", "snippet": MARKER}]}
+
+            with patch("backup_restore.transfer", side_effect=transfer), patch.object(journeys, "_api", side_effect=api), \
+                    patch.object(journeys, "_api_call", side_effect=[
+                        (200, {"raw": MARKER}), (200, {"messages": [{"content": MARKER}]}),
+                    ]):
+                writers, receivers = journeys._capture_protect_custody(None, scratch, "project", "session", MARKER, debug_files)
+            self.assertCountEqual([writer.name for writer in writers],
+                                  ["backup", "diagnostics_export", "debug_capture", "debug_http"])
+            self.assertCountEqual([receiver.name for receiver in receivers],
+                                  ["transcript_export", "transcript_export_json", "search_index"])
+            grade, facts = inspect(scratch, {"A": VALUE}, writers, receivers + [wal],
+                                   required=journeys.J01_SWEEP_LOCATIONS)
+            self.assertEqual(grade, Grade("fail", "leak"))
+            self.assertEqual({hit["location"] for hit in facts["findings"]}, {"diagnostics_export"})
+            self.assertIn("den_decoded_projection", facts["missing_locations"])
+            self.assertIn("blob_store", facts["missing_locations"])
+            self.assertNotIn(VALUE, json.dumps(facts))
 
     def test_an_api_response_with_the_wrong_shape_is_not_observed(self):
         with patch.object(journeys, "_api_call", return_value=(200, [])):
