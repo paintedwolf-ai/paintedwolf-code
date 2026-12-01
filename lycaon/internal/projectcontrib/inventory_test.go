@@ -39,6 +39,7 @@ func TestInventoryReusesDiscoveryAndReadsCurrentContent(t *testing.T) {
 		return found
 	}
 	write("AGENTS.md", "first")
+	startInventoryWatch(t, root)
 	first := scan()
 	for range 10 {
 		scan()
@@ -289,6 +290,7 @@ func TestInventoryFoldsAWideBurstIntoItsDirectory(t *testing.T) {
 		return governance.ListIndex(ctx, dir)
 	}
 	testutil.FailErr(t, "write root guidance", os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("root"), 0o600))
+	startInventoryWatch(t, root)
 	_, err = i.Scan(t.Context(), []string{root})
 	testutil.FailErr(t, "cold scan", err)
 
@@ -312,6 +314,16 @@ func TestInventoryFoldsAWideBurstIntoItsDirectory(t *testing.T) {
 	if len(walked) != 2 || walked[0] != root || walked[1] == root {
 		t.Fatalf("walks = %v, want the cold walk and one walk below the root", walked)
 	}
+}
+
+func startInventoryWatch(t *testing.T, root string) {
+	t.Helper()
+	repochange.EnsureRoot(t.Context(), root)
+	t.Cleanup(func() { repochange.CloseRoot(root) })
+	// The native watcher publishes a full-root resync before coverage becomes complete.
+	testutil.WaitFor(t, "initial inventory watch resync", func() bool {
+		return repochange.Coverage(root).Complete
+	})
 }
 
 func TestInventoryDropsDirtyPathsWhenFullWalkIsRequired(t *testing.T) {
