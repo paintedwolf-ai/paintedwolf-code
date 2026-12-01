@@ -131,10 +131,7 @@ func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, op
 	}
 	m.cancelTreeTurns(ctx, tree)
 
-	workerCtx, cancelWorkers := m.workerReleaseContext(ctx)
-	defer cancelWorkers()
-
-	errs = m.stopTreeWorkers(workerCtx, tree, reason, errs)
+	errs = m.stopTreeWorkers(ctx, tree, reason, errs)
 
 	// Include children admitted before stop began.
 	if refreshed, refreshErr := m.sessionStore.SessionTreeMembers(ctx, rootID); refreshErr != nil {
@@ -168,7 +165,7 @@ func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, op
 		}
 	}
 	// Catch workers admitted by turns already draining.
-	errs = m.stopTreeWorkers(workerCtx, tree, reason, errs)
+	errs = m.stopTreeWorkers(ctx, tree, reason, errs)
 	watchReconcileFailed := false
 	if m.watchStop != nil {
 		if _, wErr := m.watchStop.ReconcileStoppedWatches(ctx, treeSessionIDs(tree)); wErr != nil {
@@ -221,9 +218,11 @@ func (m *Service) stopTreeWorkers(ctx context.Context, tree []store.SessionTreeM
 	if m.Workers == nil {
 		return errs
 	}
+	workerCtx, cancel := m.workerReleaseContext(ctx)
+	defer cancel()
 	for _, sess := range tree {
 		errs = appendStopError(errs, "abort workers", sess.ID,
-			m.Workers.AbortAllWorkers(ctx, sess.ID, sess.ProjectID, reason))
+			m.Workers.AbortAllWorkers(workerCtx, sess.ID, sess.ProjectID, reason))
 	}
 	return errs
 }
