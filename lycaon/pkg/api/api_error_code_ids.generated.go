@@ -733,6 +733,9 @@ const (
 	// ApiErrorCodeCoordinatorNotContinued the host could not continue an accepted
 	// workflow action (SSE host_error)
 	ApiErrorCodeCoordinatorNotContinued ApiErrorCode = "coordinator_not_continued"
+	// ApiErrorCodeTurnSettlementPending A terminal turn transaction could not
+	// finish and requires durable reconciliation.
+	ApiErrorCodeTurnSettlementPending ApiErrorCode = "turn_settlement_pending"
 	// ApiErrorCodePromptFileLimit A local open-file limit prevented a prompt
 	// operation from finishing.
 	ApiErrorCodePromptFileLimit ApiErrorCode = "prompt_file_limit"
@@ -1276,6 +1279,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeGroundingEscalated,
 	ApiErrorCodeSessionSpendCeilingReached,
 	ApiErrorCodeCoordinatorNotContinued,
+	ApiErrorCodeTurnSettlementPending,
 	ApiErrorCodePromptFileLimit,
 	ApiErrorCodePromptFailed,
 	ApiErrorCodeTurnCloseoutToolCall,
@@ -1767,6 +1771,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeModelCatalogUnreachable,
 		ApiErrorCodeMcpProviderUnreachable,
 		ApiErrorCodeMcpOauthUnavailable,
+		ApiErrorCodeTurnSettlementPending,
 		ApiErrorCodePromptFileLimit,
 		ApiErrorCodeWorkerWorkspaceUnavailable,
 		ApiErrorCodeSessionModeUnavailable,

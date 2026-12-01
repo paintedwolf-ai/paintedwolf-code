@@ -137,6 +137,9 @@ func (t *Turn) Finish(result *promptresult.Result, err error, canceledBy api.Tur
 }
 
 func PromptFailureCode(err error) api.NoticeCode {
+	if code, ok := noticeerr.CodeOf(err); ok && code == api.NoticeCodeTurnSettlementPending {
+		return code
+	}
 	if descriptors.Classify(err) != descriptors.NoLimit {
 		return api.NoticeCodePromptFileLimit
 	}

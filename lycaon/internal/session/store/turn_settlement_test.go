@@ -25,6 +25,20 @@ func TestTerminalSettlementDoesNotOpenProtectedInput(t *testing.T) {
 	if _, err := s.Turns.FinishTurn(ctx, run.Turn.ID, run.Attempt.ID, TurnStatusFailed, "", "", "staging failed"); err == nil {
 		t.Fatal("a hydrated read unexpectedly opened the input")
 	}
+	// A failing head update must also roll back the preceding attempt update.
+	_, err = s.core.db.ExecContext(ctx, `CREATE TEMP TRIGGER reject_fenced_head BEFORE UPDATE OF status ON turns
+	 BEGIN SELECT RAISE(ABORT, 'fixture: terminal storage unavailable'); END`)
+	testutil.FailErr(t, "install write failure", err)
+	if err := s.Turns.SettleTurn(ctx, run.Turn.ID, run.Attempt.ID, TurnStatusFailed, "", "", "staging failed"); err == nil {
+		t.Fatal("terminal write unexpectedly succeeded")
+	}
+	var headBefore, attemptBefore string
+	testutil.FailErr(t, "pending state", s.core.db.QueryRowContext(ctx, "SELECT t.status,a.status FROM turns t JOIN turn_attempts a ON t.active_attempt_id=a.id WHERE t.id=?", run.Turn.ID).Scan(&headBefore, &attemptBefore))
+	if headBefore != "running" || attemptBefore != "running" {
+		t.Fatalf("partial terminal write: %s/%s", headBefore, attemptBefore)
+	}
+	_, err = s.core.db.ExecContext(ctx, "DROP TRIGGER reject_fenced_head")
+	testutil.FailErr(t, "restore write", err)
 	testutil.FailErr(t, "settle without prompt body", s.Turns.SettleTurn(ctx, run.Turn.ID, run.Attempt.ID, TurnStatusFailed, "", "", "staging failed"))
 	var head, attempt, cause, after string
 	testutil.FailErr(t, "read terminal state", s.core.db.QueryRowContext(ctx, "SELECT t.status,a.status,t.error,t.input_json FROM turns t JOIN turn_attempts a ON t.active_attempt_id=a.id WHERE t.id=?", run.Turn.ID).Scan(&head, &attempt, &cause, &after))

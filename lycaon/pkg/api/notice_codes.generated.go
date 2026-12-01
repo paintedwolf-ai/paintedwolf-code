@@ -27,6 +27,7 @@ const (
 	NoticeCodeSessionSpendCeilingReached   NoticeCode = "session_spend_ceiling_reached"
 	NoticeCodeThinkingOverrideUnavailable  NoticeCode = "thinking_override_unavailable"
 	NoticeCodeTurnCloseoutToolCall         NoticeCode = "turn_closeout_tool_call"
+	NoticeCodeTurnSettlementPending        NoticeCode = "turn_settlement_pending"
 	NoticeCodeUserImageNotVisible          NoticeCode = "user_image_not_visible"
 	NoticeCodeWorkflowActive               NoticeCode = "workflow_active"
 	NoticeCodeWorkflowNotRunnable          NoticeCode = "workflow_not_runnable"
