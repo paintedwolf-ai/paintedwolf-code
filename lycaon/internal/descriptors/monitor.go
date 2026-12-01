@@ -7,10 +7,11 @@ import (
 
 func (kind Class) String() string {
 	names := [classCount]string{"backing", "scan", "watch", "socket", "control", "critical", "catalog", "child", "transient", "outbound", "primary"}
-	if kind >= classCount {
+	index := int(kind)
+	if index >= len(names) {
 		return "unknown"
 	}
-	return names[kind]
+	return names[index]
 }
 
 // Monitor maintains the native census while the engine is idle. Its lifetime

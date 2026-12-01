@@ -28,9 +28,7 @@ func TestConstrainedProcess(t *testing.T) {
 		}
 	case "prepare":
 		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 128, Max: 128}); err != nil {
-			if err != nil {
-				t.Fatalf("set the subprocess descriptor limit: %v", err)
-			}
+			t.Fatalf("set the subprocess descriptor limit: %v", err)
 		}
 		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestConstrainedProcess$", "-test.v")
 		// Replace the key using Setenv only in this disposable intermediate child.

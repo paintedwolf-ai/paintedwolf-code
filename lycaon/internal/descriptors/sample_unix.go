@@ -17,7 +17,7 @@ func ObserveNative() Observation {
 		return Observation{}
 	}
 	ceiling := policyCeiling
-	if limit.Cur < uint64(ceiling) {
+	if limit.Cur < policyCeiling {
 		ceiling = int(limit.Cur)
 	}
 	ids, ok := countNativeFDs()
@@ -29,7 +29,7 @@ func countDirectory(path string) (map[uintptr]struct{}, bool) {
 	if err != nil {
 		return nil, false
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	names, err := dir.Readdirnames(-1)
 	if err != nil {
 		return nil, false
