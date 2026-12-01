@@ -28,7 +28,7 @@ func TestPortableRecoveryRulesRequireSettlementAndQualifiedTier(t *testing.T) {
 		result, err := pipeline.EvaluateBlock(t.Context(), AnchorContentOutput, gc)
 		testutil.FailErr(t, "evaluate", err)
 		if tc.code == "" {
-			if result.Enforced {
+			if result.Decision != nil {
 				t.Fatalf("unexpected rule %+v for %+v", result.Decision, tc)
 			}
 			continue
