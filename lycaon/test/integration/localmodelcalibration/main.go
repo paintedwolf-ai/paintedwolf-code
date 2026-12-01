@@ -8,7 +8,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -32,12 +34,12 @@ func main() {
 	if !filepath.IsAbs(*root) || !filepath.IsAbs(*bundle) || *window < 256 || *window > 65536 || *window%256 != 0 {
 		log.Fatal("absolute fixture and signed bundle directories and a supported 256-token-aligned window are required")
 	}
-	if err := run(*root, *bundle, *model, *window); err != nil {
+	if err := run(os.Stdout, *root, *bundle, *model, *window); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(root, bundle, model string, window int) (resultErr error) {
+func run(report io.Writer, root, bundle, model string, window int) (resultErr error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
 	r, err := localmodels.Build(ctx, localmodels.Options{
@@ -91,7 +93,9 @@ func run(root, bundle, model string, window int) (resultErr error) {
 		}
 		total := b.Input + b.Output
 		if total <= window && total > window-256 {
-			fmt.Printf("requested window=%d input=%d output=%d\n", window, b.Input, b.Output)
+			if _, err := fmt.Fprintf(report, "requested window=%d input=%d output=%d\n", window, b.Input, b.Output); err != nil {
+				return err
+			}
 			response, err := p.Complete(ctx, request)
 			if err != nil {
 				return fmt.Errorf("generation: %w readiness=%+v", err, r.Generation.Readiness())
@@ -102,8 +106,8 @@ func run(root, bundle, model string, window int) (resultErr error) {
 			if r.Generation.ContextWindow() != window {
 				return fmt.Errorf("expected window %d, admitted %d", window, r.Generation.ContextWindow())
 			}
-			fmt.Printf("admitted window=%d result_chars=%d\n", r.Generation.ContextWindow(), len(response.Content))
-			return nil
+			_, err = fmt.Fprintf(report, "admitted window=%d result_chars=%d\n", r.Generation.ContextWindow(), len(response.Content))
+			return err
 		}
 		wordCount += window - 32 - total
 		if wordCount < 1 {
