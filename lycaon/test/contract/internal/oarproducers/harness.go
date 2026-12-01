@@ -47,6 +47,7 @@ type AuthCell struct {
 	AgentType  string
 	Mode       api.SessionMode
 	Posture    api.SessionPosture
+	OverlayID  string
 	Auth       hoststate.TurnAuthority
 	Reach      toolreach.Request
 	IsBoundary bool

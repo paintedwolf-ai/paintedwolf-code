@@ -46,7 +46,9 @@ func runPythonRoutingMatrix(cells []oarproducers.AuthCell, sum *CartesianSummary
 	routed := map[string]bool{}
 	askRouted := map[string]bool{}
 	for _, cell := range cells {
-		if cell.IsBoundary {
+		// Stock profiles pair command and Python. A replacement profile owns
+		// each tool independently and may intentionally offer only one.
+		if cell.IsBoundary || cell.OverlayID != "stock" {
 			continue
 		}
 		rec := recipient{role: cell.Role, mode: cell.Mode, posture: cell.Posture}
