@@ -132,7 +132,11 @@ export function HomeView(props: Props) {
   ideaModeAccessor = ideaMode.mode;
   createEffect(() => [residentPresence(), ideaMode.mode(), props.preparationClient] as const, ([presence, mode, client]) => {
     if (presence === "active" && mode && client) {
-      void client.prepareHomeStart({ mode }).catch((err) => console.debug("[home] prefix preparation unavailable", err));
+      const controller = new AbortController();
+      onCleanup(() => controller.abort());
+      void client.prepareHomeStart({ mode }, controller.signal).catch((err) => {
+        if (!controller.signal.aborted) console.debug("[home] prefix preparation unavailable", err);
+      });
     }
   });
   const ideaHint = createFadingInputHint(

@@ -73,7 +73,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Prepare the selected resident model for the first Home chat */
+        /**
+         * Prepare the selected resident model while Home is visible
+         * @description Keep this request open while presenting Home. Cancel it when the view closes or the selection changes.
+         */
         post: operations["prepareHomeStart"];
         delete?: never;
         options?: never;
@@ -19609,7 +19612,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Accepted disposable preparation without creating a project or chat */
+            /** @description Home preparation focus ended */
             204: {
                 headers: {
                     [name: string]: unknown;

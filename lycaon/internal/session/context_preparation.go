@@ -24,6 +24,6 @@ func newContextPreparation(host *Host) *contextpreparation.Service {
 // FocusHomePreparation selects the prospective new-chat surface for idle native work.
 func (m *Host) FocusHomePreparation(ctx context.Context, choices api.HomeStartChoices) {
 	if m != nil {
-		m.ContextPreparation.FocusHome(ctx, choices)
+		m.ContextPreparation.HoldHome(ctx, choices)
 	}
 }

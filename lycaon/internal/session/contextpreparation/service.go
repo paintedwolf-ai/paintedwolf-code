@@ -33,6 +33,8 @@ type Service struct {
 	started, stopped, suspended bool
 	focus                       Target
 	activeSessions              map[string]bool
+	homeViewers                 int
+	homeDone                    chan struct{}
 	completed                   string
 	ctx                         context.Context
 	revision                    uint64
@@ -47,11 +49,13 @@ func (s *Service) Focus(ctx context.Context, session, project string) {
 	if s == nil || session == "" {
 		return
 	}
-	s.focusOn(ctx, Target{Session: session, Project: project})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.focusOnLocked(ctx, Target{Session: session, Project: project})
 }
 
-// FocusHome starts disposable preparation from facts known before submission.
-func (s *Service) FocusHome(ctx context.Context, choices api.HomeStartChoices) {
+// HoldHome keeps the preparation focus while this client is presenting Home.
+func (s *Service) HoldHome(ctx context.Context, choices api.HomeStartChoices) {
 	if s == nil {
 		return
 	}
@@ -59,17 +63,49 @@ func (s *Service) FocusHome(ctx context.Context, choices api.HomeStartChoices) {
 	if choices.Mode != nil {
 		mode = *choices.Mode
 	}
-	s.focusOn(ctx, Target{Home: true, Mode: mode, Provider: choices.ProviderID, Model: choices.Model})
-}
-
-func (s *Service) focusOn(ctx context.Context, target Target) {
+	s.mu.Lock()
+	if s.stopped || ctx.Err() != nil {
+		s.mu.Unlock()
+		return
+	}
+	s.focusOnLocked(ctx, Target{Home: true, Mode: mode, Provider: choices.ProviderID, Model: choices.Model})
+	done := s.homeDone
+	s.homeViewers++
+	s.mu.Unlock()
+	select {
+	case <-ctx.Done():
+	case <-done:
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.homeDone == done {
+		s.homeViewers--
+		if s.homeViewers == 0 {
+			s.invalidateLocked()
+			s.leaveHomeLocked()
+			s.focus, s.ctx = Target{}, nil
+		}
+	}
+}
+
+func (s *Service) leaveHomeLocked() {
+	if s.homeDone != nil {
+		close(s.homeDone)
+		s.homeDone = nil
+		s.homeViewers = 0
+	}
+}
+
+func (s *Service) focusOnLocked(ctx context.Context, target Target) {
 	if s.stopped {
 		return
 	}
 	if s.focus != target {
 		s.invalidateLocked()
+		s.leaveHomeLocked()
+		if target.Home {
+			s.homeDone = make(chan struct{})
+		}
 		s.focus = target
 		s.suspended = target.Home && len(s.activeSessions) != 0
 		s.ctx = context.WithoutCancel(ctx)
@@ -170,6 +206,7 @@ func (s *Service) Stop() {
 		return
 	}
 	s.stopped = true
+	s.leaveHomeLocked()
 	s.invalidateLocked()
 	if s.started {
 		select {
