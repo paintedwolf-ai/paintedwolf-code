@@ -4,12 +4,28 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"syscall"
 	"testing"
 )
 
 func TestRetryStagingOriginalModelOutput(t *testing.T) {
+	// An injected system-wide shortage latches the process controller. Give that
+	// state the same lifetime as this fixture.
+	const child = "LYCAON_TEST_OUTPUT_STAGING_FAULTS"
+	if os.Getenv(child) != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRetryStagingOriginalModelOutput$", "-test.v")
+		cmd.Env = append(os.Environ(), child+"=1")
+		log, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("output staging child: %v\n%s", err, log)
+		}
+		t.Logf("%s", log)
+		return
+	}
+
 	for _, tc := range []struct {
 		name    string
 		cause   error
