@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -96,14 +98,23 @@ func TestEverySessionGetsItsOwnScratchFolder(t *testing.T) {
 	}
 }
 
-func TestScratchUnavailableLeavesContextWithoutScratch(t *testing.T) {
+func TestToolContextRefusesLinkedScratchRoot(t *testing.T) {
 	f := newScratchFixture(t)
 	scratchRoot := filepath.Dir(f.dir(f.root.ID))
-	testutil.FailErr(t, "plant link", os.Symlink(t.TempDir(), scratchRoot))
+	target := t.TempDir()
+	testutil.FailErr(t, "plant link", os.Symlink(target, scratchRoot))
 
-	host := f.toolContext(t, f.root).Host
-	if host.SessionScratchDir != "" || host.SessionOutputDir != "" {
-		t.Fatalf("capabilities prepared through a linked root: %+v", host)
+	tc, err := f.mgr.ToolContext.Build(t.Context(), f.root, toolprofiles.DefaultToolProfileID, inject.Machine{})
+	if !errors.Is(err, fseffect.ErrSymlink) {
+		t.Fatalf("build through linked scratch root: %v", err)
+	}
+	if tc.Host.SessionScratchDir != "" || tc.Host.SessionOutputDir != "" {
+		t.Fatalf("capabilities prepared through a linked root: %+v", tc.Host)
+	}
+	entries, err := os.ReadDir(target)
+	testutil.FailErr(t, "read link target", err)
+	if len(entries) != 0 {
+		t.Fatalf("scratch setup wrote through the link: %v", entries)
 	}
 }
 

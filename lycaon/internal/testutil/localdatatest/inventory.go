@@ -37,6 +37,7 @@ func Entries() []Entry {
 		{Name: "web-research-config.yaml", Preserve: true, Diagnostics: true, Backup: true},
 		{Name: "app-state-v1", IsDir: true, Preserve: true, Backup: true},
 		{Name: "document-outbox", IsDir: true, Preserve: true, Backup: true},
+		{Name: "pending-project-removals", IsDir: true, Preserve: true},
 		{Name: "projects", IsDir: true, Preserve: true, Backup: true},
 		{Name: "source-content", IsDir: true, Preserve: true, Backup: true},
 		{Name: "worker-baselines", IsDir: true, Preserve: true, Backup: true},
