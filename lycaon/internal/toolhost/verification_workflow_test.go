@@ -101,13 +101,15 @@ func TestVerifyReportsExecutedGoSuiteOnCurrentSource(t *testing.T) {
 		previous(tc)
 		tc.Effects.Out = &tools.ToolInvocationOut{}
 		tc.Turn.UserIntentID = "intent"
+		// Keep the real compiler's writes in the already-admitted session scratch.
+		tc.Host.HostResourceEnv = append(tc.Host.HostResourceEnv, "GOCACHE="+filepath.Join(f.ScratchDir, "go-build"))
 		_, err := f.Database.ExecContext(ctx, "UPDATE invocation_receipts SET assistant_message_id='assistant' WHERE id=? AND session_id=?", tc.Invocation.ID, f.Session)
 		testutil.FailErr(t, "bind fixture invocation", err)
 	}
 	version, identity := sourceledger.VerificationState(ctx, ledger.Inventory, f.Dir)
 	binary, err := exec.LookPath("go")
 	testutil.FailErr(t, "locate Go test runner", err)
-	cmd := "external -- " + binary + " test -json ."
+	cmd := argv.JoinCommandLine(nil, "external", []string{"--", binary, "test", "-json", "-count=1", "."})
 	plans := f.ProgressStore()
 	added, err := plans.Apply(ctx, f.Session, progress.Mutation{Add: []progress.AddRowSpec{{Label: "Check suite", Objective: &progress.ObjectiveSpec{Artifact: progress.VerificationArtifact{Kind: "source_tree", Version: version, Identity: identity}, Predicate: progress.VerificationPredicate{Kind: "suite", Selector: "example.test/game::TestMove", Expected: "pass", Checker: cmd}}}}}, progress.ApplyOptions{TurnID: "intent"})
 	testutil.FailErr(t, "adopt suite", err)
