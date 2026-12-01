@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/pathfold"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -30,6 +31,7 @@ type inventoryRoot struct {
 	validated time.Time
 	touched   time.Time
 	flight    *inventoryFlight
+	denied    *projectroot.CoverageDenied
 }
 
 type inventoryFlight struct {
@@ -199,6 +201,22 @@ func (i *Inventory) read(ctx context.Context, root string, maxAge time.Duration)
 		entry = &inventoryRoot{full: true, dirty: make(map[string]struct{})}
 		i.roots[root] = entry
 	}
+	if denied := entry.denied; denied != nil {
+		i.mu.Unlock()
+		changed := denied.AccessChanged()
+		i.mu.Lock()
+		if i.roots[root] != entry {
+			i.mu.Unlock()
+			return i.read(ctx, root, maxAge)
+		}
+		if entry.denied == denied {
+			if !changed {
+				i.mu.Unlock()
+				return nil, denied
+			}
+			entry.denied, entry.ready, entry.full = nil, false, true
+		}
+	}
 	entry.touched = time.Now()
 	coverage := i.coverage(root)
 	// A full walk already in flight revalidates the root when it lands.
@@ -258,6 +276,11 @@ func (i *Inventory) refresh(parent context.Context, root string, entry *inventor
 		entry.index, entry.ready, entry.validated = flight.index, true, time.Now()
 	} else {
 		entry.full = true
+		if denied := projectroot.DeniedCoverage(root, flight.err); denied != nil {
+			entry.ready = false
+			entry.denied = denied
+			flight.err = denied
+		}
 	}
 	close(flight.done)
 	i.trim()
