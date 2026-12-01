@@ -114,3 +114,32 @@ func TestTranscriptPassesCommandMarksToActivities(t *testing.T) {
 		t.Fatalf("unmarked source was not sliced: %q", got)
 	}
 }
+
+func TestLegacyTruncationProjectionAcrossTranscriptAndContent(t *testing.T) {
+	part := api.MessageContentPart{Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: "output_truncated", Content: "output_token_limit: 8192"}
+	original := api.Message{Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityTranscript, Origin: api.MessageOriginHost, Content: "technical copy", ContentParts: []api.MessageContentPart{part}}
+	for _, tc := range []struct {
+		name string
+		edit func(*api.Message)
+		want string
+	}{
+		{"host diagnostic", func(*api.Message) {}, "I couldn’t confirm the result of that step."},
+		{"human quotation", func(m *api.Message) { m.Role = api.MessageRoleUser }, "technical copy"},
+		{"model quotation", func(m *api.Message) { m.Origin = api.MessageOriginModel }, "technical copy"},
+		{"internal notice", func(m *api.Message) { m.Visibility = api.MessageVisibilityInternal }, "technical copy"},
+		{"ordinary host notice", func(m *api.Message) { m.ContentParts = nil }, "technical copy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := original
+			tc.edit(&msg)
+			shown := TranscriptMessage(msg)
+			retained, _, err := RetainedContent(msg, "content", "")
+			if err != nil || shown.Content != tc.want || retained != tc.want {
+				t.Fatalf("shown %q retained %q: %v", shown.Content, retained, err)
+			}
+			if tc.want != msg.Content && (len(shown.ContentParts) != 1 || shown.ContentParts[0].Content != tc.want || !reflect.DeepEqual(original.ContentParts[0], part)) {
+				t.Fatal("projection did not isolate original content parts")
+			}
+		})
+	}
+}
