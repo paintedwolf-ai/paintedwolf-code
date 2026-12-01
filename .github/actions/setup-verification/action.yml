@@ -170,6 +170,8 @@ runs:
             cat "$GITHUB_ACTION_PATH/apparmor-verification-userns"
             printf '\nprofile paintedwolf-verification-sidecar "%s/lycaon-dev" flags=(unconfined) {\n  userns,\n}\n' \
               "$(python3 scripts/artifact_paths.py build "$GITHUB_WORKSPACE")"
+            printf '\nprofile paintedwolf-verification-wea-sidecar "%s/wea-coverage/runtime/sidecar" flags=(unconfined) {\n  userns,\n}\n' \
+              "$RUNNER_TEMP"
           } > "$profile"
           sudo install -m 0644 "$profile" /etc/apparmor.d/paintedwolf-verification
           sudo apparmor_parser -r /etc/apparmor.d/paintedwolf-verification
