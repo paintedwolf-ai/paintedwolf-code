@@ -218,7 +218,14 @@ func (r *registryCore) IsConfigured(id string) bool {
 
 // Get returns a typed configuration error for an unavailable provider.
 func (r *Registry) Get(id string) (modelcall.Provider, error) {
+	return r.selectedProvider(id, "", nil)
+}
+
+func (r *Registry) selectedProvider(id, model string, target *modelcall.RecoveryTarget) (modelcall.Provider, error) {
 	snapshot := r.snapshot.Load()
+	if err := snapshot.checkRecoveryTarget(target, id, model); err != nil {
+		return nil, err
+	}
 	if snapshot == nil {
 		return nil, &failure.ProviderNotConfiguredError{ProviderID: id}
 	}
@@ -350,12 +357,6 @@ func (r *Registry) StreamWithSelection(ctx context.Context, sel *ModelSelection,
 		return nil, fmt.Errorf("nil model selection")
 	}
 	providerID := strings.TrimSpace(sel.ProviderID)
-	if target := req.RecoveryTarget; target != nil {
-		kind, _ := r.ProviderKind(providerID)
-		if kind != "nativegen" || target.Provider != providerID || target.Model != sel.Model {
-			return nil, fmt.Errorf("recovery model selection changed")
-		}
-	}
 	configured, err := r.ensureConfigured(ctx, providerID)
 	if err != nil {
 		return nil, err
@@ -363,7 +364,7 @@ func (r *Registry) StreamWithSelection(ctx context.Context, sel *ModelSelection,
 	if !configured {
 		return nil, &failure.ProviderNotConfiguredError{ProviderID: providerID}
 	}
-	p, err := r.Get(providerID)
+	p, err := r.selectedProvider(providerID, sel.Model, req.RecoveryTarget)
 	if err != nil {
 		return nil, err
 	}

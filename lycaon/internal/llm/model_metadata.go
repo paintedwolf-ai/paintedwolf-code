@@ -2,7 +2,6 @@ package llm
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -198,8 +197,12 @@ func ReadyToAssignExistsSlot(configured bool, kind string, models []modelinfo.En
 }
 
 func (r *Registry) RequestBudget(ctx context.Context, providerID string, req modelcall.CompletionRequest) modelcall.RequestBudget {
-	if target := req.RecoveryTarget; target != nil && (target.Provider != providerID || target.Model != req.Model) {
-		return modelcall.RequestBudget{Err: errors.New("recovery model selection changed before fit")}
+	var snapshot *providerRegistrySnapshot
+	if r != nil {
+		snapshot = r.snapshot.Load()
+	}
+	if err := snapshot.checkRecoveryTarget(req.RecoveryTarget, providerID, req.Model); err != nil {
+		return modelcall.RequestBudget{Err: err}
 	}
 	req.Messages = transcript.Project(req.Messages)
 	budget := modelcall.RequestBudget{Input: modelcall.EstimateRequestInput(req), Output: modelcall.CompletionTokenLimit(req, 0, modelcall.OrchestrationMaxTokens, req.Think, false), Headroom: 1024}
@@ -207,7 +210,7 @@ func (r *Registry) RequestBudget(ctx context.Context, providerID string, req mod
 		return budget
 	}
 	// Planning reads the adapter without dispatch middleware.
-	if snapshot := r.snapshot.Load(); snapshot != nil {
+	if snapshot != nil {
 		provider := providerAdapter(snapshot.providers[providerID])
 		if provider != nil {
 			policy := thinkingPolicyProvider{Provider: provider, registry: r}
