@@ -4,6 +4,9 @@ import type { ComponentProps } from "@solidjs/web";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Shell } from "./Shell.tsx";
 import type { LycaonClient } from "../../api/client.ts";
+import type { CLIOpenEvent } from "../../api/types.ts";
+import type { ItemWindowView } from "../../platform/windows/item-windows.ts";
+import { invokeCommand } from "../../shortcuts/dispatcher.ts";
 import { demoSession } from "../../chat/test/session-msw-fixtures.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { createAppStore } from "../../store/app-state.ts";
@@ -24,6 +27,10 @@ const seams = vi.hoisted(() => ({
   overlays: null as unknown as ComponentProps<typeof WorkspaceOverlays>,
   chat: null as unknown as ComponentProps<typeof ChatWorkspace>,
   client: null as LycaonClient | null,
+  cliOpen: null as ((event: CLIOpenEvent) => void) | null,
+  focusApp: vi.fn(),
+  itemWindows: [] as ItemWindowView[],
+  focusItem: vi.fn(),
 }));
 vi.mock("./WorkspaceSidebar.tsx", () => ({ WorkspaceSidebar: (p: typeof seams.sidebar) => { createEffect(() => ({ ...p }), (next) => { seams.sidebar = next; }); return <div data-testid="sidebar-boundary" />; } }));
 vi.mock("./WorkspaceStage.tsx", () => ({ WorkspaceStage: (p: ComponentProps<typeof WorkspaceStage>) => { createEffect(() => ({ ...p }), (next) => { seams.stages.set(next.surfaceKey, next); }); return <div data-testid={`stage-${p.surfaceKey}`} />; } }));
@@ -33,7 +40,11 @@ vi.mock("../../platform/runtime.ts", async (original) => ({ ...(await original<t
 vi.mock("../../platform/connection/app-connection.ts", async (original) => ({ ...(await original<typeof import("../../platform/connection/app-connection.ts")>()),
   getLycaonClient: () => seams.client, projectEventsAreSubscribed: () => true,
   subscribeProjectEvents: () => undefined, waitForProjectEvents: async () => true,
-  onCLIOpenEvent: () => () => undefined, noticeReporterFor: () => ({ reportError: vi.fn(), publish: vi.fn() }) }));
+  onCLIOpenEvent: (receive: (event: CLIOpenEvent) => void) => {
+    seams.cliOpen = receive;
+    return () => { if (seams.cliOpen === receive) seams.cliOpen = null; };
+  },
+  noticeReporterFor: () => ({ reportError: vi.fn(), publish: vi.fn() }) }));
 vi.mock("../../chat/session/session-lifecycle.ts", async (original) => ({
   ...await original<typeof import("../../chat/session/session-lifecycle.ts")>(),
   enrichCreatedSession: async () => undefined,
@@ -41,7 +52,12 @@ vi.mock("../../chat/session/session-lifecycle.ts", async (original) => ({
 }));
 vi.mock("../../contributions/contribution-store.ts", async (original) => ({ ...(await original<typeof import("../../contributions/contribution-store.ts")>()), contributionFrameReady: () => true }));
 vi.mock("../../settings/system/onboarding-prefs.ts", () => ({ localModelPromptHandled: () => true, firstRunSetupCompletedPref: () => true, onboardingPrefsReady: () => true }));
-vi.mock("../../platform/windows/window-chrome.ts", async (original) => ({ ...(await original<typeof import("../../platform/windows/window-chrome.ts")>()), windowFocused: () => true, widenWindowBy: vi.fn(async () => "claimed") }));
+vi.mock("../../platform/windows/window-chrome.ts", async (original) => ({ ...(await original<typeof import("../../platform/windows/window-chrome.ts")>()), windowFocused: () => true,
+  focusAppWindow: seams.focusApp, widenWindowBy: vi.fn(async () => "claimed") }));
+vi.mock("../../platform/windows/item-windows.ts", async (original) => ({
+  ...(await original<typeof import("../../platform/windows/item-windows.ts")>()),
+  itemWindowViews: () => seams.itemWindows, focusItemWindow: seams.focusItem,
+}));
 
 async function mountShell() {
   seams.stages.clear();
@@ -67,7 +83,12 @@ async function mountShell() {
 }
 
 describe("shell composition across navigation", () => {
-  beforeEach(() => { seams.client = null; });
+  beforeEach(() => {
+    seams.client = null;
+    seams.itemWindows = [];
+    seams.focusApp.mockReset();
+    seams.focusItem.mockReset();
+  });
   it("opens the running stage in the active project, or switches to the requested one first", async () => {
     const { shell } = await mountShell();
     openRunningStage({ projectId: "project" });
@@ -106,6 +127,58 @@ describe("shell composition across navigation", () => {
     flush(() => seams.overlays.setHelpOpen(true)); expect(seams.overlays.helpOpen()).toBe(true);
     flush(seams.sidebar.goHome); expect(shell.state.activeProjectId).toBeNull();
     await waitFor(() => expect(seams.stages.has("home")).toBe(true));
+  });
+
+  it("focuses the window and routes CLI opens and new folders through the mounted shell", async () => {
+    const { shell, unmount } = await mountShell();
+    const createSession = vi.fn(async (request: { project_id?: string }) => ({
+      ...demoSession,
+      id: request.project_id === "orchard" ? "orchard-session" : "external-session",
+      project_id: request.project_id!,
+      workspace_path: request.project_id === "orchard" ? "/orchard" : "/external",
+    }));
+    const detectFolder = vi.fn(async () => ({
+      path: "/external", project_id: "orchard",
+      projects: [{ id: "orchard", name: "Orchard", roots: [], is_single_root: true }],
+    }));
+    const createProject = vi.fn(async () => ({
+      id: "external", name: "External", roots: [{ id: "external-root", path: "/external", is_primary: true }],
+    }));
+    seams.client = stubClient({ createSession, detectFolder, createProject });
+    await waitFor(() => expect(seams.cliOpen).toBeTypeOf("function"));
+
+    seams.cliOpen!({ action: "open", project_id: "orchard", path: "/orchard/subdir" });
+    await waitFor(() => expect(shell.state.foreground?.sessionId).toBe("orchard-session"));
+    expect(seams.focusApp).toHaveBeenCalledOnce();
+    expect(detectFolder).not.toHaveBeenCalled();
+
+    seams.cliOpen!({ action: "create", path: "/external" });
+    await waitFor(() => expect(shell.state.foreground?.sessionId).toBe("external-session"));
+    expect(seams.focusApp).toHaveBeenCalledTimes(2);
+    expect(detectFolder).toHaveBeenCalledWith("/external");
+    expect(createProject).toHaveBeenCalledExactlyOnceWith({ roots: [{ path: "/external" }] });
+
+    unmount();
+    expect(seams.cliOpen).toBeNull();
+  });
+
+  it("routes window shortcuts to the current project's numbered peer views", async () => {
+    seams.itemWindows = [
+      { label: "files:2", title: "Notes", viewNumber: 2, kind: "file", projectId: "project" },
+      { label: "chat:3", title: "Garden", viewNumber: 3, kind: "session", projectId: "project" },
+      { label: "chat:4", title: "Orchard", viewNumber: 4, kind: "session", projectId: "orchard" },
+    ];
+    const { unmount } = await mountShell();
+
+    expect(invokeCommand("view.jump3")).toBe("ran");
+    expect(seams.focusItem).toHaveBeenLastCalledWith("chat:3");
+    expect(invokeCommand("view.switch")).toBe("ran");
+    expect(seams.focusItem).toHaveBeenLastCalledWith("files:2");
+    expect(invokeCommand("view.jump4")).toBe("ran");
+    expect(seams.focusItem).toHaveBeenCalledTimes(2);
+
+    unmount();
+    expect(invokeCommand("view.jump3")).toBe("missing");
   });
 
   it("announces standing notices while idle and stays quiet while a session is live", async () => {
