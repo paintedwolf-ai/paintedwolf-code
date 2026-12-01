@@ -56,15 +56,3 @@ func (c *TreeStores) FenceBindings(ctx context.Context, project string, paths []
 	}
 	return release, nil
 }
-
-// ReleaseUnattachedRoot rechecks durable ownership while new stores and
-// publications on a successor store cannot enter the lifecycle lookup.
-func (c *TreeStores) ReleaseUnattachedRoot(ctx context.Context, path string, attached func(context.Context, string) (bool, error)) error {
-	c.treeLifecycle.Lock()
-	defer c.treeLifecycle.Unlock()
-	live, err := attached(ctx, path)
-	if err != nil || live {
-		return err
-	}
-	return c.retireRootStores(ctx, "", filepath.Clean(path))
-}

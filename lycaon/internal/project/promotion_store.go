@@ -176,6 +176,18 @@ func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*P
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	pending, err := r.GetPromotion(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if pending == nil {
+		return nil, ErrPromotionNotFound
+	}
+	unlock, err := LockAttachmentPaths(ctx, pending.DestinationPath)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -192,6 +204,9 @@ func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*P
 	promotion, err := promotionFromRow(promotionRow)
 	if err != nil {
 		return nil, err
+	}
+	if promotion.DestinationPath != pending.DestinationPath {
+		return nil, ErrPromotionPhase
 	}
 	if promotion.Phase != PromotionInstalled {
 		return nil, fmt.Errorf("%w: have %s want %s", ErrPromotionPhase, promotion.Phase, PromotionInstalled)
