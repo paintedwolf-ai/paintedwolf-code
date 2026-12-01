@@ -57,7 +57,7 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 		}
 		return false, nil
 	}
-	if err := s.prepareCopyBudget(ctx, generation); err != nil {
+	if err := generation.prepareCopyBudget(ctx, &s.copySpace); err != nil {
 		return false, nil
 	}
 	releasePublication, err := s.acquireStructurePublication(ctx)

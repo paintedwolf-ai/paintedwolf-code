@@ -40,7 +40,7 @@ func TestStructuralCopyBudgetMeasuresReachabilityAtSixteenMiB(t *testing.T) {
 			var retained scratch.CatalogReservation
 			testutil.FailErr(t, "hold unrelated temporary workspace", retained.Resize(2<<20, treePolicy.maxBytes))
 			defer retained.Close()
-			err := s.prepareCopyBudget(t.Context(), g)
+			err := g.prepareCopyBudget(t.Context(), &s.copySpace)
 			if !tc.fits {
 				var p *structuralPressure
 				if !errors.As(err, &p) || !p.intrinsic() {

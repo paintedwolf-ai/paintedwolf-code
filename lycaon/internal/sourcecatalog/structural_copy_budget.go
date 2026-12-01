@@ -71,10 +71,11 @@ func measureStructuralCopy(ctx context.Context, g *structuralGeneration) (int64,
 
 // Most publications use the inexpensive bound. Only cost a traversal when
 // that bound alone would prevent the replacement from fitting.
-func (s *indexStore) prepareCopyBudget(ctx context.Context, g *structuralGeneration) error {
+func (g *structuralGeneration) prepareCopyBudget(ctx context.Context, space *scratch.CatalogReservation) error {
+	limit := defaultTreeStorePolicy().maxBytes
 	g.copyBudget = g.initialCopyBudget()
 	g.copyPlan.Total = g.copyBudget
-	if s.copySpace.FitsCopy(g.copyPlan, defaultTreeStorePolicy().maxBytes) {
+	if space.FitsCopy(g.copyPlan, limit) {
 		return nil
 	}
 	precise, err := measureStructuralCopy(ctx, g)
@@ -83,7 +84,7 @@ func (s *indexStore) prepareCopyBudget(ctx context.Context, g *structuralGenerat
 	}
 	g.copyBudget = precise
 	g.copyPlan.Total = precise
-	if !s.copySpace.FitsCopy(g.copyPlan, defaultTreeStorePolicy().maxBytes) {
+	if !space.FitsCopy(g.copyPlan, limit) {
 		var source int64
 		for _, seg := range g.segments {
 			b := seg.bytes
@@ -94,7 +95,7 @@ func (s *indexStore) prepareCopyBudget(ctx context.Context, g *structuralGenerat
 			b.mu.RUnlock()
 		}
 		descriptors.Process().NoteCatalogSpaceDenied()
-		return &structuralPressure{source: source, replacement: precise, limit: defaultTreeStorePolicy().maxBytes, usage: scratch.CatalogWorkingSet()}
+		return &structuralPressure{source: source, replacement: precise, limit: limit, usage: scratch.CatalogWorkingSet()}
 	}
 	return nil
 }
