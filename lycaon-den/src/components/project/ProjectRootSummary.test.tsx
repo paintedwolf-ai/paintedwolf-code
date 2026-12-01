@@ -121,6 +121,18 @@ function summaryClient(screenedRoot: ProjectRoot = ROOT): LycaonClient {
 }
 
 describe("ProjectRootSummary", () => {
+  it.each([
+    ["healthy", ROOT],
+    ["foreign", { ...ROOT, id: "r2", credential_screening_issue: "Different attachment" }],
+    ["moved", { ...ROOT, path: "/moved", credential_screening_issue: "Different attachment" }],
+  ] as const)("clears the old warning when the authoritative root is %s", async (_case, current) => {
+    const cached = { ...ROOT, credential_screening_issue: "Old screening warning" };
+    render(() => <ProjectRootSummary projectId="p1" root={cached} roots={[cached]} client={summaryClient(current)}
+      onOpenFile={() => {}} onOpenChanges={() => {}} />);
+    await waitFor(() => expect(screen.queryByText("Old screening warning")).toBeNull());
+    expect(screen.queryByText("Different attachment")).toBeNull();
+  });
+
   it("shows the authoritative screening issue when the cached root predates screening", async () => {
     const issue = "Credential screening is incomplete. Restore read access.";
     const client = summaryClient({ ...ROOT, credential_screening_issue: issue });

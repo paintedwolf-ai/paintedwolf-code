@@ -174,7 +174,7 @@ async function loadRootSummary(
   const screeningIssue = read("screeningIssue", async () => {
     const project = await client.getProject(projectId);
     const current = project.roots.find((candidate) => candidate.id === root.id && candidate.path === root.path);
-    return current ? current.credential_screening_issue ?? "" : null;
+    return current?.credential_screening_issue ?? "";
   });
   const [gitResult, inventoryResult, contextResult, screeningResult] = await Promise.allSettled([
     git,
