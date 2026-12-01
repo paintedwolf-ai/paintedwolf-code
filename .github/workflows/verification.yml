@@ -143,6 +143,16 @@ jobs:
       - uses: ./.github/actions/setup-bialy
         if: ${{ matrix.setup == 'shell' }}
 
+      - name: Provision pinned Portable Python for offline native verification
+        id: native-python
+        if: ${{ matrix.setup == 'shell' && (inputs.profile == 'fast' || inputs.profile == 'integration') && runner.os == 'Linux' }}
+        run: |
+          set -euo pipefail
+          engine_root="$RUNNER_TEMP/paintedwolf-native-portable-python"
+          bash scripts/portable-python/stage-bundled.sh --root "$engine_root"
+          printf 'image=%s/portable-python/image\n' "$engine_root" >> "$GITHUB_OUTPUT"
+          printf 'engine=%s/portable-python/engine\n' "$engine_root" >> "$GITHUB_OUTPUT"
+
       - name: Provision pinned Portable Python coverage inputs
         if: matrix.lane == 'ready'
         run: |
@@ -175,6 +185,8 @@ jobs:
           SHARD: ${{ matrix.shard }}
           PW_PREPARED_DECIDE_DIR: ${{ steps.prepared-bialy.outputs.path }}
           PW_PREPARED_DECIDE_IMAGE: ${{ steps.prepared-bialy.outputs.image }}
+          PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.native-python.outputs.image }}
+          PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.native-python.outputs.engine }}
           # Admission runs with loopback networking only, where the runner can isolate it.
           OFFLINE: ${{ (inputs.profile == 'fast' || inputs.profile == 'integration') && runner.os == 'Linux' }}
           PW_CI_PACKAGE_TIMINGS: ${{ needs.plan.outputs.package-timings }}
