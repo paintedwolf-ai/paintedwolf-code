@@ -56,14 +56,16 @@ func New(id string, opts Options) *Provider {
 }
 
 type loadedProcess struct {
-	process  *rpcProcess
-	model    string
-	sampling samplingDefaults
-	request  uint64
+	preparations sync.Map // scoped preparation context to current route check
+	process      *rpcProcess
+	model        string
+	sampling     samplingDefaults
+	request      uint64
 }
 
 // Runtime retains one model process across provider snapshots and roles.
 type Runtime struct {
+	memoryEnvelopes   []memoryEnvelope
 	transfers         transferState
 	capacity          *modelcall.CapacityGroup
 	config            RuntimeConfig
@@ -77,7 +79,6 @@ type Runtime struct {
 	prepared          *preparedPrompt
 	generation        uint64
 	window            atomic.Int64
-	catalogAdmission  atomic.Pointer[catalogAdmission]
 	// Model memory lifecycle fields are protected by gate.
 	deferred        *deferredLoad
 	parked          *parkedModel
@@ -97,6 +98,7 @@ func NewRuntime(config RuntimeConfig) *Runtime {
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	runtime := &Runtime{capacity: modelcall.NewCapacityGroup(), config: config, lifetime: lifetime, cancel: cancel, gate: make(chan struct{}, 1)}
+	runtime.memoryEnvelopes = hostMemoryEnvelopes(config)
 	runtime.window.Store(int64(config.ContextLimit))
 	runtime.gate <- struct{}{}
 	if config.Backend == "mlx" {
@@ -151,12 +153,13 @@ func (p *Runtime) Close() error {
 }
 
 func (p *Runtime) unload(ctx context.Context) {
+	p.pressureSamples = 0
 	p.prepared = nil
 	if p.loaded != nil {
 		if p.config.Backend == "mlx" {
 			// Run bounded device cleanup even after the caller or runtime is canceled.
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelShutdownTimeout)
-			p.loaded.process.shutdown(ctx)
+			_ = p.loaded.process.shutdown(ctx) // The process is reaped even when graceful shutdown fails.
 			cancel()
 		} else {
 			p.loaded.process.close()

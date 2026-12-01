@@ -38,7 +38,7 @@ Mistral's `/v1/models` discovery reads `max_context_length` and the structured `
 
 ### Native output contract
 
-The bundled native engine and Go adapter use co-versioned private protocol 2. Each generation request includes the exact callable tool names in `output_contract.allowed_tools`; structured output and prose-only requests carry an empty array. The sampler constrains control-token order and callable headers. The Go decoder independently validates envelopes and arguments; ordinary prose never becomes a tool call.
+The bundled native engine and Go adapter use co-versioned private protocol 3. The native renderer disables thinking and sends `output_contract.allow_thought=false` on every request. Each generation request includes the exact callable tool names in `output_contract.allowed_tools`; structured output and prose-only requests carry an empty array. The sampler constrains control-token order and callable headers. The Go decoder independently validates envelopes and arguments; ordinary prose never becomes a tool call.
 
 The native E4B profile does not advertise thinking or reasoning replay. Paired spontaneous thought channels are decoded separately, but captured reasoning is omitted from subsequent requests, including tool-call chains. Supporting a trained artifact that requires reasoning continuation needs an explicit capability and artifact qualification.
 

@@ -23,11 +23,12 @@ type command struct {
 }
 
 type response struct {
-	Status  string          `json:"status"`
-	ID      uint64          `json:"id"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Code    string          `json:"code,omitempty"`
-	Message string          `json:"message,omitempty"`
+	Memory  *memoryObservation `json:"memory,omitempty"`
+	Status  string             `json:"status"`
+	ID      uint64             `json:"id"`
+	Result  json.RawMessage    `json:"result,omitempty"`
+	Code    string             `json:"code,omitempty"`
+	Message string             `json:"message,omitempty"`
 }
 
 // ServiceError preserves the runtime's structured failure category.
@@ -37,7 +38,13 @@ func (e *ServiceError) Error() string {
 	return fmt.Sprintf("native generation %s: %s", e.Code, e.Message)
 }
 
-func decodeResponse(payload []byte, id uint64, kind string) (json.RawMessage, error) {
+type memoryObservation struct {
+	KVBytes              uint64 `json:"kv_bytes"`
+	AllocatedDeviceBytes uint64 `json:"allocated_device_bytes"`
+	PeakDeviceBytes      uint64 `json:"peak_device_bytes"`
+}
+
+func readResponse(payload []byte, id uint64, kind string, observed *memoryObservation) (json.RawMessage, error) {
 	var reply response
 	if err := decodeStrict(payload, &reply); err != nil {
 		return nil, err
@@ -51,7 +58,7 @@ func decodeResponse(payload []byte, id uint64, kind string) (json.RawMessage, er
 			return nil, errors.New("native generation: mixed response states")
 		}
 		switch reply.Code {
-		case "capacity", "device", "artifact", "invalid_request":
+		case "allocation", "capacity", "device", "artifact", "invalid_request":
 			return nil, &ServiceError{Code: reply.Code, Message: reply.Message}
 		}
 	case "ok":
@@ -66,6 +73,9 @@ func decodeResponse(payload []byte, id uint64, kind string) (json.RawMessage, er
 		}
 		if tag.Kind != kind {
 			return nil, errors.New("native generation: unexpected response kind")
+		}
+		if reply.Memory != nil && observed != nil {
+			*observed = *reply.Memory
 		}
 		return reply.Result, nil
 	}

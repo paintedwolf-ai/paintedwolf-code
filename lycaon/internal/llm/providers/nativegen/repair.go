@@ -50,8 +50,15 @@ func (p *Runtime) Repair(ctx context.Context) error {
 }
 
 func (p *Runtime) interruptedMLXRuntime(model string) (bool, error) {
-	if p.config.Backend != "mlx" || p.loaded != nil || model == "" {
+	if p.config.Backend != "mlx" || model == "" {
 		return false, nil
+	}
+	if p.loaded != nil {
+		select {
+		case <-p.loaded.process.done:
+		default:
+			return false, nil
+		}
 	}
 	active, err := p.config.ModelStore.Active()
 	if err != nil {

@@ -29,7 +29,7 @@ func TestRequestMeasurementPreemptsAliasedBackground(t *testing.T) {
 	group := modelcall.NewCapacityGroup()
 	provider := &admittedBudgetProvider{cancelableCapacityProvider: cancelableCapacityProvider{id: "coordinator", group: group}}
 	alias := &cancelableCapacityProvider{id: "utility", group: group}
-	background, release, err := plane.lanes.acquireBackground(t.Context(), modelcall.CapacityKey(alias), true)
+	background, release, err := plane.lanes.acquire(t.Context(), modelcall.CapacityKey(alias), true, UtilityClassBackground)
 	testutil.FailErr(t, "admit title", err)
 	defer release()
 	provider.background = background

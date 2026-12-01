@@ -9,7 +9,7 @@ package inference
 #include <stdint.h>
 #include <sys/sysctl.h>
 
-static int pw_live_memory(vm_statistics64_data_t *stats, uint64_t *page_bytes, int *pressured) {
+static int pw_live_memory(vm_statistics64_data_t *stats, uint64_t *page_bytes, int *pressure) {
 	mach_port_t host = mach_host_self();
 	vm_size_t page_size = 0;
 	// Use the stable prefix that contains every counter used below.
@@ -36,7 +36,7 @@ static int pw_live_memory(vm_statistics64_data_t *stats, uint64_t *page_bytes, i
 	case DISPATCH_MEMORYPRESSURE_NORMAL:
 	case DISPATCH_MEMORYPRESSURE_WARN:
 	case DISPATCH_MEMORYPRESSURE_CRITICAL:
-		*pressured = level != DISPATCH_MEMORYPRESSURE_NORMAL;
+		*pressure = level == DISPATCH_MEMORYPRESSURE_NORMAL ? 0 : (level == DISPATCH_MEMORYPRESSURE_WARN ? 1 : 2);
 		break;
 	default:
 		return EIO;
@@ -59,12 +59,12 @@ func ReadLiveMemory() (LiveMemory, error) {
 		return LiveMemory{}, syscall.Errno(status)
 	}
 	return unifiedMemorySnapshot(uint64(pageBytes), uint64(stats.free_count),
-		uint64(stats.external_page_count), uint64(stats.speculative_count), pressured != 0), nil
+		uint64(stats.external_page_count), uint64(stats.speculative_count), MemoryPressure(pressured)), nil
 }
 
-func unifiedMemorySnapshot(pageBytes, freePages, fileBackedPages, speculativePages uint64, pressured bool) LiveMemory {
+func unifiedMemorySnapshot(pageBytes, freePages, fileBackedPages, speculativePages uint64, level MemoryPressure) LiveMemory {
 	// XNU counts speculative pages as both free and pageable file cache.
 	// Count them once, and credit file-backed pages without relying on swapping.
 	fileCachePages := fileBackedPages - min(fileBackedPages, speculativePages)
-	return LiveMemory{AvailableBytes: (freePages + fileCachePages) * pageBytes, UnderPressure: pressured}
+	return LiveMemory{AvailableBytes: (freePages + fileCachePages) * pageBytes, Pressure: level}
 }

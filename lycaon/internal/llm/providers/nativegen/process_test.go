@@ -55,6 +55,9 @@ func processFixture() {
 			return
 		case "invalid":
 			reply["result"] = map[string]any{"kind": "cleared", "unexpected": true}
+		case "allocation":
+			delete(reply, "result")
+			reply["status"], reply["code"], reply["message"] = "error", "allocation", "Metal could not allocate 16384 bytes"
 		case "capacity":
 			delete(reply, "result")
 			reply["status"], reply["code"], reply["message"] = "error", "capacity", "fixture capacity"
@@ -133,6 +136,13 @@ func TestProcessMalformedResultReapsBeforeReleasingAdmission(t *testing.T) {
 
 func TestMLXUnloadShutsDownAndReapsProcess(t *testing.T) {
 	child, device, budget := fixtureProcess(t)
+	// A decision already running on the shared device must be allowed to settle
+	// before the MLX runner can synchronize and free its buffers.
+	permit, err := device.Acquire(t.Context(), inference.Work{Owner: "decision", Generation: 1, Step: "predict", Priority: inference.Foreground})
+	testutil.FailErr(t, "hold device for decision", err)
+	defer permit.Complete()
+	timer := time.AfterFunc(2500*time.Millisecond, permit.Complete)
+	defer timer.Stop()
 	runtime := Runtime{config: RuntimeConfig{Backend: "mlx"}, loaded: &loadedProcess{process: child}}
 	runtime.unload(t.Context())
 	if runtime.loaded != nil || !child.cmd.ProcessState.Success() {
@@ -212,5 +222,14 @@ func assertCanceledProcessReaped(t *testing.T, method string) {
 	}
 	if device.Snapshot().Active != nil || budget.Snapshot().ReservedBytes != 0 {
 		t.Fatal("cancellation retained admission")
+	}
+}
+
+func TestMetalAllocationFailureReapsCleanlyAndReleasesReservations(t *testing.T) {
+	child, device, budget := fixtureProcess(t)
+	err := child.call(t.Context(), command{Method: "allocation"}, "loaded", inference.Foreground, true, nil)
+	var blocked *liveLoadError
+	if !errors.As(err, &blocked) || !child.cmd.ProcessState.Success() || budget.Snapshot().ReservedBytes != 0 || device.Snapshot().Active != nil {
+		t.Fatalf("allocation failure did not finish clean shutdown: %v, %v, %+v", err, child.cmd.ProcessState, budget.Snapshot())
 	}
 }

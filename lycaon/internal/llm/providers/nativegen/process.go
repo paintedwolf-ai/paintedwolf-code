@@ -18,13 +18,13 @@ import (
 
 type processSpec struct {
 	binary, directory, artifact, metallib, pci string
-	attempt                                    io.Closer
+	attempt                                    *modelstore.MLXRuntimeAttempt
 }
 
 type rpcProcess struct {
 	cmd          *exec.Cmd
 	cleanup      func()
-	attempt      io.Closer
+	attempt      *modelstore.MLXRuntimeAttempt
 	input        io.WriteCloser
 	output       io.ReadCloser
 	done         chan struct{}
@@ -35,9 +35,15 @@ type rpcProcess struct {
 	callMu       sync.Mutex
 	mu           sync.Mutex
 	exited       bool
+	canceled     bool
+	gpuStarted   bool
+	phase        string
+	exitErr      error
 	lease        *modelstore.Lease
 	reservations []*inference.Reservation
 	beforeLoad   func() error
+	beforeGrowth func(memoryObservation, inference.Priority) error
+	memory       memoryObservation
 }
 
 func startProcess(ctx context.Context, spec processSpec, lease *modelstore.Lease, device *inference.Device, owner string, generation uint64) (*rpcProcess, error) {
@@ -86,25 +92,6 @@ func startProcess(ctx context.Context, spec processSpec, lease *modelstore.Lease
 	return child, nil
 }
 
-func (p *rpcProcess) reap() {
-	_ = p.cmd.Wait()
-	if p.attempt != nil {
-		_ = p.attempt.Close()
-	}
-	p.cleanup()
-	_ = p.input.Close()
-	_ = p.output.Close()
-	p.mu.Lock()
-	p.exited = true
-	for _, reservation := range p.reservations {
-		reservation.Release()
-	}
-	p.reservations = nil
-	p.lease.Release()
-	close(p.done)
-	p.mu.Unlock()
-}
-
 func (p *rpcProcess) retain(reservations ...*inference.Reservation) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -121,12 +108,17 @@ func (p *rpcProcess) retain(reservations ...*inference.Reservation) error {
 func (p *rpcProcess) kill()  { _ = p.cmd.Process.Kill() }
 func (p *rpcProcess) close() { p.kill(); <-p.done }
 
-const modelShutdownTimeout = 2 * time.Second
+// The total shutdown bound includes waiting for other work on the device.
+// Once admitted, a stalled native shutdown still gets only two seconds.
+const modelShutdownTimeout = 10 * time.Second
+const nativeShutdownTimeout = 2 * time.Second
 
-func (p *rpcProcess) shutdown(ctx context.Context) {
-	if err := p.call(ctx, command{Method: "shutdown"}, "shutdown", inference.Foreground, true, nil); err != nil {
+func (p *rpcProcess) shutdown(ctx context.Context) error {
+	err := p.call(ctx, command{Method: "shutdown"}, "shutdown", inference.Foreground, true, nil)
+	if err != nil {
 		p.close()
 	}
+	return err
 }
 
 func (p *rpcProcess) settleShutdown(ctx context.Context, err error) error {
@@ -143,7 +135,21 @@ func (p *rpcProcess) settleShutdown(ctx context.Context, err error) error {
 }
 
 // call settles device work before returning a permit to the shared queue.
-func (p *rpcProcess) call(ctx context.Context, request command, kind string, priority inference.Priority, compute bool, target any) error {
+func (p *rpcProcess) call(ctx context.Context, request command, kind string, priority inference.Priority, compute bool, target any) (callErr error) {
+	// The native side discarded its failed allocation under this permit.
+	// Request normal shutdown after the RPC lock and permit are released.
+	defer func() {
+		var service *ServiceError
+		if request.Method != "shutdown" && errors.As(callErr, &service) && service.Code == "allocation" {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelShutdownTimeout)
+			defer cancel()
+			if err := p.shutdown(cleanup); err != nil {
+				callErr = errors.Join(callErr, err)
+				return
+			}
+			callErr = &liveLoadError{phase: request.Method, reason: service.Message}
+		}
+	}()
 	p.callMu.Lock()
 	defer p.callMu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -151,7 +157,7 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 	}
 	select {
 	case <-p.done:
-		return errors.New("native generation: process is closed")
+		return p.exitFailure()
 	default:
 	}
 	if compute {
@@ -160,6 +166,9 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		}
 		permit, err := p.device.Acquire(ctx, inference.Work{Owner: p.owner, Generation: p.generation, Priority: priority, Step: request.Method})
 		if err != nil {
+			if request.Method == "shutdown" {
+				p.retireIdleBeforeDispatch()
+			}
 			return err
 		}
 		defer permit.Complete()
@@ -169,7 +178,16 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	if p.beforeGrowth != nil && mayGrowKV(request.Method, target) {
+		if err := p.beforeGrowth(p.memory, priority); err != nil {
+			return atMemoryPhase(err, request.Method, 0)
+		}
+	}
+	timeout := 2 * time.Minute
+	if request.Method == "shutdown" {
+		timeout = nativeShutdownTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	p.sequence++
 	payload, err := json.Marshal(struct {
@@ -181,28 +199,29 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		return err
 	}
 	step := request.Method == "advance" || request.Method == "advance_preparation" || request.Method == "prepare" || request.Method == "measure"
+	p.notePhase(request.Method, target)
 	stop := p.watchCancellation(ctx, step)
 	defer stop()
 	if err = writeProtocolFrame(p.input, payload); err != nil {
 		p.close()
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(ctx.Err(), p.exitErr)
 		}
-		return err
+		return errors.Join(err, p.exitErr)
 	}
 	reply, err := readProtocolFrame(p.output)
 	if err != nil {
 		p.close()
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(ctx.Err(), p.exitErr)
 		}
-		return err
+		return errors.Join(err, p.exitErr)
 	}
 	if stop() {
 		p.close()
-		return ctx.Err()
+		return errors.Join(ctx.Err(), p.exitErr)
 	}
-	result, err := decodeResponse(reply, p.sequence, kind)
+	result, err := readResponse(reply, p.sequence, kind, &p.memory)
 	if err == nil {
 		if target == nil {
 			target = &struct {
@@ -213,6 +232,9 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 		if checked, ok := target.(interface{ validate() error }); err == nil && ok {
 			err = checked.validate()
 		}
+	}
+	if err == nil {
+		p.settledPhase(request.Method, target)
 	}
 	if request.Method == "shutdown" {
 		return p.settleShutdown(ctx, err)
@@ -225,7 +247,8 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 	}
 	if ctx.Err() != nil {
 		if !step {
-			p.close()
+			p.cancelKill(ctx.Err())
+			<-p.done
 		}
 		return ctx.Err()
 	}

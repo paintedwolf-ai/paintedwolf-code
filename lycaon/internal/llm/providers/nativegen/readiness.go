@@ -17,7 +17,7 @@ type Readiness struct {
 	Detail        string
 	Revision      string
 	ContextTokens int
-	exited        <-chan struct{}
+	process       *rpcProcess
 }
 
 // Availability carries startup facts when no runtime could be allocated.
@@ -42,9 +42,12 @@ func (p *Runtime) Readiness() Readiness {
 		return Readiness{State: "idle", Action: "retry"}
 	}
 	result := *current
-	if result.exited != nil {
+	if result.process != nil {
 		select {
-		case <-result.exited:
+		case <-result.process.done:
+			if err := result.process.exitErr; errors.Is(err, modelstore.ErrInterruptedMLXRuntime) {
+				return Readiness{State: "repair_required", Action: "repair", Detail: err.Error(), Revision: result.Revision}
+			}
 			return Readiness{State: "idle", Action: "retry"}
 		default:
 		}
@@ -60,7 +63,7 @@ func (p *Runtime) settleReadiness(err error) {
 	if err == nil && p.loaded != nil {
 		p.readiness.Store(&Readiness{
 			State: "ready", Action: "none", Revision: p.loaded.process.lease.Manifest.Revision,
-			ContextTokens: p.ContextWindow(), exited: p.loaded.process.done,
+			ContextTokens: p.ContextWindow(), process: p.loaded.process,
 		})
 		return
 	}
@@ -71,6 +74,8 @@ func (p *Runtime) settleReadiness(err error) {
 	switch {
 	case errors.Is(err, modelstore.ErrInterruptedMLXRuntime):
 		result.State, result.Action = "repair_required", "repair"
+	case errors.Is(err, ErrMemoryProbe):
+		result.State = "unavailable"
 	case errors.Is(err, inference.ErrCapacity):
 		result.State = "insufficient_memory"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

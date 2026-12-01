@@ -134,22 +134,16 @@ func TestOfflineSelectionLoadsAndDiscoversChosenTier(t *testing.T) {
 	t.Cleanup(permit.Complete)
 	notified := make(chan struct{})
 	testutil.FailErr(t, "start seed import", rt.StartSelection(request, nil, func() { close(notified) }))
-	testutil.WaitFor(t, "committed offline installation", func() bool {
-		var status api.LocalGenerationStatus
-		rt.SelectionStatus(&status)
-		return status.SelectedModel == request.Model && status.TransferPhase == "activating"
-	})
-	testutil.FailErr(t, "cancel after commit", rt.CancelTransfer(t.Context()))
-	permit.Complete()
 	<-notified
-	if err := rt.Warm(t.Context(), DefaultModelID); err == nil || rt.Readiness().State != "ready" {
-		t.Fatal("stale request displaced the admitted tier")
+	permit.Complete()
+	if rt.loaded != nil || rt.Readiness().State != "idle" {
+		t.Fatal("model selection activated the runner")
 	}
 	status := api.LocalGenerationStatus{}
 	rt.SelectionStatus(&status)
 	entries, err := rt.DiscoverModels(t.Context())
 	testutil.FailErr(t, "discover selected revision", err)
-	if status.SelectedModel != request.Model || status.SeedModel != request.Model || len(entries) != 1 || entries[0].ID != request.Model || rt.loaded.process == prior {
+	if status.SelectedModel != request.Model || status.SeedModel != request.Model || len(entries) != 1 || entries[0].ID != request.Model || rt.loaded != nil {
 		t.Fatalf("tier switch: %+v %+v", status, entries)
 	}
 }
@@ -166,7 +160,7 @@ func TestOfflineInstallerProvisionsOnlyAPristineStore(t *testing.T) {
 	<-done
 	selection, err := rt.config.ModelStore.Selection()
 	testutil.FailErr(t, "read offline selection", err)
-	if initialized != DefaultModelID || selection.Model != DefaultModelID || rt.Readiness().State != "ready" {
+	if initialized != DefaultModelID || selection.Model != DefaultModelID || rt.Readiness().State != "idle" {
 		t.Fatalf("offline setup: %+v %+v", selection, rt.Readiness())
 	}
 	testutil.FailErr(t, "opt out", rt.RemoveModel(t.Context()))

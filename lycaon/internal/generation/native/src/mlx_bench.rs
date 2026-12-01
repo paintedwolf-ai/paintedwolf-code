@@ -1,5 +1,7 @@
 mod attention_probe;
+mod reference_sampling;
 mod sampling_probe;
+mod logit_probe;
 
 use mlx_rs::{memory, ops::indexing::*};
 use nativegen::mlx_engine::{Cache, Logits, Model, Result};
@@ -207,6 +209,9 @@ fn measure(model: &Model, spec: &Specification) -> Result<serde_json::Value> {
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--sample-reference-rows") && args.len() == 3 {
+        return reference_sampling::run(Path::new(&args[2]));
+    }
     if args.get(1).map(String::as_str) == Some("--sampling-probe") {
         if args.len() != 3 {
             return Err("Expected sampling probe model directory".into());
@@ -215,6 +220,12 @@ fn run() -> Result<()> {
     }
     if let Ok(path) = std::env::var("PW_REFERENCE_METALLIB") {
         mlx_rs::metal::set_metallib_path(path)?;
+    }
+    if args.get(1).map(String::as_str) == Some("--logit-probe") {
+        if args.len() != 5 {
+            return Err("expected model directory, input fixture and output prefix".into());
+        }
+        return logit_probe::run(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]));
     }
     if args.get(1).map(String::as_str) == Some("--attention-probe") {
         return attention_probe::run();

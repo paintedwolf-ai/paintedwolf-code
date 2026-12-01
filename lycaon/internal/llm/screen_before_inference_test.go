@@ -252,7 +252,7 @@ func TestScreenBeforeInferenceAllowsReadyPeerAcrossSharedSingleFlight(t *testing
 			}
 
 			// Every lease was released once: an immediate overlay acquisition succeeds.
-			rel, err := plane.acquireLane(t.Context(), lite, UtilityClassOverlay)
+			_, rel, err := plane.acquireLane(t.Context(), lite, UtilityClassOverlay)
 			testutil.FailErr(t, "post-test lease check", err)
 			rel()
 		})

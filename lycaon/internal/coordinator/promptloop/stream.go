@@ -89,7 +89,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 		)
 		return errors.Join(cause, withdrawErr)
 	}
-	persistPlaceholder := func() error {
+	persistPlaceholder := func(writeCtx context.Context) error {
 		placeholder.mu.Lock()
 		defer placeholder.mu.Unlock()
 		if placeholder.appended {
@@ -101,7 +101,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 			placeholder.appended = true
 			return nil
 		}
-		stamped, err := l.Projection.appendMessage(ctx, sessionID, assistantMsg)
+		stamped, err := l.Projection.appendMessage(writeCtx, sessionID, assistantMsg)
 		if err != nil {
 			if errors.Is(err, store.ErrDuplicateMessageID) && st != nil && st.usesCoordinatorDraftSlot(assistantMsg.ID) {
 				assistantMsg.Ord = st.draftSlotOrd
@@ -130,12 +130,20 @@ func (l *modelTurn) runAssistantStreamTurn(
 			generating := tokenest.EstimateDefault(partial.Content) + tokenest.EstimateDefault(partial.Reasoning)
 			l.Projection.Deps.Streams.CacheLive(sessionID, assistantMsg.ID, "", nil, generating)
 		}
-		_ = persistPlaceholder()
+		_ = persistPlaceholder(ctx)
 	})
 	if err != nil {
+		if state := incompleteReplyState(err); state != "" && completion != nil && completion.Content != "" {
+			writeCtx := context.WithoutCancel(ctx)
+			if placeholderErr := persistPlaceholder(writeCtx); placeholderErr != nil {
+				return api.Message{}, completion, errors.Join(err, placeholderErr)
+			}
+			clearStream()
+			return api.Message{}, completion, errors.Join(err, l.withdrawIncompleteReply(writeCtx, sessionID, st, assistantMsg, completion, state))
+		}
 		return api.Message{}, completion, withdrawFailedDraft(err)
 	}
-	if err := persistPlaceholder(); err != nil {
+	if err := persistPlaceholder(ctx); err != nil {
 		return api.Message{}, nil, err
 	}
 	clearStream()
@@ -188,7 +196,7 @@ func (l *turnProjection) settleAssistantStreamTurn(
 			Iteration: iteration, MessageID: assistantMsg.ID,
 			ProviderID: completion.ProviderID, Model: completion.Model, Scripted: completion.Scripted,
 			Content: wireAssistant.Content, ToolCallsJSON: string(callsJSON),
-			ReasoningJSON: string(reasoningJSON), CreatedAt: assistantMsg.CreatedAt,
+			ReasoningJSON: string(reasoningJSON), FinishReason: completion.FinishReason, CreatedAt: assistantMsg.CreatedAt,
 		})
 		if settleErr != nil {
 			return api.Message{}, settleErr
@@ -302,6 +310,10 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	defer finishPreparing()
 	llmCallID := uuid.NewString()
+	if service := l.Deps.LLMService; service != nil {
+		ctx = service.WithCoordinatorPreparation(ctx, sess, l.Context.overlayRootPaths(ctx, sess))
+	}
+	defer modelcall.ReleaseResidentPreparation(ctx)
 	preparationStarted := time.Now()
 	turn, err := l.buildTurnRequest(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
 	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)

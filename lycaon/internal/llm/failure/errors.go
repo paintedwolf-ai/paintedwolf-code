@@ -121,11 +121,13 @@ type ProviderOutputTruncatedError struct {
 	MaxTokens           int
 	ConfiguredMaxTokens int
 	ProviderMaxTokens   int
-	ToolCallTruncated   bool
-	ToolName            string
-	ToolArgsBytes       int
-	Attempts            int
-	RecoveryAttempted   bool
+	// NoAutomaticRetry settles the current request when replay cannot recover its output.
+	NoAutomaticRetry  bool
+	ToolCallTruncated bool
+	ToolName          string
+	ToolArgsBytes     int
+	Attempts          int
+	RecoveryAttempted bool
 }
 
 // OutputLimitReached reports that the provider stopped on an output token ceiling.

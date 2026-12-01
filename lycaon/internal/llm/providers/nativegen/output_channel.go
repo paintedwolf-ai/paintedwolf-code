@@ -6,6 +6,9 @@ import (
 
 func (d *outputDecoder) channelStep(token *uint32, text string) (bool, string, error) {
 	if token != nil && *token == 100 {
+		if !d.allowThought {
+			return true, "", d.protocolError("thinking_disabled")
+		}
 		prefix, ok := strings.CutSuffix(text, "<|channel>")
 		if !ok {
 			return true, "", d.protocolError("decoding_mismatch")

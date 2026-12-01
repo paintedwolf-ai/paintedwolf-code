@@ -22,7 +22,7 @@ func TestResolveUtilityCallTimeout(t *testing.T) {
 
 func TestForegroundPreemptsBackgroundWithoutReleasingItsOwnLease(t *testing.T) {
 	lanes := newUtilityLanes()
-	work, lateRelease, err := lanes.acquireBackground(t.Context(), "local", true)
+	work, lateRelease, err := lanes.acquire(t.Context(), "local", true, UtilityClassBackground)
 	testutil.FailErr(t, "admit background", err)
 	foreground, err := lanes.acquireForeground(t.Context(), "local", true)
 	testutil.FailErr(t, "admit foreground", err)
@@ -41,7 +41,7 @@ func TestForegroundPreemptsBackgroundWithoutReleasingItsOwnLease(t *testing.T) {
 
 func TestCanceledForegroundDoesNotPreemptSynthesis(t *testing.T) {
 	lanes := newUtilityLanes()
-	work, release, err := lanes.acquireBackground(t.Context(), "local", true)
+	work, release, err := lanes.acquire(t.Context(), "local", true, UtilityClassBackground)
 	testutil.FailErr(t, "admit background", err)
 	defer release()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -135,7 +135,7 @@ func awaitForegroundWaiter(t *testing.T, lanes *utilityLanes, id string) {
 
 func TestAdmissionPrioritizesWaitingForeground(t *testing.T) {
 	lanes := newUtilityLanes()
-	release, err := lanes.acquire(t.Context(), "local", true, UtilityClassQuality)
+	_, release, err := lanes.acquire(t.Context(), "local", true, UtilityClassQuality)
 	testutil.FailErr(t, "hold utility", err)
 	t.Cleanup(release)
 	foreground := make(chan func(), 1)
@@ -150,7 +150,7 @@ func TestAdmissionPrioritizesWaitingForeground(t *testing.T) {
 	awaitForegroundWaiter(t, lanes, "local")
 	utility := make(chan func(), 1)
 	go func() {
-		done, err := lanes.acquire(t.Context(), "local", true, UtilityClassRequested)
+		_, done, err := lanes.acquire(t.Context(), "local", true, UtilityClassRequested)
 		if err != nil {
 			t.Error(err)
 			return
@@ -185,7 +185,7 @@ func TestAdmissionPrioritizesWaitingForeground(t *testing.T) {
 
 func TestAdmissionCancellationReleasesForegroundPriority(t *testing.T) {
 	lanes := newUtilityLanes()
-	release, err := lanes.acquire(t.Context(), "local", true, UtilityClassQuality)
+	_, release, err := lanes.acquire(t.Context(), "local", true, UtilityClassQuality)
 	testutil.FailErr(t, "hold utility", err)
 	t.Cleanup(release)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -198,7 +198,7 @@ func TestAdmissionCancellationReleasesForegroundPriority(t *testing.T) {
 		t.Fatalf("cancel = %v", err)
 	}
 	release()
-	done, err := lanes.acquire(t.Context(), "local", true, UtilityClassQuality)
+	_, done, err := lanes.acquire(t.Context(), "local", true, UtilityClassQuality)
 	testutil.FailErr(t, "utility after canceled foreground", err)
 	done()
 }
@@ -207,7 +207,7 @@ func TestAdmissionRejectsCanceledContextBeforeTakingLane(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	lanes := newUtilityLanes()
-	_, err := lanes.acquire(ctx, "local", true, UtilityClassOverlay)
+	_, _, err := lanes.acquire(ctx, "local", true, UtilityClassOverlay)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled overlay = %v", err)
 	}
@@ -215,7 +215,7 @@ func TestAdmissionRejectsCanceledContextBeforeTakingLane(t *testing.T) {
 	testutil.FailErr(t, "foreground after cancellation", err)
 	done()
 	done()
-	done, err = lanes.acquire(t.Context(), "local", true, UtilityClassRequested)
+	_, done, err = lanes.acquire(t.Context(), "local", true, UtilityClassRequested)
 	testutil.FailErr(t, "utility after repeated release", err)
 	done()
 }
@@ -233,7 +233,7 @@ func TestAdmissionIsolationAndOptionalPlane(t *testing.T) {
 	done, err = lanes.acquireForeground(t.Context(), "local-a", true)
 	testutil.FailErr(t, "first provider", err)
 	defer done()
-	other, err := lanes.acquire(t.Context(), "local-b", true, UtilityClassQuality)
+	_, other, err := lanes.acquire(t.Context(), "local-b", true, UtilityClassQuality)
 	testutil.FailErr(t, "independent provider", err)
 	other()
 }
@@ -245,11 +245,11 @@ func TestBackgroundSynthesisWaitsForLocalForegroundIdle(t *testing.T) {
 	foreground()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
-	_, _, err = lanes.acquireBackground(ctx, "local", true)
+	_, _, err = lanes.acquire(ctx, "local", true, UtilityClassBackground)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("background bypassed idle wait: %v", err)
 	}
-	_, release, err := lanes.acquireBackground(t.Context(), "hosted", false)
+	_, release, err := lanes.acquire(t.Context(), "hosted", false, UtilityClassBackground)
 	testutil.FailErr(t, "hosted background", err)
 	release()
 }
@@ -262,5 +262,41 @@ func TestBackgroundSynthesisDoesNotPublishTurnErrors(t *testing.T) {
 	sum.endLaneCall(occupiedSessionCtx(), occupied, id, "local", "model", &failure)
 	if occupied || len(life.evs) != 0 {
 		t.Fatal("background synthesis changed foreground activity")
+	}
+}
+
+// A title waiting for post-coordinator idle cannot own the next available slot.
+func TestDelayedUtilityYieldsToEligibleWaiters(t *testing.T) {
+	for _, class := range []UtilityClass{UtilityClassRequested, UtilityClassOverlay} {
+		t.Run(string(class), func(t *testing.T) {
+			lanes := newUtilityLanes()
+			done, err := lanes.acquireForeground(t.Context(), "local", true)
+			testutil.FailErr(t, "complete coordinator turn", err)
+			done()
+			title, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ended := make(chan error, 1)
+			go func() {
+				_, release, err := lanes.acquire(title, "local", true, UtilityClassBackground)
+				if release != nil {
+					release()
+				}
+				ended <- err
+			}()
+			testutil.WaitFor(t, "title queued during idle window", func() bool {
+				lanes.mu.Lock()
+				defer lanes.mu.Unlock()
+				return len(lanes.lanes["local"].backgroundQueue) == 1
+			})
+			ctx, stop := context.WithTimeout(t.Context(), 2*time.Second)
+			defer stop()
+			_, release, err := lanes.acquire(ctx, "local", true, class)
+			testutil.FailErr(t, "admit eligible work before idle deadline", err)
+			release()
+			cancel()
+			if err := <-ended; !errors.Is(err, context.Canceled) {
+				t.Fatalf("title ended with %v", err)
+			}
+		})
 	}
 }

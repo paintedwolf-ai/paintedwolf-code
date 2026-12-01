@@ -180,6 +180,8 @@ def change_areas(scope):
             areas.add("den-tests")
         elif not path.startswith("lycaon/"):
             areas.add("den")
+    if any(p.startswith("lycaon/internal/llm/providers/nativegen/") for p in paths):
+        areas.add("nativegen-macos")
     # Seccomp filters, syscall numbers and argument layouts differ by architecture.
     if any(confinement_source(p) for p in paths):
         areas.add("confinement")

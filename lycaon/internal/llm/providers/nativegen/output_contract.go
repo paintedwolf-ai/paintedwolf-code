@@ -8,10 +8,12 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
-const protocolVersion = 2
+const protocolVersion = 3
 
 type outputContract struct {
 	AllowedTools []string `json:"allowed_tools"`
+	// The native renderer currently supplies enable_thinking=false for all requests.
+	AllowThought bool `json:"allow_thought"`
 }
 
 func requestOutputContract(req modelcall.CompletionRequest) (outputContract, error) {

@@ -9,6 +9,8 @@ use headers::{Children, Headers};
 #[serde(deny_unknown_fields)]
 pub struct Contract {
     pub allowed_tools: Vec<String>,
+    #[serde(default)]
+    pub allow_thought: bool,
 }
 
 pub const HOST_BYTES: u64 = 4 << 20;
@@ -17,7 +19,7 @@ impl Contract {
     pub fn compile(&self, tokenizer: &Tokenizer, structured: bool) -> Result<Envelope> {
         self.validate(structured)?;
         let mut thought = Headers::new();
-        if !structured {
+        if self.allow_thought && !structured {
             thought.insert(&headers::encode(tokenizer, 100, "thought\n")?)?;
         }
         let mut tools = Headers::new();
@@ -91,7 +93,7 @@ impl Envelope {
         self.thought.storage_bytes() + self.tools.storage_bytes()
     }
 
-    pub(crate) fn set_terminals(&mut self, tokens: impl Iterator<Item = u32>) {
+    pub fn set_terminals(&mut self, tokens: impl Iterator<Item = u32>) {
         self.terminals = tokens
             .filter(|token| terminal(*token))
             .fold(0, |mask, token| mask | (1u128 << token));
@@ -113,7 +115,7 @@ impl Envelope {
             State::Text => {
                 (self.is_terminal(token) && (token != 50 || self.calls > 0))
                     || token == 52
-                    || token == 100
+                    || (token == 100 && !self.thought.empty())
                     || (token == 48 && !self.tools.empty() && self.calls < 64)
             }
             State::ThoughtBody => matches!(token, 52 | 101),

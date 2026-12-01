@@ -10,7 +10,10 @@ use std::path::PathBuf;
 struct Args {
     #[arg(long, conflicts_with_all = ["model", "artifact_id", "device_pci"])]
     inventory: bool,
-    #[arg(long, required_unless_present = "inventory")]
+    /// Measure one JSON request on stdin using only the tokenizer assets.
+    #[arg(long, conflicts_with_all = ["inventory", "model", "metallib", "device_pci"])]
+    measure_only: Option<PathBuf>,
+    #[arg(long, required_unless_present_any = ["inventory", "measure_only"])]
     model: Option<PathBuf>,
     #[arg(long, required_unless_present = "inventory")]
     artifact_id: Option<String>,
@@ -107,6 +110,17 @@ mod tests {
 
     #[test]
     fn inventory_needs_no_model_and_cannot_select_one() {
+        assert!(
+            Args::try_parse_from([
+                "nativegen",
+                "--measure-only",
+                "/tokenizer",
+                "--artifact-id",
+                "hash"
+            ])
+            .is_ok()
+        );
+        assert!(Args::try_parse_from(["nativegen", "--measure-only", "/tokenizer"]).is_err());
         assert!(Args::try_parse_from(["nativegen", "--inventory"]).is_ok());
         assert!(Args::try_parse_from(["nativegen", "--inventory", "--model", "/weights"]).is_err());
         assert!(Args::try_parse_from(["nativegen", "--model", "/weights"]).is_err());
@@ -117,8 +131,37 @@ mod tests {
     }
 }
 
+fn execute(args: Args) -> nativegen::Result<()> {
+    if let Some(directory) = args.measure_only {
+        use std::io::Read;
+        let mut body = Vec::new();
+        std::io::stdin()
+            .lock()
+            .take((8 << 20) + 1)
+            .read_to_end(&mut body)?;
+        if body.len() > 8 << 20 {
+            return Err(nativegen::Error::Protocol(
+                "measurement request exceeds its bound".into(),
+            ));
+        }
+        let request =
+            serde_json::from_slice(&body).map_err(|e| nativegen::Error::Protocol(e.to_string()))?;
+        let artifact = args.artifact_id.as_deref().expect("required by CLI");
+        if artifact.len() != 64 || !artifact.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(nativegen::Error::Protocol(
+                "invalid artifact identity".into(),
+            ));
+        }
+        let measured = nativegen::rendering::Renderer::load_for_artifact(&directory, artifact)?
+            .measure(&request)?;
+        return serde_json::to_writer(std::io::stdout().lock(), &measured)
+            .map_err(|e| nativegen::Error::Protocol(e.to_string()));
+    }
+    run(args)
+}
+
 fn main() {
-    if let Err(error) = run(Args::parse()) {
+    if let Err(error) = execute(Args::parse()) {
         eprintln!("nativegen: {error}");
         std::process::exit(1);
     }

@@ -37,7 +37,7 @@ func TestLoopSkipScheduledWhenBatchClosed(t *testing.T) {
 		return &api.Session{ID: "s1", Status: api.SessionStatusIdle, WorkspacePath: workspaceDir}, nil
 	}
 	deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(2))
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -80,7 +80,7 @@ func TestLoopDropScheduledWhenNonActionable(t *testing.T) {
 			},
 		},
 	})
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -131,7 +131,7 @@ func TestLoopDropPhaseAdvanceWhenIntentAlreadySettled(t *testing.T) {
 	deps.QueueInform = func(context.Context, string, anchor.ID, anchor.Envelope) {
 		kicks.Add(1)
 	}
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -180,7 +180,7 @@ func TestLoopPhaseAdvanceKeepsNewWorkflowWorkActionable(t *testing.T) {
 		},
 		WorkflowObligationsOpen: func(context.Context, string) bool { return true },
 	})
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -217,7 +217,7 @@ func TestLoopPhaseAdvanceStartsEnteredPhaseBeforeCloseout(t *testing.T) {
 		},
 		WorkflowObligationsOpen: func(context.Context, string) bool { return false },
 	})
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -244,7 +244,7 @@ func TestLoopDropStaleBatchSeqWake(t *testing.T) {
 			},
 		},
 	})
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -275,7 +275,7 @@ func TestLoopScheduledDroppedDuringPromptExecution(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -322,7 +322,7 @@ func TestLoopScheduledRunsWhenObligationsOpenOnClosedBatch(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(closedBatchLoopWF(2))
 	deps.WorkflowObligationsOpen = func(context.Context, string) bool { return true }
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -353,7 +353,7 @@ func TestStackedWakeFactsAreConsumedByOneObservedPrompt(t *testing.T) {
 			},
 		},
 	})
-	deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		engine.Observations.ObservePrompt(t.Context(), "s1")(inject.CoordinatorTurnFrame{})
 		prompts.Add(1)
 		return &promptresult.Result{}, nil

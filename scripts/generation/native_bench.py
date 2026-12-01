@@ -33,7 +33,7 @@ class Client:
 
     def call(self, method, **fields):
         self.sequence += 1
-        payload = json.dumps({"version": 2, "id": self.sequence,
+        payload = json.dumps({"version": 3, "id": self.sequence,
                               "command": {"method": method, **fields}}).encode()
         if not 0 < len(payload) <= MAX_FRAME:
             raise ValueError("benchmark request exceeds frame bound")

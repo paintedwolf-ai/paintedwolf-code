@@ -31,7 +31,7 @@ func TestLiveMemoryChoosesSmallerContextAndRechecksUnderPermit(t *testing.T) {
 				if active := device.Snapshot().Active; active != nil && active.Step == "load" {
 					finalCheck = true
 					if pressureAtLoad {
-						return inference.LiveMemory{UnderPressure: true}, nil
+						return inference.LiveMemory{Pressure: inference.PressureCritical}, nil
 					}
 				}
 				return inference.LiveMemory{AvailableBytes: liveLoadHeadroomBytes + (768+192)<<20 + 8192*(16<<10)}, nil
@@ -52,7 +52,7 @@ func TestLiveMemoryChoosesSmallerContextAndRechecksUnderPermit(t *testing.T) {
 			}
 			entries, err := runtime.DiscoverModels(t.Context())
 			testutil.FailErr(t, "discover the admitted MLX model", err)
-			if len(entries) != 1 || entries[0].ContextLength != 8192 || entries[0].ContextLengthSource != "native-runtime" {
+			if len(entries) != 1 || entries[0].ContextLength != 32768 || entries[0].ContextLengthSource != "native-configured-limit" {
 				t.Fatalf("catalog lost the admitted MLX context: %+v", entries)
 			}
 		})
@@ -63,7 +63,7 @@ func TestDeferredLoadWaitsWithoutAProcessAndResumesOnHeadroom(t *testing.T) {
 	_, runtime := fixtureProviderBackend(t, "mlx")
 	pressure := true
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(pressure)}, nil
 	}
 	testutil.FailErr(t, "request model under pressure", runtime.WarmSelected(t.Context()))
 	if got := runtime.Readiness(); got.State != "insufficient_memory" || got.Action != "none" {
@@ -87,7 +87,7 @@ func TestSustainedPressureReleasesIdleModelAndReloadsOnDemand(t *testing.T) {
 	provider, runtime := fixtureProviderBackend(t, "mlx")
 	pressure := false
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(pressure)}, nil
 	}
 	testutil.FailErr(t, "warm before pressure", runtime.Warm(t.Context(), DefaultModelID))
 	pressure = true
@@ -130,7 +130,7 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 	_, runtime := fixtureProviderBackend(t, "mlx")
 	pressure := true
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(pressure)}, nil
 	}
 	testutil.FailErr(t, "queue model load", runtime.WarmSelected(t.Context()))
 	testutil.FailErr(t, "cancel queued model load", runtime.CancelModelWork(t.Context()))
@@ -151,16 +151,24 @@ func TestCancelWaitingModelPreservesInstallationAndPreventsAutomaticLoad(t *test
 	}
 }
 
-func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
+func TestForegroundDispatchWaitsForLiveMemory(t *testing.T) {
 	provider, runtime := fixtureProviderBackend(t, "mlx")
 	var pressure atomic.Bool
-	pressure.Store(true)
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: pressure.Load()}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(pressure.Load())}, nil
 	}
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
-	result := make(chan modelcall.RequestBudget, 1)
-	go func() { result <- provider.RequestBudget(t.Context(), req) }()
+	budget := provider.RequestBudget(t.Context(), req)
+	if budget.Err != nil || !budget.Exact || runtime.loaded != nil {
+		t.Fatalf("CPU budget before pressure: %+v", budget)
+	}
+	pressure.Store(true)
+	cached := provider.RequestBudget(t.Context(), req)
+	if cached.Err != nil || !cached.Exact || cached.Input != budget.Input {
+		t.Fatalf("cached budget during critical pressure: %+v", cached)
+	}
+	result := make(chan error, 1)
+	go func() { _, err := provider.Complete(t.Context(), req); result <- err }()
 	testutil.WaitFor(t, "foreground sees memory pressure", func() bool {
 		return runtime.Readiness().State == "insufficient_memory"
 	})
@@ -177,10 +185,8 @@ func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
 	}
 	pressure.Store(false)
 	select {
-	case budget := <-result:
-		if budget.Err != nil || !budget.Exact {
-			t.Fatalf("resumed budget = %+v", budget)
-		}
+	case err := <-result:
+		testutil.FailErr(t, "resume waiting dispatch", err)
 	case <-t.Context().Done():
 		t.Fatal("foreground did not resume after pressure cleared")
 	}
@@ -189,7 +195,7 @@ func TestForegroundBudgetWaitsForLiveMemory(t *testing.T) {
 func TestForegroundStreamMemoryWaitIsCancelableAndBackgroundYields(t *testing.T) {
 	provider, runtime := fixtureProviderBackend(t, "mlx")
 	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: 3 << 30, UnderPressure: true}, nil
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: inference.PressureCritical}, nil
 	}
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -207,7 +213,131 @@ func TestForegroundStreamMemoryWaitIsCancelableAndBackgroundYields(t *testing.T)
 		t.Fatalf("canceled foreground stream: %v", err)
 	}
 	req.Urgency = modelcall.UrgencyBackground
-	if budget := provider.RequestBudget(t.Context(), req); !errors.Is(budget.Err, inference.ErrCapacity) {
-		t.Fatalf("background work did not yield: %+v", budget)
+	if _, err := provider.Stream(t.Context(), req); !errors.Is(err, inference.ErrCapacity) {
+		t.Fatalf("background work did not yield: %+v", err)
+	}
+}
+
+func testPressure(high bool) inference.MemoryPressure {
+	if high {
+		return inference.PressureCritical
+	}
+	return inference.PressureNormal
+}
+
+func TestForegroundResumesAfterPressureArrivesAtBegin(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	device, err := runtime.config.Devices.Bind(runtime.config.PhysicalDevice)
+	testutil.FailErr(t, "bind device", err)
+	var begins atomic.Uint32
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		underPressure := false
+		if active := device.Snapshot().Active; active != nil && active.Step == "begin" {
+			underPressure = begins.Add(1) == 1
+		}
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: testPressure(underPressure)}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	result, err := provider.Complete(t.Context(), req)
+	testutil.FailErr(t, "resume the original request", err)
+	if begins.Load() != 2 || runtime.generation != 2 || result.Content != "4" {
+		t.Fatalf("unexpected retry: begins=%d generations=%d result=%q", begins.Load(), runtime.generation, result.Content)
+	}
+}
+
+func TestForegroundResumesAfterAnotherRuntimeReleasesItsReservation(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) { return inference.LiveMemory{AvailableBytes: 3 << 30}, nil }
+	other, err := runtime.config.DeviceMemory.Reserve(900 << 20)
+	testutil.FailErr(t, "reserve competing device memory", err)
+	defer other.Release()
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	result := make(chan error, 1)
+	go func() {
+		_, err := provider.Complete(t.Context(), req)
+		result <- err
+	}()
+	testutil.WaitFor(t, "wait on the app reservation", func() bool {
+		return runtime.Readiness().State == "insufficient_memory"
+	})
+	other.Release()
+	testutil.FailErr(t, "complete after the competing runtime releases memory", <-result)
+}
+
+func TestForegroundResamplesAnUnavailableProbeOutsideTheGate(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	var samples atomic.Uint32
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		if samples.Add(1) <= 2 {
+			return inference.LiveMemory{}, errors.ErrUnsupported
+		}
+		return inference.LiveMemory{AvailableBytes: 3 << 30}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	result, err := provider.Complete(t.Context(), req)
+	testutil.FailErr(t, "complete after the next healthy sample", err)
+	if result.Content != "4" {
+		t.Fatalf("resumed reply %q", result.Content)
+	}
+}
+
+func TestForegroundRecoversStartupMemoryTakenAfterPromptMeasurement(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	var competitor *inference.Reservation
+	released := false
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		switch runtime.Readiness().State {
+		case "loading":
+			if competitor == nil {
+				host := runtime.config.HostMemory.Snapshot()
+				var err error
+				competitor, err = runtime.config.HostMemory.Reserve(host.CapacityBytes - host.ReservedBytes)
+				if err != nil {
+					return inference.LiveMemory{}, err
+				}
+			}
+		case "insufficient_memory":
+			if competitor != nil {
+				competitor.Release()
+				released = true
+			}
+		}
+		return inference.LiveMemory{AvailableBytes: 3 << 30}, nil
+	}
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
+	result, err := provider.Complete(t.Context(), req)
+	testutil.FailErr(t, "resume the original measured turn after startup memory clears", err)
+	if !released || result.Content != "4" {
+		t.Fatalf("released=%v, reply=%q", released, result.Content)
+	}
+}
+
+func TestForegroundTurnSeparatesIdleWarningSamples(t *testing.T) {
+	provider, r := fixtureProviderBackend(t, "mlx")
+	var pressure atomic.Uint32
+	r.config.SystemMemory = func() (inference.LiveMemory, error) {
+		return inference.LiveMemory{AvailableBytes: 3 << 30, Pressure: inference.MemoryPressure(pressure.Load())}, nil
+	}
+	testutil.FailErr(t, "load selected model", r.Warm(t.Context(), DefaultModelID))
+	pressure.Store(uint32(inference.PressureWarning))
+	r.checkModelMemory(t.Context())
+	pressure.Store(uint32(inference.PressureNormal))
+	result, err := provider.Complete(t.Context(), modelcall.CompletionRequest{
+		Model: DefaultModelID, MaxTokens: 2, Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}},
+	})
+	testutil.FailErr(t, "finish foreground generation", err)
+	if result.Content != "4" {
+		t.Fatalf("unexpected foreground result %q", result.Content)
+	}
+	pressure.Store(uint32(inference.PressureWarning))
+	r.checkModelMemory(t.Context())
+	if r.loaded == nil {
+		t.Fatal("the first idle warning after a foreground turn evicted the model")
+	}
+	_, err = r.DiscoverModels(t.Context())
+	testutil.FailErr(t, "read the catalog between probes", err)
+	r.checkModelMemory(t.Context())
+	if r.loaded != nil || r.Readiness().State != "idle" {
+		t.Fatal("two consecutive idle warnings did not release the model")
 	}
 }

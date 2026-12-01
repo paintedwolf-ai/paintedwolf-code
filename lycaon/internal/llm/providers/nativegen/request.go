@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -46,6 +47,18 @@ type renderCall struct {
 	} `json:"function"`
 }
 
+type rejectedHistoryCall struct {
+	assistantID string
+	name        string
+	code        string
+}
+
+func (c rejectedHistoryCall) matches(result *api.ToolResult) bool {
+	return result.Tool == c.name &&
+		(c.assistantID == "" || result.AssistantMessageID == "" || result.AssistantMessageID == c.assistantID) &&
+		result.Outcome == api.ToolResultOutcomeRejected && slices.Contains(result.Codes, c.code)
+}
+
 // prepareRender projects a request onto the template input the student was
 // trained on. Training rows are captured from the chat-completions wire of a
 // local provider, so this keeps that wire's message sequence: one system
@@ -71,6 +84,7 @@ func prepareRender(req modelcall.CompletionRequest) (renderRequest, error) {
 		result.Tools = append(result.Tools, renderTool{Type: "function", Function: renderFunction{Name: tool.Name, Description: tool.Description, Parameters: parameters}})
 	}
 	pending := make(providerwire.ToolCallPairs)
+	awaitingRejection := make(map[string]rejectedHistoryCall)
 	messages := providerwire.PrepareMessagesForVision(providerwire.SystemPreamble(req.Messages), false, req.Debug.SessionID)
 	for _, message := range messages {
 		wire := renderMessage{Role: string(message.Role), Content: message.Content}
@@ -83,16 +97,27 @@ func prepareRender(req modelcall.CompletionRequest) (renderRequest, error) {
 				wire.Content = strings.TrimSpace(wire.Content)
 			}
 		case api.MessageRoleAssistant:
+			if len(awaitingRejection) != 0 {
+				return renderRequest{}, errors.New("native generation: incomplete tool-call history")
+			}
 			if len(message.ToolCalls) > 0 {
 				clear(pending)
 			}
 			for _, call := range message.ToolCalls {
-				if call.ID == "" || call.Name == "" || call.ArgsRef != nil || call.ArgsMalformed || call.ArgsTruncated {
+				if _, duplicate := pending[call.ID]; duplicate || call.ID == "" || call.Name == "" || call.ArgsRef != nil {
 					return renderRequest{}, errors.New("native generation: incomplete tool-call history")
 				}
 				item := renderCall{ID: pending.Add(call, false), Type: "function"}
 				item.Function.Name = call.Name
 				item.Function.Arguments = providerwire.ToolArgs(call.Args)
+				if call.ArgsMalformed || call.ArgsTruncated {
+					code := "TOOL_ARGS_MALFORMED"
+					if call.ArgsTruncated {
+						code = "TOOL_ARGS_TRUNCATED"
+					}
+					awaitingRejection[call.ID] = rejectedHistoryCall{assistantID: message.ID, name: call.Name, code: code}
+					item.Function.Arguments = map[string]any{}
+				}
 				wire.ToolCalls = append(wire.ToolCalls, item)
 			}
 		case api.MessageRoleTool:
@@ -108,6 +133,15 @@ func prepareRender(req modelcall.CompletionRequest) (renderRequest, error) {
 			if wire.Content == "" {
 				wire.Content = message.ToolResult.Content
 			}
+			if rejected, ok := awaitingRejection[message.ToolResult.ToolCallID]; ok {
+				if !rejected.matches(message.ToolResult) {
+					return renderRequest{}, errors.New("native generation: incomplete tool-call history")
+				}
+				// The template needs an argument object. Keep the original rejection
+				// explicit so this cannot be mistaken for an accepted empty call.
+				wire.Content = fmt.Sprintf("Host rejected this attempt before execution (%s); no arguments were accepted.\n%s", rejected.code, wire.Content)
+				delete(awaitingRejection, message.ToolResult.ToolCallID)
+			}
 		default:
 			return renderRequest{}, fmt.Errorf("native generation: unsupported message role %q", message.Role)
 		}
@@ -121,6 +155,9 @@ func prepareRender(req modelcall.CompletionRequest) (renderRequest, error) {
 	}
 	if len(result.Messages) == 0 {
 		return renderRequest{}, errors.New("native generation: empty conversation")
+	}
+	if len(awaitingRejection) != 0 {
+		return renderRequest{}, errors.New("native generation: incomplete tool-call history")
 	}
 	return result, nil
 }

@@ -3,6 +3,7 @@ package nativegen
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/inference"
@@ -18,7 +19,7 @@ type parkedModel struct {
 
 type deferredLoad struct {
 	selection modelstore.Selection
-	required  uint64
+	capacity  *liveLoadError
 	repair    bool
 }
 
@@ -59,7 +60,7 @@ func (p *Runtime) requestLoad(ctx context.Context, selection modelstore.Selectio
 	if p.config.Backend != "mlx" || ctx.Err() != nil || !errors.As(err, &capacity) {
 		return err
 	}
-	p.deferred = &deferredLoad{selection: selection, required: capacity.required, repair: repair}
+	p.deferred = &deferredLoad{selection: selection, capacity: capacity, repair: repair}
 	p.publishWaitingForMemory(err)
 	return nil
 }
@@ -95,80 +96,13 @@ func (p *Runtime) CancelModelWork(ctx context.Context) error {
 	return nil
 }
 
-func (p *Runtime) publishWaitingForMemory(err error) {
-	p.readiness.Store(&Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()})
-}
-
-type generationAdmissionTiming struct {
-	wait    time.Duration
-	loading time.Duration
-	readyAt time.Time
-}
-
-// acquireGeneration waits for transient memory pressure without holding the
-// runtime gate, so a person can cancel the turn or change the selection.
-func (p *Runtime) acquireGeneration(ctx context.Context, model string, priority inference.Priority, timing *generationAdmissionTiming) (context.Context, func(), error) {
-	started := time.Now()
-	var loading time.Duration
-	var waitingFor modelstore.Selection
-	for {
-		work, release, err := p.acquire(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		if waitingFor.Model != "" {
-			selection, err := p.config.ModelStore.Selection()
-			if err != nil {
-				release()
-				return nil, nil, err
-			}
-			if !sameSelection(selection, waitingFor) {
-				release()
-				return nil, nil, errors.New("native generation: model selection changed while waiting for memory")
-			}
-		}
-		loadStarted := time.Now()
-		err = p.ensureLoaded(work, model)
-		readyAt := time.Now()
-		loading += readyAt.Sub(loadStarted)
-		if err == nil {
-			if timing != nil {
-				*timing = generationAdmissionTiming{wait: readyAt.Sub(started) - loading, loading: loading, readyAt: readyAt}
-			}
-			return work, release, nil
-		}
-		var capacity *liveLoadError
-		if p.config.Backend != "mlx" || priority != inference.Foreground || !errors.As(err, &capacity) {
-			release()
-			return nil, nil, err
-		}
-		waitingFor, err = p.config.ModelStore.Selection()
-		release()
-		if err != nil {
-			return nil, nil, err
-		}
-		if err := p.waitForLiveMemory(ctx, capacity.required); err != nil {
-			return nil, nil, err
-		}
+func (p *Runtime) publishWaitingForMemory(err error) *Readiness {
+	state := &Readiness{State: "insufficient_memory", Action: "none", Detail: err.Error()}
+	if errors.Is(err, ErrMemoryProbe) {
+		state.State = "unavailable"
 	}
-}
-
-func (p *Runtime) waitForLiveMemory(ctx context.Context, required uint64) error {
-	ticks := time.NewTicker(memoryCheckInterval)
-	defer ticks.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-p.lifetime.Done():
-			return p.lifetime.Err()
-		case <-ticks.C:
-			available, err := p.liveLoadBudget()
-			if err == nil && available >= required {
-				return nil
-			}
-		}
-	}
+	p.readiness.Store(state)
+	return state
 }
 
 func (p *Runtime) maintainMemory(ctx context.Context) {
@@ -203,7 +137,11 @@ func (p *Runtime) checkModelMemory(ctx context.Context) {
 		sample = inference.ReadLiveMemory
 	}
 	memory, err := sample()
-	if err != nil || !memory.UnderPressure {
+	if err != nil || memory.Pressure == inference.PressureNormal {
+		p.pressureSamples = 0
+		return
+	}
+	if memory.Pressure == inference.PressureWarning && p.loaded.preparing(ctx, &p.config) {
 		p.pressureSamples = 0
 		return
 	}
@@ -216,8 +154,8 @@ func (p *Runtime) checkModelMemory(ctx context.Context) {
 		selection: modelstore.Selection{Model: lease.Model, Device: lease.Device, Revision: lease.Revision},
 		admitted:  true,
 	}
+	slog.InfoContext(ctx, "parking idle local model", "revision", lease.Revision, "pressure", memory.Pressure, "available_bytes", memory.AvailableBytes, "window", p.ContextWindow())
 	p.unload(ctx)
-	p.pressureSamples = 0
 	p.publishReadiness("idle", "retry")
 }
 
@@ -230,7 +168,7 @@ func (p *Runtime) resumeLoad(ctx context.Context) {
 		return
 	}
 	available, err := p.liveLoadBudget()
-	if err != nil || available < pending.required {
+	if err != nil || !p.memoryAvailable(pending.capacity, available) {
 		return
 	}
 	if err := p.requestLoad(ctx, selection, pending.repair); errors.Is(err, context.Canceled) && p.lifetime.Err() == nil {

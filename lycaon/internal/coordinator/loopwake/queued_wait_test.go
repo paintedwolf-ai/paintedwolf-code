@@ -33,7 +33,7 @@ func newQueuedWaitFixture(t *testing.T) *queuedWaitFixture {
 	f.deps.GetSession = func(context.Context, string) (*api.Session, error) { return &api.Session{ID: "session"}, nil }
 	f.deps.WorkflowSource = workflowFixturePorts(StubLoopWF{run: &api.WorkflowRun{ID: "run", Revision: 5, CurrentPhase: "work", Status: api.WorkflowRunStatusRunning}})
 	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
-	f.deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	f.deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		f.prompts.Add(1)
 		return &promptresult.Result{}, nil
 	}
@@ -94,7 +94,7 @@ func TestQueuedFreshPhaseInterruptsWaitBeforePrompt(t *testing.T) {
 				observe(inject.CoordinatorTurnFrame{WorkflowRevision: 4, RunContext: api.CoordinatorRunContext{RunID: "run"}})
 			}
 			f.arm(t)
-			f.deps.RunPrompt = func(ctx context.Context, _ string) (*promptresult.Result, error) {
+			f.deps.RunPrompt = func(ctx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
 				_, active, err := f.store.ForSession(ctx, "session")
 				if active || f.loop.Waits.IsSleeping("session") || waitLeaseOpenForTest(f.loop.Waits, "session") {
 					t.Error("prompt started with an active wait")
@@ -207,7 +207,7 @@ func TestDeferredGuidanceIsQueuedBeforeObservationCanRetireItsWake(t *testing.T)
 	var queued atomic.Bool
 	f.deps.QueueInform = func(context.Context, string, anchor.ID, anchor.Envelope) { informs.Add(1); queued.Store(true) }
 	f.deps.HasQueuedKick = func(string, string) bool { return queued.Load() }
-	f.deps.RunPrompt = func(context.Context, string) (*promptresult.Result, error) {
+	f.deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		queued.Store(false)
 		f.prompts.Add(1)
 		return &promptresult.Result{}, nil

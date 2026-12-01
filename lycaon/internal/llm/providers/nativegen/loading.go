@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io"
 	"math"
 
 	"github.com/lycaon/lycaon/internal/inference"
@@ -19,6 +18,10 @@ func (p *Runtime) ensureLoaded(ctx context.Context, model string) error {
 }
 
 func (p *Runtime) ensureLoadedWithRecovery(ctx context.Context, model, repairRevision string) (err error) {
+	return p.ensureWindow(ctx, model, repairRevision, windowRequest{}, "", nil)
+}
+
+func (p *Runtime) ensureWindow(ctx context.Context, model, repairRevision string, request windowRequest, expectedArtifact string, warning *memoryEnvelope) (err error) {
 	if p.loaded != nil && p.loaded.model != model {
 		selection, selectionErr := p.config.ModelStore.Selection()
 		if selectionErr != nil {
@@ -39,10 +42,10 @@ func (p *Runtime) ensureLoadedWithRecovery(ctx context.Context, model, repairRev
 		}
 		p.settleReadiness(err)
 	}()
-	return p.loadModel(ctx, model, repairRevision)
+	return p.loadModel(ctx, model, repairRevision, request, expectedArtifact, warning)
 }
 
-func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string) error {
+func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string, request windowRequest, expectedArtifact string, warning *memoryEnvelope) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
@@ -58,7 +61,16 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string) e
 					return err
 				}
 				manifest, ok := active[model+"/"+p.config.Backend]
-				if ok && manifest.Revision == p.loaded.process.lease.Manifest.Revision {
+				if ok && manifest.Revision == p.loaded.process.lease.Manifest.Revision && p.ContextWindow() >= request.minimum {
+					if expectedArtifact != "" {
+						got, err := runtimeArtifactID(manifest)
+						if err != nil {
+							return err
+						}
+						if got != expectedArtifact {
+							return ErrSelectionChanged
+						}
+					}
 					return nil
 				}
 			}
@@ -81,6 +93,10 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string) e
 		lease.Release()
 		return err
 	}
+	if expectedArtifact != "" && expectedArtifact != artifact {
+		lease.Release()
+		return ErrSelectionChanged
+	}
 	retryInterrupted := repairRevision != "" && repairRevision == lease.Manifest.Revision
 	if runtime.Backend == "mlx" && !retryInterrupted {
 		interrupted, err := runtime.ModelStore.InterruptedMLXRuntime(artifact)
@@ -93,7 +109,7 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string) e
 			return modelstore.ErrInterruptedMLXRuntime
 		}
 	}
-	available, err := p.liveLoadBudget()
+	available, underWarning, err := p.loadBudget(warning, 0)
 	if err != nil {
 		lease.Release()
 		return err
@@ -105,9 +121,12 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string) e
 	reservation, err := runtime.HostMemory.Reserve(startupHostBytes)
 	if err != nil {
 		lease.Release()
+		if errors.Is(err, inference.ErrCapacity) && runtime.HostMemory.Snapshot().CapacityBytes >= startupHostBytes {
+			return &liveLoadError{phase: "reservation", reason: "another local model holds memory needed to start the runtime", host: startupHostBytes}
+		}
 		return err
 	}
-	var attempt io.Closer
+	var attempt *modelstore.MLXRuntimeAttempt
 	if runtime.Backend == "mlx" {
 		attempt, err = runtime.ModelStore.BeginMLXRuntime(artifact, retryInterrupted)
 		if err != nil {
@@ -130,18 +149,12 @@ func (p *Runtime) loadModel(ctx context.Context, model, repairRevision string) e
 		child.close()
 		return err
 	}
-	loaded, err := p.initialize(ctx, child, artifact, available)
+	loaded, err := p.initialize(ctx, child, artifact, available, request, warning, underWarning)
 	if err != nil {
 		child.close()
 		return err
 	}
 	p.loaded = &loadedProcess{process: child, model: model, sampling: loaded.Sampling}
-	if runtime.Backend == "mlx" {
-		p.catalogAdmission.Store(&catalogAdmission{
-			selection: modelstore.Selection{Model: lease.Manifest.Model, Device: lease.Manifest.Device, Revision: lease.Manifest.Revision},
-			window:    loaded.ContextTokens,
-		})
-	}
 	p.parked = nil
 	return nil
 }
@@ -155,7 +168,7 @@ func runtimeArtifactID(manifest modelstore.Manifest) (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
-func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact string, available uint64) (loadedResult, error) {
+func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact string, available uint64, request windowRequest, warning *memoryEnvelope, underWarning bool) (loadedResult, error) {
 	runtime := &p.config
 	var hello helloResult
 	if err := child.call(ctx, command{Method: "hello"}, "hello", inference.Foreground, false, &hello); err != nil {
@@ -168,7 +181,7 @@ func (p *Runtime) initialize(ctx context.Context, child *rpcProcess, artifact st
 	if err != nil || actual != child.device {
 		return loadedResult{}, errors.New("native generation: physical device mismatch")
 	}
-	limits, err := p.admitContext(ctx, child, available)
+	limits, err := p.admitContext(ctx, child, available, request, warning, underWarning)
 	if err != nil {
 		return loadedResult{}, err
 	}

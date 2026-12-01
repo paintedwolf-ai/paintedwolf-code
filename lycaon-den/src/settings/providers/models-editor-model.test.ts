@@ -148,6 +148,10 @@ describe("models-editor-model", () => {
       },
     };
     expect(modelAssignmentOptions([local]).map((model) => model.model)).toEqual([selected]);
+    const repair = { ...local, configured: true, local_runtime: { ...local.local_runtime!, state: "repair_required" as const } };
+    const options = modelAssignmentOptions([repair]);
+    expect(options.map(option => option.model)).toEqual([selected]);
+    expect(options[0]?.title).toContain("Repair needed");
     expect(providerIsReady(local)).toBe(false);
     expect(modelAssignmentOptions([{ ...local, discovery_status: "error" }])).toEqual([]);
     expect(modelAssignmentOptions([{

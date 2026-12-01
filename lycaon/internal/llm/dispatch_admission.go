@@ -182,7 +182,7 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 
 	queueStart := time.Now()
 	release, waited, rescreened, admitErr := adm.plane.lanes.admitWithRevalidate(
-		waitCtx, adm.capacityKey, adm.singleFlight, adm.foreground, preemptCancel, checkFresh, rescreen,
+		waitCtx, adm.capacityKey, adm.singleFlight, laneRequest{foreground: adm.foreground, preempt: preemptCancel, waitForIdle: adm.preemptable && adm.class != UtilityClassOverlay}, checkFresh, rescreen,
 	)
 	if admitErr != nil {
 		if rawCancel != nil {

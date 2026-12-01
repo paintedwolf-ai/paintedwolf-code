@@ -22,7 +22,7 @@ class NativeBenchmarkTests(unittest.TestCase):
 import json, struct, sys
 n, = struct.unpack('<I', sys.stdin.buffer.read(4))
 request = json.loads(sys.stdin.buffer.read(n))
-assert request['version'] == 2
+assert request['version'] == 3
 response = json.loads(sys.argv[1])
 if response == 'echo':
     response = {'id': request['id'], 'status': 'ok', 'result': request['command']}

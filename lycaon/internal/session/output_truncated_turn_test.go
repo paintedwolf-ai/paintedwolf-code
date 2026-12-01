@@ -2,8 +2,11 @@ package session
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -193,5 +196,78 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 	testutil.FailErr(t, "LatestTurnStatus", err)
 	if status != store.TurnStatusComplete {
 		t.Fatalf("turn status = %q, want %q", status, store.TurnStatusComplete)
+	}
+}
+
+// A generic phase wake may already be waiting on the dispatch lane when the model cap settles.
+func TestSavedIncompleteNativeToolTurnFencesOnlyItsOwnWorkflowRetry(t *testing.T) {
+	ctx := t.Context()
+	client := &outputTruncatedFixtureLLM{completions: []*modelcall.Completion{
+		{Content: "Original reply.", FinishReason: "stop"}, {Content: "A new reply.", FinishReason: "stop"},
+	}}
+	mgr, repos := newOutputTruncatedTestHost(t, client)
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "What is my project's mascot?")
+	testutil.FailErr(t, "seed actual session history", err)
+	// Legacy receipt from the signed native host predates the explicit no_automatic_retry bit.
+	const receipt = `{"outcome":"output_truncated","output_truncated":{"provider_id":"nativegen","finish_reason":"max_tokens","max_tokens":16384,"tool_call_truncated":true,"tool_name":"update_progress","tool_args_bytes":34788}}`
+	capTurn := func() store.Turn {
+		t.Helper()
+		start, err := repos.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+		testutil.FailErr(t, "begin saved last turn", err)
+		last, err := repos.Turns.FinishTurn(ctx, start.Turn.ID, start.Attempt.ID, store.TurnStatusComplete, "", receipt, "")
+		testutil.FailErr(t, "finish capped turn", err)
+		return last
+	}
+	last := capTurn()
+	runWake := mgr.Coordinator.Loop.Build().RunPrompt
+	before := len(client.requests)
+	for _, wake := range []loopwake.HostWakeActionableInput{
+		{SessionID: sess.ID, Wake: anchor.PhaseAdvanced, RaisedAt: last.CreatedAt},
+		{SessionID: sess.ID, Wake: anchor.WaitTimerFired, Inform: anchor.WaitTimerFired, RaisedAt: last.CompletedAt.Add(time.Second)},
+	} {
+		result, err := runWake(ctx, wake)
+		testutil.FailErr(t, "drain workflow wake", err)
+		if result != nil || len(client.requests) != before {
+			t.Fatalf("wake %q replayed capped session: result=%v calls=%d", wake.Wake, result, len(client.requests)-before)
+		}
+	}
+	raw, _, err := repos.Turns.LatestCompletedTurnOutcome(ctx, sess.ID)
+	testutil.FailErr(t, "reload capped head", err)
+	if raw != receipt {
+		t.Fatalf("unexpected durable head %s", raw)
+	}
+	other, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create independent session", err)
+	_, err = runWake(ctx, loopwake.HostWakeActionableInput{SessionID: other.ID, Wake: anchor.PhaseAdvanced, RaisedAt: last.CreatedAt})
+	testutil.FailErr(t, "independent session phase", err)
+	if len(client.requests) != before+1 {
+		t.Fatalf("other session did not dispatch (%d calls)", len(client.requests)-before)
+	}
+	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "Please continue.")
+	testutil.FailErr(t, "explicit continuation", err)
+	if len(client.requests) != before+2 {
+		t.Fatalf("user continuation did not dispatch (%d calls)", len(client.requests)-before)
+	}
+
+	for _, wake := range []loopwake.HostWakeActionableInput{
+		{Wake: anchor.WorkerTaskFinished, CompletingJobID: "finished-child"},
+		{Wake: anchor.PhaseAdvanced, Inform: anchor.FeedbackReceived},
+		{Wake: anchor.PhaseAdvanced},
+	} {
+		last := capTurn()
+		wake.SessionID = sess.ID
+		wake.RaisedAt = last.CreatedAt
+		if wake.Wake == anchor.PhaseAdvanced && wake.Inform == "" {
+			// A person advancing the workflow after the cap creates new work.
+			wake.RaisedAt = last.CompletedAt.Add(time.Millisecond)
+		}
+		prior := len(client.requests)
+		_, err := runWake(ctx, wake)
+		testutil.FailErr(t, "dispatch independent wake", err)
+		if len(client.requests) != prior+1 {
+			t.Fatalf("%s/%s did not dispatch", wake.Wake, wake.Inform)
+		}
 	}
 }

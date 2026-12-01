@@ -57,9 +57,7 @@ func (s *Handler) RefreshModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if entry.Kind == "nativegen" {
-		if err := s.service.Registry.LoadLocalGeneration(r.Context(), id); err != nil {
-			s.responses.Logger.InfoContext(r.Context(), "local generation load failed", "provider_id", id, "err", err)
-		}
+		s.service.Registry.RefreshDiscovery(id)
 		s.publishProviderEvent(r.Context(), "models_refreshed", id)
 		httpio.WriteJSON(w, http.StatusOK, s.findProviderMeta(r.Context(), id))
 		return

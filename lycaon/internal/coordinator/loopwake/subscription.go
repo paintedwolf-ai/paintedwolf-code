@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -375,6 +376,7 @@ func isAlwaysWakeNudge(wake anchor.ID) bool {
 
 // HostWakeActionableInput carries loop wake context for skip-turn policy.
 type HostWakeActionableInput struct {
+	RaisedAt        time.Time
 	SessionID       string
 	Wake            anchor.ID
 	Inform          anchor.ID

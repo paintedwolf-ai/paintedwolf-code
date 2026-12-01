@@ -10970,6 +10970,38 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/providers/{provider_id}/local-model/load:
+    post:
+      tags:
+        - providers
+      operationId: loadLocalGeneration
+      x-person-action: record
+      summary: Load the selected local generation model
+      description: Explicitly requests admission of the installed revision. A request deferred for memory returns the current waiting state.
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[a-zA-Z0-9_.-]+$
+      responses:
+        '200':
+          description: Current local model state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalGenerationStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/providers/{provider_id}/repair:
     post:
       tags:
