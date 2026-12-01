@@ -10,6 +10,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
@@ -152,11 +153,12 @@ func portConditionSatisfied(ctx context.Context, lease awaitstore.Lease, conditi
 		return false
 	}
 	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
+	dial := descriptors.Process().Dial(dialer.DialContext)
 	for _, addr := range addrs {
 		if !addr.IsLoopback() {
 			return false
 		}
-		conn, dialErr := dialer.DialContext(ctx, "tcp", net.JoinHostPort(addr.String(), strconv.Itoa(int(condition.Port))))
+		conn, dialErr := dial(ctx, "tcp", net.JoinHostPort(addr.String(), strconv.Itoa(int(condition.Port))))
 		if dialErr == nil {
 			_ = conn.Close()
 			return true

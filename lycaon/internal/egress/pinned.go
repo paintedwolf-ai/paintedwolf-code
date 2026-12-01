@@ -53,7 +53,6 @@ func PinnedTransport(target *url.URL, ips []netip.Addr, targetPort uint16) *http
 		}
 		return nil, lastErr
 	}
-	t.DialContext = descriptors.Process().Dial(t.DialContext)
 	return t
 }
 

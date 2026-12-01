@@ -46,7 +46,7 @@ func descriptorOpeningOrder() []invariants.Invariant {
 		{"exec", "StartPTY", "exec.pipelineLease", "exec.newRunGuard"},
 		{"exec", "StartPipelineAsync", "exec.pipelineLease", "exec.openStdin"},
 		{"exec", "runPipeline", "exec.pipelineLease", "exec.openStdin"},
-		{"descriptors", "Controller.Listen", "descriptors.TryAcquire", "net.Listen"},
+		{"descriptors", "Controller.listen", "descriptors.TryAcquire", "net.Listen"},
 		{"descriptors", "listener.Accept", "descriptors.tryLocked", "net.Accept"},
 		{"descriptors", "Controller.Dial", "descriptors.TryAcquire", "descriptors.next"},
 	} {
