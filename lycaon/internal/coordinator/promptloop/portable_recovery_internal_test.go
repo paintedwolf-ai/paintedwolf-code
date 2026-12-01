@@ -28,3 +28,20 @@ func TestRecoveryTargetRequiresCurrentHumanOrProvenPath(t *testing.T) {
 		t.Fatal("rejected path accepted")
 	}
 }
+
+func TestStockPlannerOperationGrounding(t *testing.T) {
+	history := []api.Message{{Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Use the requested tool to print cedar-check for the sample.txt check. Report what the tool printed."}}
+	for _, sample := range []struct {
+		body  string
+		valid bool
+	}{
+		{"Operation: [Use the requested tool to print cedar-check for the sample.txt check.]\nCheck: Output of the `cedar-check` command.", true},
+		{"Operation: Print cedar-check once with Python.\nCheck: Read the printed value.", true},
+		{"Operation: Write a completely unrelated file.\nCheck: Read the new file.", false},
+		{"Operation: Drop missing.sample.txt in place.\nCheck: Read the new file.", false},
+	} {
+		if groundedRecoveryPlan(sample.body, history) != sample.valid {
+			t.Errorf("unexpected grounding for %q", sample.body)
+		}
+	}
+}
