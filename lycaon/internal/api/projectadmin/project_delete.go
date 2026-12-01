@@ -2,6 +2,7 @@ package projectadmin
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/project"
@@ -46,6 +47,11 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 		}
 		return &projectremoval.Failure{Code: wire.ApiErrorCodeRootBusy, Details: dependents.Details(), Message: "The project has in-flight dependents.", Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays), BackgroundProcesses: bgProcs}
 	}
+	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(ctx, id, removedRootPaths)
+	if err != nil {
+		return err
+	}
+	defer resumeCatalog()
 	if force && dependents.HasAny() {
 		if err := s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, id, dependents); err != nil {
 			return err

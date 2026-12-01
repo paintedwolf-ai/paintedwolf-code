@@ -47,7 +47,7 @@ func (s *Roots) releaseUnattachedSourceRoots(ctx context.Context, candidates []s
 	}
 	for _, root := range roots {
 		repochange.CloseRoot(root.Path)
-		if err := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, root.Path); err != nil {
+		if err := sourcecatalog.Process().Trees.ReleaseUnattachedRoot(ctx, root.Path, s.rootStillAttached); err != nil {
 			slog.WarnContext(ctx, "release source catalog for unattached root", "path", root.Path, "err", err)
 		}
 	}

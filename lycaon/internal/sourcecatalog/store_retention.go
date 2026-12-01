@@ -192,13 +192,20 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	c.treeLifecycle.Lock()
 	defer c.treeLifecycle.Unlock()
 
+	return c.retireRootStores(ctx, "", rootPath)
+}
+
+// retireRootStores runs with the tree lifecycle locked. Physical checkpoint
+// files are shared by projects and are removed only by last-root retirement.
+func (c *TreeStores) retireRootStores(ctx context.Context, projectID, rootPath string) error {
+
 	var pending []<-chan struct{}
 	var files []string
 	var retiredStores []projectionStore
 	c.mu.Lock()
 	for key, store := range c.trees {
 		core := store.core()
-		if filepath.Clean(core.root.Path) != rootPath {
+		if filepath.Clean(core.root.Path) != rootPath || (projectID != "" && core.projectID != projectID) {
 			continue
 		}
 		core.mu.Lock()
@@ -225,7 +232,9 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 			if idle := index.navigation.Drain(); idle != nil {
 				pending = append(pending, idle)
 			}
-			files = append(files, index.structureFile)
+			if projectID == "" {
+				files = append(files, index.structureFile)
+			}
 		}
 		if core.building {
 			core.cancel()
@@ -235,10 +244,14 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 			build.cancel()
 			pending = append(pending, build.done)
 		}
-		files = append(files, core.file)
+		if projectID == "" {
+			files = append(files, core.file)
+		}
 		retiredStores = append(retiredStores, store)
 		core.mu.Unlock()
-		delete(c.trees, key)
+		if projectID == "" {
+			delete(c.trees, key)
+		}
 	}
 	c.mu.Unlock()
 	var cancelErr error
@@ -482,6 +495,7 @@ type TreeStores struct {
 	limit           int
 	treeDir         string
 	treeLifecycle   sync.RWMutex
+	fenced          map[rootBinding]int
 	broker          *backgroundwork.Broker
 	Directories     *Directories
 	scopesMu        sync.RWMutex

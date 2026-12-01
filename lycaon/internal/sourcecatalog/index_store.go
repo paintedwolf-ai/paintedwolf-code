@@ -181,6 +181,9 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		return nil, err
 	}
 	root = cleaned[0]
+	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
+		return nil, pagedview.ErrExpired
+	}
 	key := "index\x00" + rootKey(projectID, root)
 	c.mu.Lock()
 	defer c.mu.Unlock()

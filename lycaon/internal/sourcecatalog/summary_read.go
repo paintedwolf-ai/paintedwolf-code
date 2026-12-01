@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"os"
 	"path"
 	"path/filepath"
@@ -375,6 +376,9 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 		return nil, err
 	}
 	root = cleaned[0]
+	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
+		return nil, pagedview.ErrExpired
+	}
 	key := "summary\x00" + rootKey(projectID, root) + "\x00" + scope.Key + fmt.Sprint(scope.PruneNestedVCS)
 	c.mu.Lock()
 	defer c.mu.Unlock()
