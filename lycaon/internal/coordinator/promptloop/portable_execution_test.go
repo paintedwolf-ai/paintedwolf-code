@@ -128,3 +128,24 @@ func TestPortableRecoveryExecution(t *testing.T) {
 		})
 	}
 }
+
+func TestParsedCallOnServiceLengthStopCannotDispatch(t *testing.T) {
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	ctx := t.Context()
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "session", err)
+	seq := &sequentialLLMClient{completions: []*modelcall.Completion{{ToolCalls: []api.ToolCall{{ID: "parsed", Name: "command", Args: map[string]any{"command": "cat << '"}}}, FinishReason: "length"}}}
+	reg := toolstest.NewRegistry()
+	testutil.FailErr(t, "register recorder", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		t.Fatal("unterminated call dispatched")
+		return "", nil
+	}))
+	deps := promptloop.StoreDeps(st)
+	deps.Model.LLM = seq
+	deps.Context.Tools = reg
+	result, err := promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, ProfileID: "coordinator", History: userHistory("Write the sample.")})
+	testutil.FailErr(t, "settle service length stop", err)
+	if len(seq.requests) != 1 || result.OutputTruncated == nil || !result.OutputTruncated.NoAutomaticRetry || result.OutputTruncated.ToolCallTruncated {
+		t.Fatalf("unexpected service settlement: %+v", result.OutputTruncated)
+	}
+}

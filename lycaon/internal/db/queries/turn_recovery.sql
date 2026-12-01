@@ -90,6 +90,8 @@ WHERE id = sqlc.arg(turn_id) AND active_attempt_id = sqlc.arg(attempt_id)
 -- name: ListUnpublishedTurnAttempts :many
 -- Boot and explicitly fenced single-session repair share this query.
 SELECT t.id AS turn_id, a.id AS attempt_id,
+       CASE WHEN json_extract(NULLIF(t.result_json, ''), '$.portable_recovery_call') IS NOT NULL
+            THEN 1 ELSE 0 END AS recovery_claimed,
        CASE WHEN json_extract(a.checkpoint_json, '$.provider_completed_attempt_id') = a.id
                  AND length(json_extract(a.checkpoint_json, '$.provider_completed_output_id')) > 0
             THEN 1 ELSE 0 END AS provider_completed

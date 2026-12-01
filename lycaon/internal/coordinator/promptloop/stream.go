@@ -429,6 +429,10 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		return completion, nil, truncErr
 	}
 
+	if r := st.portableRecovery(); r != nil && r.plan != nil && (len(completion.ToolCalls) != 1 || !portableTool(completion.ToolCalls[0].Name) || completion.ToolCalls[0].ArgsMalformed || completion.ToolCalls[0].ArgsTruncated) {
+		l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, completion)
+		return nil, nil, r.failure
+	}
 	response, err := llm.ClassifyToolResponse(l.providerProfile(providerID), req, st.deferredToolNames(), completion, providerID, model)
 	if err != nil {
 		l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, delivered)
