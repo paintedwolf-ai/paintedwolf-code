@@ -42,11 +42,11 @@ export function GrantMenu(p: {
     if (refocus) focusWithoutScroll(buttonEl);
   };
 
-  createEffect(() => {
-    if (!p.open) return;
+  createEffect(() => p.open, (open) => {
+    if (!open) return;
     setActive(0);
     queueMicrotask(() => {
-      focusFirstWithoutScroll<HTMLButtonElement>(menuEl, "[role=menuitem]");
+      if (p.open) focusFirstWithoutScroll<HTMLButtonElement>(menuEl, "[role=menuitem]");
     });
   });
 
@@ -207,10 +207,9 @@ export function GrantMenu(p: {
                         <button
                           type="button"
                           role="menuitem"
-                          class="den-approval-grant-item"
-                          classList={{
+                          class={["den-approval-grant-item", {
                             "den-approval-grant-item--disabled": Boolean(itemRow.item.disabled),
-                          }}
+                          }]}
                           data-offer-id={itemRow.item.id}
                           data-slot={itemRow.item.slot}
                           aria-disabled={itemRow.item.disabled ? "true" : undefined}

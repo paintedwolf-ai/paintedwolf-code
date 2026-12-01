@@ -7,7 +7,6 @@ import {
   createEffect,
   createSignal,
   onCleanup,
-  onMount,
   untrack,
   type Accessor,
 } from "solid-js";
@@ -94,8 +93,14 @@ function scopeLabel(scope: GitScope, repos: readonly GitRepoEntry[]): string {
 }
 
 export function GitStrip(props: Props) {
-  const [message, setMessage] = createSignal("");
+  const [message, publishMessage] = createSignal("");
+  let currentMessage = "";
+  const setMessage = (next: string) => {
+    currentMessage = next;
+    publishMessage(next);
+  };
   const [committing, setCommitting] = createSignal(false);
+  let commitActive = false;
   const [filesOpen, setFilesOpen] = createSignal(false);
   const [branchesOpen, setBranchesOpen] = createSignal(false);
   const [scopeOpen, setScopeOpen] = createSignal(false);
@@ -117,8 +122,8 @@ export function GitStrip(props: Props) {
     return committing() || (typeof b === "function" ? b() : !!b);
   };
 
-  onMount(() => {
-    void props.onRefreshRepos?.();
+  createEffect(() => undefined, () => {
+    void untrack(() => props.onRefreshRepos?.());
   });
 
   const [sourceRefreshPending, setSourceRefreshPending] = createSignal(false);
@@ -129,8 +134,8 @@ export function GitStrip(props: Props) {
   onCleanup(subscribeSourceInvalidation((scope) => {
     if (scope.projectId === props.projectId) sourceRefresh.schedule();
   }));
-  createEffect(() => {
-    if (!sourceRefreshPending() || busy()) return;
+  createEffect(() => sourceRefreshPending() && !busy(), (refresh) => {
+    if (!refresh) return;
     setSourceRefreshPending(false);
     void untrack(() => props.onRefreshRepos?.());
   });
@@ -150,13 +155,11 @@ export function GitStrip(props: Props) {
     await props.onRefreshRepos?.();
   }, 250, 2_000);
   onCleanup(pendingStatusRefresh.cancel);
-  createEffect(() => {
-    pendingStatusRefresh.setEnabled(
-      live() &&
-        !busy() &&
-        (repoSummaryPending(repos()) || statusError()?.includes("Git status is still loading") === true),
-    );
-  });
+  createEffect(
+    () => live() && !busy()
+      && (repoSummaryPending(repos()) || statusError()?.includes("Git status is still loading") === true),
+    pendingStatusRefresh.setEnabled,
+  );
   const available = () => status()?.available === true;
   const files = (): GitFileEntry[] => status()?.files ?? [];
   const dirty = () => status()?.dirty === true;
@@ -226,27 +229,26 @@ export function GitStrip(props: Props) {
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   };
-  createEffect(() => {
-    message();
-    resizeMessage();
-  });
+  createEffect(message, resizeMessage);
 
   const commit = async () => {
-    if (!canCommit()) return;
-    const submitted = message();
+    if (commitActive || !canMutateCheckout() || !dirty() || !currentMessage.trim()) return;
+    const submitted = currentMessage;
     const projectId = props.projectId;
     const sessionId = props.sessionId;
     const repoId = status()?.repo_id;
     const worktreeId = status()?.worktree_id;
+    commitActive = true;
     setCommitting(true);
     try {
       const committed = await props.onCommit(submitted.trim());
-      if (committed && message() === submitted && props.projectId === projectId &&
+      if (committed && currentMessage === submitted && props.projectId === projectId &&
           props.sessionId === sessionId && status()?.repo_id === repoId &&
           status()?.worktree_id === worktreeId) {
         setMessage("");
       }
     } finally {
+      commitActive = false;
       setCommitting(false);
     }
   };
@@ -296,14 +298,14 @@ export function GitStrip(props: Props) {
   let discardTargetKey = "";
   const currentDiscardTargetKey = () =>
     [props.projectId ?? "", props.sessionId ?? "", worktreeRepoId(), status()?.worktree_id ?? "", status()?.head_sha ?? ""].join("\0");
-  createEffect(() => {
-    const key = currentDiscardTargetKey();
-    if (confirmDiscard() && discardTargetKey && key !== discardTargetKey) {
-      setConfirmDiscard(false);
-    }
-  });
+  createEffect(
+    () => ({ key: currentDiscardTargetKey(), open: confirmDiscard() }),
+    ({ key, open }) => {
+      if (open && discardTargetKey && key !== discardTargetKey) setConfirmDiscard(false);
+    },
+  );
 
-  const checkout = (children?: import("solid-js").JSX.Element) => (
+  const checkout = (children?: import("@solidjs/web").JSX.Element) => (
     <GitCheckout
       appStore={props.appStore}
       projectId={props.projectId}
@@ -346,7 +348,7 @@ export function GitStrip(props: Props) {
           type="button"
           class="git-strip__scope"
           data-testid="git-scope"
-          aria-expanded={scopeOpen()}
+          aria-expanded={scopeOpen() ? "true" : "false"}
           onClick={toggleScope}
         >
           <span class="git-strip__leaf" aria-hidden="true">
@@ -399,10 +401,9 @@ export function GitStrip(props: Props) {
             <li>
               <button
                 type="button"
-                class="git-strip__branch-item"
-                classList={{
+                class={["git-strip__branch-item", {
                   "git-strip__branch-item--current": scope().kind === "all",
-                }}
+                }]}
                 data-testid="git-scope-all"
                 onClick={() => selectScope({ kind: "all" })}
               >
@@ -419,13 +420,12 @@ export function GitStrip(props: Props) {
                 <li>
                   <button
                     type="button"
-                    class="git-strip__branch-item"
-                    classList={{
+                    class={["git-strip__branch-item", {
                       "git-strip__branch-item--current": isScopeCurrent(
                         entry,
                         scope(),
                       ),
-                    }}
+                    }]}
                     data-testid="git-scope-item"
                     onClick={() => {
                       if (entry.available && entry.repo_id) {
@@ -626,7 +626,7 @@ export function GitStrip(props: Props) {
                 type="button"
                 class="git-strip__count"
                 data-testid="git-count"
-                aria-expanded={filesOpen()}
+                aria-expanded={filesOpen() ? "true" : "false"}
                 onClick={toggleFiles}
               >
                 <span class="git-strip__count-n">{files().length}</span> changed
@@ -793,7 +793,9 @@ export function GitStrip(props: Props) {
                     data-testid="git-discard-confirm"
                     disabled={busy()}
                     onClick={() => {
-                      props.onDiscard();
+                      if (discardTargetKey === currentDiscardTargetKey() && canMutateCheckout()) {
+                        props.onDiscard();
+                      }
                       setConfirmDiscard(false);
                     }}
                   >

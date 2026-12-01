@@ -1,5 +1,5 @@
 import { createChatGitBinding } from "./chat-git-binding.ts";
-import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { isBackendReachable } from "../../platform/connection/sidecar-status.ts";
 import { createTranscriptViewportController, registerTranscriptViewport, TranscriptViewportProvider } from "../../chat/stream/transcript-viewport.tsx";
 import { getLycaonClient, noticeReporterFor } from "../../platform/connection/app-connection.ts";
@@ -31,10 +31,7 @@ export function ChatView(props: ChatViewProps) {
     sessionId: () => props.sessionId,
   });
 
-  createEffect(() => {
-    props.sessionId;
-    onCleanup(registerTranscriptViewport(viewport));
-  });
+  createEffect(() => props.sessionId, () => untrack(() => registerTranscriptViewport(viewport), false));
 
   const chatNotices = () =>
     noticeReporterFor(sessionScope(props.projectId, props.sessionId));
@@ -45,7 +42,7 @@ export function ChatView(props: ChatViewProps) {
   const tabs = createChatTabsState({
     chrome,
     appStore: props.appStore,
-    projects: props.projects.state.projects,
+    projects: untrack(() => props.projects.state.projects, false),
     sessionId: () => props.sessionId,
     projectDir: () => props.projectDir,
     offline,
@@ -63,13 +60,14 @@ export function ChatView(props: ChatViewProps) {
     const sessionId = props.sessionId;
     if (!sessionId || isPendingSessionId(sessionId)) return;
     // Connection changes retry session chrome hydration.
-    const connected = isBackendReachable(props.appStore.state.sidecarStatus);
-    if (!connected) return;
+    if (!isBackendReachable(props.appStore.state.sidecarStatus)) return;
     const client = getLycaonClient();
-    if (!client) return;
-    void ensureSessionChrome(props.appStore, client, sessionId).catch(
-      () => undefined,
-    );
+    return client ? { client, sessionId, store: props.appStore } : undefined;
+  }, request => {
+    if (!request) return;
+    untrack(() => {
+      void ensureSessionChrome(request.store, request.client, request.sessionId).catch(() => undefined);
+    }, false);
   });
 
   const clientOrThrow = () => {
@@ -84,7 +82,7 @@ export function ChatView(props: ChatViewProps) {
       ? getLycaonClient()
       : null;
 
-  const [chatRootEl, setChatRootEl] = createSignal<HTMLElement | undefined>();
+  const [chatRootEl, setChatRootEl] = createSignal<HTMLElement | undefined>(undefined, { ownedWrite: true });
   const surfaceActive = () => props.surfaceActive !== false;
   const transcript = createChatViewTranscript(props, viewport, chrome, activity, surfaceActive, () => composer.resetAsk());
   const { scrollToRun } = transcript;
@@ -94,7 +92,7 @@ export function ChatView(props: ChatViewProps) {
   const [composerRehydrate, setComposerRehydrate] = createSignal(0);
   const workflow = createChatWorkflowState({
     appStore: props.appStore,
-    projects: props.projects.state.projects,
+    projects: untrack(() => props.projects.state.projects, false),
     sessionId: () => props.sessionId,
     projectDir: () => props.projectDir,
     catalogRun,
@@ -107,7 +105,7 @@ export function ChatView(props: ChatViewProps) {
 
   const blueprint = createChatBlueprintState({
     appStore: props.appStore,
-    projects: props.projects.state.projects,
+    projects: untrack(() => props.projects.state.projects, false),
     sessionId: () => props.sessionId,
     projectDir: () => props.projectDir,
     catalogRun,
@@ -145,17 +143,21 @@ export function ChatView(props: ChatViewProps) {
   });
 
   // The stream controls terminal worker state.
-  const [cancellingWorkerId, setCancellingWorkerId] = createSignal<
-    string | null
-  >(null);
+  const [cancellationRevision, bumpCancellationRevision] = createSignal(0);
+  let workerCancellation: string | null = null;
+  const cancellingWorkerId = () => { cancellationRevision(); return workerCancellation; };
 
   const cancelWorker = (workerId: string) => {
     const client = getLycaonClient();
-    if (!client || cancellingWorkerId()) return;
-    setCancellingWorkerId(workerId);
+    if (!client || workerCancellation) return;
+    workerCancellation = workerId;
+    bumpCancellationRevision(revision => revision + 1);
     void client.cancelWorker(workerId)
-      .catch((err) => chatNotices().reportError(err))
-      .finally(() => setCancellingWorkerId(null));
+      .catch(err => chatNotices().reportError(err))
+      .finally(() => {
+        workerCancellation = null;
+        bumpCancellationRevision(revision => revision + 1);
+      });
   };
 
   // Bindings belong to the resident layer that serves the session's tabs.
@@ -163,14 +165,14 @@ export function ChatView(props: ChatViewProps) {
   // One answer per change, so a showing chat does not re-claim over its successor.
   const servesTabs = createMemo(() => surfaceActive() || props.servesSessionTabs === true);
 
-  createEffect(() => {
-    if (!servesTabs()) {
+  createEffect(() => servesTabs() ? { sessionId: props.sessionId, git: gitBinding() } : undefined, binding => {
+    if (!binding) {
       setChatTabRailBindings(null, railBindingsClaim);
       return;
     }
     setChatTabRailBindings(
       {
-        sessionId: props.sessionId,
+        sessionId: binding.sessionId,
         workflows: {
           workflowPickerOpen: workflow.pickerOpen,
           workflowError: workflow.error,
@@ -185,7 +187,7 @@ export function ChatView(props: ChatViewProps) {
           onArmWorkflow: (wf) => workflow.armWorkflow(wf),
           onJumpToRun: (run) => workflow.bindJumpToRun(run),
         },
-        git: gitBinding(),
+        git: binding.git,
         onCancelWorker: cancelWorker,
         cancellingWorkerId,
       },

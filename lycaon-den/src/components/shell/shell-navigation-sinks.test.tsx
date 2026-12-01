@@ -14,8 +14,26 @@ const seams = vi.hoisted(() => ({
   detach: vi.fn(), itemMirror: vi.fn(), workspaceMirror: vi.fn(),
 }));
 vi.mock("../../chat/composer/add-to-chat.ts", () => ({ registerComposerAttachmentSink: (p: typeof seams.attachment) => { seams.attachment = p; return seams.detach; } }));
-vi.mock("../../chat/status/status-navigation-sink.ts", () => ({ setStatusChipNavigationSink: (p: typeof seams.status) => { seams.status = p; } }));
-vi.mock("../../notices/notice-actions.ts", () => ({ setShellNoticeActionSinks: (p: typeof seams.notice) => { seams.notice = p; } }));
+vi.mock("../../chat/status/status-navigation-sink.ts", async (original) => {
+  const actual = await original<typeof import("../../chat/status/status-navigation-sink.ts")>();
+  return {
+    ...actual,
+    setStatusChipNavigationSink: (p: typeof seams.status) => {
+      actual.setStatusChipNavigationSink(p);
+      seams.status = p;
+    },
+  };
+});
+vi.mock("../../notices/notice-actions.ts", async (original) => {
+  const actual = await original<typeof import("../../notices/notice-actions.ts")>();
+  return {
+    ...actual,
+    setShellNoticeActionSinks: (p: typeof seams.notice) => {
+      actual.setShellNoticeActionSinks(p);
+      seams.notice = p;
+    },
+  };
+});
 vi.mock("../../platform/windows/item-windows.ts", async (original) => ({ ...(await original<typeof import("../../platform/windows/item-windows.ts")>()), startItemWindowViewMirror: seams.itemMirror }));
 vi.mock("../../platform/windows/workspace-view-registry.ts", async (original) => ({ ...(await original<typeof import("../../platform/windows/workspace-view-registry.ts")>()), startWorkspaceViewPresentationMirror: seams.workspaceMirror }));
 

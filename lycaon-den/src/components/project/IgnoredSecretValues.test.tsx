@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
@@ -27,7 +28,8 @@ describe("ignored public values", () => {
       listProjectSecretIgnores: vi.fn(async () => ({ rules: [rule] })),
     });
     render(() => <IgnoredSecretValues client={client} projectId="project" />);
-    fireEvent.click(assertNamedControl(await screen.findByTestId("ignored-value-fixture"), "button"));
+    const row = assertNamedControl(await screen.findByTestId("ignored-value-fixture"), "button");
+    flush(() => fireEvent.click(row));
     expect((screen.getByTestId("ignored-value-input") as HTMLTextAreaElement).value).toBe("public fixture");
   });
 
@@ -44,10 +46,10 @@ describe("ignored public values", () => {
     const add = assertNamedControl(await screen.findByTestId("add-value"), "button") as HTMLButtonElement;
     // Declarations need a folder, so adding opens once the project's folders load.
     await waitFor(() => expect(add.disabled).toBe(false));
-    fireEvent.click(add);
-    fireEvent.input(screen.getByTestId("add-value-input"), { target: { value: "an-example" } });
-    fireEvent.input(screen.getByTestId("add-reason-input"), { target: { value: "  Vendor sample  " } });
-    fireEvent.click(assertNamedControl(screen.getByTestId("save-declaration"), "button"));
+    flush(() => fireEvent.click(add));
+    flush(() => fireEvent.input(screen.getByTestId("add-value-input"), { target: { value: "an-example" } }));
+    flush(() => fireEvent.input(screen.getByTestId("add-reason-input"), { target: { value: "  Vendor sample  " } }));
+    flush(() => fireEvent.click(assertNamedControl(screen.getByTestId("save-declaration"), "button")));
 
     await waitFor(() => expect(createProjectSecretIgnore).toHaveBeenCalledWith("project", {
       root_id: "root",
@@ -65,15 +67,16 @@ describe("ignored public values", () => {
       deleteProjectSecretIgnore,
     });
     render(() => <IgnoredSecretValues client={client} projectId="project" />);
-    fireEvent.click(assertNamedControl(await screen.findByTestId("ignored-value-fixture"), "button"));
+    const row = assertNamedControl(await screen.findByTestId("ignored-value-fixture"), "button");
+    flush(() => fireEvent.click(row));
 
     confirmDestructive.mockResolvedValueOnce(false);
-    fireEvent.click(assertNamedControl(screen.getByTestId("remove-declaration"), "button"));
+    flush(() => fireEvent.click(assertNamedControl(screen.getByTestId("remove-declaration"), "button")));
     await waitFor(() => expect(confirmDestructive).toHaveBeenCalledTimes(1));
     expect(deleteProjectSecretIgnore).not.toHaveBeenCalled();
 
     confirmDestructive.mockResolvedValueOnce(true);
-    fireEvent.click(assertNamedControl(screen.getByTestId("remove-declaration"), "button"));
+    flush(() => fireEvent.click(assertNamedControl(screen.getByTestId("remove-declaration"), "button")));
     await waitFor(() => expect(deleteProjectSecretIgnore).toHaveBeenCalledWith("project", "fixture", "root"));
     expect(await screen.findByTestId("ignored-values-empty")).toBeTruthy();
   });

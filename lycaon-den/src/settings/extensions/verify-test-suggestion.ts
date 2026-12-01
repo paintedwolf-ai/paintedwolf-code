@@ -29,25 +29,27 @@ export function createVerifyTestSuggestion(args: {
   // newest load may write, or a switched-away project's suggestion shows here.
   let loadSerial = 0;
 
-  createEffect(() => {
-    // Re-fetch when async detection publishes a settings event (proposal landed).
-    args.appStore.state.verifyDetectRevision;
-    const client = args.client();
-    const projectId = args.projectId();
-    const serial = ++loadSerial;
-    if (!client || !projectId) {
-      setDoc(null);
-      return;
-    }
-    void (async () => {
-      try {
-        const next = await client.getVerifySettings(projectId);
-        if (serial === loadSerial) setDoc(next);
-      } catch {
-        if (serial === loadSerial) setDoc(null);
+  // Re-fetch when async detection publishes a settings event.
+  createEffect(
+    () => [args.client(), args.projectId(), args.appStore.state.verifyDetectRevision] as const,
+    ([client, projectId], previous) => {
+      const serial = ++loadSerial;
+      if (previous && (previous[0] !== client || previous[1] !== projectId)) setDoc(null);
+      if (!client || !projectId) {
+        setDoc(null);
+        return;
       }
-    })();
-  });
+      void (async () => {
+        try {
+          const next = await client.getVerifySettings(projectId);
+          if (serial === loadSerial) setDoc(next);
+        } catch {
+          if (serial === loadSerial) setDoc(null);
+        }
+      })();
+      return () => { loadSerial++; };
+    },
+  );
 
   const detectedCommand = () => doc()?.detected_command?.trim() ?? "";
   const suggesting = () =>

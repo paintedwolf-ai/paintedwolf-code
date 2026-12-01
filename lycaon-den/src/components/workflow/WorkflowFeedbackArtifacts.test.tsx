@@ -1,6 +1,6 @@
 import { stubClient } from "../../test/client-fixture.ts";
 import { render, screen } from "@solidjs/testing-library";
-import { ErrorBoundary } from "solid-js";
+import { Errored } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { FeedbackArtifactThumb } from "./WorkflowFeedbackArtifacts.tsx";
 
@@ -19,7 +19,7 @@ describe("FeedbackArtifactThumb refused fetch", () => {
     });
 
     render(() => (
-      <ErrorBoundary
+      <Errored
         fallback={(err) => {
           stageFailed(err);
           return <p data-testid="stage-boundary">Reload view</p>;
@@ -31,7 +31,7 @@ describe("FeedbackArtifactThumb refused fetch", () => {
           artifactId="art-gone"
           label="A"
         />
-      </ErrorBoundary>
+      </Errored>
     ));
 
     await screen.findByTestId("artifact-preview-unavailable");

@@ -1,4 +1,4 @@
-import { For, Index, Match, Show, Switch, createMemo, createResource } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ActionPreview as ActionPreviewData, CommandProgramReceiptPage } from "../../api/types.ts";
 import { actionOutput } from "../../chat/action/action-output.ts";
@@ -70,14 +70,14 @@ export function ActionPreview(props: Props) {
       </Match>
       <Match when={props.preview.lines?.length}>
         <div class="den-action-card__preview" data-testid="action-preview" data-kind={props.preview.kind}>
-          <Index each={props.preview.lines}>
+          <For each={props.preview.lines} keyed={false}>
             {(line) => (
               <div class="den-action-card__preview-line" data-sign={line().sign} data-stream={line().stream} data-state={line().state}>
                 <Show when={line().location}>{(location) => <span class="den-action-card__preview-location">{location()}</span>}</Show>
                 <span>{line().sign === "added" ? "+ " : line().sign === "removed" ? "− " : ""}{line().text}</span>
               </div>
             )}
-          </Index>
+          </For>
           <Show when={props.preview.lines_omitted}>{(more) => <p class="den-action-card__preview-note">{more().toLocaleString()} more</p>}</Show>
         </div>
       </Match>
@@ -97,9 +97,16 @@ function ReceiptOutput(props: Props) {
     }));
     const key = JSON.stringify([scopes, props.action.status, props.part.commandProgram?.activity_revision, props.part.commandProgram?.state]);
     return { client, sessionId: props.sessionId, scopes, key };
-  }, undefined, { equals: (a, b) => a?.client === b?.client && a?.sessionId === b?.sessionId && a?.key === b?.key });
-  const [pages] = createResource(request, ({ client, sessionId, scopes }) =>
-    Promise.all(scopes.map(async ({ scope, revision }) => {
+  }, { equals: (a, b) => a?.client === b?.client && a?.sessionId === b?.sessionId && a?.key === b?.key });
+  const [pages, setPages] = createSignal<CommandProgramReceiptPage[]>([]);
+  createEffect(request, (target) => {
+    if (!target) {
+      setPages([]);
+      return;
+    }
+    const { client, sessionId, scopes } = target;
+    let current = true;
+    void Promise.all(scopes.map(async ({ scope, revision }) => {
       const activityId = scope.activity_id || undefined;
       if (revision !== undefined) {
         const key = previewCacheKey(sessionId, scope.program_id, activityId, revision);
@@ -110,11 +117,17 @@ function ReceiptOutput(props: Props) {
         return page;
       }
       return client.getCommandProgramReceipt(sessionId, scope.program_id, { limit: PREVIEW_EXECUTIONS, cursor: undefined, activity_id: activityId });
-    })));
-  const output = createMemo(() => {
-    const loaded = pages.state === "ready" || pages.state === "refreshing" ? pages.latest ?? [] : [];
-    return actionOutput(props.action, loaded.flatMap((page) => page?.executions ?? []), props.part.output);
+    })).then(
+      (loaded) => { if (current) setPages(loaded); },
+      () => { if (current) setPages([]); },
+    );
+    return () => {
+      current = false;
+    };
   });
+  const output = createMemo(() =>
+    actionOutput(props.action, pages().flatMap((page) => page?.executions ?? []), props.part.output),
+  );
   return (
     <Show when={output()}>
       {(shown) => (

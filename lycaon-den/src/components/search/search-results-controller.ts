@@ -1,5 +1,5 @@
 import { searchHitKey } from "./SearchResultGroup.tsx";
-import { batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { SearchHit, SearchResponse } from "../../api/types.ts";
 import type { SearchMatchOptions } from "../../api/http-capabilities/search.ts";
 import { LycaonApiError } from "../../api/http.ts";
@@ -54,6 +54,7 @@ export function createSearchResultsController(options: Options) {
   const [selectedHitKey, setSelectedHitKey] = createSignal<string | null>(null);
 
   let searchGeneration = 0;
+  let pageLoadGeneration: number | undefined;
   let searchController: AbortController | undefined;
   const searchRefresh = createSearchRefresh();
   let foregroundSearchGeneration: number | null = null;
@@ -115,26 +116,24 @@ export function createSearchResultsController(options: Options) {
         controller.signal,
       );
       if (!current()) return;
-      batch(() => {
-        setSearchFrame({
-          pages: [{ response: result, start: 0 }],
-          index: 0,
-          scope: { query: trimmed, projectId, options: scopedMatch, budget },
-        });
-        setPageLoadFailed(false);
-        setSearchFailed(false);
-        setApiLint(null);
-        if (presentation === "foreground") {
-          setSelectedHit(null);
-          setSelectedHitKey(null);
-        } else if (selectedHitKey()) {
-          const selected = result.hits.find(
-            (hit) => searchHitKey(hit) === selectedHitKey(),
-          );
-          setSelectedHit(selected ?? null);
-          if (!selected) setSelectedHitKey(null);
-        }
+      setSearchFrame({
+        pages: [{ response: result, start: 0 }],
+        index: 0,
+        scope: { query: trimmed, projectId, options: scopedMatch, budget },
       });
+      setPageLoadFailed(false);
+      setSearchFailed(false);
+      setApiLint(null);
+      if (presentation === "foreground") {
+        setSelectedHit(null);
+        setSelectedHitKey(null);
+      } else if (selectedHitKey()) {
+        const selected = result.hits.find(
+          (hit) => searchHitKey(hit) === selectedHitKey(),
+        );
+        setSelectedHit(selected ?? null);
+        if (!selected) setSelectedHitKey(null);
+      }
       if (presentation === "foreground") {
         recordRecentQuery(trimmed, options.originProjectId());
         options.updateRecent();
@@ -209,8 +208,9 @@ export function createSearchResultsController(options: Options) {
     const cursor = response()?.next_cursor?.trim();
     const client = getLycaonClient();
     const scope = searchFrame().scope;
-    if (!cursor || !client || !scope || loading() || loadingPage()) return false;
     const generation = searchGeneration;
+    if (!cursor || !client || !scope || foregroundSearchGeneration !== null || pageLoadGeneration === generation) return false;
+    pageLoadGeneration = generation;
     setPageLoadFailed(false);
     setLoadingPage(true);
     try {
@@ -243,35 +243,32 @@ export function createSearchResultsController(options: Options) {
       }
       return false;
     } finally {
+      if (pageLoadGeneration === generation) pageLoadGeneration = undefined;
       if (generation === searchGeneration) setLoadingPage(false);
     }
   };
 
-  createEffect(
-    on(
-      options.residentLive,
-      (live) => {
-        if (!live) {
-          options.stopPreview();
-          searchRefresh.clear();
-          searchGeneration++;
-          searchController?.abort();
-          foregroundSearchGeneration = null;
-          setLoading(false);
-          setRefining(false);
-          setLoadingPage(false);
-          return;
-        }
-        if (options.replaceMode() && !options.previewCurrent()) void options.runReplacePreview();
-        const result = response();
-        const requestChanged = searchRequestChanged();
-        if ((result && searchWarming(result)) || requestChanged) {
-          void runSearch(options.query(), requestChanged ? "foreground" : "background");
-        }
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(options.residentLive, (live) => {
+    if (!live) {
+      options.stopPreview();
+      searchRefresh.clear();
+      searchGeneration++;
+      searchController?.abort();
+      foregroundSearchGeneration = null;
+      setLoading(false);
+      setRefining(false);
+      setLoadingPage(false);
+      return;
+    }
+    untrack(() => {
+      if (options.replaceMode() && !options.previewCurrent()) void options.runReplacePreview();
+      const result = response();
+      const requestChanged = searchRequestChanged();
+      if ((result && searchWarming(result)) || requestChanged) {
+        void runSearch(options.query(), requestChanged ? "foreground" : "background");
+      }
+    }, false);
+  }, { defer: true });
 
   const scheduleSearch = createDebounced(() => void runSearch(options.query()));
   // Debounce only material request changes.
@@ -305,20 +302,18 @@ export function createSearchResultsController(options: Options) {
     loading() && response() != null;
   const showRetainedWait = createPresentationWaiting(retainingResults);
   let lastScheduledSearchKey: string | undefined;
-  createEffect(
-    on(searchRequestKey, (key) => {
-      if (key === lastScheduledSearchKey) return;
-      lastScheduledSearchKey = key;
-      searchGeneration++;
-      searchController?.abort();
-      foregroundSearchGeneration = null;
-      setLoading(false);
-      setRefining(false);
-      setSearchFailed(false);
-      searchRefresh.reset();
-      scheduleSearch();
-    }),
-  );
+  createEffect(searchRequestKey, (key) => {
+    if (key === lastScheduledSearchKey) return;
+    lastScheduledSearchKey = key;
+    searchGeneration++;
+    searchController?.abort();
+    foregroundSearchGeneration = null;
+    setLoading(false);
+    setRefining(false);
+    setSearchFailed(false);
+    searchRefresh.reset();
+    scheduleSearch();
+  });
 
   return { searchFrame, searchPages, pageIndex, currentPage, response, indexing,
     loading, refining, loadingPage, pageLoadFailed, searchFailed, apiLint, setApiLint,

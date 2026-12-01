@@ -47,7 +47,7 @@ describe("opening loaded files into collaborative documents", () => {
     const [reachable, setReachable] = createSignal(false);
     const f = setup({}, reachable);
     expect(() => f.load()).not.toThrow();
-    expect(f.buffer().editorOpening?.status).toBe("reconnecting");
+    await waitFor(() => expect(f.buffer().editorOpening?.status).toBe("reconnecting"));
     expect(f.open).not.toHaveBeenCalled();
     setReachable(true);
     await waitFor(() => expect(editorReplica(f.buffer().documentId)).toBeDefined());

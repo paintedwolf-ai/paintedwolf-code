@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, untrack } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
 import { DEFAULT_FRAME_LIMITS } from "../../ui/paged-view/controller.ts";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
 import { documentResidency, documentResourceKey, type DocumentReservation } from "./document-residency.ts";
@@ -23,24 +23,27 @@ export function createFilesResidency(projectId: string, displayed: () => string 
   let displayedResource: { key: string; resource: string } | null = null;
   createEffect(() => {
     const state = projectFilesState(projectId);
-    const next = new Set<string>();
     const shown = displayed();
     const shownBuffer = shown ? state.byKey[shown] : undefined;
-    // A replaced tab stays on screen until its successor publishes.
-    if (shownBuffer) displayedResource = { key: shown!, resource: documentResourceKey(projectId, shownBuffer) };
-    else if (displayedResource?.key !== shown) displayedResource = null;
-    if (presence() !== "idle") {
+    const shownResource = shownBuffer ? documentResourceKey(projectId, shownBuffer) : undefined;
+    const resources: string[] = [];
+    const live = presence() !== "idle";
+    if (live) {
       for (const key of [state.activeKey, state.pendingKey]) {
         const buffer = key ? state.byKey[key] : undefined;
-        if (buffer) next.add(documentResourceKey(projectId, buffer));
+        if (buffer) resources.push(documentResourceKey(projectId, buffer));
       }
-      if (displayedResource) next.add(displayedResource.resource);
     }
-    untrack(() => {
-      for (const key of protectedKeys) if (!next.has(key)) documentResidency.protect(key, false, token);
-      for (const key of next) documentResidency.protect(key, true, token);
-      protectedKeys = next;
-    });
+    return { shown, shownResource, resources, live };
+  }, ({ shown, shownResource, resources, live }) => {
+    // A replaced tab stays on screen until its successor publishes.
+    if (shown && shownResource) displayedResource = { key: shown, resource: shownResource };
+    else if (displayedResource?.key !== shown) displayedResource = null;
+    const next = new Set(resources);
+    if (live && displayedResource) next.add(displayedResource.resource);
+    for (const key of protectedKeys) if (!next.has(key)) documentResidency.protect(key, false, token);
+    for (const key of next) documentResidency.protect(key, true, token);
+    protectedKeys = next;
   });
   onCleanup(() => { for (const key of protectedKeys) documentResidency.protect(key, false, token); });
 }

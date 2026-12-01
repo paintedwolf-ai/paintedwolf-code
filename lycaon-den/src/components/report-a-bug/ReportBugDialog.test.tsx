@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { ISSUES_URL } from "../../../shared/brand.ts";
@@ -45,6 +46,7 @@ describe("ReportBugDialog", () => {
     ));
 
     fireEvent.click(screen.getByTestId("report-bug-save"));
+    flush();
 
     await waitFor(() => {
       expect(screen.getByTestId("report-bug-path").textContent).toBe(
@@ -60,7 +62,9 @@ describe("ReportBugDialog", () => {
     );
 
     fireEvent.click(screen.getByTestId("open-in-button"));
+    flush();
     fireEvent.click(screen.getByTestId("open-in-file-manager"));
+    flush();
     await waitFor(() => {
       expect(reveal).toHaveBeenCalledWith("/tmp/report-bundle.zip", [
         "/tmp/report-bundle.zip",
@@ -68,6 +72,7 @@ describe("ReportBugDialog", () => {
     });
 
     fireEvent.click(screen.getByTestId("report-bug-open-issues"));
+    flush();
     await waitFor(() => {
       expect(openIssues).toHaveBeenCalledWith(ISSUES_URL);
     });
@@ -78,6 +83,7 @@ describe("ReportBugDialog", () => {
       save={async () => ({ kind: "saved", path: "report.zip" })}
       getConnection={() => connection} />);
     fireEvent.click(screen.getByTestId("report-bug-save"));
+    flush();
     await waitFor(() => expect(screen.getByTestId("report-bug-path").textContent).toBe("report.zip"));
     expect(screen.queryByTestId("open-in-button")).toBeNull();
   });
@@ -97,6 +103,7 @@ describe("ReportBugDialog", () => {
     ));
 
     fireEvent.click(screen.getByTestId("report-bug-save"));
+    flush();
 
     await waitFor(() => {
       expect(screen.getByTestId("report-bug-explain")).toBeTruthy();

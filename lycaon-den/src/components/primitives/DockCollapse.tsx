@@ -1,5 +1,6 @@
-import { Show, createSignal, type JSX } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { Show, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { Dynamic } from "@solidjs/web";
 import { ThemeIcon } from "./ThemeIcon.tsx";
 
 export type DockCollapse = {
@@ -12,10 +13,17 @@ export function createDockCollapse(p: {
   minimized?: () => boolean | undefined;
   onMinimizedChange?: (next: boolean) => void;
 }): DockCollapse {
-  const [local, setLocal] = createSignal(false);
+  let currentLocal = false;
+  const [local, setLocal] = createSignal(currentLocal);
   return {
-    minimized: () => p.minimized?.() ?? local(),
+    minimized: () => {
+      const controlled = p.minimized?.();
+      if (controlled !== undefined) return controlled;
+      local();
+      return currentLocal;
+    },
     setMinimized: (next) => {
+      currentLocal = next;
       setLocal(next);
       p.onMinimizedChange?.(next);
     },

@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { stubClient } from "../../test/client-fixture.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -43,6 +44,7 @@ describe("VerifyEditor", () => {
     expect(banner.textContent).toContain("README.md");
     expect(updateVerifySettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("verify-editor-accept-detected"));
+    flush();
     fireEvent.click(screen.getByTestId("verify-editor-save"));
     await waitFor(() => {
       expect(updateVerifySettings).toHaveBeenCalledWith(

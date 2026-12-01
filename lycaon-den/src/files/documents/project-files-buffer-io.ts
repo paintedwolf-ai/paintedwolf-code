@@ -1,5 +1,3 @@
-import { batch } from "solid-js";
-import { produce } from "solid-js/store";
 import type { ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
 import { detectIndent, type IndentInfo } from "../../components/source/editor/indent-detect.ts";
 import { editorConfigPropsFromHost } from "../../components/source/editor/editorconfig.ts";
@@ -64,24 +62,24 @@ function bufferIsDirty(buffer: FileBuffer): boolean {
 }
 
 export function markFilesBufferLoading(projectId: string, key: FileBufferKey): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (!buf) return;
     buf.loading = true;
     buf.editorOpening = undefined;
     buf.loadError = null;
-  }));
+  });
 }
 
 /** A superseded read settles without replacing the current draft. */
 export function finishFilesBufferLoad(projectId: string, key: FileBufferKey): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buffer = state.byKey[key];
     if (!buffer) return;
     buffer.loading = false;
     buffer.condenseContext = false;
     settleBufferPresentation(state, key);
-  }));
+  });
 }
 
 /** A background read cannot replace a newer edit or a reopened buffer. */
@@ -102,102 +100,100 @@ export function applyFilesBufferRefresh(
 export function applyFilesBufferLoad(
   projectId: string, key: FileBufferKey, res: ProjectSourceReadResponse, document?: LoadedDocumentText,
 ): FileBufferKey {
-  return batch(() => {
-    flushFilesDraftSyncFor(projectId, key);
-    const held = projectFilesState(projectId).byKey[key];
-    const fileId = res.file_id?.trim() ?? "";
-    const stableKey = held && fileId ? fileBufferKey(held.rootId, res.path, held.jobId, fileId) : key;
-    let reuseLoadedBuffer = false;
-    if (stableKey !== key) {
-      cancelFilesDraftSyncFor(projectId, key);
-      invalidateFilesEditorViewDoc(projectId, key);
-      setFilesStore(projectId, produce((state) => {
-        const provisional = state.byKey[key];
-        if (!provisional) return;
-        const existing = state.byKey[stableKey];
-        if (existing) {
-          // A duplicate read cannot replace an already loaded editing session.
-          reuseLoadedBuffer = existing.dirty || !existing.loading;
-          state.order = state.order.filter((entry) => entry !== key);
-          delete state.byKey[key];
-          if (state.activeKey === key) state.activeKey = stableKey;
-          if (state.pendingKey === key) state.pendingKey = stableKey;
-          if (reuseLoadedBuffer) settleBufferPresentation(state, stableKey);
-          return;
-        }
-        state.byKey[stableKey] = { ...provisional, key: stableKey, fileId };
+  flushFilesDraftSyncFor(projectId, key);
+  const held = projectFilesState(projectId).byKey[key];
+  const fileId = res.file_id?.trim() ?? "";
+  const stableKey = held && fileId ? fileBufferKey(held.rootId, res.path, held.jobId, fileId) : key;
+  let reuseLoadedBuffer = false;
+  if (stableKey !== key) {
+    cancelFilesDraftSyncFor(projectId, key);
+    invalidateFilesEditorViewDoc(projectId, key);
+    setFilesStore(projectId, (state) => {
+      const provisional = state.byKey[key];
+      if (!provisional) return;
+      const existing = state.byKey[stableKey];
+      if (existing) {
+        // A duplicate read cannot replace an already loaded editing session.
+        reuseLoadedBuffer = existing.dirty || !existing.loading;
+        state.order = state.order.filter((entry) => entry !== key);
         delete state.byKey[key];
-        state.order = state.order.map((entry) => entry === key ? stableKey : entry);
         if (state.activeKey === key) state.activeKey = stableKey;
         if (state.pendingKey === key) state.pendingKey = stableKey;
-      }));
+        if (reuseLoadedBuffer) settleBufferPresentation(state, stableKey);
+        return;
+      }
+      state.byKey[stableKey] = { ...provisional, key: stableKey, fileId };
+      delete state.byKey[key];
+      state.order = state.order.map((entry) => entry === key ? stableKey : entry);
+      if (state.activeKey === key) state.activeKey = stableKey;
+      if (state.pendingKey === key) state.pendingKey = stableKey;
+    });
+  }
+  key = stableKey;
+  if (reuseLoadedBuffer) return key;
+  const kind = bufferKindFromSourceRead(res);
+  const { text, eol, mixed } = kind !== "text"
+    ? { text: "", eol: defaultEol(), mixed: false }
+    : document ?? normalizeEolForEditor(res.content);
+  const detectedIndent = kind === "text" ? detectIndent(text) : undefined;
+  setFilesStore(projectId, (state) => {
+    const buf = state.byKey[key];
+    if (!buf) return;
+    buf.loading = false;
+    settleBufferPresentation(state, key);
+    buf.fileId = fileId || null;
+    if (document?.workspaceId || res.workspace_id) {
+      buf.workspaceId = document?.workspaceId || res.workspace_id || buf.workspaceId;
     }
-    key = stableKey;
-    if (reuseLoadedBuffer) return key;
-    const kind = bufferKindFromSourceRead(res);
-    const { text, eol, mixed } = kind !== "text"
-      ? { text: "", eol: defaultEol(), mixed: false }
-      : document ?? normalizeEolForEditor(res.content);
-    const detectedIndent = kind === "text" ? detectIndent(text) : undefined;
-    setFilesStore(projectId, produce((state) => {
-      const buf = state.byKey[key];
-      if (!buf) return;
-      buf.loading = false;
-      settleBufferPresentation(state, key);
-      buf.fileId = fileId || null;
-      if (document?.workspaceId || res.workspace_id) {
-        buf.workspaceId = document?.workspaceId || res.workspace_id || buf.workspaceId;
-      }
-      if (document?.branchId !== undefined) {
-        buf.branchId = document.branchId;
-        buf.worktreeId = worktreeIdFromBranchId(document.branchId) ?? buf.worktreeId;
-      }
-      if (document?.checkoutUnavailable !== undefined) {
-        buf.checkoutUnavailable = document.checkoutUnavailable;
-      }
-      buf.deleted = res.deleted;
-      buf.absent = document?.absent === true;
-      buf.sourcePresent = res.deleted == null && !buf.absent && !buf.checkoutUnavailable;
-      if (res.deleted || kind !== "text") {
-        buf.documentId = null;
-        buf.documentRevision = null;
-        buf.condenseContext = false;
-      }
-      buf.loadError = null;
-      buf.kind = kind;
-      buf.mime = res.mime?.trim() || null;
-      buf.language = res.language ? { path: res.path, name: res.language } : undefined;
-      buf.mtime = res.modified_at?.trim() || null;
-      buf.overLimit = res.over_limit;
-      buf.encoding = res.encoding ?? null;
-      buf.writable = res.writable;
-      buf.editorOpening = kind === "text" && !res.over_limit && res.encoding && res.writable !== false && !buf.jobId && !res.deleted
-        ? { status: "opening" } : undefined;
-      buf.unsupportedEncodingDetected = null;
-      buf.content = { state: "source", text, base: text };
-      buf.eol = eol;
-      buf.baseEol = eol;
-      buf.mixedEol = mixed;
-      buf.baseMixedEol = mixed;
-      buf.detectedIndent = detectedIndent;
-      buf.indentOverride = undefined;
-      buf.editorConfig = undefined;
-      buf.baseSha256 = res.sha256?.trim() || null;
-      buf.sizeBytes = res.size_bytes;
-      buf.dirty = document ? buf.dirty || document.dirty : false;
-      buf.editRevision += 1;
-      buf.diverged = false;
-      buf.heldAgentVersionId = null;
-    }));
-    return key;
+    if (document?.branchId !== undefined) {
+      buf.branchId = document.branchId;
+      buf.worktreeId = worktreeIdFromBranchId(document.branchId) ?? buf.worktreeId;
+    }
+    if (document?.checkoutUnavailable !== undefined) {
+      buf.checkoutUnavailable = document.checkoutUnavailable;
+    }
+    buf.deleted = res.deleted;
+    buf.absent = document?.absent === true;
+    buf.sourcePresent = res.deleted == null && !buf.absent && !buf.checkoutUnavailable;
+    if (res.deleted || kind !== "text") {
+      buf.documentId = null;
+      buf.documentRevision = null;
+      buf.condenseContext = false;
+    }
+    buf.loadError = null;
+    buf.kind = kind;
+    buf.mime = res.mime?.trim() || null;
+    buf.language = res.language ? { path: res.path, name: res.language } : undefined;
+    buf.mtime = res.modified_at?.trim() || null;
+    buf.overLimit = res.over_limit;
+    buf.encoding = res.encoding ?? null;
+    buf.writable = res.writable;
+    buf.editorOpening = kind === "text" && !res.over_limit && res.encoding && res.writable !== false && !buf.jobId && !res.deleted
+      ? { status: "opening" } : undefined;
+    buf.unsupportedEncodingDetected = null;
+    buf.content = { state: "source", text, base: text };
+    buf.eol = eol;
+    buf.baseEol = eol;
+    buf.mixedEol = mixed;
+    buf.baseMixedEol = mixed;
+    buf.detectedIndent = detectedIndent;
+    buf.indentOverride = undefined;
+    buf.editorConfig = undefined;
+    buf.baseSha256 = res.sha256?.trim() || null;
+    buf.sizeBytes = res.size_bytes;
+    buf.dirty = document ? buf.dirty || document.dirty : false;
+    buf.editRevision += 1;
+    buf.diverged = false;
+    buf.heldAgentVersionId = null;
   });
+  return key;
 }
 
 /** Apply a 415 unsupported_encoding refusal as an info-card buffer. */
 export function applyFilesBufferUnsupportedEncoding(
   projectId: string, key: FileBufferKey, detected: string,
 ): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (!buf) return;
     buf.loading = false;
@@ -220,34 +216,34 @@ export function applyFilesBufferUnsupportedEncoding(
     buf.editRevision += 1;
     buf.diverged = false;
     buf.heldAgentVersionId = null;
-  }));
+  });
 }
 
 /** Session indent settings leave existing whitespace unchanged. */
 export function setFilesBufferIndentOverride(
   projectId: string, key: FileBufferKey, indent: IndentInfo | undefined,
 ): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (buf) buf.indentOverride = indent;
-  }));
+  });
 }
 
 /** Undefined clears the path's resolved formatting settings. */
 export function setFilesBufferFormatSettings(
   projectId: string, key: FileBufferKey, sources: FormatSources | undefined,
 ): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (!buf) return;
     buf.formatSources = sources;
     buf.editorConfig = sources ? editorConfigPropsFromHost(editorConfigSettings(sources)) : undefined;
-  }));
+  });
 }
 
 /** Select the representation used at the next save; choosing normalizes mixed EOLs. */
 export function setFilesBufferEol(projectId: string, key: FileBufferKey, eol: EolKind): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (!buf || (buf.eol === eol && !buf.mixedEol)) return;
     buf.eol = eol;
@@ -255,24 +251,24 @@ export function setFilesBufferEol(projectId: string, key: FileBufferKey, eol: Eo
     buf.editRevision += 1;
     buf.dirty = bufferIsDirty(buf);
     if (buf.dirty) buf.preview = false;
-  }));
+  });
 }
 
 export function applyFilesBufferLoadError(projectId: string, key: FileBufferKey, message: string): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (!buf) return;
     buf.loading = false;
     buf.condenseContext = false;
     settleBufferPresentation(state, key);
     buf.loadError = message;
-  }));
+  });
 }
 
 export function setFilesBufferDocumentOpening(
   projectId: string, key: FileBufferKey, opening: FileDocumentOpening | undefined,
 ): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buffer = state.byKey[key];
     if (!buffer) return;
     const previous = buffer.editorOpening;
@@ -284,14 +280,14 @@ export function setFilesBufferDocumentOpening(
     buffer.editorOpening = opening;
     if (opening?.editingBlock) buffer.editorEditingBlock = opening.editingBlock;
     else if (opening?.status === "opening") buffer.editorEditingBlock = null;
-  }));
+  });
 }
 
 export function applyFilesBufferDraft(projectId: string, key: FileBufferKey, draft: string): void {
   // The live editor may be ahead of its debounced store write.
   const liveDoc = getFilesEditorViewDoc(projectId, key);
   if (liveDoc != null && liveDoc !== draft) invalidateFilesEditorViewDoc(projectId, key);
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (!buf || buf.kind !== "text") return;
     if (filesBufferText(buf) !== draft) {
@@ -300,7 +296,7 @@ export function applyFilesBufferDraft(projectId: string, key: FileBufferKey, dra
     }
     buf.dirty = bufferIsDirty(buf);
     if (buf.dirty) buf.preview = false;
-  }));
+  });
 }
 
 /** Publishes resident metadata without retaining another text representation. */
@@ -308,7 +304,7 @@ export function applyFilesBufferEditorDocument(
   projectId: string, key: FileBufferKey, document: EditorDocumentContent,
 ): void {
   invalidateFilesEditorViewDoc(projectId, key);
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (!buf || buf.kind !== "text" || buf.deleted) return;
     const changed =
@@ -348,12 +344,12 @@ export function applyFilesBufferEditorDocument(
     if (changed) buf.editRevision += 1;
     buf.dirty = document.dirty;
     if (buf.dirty) buf.preview = false;
-  }));
+  });
 }
 
 /** Marks the buffer dirty before the debounced draft update. */
 export function markFilesBufferTyping(projectId: string, key: FileBufferKey): void {
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (!buf || buf.kind !== "text") return;
     retainEditorDocument(buf);
@@ -362,7 +358,7 @@ export function markFilesBufferTyping(projectId: string, key: FileBufferKey): vo
     if (buf.preview) buf.preview = false;
     buf.dirty = true;
     buf.editRevision += 1;
-  }));
+  });
 }
 
 export function applyFilesBufferSaved(
@@ -373,7 +369,7 @@ export function applyFilesBufferSaved(
   },
 ): void {
   flushFilesDraftSyncFor(projectId, key);
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (!buf || (buf.documentRevision != null && saved.documentRevision < buf.documentRevision)) return;
     const unchangedSinceSave = buf.editRevision === saved.editRevision;
@@ -396,13 +392,13 @@ export function applyFilesBufferSaved(
     buf.heldAgentVersionId = null;
     buf.closeError = null;
     if (buf.preview) buf.preview = false;
-  }));
+  });
 }
 
 export function discardFilesBufferDraft(projectId: string, key: FileBufferKey): void {
   flushFilesDraftSyncFor(projectId, key);
   invalidateFilesEditorViewDoc(projectId, key);
-  setFilesStore(projectId, produce((state) => {
+  setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
     if (!buf) return;
     const changed = filesBufferText(buf) !== filesBufferBase(buf) ||
@@ -415,15 +411,15 @@ export function discardFilesBufferDraft(projectId: string, key: FileBufferKey): 
     buf.diverged = false;
     // History retains the discarded agent edit.
     buf.heldAgentVersionId = null;
-  }));
+  });
 }
 
 export function setFilesBufferCapacityError(projectId: string, key: string, message: string): void {
-  setFilesStore(projectId, produce(state => {
+  setFilesStore(projectId, state => {
     const buffer = state.byKey[key];
     if (!buffer) return;
     buffer.editorEditingBlock = "capacity";
     buffer.loadError = message;
     buffer.loading = false;
-  }));
+  });
 }

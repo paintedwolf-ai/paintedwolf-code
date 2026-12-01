@@ -42,7 +42,7 @@ function SecretValueField(props: {
             class="den-settings-inline-toggle"
             data-testid={`${props.testId}-reveal`}
             aria-label={revealed() ? "Hide value" : "Show value"}
-            aria-pressed={revealed()}
+            aria-pressed={revealed() ? "true" : "false"}
             onClick={() => setRevealed(!revealed())}
           >
             {revealed() ? C.hideValue : C.showValue}

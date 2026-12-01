@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { Show, createSignal } from "solid-js";
+import { Show, createSignal, flush } from "solid-js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { registerComposerAttachmentSink } from "../../chat/composer/add-to-chat.ts";
 import { CHAT_ATTACHMENT_DRAG_TYPE } from "../../chat/composer/chat-attachment-drag.ts";
@@ -67,11 +67,15 @@ describe("chat view attachments", () => {
     const { chat, setSurfaceActive } = mountAttachments();
 
     setSurfaceActive(false);
+    flush();
     fireEvent.dragEnter(chat, fileDrag());
+    flush();
     expect(screen.queryByTestId("overlay")).toBeNull();
 
     setSurfaceActive(true);
+    flush();
     fireEvent.dragEnter(chat, fileDrag());
+    flush();
     expect(screen.getByTestId("overlay")).toBeTruthy();
   });
 

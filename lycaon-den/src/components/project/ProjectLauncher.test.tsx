@@ -1,3 +1,4 @@
+import { createSignal, flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -42,9 +43,9 @@ afterEach(() => {
 });
 
 function pressOverlayKey(init: KeyboardEventInit): void {
-  window.dispatchEvent(
+  flush(() => window.dispatchEvent(
     new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }),
-  );
+  ));
 }
 
 describe("ProjectLauncher", () => {
@@ -97,6 +98,27 @@ describe("ProjectLauncher", () => {
     pressOverlayKey({ key: "ArrowDown", code: "ArrowDown" });
     pressOverlayKey({ key: "Enter", code: "Enter" });
     expect(onSwitch).toHaveBeenCalledWith("p2");
+  });
+
+  it("releases the launcher keyboard handlers while closed or unmounted", () => {
+    const onSwitch = vi.fn();
+    const [open, setOpen] = createSignal(true);
+    const view = render(() => <ProjectLauncher {...baseProps} open={open()} onSwitch={onSwitch} />);
+    pressOverlayKey({ key: "Enter", code: "Enter" });
+    expect(onSwitch).toHaveBeenCalledExactlyOnceWith("p1");
+
+    onSwitch.mockClear();
+    flush(() => setOpen(false));
+    pressOverlayKey({ key: "Enter", code: "Enter" });
+    expect(onSwitch).not.toHaveBeenCalled();
+
+    flush(() => setOpen(true));
+    pressOverlayKey({ key: "Enter", code: "Enter" });
+    expect(onSwitch).toHaveBeenCalledExactlyOnceWith("p1");
+    onSwitch.mockClear();
+    view.unmount();
+    pressOverlayKey({ key: "Enter", code: "Enter" });
+    expect(onSwitch).not.toHaveBeenCalled();
   });
 
   it("jumps to first and last via Home / End", () => {

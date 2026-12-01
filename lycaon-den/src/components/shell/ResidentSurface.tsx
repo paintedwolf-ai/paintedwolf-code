@@ -1,4 +1,5 @@
-import { Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { afterPaint } from "../../ui/surface-reveal.ts";
 import type { ResidentPresence } from "../../ui/resident-surfaces.ts";
@@ -41,13 +42,16 @@ export function ResidentSurface(props: Props) {
     if (parent === "idle" || props.presence === "idle") return "idle";
     return parent === "pending" || props.presence === "pending" ? "pending" : "active";
   });
-  const [root, setRoot] = createSignal<HTMLDivElement | undefined>();
-  const selection = createMemo(() => {
-    const el = root();
+  const [root, setRoot] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
+  let selection: ReturnType<typeof createRetainedWebKitSelection> | undefined;
+  createEffect(root, (el) => {
     if (!el) return;
-    const lifecycle = createRetainedWebKitSelection(el);
-    onCleanup(lifecycle.dispose);
-    return lifecycle;
+    const lifecycle = untrack(() => createRetainedWebKitSelection(el));
+    selection = lifecycle;
+    return () => {
+      lifecycle.dispose();
+      selection = undefined;
+    };
   });
   const preparation = createPreparation();
   const [publishedGeneration, setPublishedGeneration] = createSignal<number>();
@@ -65,48 +69,51 @@ export function ResidentSurface(props: Props) {
     () => presence() !== "idle" && props.payloadAvailable !== false && preparation.ready(),
   );
   const report = { notice: preparation.notice, pending: preparation.pending };
-  usePresentationParticipant(props.surfaceKey, settled, report);
+  usePresentationParticipant(untrack(() => props.surfaceKey), settled, report);
 
-  createEffect(() => {
-    const parent = props.preparation;
-    if (parent) onCleanup(parent.register(props.surfaceKey, settled, report));
+  createEffect(() => [props.preparation, props.surfaceKey] as const, ([parent, key]) => {
+    if (parent) return parent.register(key, settled, report);
   });
 
-  createEffect(() => {
-    const generation = props.generation ?? 0;
-    if (published() || !canPublish()) return;
-    onCleanup(afterPaint(() => {
+  createEffect(() => !published() && canPublish() ? (props.generation ?? 0) : undefined, (generation) => {
+    if (generation === undefined) return;
+    return afterPaint(() => {
       if (!canPublish() || generation !== (props.generation ?? 0)) return;
       setPublishedGeneration(generation);
       props.onReady?.(props.surfaceKey, generation);
-    }));
+    });
   });
 
   const idle = () => presence() === "idle";
   const pending = () => presence() === "pending";
 
   // Idle content that no longer describes the host prepares again instead of returning as it was.
-  createEffect(() => {
-    if (!idle() || !published() || preparation.ready()) return;
+  createEffect(() => idle() && published() && !preparation.ready() ? props.surfaceKey : null, (key) => {
+    if (!key) return;
     setPublishedGeneration(undefined);
-    props.onWithdrawn?.(props.surfaceKey);
+    untrack(() => props.onWithdrawn?.(key));
   });
   const hidden = () => presence() !== "active" || !published();
   const inaccessible = () => hidden() || retained();
   // Regions inside become focusable only once the surface is reachable.
-  createEffect(on(inaccessible, (hidden) => {
-    if (hidden) selection()?.hide();
-    else selection()?.restore();
+  createEffect(inaccessible, (hidden, previous) => {
+    if (hidden === previous) return;
+    untrack(() => {
+      if (hidden) selection?.hide();
+      else selection?.restore();
+    });
     queueMicrotask(noteFocusRegionReachability);
-  }, { defer: true }));
+  }, { defer: true });
 
   // Hidden idle surfaces suspend scrollbar measurement and keep their parked size.
-  createEffect(() => {
-    if (!idle()) return;
-    const el = root();
+  createEffect(() => idle() ? root() : undefined, (el) => {
     if (!el) return;
-    onCleanup(beginScrollMeasureQuiet(el));
-    onCleanup(pinParkedSize(el));
+    const stopQuiet = beginScrollMeasureQuiet(el);
+    const stopPin = pinParkedSize(el);
+    return () => {
+      stopQuiet();
+      stopPin();
+    };
   });
 
   return (
@@ -114,19 +121,18 @@ export function ResidentSurface(props: Props) {
     <ResidentPresenceProvider presence={presence()} interactive={!inaccessible()}>
       <div
         ref={setRoot}
-        class="den-resident-surface den-retained-presentation"
-        classList={{
+        class={["den-resident-surface den-retained-presentation", {
           "den-resident-surface--idle": idle(),
           "den-resident-surface--pending": pending(),
           "den-resident-surface--active": presence() === "active",
-        }}
+        }]}
         data-resident={presence()}
         data-resident-key={props.surfaceKey}
         data-presentation={published() ? "published" : "preparing"}
         data-retained={retainedDimmed() ? "true" : "false"}
         data-presentation-pending={preparation.pending().join(",")}
         data-testid="resident-surface"
-        aria-hidden={inaccessible() ? true : undefined}
+        aria-hidden={inaccessible() ? "true" : undefined}
         inert={inaccessible() ? true : undefined}
       >
         {props.children}

@@ -1,5 +1,6 @@
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
-import { render, screen, waitFor } from "@solidjs/testing-library";
+import { cleanup, render, screen, waitFor } from "@solidjs/testing-library";
 import {
   findController,
   findEverywhereSeed,
@@ -17,6 +18,7 @@ import { useElapsableClock } from "../test/elapse.ts";
 useElapsableClock();
 
 afterEach(() => {
+  cleanup();
   resetFindControllerForTests();
   document.body.replaceChildren();
 });
@@ -55,8 +57,8 @@ describe("worker transcript findable adapter", () => {
     const activity = await screen.findByTestId("worker-activity");
     activity.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     openFind();
-    setFindQuery("WORKER_FIND_NEEDLE");
-    expect(findController.matches().length).toBeGreaterThanOrEqual(1);
+    flush(() => setFindQuery("WORKER_FIND_NEEDLE"));
+    await waitFor(() => expect(findController.matches().length).toBeGreaterThanOrEqual(1));
     expect(document.querySelectorAll(`span[${FIND_MARK_ATTR}="1"]`).length).toBeGreaterThanOrEqual(1);
   });
 

@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
 import { useNow } from "../../time/now.ts";
 import { chromeProps } from "../../styling/ui-chrome.ts";
@@ -12,8 +12,7 @@ export function TranscriptDayChip() {
   const now = useNow("minute", () => day() !== null);
   const calendar = viewerCalendarTimeFormat();
 
-  createEffect(() => {
-    const el = viewport?.stream();
+  createEffect(() => viewport?.stream(), (el) => {
     if (!viewport || !el) {
       setDay(null);
       return;
@@ -21,7 +20,7 @@ export function TranscriptDayChip() {
     let frame: number | undefined;
     const sync = () => {
       frame = undefined;
-      setDay(viewport.readingDay());
+      setDay(untrack(viewport.readingDay));
     };
     const schedule = () => {
       if (frame === undefined) frame = requestAnimationFrame(sync);
@@ -31,24 +30,22 @@ export function TranscriptDayChip() {
     const ro = new ResizeObserver(schedule);
     ro.observe(streamTranscriptEl(el));
     sync();
-    onCleanup(() => {
+    return () => {
       unsubscribe();
       ro.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
-    });
+    };
   });
 
   // Keep the last label while the chip fades out.
   const [shown, setShown] = createSignal<number | null>(null);
-  createEffect(() => {
-    const next = day();
+  createEffect(day, (next) => {
     if (next !== null) setShown(next);
   });
 
   return (
     <div
-      class="den-transcript-day-chip"
-      classList={{ "den-transcript-day-chip--visible": day() !== null }}
+      class={["den-transcript-day-chip", { "den-transcript-day-chip--visible": day() !== null }]}
       data-testid="transcript-day-chip"
       {...chromeProps()}
     >

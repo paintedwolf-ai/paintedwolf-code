@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import type { ItemWindowView } from "./item-windows.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startWindowIdentityPaint } from "./window-identity-paint.ts";
@@ -48,8 +48,7 @@ describe("active tab window identity", () => {
       const root = document.documentElement;
       const color = readWindowPalette(root)!(9);
       await vi.waitFor(() => expect(root.style.getPropertyValue("--den-current-window-caret")).toBe(color.caret));
-      setViews(views().filter(window => window.viewNumber === 9));
-      await new Promise(resolve => setTimeout(resolve, 0));
+      flush(() => setViews(views().filter(window => window.viewNumber === 9)));
       expect(root.style.getPropertyValue("--den-current-window-caret")).toBe(color.caret);
       expect(root.style.getPropertyValue("--den-current-window-selection-strong")).toBe(color.selectionStrong);
       expect(color.caret).not.toBe(readWindowPalette(root)!(0).caret);

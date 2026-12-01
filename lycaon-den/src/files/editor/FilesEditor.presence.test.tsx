@@ -1,7 +1,7 @@
 import { loadedBuffer, editorProps, resetProjectFilesViewTest } from "../components/project-files-view-test-harness.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { render, waitFor } from "@solidjs/testing-library";
-import { batch, createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { EditorView } from "@codemirror/view";
 import { FilesEditor } from "./FilesEditor.tsx";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
@@ -28,12 +28,12 @@ describe("retained file editor attachment", () => {
     expect(b.container.querySelector(".cm-editor")).toBeNull();
 
     for (let cycle = 0; cycle < 3; cycle++) {
-      batch(() => { setLeft("idle"); setRight("pending"); });
+      setLeft("idle"); setRight("pending"); flush();
       await waitFor(() => expect(b.container.querySelector(".cm-editor")).toBe(dom));
       setRight("active");
       expect(editor.state.doc.toString()).toBe("unsaved retained content\n");
       expect(editor.state.selection.main.head).toBe(8);
-      batch(() => { setRight("idle"); setLeft("active"); });
+      setRight("idle"); setLeft("active"); flush();
       await waitFor(() => expect(a.container.querySelector(".cm-editor")).toBe(dom));
       expect(b.container.querySelector(".cm-editor")).toBeNull();
     }

@@ -1,5 +1,5 @@
 import type { ComparisonSnapshot } from "../../api/source-reader.ts";
-import { batch, createEffect, on } from "solid-js";
+import { createEffect, untrack } from "solid-js";
 import type { SourceWalkEffect } from "../../api/types.ts";
 import { type FileBriefingTarget } from "../components/file-briefing-target.ts";
 import { recordInventoryOpen } from "../tree/file-inventory.ts";
@@ -29,7 +29,7 @@ export function createFilesReviewNavigation(options: ReviewNavigationOptions) {
   const { projectId, client, sourceSessionId, filesRoots, rootLabelFor, walkPresentation,
     scrollActiveTabIntoView, setSelectedEntry, selectWalkEffect, activeBuffer, versionForBuffer } = options;
   // Completed Walk selections take focus; refreshes preserve pending file opens.
-  createEffect(on(walkPresentation, (selected) => batch(() => {
+  createEffect(walkPresentation, (selected) => untrack(() => {
     if (!selected) return;
     const { step, comparison } = selected;
     const selection = selected.selectionRevision;
@@ -65,7 +65,7 @@ export function createFilesReviewNavigation(options: ReviewNavigationOptions) {
     const key = fileBufferKey(rootId, path, undefined, effect.file_id);
     const view = walkVersionFromComparison(effect, comparison);
     if (view) setSelectedFileVersion(projectId(), key, view);
-  })));
+  }, false));
 
   // Group files open at their historical version without advancing Walk.
   let walkStepFileOpen = 0;

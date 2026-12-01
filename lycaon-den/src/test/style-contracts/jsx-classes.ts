@@ -50,6 +50,10 @@ export function extractClassHooksFromSource(source: string): string[] {
     }
   }
 
+  for (const site of elementClassSites(scrubbed, true)) {
+    for (const token of site.always) hooks.add(token);
+    for (const token of site.maybe) hooks.add(token);
+  }
   return [...hooks];
 }
 
@@ -183,6 +187,19 @@ function classTokensFromValue(value: string, quoted: boolean): ClassTokens {
     addClassTokens(written, tokens.always);
     return tokens;
   }
+  const trimmed = value.trim();
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    const tokens = emptyClassTokens();
+    for (const item of splitCallArguments(trimmed.slice(1, -1))) {
+      const part = classTokensFromValue(item, false);
+      for (const token of part.always) tokens.always.add(token);
+      for (const token of part.maybe) tokens.maybe.add(token);
+    }
+    return tokens;
+  }
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    return { always: new Set(), maybe: classTokensFromClassList(trimmed) };
+  }
   const call = /^\s*cn\s*\(([\s\S]*)\)\s*$/.exec(value);
   return classTokensFromExpressions(
     call ? splitCallArguments(call[1] ?? "") : [value],
@@ -199,12 +216,13 @@ function classTokensFromClassList(value: string): Set<string> {
 }
 
 /** Class tokens per opening tag, split by whether the element always carries them. */
-export function elementClassSites(source: string): ElementClassSite[] {
+export function elementClassSites(source: string, nativeCollectionsOnly = false): ElementClassSite[] {
   const src = stripDataTestIds(source);
   const sites: ElementClassSite[] = [];
   for (const open of src.matchAll(/<([A-Za-z][A-Za-z0-9_.]*)(?=[\s/>])/g)) {
     const attrs = openingTagAttributes(src, (open.index ?? 0) + open[0].length);
     const klass = jsxAttributeValue(attrs, "class");
+    if (nativeCollectionsOnly && (!klass || klass.quoted || !/^\s*[\[{]/.test(klass.text))) continue;
     const site: ElementClassSite = {
       element: open[1] ?? "",
       ...(klass ? classTokensFromValue(klass.text, klass.quoted) : emptyClassTokens()),

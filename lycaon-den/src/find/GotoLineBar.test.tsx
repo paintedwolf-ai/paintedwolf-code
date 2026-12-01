@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { EditorState } from "@codemirror/state";
@@ -37,6 +38,7 @@ describe("GotoLineBar", () => {
 
     fireEvent.input(input, { target: { value: "1" } });
     fireEvent.click(submit);
+    flush();
 
     expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(1);
     expect(screen.queryByTestId("goto-line-bar")).toBeNull();
@@ -51,6 +53,7 @@ describe("GotoLineBar", () => {
     const input = screen.getByTestId("goto-line-input");
     fireEvent.input(input, { target: { value: "not a line" } });
     fireEvent.keyDown(input, { key: "Enter" });
+    flush();
 
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByRole("status").textContent).toContain(
@@ -68,6 +71,7 @@ describe("GotoLineBar", () => {
     const input = screen.getByTestId("goto-line-input");
     fireEvent.input(input, { target: { value: "2:2" } });
     fireEvent.keyDown(input, { key: "Enter" });
+    flush();
 
     expect(view.state.selection.main.head).toBe(view.state.doc.line(2).from + 1);
     expect(screen.queryByTestId("goto-line-bar")).toBeNull();
@@ -83,6 +87,7 @@ describe("GotoLineBar", () => {
     for (const value of ["0", "2:0", "+2", "50%"] as const) {
       fireEvent.input(input, { target: { value } });
       fireEvent.keyDown(input, { key: "Enter" });
+      flush();
       expect(input.getAttribute("aria-invalid")).toBe("true");
       expect(gotoLineController.isOpen()).toBe(true);
     }
@@ -94,6 +99,7 @@ describe("GotoLineBar", () => {
     render(() => <GotoLineBar />);
     openGotoLine(view);
     openGotoLine(view);
+    flush();
 
     expect(screen.getAllByTestId("goto-line-bar")).toHaveLength(1);
     expect(editorCommandBarPlacement()).toBe("files-editor");

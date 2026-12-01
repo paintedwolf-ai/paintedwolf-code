@@ -1,7 +1,7 @@
+import { snapshot } from "solid-js";
 import { mergeSessionMode, sessionReceivesMode, type SessionModeProjection } from "./session-mode-projection.ts";
-import { unwrap } from "solid-js/store";
 import type { WorkerTranscript } from "../worker/worker-transcript.ts";
-import type { AppStore } from "../../store/app-state-model.ts";
+import type { AppState, AppStore } from "../../store/app-state-model.ts";
 import type {
   SessionChatScope,
   SessionChatSnapshot,
@@ -42,7 +42,7 @@ function foregroundScope(appStore: AppStore): SessionChatScope | null {
 
 /** Cloning detaches entries from store proxies. */
 function cloneStoreValue<T>(value: T): T {
-  return structuredClone(unwrap(value));
+  return structuredClone(snapshot(value));
 }
 
 export function putSessionChatCache(snapshot: SessionChatSnapshot): void {
@@ -99,51 +99,57 @@ export function clearSessionChatCacheForTests(): void {
   clearTranscriptAnnouncementMemory();
 }
 
+type CapturableChatState = Pick<AppState,
+  "currentSession" | "transcriptSessionId" | "transcript" | "transcriptWatermark" |
+  "workers" | "workerTranscripts" | "turnClocks" | "turnLoads" | "queueDraft" |
+  "activeWorkflowRun" | "workflowRuns" | "workflowCatalog" | "blueprints" | "pendingCheckpoints"
+>;
+
 export function captureSessionChatFromStore(
-  appStore: AppStore,
+  { state }: { state: CapturableChatState },
   scope: SessionChatScope,
 ): SessionChatSnapshot | null {
-  const session = appStore.state.currentSession;
+  const session = state.currentSession;
   if (!session) return null;
   const sessionId = session.id?.trim();
   const projectId = session.project_id?.trim();
   if (!sessionId || !projectId) return null;
   if (sessionId !== scope.sessionId || projectId !== scope.projectId) return null;
-  if (appStore.state.transcriptSessionId?.trim() !== sessionId) return null;
+  if (state.transcriptSessionId?.trim() !== sessionId) return null;
 
-  const workers = appStore.state.workers.filter(
+  const workers = state.workers.filter(
     (w) => w.parent_session_id?.trim() === sessionId,
   );
   const workerIds = new Set(workers.map((w) => w.id));
   const workerTranscripts: Record<string, WorkerTranscript> = {};
-  for (const [id, entry] of Object.entries(appStore.state.workerTranscripts)) {
+  for (const [id, entry] of Object.entries(state.workerTranscripts)) {
     if (workerIds.has(id)) {
       workerTranscripts[id] = cloneStoreValue(entry);
     }
   }
 
-  const transcript = cloneStoreValue(appStore.state.transcript);
+  const transcript = cloneStoreValue(state.transcript);
   return {
     scope: { projectId, sessionId },
     touchedAt: Date.now(),
     session: cloneStoreValue(session),
-    queueDraft: appStore.state.queueDraft
-      ? cloneStoreValue(appStore.state.queueDraft)
+    queueDraft: state.queueDraft
+      ? cloneStoreValue(state.queueDraft)
       : undefined,
     transcript,
     messages: materializeTranscriptWindow(transcript),
-    transcriptWatermark: appStore.state.transcriptWatermark,
-    turnClocks: cloneStoreValue(Object.values(appStore.state.turnClocks)),
-    turnLoads: cloneStoreValue(Object.values(appStore.state.turnLoads).flat()),
+    transcriptWatermark: state.transcriptWatermark,
+    turnClocks: cloneStoreValue(Object.values(state.turnClocks)),
+    turnLoads: cloneStoreValue(Object.values(state.turnLoads).flat()),
     workers: cloneStoreValue(workers),
     workerTranscripts,
-    activeWorkflowRun: appStore.state.activeWorkflowRun
-      ? cloneStoreValue(appStore.state.activeWorkflowRun)
+    activeWorkflowRun: state.activeWorkflowRun
+      ? cloneStoreValue(state.activeWorkflowRun)
       : undefined,
-    workflowRuns: cloneStoreValue(appStore.state.workflowRuns),
-    workflowCatalog: cloneStoreValue(appStore.state.workflowCatalog),
-    blueprints: cloneStoreValue(appStore.state.blueprints),
-    pendingCheckpoints: cloneStoreValue(appStore.state.pendingCheckpoints),
+    workflowRuns: cloneStoreValue(state.workflowRuns),
+    workflowCatalog: cloneStoreValue(state.workflowCatalog),
+    blueprints: cloneStoreValue(state.blueprints),
+    pendingCheckpoints: cloneStoreValue(state.pendingCheckpoints),
   };
 }
 

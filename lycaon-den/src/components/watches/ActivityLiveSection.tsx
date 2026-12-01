@@ -118,8 +118,7 @@ export function ActivityLiveSection(props: Props) {
 
     return (
       <li
-        class="flex flex-col gap-den-1-5 rounded-den-sm border border-den-line p-den-2"
-        classList={{ "ml-den-4 bg-den-bg-base": nested }}
+        class={["flex flex-col gap-den-1-5 rounded-den-sm border border-den-line p-den-2", { "ml-den-4 bg-den-bg-base": nested }]}
         data-testid={`activity-agent-watch-${w.handle}`}
       >
         <div class="flex flex-wrap items-start justify-between gap-den-2">
@@ -295,13 +294,12 @@ export function ActivityLiveSection(props: Props) {
 
                 return (
                   <section
-                    class="project-running-group flex flex-col gap-den-2 rounded-den-md border bg-den-bg-surface p-den-3"
-                    classList={{
+                    class={["project-running-group flex flex-col gap-den-2 rounded-den-md border bg-den-bg-surface p-den-3", {
                       "border-den-accent":
                         props.highlightedSessionId === sessionId,
                       "border-den-line":
                         props.highlightedSessionId !== sessionId,
-                    }}
+                    }]}
                     data-testid={`project-running-group-${sessionId}`}
                     aria-label={titleText()}
                   >

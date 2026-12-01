@@ -1,6 +1,5 @@
 /** Retarget every open-file address in one reactive update. */
 
-import { batch } from "solid-js";
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { rekeyFilesEditorHostsUnderPath } from "../editor/files-editor-host.ts";
 import { retargetFilesBufferStoreUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
@@ -27,10 +26,8 @@ export function retargetOpenFilesUnderPath(
       flushFilesDraftSyncFor(projectId, key);
     }
   }
-  batch(() => {
-    rekeyFilesEditorHostsUnderPath(projectId, rootId, fromPath, toPath, toRootId);
-    rekeySessionFidelityUnderPath(rootId, fromPath, toPath, toRootId);
-    retargetFilesBufferStoreUnderPath(projectId, rootId, fromPath, toPath, toRootId);
-    retargetProjectJumpHistory(projectId, rootId, fromPath, toPath, toRootId);
-  });
+  rekeyFilesEditorHostsUnderPath(projectId, rootId, fromPath, toPath, toRootId);
+  rekeySessionFidelityUnderPath(rootId, fromPath, toPath, toRootId);
+  retargetFilesBufferStoreUnderPath(projectId, rootId, fromPath, toPath, toRootId);
+  retargetProjectJumpHistory(projectId, rootId, fromPath, toPath, toRootId);
 }

@@ -2,7 +2,7 @@ import { resetProjectTrustForTests } from "../../settings/security/project-trust
 import { resetOpenFilesSurfaceForTests } from "../../platform/navigation/open-files-surface.ts";
 import type { ProjectRoot } from "../../api/types.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
@@ -160,6 +160,7 @@ describe("ComposerStatusChips preparation", () => {
     expect(chip.querySelector(".den-status-chip__dot")).not.toBeNull();
     expect(chip.hasAttribute("data-tip")).toBe(false);
     fireEvent.click(chip);
+    flush();
     await waitFor(() => expect(screen.getByTestId("cost-summary-lower-bound").textContent).toContain("100 tokens"));
     expect(screen.getByTestId("cost-summary-total-usd").textContent).toBe("$3.10");
     pending.resolve(costDoc("s1", 3.2));
@@ -177,6 +178,7 @@ describe("ComposerStatusChips preparation", () => {
     expect(screen.queryByTestId("status-chip-cost")).toBeNull();
 
     settingsStore.actions.setPricing({ cost_tracking_enabled: true, sources: [], available_sources: [] });
+    flush();
     expect(preparation.pending()).not.toContain("cost-tracking-setting");
     expect(screen.getByTestId("status-chip-cost")).toBeTruthy();
     await waitFor(() => expect(preparation.ready()).toBe(true));
@@ -260,6 +262,7 @@ describe("ComposerStatusChips preparation", () => {
     await waitFor(() => expect(costStore.state.session?.session_id).toBe("s2"));
     expect(chip.textContent).toBe("");
     fireEvent.click(chip);
+    flush();
   });
 
   it("keeps the project chips mounted while the presented chat changes", async () => {
@@ -343,6 +346,7 @@ describe("ComposerStatusChips project trust state", () => {
     const chip = screen.getByTestId("status-chip-trust");
     await waitFor(() => expect(chip.getAttribute("data-state")).toBe("unseen"));
     fireEvent.click(chip);
+    flush();
     fireEvent.click(screen.getByTestId("trust-open-review"));
     await waitFor(() => expect(getProjectTrust).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(chip.getAttribute("data-state")).toBe("unseen"));
@@ -389,6 +393,7 @@ describe("ComposerStatusChips project trust state", () => {
     const chip = screen.getByTestId("status-chip-trust");
     await waitFor(() => expect(chip.getAttribute("data-state")).toBe("unseen"));
     fireEvent.click(chip);
+    flush();
     const markButton = screen.getByTestId("trust-mark-all-trusted");
     expect(markButton.textContent).toBe("Mark all trusted");
     expect(markButton.hasAttribute("disabled")).toBe(false);
@@ -430,6 +435,7 @@ describe("ComposerStatusChips project trust state", () => {
     const chip = screen.getByTestId("status-chip-trust");
     await waitFor(() => expect(chip.getAttribute("data-state")).toBe("seen"));
     fireEvent.click(chip);
+    flush();
     const markButton = screen.getByTestId("trust-mark-all-trusted");
     fireEvent.click(markButton);
     expect(openProjectTrustReview).not.toHaveBeenCalled();
@@ -463,6 +469,7 @@ describe("ComposerStatusChips project trust state", () => {
     await waitFor(() => expect(chip.getAttribute("data-state")).toBe("unavailable"));
     expect(chip.textContent).toBe("Trust unavailable");
     fireEvent.click(chip);
+    flush();
     expect(screen.getByTestId("status-popover-trust").textContent).not.toContain("No unread configuration changes");
   });
 
@@ -475,6 +482,7 @@ describe("ComposerStatusChips project trust state", () => {
     expect(chip.getAttribute("data-state")).toBe("empty");
 
     fireEvent.click(chip);
+    flush();
     expect(screen.getByTestId("status-popover-trust").textContent).toContain(
       "No unread changes.",
     );

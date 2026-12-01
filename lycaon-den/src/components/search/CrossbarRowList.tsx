@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type {
   ContributionSearchResult,
   ContributionSearchSource,
@@ -120,7 +120,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
   });
 
   // End the visible list on a row boundary.
-  let listFrame: HTMLDivElement | undefined;
+  const [listFrame, setListFrame] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
   let listEl: HTMLDivElement | undefined;
   let listContent: HTMLElement | undefined;
   const [listEdges, setListEdges] = createSignal({ top: false, bottom: false });
@@ -135,10 +135,10 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
     );
   };
   const fitListRows = () => {
-    const frame = listFrame;
+    const frame = listFrame();
     const el = listEl;
     const content = listContent;
-    if (!frame || !el || !content) return;
+    if (!frame?.isConnected || !el || !content) return;
     frame.style.maxHeight = "";
     const available = el.clientHeight;
     if (el.scrollHeight > available + 1) {
@@ -147,34 +147,23 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
     }
     syncListEdges();
   };
-  const mountList = (frame: HTMLDivElement) => {
-    listFrame = frame;
-    if (typeof ResizeObserver === "undefined") return;
+  createEffect(() => props.activeSource ? undefined : listFrame(), (frame) => {
+    if (!frame || typeof ResizeObserver === "undefined") return;
     // Refit when the dialog resizes; the frame is the wrap's only in-flow child.
     const observer = new ResizeObserver(fitListRows);
     observer.observe(frame);
-    onCleanup(() => {
-      observer.disconnect();
-      if (listFrame === frame) {
-        listFrame = undefined;
-        listEl = undefined;
-        listContent = undefined;
-      }
-    });
-  };
-  createEffect(() => {
-    listRows();
-    showHitStatusRow();
+    return () => observer.disconnect();
+  });
+  createEffect(() => [listRows(), showHitStatusRow()], () => {
     // Rows land before their geometry does.
     const frame = requestAnimationFrame(fitListRows);
-    onCleanup(() => cancelAnimationFrame(frame));
+    return () => cancelAnimationFrame(frame);
   });
 
-  createEffect(() => {
-    const idx = props.activeIndex;
+  createEffect(() => props.activeIndex, (idx) => {
     if (idx < 0) return;
     queueMicrotask(() => {
-      const activeEl = (listEl ?? props.dialogEl())?.querySelector<HTMLElement>(
+      const activeEl = (listEl?.isConnected ? listEl : props.dialogEl())?.querySelector<HTMLElement>(
         ".den-crossbar__row--active",
       );
       activeEl?.scrollIntoView({ block: "nearest" });
@@ -208,7 +197,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
         data-fade-bottom={listEdges().bottom ? "" : undefined}
       >
         <Scrollport
-          ref={mountList}
+          ref={setListFrame}
           viewportRef={(el) => (listEl = el)}
           contentRef={(el) => (listContent = el)}
           class="den-crossbar__list"
@@ -239,7 +228,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
                           class="den-crossbar__section-more"
                           data-testid={`crossbar-see-all-${more}`}
                           aria-label={`See all ${CROSSBAR_MODE_LABEL[more].toLowerCase()} results`}
-                          tabIndex={-1}
+                          tabindex={-1}
                           onClick={() => props.onEscalateTo(more)}
                         >
                           See all
@@ -266,8 +255,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
                   <li>
                     <button
                       type="button"
-                      class="den-crossbar__row"
-                      classList={{ "den-crossbar__row--active": active() }}
+                      class={["den-crossbar__row", { "den-crossbar__row--active": active() }]}
                       data-testid="crossbar-recent"
                       onMouseEnter={() => props.onSelectIndex(selIdx())}
                       onClick={() => props.onActivateRow(row)}
@@ -287,8 +275,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
                   <li>
                     <button
                       type="button"
-                      class="den-crossbar__row"
-                      classList={{ "den-crossbar__row--active": active() }}
+                      class={["den-crossbar__row", { "den-crossbar__row--active": active() }]}
                       data-testid="crossbar-goto"
                       data-goto-kind={row.target.kind}
                       data-attention={attention()?.class}
@@ -352,8 +339,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
                   <li>
                     <button
                       type="button"
-                      class="den-crossbar__row"
-                      classList={{ "den-crossbar__row--active": active() }}
+                      class={["den-crossbar__row", { "den-crossbar__row--active": active() }]}
                       data-testid="crossbar-inventory-file"
                       onMouseEnter={() => props.onSelectIndex(selIdx())}
                       onClick={() => props.onActivateRow(row)}
@@ -378,8 +364,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
                   <li>
                     <button
                       type="button"
-                      class="den-crossbar__row"
-                      classList={{ "den-crossbar__row--active": active() }}
+                      class={["den-crossbar__row", { "den-crossbar__row--active": active() }]}
                       data-testid="crossbar-symbol"
                       onMouseEnter={() => props.onSelectIndex(selIdx())}
                       onClick={() => props.onActivateRow(row)}
@@ -401,8 +386,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
                   <li>
                     <button
                       type="button"
-                      class="den-crossbar__row"
-                      classList={{ "den-crossbar__row--active": active() }}
+                      class={["den-crossbar__row", { "den-crossbar__row--active": active() }]}
                       data-testid="crossbar-line"
                       onMouseEnter={() => props.onSelectIndex(selIdx())}
                       onClick={() => props.onActivateRow(row)}
@@ -429,8 +413,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
                   <li>
                     <button
                       type="button"
-                      class="den-crossbar__row"
-                      classList={{ "den-crossbar__row--active": active() }}
+                      class={["den-crossbar__row", { "den-crossbar__row--active": active() }]}
                       data-testid="crossbar-revision"
                       onMouseEnter={() => props.onSelectIndex(selIdx())}
                       onClick={() => props.onActivateRow(row)}
@@ -466,8 +449,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
                   <li>
                     <button
                       type="button"
-                      class="den-crossbar__row"
-                      classList={{ "den-crossbar__row--active": active() }}
+                      class={["den-crossbar__row", { "den-crossbar__row--active": active() }]}
                       data-testid={`crossbar-outside-${row.action}`}
                       onMouseEnter={() => props.onSelectIndex(selIdx())}
                       onClick={() => props.onActivateRow(row)}
@@ -491,8 +473,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
                   <li>
                     <button
                       type="button"
-                      class="den-crossbar__row"
-                      classList={{ "den-crossbar__row--active": active() }}
+                      class={["den-crossbar__row", { "den-crossbar__row--active": active() }]}
                       data-testid="crossbar-hit"
                       data-hit-kind={row.hit.hit_kind}
                       onMouseEnter={() => props.onSelectIndex(selIdx())}
@@ -551,8 +532,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
             <div class="den-crossbar__escalate-slot">
               <button
                 type="button"
-                class="den-crossbar__row den-crossbar__row--escalate"
-                classList={{ "den-crossbar__row--active": active() }}
+                class={["den-crossbar__row den-crossbar__row--escalate", { "den-crossbar__row--active": active() }]}
                 data-testid="crossbar-escalate"
                 onMouseEnter={() => props.onSelectIndex(selIdx())}
                 onClick={() => props.onActivateRow(row())}

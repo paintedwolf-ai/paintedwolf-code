@@ -1,10 +1,9 @@
 import {
-  Index,
+  For,
   Show,
   createEffect,
   createMemo,
   createSignal,
-  on,
   onCleanup,
   type Accessor,
 } from "solid-js";
@@ -143,11 +142,8 @@ function MessageActionButton(props: {
   };
 
   createEffect(
-    on(
-      () => props.item().id,
-      () => clearFlash(),
-      { defer: true },
-    ),
+    () => props.item().id,
+    (_, previous) => { if (previous !== undefined) clearFlash(); },
   );
 
   onCleanup(() => {
@@ -175,8 +171,7 @@ function MessageActionButton(props: {
   return (
     <button
       type="button"
-      class="den-msg-actions__btn den-inset-icon-btn"
-      classList={{ "den-msg-actions__btn--danger": props.item().danger === true }}
+      class={["den-msg-actions__btn den-inset-icon-btn", { "den-msg-actions__btn--danger": props.item().danger === true }]}
       data-testid={props.item().testId}
       data-message-action={props.item().id}
       tabindex={props.selected ? 0 : -1}
@@ -208,8 +203,7 @@ export function MessageActions(props: MessageActionsProps) {
   return (
     <Show when={props.actions.length > 0 || validTimestamp() !== undefined}>
       <div
-        class="den-msg-actions"
-        classList={{ "den-msg-actions--start": align() === "start" }}
+        class={["den-msg-actions", { "den-msg-actions--start": align() === "start" }]}
         data-align={align()}
         role="toolbar"
         aria-label="Message actions"
@@ -236,14 +230,14 @@ export function MessageActions(props: MessageActionsProps) {
         <Show when={validTimestamp() !== undefined && props.actions.length > 0}>
           <span class="den-msg-actions__sep" aria-hidden="true" />
         </Show>
-        <Index each={props.actions}>
+        <For each={props.actions} keyed={false}>
           {(item) => (
             <MessageActionButton
               item={item}
               selected={selectedActionId() === item().id}
             />
           )}
-        </Index>
+        </For>
       </div>
     </Show>
   );

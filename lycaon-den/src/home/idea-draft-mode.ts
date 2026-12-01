@@ -1,16 +1,18 @@
-import { createEffect, createSignal, on, type Accessor } from "solid-js";
+import { createEffect, createSignal, untrack, type Accessor } from "solid-js";
 import type { SessionMode } from "../api/types.ts";
 import { chatPrefsReady, defaultSessionModePref } from "../settings/chat/chat-prefs.ts";
 
 export function createHomeIdeaDraftMode(visible: Accessor<boolean>, hasDraft: Accessor<boolean>) {
-  const [mode, setMode] = createSignal<SessionMode | undefined>(chatPrefsReady() ? defaultSessionModePref() : undefined);
+  const [mode, setMode] = createSignal<SessionMode | undefined>(untrack(() =>
+    chatPrefsReady() ? defaultSessionModePref() : undefined,
+  ));
   let picked = false;
 
-  createEffect(on([visible, chatPrefsReady, defaultSessionModePref], ([shown, ready]) => {
-    if (shown && ready && (mode() === undefined || (!picked && !hasDraft()))) {
-      setMode(defaultSessionModePref());
+  createEffect(() => [visible(), chatPrefsReady(), defaultSessionModePref()] as const, ([shown, ready, configured]) => {
+    if (shown && ready && untrack(() => mode() === undefined || (!picked && !hasDraft()))) {
+      setMode(configured);
     }
-  }));
+  });
 
   return {
     mode,

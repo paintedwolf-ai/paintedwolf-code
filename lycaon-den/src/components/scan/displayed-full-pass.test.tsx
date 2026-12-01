@@ -1,4 +1,4 @@
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodeScan, SecurityFullPass, SecurityOverview } from "../../api/types.ts";
 import { FINISHED_PASS_LINGER_MS, createDisplayedFullPass } from "./displayed-full-pass.ts";
@@ -27,6 +27,7 @@ function mount(initial: SecurityOverview | null) {
     dispose = done;
     return createDisplayedFullPass(value, project);
   });
+  flush();
   return { displayed, setValue, setProject, dispose };
 }
 
@@ -46,13 +47,17 @@ describe("createDisplayedFullPass", () => {
     vi.useFakeTimers();
     const { displayed, setValue, dispose } = mount(overview({ running: pass("a1", "running") }));
     vi.advanceTimersByTime(60_000);
+    flush();
     const finished = { ...pass("a1", "complete"), completed_at: "2026-09-10T17:15:58Z" };
     setValue(overview({ last_full: finished }));
+    flush();
     expect(displayed()).toEqual({ pass: finished, live: false });
 
     vi.advanceTimersByTime(FINISHED_PASS_LINGER_MS - 1);
+    flush();
     expect(displayed()?.live).toBe(false);
     vi.advanceTimersByTime(1);
+    flush();
     expect(displayed()).toBeNull();
     dispose();
   });
@@ -62,6 +67,7 @@ describe("createDisplayedFullPass", () => {
     const running = pass("a1", "running");
     const { displayed, setValue, dispose } = mount(overview({ running }));
     setValue(overview({}));
+    flush();
     expect(displayed()).toEqual({ pass: running, live: false });
     dispose();
   });
@@ -71,6 +77,7 @@ describe("createDisplayedFullPass", () => {
     const { displayed, setValue, setProject, dispose } = mount(overview({ running: pass("a1", "running") }));
     setProject("p2");
     setValue(null);
+    flush();
     expect(displayed()).toBeNull();
     dispose();
   });
@@ -80,6 +87,7 @@ describe("createDisplayedFullPass", () => {
     const { displayed, setValue, dispose } = mount(overview({ running: pass("a1", "running") }));
     const next = pass("a2", "pending");
     setValue(overview({ running: next }));
+    flush();
     expect(displayed()).toEqual({ pass: next, live: true });
     dispose();
   });

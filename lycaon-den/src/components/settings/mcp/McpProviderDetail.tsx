@@ -172,7 +172,12 @@ export function McpProviderDetailCard(props: McpProviderDetailCardProps) {
           checked={provider().enabled}
           disabled={busy() || projectCannotEnable(provider())}
           data-testid={`mcp-enable-${provider().id}`}
-          onChange={(e) => props.onToggleEnabled(provider(), e.currentTarget.checked)}
+          onChange={(event) => {
+            const current = provider();
+            const requested = event.currentTarget.checked;
+            event.currentTarget.checked = current.enabled;
+            props.onToggleEnabled(current, requested);
+          }}
         >
           {MCP_SETTINGS_COPY.columnEnabled}
         </DenCheckbox>
@@ -186,9 +191,12 @@ export function McpProviderDetailCard(props: McpProviderDetailCardProps) {
             checked={provider().tool_loading === "always"}
             disabled={busy()}
             data-testid={`mcp-always-load-${provider().id}`}
-            onChange={(e) =>
-              props.onToggleAlwaysLoad(provider(), e.currentTarget.checked)
-            }
+            onChange={(event) => {
+              const current = provider();
+              const requested = event.currentTarget.checked;
+              event.currentTarget.checked = current.tool_loading === "always";
+              props.onToggleAlwaysLoad(current, requested);
+            }}
           >
             {MCP_SETTINGS_COPY.toolLoadingAlways}
           </DenCheckbox>

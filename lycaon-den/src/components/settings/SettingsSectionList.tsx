@@ -28,10 +28,9 @@ export function SettingsSectionList(props: Props) {
               <li {...navRow(index())}>
                 <button
                   type="button"
-                  class="den-shell-nav-sub-link"
-                  classList={{
+                  class={["den-shell-nav-sub-link", {
                     "den-shell-nav-sub-link-active": props.active === item.id,
-                  }}
+                  }]}
                   data-testid={`${props.testidPrefix}-${item.id}`}
                   onClick={() => props.onSelect(item.id)}
                 >

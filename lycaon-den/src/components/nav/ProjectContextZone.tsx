@@ -1,6 +1,6 @@
 import { windowMenuItems } from "../window-menu-items.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
-import { For, Show, createEffect, createMemo, createSignal, onMount, type Accessor } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js";
 import { createContextReorder } from "./context-reorder.ts";
 import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import {
@@ -80,13 +80,23 @@ function ContextSortableRow(props: RowSharedProps & {
   index: Accessor<number>;
   reorder: ReturnType<typeof createContextReorder>;
 }) {
-  let row!: HTMLLIElement;
-  let body!: HTMLDivElement;
-  let grip!: HTMLButtonElement;
-  onMount(() => {
-    const sortable = props.reorder.register(props.id, props.index(), row, body, grip);
-    createEffect(() => { sortable.index = props.index(); });
-  });
+  const [row, setRow] = createSignal<HTMLLIElement>();
+  const [body, setBody] = createSignal<HTMLDivElement>();
+  const [grip, setGrip] = createSignal<HTMLButtonElement>();
+  let registration: ReturnType<typeof props.reorder.register> | undefined;
+  createEffect(
+    () => ({ id: props.id, reorder: props.reorder, row: row(), body: body(), grip: grip() }),
+    ({ id, reorder, row, body, grip }) => {
+      if (!row || !body || !grip) return;
+      const current = reorder.register(id, untrack(() => props.index()), row, body, grip);
+      registration = current;
+      return () => {
+        if (registration === current) registration = undefined;
+        current.dispose();
+      };
+    },
+  );
+  createEffect(() => props.index(), (index) => registration?.setIndex(index));
 
   const dragStyle = () => {
     const height = props.reorder.blockSizeFor(props.id);
@@ -99,19 +109,18 @@ function ContextSortableRow(props: RowSharedProps & {
 
   return (
     <li
-      ref={row}
-      class="project-context-zone__row"
-      classList={{
+      ref={setRow}
+      class={["project-context-zone__row", {
         "project-context-zone__row--dragging": props.reorder.source() === props.id,
         "project-context-zone__row--sorting": props.reorder.source() != null,
-      }}
+      }]}
       style={dragStyle()}
       data-testid={`project-context-row-${props.id}`}
     >
       <ContextNavRowBody
         {...props}
-        bodyRef={(element) => { body = element; }}
-        gripRef={(element) => { grip = element; }}
+        bodyRef={setBody}
+        gripRef={setGrip}
       />
     </li>
   );
@@ -141,20 +150,20 @@ function ContextNavRowBody(
       ? `${meta().label} — open in its own window, bring to front`
       : meta().label;
 
-  onMount(() => {
-    if (props.id === "files") requestFirstTimeTip("files-ai-editor");
+  createEffect(() => props.id, (id) => {
+    if (id === "files") requestFirstTimeTip("files-ai-editor");
   });
 
   return (
     <>
-      <div class="project-context-zone__row-main" ref={props.bodyRef}>
+      <div class="project-context-zone__row-main" ref={(element) => props.bodyRef?.(element)}>
         <Show when={props.customizing}>
           <button
             type="button"
             class="project-context-zone__grip"
             data-testid={`project-context-grip-${props.id}`}
             aria-label={`Reorder ${meta().label}`}
-            ref={props.gripRef}
+            ref={(element) => props.gripRef?.(element)}
             onPointerDown={(event) => {
               if (event.button !== 0) event.stopPropagation();
             }}
@@ -164,13 +173,12 @@ function ContextNavRowBody(
         </Show>
         <button
           type="button"
-          class="project-context-zone__entry"
-          classList={{
+          class={["project-context-zone__entry", {
             "project-context-zone__entry--active":
               !props.customizing && props.entryActive && !props.detached,
             "project-context-zone__entry--detached":
               !props.customizing && props.detached,
-          }}
+          }]}
           data-testid={meta().navTestId}
           data-first-time-tip-anchor={
             props.id === "files" ? "files-ai-editor" : undefined
@@ -350,8 +358,7 @@ export function ProjectContextZone(props: Props) {
 
   return (
     <section
-      class="project-context-zone"
-      classList={{ "project-context-zone--customizing": customizing() }}
+      class={["project-context-zone", { "project-context-zone--customizing": customizing() }]}
       data-testid="project-context-zone"
       aria-label="Project context"
     >
@@ -369,7 +376,7 @@ export function ProjectContextZone(props: Props) {
             data-testid="project-context-views"
             aria-label={`${props.projectViews?.length} open views`}
             aria-haspopup="menu"
-            aria-expanded={projectViewsMenu() != null}
+            aria-expanded={projectViewsMenu() != null ? "true" : "false"}
             onClick={(event) =>
               setProjectViewsMenu({ x: event.clientX, y: event.clientY })
             }

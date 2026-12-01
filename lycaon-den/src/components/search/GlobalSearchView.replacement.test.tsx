@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import {
   setupGlobalSearchViewTests,
@@ -151,12 +152,17 @@ describe("GlobalSearchView", () => {
     const apply = () => screen.getByTestId("search-replace-apply") as HTMLButtonElement;
     await waitFor(() => expect(apply().disabled).toBe(false));
     fireEvent.input(screen.getByTestId("search-replace-input"), { target: { value: "unreviewed" } });
+    flush();
     expect(apply().disabled).toBe(true);
     fireEvent.click(apply());
+    flush();
     expect(replaceApplyMock).not.toHaveBeenCalled();
     await waitFor(() => expect(replacePreviewMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(apply().disabled).toBe(false));
+    // A second click can arrive before the disabled state has published.
     fireEvent.click(apply());
+    fireEvent.click(apply());
+    flush();
     await waitFor(() => expect(replaceApplyMock).toHaveBeenCalledTimes(1));
     expect(replaceApplyMock.mock.calls[0]?.[0]).toMatchObject({ query: "foo", replacement: "unreviewed" });
   });

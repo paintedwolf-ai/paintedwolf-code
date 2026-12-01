@@ -1,7 +1,7 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { ErrorBoundary, Show, createSignal } from "solid-js";
+import { Errored, Show, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetVisualArtifactSessionMemoryForTests } from "../../chat/visual/visual-artifact-reveal.ts";
 import { TranscriptVisualArtifact } from "./TranscriptVisualArtifact.tsx";
@@ -76,9 +76,11 @@ describe("TranscriptVisualArtifact", () => {
 
     const thumb = await readyThumb("Enlarge Login mockup");
     fireEvent.click(thumb);
+    flush();
     expect(screen.getByTestId("transcript-visual-lightbox")).toBeTruthy();
 
     fireEvent.click(assertNamedControl(screen.getByTestId("close-enlarged-visual"), "button"));
+    flush();
     expect(screen.queryByTestId("transcript-visual-lightbox")).toBeNull();
   });
 
@@ -135,7 +137,9 @@ describe("TranscriptVisualArtifact", () => {
     const artifact = screen.getByTestId("transcript-visual-artifact");
     expect(artifact.getAttribute("draggable")).toBe("true");
     fireEvent.contextMenu(artifact);
+    flush();
     fireEvent.click(screen.getByTestId("menu-add-to-chat"));
+    flush();
     expect(addToChat).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "artifact",
@@ -222,6 +226,7 @@ describe("TranscriptVisualArtifact", () => {
       expect(screen.queryByTestId("transcript-visual-artifact")).toBeNull();
     });
     setMounted(true);
+    flush();
 
     await waitFor(() => {
       const el = screen.getByTestId("transcript-visual-artifact");
@@ -261,6 +266,7 @@ describe("TranscriptVisualArtifact", () => {
       expect(screen.queryByTestId("transcript-visual-artifact")).toBeNull();
     });
     setMounted(true);
+    flush();
 
     // Synchronous image mounting preserves row height during remounts.
     const thumb = screen.getByRole("button", { name: "Enlarge Sync shot" });
@@ -344,9 +350,11 @@ describe("TranscriptVisualArtifact", () => {
 
     const thumb = await readyThumb("Enlarge Board");
     fireEvent.click(thumb);
+    flush();
     expect(screen.getByTestId("transcript-visual-lightbox")).toBeTruthy();
 
     fireEvent.keyDown(window, { key: "Escape" });
+    flush();
     expect(screen.queryByTestId("transcript-visual-lightbox")).toBeNull();
   });
 });
@@ -361,7 +369,7 @@ describe("TranscriptVisualArtifact refused fetch", () => {
     });
 
     render(() => (
-      <ErrorBoundary
+      <Errored
         fallback={(err) => {
           stageFailed(err);
           return <p data-testid="stage-boundary">Reload view</p>;
@@ -373,7 +381,7 @@ describe("TranscriptVisualArtifact refused fetch", () => {
           client={client}
           entryKey="visual:art-gone"
         />
-      </ErrorBoundary>
+      </Errored>
     ));
 
     await screen.findByTestId("transcript-visual-error");

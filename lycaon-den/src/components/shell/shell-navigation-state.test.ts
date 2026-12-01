@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createShellNavigationState } from "./shell-navigation-state.ts";
 
@@ -8,10 +8,10 @@ afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
   document.body.replaceChildren();
 });
-function navigationState() {
+function navigationState(activeProjectId = () => "project") {
   return createRoot((dispose) => {
     disposals.push(dispose);
-    return createShellNavigationState(() => "project");
+    return createShellNavigationState(activeProjectId);
   });
 }
 
@@ -47,4 +47,20 @@ describe("shell navigation and focus restoration", () => {
     navigation.toggleLayoutTray();
     expect(navigation.dockTray()).toBeNull();
   });
+  it("drops a routed return on stage exit and invalidates an unfinished project visit", () => {
+    const [project, setProject] = createSignal("project");
+    const navigation = navigationState(project);
+    navigation.routeToStage("files", () => navigation.setNav("files"));
+    flush();
+    expect(navigation.routedReturn()).toEqual({ from: "projects", stage: "files" });
+    navigation.setNav("security");
+    flush();
+    expect(navigation.routedReturn()).toBeNull();
+
+    const attempt = navigation.navigationIntent.begin();
+    expect(attempt.current()).toBe(true);
+    flush(() => setProject("next"));
+    expect(attempt.current()).toBe(false);
+  });
+
 });

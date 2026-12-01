@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SessionMode } from "../../api/types.ts";
 import { captureInitialSessionMode, sessionModeView, setDraftSessionMode } from "../../chat/session/session-mode-state.ts";
@@ -24,7 +24,7 @@ type ModeControlProps = {
 
 function ComposerModeControl(props: ModeControlProps) {
   const visible = () => props.active && props.view.show;
-  const [mounted, setMounted] = createSignal(visible());
+  const [mounted, setMounted] = createSignal(untrack(visible, false));
   const displayedMode = createMemo(() => props.view.upgrade ? "agent" as const : props.view.mode);
   const selection = createMemo(() => ({ sessionId: props.sessionId, mode: displayedMode() }));
   const [settled, setSettled] = createSignal<ReturnType<typeof selection>>();
@@ -37,9 +37,9 @@ function ComposerModeControl(props: ModeControlProps) {
     if (restoreFocus) props.focusInput();
   };
 
-  createEffect(on(
-    [() => props.sessionId, visible, () => props.active, confirmedAgent, () => settled() === selection()],
-    ([sessionId, show, active, confirmed, atRest], previous) => {
+  createEffect(
+    () => [props.sessionId, visible(), props.active, confirmedAgent(), settled() === selection()] as const,
+    ([sessionId, show, active, confirmed, atRest], previous) => untrack(() => {
       if (show) {
         setMounted(true);
         return;
@@ -63,16 +63,16 @@ function ComposerModeControl(props: ModeControlProps) {
         animation.oncancel = remove;
       }, MODE_EXIT_REST_MS);
 
-      onCleanup(() => {
+      return () => {
         clearTimeout(timer);
         if (animation) {
           animation.onfinish = null;
           animation.oncancel = null;
           animation.cancel();
         }
-      });
-    },
-  ));
+      };
+    }, false),
+  );
 
   return (
     <ShowLatest when={mounted() && selection().mode}>
@@ -102,7 +102,11 @@ export function createChatViewMode(
 ) {
   const view = createMemo(() => sessionModeView(appStore, sessionId()));
   createEffect(() => {
-    if (active()) captureInitialSessionMode(appStore, sessionId());
+    if (!active()) return;
+    const mode = view();
+    if (mode.show && !mode.started) return sessionId();
+  }, id => {
+    if (id !== undefined) untrack(() => captureInitialSessionMode(appStore, id), false);
   });
 
   const select = (mode: SessionMode) => {

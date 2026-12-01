@@ -1,4 +1,5 @@
-import { Show, type ComponentProps } from "solid-js";
+import { Show } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { ResidentPortal } from "../../components/primitives/ResidentPortal.tsx";
 import { EditorCommandBar } from "../../find/EditorCommandBar.tsx";
 import { editorCommandBarPlacement } from "../../find/find-controller.ts";

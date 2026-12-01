@@ -1,5 +1,5 @@
 import type { BriefingFailureKind, BriefingSectionFailure, BriefingSummarySection } from "../api/types.ts";
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
 import { BriefingInline, BriefingMark } from "./BriefingSummary.tsx";
 import { briefingCopy } from "./briefing-copy.ts";
 import { SUMMARY_FADE_CLASS, createSummaryFade } from "./summary-fade.ts";
@@ -44,34 +44,35 @@ export function SummaryLine(props: {
   missing?: boolean;
   onRetry?: () => void;
 }) {
-  const held = !props.summary?.text;
-  let section: HTMLDivElement | undefined;
-  let measure: HTMLParagraphElement | undefined;
+  const held = untrack(() => !props.summary?.text);
+  const [section, setSection] = createSignal<HTMLDivElement>();
+  const [measure, setMeasure] = createSignal<HTMLParagraphElement>();
   const [clamped, setClamped] = createSignal(false);
   const [expanded, setExpanded] = createSignal(false);
   // Measure an unclamped copy because the visible text reports only its clipped height.
-  createEffect(() => {
-    if (!props.summary?.text) {
-      setClamped(false);
-      return;
-    }
-    const sectionEl = section;
-    const measureEl = measure;
-    if (!sectionEl || !measureEl || expanded() || typeof ResizeObserver === "undefined") return;
-    const check = () => {
-      const style = getComputedStyle(sectionEl);
-      const lines = Number.parseFloat(style.getPropertyValue("--den-activity-summary-lines")) || 3;
-      const lineHeight = Number.parseFloat(getComputedStyle(measureEl).lineHeight) || 0;
-      setClamped(lineHeight > 0 && measureEl.getBoundingClientRect().height > lines * lineHeight + 1);
-    };
-    const observer = new ResizeObserver(check);
-    observer.observe(measureEl);
-    check();
-    onCleanup(() => observer.disconnect());
-  });
+  createEffect(
+    () => [props.summary?.text, section(), measure(), expanded()] as const,
+    ([text, sectionEl, measureEl, isExpanded]) => {
+      if (!text) {
+        setClamped(false);
+        return;
+      }
+      if (!sectionEl || !measureEl || isExpanded || typeof ResizeObserver === "undefined") return;
+      const check = () => {
+        const style = getComputedStyle(sectionEl);
+        const lines = Number.parseFloat(style.getPropertyValue("--den-activity-summary-lines")) || 3;
+        const lineHeight = Number.parseFloat(getComputedStyle(measureEl).lineHeight) || 0;
+        setClamped(lineHeight > 0 && measureEl.getBoundingClientRect().height > lines * lineHeight + 1);
+      };
+      const observer = new ResizeObserver(check);
+      observer.observe(measureEl);
+      check();
+      return () => observer.disconnect();
+    },
+  );
   return (
     <div
-      ref={(el) => (section = el)}
+      ref={setSection}
       class="den-activity-summary__section"
       data-section={props.id}
       data-failure-kind={props.missing && !props.summary?.text ? props.error?.kind : undefined}
@@ -91,7 +92,7 @@ export function SummaryLine(props: {
             {(text) => <BriefingInline text={text} />}
           </Show>
         </p>
-        <p class="den-activity-summary__measure" aria-hidden="true" ref={(el) => (measure = el)}>
+        <p class="den-activity-summary__measure" aria-hidden="true" ref={setMeasure}>
           <Show when={props.label}>{(label) => <><strong class="den-briefing-summary__label">{label()}:</strong>{" "}</>}</Show><BriefingInline text={props.summary?.text ?? ""} />
         </p>
         <Show when={props.missing && !props.summary?.text}>
@@ -114,7 +115,7 @@ export function ActivitySummary(props: Props) {
   return (
     <div class="den-activity-summary-frame">
       <div class="den-activity-summary" data-testid="activity-summary" data-state={props.state.kind}>
-        <div class="den-activity-summary__sections" classList={{ [SUMMARY_FADE_CLASS]: fade() }}>
+        <div class={["den-activity-summary__sections", { [SUMMARY_FADE_CLASS]: fade() }]}>
           <SummaryLine
             id="intent" label="Intent" summary={props.state.purpose}
             error={props.state.kind !== "pending" ? props.state.purposeError : undefined}

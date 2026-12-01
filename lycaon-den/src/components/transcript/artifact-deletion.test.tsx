@@ -1,3 +1,4 @@
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { assertNamedControl } from "../../test/controls.ts";
@@ -20,6 +21,33 @@ afterEach(() => {
 });
 
 describe("artifact deletion across media lifecycles", () => {
+  it("keeps the video player mounted as its recording target changes", async () => {
+    const firstFetch = vi.fn(async () => new Blob(["first"], { type: "video/mp4" }));
+    const secondFetch = vi.fn(async () => new Blob(["second"], { type: "video/mp4" }));
+    const first = stubClient({ getSessionArtifact: firstFetch });
+    const second = stubClient({ getSessionArtifact: secondFetch });
+    const [client, setClient] = createSignal(first);
+    const [session, setSession] = createSignal<string>();
+    render(() => <TranscriptVisualArtifact
+      artifact={{ id: "recording", mime: "video/mp4", source: "capture" }}
+      sessionId={session()} client={client()} />);
+
+    expect(screen.queryByTestId("live-tool-recording-player")).toBeNull();
+    flush(() => setSession(" first-session "));
+    const player = screen.getByTestId("live-tool-recording-player");
+    await waitFor(() => expect(firstFetch).toHaveBeenCalledWith("first-session", "recording"));
+
+    flush(() => {
+      setClient(second);
+      setSession("second-session");
+    });
+    expect(screen.getByTestId("live-tool-recording-player")).toBe(player);
+    await waitFor(() => expect(secondFetch).toHaveBeenCalledWith("second-session", "recording"));
+
+    flush(() => setSession(undefined));
+    expect(screen.queryByTestId("live-tool-recording-player")).toBeNull();
+  });
+
   it("updates direct recordings, workflow previews and reference chips together", async () => {
     const revoke = vi.spyOn(URL, "revokeObjectURL");
     const client = stubClient({ getSessionArtifact: vi.fn(async () => new Blob(["synthetic"], { type: "video/mp4" })) });
@@ -51,6 +79,7 @@ describe("artifact deletion across media lifecycles", () => {
         artifact={{ id: "deleted-media", mime, source: "capture", caption: "Synthetic media" }}
         sessionId="session" projectId="project" client={client} />);
       const view = mount();
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
       const blob = mime === FILMSTRIP_MIME
         ? zipAsBlob(buildTestFilmstripZip(), mime) : new Blob(["synthetic"], { type: mime });
       if (phase === "loaded") {
@@ -58,16 +87,16 @@ describe("artifact deletion across media lifecycles", () => {
         await waitFor(() => expect(view.container.querySelector("img,video")).not.toBeNull());
         if (mime !== "video/mp4") {
           const image = view.container.querySelector("img");
-          if (image) fireEvent.load(image);
+          if (image) flush(() => fireEvent.load(image));
           const button = view.container.querySelector("button");
-          if (button) fireEvent.click(button);
+          if (button) flush(() => fireEvent.click(button));
           expect(screen.getByRole("dialog")).toBeTruthy();
         }
       }
-      notifyArtifactChanged({ project_id: "project", artifact_id: "unrelated", op: "deleted" });
-      notifyArtifactChanged({ project_id: "project", artifact_id: "deleted-media", op: "written" });
+      flush(() => notifyArtifactChanged({ project_id: "project", artifact_id: "unrelated", op: "deleted" }));
+      flush(() => notifyArtifactChanged({ project_id: "project", artifact_id: "deleted-media", op: "written" }));
       expect(screen.queryByTestId("artifact-tombstone")).toBeNull();
-      notifyArtifactChanged({ project_id: "project", artifact_id: "deleted-media", op: "deleted" });
+      flush(() => notifyArtifactChanged({ project_id: "project", artifact_id: "deleted-media", op: "deleted" }));
       expect(screen.getByTestId("artifact-tombstone")).toBeTruthy();
       expect(view.container.querySelector("img,video")).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();

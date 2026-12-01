@@ -5,12 +5,28 @@ import type { JumpEntry } from "../history/jump-history.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
 
 export type SourceReturn = JumpEntry & { projectId: string };
-const [sourceReturn, setSourceReturn] = createSignal<SourceReturn | null>(null);
-export { sourceReturn };
-export function rememberSourceReturn(entry: SourceReturn): void { setSourceReturn(entry); }
-export function clearSourceReturn(): void { setSourceReturn(null); }
+let currentReturn: SourceReturn | null = null;
+const [returnVersion, bumpReturnVersion] = createSignal(0);
+
+export function sourceReturn(): SourceReturn | null {
+  returnVersion();
+  return currentReturn;
+}
+
+export function rememberSourceReturn(entry: SourceReturn): void {
+  if (currentReturn === entry) return;
+  currentReturn = entry;
+  bumpReturnVersion(value => value + 1);
+}
+
+export function clearSourceReturn(): void {
+  if (!currentReturn) return;
+  currentReturn = null;
+  bumpReturnVersion(value => value + 1);
+}
+
 export async function returnToSource(): Promise<boolean> {
-  const entry = sourceReturn();
+  const entry = currentReturn;
   if (!entry) return false;
   if (revealFilesBuffer(entry.projectId, entry.bufferKey, entry.line)) {
     clearSourceReturn();
@@ -18,7 +34,7 @@ export async function returnToSource(): Promise<boolean> {
   }
   const result = await openSourceLocation({ ...entry, intent: "transient" });
   const opened = result.status === "opened-in-app";
-  if (sourceReturn() !== entry) return false;
+  if (currentReturn !== entry) return false;
   if (opened) clearSourceReturn();
   return opened;
 }

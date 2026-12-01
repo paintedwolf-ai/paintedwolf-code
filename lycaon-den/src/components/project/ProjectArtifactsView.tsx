@@ -6,9 +6,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  on,
-  onCleanup,
-  onMount,
 } from "solid-js";
 import { ResidentPortal } from "../primitives/ResidentPortal.tsx";
 import type { ArtifactListItem, ArtifactListResponse } from "../../api/types.ts";
@@ -65,49 +62,52 @@ const ARTIFACT_SOURCE_OPTIONS = [
 const ARTIFACTS_PAGE_SIZE = 12;
 
 export function ProjectArtifactsView(props: Props) {
-  onMount(() => requestFirstTimeTip("project-artifacts"));
+  createEffect(() => undefined, () => { requestFirstTimeTip("project-artifacts"); });
 
-  const client = () => getLycaonClient() ?? null;
+  const client = () => {
+    props.appStore.state.sidecarStatus;
+    return getLycaonClient() ?? null;
+  };
   const [sourceFilter, setSourceFilter] =
     createSignal<ArtifactSourceFilter>("all");
   const [chatFilter, setChatFilter] = createSignal<ArtifactChatFilter>("all");
   const [lightboxIndex, setLightboxIndex] = createSignal<number | null>(null);
   // Tiles report and clear their own URLs on mount, replacement, and unmount.
-  const [srcById, setSrcById] = createSignal<Record<string, string>>({});
+  const [srcById, setSrcById] = createSignal<Record<string, string>>({}, { ownedWrite: true });
 
   const [pendingDelete, setPendingDelete] =
     createSignal<ArtifactListItem | null>(null);
   const [deleting, setDeleting] = createSignal(false);
   const [deleteError, setDeleteError] = createSignal("");
-  const [pageCursors, setPageCursors] = createSignal<string[]>([""]);
-  const [pageIndex, setPageIndex] = createSignal(0);
+  const filters = createMemo(() => {
+    const projectId = props.projectId.trim();
+    const source = sourceFilter();
+    const chat = chatFilter();
+    return { projectId, source, chat, key: JSON.stringify([projectId, source, chat]) };
+  });
+  const [pagination, setPagination] = createSignal<{ scope: string; cursors: string[]; index: number }>();
+  const currentPage = () => {
+    const page = pagination();
+    return page?.scope === filters().key ? page : undefined;
+  };
+  const pageIndex = () => currentPage()?.index ?? 0;
 
   let galleryEl: HTMLDivElement | undefined;
-  createEffect(
-    on(
-      [sourceFilter, chatFilter, () => props.projectId],
-      () => {
-        setPageCursors([""]);
-        setPageIndex(0);
-        setLightboxIndex(null);
-        if (galleryEl) galleryEl.scrollTop = 0;
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(() => filters().key, () => {
+    setPagination(undefined);
+    setLightboxIndex(null);
+    if (galleryEl) galleryEl.scrollTop = 0;
+  }, { defer: true });
 
-  const fetchArgs = () => ({
-    projectId: props.projectId.trim(),
-    source: sourceFilter(),
-    chat: chatFilter(),
-    cursor: pageCursors()[pageIndex()] ?? "",
-    page: pageIndex(),
-  });
+  const fetchArgs = () => {
+    const { projectId, source, chat } = filters();
+    const page = currentPage();
+    return { projectId, source, chat, cursor: page?.cursors[page.index] ?? "", page: page?.index ?? 0 };
+  };
 
   const artifacts = createSurfaceQuery({
     name: "project-artifacts",
     source: () => {
-      props.appStore.state.sidecarStatus;
       const c = client();
       const args = fetchArgs();
       return c && args.projectId
@@ -148,8 +148,8 @@ export function ProjectArtifactsView(props: Props) {
     const displayed = artifacts.displayed();
     const pid = props.projectId.trim();
     if (!displayed || displayed.source.args.projectId !== pid) return [];
-    return displayed.value.facets?.session_ids ?? previous;
-  }, []);
+    return displayed.value.facets?.session_ids ?? previous ?? [];
+  });
   const chatOptions = createMemo(() => {
     const sessions = retainedSessions();
     const active = chatFilter();
@@ -159,8 +159,8 @@ export function ProjectArtifactsView(props: Props) {
     return sessions;
   });
 
-  const showPage = (index: number) => {
-    setPageIndex(index);
+  const showPage = (scope: string, index: number, cursors: string[]) => {
+    setPagination({ scope, index, cursors });
     setLightboxIndex(null);
     if (galleryEl) galleryEl.scrollTop = 0;
   };
@@ -170,45 +170,37 @@ export function ProjectArtifactsView(props: Props) {
 
   const changePage = (next: number) => {
     const target = Math.max(0, Math.floor(next));
-    if (target < pageIndex()) {
-      showPage(target);
-      return;
-    }
-    if (target === pageIndex() + 1 && hasNextPage()) {
+    const page = currentPage();
+    const index = page?.index ?? 0;
+    const cursors = page?.cursors ?? [""];
+    const scope = filters().key;
+    if (target < index) {
+      showPage(scope, target, cursors);
+    } else if (target === index + 1 && hasNextPage()) {
       const cursor = artifacts.value()?.next_cursor?.trim();
-      if (!cursor) return;
-      setPageCursors((held) => {
-        const cursors = held.slice(0, pageIndex() + 1);
-        cursors[target] = cursor;
-        return cursors;
-      });
-      showPage(target);
+      if (cursor) showPage(scope, target, [...cursors.slice(0, index + 1), cursor]);
     }
   };
 
   createEffect(() => {
     const response = artifacts.value();
     const shown = displayedPage();
-    if (
-      !response ||
-      artifacts.loading() ||
-      shown <= 0 ||
-      shown !== pageIndex() ||
-      (response.artifacts?.length ?? 0) > 0
-    ) {
-      return;
+    const page = currentPage();
+    if (response && page && !artifacts.loading() && shown > 0 && shown === page.index && !response.artifacts?.length) {
+      return { ...page, index: shown - 1, cursors: page.cursors.slice(0, shown) };
     }
-    const previous = shown - 1;
-    setPageCursors((held) => held.slice(0, previous + 1));
-    showPage(previous);
+  }, (page) => {
+    if (page) showPage(page.scope, page.index, page.cursors);
   });
 
   createEffect(() => {
     const idx = lightboxIndex();
     if (idx == null || artifacts.value() === undefined) return;
     const len = items().length;
-    if (len === 0) setLightboxIndex(null);
-    else if (idx >= len) setLightboxIndex(len - 1);
+    if (len === 0) return { index: null };
+    if (idx >= len) return { index: len - 1 };
+  }, (update) => {
+    if (update) setLightboxIndex(update.index);
   });
 
   const setTileSrc = (artifactId: string, src: string | null) => {
@@ -248,8 +240,8 @@ export function ProjectArtifactsView(props: Props) {
     setLightboxIndex(idx + 1);
   };
 
-  createEffect(() => {
-    if (lightboxIndex() == null) return;
+  createEffect(() => lightboxIndex() != null, (open) => {
+    if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (event.key === "Escape") {
@@ -268,7 +260,7 @@ export function ProjectArtifactsView(props: Props) {
       }
     };
     window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   const confirmDelete = async () => {
@@ -307,11 +299,16 @@ export function ProjectArtifactsView(props: Props) {
     props.onRevealInTranscript({ sessionId, anchor });
   };
 
+  const gallery = createMemo(() => {
+    const connection = client();
+    return connection && artifacts.value() !== undefined && items().length > 0 ? { connection } : null;
+  }, { equals: (a, b) => a?.connection === b?.connection });
+
   return (
     <div
       class="project-artifacts-view"
       data-testid="project-artifacts-view"
-      aria-busy={artifacts.coldPending() || artifacts.refreshing()}
+      aria-busy={artifacts.coldPending() || artifacts.refreshing() ? "true" : "false"}
     >
       <BrowseStagePanel
         appStore={props.appStore}
@@ -394,14 +391,10 @@ export function ProjectArtifactsView(props: Props) {
             </p>
           </Show>
           <Show
-            when={
-              artifacts.value() !== undefined && items().length > 0
-                ? client()
-                : null
-            }
+            when={gallery()}
             keyed
           >
-            {(c) => (
+            {({ connection }) => (
               <Scrollport
                 class="den-artifacts-grid"
                 contentClass="den-artifacts-grid__content"
@@ -418,7 +411,7 @@ export function ProjectArtifactsView(props: Props) {
                       index={index()}
                       total={items().length}
                       projectId={props.projectId}
-                      client={c}
+                      client={connection}
                       onOpen={setLightboxIndex}
                       onSrc={setTileSrc}
                       onRequestDelete={(target) => {

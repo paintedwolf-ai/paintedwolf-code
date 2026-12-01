@@ -62,8 +62,7 @@ export function MoveToProjectDialog(props: Props) {
           <label class="den-dialog__label">Destination folder</label>
           <div class="den-dialog__pick">
             <span
-              class="den-dialog__pick-path"
-              classList={{ "den-dialog__pick-path--empty": !folder() }}
+              class={["den-dialog__pick-path", { "den-dialog__pick-path--empty": !folder() }]}
               data-testid="move-project-folder"
             >
               {folder() || "No folder chosen"}

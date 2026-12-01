@@ -13,11 +13,11 @@ import { focusedFilesBufferKey, setFilesActiveBuffer } from "./project-files-buf
 import { projectFilesState } from "./files-buffer-state.ts";
 import {
   flushFilesHotExitToDisk,
-  parseFilesHotExitState,
   restoreFilesHotExitForProject,
   scheduleFilesHotExitPersist,
   syncFilesHotExitFromSnapshot,
 } from "./files-hot-exit.ts";
+import { parseFilesHotExitState } from "./files-hot-exit-parse.ts";
 
 const projectId = "project-hot-exit";
 const roots = [{

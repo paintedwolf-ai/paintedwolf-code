@@ -1,5 +1,5 @@
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
-import { Show, onCleanup, onMount } from "solid-js";
+import { Show, createEffect } from "solid-js";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckbox } from "../primitives/DenCheckbox.tsx";
 import { DenSelect } from "../primitives/DenSelect.tsx";
@@ -28,7 +28,7 @@ function installationStatus(state: NativeUpdateState): string {
 
 export function UpdatePanel(props: UpdatePanelProps) {
   const updates = props.updateService ? createUpdateState(props.updateService) : nativeUpdateState;
-  onMount(() => onCleanup(updates.mount()));
+  createEffect(() => updates, (current) => current.mount());
   const state = updates.state;
   usePresentationParticipant("update-state", () => state() !== null || updates.error() !== null);
   const candidate = () => state()?.candidate;
@@ -55,7 +55,7 @@ export function UpdatePanel(props: UpdatePanelProps) {
               <p class="den-settings-hint" data-testid="updates-package-hint">{state()?.install_source === "homebrew_cask" ? "Checks for updates in the background and tells you when a newer package is available. Updates install through Homebrew, never from inside the app." : nix() ? "Checks upstream releases in the background. The Nix configuration or profile that selected this build controls its version; this check does not change its input or pin." : "Checks upstream releases and local package-source metadata in the background. Your system package manager controls which versions your configured sources can install."}</p>
             </Show>
           </div>
-          <DenCheckbox checked={state()?.automatic_updates_enabled ?? false} disabled={locked()} data-testid="updates-check-enabled" onChange={(event) => { const enabled = event.currentTarget.checked; void updates.run(() => updates.service.setAutomaticUpdatesEnabled(enabled)); }}><span class="sr-only">Automatic updates</span></DenCheckbox>
+          <DenCheckbox checked={updates.automaticUpdatesEnabled()} disabled={locked()} data-testid="updates-check-enabled" onChange={(event) => void updates.setAutomaticUpdatesEnabled(event.currentTarget.checked)}><span class="sr-only">Automatic updates</span></DenCheckbox>
         </div>
         <div class="den-settings-pref-row" {...settingAnchor("release-channel")}>
           <div class="den-settings-pref-copy"><span class="den-settings-pref-label">Release channel</span></div>

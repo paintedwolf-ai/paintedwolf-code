@@ -19,8 +19,16 @@ type Dependencies = Pick<ShellScope, "shell" | "appStore" | "projects" | "recent
 
 export function createShellAttention(props: Dependencies) {
   const { presentedChat, workspaceMounted, conversationShown } = props;
-  // Layout effects populate this after the attention memos initialize.
-  const [readableSession, setReadableSession] = createSignal<string | null>(null);
+  // Shell binds the layout and residency accessors later in its setup.
+  const [layoutMounted, setLayoutMounted] = createSignal(false);
+  createEffect(() => undefined, () => { setLayoutMounted(true); }, { schedule: true });
+  const readableSession = createMemo(() => {
+    if (!layoutMounted()) return null;
+    const chat = presentedChat();
+    return chat && workspaceMounted() && conversationShown() && windowFocused()
+      ? chat.sessionId
+      : null;
+  });
 
   /** Attention scoped to this window. */
   const attentionIndex = () =>
@@ -28,13 +36,15 @@ export function createShellAttention(props: Dependencies) {
 
   /** MRU visits include chats opened only for reading. */
   const mru = createMruTracker();
-
-  createEffect(() => {
-    const fg = props.shell.state.foreground;
-    if (fg) mru.visit(fg.projectId, fg.sessionId);
+  const [visitRevision, setVisitRevision] = createSignal(0);
+  createEffect(() => props.shell.state.foreground, (foreground) => {
+    if (!foreground) return;
+    mru.visit(foreground.projectId, foreground.sessionId);
+    setVisitRevision((revision) => revision + 1);
   });
 
   const recentChatEntries = createMemo(() => {
+    visitRevision();
     const nameById = new Map(
       props.projects.state.projects.map(
         (p) => [p.id, p.name?.trim() || undefined] as const,
@@ -48,17 +58,6 @@ export function createShellAttention(props: Dependencies) {
       projectName: (projectId) => nameById.get(projectId),
       attention: (sessionId) => attention.get(sessionId),
     });
-  });
-
-  // Seen stamps require a presented conversation in a focused window.
-  createEffect(() => {
-    const chat = presentedChat();
-    const readable =
-      chat != null &&
-      workspaceMounted() &&
-      conversationShown() &&
-      windowFocused();
-    setReadableSession(readable && chat ? chat.sessionId : null);
   });
 
   onCleanup(

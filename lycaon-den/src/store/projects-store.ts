@@ -1,4 +1,4 @@
-import { createStore } from "solid-js/store";
+import { createStore, snapshot } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import type { Project, ProjectEvent } from "../api/types.ts";
 import { syncCachedProjectsToDisk } from "../chat/session/session-chat-persist.ts";
@@ -40,10 +40,21 @@ export function createProjectsStore(
   getClient: () => LycaonClient | null,
   sse: SseBus,
 ) {
-  const [state, setState] = createStore<ProjectsStoreState>({
+  const [registryView, setRegistryView] = createStore<ProjectsStoreState>({
     projects: [],
-    registry: unloaded(),
+    registry: unloaded<null>(),
   });
+  // Project events and optimistic edits can arrive in the same JavaScript turn.
+  const state: ProjectsStoreState = {
+    get projects() {
+      void registryView.projects;
+      return snapshot(registryView).projects;
+    },
+    get registry() {
+      void registryView.registry;
+      return snapshot(registryView).registry;
+    },
+  };
   let registryVersion = 0;
   let registryRead: object | undefined;
   let registryClient = getClient();
@@ -76,7 +87,7 @@ export function createProjectsStore(
     registryVersion++;
     const without = state.projects.filter((p) => p.id !== project.id);
     const next = sortRecentFirst([project, ...without]);
-    setState("projects", next);
+    setRegistryView((draft) => { draft.projects = next; });
     if (isLoaded(state.registry)) {
       void syncCachedProjectsToDisk(next).catch(() => undefined);
     }
@@ -87,7 +98,7 @@ export function createProjectsStore(
     holds.delete(id);
     edits.delete(id);
     const next = state.projects.filter((p) => p.id !== id);
-    setState("projects", next);
+    setRegistryView((draft) => { draft.projects = next; });
     if (isLoaded(state.registry)) {
       void syncCachedProjectsToDisk(next).catch(() => undefined);
     }
@@ -98,7 +109,9 @@ export function createProjectsStore(
     async hydrate() {
       const client = getClient();
       if (!client) {
-        setState("registry", loadFailed(new Error("backend not connected"), state.registry));
+        setRegistryView((draft) => {
+          draft.registry = loadFailed(new Error("backend not connected"), draft.registry);
+        });
         return;
       }
       await api.refresh(client).catch(() => undefined);
@@ -127,7 +140,7 @@ export function createProjectsStore(
         } catch (err) {
           if (!isCurrent()) return state.projects;
           if (version !== registryVersion) continue;
-          setState("registry", loadFailed(err, state.registry));
+          setRegistryView((draft) => { draft.registry = loadFailed(err, draft.registry); });
           throw err;
         }
       }
@@ -136,7 +149,11 @@ export function createProjectsStore(
     load(projects: readonly Project[]) {
       registryRead = undefined;
       registryVersion++;
-      setState({ projects: sortRecentFirst(projects.map(withHold)), registry: loaded(null) });
+      const next = sortRecentFirst(projects.map(withHold));
+      setRegistryView((draft) => {
+        draft.projects = next;
+        draft.registry = loaded(null);
+      });
       void syncCachedProjectsToDisk(projects).catch(() => undefined);
     },
     /** Pending edits overlay host updates; the latest edit controls settlement. */
@@ -193,7 +210,7 @@ export function createProjectsStore(
     seedFromSnapshot(cached: readonly CachedProject[]) {
       if (cached.length === 0) return;
       // Cached rows do not settle the registry.
-      setState("projects", sortRecentFirst(cached.map(cachedToProject)));
+      setRegistryView((draft) => { draft.projects = sortRecentFirst(cached.map(cachedToProject)); });
     },
     recentFirst(): Project[] {
       return sortRecentFirst(state.projects);

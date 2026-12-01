@@ -40,15 +40,11 @@ export function VerifyEditor(props: Props) {
 
   let priorTest: string | undefined;
   let priorProject: string | undefined;
-  createEffect(() => {
-    const settings = doc();
+  createEffect(() => ({ settings: doc(), projectId: props.projectId }), ({ settings, projectId }) => {
     if (!settings) return;
-    const projectId = props.projectId;
-    untrack(() => {
-      if (priorProject !== projectId || draft() === priorTest) setDraft(settings.test);
-      priorProject = projectId;
-      priorTest = settings.test;
-    });
+    if (priorProject !== projectId || untrack(draft, false) === priorTest) setDraft(settings.test);
+    priorProject = projectId;
+    priorTest = settings.test;
   });
 
   const save = async (test: string) => {

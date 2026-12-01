@@ -1,8 +1,10 @@
-import { splitProps } from "solid-js";
-import type { JSX } from "solid-js";
+import { omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cn } from "../../shared/cn.ts";
+import { nativeControlAttributes, type WithBooleanAria } from "./native-control-attributes.ts";
 
 type DenInputKind = "default" | "rules";
+type NativeInputProps = JSX.InputHTMLAttributes<HTMLInputElement>;
 
 type Props = {
   kind?: DenInputKind;
@@ -19,7 +21,7 @@ type Props = {
     | "time"
     | "url"
     | "week";
-} & Omit<JSX.InputHTMLAttributes<HTMLInputElement>, "class" | "type">;
+} & Omit<WithBooleanAria<NativeInputProps>, "class" | "type">;
 
 const KIND_CLASS: Record<DenInputKind, string> = {
   default: "den-input",
@@ -27,13 +29,13 @@ const KIND_CLASS: Record<DenInputKind, string> = {
 };
 
 export function DenInput(props: Props) {
-  const [local, rest] = splitProps(props, ["kind", "class", "type"]);
-  const kind = () => local.kind ?? "default";
+  const rest = omit(props, "kind", "class", "type");
+  const kind = () => props.kind ?? "default";
   return (
     <input
-      type={local.type}
-      class={cn(KIND_CLASS[kind()], local.class)}
-      {...rest}
+      type={props.type}
+      class={cn(KIND_CLASS[kind()], props.class)}
+      {...nativeControlAttributes<NativeInputProps>(rest)}
     />
   );
 }

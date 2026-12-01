@@ -1,5 +1,5 @@
 /** Typography settings for interface and code roles. */
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal, untrack } from "solid-js";
 import { DenSelect } from "../../primitives/DenSelect.tsx";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { DenInput } from "../../primitives/DenInput.tsx";
@@ -102,12 +102,12 @@ function FontRow(props: {
   const isCustom = () => !isGuaranteedFont(props.role, selection());
 
   // Keep the custom field open until its value is saved.
-  const [customOpen, setCustomOpen] = createSignal(isCustom());
+  const [customOpen, setCustomOpen] = createSignal(untrack(isCustom));
   const showCustom = () => customOpen() || isCustom();
   const selectValue = () => (showCustom() ? CUSTOM : selection());
 
   // Keep the draft independent from saved preference updates.
-  const [draft, setDraft] = createSignal(isCustom() ? selection() : "");
+  const [draft, setDraft] = createSignal(untrack(() => isCustom() ? selection() : ""));
 
   const description = () => {
     const found = bundled().find((f) => f.family === selection());

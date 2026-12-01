@@ -1,4 +1,4 @@
-import { createEffect, on, untrack } from "solid-js";
+import { createEffect, untrack } from "solid-js";
 import { LycaonApiError } from "../api/http.ts";
 import { engineDown } from "../platform/connection/engine-supervision.ts";
 import { ClientNoticeError } from "./client-notices.ts";
@@ -54,13 +54,11 @@ export function observeSurfaceFailure(
   failure: () => unknown,
   projectId: () => string | undefined,
 ): void {
-  createEffect(
-    on(failure, (value) => {
-      if (!value) return;
-      untrack(() => {
-        const project = projectId();
-        if (project) reportSurfaceFailure(copy, value, project);
-      });
-    }),
-  );
+  createEffect(failure, (value) => {
+    if (!value) return;
+    untrack(() => {
+      const project = projectId();
+      if (project) reportSurfaceFailure(copy, value, project);
+    });
+  }, { schedule: true });
 }

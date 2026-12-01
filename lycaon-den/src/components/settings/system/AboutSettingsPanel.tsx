@@ -1,5 +1,5 @@
 import { createSignal, Show } from "solid-js";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ReportBugDialog } from "../../report-a-bug/ReportBugDialog.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { openThirdPartyNotices } from "../../../platform/desktop/open-third-party-notices.ts";

@@ -80,20 +80,21 @@ describe("surface failures", () => {
 
   it("reports each new failure a component holds and nothing when it clears", async () => {
     const { rows } = setup();
-    await createRoot(async dispose => {
-      try {
-        const [failure, setFailure] = createSignal<string | null>(null);
-        observeSurfaceFailure(COPY, failure, () => "p1");
-        expect(rows()).toEqual([]);
-        setFailure("first");
-        await Promise.resolve();
-        expect(rows()).toHaveLength(1);
-        setFailure(null);
-        await Promise.resolve();
-        expect(rows()[0]?.repeats).toBeUndefined();
-      } finally {
-        dispose();
-      }
+    const [failure, setFailure] = createSignal<string | null>(null);
+    const dispose = createRoot(dispose => {
+      observeSurfaceFailure(COPY, failure, () => "p1");
+      return dispose;
     });
+    try {
+      expect(rows()).toEqual([]);
+      setFailure("first");
+      await Promise.resolve();
+      expect(rows()).toHaveLength(1);
+      setFailure(null);
+      await Promise.resolve();
+      expect(rows()[0]?.repeats).toBeUndefined();
+    } finally {
+      dispose();
+    }
   });
 });

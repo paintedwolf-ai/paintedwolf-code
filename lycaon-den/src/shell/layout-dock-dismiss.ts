@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect } from "solid-js";
 
 /** Outside clicks and keyboard navigation dismiss the Layout tray. */
 export function dismissLayoutDockOnOutsidePress(input: {
@@ -6,8 +6,8 @@ export function dismissLayoutDockOnOutsidePress(input: {
   dock: () => HTMLElement | undefined;
   onDismiss: () => void;
 }): void {
-  createEffect(() => {
-    if (!input.open()) return;
+  createEffect(input.open, (open) => {
+    if (!open) return;
     let keyboardNavigation = false;
     const dismissOutside = (target: EventTarget | null) => {
       if (target instanceof Node && input.dock()?.contains(target)) return;
@@ -27,11 +27,11 @@ export function dismissLayoutDockOnOutsidePress(input: {
     document.addEventListener("focusin", onFocus, true);
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("keyup", onKeyUp, true);
-    onCleanup(() => {
+    return () => {
       document.removeEventListener("pointerdown", onPress, true);
       document.removeEventListener("focusin", onFocus, true);
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("keyup", onKeyUp, true);
-    });
-  });
+    };
+  }, { schedule: true });
 }

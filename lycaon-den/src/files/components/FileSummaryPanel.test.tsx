@@ -9,7 +9,7 @@ import {
 import { assertNamedControl } from "../../test/controls.ts";
 import { registerOpenFilesSurfaceSink, resetOpenFilesSurfaceForTests } from "../../platform/navigation/open-files-surface.ts";
 import { SUMMARY_FADE_CLASS, clearSummaryFades } from "../../briefing/summary-fade.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 
 const briefing: LiveFileBriefing = {
   target_key: "target-1",
@@ -53,9 +53,11 @@ describe("FileSummaryPanel", () => {
     );
     const watching = render(panel);
     setSummary({ ...settled, status: "pending", sections: [settled.sections[0]!] });
+    flush();
     expect(screen.getByTestId("file-summary-summarizing").querySelectorAll('[data-state="waiting"]')).toHaveLength(3);
     expect(screen.queryByTestId("file-summary-sections")).toBeNull();
     setSummary(settled);
+    flush();
     const arrived = screen.getByTestId("file-summary-sections");
     expect(arrived.classList.contains(SUMMARY_FADE_CLASS)).toBe(true);
     expect(arrived.querySelectorAll(`.${SUMMARY_FADE_CLASS}`)).toHaveLength(0);

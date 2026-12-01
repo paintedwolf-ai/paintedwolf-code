@@ -1,6 +1,6 @@
 import { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js";
 import type { ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import type { ChatContentAccess, ChatContentBoundedSnapshot } from "../../chat/transcript/content/chat-content-reader.ts";
 import { CommandReceiptLimitError } from "../../chat/transcript/content/command-receipt-access.ts";
@@ -31,22 +31,22 @@ export function useChatPrettyReader(
     return next?.access === source && next.revision === source.revision() ? next.place : undefined;
   };
   createEffect(() => {
-    const source = access(), layout = target(), pretty = enabled();
-    const revision = source?.revision();
-    const current = untrack(snapshot);
+    const source = access();
+    return { source, layout: target(), pretty: enabled(), revision: source?.revision() };
+  }, ({ source, layout, pretty, revision }) => {
+    const current = untrack(snapshot, false);
     if (current && source && current.revision === revision && source === shownAccess) {
-      const view = untrack(inline);
-      const place = view && inlineReadingPlace(view, untrack(document).content.kind === "command_receipts");
+      const view = untrack(inline, false);
+      const place = view && inlineReadingPlace(view, untrack(document, false).content.kind === "command_receipts");
       handoff = place && { access: source, revision, place };
     } else {
       handoff = undefined;
     }
     shownAccess = undefined;
     setSnapshot(undefined);
-    if (!source || !pretty || !layout) return;
+    if (!source || !pretty || !layout || revision === undefined) return;
     const abort = new AbortController();
-    onCleanup(() => abort.abort());
-    void source.prettySnapshot(abort.signal).then(async result => {
+    void untrack(() => source.prettySnapshot(abort.signal), false).then(async result => {
       if (abort.signal.aborted || !result || "limit" in result || result.revision !== revision) return;
       const doc = Text.of(result.text.split("\n"));
       if (!planHasLayout(doc, prettyPlanFor(doc, layout)) || !redactionSpansFit(result.text, result.spans)) return;
@@ -58,6 +58,7 @@ export function useChatPrettyReader(
     }).catch(cause => {
       if (!abort.signal.aborted && cause instanceof CommandReceiptLimitError) onChanging(cause);
     });
+    return () => abort.abort();
   });
   const restoreInline = (view: EditorView) => {
     const source = access();

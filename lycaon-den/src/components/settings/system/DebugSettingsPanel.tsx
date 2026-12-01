@@ -1,7 +1,7 @@
 import { SettingsSectionSurface } from "../SettingsSectionSurface.tsx";
 import { usePresentationParticipant } from "../../../ui/presentation-context.tsx";
 import { SurfaceDeck } from "../../primitives/SurfaceDeck.tsx";
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import {
   CONFIG_DIR_LABEL,
   CONFIG_DIR_LABEL_DEV,
@@ -58,22 +58,17 @@ export function DebugSettingsPanel(props: Props) {
   const [initialized, setInitialized] = createSignal(false);
   usePresentationParticipant("debug-preferences", () => initialized());
   const [tab, setTab] = createSignal<AdvancedSettingsTab>(
-    props.initialTab ?? DEFAULT_ADVANCED_SETTINGS_TAB,
+    untrack(() => props.initialTab) ?? DEFAULT_ADVANCED_SETTINGS_TAB,
   );
 
-  createEffect(() => {
-    const next = props.initialTab;
+  createEffect(() => props.initialTab, (next) => {
     if (next) setTab(next);
   });
   followSettingRevealTab("debug", setTab);
 
-  createEffect(() => {
-    if (initialized()) return;
-    void (async () => {
-      await loadSharedAppState();
-      syncDebugPrefsFromSnapshot();
-      setInitialized(true);
-    })();
+  void loadSharedAppState().then(() => {
+    syncDebugPrefsFromSnapshot();
+    setInitialized(true);
   });
 
   const verbose = () => verboseModePref();
@@ -90,7 +85,7 @@ export function DebugSettingsPanel(props: Props) {
               type="button"
               role="tab"
               id={`advanced-tab-${t.id}`}
-              aria-selected={tab() === t.id}
+              aria-selected={tab() === t.id ? "true" : "false"}
               aria-controls={`advanced-panel-${t.id}`}
               class="den-underline-tab"
               data-active={tab() === t.id}

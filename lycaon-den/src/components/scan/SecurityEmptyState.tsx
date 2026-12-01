@@ -84,7 +84,7 @@ export function SecurityEmptyState(props: Props) {
       <For each={props.overview?.scanners ?? []}>
         {(scanner) => (
           <>
-            <dt classList={{ "den-scans-scanner-rows__off": !scanner.available }}>
+            <dt class={{ "den-scans-scanner-rows__off": !scanner.available }}>
               {scannerJobLabel(scanner)}
             </dt>
             <dd>{scannerReadinessLine(scanner)}</dd>

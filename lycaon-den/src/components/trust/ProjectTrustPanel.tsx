@@ -1,7 +1,7 @@
 import { loadProjectTrust, openProjectTrust, projectTrustView, saveProjectTrust } from "../../settings/security/project-trust.ts";
 import { showTrustReview } from "./trust-review-navigation.ts";
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
-import { Show, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { useResidentInteractive } from "../../ui/resident-presence-context.tsx";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import { subscribeSourceInvalidation } from "../../files/source/source-invalidation.ts";
@@ -45,6 +45,11 @@ export function ProjectTrustPanel(props: Props) {
   usePresentationParticipant("project-trust", resolved);
   const trust = () => projectTrustView(props.projectId).value;
   const [savingId, setSavingId] = createSignal<TrustSurfaceId | null>(null);
+  let savingSurface: TrustSurfaceId | null = null;
+  const markSaving = (surface: TrustSurfaceId | null) => {
+    savingSurface = surface;
+    setSavingId(surface);
+  };
   const [selectedId, setSelectedId] = createSignal<TrustSurfaceId | null>(null);
   const [error, setError] = createSignal<string | null>(null);
 
@@ -58,7 +63,7 @@ export function ProjectTrustPanel(props: Props) {
       deferredLoad = (deferredLoad ?? false) || captureReview;
       return;
     }
-    if (savingId() !== null) {
+    if (savingSurface !== null) {
       deferredLoad = (deferredLoad ?? false) || captureReview;
       return;
     }
@@ -85,24 +90,24 @@ export function ProjectTrustPanel(props: Props) {
     }
   };
 
-  createEffect(on(() => [props.projectId, props.client], () => {
+  createEffect(() => [props.projectId, props.client] as const, () => {
     epoch++;
     openingEpoch = null;
     deferredLoad = null;
     setResolved(false);
     setSelectedId(null);
-    setSavingId(null);
-    if (live()) void load(interactive());
-  }));
-  createEffect(on(() => [live(), interactive()], () => {
-    if (live()) void load(interactive());
-  }, { defer: true }));
+    markSaving(null);
+    if (untrack(live)) void untrack(() => load(interactive()));
+  });
+  createEffect(() => [live(), interactive()] as const, ([isLive, captureReview], previous) => {
+    if (previous && isLive) void untrack(() => load(captureReview));
+  });
   const sourceRefresh = createBoundedDebouncedAsyncScheduler(async () => {
     if (live()) await load();
   }, SOURCE_REFRESH_IDLE_MS, SOURCE_REFRESH_MAX_WAIT_MS);
-  createEffect(on(() => JSON.stringify(props.projectRoots), () => {
-    if (live()) sourceRefresh.schedule();
-  }, { defer: true }));
+  createEffect(() => JSON.stringify(props.projectRoots), (_roots, previous) => {
+    if (previous !== undefined && untrack(live)) sourceRefresh.schedule();
+  });
   onCleanup(subscribeSourceInvalidation((scope) => {
     if (live() && scope.projectId === props.projectId) sourceRefresh.schedule();
   }));
@@ -137,7 +142,7 @@ export function ProjectTrustPanel(props: Props) {
 
   const setEnabled = async (id: TrustSurfaceId, enabled: boolean) => {
     const mine = ++epoch;
-    setSavingId(id);
+    markSaving(id);
     setError(null);
     try {
       await saveProjectTrust(props.client, props.projectId, {
@@ -150,7 +155,7 @@ export function ProjectTrustPanel(props: Props) {
       setError(err instanceof Error ? err.message : TRUST_COPY.saveError);
     } finally {
       if (mine === epoch) {
-        setSavingId(null);
+        markSaving(null);
         const captureReview = deferredLoad;
         deferredLoad = null;
         if (captureReview !== null && live()) void load(captureReview);

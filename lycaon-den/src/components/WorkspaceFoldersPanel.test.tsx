@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { render, fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import { WorkspaceFoldersPanel } from "./WorkspaceFoldersPanel.tsx";
@@ -71,8 +72,8 @@ describe("WorkspaceFoldersPanel", () => {
       />
     ));
 
-    fireEvent.click(getByTestId("workspace-folder-remove-root-b"));
-    fireEvent.click(getByTestId("workspace-folder-remove-confirm-root-b"));
+    flush(() => fireEvent.click(getByTestId("workspace-folder-remove-root-b")));
+    flush(() => fireEvent.click(getByTestId("workspace-folder-remove-confirm-root-b")));
 
     await waitFor(() => {
       expect(onDetach).toHaveBeenCalledWith("root-b");
@@ -116,7 +117,7 @@ describe("WorkspaceFoldersPanel", () => {
       />
     ));
 
-    fireEvent.click(getByTestId("project-root-rename-trigger-root-b"));
+    flush(() => fireEvent.click(getByTestId("project-root-rename-trigger-root-b")));
     const input = getByTestId("project-root-rename-input");
     fireEvent.input(input, { target: { value: "docs" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -141,7 +142,7 @@ describe("WorkspaceFoldersPanel", () => {
       />
     ));
 
-    fireEvent.click(getByTestId("project-root-rename-trigger-root-a"));
+    flush(() => fireEvent.click(getByTestId("project-root-rename-trigger-root-a")));
     const input = getByTestId("project-root-rename-input");
     fireEvent.input(input, { target: { value: "   " } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -169,11 +170,11 @@ describe("WorkspaceFoldersPanel", () => {
       />
     ));
 
-    fireEvent.contextMenu(getByTestId("workspace-folder-row-root-a"));
+    flush(() => fireEvent.contextMenu(getByTestId("workspace-folder-row-root-a")));
     expect(screen.getByTestId("context-menu")).toBeTruthy();
     expect(screen.getByTestId("project-root-menu-rename-root-a")).toBeTruthy();
     expect(screen.getByTestId("open-in-menu")).toBeTruthy();
     expect(screen.getByTestId("path-menu-copy-path")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("project-root-menu-remove-root-a"));
+    flush(() => fireEvent.click(screen.getByTestId("project-root-menu-remove-root-a")));
   });
 });

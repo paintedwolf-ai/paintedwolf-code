@@ -5,7 +5,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
-import solid from "vite-plugin-solid";
+import solid from "@solidjs/vite-plugin";
 import { harnessRuntimePaths } from "./vite.runtime-paths.ts";
 import { webviewCssTargets } from "./vite.webview-targets.ts";
 import { transcriptLayoutPlugin } from "./vite.transcript-layout.ts";
@@ -67,7 +67,9 @@ export default defineConfig(() => {
     cacheDir: runtime.cacheDir,
 
     optimizeDeps: {
-      include: ["marked", "isomorphic-dompurify"],
+      // A frozen page cannot recover from Vite replacing its optimized modules.
+      noDiscovery: frozen,
+      include: frozen ? ["marked", "isomorphic-dompurify", "semver"] : ["marked", "isomorphic-dompurify"],
     },
 
     server: {

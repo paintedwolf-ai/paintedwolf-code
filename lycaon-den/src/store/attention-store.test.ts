@@ -1,3 +1,4 @@
+import { createEffect, createRoot, flush } from "solid-js";
 import { stubClient } from "../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { AttentionRow, AttentionView } from "../api/types.ts";
@@ -51,6 +52,48 @@ describe("attention store", () => {
     expect(store.state.rows).toHaveLength(2);
     expect(store.index().get("b")?.session_id).toBe("b");
     expect(store.state.loaded).toBe(true);
+  });
+
+  it("publishes complete snapshots while keeping immediate reads and index identity", () => {
+    const { bus, emit } = busWith();
+    const store = createAttentionStore(() => null, bus);
+    const observed = vi.fn();
+    const dispose = createRoot(close => {
+      createEffect(
+        () => ({ loaded: store.state.loaded, index: store.index() }),
+        (view) => { observed(view); },
+      );
+      return close;
+    });
+    try {
+      flush();
+      expect(observed).toHaveBeenCalledWith({ loaded: false, index: store.index() });
+      emit({ rows: [row({ session_id: "removed" }), row({ session_id: "kept" })] });
+      expect(store.state.loaded).toBe(true);
+      expect(store.index().has("removed")).toBe(true);
+      const kept = store.index().get("kept");
+      store.dropSession("removed");
+      const updated = store.index();
+      expect(updated.has("removed")).toBe(false);
+      expect(updated.get("kept")).toBe(kept);
+      expect(store.index()).toBe(updated);
+      flush();
+      expect(observed).toHaveBeenCalledTimes(2);
+      expect(observed).toHaveBeenLastCalledWith({ loaded: true, index: updated });
+
+      store.clear();
+      expect(store.state.loaded).toBe(false);
+      expect(store.index().size).toBe(0);
+      flush();
+      expect(observed).toHaveBeenCalledTimes(3);
+      expect(observed).toHaveBeenLastCalledWith({ loaded: false, index: store.index() });
+    } finally {
+      dispose();
+    }
+
+    emit({ rows: [row()] });
+    flush();
+    expect(observed).toHaveBeenCalledTimes(3);
   });
 
   // The host ships the whole view every time, so a later event must replace

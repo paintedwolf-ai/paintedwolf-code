@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { zipAsBlob } from "../../chat/visual/filmstrip-zip.fixture.ts";
@@ -40,9 +41,12 @@ describe("TranscriptVisualArtifact timeline", () => {
     renderTimeline();
     const scrubber = await screen.findByTestId("transcript-visual-timeline-scrubber");
     fireEvent.keyDown(scrubber, { key: "ArrowRight" });
+    flush();
     fireEvent.keyDown(scrubber, { key: "ArrowRight" });
+    flush();
     expect((scrubber as HTMLInputElement).value).toBe("900");
     fireEvent.keyDown(scrubber, { key: "End" });
+    flush();
     expect((scrubber as HTMLInputElement).value).toBe("1500");
   });
 
@@ -50,6 +54,7 @@ describe("TranscriptVisualArtifact timeline", () => {
     renderTimeline();
     const shift = await screen.findByRole("button", { name: "Layout shift 0.180 at 0.90s" });
     fireEvent.click(shift);
+    flush();
     const scrubber = screen.getByTestId("transcript-visual-timeline-scrubber") as HTMLInputElement;
     expect(scrubber.value).toBe("900");
     expect(
@@ -60,6 +65,7 @@ describe("TranscriptVisualArtifact timeline", () => {
     expect(facts).toContain("Unexpected layout shift 0.180 (1)");
     expect(facts).toContain("1 failed request");
     fireEvent.click(screen.getByRole("button", { name: "Stable from 0.90s, show 0.90s" }));
+    flush();
     expect(scrubber.value).toBe("900");
   });
 

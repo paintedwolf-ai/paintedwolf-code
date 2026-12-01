@@ -1,5 +1,6 @@
 import { render } from "@solidjs/testing-library";
-import { createEffect, createSignal, type ComponentProps } from "solid-js";
+import { createEffect, createMemo, createSignal, flush } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { describe, expect, it, vi } from "vitest";
 import { WorkspaceOverlays } from "./WorkspaceOverlays.tsx";
 import { createShellSearchState } from "./shell-search-state.ts";
@@ -16,12 +17,12 @@ const seams = vi.hoisted(() => ({
   help: null as unknown as ComponentProps<typeof ShortcutHelpOverlay>, diff: null as unknown as ComponentProps<typeof DiffViewerDrawer>,
   focus: vi.fn(async () => undefined), close: vi.fn(async () => undefined),
 }));
-vi.mock("../project/ProjectLauncher.tsx", () => ({ ProjectLauncher: (p: typeof seams.launcher) => { createEffect(() => { seams.launcher = { ...p }; }); return null; } }));
-vi.mock("../search/Crossbar.tsx", () => ({ Crossbar: (p: typeof seams.crossbar) => { createEffect(() => { seams.crossbar = { ...p }; }); return null; } }));
-vi.mock("./RecentChatSwitcher.tsx", () => ({ RecentChatSwitcher: (p: typeof seams.recent) => { createEffect(() => { seams.recent = { ...p }; }); return null; } }));
-vi.mock("./PeerViewSwitcher.tsx", () => ({ PeerViewSwitcher: (p: typeof seams.peers) => { createEffect(() => { seams.peers = { ...p }; }); return null; } }));
-vi.mock("../shortcuts/ShortcutHelpOverlay.tsx", () => ({ ShortcutHelpOverlay: (p: typeof seams.help) => { createEffect(() => { seams.help = { ...p }; }); return null; } }));
-vi.mock("../source/diff/DiffViewerDrawer.tsx", () => ({ DiffViewerDrawer: (p: typeof seams.diff) => { createEffect(() => { seams.diff = { ...p }; }); return null; } }));
+vi.mock("../project/ProjectLauncher.tsx", () => ({ ProjectLauncher: (p: typeof seams.launcher) => { createEffect(() => ({ ...p }), (next) => { seams.launcher = next; }); return null; } }));
+vi.mock("../search/Crossbar.tsx", () => ({ Crossbar: (p: typeof seams.crossbar) => { createEffect(() => ({ ...p }), (next) => { seams.crossbar = next; }); return null; } }));
+vi.mock("./RecentChatSwitcher.tsx", () => ({ RecentChatSwitcher: (p: typeof seams.recent) => { createEffect(() => ({ ...p }), (next) => { seams.recent = next; }); return null; } }));
+vi.mock("./PeerViewSwitcher.tsx", () => ({ PeerViewSwitcher: (p: typeof seams.peers) => { createEffect(() => ({ ...p }), (next) => { seams.peers = next; }); return null; } }));
+vi.mock("../shortcuts/ShortcutHelpOverlay.tsx", () => ({ ShortcutHelpOverlay: (p: typeof seams.help) => { createEffect(() => ({ ...p }), (next) => { seams.help = next; }); return null; } }));
+vi.mock("../source/diff/DiffViewerDrawer.tsx", () => ({ DiffViewerDrawer: (p: typeof seams.diff) => { createEffect(() => ({ ...p }), (next) => { seams.diff = next; }); return null; } }));
 vi.mock("../first-time-tips/FirstTimeTipsLayer.tsx", () => ({ FirstTimeTipsLayer: () => null }));
 vi.mock("../../find/EditorCommandBar.tsx", () => ({ EditorCommandBar: () => <div>Find</div> }));
 vi.mock("../../find/find-controller.ts", () => ({ editorCommandBarPlacement: () => "shell" }));
@@ -42,11 +43,16 @@ function mountOverlays() {
   const routes = { openProject: vi.fn(), newProject: vi.fn(), goHome: vi.fn(), setHomeSection: vi.fn(),
     navigateFromCrossbarGoto: vi.fn(), navigateFromSearch: vi.fn(async () => undefined),
     proposeFolderAsProject: vi.fn(async () => undefined), openKeyboardSettings: vi.fn() };
+  type OverlayProps = ComponentProps<typeof WorkspaceOverlays>;
+  const crossbarActions = createMemo<ReturnType<OverlayProps["crossbarActions"]>>(() => ({ phase: "ready", commands: [] }));
+  const recentChatEntries = createMemo<ReturnType<OverlayProps["recentChatEntries"]>>(() => []);
+  const focusedPeerViews = createMemo<ReturnType<OverlayProps["focusedPeerViews"]>>(() => []);
   render(() => <WorkspaceOverlays shell={{ state: { activeProjectId: "project" } } as never}
     appStore={{ state: { currentSession: { id: "session", project_id: "project" } } } as never}
     projects={{ summaries: () => [], byId: () => ({ roots: [{ id: "root", path: "/garden", is_primary: true }] }) } as never}
     launcherOpen={launcherOpen} setLauncherOpen={setLauncherOpen} helpOpen={helpOpen} setHelpOpen={setHelpOpen} search={search}
-    crossbarGotoTargets={() => []} crossbarActions={() => ({ phase: "ready", commands: [] })} recentChatEntries={() => []} focusedPeerViews={() => []}
+    crossbarGotoTargets={() => []} crossbarActions={crossbarActions}
+    recentChatEntries={recentChatEntries} focusedPeerViews={focusedPeerViews}
     recentSwitcherRef={vi.fn()} peerViewSwitcherRef={vi.fn()} navSlotWidthCss={() => "240px"} {...routes} />);
   return { launcherOpen, helpOpen, nav, search, routes };
 }
@@ -58,7 +64,7 @@ describe("workspace overlays", () => {
     expect(seams.crossbar.open).toBe(false);
 
     // Opening the Crossbar takes the launcher's place.
-    search.openCrossbar({ originProjectId: "project", seed: "needle" });
+    flush(() => search.openCrossbar({ originProjectId: "project", seed: "needle" }));
     expect(launcherOpen()).toBe(false);
     expect(seams.launcher.open).toBe(false);
     expect(seams.crossbar.open).toBe(true);
@@ -66,19 +72,19 @@ describe("workspace overlays", () => {
     expect(seams.crossbar.originSessionId).toBe("session");
     expect(seams.crossbar.projectRoots).toEqual([{ id: "root", path: "/garden", is_primary: true }]);
 
-    seams.crossbar.onClose();
+    flush(seams.crossbar.onClose);
     expect(search.crossbarOpen()).toBe(false);
     expect(seams.crossbar.open).toBe(false);
 
-    seams.help.onClose();
+    flush(seams.help.onClose);
     expect(helpOpen()).toBe(false);
     expect(seams.help.open).toBe(false);
   });
 
   it("escalates a Crossbar query into full search with the same origin", () => {
     const { nav, search } = mountOverlays();
-    search.openCrossbar({ originProjectId: "project", seed: "needle" });
-    seams.crossbar.onEscalate?.({ originProjectId: "project", query: "needle", mode: "evidence" });
+    flush(() => search.openCrossbar({ originProjectId: "project", seed: "needle" }));
+    flush(() => seams.crossbar.onEscalate?.({ originProjectId: "project", query: "needle", mode: "evidence" }));
     expect(nav()).toBe("search");
     expect(search.searchArgs()).toMatchObject({ originProjectId: "project", seed: crossbarServerQuery("needle", "evidence") });
   });

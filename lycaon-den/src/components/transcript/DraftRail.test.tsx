@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { stubClient } from "../../test/client-fixture.ts";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { cleanup, render, screen } from "@solidjs/testing-library";
@@ -27,6 +28,7 @@ function mockClient(
 function expandRail() {
   const toggle = screen.getByTestId("draft-rail-toggle");
   toggle.click();
+  flush();
 }
 
 describe("DraftRail", () => {

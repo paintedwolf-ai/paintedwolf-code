@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { WorkspaceOpeningVeil } from "./WorkspaceOpeningVeil.tsx";
 
@@ -11,7 +11,7 @@ describe("WorkspaceOpeningVeil", () => {
   it.each([false, true])("covers the rail while project content prepares (mirrored: %s)", (mirrored) => {
     render(() => <>
       <style>{stageStyles}</style>
-      <div classList={{ "den-shell--orientation-mirrored": mirrored }} style={{ "--den-nav-slot-width": "252px" }}>
+      <div class={{ "den-shell--orientation-mirrored": mirrored }} style={{ "--den-nav-slot-width": "252px" }}>
         <WorkspaceOpeningVeil visible><p>Opening workspace…</p></WorkspaceOpeningVeil>
       </div>
     </>);
@@ -40,13 +40,15 @@ describe("WorkspaceOpeningVeil", () => {
     const veil = screen.getByTestId("shell-workspace-veil");
     expect(veil.parentElement).toBe(shell);
     expect(veil.classList.contains("den-shell-workspace-veil--hidden")).toBe(false);
+    expect(veil.hasAttribute("inert")).toBe(false);
     expect(screen.getByTestId("project-rail")).toBeTruthy();
     expect(screen.getByTestId("workspace-columns")).toBeTruthy();
 
     setVisible(false);
+    flush();
     expect(screen.getByTestId("shell-workspace-veil")).toBe(veil);
     expect(veil.classList.contains("den-shell-workspace-veil--hidden")).toBe(true);
     expect(veil.getAttribute("aria-hidden")).toBe("true");
-    expect(veil.inert).toBe(true);
+    expect(veil.hasAttribute("inert")).toBe(true);
   });
 });

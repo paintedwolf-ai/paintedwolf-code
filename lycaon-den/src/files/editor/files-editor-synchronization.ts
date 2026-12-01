@@ -1,7 +1,7 @@
 import { createFileDocumentMetadata } from "../documents/files-document-metadata.ts";
-import { onCleanup, onMount } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import { configureEditorDocuments, evictEditorDocument, subscribeEditorDocuments } from "../documents/editor-document.ts";
+import { connectFilesEditorDocuments, evictEditorDocument, subscribeEditorDocuments } from "../documents/editor-document.ts";
 import { dropFilesEditorHandlers } from "./files-editor-host.ts";
 import { createFilesDocumentOpening } from "../documents/files-document-opening.ts";
 import { setFilesEditorSecretScreen } from "./files-editor-secret-screen.ts";
@@ -9,13 +9,7 @@ import { applyFilesBufferEditorDocument, markFilesBufferLoading } from "../docum
 import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { fileBufferKey } from "../components/project-files-model.ts";
 
-export function connectFilesEditorDocuments(projectId: string, client: () => LycaonClient | null,
-  sessionId: () => string | undefined, workspaceId?: () => string): () => void {
-  return configureEditorDocuments(projectId, client, sessionId, {
-    get: (key) => projectFilesState(projectId).byKey[key],
-    all: () => Object.values(projectFilesState(projectId).byKey),
-  }, workspaceId);
-}
+export { connectFilesEditorDocuments };
 
 export function createFilesEditorSynchronization(options: {
   projectId: string; client: () => LycaonClient | null; sessionId: () => string | undefined; workspaceId?: () => string; workspaceSettled?: () => boolean; reachable?: () => boolean; onUpdated: () => void;
@@ -24,10 +18,9 @@ export function createFilesEditorSynchronization(options: {
   const { projectId } = options;
   createFileDocumentMetadata(projectId, options.client, options.reachable);
   onCleanup(connectFilesEditorDocuments(projectId, options.client, options.sessionId, options.workspaceId));
-  let retry: ((key: string) => void) | undefined;
-  onMount(() => {
-    retry = createFilesDocumentOpening(options);
-    const stop = subscribeEditorDocuments((document) => {
+  const retry = createFilesDocumentOpening(options);
+  createEffect(() => undefined, () =>
+    subscribeEditorDocuments((document) => {
       if (document.projectId !== projectId) return;
       if (options.workspaceSettled && !options.workspaceSettled()) return;
       const key = fileBufferKey(document.rootId, document.path, undefined, document.fileId);
@@ -45,8 +38,7 @@ export function createFilesEditorSynchronization(options: {
           markFilesBufferLoading(projectId, key);
         }).catch(() => undefined);
       }
-    });
-    onCleanup(stop);
-  });
-  return (key) => retry?.(key);
+    }),
+  );
+  return retry;
 }

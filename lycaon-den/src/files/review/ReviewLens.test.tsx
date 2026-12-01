@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { sourceEffectFixture } from "../source/source-effect-fixture.ts";
 import { stubFilesClient as stubClient, type FileClientStubs } from "../../test/source-client-fixture.ts";
@@ -567,6 +568,7 @@ describe("ReviewLens", () => {
 
     const rows = await screen.findAllByTestId("changes-row-file");
     fireEvent.click(rows[0]!);
+    flush();
     expect(rows[0]!.classList.contains("den-review-row--open")).toBe(true);
 
     await enterWalk("p1", client, "s1");
@@ -670,7 +672,9 @@ describe("ReviewLens", () => {
     ));
 
     fireEvent.click((await screen.findAllByTestId("changes-row-file"))[0]!);
+    flush();
     fireEvent.click(screen.getByTestId("changes-row-steps-toggle"));
+    flush();
     const steps = screen.getAllByTestId("changes-step");
     fireEvent.click(steps[0]!);
 
@@ -710,6 +714,7 @@ describe("ReviewLens", () => {
           readComparison: compare, completeProjectSourcePresentation: complete,
         })} onOpenFile={open} onViewReviewed={reviewed} />);
       fireEvent.click(await screen.findByTestId("changes-row-file"));
+      flush();
       expect(open).toHaveBeenCalledWith("r1", "src/seen.ts", undefined, seenFile.file_id);
       expect(compare).not.toHaveBeenCalled();
       expect(screen.queryByTestId("changes-row-revert")).toBeNull();
@@ -730,6 +735,7 @@ describe("ReviewLens", () => {
           readComparison: vi.fn().mockRejectedValue(new Error("offline")),
         })} onOpenFile={vi.fn()} onViewReviewed={reviewed} />);
       fireEvent.click(await screen.findByTestId("changes-row-file"));
+      flush();
       fireEvent.click(assertNamedControl(screen.getByTestId("changes-row-view-reviewed"), "button"));
       await waitFor(() => expect(noticeRows()).toMatchObject([
         { code: "files_reviewed_unavailable", message: "Couldn’t load reviewed changes for seen.ts." },

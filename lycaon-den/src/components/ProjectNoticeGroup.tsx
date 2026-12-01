@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { AppNotice } from "../notices/notice-model.ts";
 import { noticeActions } from "../notices/notice-actions.ts";
 import { NOTICE_LIST_CAP, andNMore } from "../notices/notice-rollup.ts";

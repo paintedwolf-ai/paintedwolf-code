@@ -324,7 +324,7 @@ describe("GlobalSearchView", () => {
     await waitFor(() => expect(searchMock).toHaveBeenCalledTimes(2));
     const boundary = screen.getByTestId("search-stage-boundary");
     expect(boundary.dataset.retained).toBe("true");
-    expect(boundary.inert).toBe(true);
+    expect(boundary.hasAttribute("inert")).toBe(true);
     expect(await screen.findByTestId("search-updating")).toBeTruthy();
   });
 
@@ -351,7 +351,7 @@ describe("GlobalSearchView", () => {
     expect(screen.queryByTestId("search-updating")).toBeNull();
 
     await waitFor(() => expect(searchMock).toHaveBeenCalledTimes(2));
-    expect(screen.getByTestId("search-stage-boundary").inert).toBe(true);
+    expect(screen.getByTestId("search-stage-boundary").hasAttribute("inert")).toBe(true);
     expect(input.closest("[inert]")).toBeNull();
 
     fireEvent.input(input, { target: { value: "alphabet project:current" } });

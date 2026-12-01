@@ -2,7 +2,8 @@ import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
 import { chatLocation } from "../source/chat-locations.ts";
 import { ShowLatest } from "../../components/primitives/ShowLatest.tsx";
 import { ContextMenu } from "../../components/ContextMenu.tsx";
-import { Match, Show, Switch, createMemo, createSignal, type JSX } from "solid-js";
+import { Match, Show, Switch, createMemo, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { InlineRenameInput } from "../../components/inline-rename/InlineRenameInput.tsx";
 import { renameEntryPath, renameSelectionRange } from "../commands/project-files-create.ts";
 import { FilesScopeChangeMark } from "../components/FilesScopeChangeMark.tsx";
@@ -63,8 +64,7 @@ export function RenameRow(props: {
 }) {
   return (
     <div
-      class="den-files-tree__row gap-2 pr-2"
-      classList={{ "den-files-tree__row--busy": props.busy }}
+      class={["den-files-tree__row gap-2 pr-2", { "den-files-tree__row--busy": props.busy }]}
       style={{ "padding-left": props.paddingLeft }}
       data-files-ctx="no-menu"
     >
@@ -124,7 +124,7 @@ export function StickyElisionRow(props: { hidden: readonly StickyAncestor[] }) {
         class="den-files-tree__elision"
         tabindex={-1}
         aria-haspopup="menu"
-        aria-expanded={menuAnchor() !== null}
+        aria-expanded={menuAnchor() !== null ? "true" : "false"}
         aria-label={`${count()} hidden: ${path()}`}
         onClick={open}
         onContextMenu={open}
@@ -192,7 +192,6 @@ export function FileEntryRow(props: {
       }
       return { kind: "none" };
     },
-    { kind: "none" },
     { equals: sameTrailing },
   );
 
@@ -216,12 +215,11 @@ export function FileEntryRow(props: {
   return (
     <Show when={!isRenamingSelf()} fallback={props.renameFallback(rowPaddingLeft(), row)}>
       <div
-        class="den-files-tree__row den-files-tree__row--file"
-        classList={{
+        class={["den-files-tree__row den-files-tree__row--file", {
           "den-files-tree__row--active": isSelected(),
           "den-files-tree__row--dragging": isDragSource(),
           "den-files-tree__row--move-source-pending": isPendingSource(),
-        }}
+        }]}
         style={{ "padding-left": rowPaddingLeft() }}
         data-files-ctx="tree-row"
         data-root={row().rootId}
@@ -254,8 +252,7 @@ export function FileEntryRow(props: {
         >
           <FileIcon />
           <span
-            class="den-files-tree__name"
-            classList={{ "den-files-agent-name": agentName() !== null }}
+            class={["den-files-tree__name", { "den-files-agent-name": agentName() !== null }]}
             data-file-change={nameScopeKind() ?? undefined}
             style={(() => {
               const name = agentName();

@@ -35,7 +35,7 @@ describe("diagnostics export feedback", () => {
       await waitFor(() => expect(screen.getByTestId("diagnostics-export-status").textContent).toContain("previous.zip"));
       fireEvent.click(assertNamedControl(screen.getByTestId("diagnostics-export-save"), "button"));
       await waitFor(() => expect(assertNamedControl(screen.getByTestId("diagnostics-export-save"), "button").hasAttribute("disabled")).toBe(false));
-      if (result.kind === "failed") expect(screen.getByTestId("diagnostics-export-status").textContent).toContain(result.detail);
+      if (result.kind === "failed") expect((await screen.findByTestId("diagnostics-export-status")).textContent).toContain(result.detail);
       else expect(screen.queryByTestId("diagnostics-export-status")).toBeNull();
     },
   );

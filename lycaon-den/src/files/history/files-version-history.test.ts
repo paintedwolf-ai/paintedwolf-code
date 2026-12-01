@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceFileVersionsResponse } from "../../api/types.ts";
@@ -31,7 +31,11 @@ function setup(list: LycaonClient["listProjectSourceVersions"], initialWorkspace
       projectId: () => "p", client: () => client, sourceSessionId: sessionId, filesWorkspaceId: workspaceId,
     });
     /** Selecting another chat; the workspace changes only when the chat's checkout does. */
-    const selectChat = (session: string, workspace = workspaceId()) => { setSessionId(session); setWorkspaceId(workspace); };
+    const selectChat = (session: string, workspace = workspaceId()) => {
+      setSessionId(session);
+      setWorkspaceId(workspace);
+      flush();
+    };
     return { ...history, selectChat, client };
   });
 }
@@ -172,6 +176,7 @@ describe("file version history request lifecycle", () => {
     await vi.waitFor(() => expect(history.versionHistoryForBuffer(buffer).nextGitCursor).toBe("git-2"));
     expect(history.versionHistoryForBuffer(buffer).nextVersionsCursor).toBe("retained-2");
     history.loadEarlierVersions(buffer);
+    flush();
     await vi.waitFor(() => expect(history.versionHistoryForBuffer(buffer).loadingMore).toBe(false));
     const continued = list.mock.calls.slice(2).map(([, , opts]) => [opts?.lane, opts?.cursor]);
     expect(continued).toEqual(expect.arrayContaining([["retained", "retained-2"], ["git", "git-2"]]));

@@ -1,5 +1,5 @@
 /** Host contributions cached for startup. */
-import { createSignal, untrack } from "solid-js";
+import { createMemo, createSignal, flush } from "solid-js";
 import { clearContributionFrameCache, hasContributionFrameShape, readContributionFrameCache, writeContributionFrameCache } from "./contribution-frame-cache.ts";
 import type { LycaonClient } from "../api/client.ts";
 import type {
@@ -26,16 +26,10 @@ const INITIAL_FRAME_STATE: ContributionFrameState = bootFrame
 const [frameStateSignal, commitFrameState] =
   createSignal<ContributionFrameState>(INITIAL_FRAME_STATE);
 
-const [readyIdentitySignal, setReadyIdentitySignal] = createSignal(
-  bootFrame ? `ready:${bootFrame.frame_revision}` : "unready",
-);
-
-function setFrameStateSignal(state: ContributionFrameState): void {
-  commitFrameState(state);
-  const next =
-    state.phase === "ready" ? `ready:${state.frame.frame_revision}` : "unready";
-  if (next !== untrack(readyIdentitySignal)) setReadyIdentitySignal(next);
-}
+const readyIdentity = createMemo(() => {
+  const state = frameStateSignal();
+  return state.phase === "ready" ? `ready:${state.frame.frame_revision}` : "unready";
+});
 
 let clientThunk: ClientThunk | null = null;
 let reporterThunk: (() => NoticeReporter | null) | null = null;
@@ -61,7 +55,7 @@ export function presentedContributionThemes():
 }
 
 export function contributionFrameReady(): boolean {
-  return readyIdentitySignal().startsWith("ready:");
+  return readyIdentity().startsWith("ready:");
 }
 
 export function initContributionStore(
@@ -112,7 +106,7 @@ async function hydrateOnce(): Promise<void> {
         const frame = await client.getContributions();
         if (!hasContributionFrameShape(frame)) throw new Error("The contribution frame has an incompatible shape.");
         const ready: ContributionFrameState = { phase: "ready", frame };
-        setFrameStateSignal(ready);
+        commitFrameState(ready);
         writeContributionFrameCache(frame);
         notifyChanged(ready);
         return;
@@ -129,7 +123,7 @@ async function hydrateOnce(): Promise<void> {
     phase: "unavailable",
     frame: null,
   };
-  setFrameStateSignal(unavailable);
+  commitFrameState(unavailable);
   notifyChanged(unavailable);
   reporterThunk?.()?.reportError(clientNoticeError("contribution_frame_unavailable"));
 }
@@ -156,8 +150,9 @@ export function resetContributionStoreForTest(): void {
   setHydrating(false);
   rerunQueued = false;
   clearContributionFrameCache();
-  setFrameStateSignal({ phase: "unavailable", frame: null });
+  commitFrameState({ phase: "unavailable", frame: null });
   changeListeners.clear();
+  flush();
 }
 
 export function setContributionRetrySleepForTest(
@@ -170,14 +165,16 @@ export function seedContributionFrameForTest(
   frame: ContributionFrameResponse,
 ): void {
   const ready: ContributionFrameState = { phase: "ready", frame };
-  setFrameStateSignal(ready);
+  commitFrameState(ready);
+  flush();
   notifyChanged(ready);
 }
 
 /** Loads the cached frame without a host request. */
 export function replayContributionFrameMemoForTest(): void {
   const frame = readContributionFrameCache();
-  setFrameStateSignal(
+  commitFrameState(
     frame ? { phase: "ready", frame } : { phase: "unavailable", frame: null },
   );
+  flush();
 }

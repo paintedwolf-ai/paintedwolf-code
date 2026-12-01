@@ -17,7 +17,13 @@ export function ProviderSecretTrust(props: Props) {
       data-testid={`provider-secret-trust-${props.provider().id}`}
       checked={props.provider().secret_screen_trusted ?? false}
       disabled={props.saving()}
-      onChange={(event) => props.onChange(props.provider(), event.currentTarget.checked)}
+      onChange={(event) => {
+        const provider = props.provider();
+        const requested = event.currentTarget.checked;
+        // Keep the host's decision visible until it accepts the change.
+        event.currentTarget.checked = provider.secret_screen_trusted ?? false;
+        props.onChange(provider, requested);
+      }}
     >
       {MODELS_SETTINGS_COPY.secretScreenTrustLabel}
     </DenCheckbox>

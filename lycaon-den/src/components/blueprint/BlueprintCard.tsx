@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import {
   blueprintIsTitleOnly,
   blueprintPreviewSource,
@@ -39,7 +39,7 @@ type Props = {
 /** Blueprint decisions remain accessible from the transcript. */
 export function BlueprintCard(props: Props) {
   const decision = () => blueprintCardDecision(props.view.status);
-  const [expanded, setExpanded] = createSignal(!props.view.collapsed);
+  const [expanded, setExpanded] = createSignal(untrack(() => !props.view.collapsed));
   const [revising, setRevising] = createSignal(false);
   const [reviseText, setReviseText] = createSignal("");
   const { bindTranscriptEntry } = useTranscriptEntry(() => ({
@@ -47,9 +47,8 @@ export function BlueprintCard(props: Props) {
     entryKey: props.entryKey ?? props.anchorId,
   }));
 
-  createEffect(() => {
-    props.view.revisionKey;
-    if (!props.view.collapsed) setExpanded(true);
+  createEffect(() => [props.view.revisionKey, props.view.collapsed] as const, ([, collapsed]) => {
+    if (!collapsed) setExpanded(true);
     setRevising(false);
     setReviseText("");
   });
@@ -73,13 +72,12 @@ export function BlueprintCard(props: Props) {
   return (
     <article
       ref={bindTranscriptEntry}
-      class="den-blueprint-inline-card"
-      classList={{
+      class={["den-blueprint-inline-card", {
         "den-blueprint-inline-card--collapsed": props.view.collapsed,
         "den-blueprint-inline-card--ready": props.view.phase === "ready",
         "den-blueprint-inline-card--changed": props.view.phase === "changed",
         "den-blueprint-inline-card--decided": decision() != null,
-      }}
+      }]}
       id={props.anchorId}
       data-testid="blueprint-card"
       data-blueprint-phase={props.view.phase}

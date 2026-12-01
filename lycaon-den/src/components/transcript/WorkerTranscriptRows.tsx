@@ -47,11 +47,10 @@ export function WorkerTranscriptMessageRow(props: {
   );
   return (
     <div
-      class="den-worker-msg"
-      classList={{
+      class={["den-worker-msg", {
         "den-worker-msg--user": props.role === "user",
         "den-worker-msg--assistant": props.role === "assistant",
-      }}
+      }]}
     >
       <article
         class="den-worker-msg-article"

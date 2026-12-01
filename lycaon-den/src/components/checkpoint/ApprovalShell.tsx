@@ -5,8 +5,8 @@ import { ApprovalContentLink, ApprovalContentProvider } from "./ApprovalContentL
 import {
   For,
   Show,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type {
   ApprovalSecretDestinationKind,
   ApprovalTarget,
@@ -265,7 +265,7 @@ export function ContextZone(p: {
           {(text) => (
             <p
               id={p.impactId}
-              classList={{
+              class={{
                 "den-approval-card-impact": true,
                 "den-approval-card-impact--risk": p.impactTone === "risk",
               }}
@@ -369,7 +369,7 @@ export function RedirectRail(p: { sessionId?: string }) {
   return (
     <button
       type="button"
-      classList={{
+      class={{
         "den-approval-card-rail": true,
         "den-approval-card-rail--armed": armed(),
       }}
@@ -519,11 +519,10 @@ export function SubjectLocation(p: {
       <Show when={receiver()} keyed>
         {(label) => (
           <span
-            class="den-approval-card-chip"
-            classList={{
+            class={["den-approval-card-chip", {
               "den-approval-card-chip--reader":
                 p.destinationKind === "model_provider",
-            }}
+            }]}
             data-testid="approval-location-destination-kind"
             data-destination-kind={p.destinationKind}
           >

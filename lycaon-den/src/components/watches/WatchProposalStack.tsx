@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode } from "../../api/http.ts";
 import type { AgentWatch, StandingWatch } from "../../api/types.ts";
@@ -44,20 +44,27 @@ function hasSessionWatchProposals(sessionId: string): boolean {
   return sessionWatchesFor(sessionId).proposals.length > 0;
 }
 
+function observeWatchProposalHydration(
+  client: () => LycaonClient | null,
+  sessionId: () => string,
+  projectId: () => string,
+) {
+  createEffect(() => ({
+    host: client(), sid: sessionId().trim(), pid: projectId().trim(),
+  }), ({ host, sid, pid }) => untrack(() => {
+    if (!host) return;
+    if (sid) ensureSessionWatchesHydrated(host, sid);
+    if (pid) ensureProjectWatchesHydrated(host, pid);
+  }));
+}
+
 export function createWatchProposalSlot(args: {
   sessionId: () => string;
   projectId: () => string;
   client: () => LycaonClient | null;
   announceLive: () => boolean;
 }): SlotContent {
-  createEffect(() => {
-    const client = args.client();
-    const sid = args.sessionId().trim();
-    const pid = args.projectId().trim();
-    if (!client) return;
-    if (sid) ensureSessionWatchesHydrated(client, sid);
-    if (pid) ensureProjectWatchesHydrated(client, pid);
-  });
+  observeWatchProposalHydration(args.client, args.sessionId, args.projectId);
   return {
     present: () => hasSessionWatchProposals(args.sessionId()),
     children: () => (
@@ -90,14 +97,7 @@ function WatchProposalStack(props: Props) {
   >(new Map());
   const renderedRevisions = new Map<string, number>();
 
-  createEffect(() => {
-    const client = props.client();
-    const sid = props.sessionId.trim();
-    const pid = props.projectId.trim();
-    if (!client) return;
-    if (sid) ensureSessionWatchesHydrated(client, sid);
-    if (pid) ensureProjectWatchesHydrated(client, pid);
-  });
+  observeWatchProposalHydration(() => props.client(), () => props.sessionId, () => props.projectId);
 
   const proposals = createMemo(
     () => sessionWatchesFor(props.sessionId).proposals,
@@ -210,10 +210,9 @@ function WatchProposalStack(props: Props) {
             draft.replaces
               ? standingById().get(draft.replaces)
               : undefined;
-          createEffect(() => {
-            const rep = replaced();
-            if (rep && !renderedRevisions.has(watch.handle)) {
-              renderedRevisions.set(watch.handle, rep.revision);
+          createEffect(() => replaced()?.revision, (revision) => {
+            if (revision !== undefined && !renderedRevisions.has(watch.handle)) {
+              renderedRevisions.set(watch.handle, revision);
             }
           });
           const tz = () => replaced()?.time_zone ?? viewerTimeZone();

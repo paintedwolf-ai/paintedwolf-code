@@ -1,4 +1,5 @@
-import { Show, createSignal, onCleanup, type JSX } from "solid-js";
+import { Show, createSignal, onCleanup } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import { useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import {

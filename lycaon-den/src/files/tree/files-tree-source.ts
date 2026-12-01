@@ -21,7 +21,7 @@ function activeFileRevealKey(file: ActiveFile): string | null {
 
 type SourceProps = Pick<FilesTreeProps, "projectId" | "workspaceId" | "roots" | "client" | "sessionId" | "worktreeIds" | "chatId" | "approvalsRevision" |
   "filterQuery" | "reviewScope" | "activeFile" | "navigationRevision" | "autoReveal" |
-  "onWorkspaceMismatch" | "onInitialLoadSettled" | "onSelectEntry">;
+  "onWorkspaceMismatch" | "workspaceReady" | "onInitialLoadSettled" | "onSelectEntry">;
 
 const TREE_FAILURE = {
   code: "files_tree_unavailable",
@@ -85,12 +85,14 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       const current = state();
       const failed = current?.state === "failed" ? current : undefined;
       const error = failed ? undefined : sourceView()?.error();
+      return { failed, error, projectId: props.projectId };
+    }, ({ failed, error, projectId }) => {
       const key = failed ?? error;
       if (!key) { reported = undefined; return; }
       if (key === reported) return;
       reported = key;
       if (failed) {
-        reportSurfaceFailure(TREE_FAILURE, failed.failure?.message ?? "The file tree could not be prepared.", props.projectId);
+        untrack(() => reportSurfaceFailure(TREE_FAILURE, failed.failure?.message ?? "The file tree could not be prepared.", projectId));
       } else untrack(() => reportTreeError(error));
     });
   };
@@ -99,15 +101,17 @@ export function createFilesTreeSource(props: SourceProps, deps: {
     createEffect(() => {
       const current = state();
       const chat = props.chatId;
-      const project = props.projectId;
-      untrack(() => recordChatLocations(project, current?.intent.chat_id === chat ? current?.outside_locations ?? [] : []));
+      return { project: props.projectId, locations: current?.intent.chat_id === chat ? current?.outside_locations ?? [] : [] };
+    }, ({ project, locations }) => {
+      untrack(() => recordChatLocations(project, locations));
     });
-    createEffect(() => {
-      const project = props.projectId;
-      const workspace = props.workspaceId;
-      const client = props.client;
-      const session = props.sessionId;
-      const worktrees = props.worktreeIds;
+    createEffect(() => ({
+      project: props.projectId,
+      workspace: props.workspaceId,
+      client: props.client,
+      session: props.sessionId,
+      worktrees: props.worktreeIds,
+    }), ({ project, workspace, client, session, worktrees }) => {
       if (!project || !workspace || !client) { setSourceView(undefined); return; }
       const held = untrack(() => {
         const roots = new Set(props.roots.map(root => root.id));
@@ -124,15 +128,16 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       }
       setSourceView(held.view);
       const unsubscribe = held.view.subscribe(() => setViewVersion(version => version + 1));
-      onCleanup(() => { unsubscribe(); held.release(); });
+      return () => { unsubscribe(); held.release(); };
     });
-    createEffect(() => {
-      const view = sourceView();
-      if (!view || !deps.surfaceLive()) return;
+    createEffect(() => ({
+      view: sourceView(),
+      live: deps.surfaceLive(),
+      workspace: props.workspaceId,
+    }), ({ view, live, workspace }) => {
+      if (!view || !live) return;
       const detach = view.attach();
       const abort = new AbortController();
-      const workspace = props.workspaceId;
-      onCleanup(() => { abort.abort(); detach(); });
       // A failed first read still settles: the tree renders its failure.
       void view.ready(abort.signal).then(current => {
         abort.signal.throwIfAborted();
@@ -143,13 +148,12 @@ export function createFilesTreeSource(props: SourceProps, deps: {
         const start = Math.floor(top / FILES_TREE_ROW_HEIGHT_PX);
         return view.range(start, start + Math.ceil(height / FILES_TREE_ROW_HEIGHT_PX), abort.signal);
       }).catch(reportTreeError).finally(() => {
-        if (!abort.signal.aborted) props.onInitialLoadSettled?.(workspace);
+        if (!abort.signal.aborted && props.workspaceReady?.() !== false) props.onInitialLoadSettled?.(workspace);
       }).catch(() => undefined);
+      return () => { abort.abort(); detach(); };
     });
     let approvalsRevision: number | undefined;
-    createEffect(() => {
-      const revision = props.approvalsRevision;
-      const project = props.projectId;
+    createEffect(() => ({ revision: props.approvalsRevision, project: props.projectId }), ({ revision, project }) => {
       const changed = approvalsRevision !== undefined && revision !== approvalsRevision;
       approvalsRevision = revision;
       if (changed) untrack(() => refreshChatLocations(project));
@@ -162,22 +166,24 @@ export function createFilesTreeSource(props: SourceProps, deps: {
         const value = location.access?.expires_at ? Date.parse(location.access.expires_at) : NaN;
         return Number.isFinite(value) && value >= now ? [value] : [];
       }));
+      return { project, expires, now };
+    }, ({ project, expires, now }) => {
       if (!Number.isFinite(expires)) return;
       const timeout = setTimeout(() => refreshChatLocations(project), Math.min(2_147_483_647, Math.max(25, expires - now + 25)));
-      onCleanup(() => clearTimeout(timeout));
+      return () => clearTimeout(timeout);
     });
     let previous: { view: FilesTreeSession; chat?: string; epoch: number } | undefined;
-    createEffect(() => {
-      const view = sourceView();
-      const live = deps.surfaceLive();
-      const chat = props.chatId;
-      const epoch = chatLocationsEpoch(props.projectId);
+    createEffect(() => ({
+      view: sourceView(),
+      live: deps.surfaceLive(),
+      chat: props.chatId,
+      epoch: chatLocationsEpoch(props.projectId),
+    }), ({ view, live, chat, epoch }) => {
       if (!view || !live) return;
       const earlier = previous;
       const reopening = earlier?.view !== view && !!view.state();
       previous = { view, chat, epoch };
       const abort = new AbortController();
-      onCleanup(() => abort.abort());
       untrack(() => {
         void view.open().then(current => {
           if (abort.signal.aborted) return;
@@ -188,6 +194,7 @@ export function createFilesTreeSource(props: SourceProps, deps: {
           if (!abort.signal.aborted) reportTreeError(error);
         });
       });
+      return () => abort.abort();
     });
     // Workspace refreshes can finish after the first frame arrives.
     createEffect(() => {
@@ -196,30 +203,31 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       const presentation = sourceView()?.presentation();
       const hasFrame = presentation?.state?.id === current?.id && !!presentation?.frames.length;
       const empty = current?.state === "ready" && current.extent.rows === 0;
-      if (!deps.surfaceLive() || current?.state === "preparing" || current?.state === "failed" || hasFrame || empty) {
-        props.onInitialLoadSettled?.(props.workspaceId);
-      }
+      const settled = !deps.surfaceLive() || current?.state === "preparing" || current?.state === "failed" || hasFrame || empty;
+      return { workspace: props.workspaceId, settled: settled && props.workspaceReady?.() !== false };
+    }, ({ workspace, settled }) => {
+      if (settled) untrack(() => props.onInitialLoadSettled?.(workspace), false);
     });
-    createEffect(() => {
-      const view = sourceView();
-      const scope = props.reviewScope;
+    createEffect(() => ({ view: sourceView(), scope: props.reviewScope }), ({ view, scope }) => {
       if (!view) return;
-      untrack(() => {
-        void view.open().then(current => {
-          if (JSON.stringify(current.intent.review) !== JSON.stringify(scope)) {
-            cancelTreeReveal();
-            return view.command({ kind: "review", scope });
-          }
-        }).catch(reportTreeError);
-      });
+      const abort = new AbortController();
+      void view.open().then(current => {
+        if (!abort.signal.aborted && JSON.stringify(current.intent.review) !== JSON.stringify(scope)) {
+          cancelTreeReveal();
+          return view.command({ kind: "review", scope }, undefined, abort.signal);
+        }
+      }).catch(reportTreeError);
+      return () => abort.abort();
     });
   }
 
   function observeReveal() {
     onCleanup(() => { revealPathGeneration++; });
-    createEffect(() => {
-      void deps.navigationAim();
-      if (deps.hasNewReaderNavigation()) {
+    createEffect(() => ({
+      navigation: deps.navigationAim(),
+      fresh: deps.hasNewReaderNavigation(),
+    }), ({ fresh }) => {
+      if (fresh) {
         explicitReveal?.abort();
         deps.restoration.pendingScroll = undefined;
         deps.restoration.activeReveal = null;
@@ -230,51 +238,54 @@ export function createFilesTreeSource(props: SourceProps, deps: {
     });
     const sourceViewIdentity = createMemo(() => state()?.id);
     let preparedTreePath: { view: FilesTreeSession; key: string } | undefined;
-    createEffect(() => {
-      const target = props.autoReveal === false ? null : props.activeFile;
-      const view = sourceView();
-      const viewId = sourceViewIdentity();
-      const live = deps.surfaceLive();
-      const abort = new AbortController();
-      automaticReveal = abort;
-      onCleanup(() => abort.abort());
-      const key = target ? JSON.stringify([props.workspaceId, viewId, target.rootId, target.path, target.revision, props.navigationRevision]) : "";
+    createEffect(() => ({
+      target: props.autoReveal === false ? null : props.activeFile,
+      view: sourceView(),
+      viewId: sourceViewIdentity(),
+      live: deps.surfaceLive(),
+      workspace: props.workspaceId,
+      revision: props.navigationRevision,
+    }), ({ target, view, viewId, live, workspace, revision }) => {
       if (!live) explicitReveal?.abort();
       if (!target || !view || !viewId || !live) return;
+      const key = JSON.stringify([workspace, viewId, target.rootId, target.path, target.revision, revision]);
       // Editor presentation can deliver a target after newer tree input took control.
-      if (suppressedAutomaticAim?.workspace === props.workspaceId &&
+      if (suppressedAutomaticAim?.workspace === workspace &&
         (suppressedAutomaticAim.revision != null
-          ? suppressedAutomaticAim.revision === props.navigationRevision
+          ? suppressedAutomaticAim.revision === revision
           : suppressedAutomaticAim.target === activeFileRevealKey(target))) return;
-      if (target.revision != null && props.navigationRevision != null && target.revision !== props.navigationRevision) return;
+      if (target.revision != null && revision != null && target.revision !== revision) return;
       if (preparedTreePath?.view === view && preparedTreePath.key === key) return;
       explicitReveal?.abort();
+      const abort = new AbortController();
+      automaticReveal = abort;
       untrack(() => {
         const follow = deps.restoration.pendingScroll == null;
-        void deps.revealTreePath(target.rootId, target.path, false, "nearest", abort.signal,
-          follow).then(completed => {
+        void deps.revealTreePath(target.rootId, target.path, false, "nearest", abort.signal, follow).then(completed => {
           if (completed && !abort.signal.aborted) preparedTreePath = { view, key };
         }).catch(error => {
           if (abort.signal.aborted || error instanceof FilesTreePathAbsentError) return;
           reportTreeError(error);
         });
       });
+      return () => abort.abort();
     });
   }
 
   function observeFilter() {
-    const deferredFilterQuery = createDeferred(() => props.filterQuery ?? "", { timeoutMs: 120 });
-    createEffect(() => {
-      const view = sourceView(); const query = deferredFilterQuery();
+    const deferredFilterQuery = createDeferred(() => props.filterQuery ?? "");
+    createEffect(() => ({ view: sourceView(), query: deferredFilterQuery() }), ({ view, query }) => {
       if (!view) return;
-      untrack(() => { void view.open().then(current => {
-        if ((current.intent.filter ?? "") !== query) {
+      const abort = new AbortController();
+      void view.open().then(current => {
+        if (!abort.signal.aborted && (current.intent.filter ?? "") !== query) {
           cancelTreeReveal();
-          return view.command({ kind: "filter", query });
+          return view.command({ kind: "filter", query }, undefined, abort.signal);
         }
-      }).catch(reportTreeError); });
+      }).catch(reportTreeError);
+      return () => abort.abort();
     });
-      return deferredFilterQuery;
+    return deferredFilterQuery;
   }
   const scrollToPath = (rootId: string, path: string, isDir: boolean) => {
     deps.restoration.pendingScroll = undefined;

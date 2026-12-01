@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResidentStack } from "../../ui/resident-surfaces.ts";
 
@@ -55,19 +55,18 @@ describe("shell presentation trace", () => {
     capture.record.mockClear();
   });
 
-  it("counts a column as shown only when its published surface is not hidden", () => createRoot((dispose) => {
+  it("counts a column as shown only when its published surface is not hidden", () => {
     const view = shell();
     expect(shellPresentsNothing(view.facts)).toBe(false);
-    view.setContextHidden(true);
+    flush(() => view.setContextHidden(true));
     expect(shellPresentsNothing(view.facts)).toBe(true);
-    view.setChatShown("chat:p1:s1");
+    flush(() => view.setChatShown("chat:p1:s1"));
     expect(shellPresentsNothing(view.facts)).toBe(false);
-    view.setConversationHidden("hidden");
+    flush(() => view.setConversationHidden("hidden"));
     expect(shellPresentsNothing(view.facts)).toBe(true);
-    view.setVeiled(true);
+    flush(() => view.setVeiled(true));
     expect(shellPresentsNothing(view.facts)).toBe(false);
-    dispose();
-  }));
+  });
 
   it("records when the window empties and how long it stayed empty", () => {
     const view = shell();
@@ -76,9 +75,9 @@ describe("shell presentation trace", () => {
       return dispose;
     });
     expect(capture.record).not.toHaveBeenCalled();
-    view.setStageShown(null);
-    view.setChatShown(null);
-    view.setStageShown("project:p1:files");
+    flush(() => view.setStageShown(null));
+    flush(() => view.setChatShown(null));
+    flush(() => view.setStageShown("project:p1:files"));
 
     expect(capture.record.mock.calls.map(([event]) => event)).toEqual(["workspace-empty", "workspace-empty-ended"]);
     expect(capture.record.mock.calls[0]?.[1]).toMatchObject({
@@ -101,8 +100,8 @@ describe("shell presentation trace", () => {
       traceShellPresentation(view.facts);
       return dispose;
     });
-    view.setStageShown(null);
-    view.setChatShown(null);
+    flush(() => view.setStageShown(null));
+    flush(() => view.setChatShown(null));
     expect(capture.record).not.toHaveBeenCalled();
     dispose();
   });

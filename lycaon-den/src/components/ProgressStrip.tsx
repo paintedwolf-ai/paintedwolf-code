@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { CoordinatorBatchPhase, ProgressStep } from "../api/types.ts";
 import { BATCH_PHASE_LABELS } from "../chat/progress/batch-phase-copy.generated.ts";
 import { turnClockElapsedMs } from "../chat/session/turn-clock.ts";
@@ -64,15 +64,17 @@ export function ProgressStrip(props: ProgressStripProps) {
 
   const ITEM_EXIT_MS = 240;
   const [rows, setRows] = createSignal<DisplayRow[]>(
-    steps().map((s) => ({ ...s, leaving: false })),
+    untrack(steps).map((s) => ({ ...s, leaving: false })),
   );
   const exitTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  // Keep terminal rows until transcript archival.
-  const retainTerminalRows = () => props.archivedInTranscript !== true;
   const itemCount = () =>
     steps().filter((s) => !isTerminalProgressStep(s.state)).length;
-  createEffect(() => {
-    const incoming = steps();
+  createEffect(() => ({
+    incoming: steps(),
+    embedded: props.embedded === true,
+    // Keep terminal rows until transcript archival.
+    retainTerminalRows: props.archivedInTranscript !== true,
+  }), ({ incoming, embedded, retainTerminalRows }) => {
     const incomingByLabel = new Map(incoming.map((s) => [s.label, s]));
     setRows((prev) => {
       const result: DisplayRow[] = [];
@@ -83,7 +85,7 @@ export function ProgressStrip(props: ProgressStripProps) {
         const live = incomingByLabel.get(row.label);
         if (
           live &&
-          (retainTerminalRows() || !isTerminalProgressStep(live.state))
+          (retainTerminalRows || !isTerminalProgressStep(live.state))
         ) {
           const t = exitTimers.get(row.label);
           if (t) {
@@ -95,7 +97,7 @@ export function ProgressStrip(props: ProgressStripProps) {
           } else {
             result.push({ ...live, leaving: false });
           }
-        } else if (props.embedded) {
+        } else if (embedded) {
           const t = exitTimers.get(row.label);
           if (t) {
             clearTimeout(t);
@@ -118,7 +120,7 @@ export function ProgressStrip(props: ProgressStripProps) {
       for (const s of incoming) {
         if (
           !seen.has(s.label) &&
-          (retainTerminalRows() || !isTerminalProgressStep(s.state))
+          (retainTerminalRows || !isTerminalProgressStep(s.state))
         ) {
           seen.add(s.label);
           result.push({ ...s, leaving: false });
@@ -138,25 +140,22 @@ export function ProgressStrip(props: ProgressStripProps) {
 
   let listScrollEl: HTMLDivElement | undefined;
   let columnsScrollEl: HTMLDivElement | undefined;
-  createEffect((wasOpen: boolean) => {
-    const open = bodyOpen();
-    if (open && !wasOpen) {
-      requestAnimationFrame(() => {
-        const scrollEl = columnsScrollEl ?? listScrollEl;
-        if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
-      });
-    }
-    return open;
-  }, false);
+  createEffect(bodyOpen, (open, wasOpen) => {
+    if (!open || wasOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const scrollEl = columnsScrollEl ?? listScrollEl;
+      if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, { schedule: true });
 
   return (
     <Show when={showStrip()}>
       <section
-        class="progress-strip"
-        classList={{
+        class={["progress-strip", {
           "progress-strip--collapsed": collapsed(),
           "progress-strip--embedded": props.embedded === true,
-        }}
+        }]}
         data-testid="progress-strip"
       >
         <header class="progress-strip__header" {...chromeProps()}>
@@ -167,7 +166,7 @@ export function ProgressStrip(props: ProgressStripProps) {
               data-tone="accent"
               data-testid="worklog-open"
               aria-haspopup="dialog"
-              aria-expanded={props.worklogOpen === true}
+              aria-expanded={props.worklogOpen === true ? "true" : "false"}
               aria-label="Open worklog"
               onClick={() => props.onOpenWorklog?.()}
             >
@@ -190,7 +189,7 @@ export function ProgressStrip(props: ProgressStripProps) {
             <button
               type="button"
               class="progress-strip__toggle"
-              aria-expanded={!collapsed()}
+              aria-expanded={!collapsed() ? "true" : "false"}
               aria-label={collapsed() ? "Expand progress" : "Collapse progress"}
               data-testid="progress-strip-toggle"
               onClick={() => {
@@ -230,8 +229,7 @@ export function ProgressStrip(props: ProgressStripProps) {
         </header>
         <Show when={props.embedded ? true : bodyOpen() && rows().length > 0}>
           <div
-            class="progress-strip__body"
-            classList={{ "progress-strip__body--pull": bodyPull() }}
+            class={["progress-strip__body", { "progress-strip__body--pull": bodyPull() }]}
             onAnimationEnd={(event) => {
               if (event.animationName === "progress-strip-pull") {
                 setBodyPull(false);

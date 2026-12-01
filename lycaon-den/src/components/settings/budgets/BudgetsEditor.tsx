@@ -1,5 +1,5 @@
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
-import { batch, createEffect, createMemo, Show } from "solid-js";
+import { createEffect, createMemo, Show, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { SettingsLimitsPatch } from "../../../api/types.ts";
 import { createLimitsDraft } from "../../../settings/budgets/limits-model.ts";
@@ -45,10 +45,8 @@ export function BudgetsEditor(props: Props) {
       try {
         const updated = await props.client.updateLimitsSettings(body);
         // Acknowledging alone would briefly render the stale host value.
-        batch(() => {
-          draftState.acknowledge(body);
-          props.settingsStore.actions.setLimits(updated);
-        });
+        draftState.acknowledge(body);
+        props.settingsStore.actions.setLimits(updated);
       } catch (err) {
         props.settingsStore.actions.setError(
           err instanceof Error ? err.message : String(err),
@@ -59,10 +57,10 @@ export function BudgetsEditor(props: Props) {
     },
   });
 
-  createEffect(() => {
-    draft();
-    autoSave.schedule();
-  });
+  createEffect(
+    () => [draft(), rejected().length, draftState.dirty()] as const,
+    () => untrack(autoSave.schedule),
+  );
 
   /** An emptied field keeps the last value; saving it would mean zero. */
   const patchNumber = (key: NumericLimitKey, n: number | null) => {
@@ -92,8 +90,7 @@ export function BudgetsEditor(props: Props) {
 
   return (
     <div
-      class="den-settings-editor"
-      classList={{ "den-settings-editor--embedded": props.embedded === true }}
+      class={["den-settings-editor", { "den-settings-editor--embedded": props.embedded === true }]}
       data-testid="budgets-editor"
     >
       <Show when={!props.embedded}>
@@ -330,13 +327,12 @@ function SpendCeilingReadoutView(props: {
       </Show>
       <Show when={r().kind === "priced"}>
         <div
-          class="spend-ceiling-readout"
-          classList={{
+          class={["spend-ceiling-readout", {
             "spend-ceiling-readout--near":
               (r() as { ratio: number; warningRatio?: number }).ratio >=
                 ((r() as { warningRatio?: number }).warningRatio ??
                   SPEND_CEILING_WARN_RATIO),
-          }}
+          }]}
           data-testid="spend-ceiling-readout"
           data-kind="priced"
           data-ratio={(r() as { ratio: number }).ratio.toFixed(2)}

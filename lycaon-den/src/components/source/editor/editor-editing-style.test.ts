@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { flush } from "solid-js";
 import { DocumentHistory } from "../../../files/history/document-history.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, EditorSelection, Transaction } from "@codemirror/state";
@@ -18,7 +19,7 @@ let view: EditorView;
 beforeEach(() => { setDispatcherPlatformForTests("macos"); resetEditorPrefsForTests(); seedStockFrame(); setFilesStageActive(true); });
 afterEach(() => { view?.destroy(); document.body.replaceChildren(); resetDispatcherForTests(); resetContributionStoreForTest(); });
 function create(style: "standard" | "emacs" | "vim", step?: (direction: "undo" | "redo") => void) {
-  resetEditorPrefsForTests({ keymap: style });
+  flush(() => resetEditorPrefsForTests({ keymap: style }));
   view = new EditorView({ parent: document.body, state: EditorState.create({ doc: "one two\nthree four\n",
     extensions: [javascript(), EditorState.allowMultipleSelections.of(true), step ? editorHistory.of(step) : history(),
       editorEditingStyle(), buildEditorCommandBridge("macos"), keymap.of(defaultKeymap)] }) });
@@ -132,7 +133,7 @@ describe("editing styles", () => {
   });
 
   it("rotates the kill ring through document history without duplicating text", () => {
-    resetEditorPrefsForTests({ keymap: "emacs" });
+    flush(() => resetEditorPrefsForTests({ keymap: "emacs" }));
     const historyDoc = new DocumentHistory(); historyDoc.reset("alpha\nbeta\n");
     view = new EditorView({ parent: document.body, state: EditorState.create({ doc: historyDoc.state.doc,
       extensions: [editorEditingStyle(), editorHistory.of(direction => {

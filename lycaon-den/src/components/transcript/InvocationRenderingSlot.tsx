@@ -62,13 +62,17 @@ export function InvocationRenderingSlot(props: Props) {
         );
   });
 
-  createEffect(() => {
-    recordingTick();
-    const client = props.client;
-    const sid = sessionId();
-    if (!client || !sid || mirrorHolderSessionId()) return;
-    void ensureInvocationRecordings(client, sid).catch(() => undefined);
-  });
+  createEffect(
+    () => {
+      const revision = recordingTick();
+      const client = props.client;
+      const sid = sessionId();
+      return client && sid && !mirrorHolderSessionId() ? { client, sid, revision } : undefined;
+    },
+    (request) => {
+      if (request) void ensureInvocationRecordings(request.client, request.sid).catch(() => undefined);
+    },
+  );
 
   const recording = createMemo(() => {
     recordingTick();

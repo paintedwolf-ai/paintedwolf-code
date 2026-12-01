@@ -1,6 +1,6 @@
 import { unfoldAll } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { DenEditorVersionComparison } from "../../../shared/app-state-types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { editorScopeDiffOriginal } from "../../components/source/diff/scope-diff.ts";
@@ -36,29 +36,29 @@ export function useFilesEditorHistoryState(options: {
   const historicalActive = () => options.version() != null;
 
   const [editorScopeRevision, setEditorScopeRevision] = createSignal(
-    scopeDiffRevision(options.projectId(), options.buffer().rootId, options.buffer().path),
+    untrack(() => scopeDiffRevision(options.projectId(), options.buffer().rootId, options.buffer().path), false),
   );
   createResidentActivity(() => {
     setEditorScopeRevision(
       scopeDiffRevision(options.projectId(), options.buffer().rootId, options.buffer().path),
     );
-    return subscribeResolvedScope((id) => {
+    return subscribeResolvedScope((id) => untrack(() => {
       if (id === options.projectId().trim()) {
         setEditorScopeRevision(
           scopeDiffRevision(options.projectId(), options.buffer().rootId, options.buffer().path),
         );
       }
-    });
+    }, false));
   });
 
-  const [deletedLines, setDeletedLinesMode] = createSignal(getDeletedLines(options.projectId()));
+  const [deletedLines, setDeletedLinesMode] = createSignal(untrack(() => getDeletedLines(options.projectId()), false));
   createResidentActivity(() => {
     setDeletedLinesMode(getDeletedLines(options.projectId()));
-    return subscribeDeletedLines((id) => {
+    return subscribeDeletedLines((id) => untrack(() => {
       if (id === options.projectId().trim()) {
         setDeletedLinesMode(getDeletedLines(options.projectId()));
       }
-    });
+    }, false));
   });
 
   const commitDeleted = () => {
@@ -79,8 +79,8 @@ export function useFilesEditorHistoryState(options: {
   const [versionHandle, setVersionHandle] = createSignal<SourceReaderHandle>();
   const [readyVersion, setReadyVersion] = createSignal<FileVersionView>();
   const [versionDisplayed, setVersionDisplayed] = createSignal(false);
-  createEffect(() => {
-    if (!options.version()) setVersionDisplayed(false);
+  createEffect(options.version, (version) => {
+    if (!version) setVersionDisplayed(false);
   });
 
   const [deletionHandle, setDeletionHandle] = createSignal<SourceReaderHandle>();
@@ -109,9 +109,9 @@ export function useFilesEditorHistoryState(options: {
         ? deletionHandle()
         : undefined;
 
-  createEffect(() => {
-    options.onReaderHandle()?.(activeReaderHandle());
-    onCleanup(() => options.onReaderHandle()?.(undefined));
+  createEffect(() => ({ report: options.onReaderHandle(), handle: activeReaderHandle() }), ({ report, handle }) => {
+    report?.(handle);
+    if (report) return () => report(undefined);
   });
 
   const [condensedContext, setCondensedContext] = createSignal(false);
@@ -120,10 +120,8 @@ export function useFilesEditorHistoryState(options: {
       clearFilesBufferCondense(options.projectId(), untrack(() => options.buffer().key));
     }
   };
-  createEffect(() => {
-    if (currentAbsent() || options.buffer().loadError) {
-      dropCondenseRequest();
-    }
+  createEffect(() => currentAbsent() || Boolean(options.buffer().loadError), (unavailable) => {
+    if (unavailable) untrack(dropCondenseRequest);
   });
 
   /** Review opens fold unchanged runs in the displayed comparison. */
@@ -162,7 +160,7 @@ export function useFilesEditorHistoryState(options: {
           deletion.version.secretScreen,
           deletion.restore,
         ]);
-  const lastDeletion = createMemo(lastDeletionState, undefined, {
+  const lastDeletion = createMemo(lastDeletionState, {
     equals: (a, b) => deletionIdentity(a) === deletionIdentity(b),
   });
 
@@ -179,8 +177,8 @@ export function useFilesEditorHistoryState(options: {
     return deletion.kind === "deleted" ? deletion.version : null;
   };
 
-  createEffect(() => {
-    if (deletionVersion()) return;
+  createEffect(deletionVersion, (version) => {
+    if (version) return;
     setDeletionHandle(undefined);
     setDeletionReady(false);
   });

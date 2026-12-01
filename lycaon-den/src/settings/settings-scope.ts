@@ -1,5 +1,5 @@
 import type { Project } from "../api/types.ts";
-import { projectIdForPath } from "../store/app-state.ts";
+import { projectMatchesDir } from "../api/project-path.ts";
 
 export type ResolvedSettingsScope =
   | { scope: "global"; projectId?: never }
@@ -16,7 +16,7 @@ export function resolveProjectSettingsScope(
   if (!projectDir) {
     throw new Error("Project settings require a project directory.");
   }
-  const projectId = projectIdForPath(projects, projectDir);
+  const projectId = projects.find((project) => projectMatchesDir(project, projectDir))?.id;
   if (!projectId) {
     throw new Error(`Project settings cannot resolve ${projectDir}.`);
   }

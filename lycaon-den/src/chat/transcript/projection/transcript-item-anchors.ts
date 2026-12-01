@@ -1,4 +1,4 @@
-import { createComputed, untrack } from "solid-js";
+import { createEffect, untrack } from "solid-js";
 import { fileEditPathKey } from "../../file-edit/file-edit-fold.ts";
 import { activitySpanEntryKey, activitySpanToolParts } from "../../tool/activity-span-model.ts";
 import { transcriptDisclosureKey, type TranscriptDisclosureKey } from "../presentation/transcript-disclosure-key.ts";
@@ -240,9 +240,8 @@ export function bindTranscriptSpanAnchors(options: {
   let previous = EMPTY_TRANSCRIPT_SPAN_STATE;
   let currentState = EMPTY_TRANSCRIPT_SPAN_STATE;
   let syncedItems: readonly TranscriptItem[] | undefined;
-  const sync = () => {
-    const current = options.items();
-    if (current === syncedItems) return current;
+  const sync = (current: readonly TranscriptItem[]) => {
+    if (current === syncedItems) return;
     syncedItems = current;
     untrack(() => {
       previous = currentState;
@@ -264,12 +263,14 @@ export function bindTranscriptSpanAnchors(options: {
         },
       );
     });
-    return current;
   };
-  createComputed(sync);
-  return (rowKey: string) =>
-    resolveTranscriptItemAnchor(
-      sync(),
+  sync(untrack(options.items));
+  createEffect(options.items, sync);
+  return (rowKey: string) => {
+    const current = options.items();
+    sync(current);
+    return resolveTranscriptItemAnchor(
+      current,
       rowKey,
       (key) => key.startsWith(ACTIVITY_GROUP_KEY_PREFIX)
         ? options.isOpen(transcriptDisclosureKey.activityGroupActivities(key))
@@ -277,4 +278,5 @@ export function bindTranscriptSpanAnchors(options: {
       ACTIVITY_SPAN_ENTRY_ESTIMATE_PX,
       { previous, root: options.root },
     );
+  };
 }

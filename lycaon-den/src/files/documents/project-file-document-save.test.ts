@@ -10,8 +10,7 @@ import type { EditorDocument, ReplaceEditorDocumentRequest, SaveEditorDocumentRe
 import { LycaonApiError } from "../../api/http.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
-import { connectFilesEditorDocuments } from "../editor/files-editor-synchronization.ts";
-import { editorReplica, resetEditorDocumentsForTests, resolveEditorDocument, subscribeEditorDocuments } from "./editor-document.ts";
+import { connectFilesEditorDocuments, editorReplica, resetEditorDocumentsForTests, resolveEditorDocument, subscribeEditorDocuments } from "./editor-document.ts";
 import { suspendFileDocument } from "./files-residency.ts";
 import { saveProjectFileDocument } from "./project-file-document-save.ts";
 import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad, setFilesBufferFormatSettings } from "./project-files-buffer-io.ts";

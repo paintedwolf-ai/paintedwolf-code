@@ -1,7 +1,7 @@
 import type { Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, WidgetType, type ViewUpdate } from "@codemirror/view";
-import { getOwner, runWithOwner, type JSX } from "solid-js";
-import { render } from "solid-js/web";
+import { getOwner, runWithOwner } from "solid-js";
+import { render, type JSX } from "@solidjs/web";
 
 /** The reactive scope a view resolves its context in (`getOwner`). */
 export type ReactiveScope = ReturnType<typeof getOwner>;

@@ -1,6 +1,6 @@
-import { Show, createResource, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import { visualArtifactSrc } from "../../chat/visual/visual-artifact-src.ts";
+import { useVisualArtifactSource } from "../../chat/visual/visual-artifact-src.ts";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { artifactWasDeleted, useArtifactDeletion } from "../../chat/visual/artifact-change-store.ts";
@@ -21,29 +21,22 @@ export function LiveToolRecordingPlayer(props: Props) {
 
 function RecordingMedia(props: Props) {
   const [mediaError, setMediaError] = createSignal(false);
-  const [srcResource] = createResource(
-    () => {
-      const sessionId = props.sessionId.trim();
-      const artifactId = props.artifactId.trim();
-      return sessionId && artifactId ? `${sessionId}\0${artifactId}` : null;
-    },
-    async (key) => {
-      setMediaError(false);
-      const [sessionId = "", artifactId = ""] = key.split("\0");
-      return visualArtifactSrc(props.client, sessionId, artifactId);
-    },
-  );
-  // The resource accessor rethrows fetch errors; read its error first.
-  useArtifactDeletion(() => props.artifactId, () => srcResource.error);
-  const failed = () => srcResource.error !== undefined || mediaError();
-  const src = () =>
-    srcResource.error === undefined ? srcResource() : undefined;
+  const artifactId = () => props.artifactId;
+  const { src, error, request } = useVisualArtifactSource(() => props.client, () => props.sessionId, artifactId);
+  createEffect(request, () => { setMediaError(false); });
+  useArtifactDeletion(artifactId, error);
+  const failed = () => error() !== undefined || mediaError();
+  const errorMessage = () => {
+    const failure = error();
+    return failure instanceof LycaonApiError && failure.code === "artifact_deleted"
+      ? "This artifact was deleted." : "Recording could not be played.";
+  };
 
   return (
     <section
       class="mt-den-4 mr-den-3 mb-den-5 w-[min(100%,32.5rem)] overflow-hidden rounded-den-lg border border-[var(--den-line)]"
       data-testid="live-tool-recording-player"
-      aria-busy={!failed() && !src()}
+      aria-busy={!failed() && !src() ? "true" : "false"}
     >
       <header
         class="flex justify-between px-den-5 py-den-3 text-den-compact text-den-text-muted"
@@ -82,8 +75,7 @@ function RecordingMedia(props: Props) {
           role="status"
           data-testid="live-tool-recording-player-error"
         >
-          {srcResource.error instanceof LycaonApiError && srcResource.error.code === "artifact_deleted"
-            ? "This artifact was deleted." : "Recording could not be played."}
+          {errorMessage()}
         </p>
       </Show>
     </section>

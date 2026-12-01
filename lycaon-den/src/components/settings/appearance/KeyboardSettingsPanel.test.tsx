@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import {
@@ -43,6 +44,7 @@ function pressKey(init: KeyboardEventInit): KeyboardEvent {
     ...init,
   });
   window.dispatchEvent(event);
+  flush();
   return event;
 }
 
@@ -79,6 +81,7 @@ describe("KeyboardSettingsPanel", () => {
     expect(screen.queryByTestId(`keyboard-row-${stockBindingId("composer-send")}`)).toBeNull();
 
     fireEvent.click(screen.getByTestId("keyboard-tab-composer"));
+    flush();
     await waitFor(() =>
       expect(screen.getByTestId(`keyboard-row-${stockBindingId("composer-send")}`)).toBeTruthy(),
     );
@@ -101,6 +104,7 @@ describe("KeyboardSettingsPanel", () => {
       expect(screen.getByTestId(`keyboard-record-${stockBindingId("search-open")}`)).toBeTruthy(),
     );
     fireEvent.click(screen.getByTestId(`keyboard-record-${stockBindingId("search-open")}`));
+    flush();
     pressKey({
       key: "j",
       code: "KeyJ",
@@ -119,6 +123,7 @@ describe("KeyboardSettingsPanel", () => {
     const recordId = `keyboard-record-${stockBindingId("search-open")}`;
     await waitFor(() => expect(screen.getByTestId(recordId)).toBeTruthy());
     fireEvent.click(screen.getByTestId(recordId));
+    flush();
 
     pressKey({ key: "Enter", code: "Enter", isComposing: true });
     expect(shortcutOverrides()[stockBindingId("search-open")]).toBeUndefined();
@@ -138,6 +143,7 @@ describe("KeyboardSettingsPanel", () => {
       expect(screen.getByTestId(`keyboard-record-${stockBindingId("search-open")}`)).toBeTruthy(),
     );
     fireEvent.click(screen.getByTestId(`keyboard-record-${stockBindingId("search-open")}`));
+    flush();
     pressKey({
       key: "q",
       code: "KeyQ",
@@ -162,6 +168,7 @@ describe("KeyboardSettingsPanel", () => {
     );
 
     fireEvent.click(screen.getByTestId(`keyboard-record-${stockBindingId("search-open")}`));
+    flush();
     await waitFor(() =>
       expect(screen.getByTestId(`keyboard-chord-${stockBindingId("search-open")}`).textContent).toMatch(
         /Press keys/,
@@ -179,6 +186,7 @@ describe("KeyboardSettingsPanel", () => {
 
     // Re-enter capture: Mod+K must not open search.
     fireEvent.click(screen.getByTestId(`keyboard-record-${stockBindingId("search-open")}`));
+    flush();
     await waitFor(() =>
       expect(screen.getByTestId(`keyboard-chord-${stockBindingId("search-open")}`).textContent).toMatch(
         /Press keys/,
@@ -199,6 +207,7 @@ describe("KeyboardSettingsPanel", () => {
       expect(screen.getByTestId(`keyboard-record-${stockBindingId("go-chat")}`)).toBeTruthy(),
     );
     fireEvent.click(screen.getByTestId(`keyboard-record-${stockBindingId("go-chat")}`));
+    flush();
 
     // The leader opens a sequence instead of binding as a chord.
     pressKey({ key: ";", code: "Semicolon", metaKey: true });
@@ -222,6 +231,7 @@ describe("KeyboardSettingsPanel", () => {
       expect(screen.getByTestId(`keyboard-record-${stockBindingId("go-chat")}`)).toBeTruthy(),
     );
     fireEvent.click(screen.getByTestId(`keyboard-record-${stockBindingId("go-chat")}`));
+    flush();
     pressKey({ key: ";", code: "Semicolon", metaKey: true });
     pressKey({ key: "d", code: "KeyD", altKey: true });
 
@@ -239,6 +249,7 @@ describe("KeyboardSettingsPanel", () => {
       expect(screen.getByTestId(`keyboard-record-${NAV_LEADER_ID}`)).toBeTruthy(),
     );
     fireEvent.click(screen.getByTestId(`keyboard-record-${NAV_LEADER_ID}`));
+    flush();
     pressKey({ key: "'", code: "Quote", metaKey: true });
     await waitFor(() =>
       expect(shortcutOverrides()[NAV_LEADER_ID]).toBe("Mod+'"),
@@ -266,6 +277,7 @@ describe("KeyboardSettingsPanel", () => {
       expect(screen.getByTestId(`keyboard-record-${stockBindingId("search-open")}`)).toBeTruthy(),
     );
     fireEvent.click(screen.getByTestId(`keyboard-record-${stockBindingId("search-open")}`));
+    flush();
     pressKey({ key: "Insert", code: "Insert" });
     await waitFor(() =>
       expect(
@@ -303,12 +315,14 @@ describe("KeyboardSettingsPanel", () => {
       expect(screen.getByTestId(`keyboard-reset-${stockBindingId("search-open")}`)).toBeTruthy(),
     );
     fireEvent.click(screen.getByTestId(`keyboard-reset-${stockBindingId("search-open")}`));
+    flush();
     await waitFor(() =>
       expect(shortcutOverrides()[stockBindingId("search-open")]).toBeUndefined(),
     );
     expect(shortcutOverrides()[stockBindingId("session-new")]).toBe("Mod+Shift+B");
 
     fireEvent.click(screen.getByTestId("keyboard-reset-all"));
+    flush();
     await waitFor(() => expect(shortcutOverrides()).toEqual({}));
   });
 
@@ -392,6 +406,7 @@ describe("KeyboardSettingsPanel", () => {
     const scopes = ["global", "files", "composer", "overlay"] as const;
     for (const scope of scopes) {
       fireEvent.click(screen.getByTestId(`keyboard-tab-${scope}`));
+      flush();
       await waitFor(() =>
         expect(screen.getByTestId(`keyboard-panel-${scope}`)).toBeTruthy(),
       );
@@ -426,6 +441,7 @@ describe("KeyboardSettingsPanel", () => {
     expect(screen.queryByTestId(`keyboard-custom-${NAV_LEADER_ID}`)).toBeNull();
 
     fireEvent.click(screen.getByTestId(`keyboard-record-${NAV_LEADER_ID}`));
+    flush();
     pressKey({
       key: "'",
       code: "Quote",
@@ -445,6 +461,7 @@ describe("KeyboardSettingsPanel", () => {
       expect(screen.getByTestId(`keyboard-record-${NAV_LEADER_ID}`)).toBeTruthy(),
     );
     fireEvent.click(screen.getByTestId(`keyboard-record-${NAV_LEADER_ID}`));
+    flush();
     pressKey({
       key: "k",
       code: "KeyK",
@@ -462,6 +479,7 @@ describe("KeyboardSettingsPanel", () => {
       expect(screen.getByTestId(`keyboard-record-${NAV_LEADER_ID}`)).toBeTruthy(),
     );
     fireEvent.click(screen.getByTestId(`keyboard-record-${NAV_LEADER_ID}`));
+    flush();
     pressKey({ key: ";", code: "Semicolon", shiftKey: true });
     await waitFor(() =>
       expect(screen.getByTestId("keyboard-reserved-refuse").textContent).toContain(

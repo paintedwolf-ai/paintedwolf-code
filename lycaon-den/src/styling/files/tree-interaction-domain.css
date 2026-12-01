@@ -244,6 +244,7 @@
   top: 0;
   left: 0;
   width: 100%;
+  transform: translateY(var(--den-files-row-offset));
 }
 
 /* The leading row stays painted until its sticky clone mounts. */

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import axe from "axe-core";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { ShortcutHelpOverlay } from "./ShortcutHelpOverlay.tsx";
 import { contributionFrame, resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
 import { shortcutDisplayEntries } from "../../shortcuts/command-display.ts";
@@ -183,6 +183,7 @@ describe("ShortcutHelpOverlay", () => {
         chordEvent({ key: "?", code: "Slash", shiftKey: true }),
       ).commandId,
     ).toBe(stockId("help-shortcuts"));
+    flush();
     expect(screen.getByTestId("shortcut-help-overlay")).toBeTruthy();
 
     expect(
@@ -190,6 +191,7 @@ describe("ShortcutHelpOverlay", () => {
         .commandId,
     ).toBe(stockId("overlay-dismiss"));
     expect(onClose).toHaveBeenCalled();
+    flush();
     expect(screen.queryByTestId("shortcut-help-overlay")).toBeNull();
 
     detach();

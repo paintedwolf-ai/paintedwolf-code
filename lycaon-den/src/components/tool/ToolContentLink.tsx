@@ -42,7 +42,7 @@ export function ToolContentLink(props: {
 }) {
   const tool = useToolContent();
   const source = useSourceContext();
-  const projectId = () => props.projectId ?? tool?.identity().projectId ?? source?.projectId;
+  const projectId = () => props.projectId ?? tool?.identity().projectId ?? source()?.projectId;
   const searchable = createMemo(() => props.content.kind === "inline" && !!projectId());
   const document = (): ChatContentDocument | undefined => {
     const identity = tool?.identity();
@@ -52,8 +52,9 @@ export function ToolContentLink(props: {
     const value = document(), project = projectId();
     if (value && project) openFilesSurface({ kind: "chat-content", projectId: project, document: value });
   };
-  createEffect(() => {
-    if (props.revealOffset !== undefined && findController.isOpen()) untrack(open);
-  });
+  createEffect(
+    () => props.revealOffset !== undefined && findController.isOpen() ? props.revealOffset : undefined,
+    offset => { if (offset !== undefined) untrack(open, false); },
+  );
   return <ChatContentLink searchable={searchable()} label={props.label} projectId={projectId()} document={document} testId={props.testId ?? "tool-content-link"} short={props.short} />;
 }

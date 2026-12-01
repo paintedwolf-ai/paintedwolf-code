@@ -266,7 +266,7 @@ export function DetectionsPanel(props: Props) {
                 <li
                   class="den-detections-pack"
                   data-testid={`detection-pack-${pack.id}`}
-                  data-enabled={pack.enabled}
+                  data-enabled={String(pack.enabled)}
                   data-source={pack.source}
                   data-tip={removeHint(pack)}
                 >

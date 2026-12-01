@@ -1,7 +1,8 @@
+import { clickAndCommit } from "./tool-surface-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { disclosureToggle, isDisclosureOpen, expectSameCollapsedFace, rowSpokenLabel, rowVisibleText } from "../../test/transcript-disclosure-fixture.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { render, fireEvent } from "@solidjs/testing-library";
+import { render } from "@solidjs/testing-library";
 import { ToolPartShell } from "./ToolPartShell.tsx";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import type { CommandActivityStep } from "../../api/types.ts";
@@ -72,7 +73,7 @@ describe("ToolPartShell open-state persistence", () => {
         <ToolPartShell part={part("tc-evidence")} layout="chat" sessionId="s1" slots={{ evidence: { project_id: "p", record_id: "r" } }}>body</ToolPartShell>
       </TranscriptViewportProvider>
     ));
-    fireEvent.click(withRecord.container.querySelector(".den-transcript-disclosure-header")!);
+    clickAndCommit(withRecord.container.querySelector(".den-transcript-disclosure-header")!);
     expect(withRecord.container.querySelector('.den-activity-footer [data-testid="briefing-evidence-link"]')).toBeTruthy();
     withRecord.unmount();
 
@@ -81,7 +82,7 @@ describe("ToolPartShell open-state persistence", () => {
         <ToolPartShell part={part("tc-no-evidence")} layout="chat" sessionId="s1">body</ToolPartShell>
       </TranscriptViewportProvider>
     ));
-    fireEvent.click(without.container.querySelector(".den-transcript-disclosure-header")!);
+    clickAndCommit(without.container.querySelector(".den-transcript-disclosure-header")!);
     expect(without.container.querySelector(".den-activity-footer")).toBeNull();
   });
 
@@ -203,7 +204,7 @@ describe("ToolPartShell open-state persistence", () => {
       </TranscriptViewportProvider>
     ));
     const firstDetails = first.container.querySelector<HTMLElement>("[data-transcript-disclosure]")!;
-    fireEvent.click(disclosureToggle(firstDetails));
+    clickAndCommit(disclosureToggle(firstDetails));
     expect(isDisclosureOpen(firstDetails)).toBe(true);
     expect(controller.disclosures.isOpen(transcriptDisclosureKey.tool("a1:tc-recover"))).toBe(true);
 
@@ -255,7 +256,7 @@ describe("ToolPartShell open-state persistence", () => {
     expect(isDisclosureOpen(card)).toBe(false);
     expect(fetched).toBe(0);
 
-    fireEvent.click(disclosureToggle(card));
+    clickAndCommit(disclosureToggle(card));
     expect(isDisclosureOpen(card)).toBe(true);
     expect(fetched).toBe(1);
   });

@@ -1,12 +1,11 @@
 import {
   Show,
   createEffect,
-  createMemo,
   createSignal,
   onCleanup,
   untrack,
-  type JSX,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   animateHeightToggle,
   isHeightToggleAnimating,
@@ -43,8 +42,9 @@ type Props = {
 };
 
 export function ChatTopChromeSlot(props: Props) {
-  const [mounted, setMounted] = createSignal(Boolean(props.present));
-  const [collapsed, setCollapsed] = createSignal(!props.present);
+  const initiallyPresent = untrack(() => props.present);
+  const [mounted, setMounted] = createSignal(initiallyPresent);
+  const [collapsed, setCollapsed] = createSignal(!initiallyPresent);
   let shell: HTMLDivElement | undefined;
   let inner: HTMLDivElement | undefined;
   let pendingOpenRaf: number | undefined;
@@ -146,12 +146,9 @@ export function ChatTopChromeSlot(props: Props) {
   };
 
   // Track presence without subscribing to slot bookkeeping.
-  const present = createMemo(() => props.present);
-
-  createEffect(() => {
-    const next = present();
-    untrack(() => applyPresence(next));
-  });
+  createEffect(() => props.present, (present) => {
+    untrack(() => applyPresence(present));
+  }, { schedule: true });
 
   onCleanup(() => {
     // Cancel work scheduled past disposal.

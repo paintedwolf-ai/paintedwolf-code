@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { DenMenuTrigger } from "./DenMenuTrigger.tsx";
 import { DenTriggerGroup } from "./DenTriggerGroup.tsx";
@@ -78,9 +78,11 @@ describe("DenTriggerGroup", () => {
     const filter = screen.getByTestId("filter");
     expect(filter.getAttribute("data-open")).toBeNull();
     fireEvent.click(filter);
+    flush();
     expect(filter.getAttribute("data-open")).toBe("true");
     expect(filter.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(filter);
+    flush();
     expect(filter.getAttribute("data-open")).toBeNull();
   });
 

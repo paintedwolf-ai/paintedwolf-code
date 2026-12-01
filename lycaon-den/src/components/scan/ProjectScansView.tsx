@@ -1,4 +1,4 @@
-import { onMount } from "solid-js";
+import { createEffect } from "solid-js";
 import type { ProjectRoot } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
@@ -17,7 +17,7 @@ type Props = {
 
 /** Security stage for scan history and finding details. */
 export function ProjectScansView(props: Props) {
-  onMount(() => requestFirstTimeTip("project-security"));
+  createEffect(() => undefined, () => { requestFirstTimeTip("project-security"); });
 
   return (
     <div class="project-scans-view" data-testid="project-scans-view">
@@ -29,6 +29,7 @@ export function ProjectScansView(props: Props) {
         roots={props.roots}
         latestScanId={props.appStore.state.latestCodeScan?.scan_id}
         liveScan={props.appStore.state.latestCodeScan}
+        subscribeCodeScans={props.appStore.subscribeCodeScans}
       />
     </div>
   );

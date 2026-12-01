@@ -2,7 +2,7 @@ import { resetSessionTranscriptChatTest } from "./session-transcript-chat-test-h
 
 import { TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT } from "../../chat/transcript/presentation/transcript-disclosure.tsx";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "@solidjs/testing-library";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
@@ -113,7 +113,7 @@ describe("SessionTranscript tail", () => {
         ?.getAttribute("data-seam"),
     ).toBeNull();
 
-    setMessages([message("m1", 1)]);
+    flush(() => setMessages([message("m1", 1)]));
 
     // The turn footer precedes the external tail slot.
     expect(

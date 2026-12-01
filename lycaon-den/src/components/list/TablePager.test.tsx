@@ -1,5 +1,5 @@
 import { render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { TablePager } from "./TablePager.tsx";
 
@@ -20,7 +20,7 @@ describe("TablePager", () => {
     ));
     const prev = screen.getByTestId("table-pager-prev") as HTMLButtonElement;
     const next = screen.getByTestId("table-pager-next") as HTMLButtonElement;
-    setLoading(true);
+    flush(() => setLoading(true));
     expect(next.textContent).toBe("Next");
     expect(prev.disabled).toBe(false);
     expect(next.disabled).toBe(false);
@@ -37,7 +37,7 @@ describe("TablePager", () => {
     expect(visibleText("table-pager-page")).toBe("Page 1 of 5");
     screen.getByTestId("table-pager-next").click();
     expect(onPageChange).toHaveBeenCalledWith(2);
-    setShown(1);
+    flush(() => setShown(1));
     expect(visibleText("table-pager-range")).toBe("26–50 of 120");
     expect(visibleText("table-pager-page")).toBe("Page 2 of 5");
   });

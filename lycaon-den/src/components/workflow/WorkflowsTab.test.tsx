@@ -260,10 +260,8 @@ describe("WorkflowsTab", () => {
     await waitFor(() => {
       expect(downloadReport).toHaveBeenCalledWith("run-survey");
       expect(downloadExport).toHaveBeenCalledWith(blob, "survey.pdf");
+      expect(screen.getByTestId("workflow-download-report").getAttribute("data-state")).toBe("ready");
     });
-    expect(screen.getByTestId("workflow-download-report").getAttribute("data-state")).toBe(
-      "ready",
-    );
   });
 
   it("surfaces an error state when downloadReport rejects", async () => {

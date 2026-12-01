@@ -1,5 +1,5 @@
 import type { EditorView } from "@codemirror/view";
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { DenEditorVersionComparison } from "../../../shared/app-state-types.ts";
 import type { ProjectRoot, SourceDefinitionCandidate } from "../../api/types.ts";
 import { contextAction } from "../../components/context-actions.ts";
@@ -55,14 +55,12 @@ export function createFilesEditorMenus(
   const [eolMenu, setEolMenu] = createSignal<ContextMenuAnchor | null>(null);
   const [versionComparisonMenu, setVersionComparisonMenu] = createSignal<ContextMenuAnchor | null>(null);
 
-  createEffect(() =>
-    options.onInnerLayerChange(
-      options.lineFactsOpen() || toolbarMenu() != null || indentMenu() != null ||
-        versionComparisonMenu() != null || options.symbolMenuOpen() || options.definitionPickerOpen(),
-    ),
+  createEffect(() => options.lineFactsOpen() || toolbarMenu() != null || indentMenu() != null ||
+    versionComparisonMenu() != null || options.symbolMenuOpen() || options.definitionPickerOpen(),
+    open => untrack(() => options.onInnerLayerChange(open), false),
   );
   onCleanup(() => options.onInnerLayerChange(false));
-  createEffect(() => { if (!options.version()) setVersionComparisonMenu(null); });
+  createEffect(options.version, (version) => { if (!version) setVersionComparisonMenu(null); });
 
   const toolbarMenus = createEditorToolbarMenus({
     setToolbarMenu, roots: options.roots, buffer: options.buffer,
@@ -163,10 +161,9 @@ export function FilesEditorDefinitionPicker(props: {
                 <li>
                   <button
                     type="button"
-                    class="den-files-editor__symbol-row den-files-editor__definition-row"
-                    classList={{ "den-files-editor__symbol-row--active": i() === picker.selected }}
+                    class={["den-files-editor__symbol-row den-files-editor__definition-row", { "den-files-editor__symbol-row--active": i() === picker.selected }]}
                     role="option"
-                    aria-selected={i() === picker.selected}
+                    aria-selected={i() === picker.selected ? "true" : "false"}
                     data-testid="files-definition-picker-row"
                     onClick={() => props.onJumpDefinitionCandidate(c)}
                   >

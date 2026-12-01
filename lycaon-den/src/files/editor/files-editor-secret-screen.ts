@@ -1,20 +1,21 @@
-import { createStore, produce } from "solid-js/store";
+import { createStore } from "solid-js";
 import type { SecretScreen } from "../../api/types.ts";
 
 type ScreenState = Record<string, SecretScreen | undefined>;
 
-const [screens, setScreens] = createStore<ScreenState>({});
+const current = new Map<string, SecretScreen>();
+const [screens, setScreens] = createStore<ScreenState>({}, { shallow: true });
 
 export function setFilesEditorSecretScreen(
   bufferKey: string,
   screen: SecretScreen | null | undefined,
 ): void {
-  setScreens(
-    produce((state) => {
-      if (screen) state[bufferKey] = screen;
-      else delete state[bufferKey];
-    }),
-  );
+  if (screen) current.set(bufferKey, screen);
+  else current.delete(bufferKey);
+  setScreens((state) => {
+    if (screen) state[bufferKey] = screen;
+    else delete state[bufferKey];
+  });
 }
 
 export function clearFilesEditorSecretScreen(bufferKey: string): void {
@@ -22,5 +23,7 @@ export function clearFilesEditorSecretScreen(bufferKey: string): void {
 }
 
 export function filesEditorSecretScreen(bufferKey: string): SecretScreen | undefined {
-  return screens[bufferKey];
+  // Menu commands can read newly accepted metadata before effects flush.
+  void screens[bufferKey];
+  return current.get(bufferKey);
 }

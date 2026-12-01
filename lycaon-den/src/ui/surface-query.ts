@@ -1,9 +1,9 @@
-import { createComputed, createEffect, createMemo, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, untrack } from "solid-js";
 import { createProjectionStore, type ProjectionRecord } from "../store/projection-store.ts";
 import { errorOf, isResolved, unloaded, valueOf, type LoadState } from "../store/load-state.ts";
 import { useResidentLive } from "./resident-activity.ts";
 import { usePresentationParticipant } from "./presentation-context.tsx";
-import { createPresentation, createPresentationWaiting } from "./presentation.ts";
+import { createPresentationWaiting } from "./presentation.ts";
 
 type QuerySource = { client: object; key: string };
 let clients = new WeakMap<object, Map<string, ReturnType<typeof createProjectionStore<unknown>>>>();
@@ -39,7 +39,7 @@ export function createSurfaceQuery<S extends QuerySource, T>(options: {
 }) {
   const live = useResidentLive();
   // The key names the read, so a rebuilt source with the same client and key is the same read.
-  const source = createMemo(options.source, undefined, {
+  const source = createMemo(options.source, {
     equals: (previous, next) => previous === next ||
       (previous != null && next != null && previous.client === next.client && previous.key === next.key),
   });
@@ -48,24 +48,14 @@ export function createSurfaceQuery<S extends QuerySource, T>(options: {
     return next ? queryStore<T>(next.client, options.name).get(next.key) : undefined;
   });
   const state = (): LoadState<T> => record()?.state() ?? unloaded();
-  const presentation = createPresentation<{ source: S; value: T }>();
-  onCleanup(presentation.dispose);
-  createComputed(() => {
+  const presented = createMemo<{ source: S; value: T } | undefined>((previous) => {
     const target = source();
-    const current = state();
-    untrack(() => {
-      if (!target) {
-        presentation.cancel();
-        return;
-      }
-      const candidate = presentation.begin();
-      const value = valueOf(current);
-      if (value !== undefined) candidate.publish({ source: target, value });
-    });
+    const value = valueOf(state());
+    return target && value !== undefined ? { source: target, value } : previous;
   });
   const displayed = () => {
     const target = source();
-    const snapshot = presentation.displayed();
+    const snapshot = presented();
     if (!target || !snapshot || target.client !== snapshot.source.client) return undefined;
     const scope = options.scope ?? ((s: S) => s.key);
     return scope(target) === scope(snapshot.source) ? snapshot : undefined;
@@ -98,22 +88,25 @@ export function createSurfaceQuery<S extends QuerySource, T>(options: {
     return { ...previous, settled: true };
   });
 
-  createEffect(() => {
-    const current = record();
+  createEffect(record, current => {
     // Revision changes keep the same record and its pending read retained.
     const target = untrack(source);
     if (!current || !target) return;
     const release = current.retain();
-    onCleanup(() => {
+    return () => {
       release();
       queryStore<T>(target.client, options.name).trim();
-    });
+    };
   });
   let lastActive: ProjectionRecord<T> | undefined;
   createEffect(() => {
+    if (!live()) return undefined;
     const target = source();
     const current = record();
-    if (!live() || !target || !current) return;
+    return target && current ? { target, current } : undefined;
+  }, input => {
+    if (!input) return;
+    const { target, current } = input;
     untrack(() => {
       if (options.revalidateOnActivation !== false && (lastActive === current || isResolved(current.state()))) current.invalidate();
       lastActive = current;

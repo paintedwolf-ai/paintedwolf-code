@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render } from "@solidjs/testing-library";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
@@ -39,6 +40,7 @@ describe("approval card collapse", () => {
     expect(card.hasAttribute("data-minimized")).toBe(false);
 
     fireEvent.click(view.getByTestId("approval-card-minimize"));
+    flush();
 
     expect(card.hasAttribute("data-minimized")).toBe(true);
     expect(view.queryByTestId("approval-card-minimize")).toBeNull();
@@ -49,6 +51,7 @@ describe("approval card collapse", () => {
     );
 
     fireEvent.click(strip);
+    flush();
     expect(card.hasAttribute("data-minimized")).toBe(false);
     expect(view.queryByTestId("approval-card-expand")).toBeNull();
   });
@@ -57,7 +60,9 @@ describe("approval card collapse", () => {
     const view = renderCard({projectId:"project"});
     const link = view.getByRole("button", {name:"Approval details in Files"});
     fireEvent.click(view.getByTestId("approval-card-minimize"));
+    flush();
     fireEvent.click(view.getByTestId("approval-card-expand"));
+    flush();
     expect(view.getByRole("button", {name:"Approval details in Files"})).toBe(link);
   });
 
@@ -89,6 +94,7 @@ describe("approval card collapse", () => {
 
     expect(view.queryByTestId("approval-peek-risk")).toBeNull();
     fireEvent.click(view.getByTestId("approval-card-minimize"));
+    flush();
     expect(view.getByTestId("approval-peek-risk").textContent).toContain(
       APPROVALS_COPY.card.highRisk.label,
     );

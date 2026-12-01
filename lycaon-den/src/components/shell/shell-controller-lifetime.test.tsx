@@ -1,15 +1,19 @@
 import { render, waitFor } from "@solidjs/testing-library";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createShellAttention } from "./shell-attention.ts";
 import { createStageAvailability } from "./shell-stage-placement.ts";
 import { createShellFocusRequest } from "./shell-commands.ts";
 import { createAppStore } from "../../store/app-state.ts";
+import { workspacePreparation } from "../../shell/workspace-preparation.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import { registerFocusRegion, resetFocusRegionsForTests } from "../../shortcuts/focus-region.ts";
 
 const seams = vi.hoisted(() => ({ seen: vi.fn(), scanners: vi.fn(), focused: true }));
-vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => ({ markSessionSeen: seams.seen, getSecurityScannersSettings: seams.scanners }) }));
+vi.mock("../../platform/connection/app-connection.ts", () => {
+  const client = { markSessionSeen: seams.seen, getSecurityScannersSettings: seams.scanners };
+  return { getLycaonClient: () => client };
+});
 vi.mock("../../platform/windows/window-chrome.ts", () => ({ windowFocused: () => seams.focused, widenWindowBy: vi.fn(async () => "claimed") }));
 
 afterEach(() => { vi.clearAllMocks(); resetFocusRegionsForTests(); });
@@ -25,13 +29,16 @@ describe("shell controller ownership", () => {
     let controller!: ReturnType<typeof createShellAttention>;
     const view = render(() => {
       controller = createShellAttention({ shell, appStore, projects: { state: { projects: [{ id: "project", name: "  Garden  " }] } } as never,
-        recents: { state: { recents: [{ projectId: "project", sessionId: "session", title: "Garden chat", lastActivityAt: 3 }] } } as never,
+        recents: { state: { recents: [
+          { projectId: "project", sessionId: "session", title: "Garden chat", lastActivityAt: 3 },
+          { projectId: "project", sessionId: "newer", title: "Newer chat", lastActivityAt: 9 },
+        ] } } as never,
         attention: { index: () => new Map() } as never, presentedChat: () => ({ projectId: "project", sessionId: "session" }),
         workspaceMounted: () => true, conversationShown: shown });
       return null;
     });
     expect(seams.seen).not.toHaveBeenCalled();
-    expect(controller.recentChatEntries()).toEqual(expect.arrayContaining([expect.objectContaining({ projectId: "project", sessionId: "session" })]));
+    expect(controller.recentChatEntries()[0]).toMatchObject({ projectId: "project", sessionId: "session" });
     setShown(true);
     await waitFor(() => expect(seams.seen).toHaveBeenCalledWith("session"));
     expect(appStore.state.currentSession?.id).toBe("session");
@@ -42,7 +49,11 @@ describe("shell controller ownership", () => {
     appStore.actions.loadTranscriptPage({ edge: "older", beforeMessageId: "m2" }, { messages: [{ id: "m1", ord: 1, seq: 1, role: "user", origin: "user", authority: "user", trust_tier: "trusted", content: "older", created_at: "t" }], watermark: 2, turn_clocks: {}, turn_loads: {} });
     await Promise.resolve();
     expect(seams.seen).not.toHaveBeenCalled();
-    controller.attentionIndex();
+    flush(() => {
+      setShown(false);
+      shell.commitStageScope({ projectId: "project", sessionId: "newer" });
+    });
+    expect(controller.recentChatEntries()[0]).toMatchObject({ projectId: "project", sessionId: "newer" });
     view.unmount(); seams.seen.mockClear();
     setShown(false); setShown(true);
     expect(seams.seen).not.toHaveBeenCalled();
@@ -59,9 +70,33 @@ describe("shell controller ownership", () => {
     });
     await waitFor(() => expect(controller.stageAvailable("security")).toBe(false));
     expect(controller.stageFeatureFlags()).toEqual({ securityScannersEnabled: false });
-    controller.setSecurityScannersFeature(false);
+    flush(() => controller.setSecurityScannersFeature(false));
     expect(nav()).toBe("projects");
-    controller.setSecurityScannersFeature(true); expect(controller.stageAvailable("security")).toBe(true);
+    flush(() => controller.setSecurityScannersFeature(true));
+    expect(controller.stageAvailable("security")).toBe(true);
+  });
+
+  it("keeps the newest host feature response after a project switch", async () => {
+    const appStore = createAppStore();
+    const shell = createShellStore("connected");
+    shell.beginStageSwitch({ projectId: "old", kind: "cross-project" });
+    let finishOld!: (response: { enabled: boolean }) => void;
+    const old = new Promise<{ enabled: boolean }>((resolve) => { finishOld = resolve; });
+    seams.scanners.mockReturnValueOnce(old).mockResolvedValueOnce({ enabled: false });
+    let controller!: ReturnType<typeof createStageAvailability>;
+    render(() => {
+      controller = createStageAvailability({ appStore, shell, nav: () => "projects", setNav: vi.fn() });
+      return null;
+    });
+    expect(seams.scanners).toHaveBeenCalledOnce();
+    expect(workspacePreparation("old").pending()).toEqual(["project-stage-features"]);
+    shell.beginStageSwitch({ projectId: "new", kind: "cross-project" });
+    await waitFor(() => expect(controller.stageAvailable("security")).toBe(false));
+    expect(seams.scanners).toHaveBeenCalledTimes(2);
+    finishOld({ enabled: true });
+    await waitFor(() => expect(workspacePreparation("old").pending()).toEqual([]));
+    flush();
+    expect(controller.stageAvailable("security")).toBe(false);
   });
 
   it("waits for a mounted focus region and clears its pending focus request", async () => {
@@ -78,4 +113,26 @@ describe("shell controller ownership", () => {
     expect(document.activeElement).not.toBe(element);
     dispose(); element.remove();
   });
+
+  it("cancels a queued focus region handoff when the request clears", async () => {
+    const { setPending, dispose } = createRoot((dispose) => ({
+      setPending: createShellFocusRequest(), dispose,
+    }));
+    const element = document.createElement("textarea");
+    document.body.append(element);
+    try {
+      flush(() => {
+        registerFocusRegion("composer", element, {});
+        setPending("composer");
+      });
+      flush(() => setPending(null));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(document.activeElement).not.toBe(element);
+    } finally {
+      dispose();
+      element.remove();
+    }
+  });
+
 });

@@ -4,7 +4,14 @@ import { EditorView } from "@codemirror/view";
 export type GotoLineTarget = { lineCount: number; currentLine: number; focus(): void; goTo(line: number, column: number): void };
 type GotoLineState = { target: GotoLineTarget };
 
-const [state, setState] = createSignal<GotoLineState | null>(null);
+let activeState: GotoLineState | null = null;
+const [revision, bumpRevision] = createSignal(0);
+const state = () => { revision(); return activeState; };
+const setState = (next: GotoLineState | null) => {
+  if (activeState === next) return;
+  activeState = next;
+  bumpRevision(current => current + 1);
+};
 
 export const gotoLineController = {
   state,

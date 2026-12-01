@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -87,15 +87,17 @@ describe("ChatSpanBlocks live log", () => {
     ).toBe("off");
     expect(getByTestId("message-stream").getAttribute("role")).toBeNull();
 
-    setMessages([user("u1", "Hi"), assistant("a1", "Part", "streaming")]);
+    flush(() => setMessages([user("u1", "Hi"), assistant("a1", "Part", "streaming")]));
     await Promise.resolve();
+    flush();
     expect(getByTestId("transcript-live-announcement").textContent).toBe("");
 
-    setMessages([
+    flush(() => setMessages([
       user("u1", "Hi"),
       assistant("a1", "Complete answer", "complete"),
-    ]);
+    ]));
     await Promise.resolve();
+    flush();
     expect(getByTestId("transcript-live-announcement").textContent).toBe(
       "Assistant: Complete answer",
     );
@@ -115,7 +117,7 @@ describe("ChatSpanBlocks live log", () => {
     ));
     const log = getByTestId("conversation-log");
     expect(log.getAttribute("aria-live")).toBe("off");
-    setActive(true);
+    flush(() => setActive(true));
     expect(log.getAttribute("aria-live")).toBe("polite");
   });
 
@@ -140,15 +142,17 @@ describe("ChatSpanBlocks live log", () => {
       assistant("a1", "Restored reply", "complete"),
     ];
     noteTranscriptAnnouncementBaseline("s1", reconciled);
-    setMessages(reconciled);
+    flush(() => setMessages(reconciled));
     await Promise.resolve();
+    flush();
     expect(getByTestId("transcript-live-announcement").textContent).toBe("");
 
-    setMessages([
+    flush(() => setMessages([
       ...reconciled,
       assistant("a2", "New live reply", "complete"),
-    ]);
+    ]));
     await Promise.resolve();
+    flush();
     expect(getByTestId("transcript-live-announcement").textContent).toBe(
       "Assistant: New live reply",
     );

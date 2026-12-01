@@ -53,7 +53,7 @@ export function BlueprintReviewModal(props: Props) {
       props.roots.find((entry) => entry.is_primary) ?? props.roots[0];
     return path && root ? { path, rootId: root.id } : null;
   });
-  const [modalEl, setModalEl] = createSignal<HTMLElement | undefined>();
+  const [modalEl, setModalEl] = createSignal<HTMLElement | undefined>(undefined, { ownedWrite: true });
   const [changesOpen, setChangesOpen] = createSignal(false);
   const [changesText, setChangesText] = createSignal("");
   const [changesSending, setChangesSending] = createSignal(false);
@@ -69,8 +69,8 @@ export function BlueprintReviewModal(props: Props) {
     ],
   });
 
-  createEffect(() => {
-    if (!open()) {
+  createEffect(open, visible => {
+    if (!visible) {
       setChangesOpen(false);
       setChangesText("");
       setChangesSending(false);

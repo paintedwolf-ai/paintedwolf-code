@@ -1,4 +1,4 @@
-import { createEffect, type Accessor } from "solid-js";
+import { createEffect, untrack, type Accessor } from "solid-js";
 import { observeElementExtent } from "../../layout/element-extent.ts";
 import {
   FILES_TREE_SURFACE,
@@ -47,9 +47,8 @@ export function createFilesTreeLayout(stageEl: Accessor<HTMLElement | undefined>
       "--den-files-tree-w": `${clampListPaneSizePx(FILES_TREE_SURFACE, "width", prefs.widthPx, bodySize("width"))}px`,
     };
   };
-  let lastFilesClaimViewport = layoutViewportWidthPx();
-  createEffect(() => {
-    const viewport = layoutViewportWidthPx();
+  let lastFilesClaimViewport = untrack(layoutViewportWidthPx);
+  createEffect(layoutViewportWidthPx, (viewport) => {
     if (viewport === lastFilesClaimViewport) return;
     lastFilesClaimViewport = viewport;
     setFilesTreeClaimed(false);

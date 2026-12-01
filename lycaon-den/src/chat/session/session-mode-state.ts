@@ -1,9 +1,14 @@
-import { createStore, reconcile } from "solid-js/store";
+import { createStore } from "solid-js";
 import type { Session, SessionMode } from "../../api/types.ts";
 import { chatPrefsReady, defaultSessionModePref } from "../../settings/chat/chat-prefs.ts";
 import { peekArmWorkflow } from "../workflow/pending-arm.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { applyCachedSessionMode } from "./session-chat-cache.ts";
+
+type SessionModeStore = {
+  state: Pick<AppStore["state"], "currentSession">;
+  actions: Pick<AppStore["actions"], "applySessionMode">;
+};
 
 type UpgradePhase = "sending" | "reconciling";
 type ModeIntent = {
@@ -14,7 +19,25 @@ type ModeIntent = {
 };
 
 function createModeIntents() {
-  return createStore<Record<string, ModeIntent | undefined>>({});
+  const current = new Map<string, ModeIntent>();
+  const [revisions, publish] = createStore<Record<string, symbol>>(Object.create(null));
+  return {
+    current,
+    observe(sessionId: string): ModeIntent | undefined {
+      // Each view invalidates only when its own intent changes.
+      void revisions[sessionId];
+      return current.get(sessionId);
+    },
+    set(sessionId: string, intent: ModeIntent | undefined): void {
+      // Admissions and their completion handles share the same-turn intent.
+      if (intent) current.set(sessionId, intent);
+      else if (!current.delete(sessionId)) return;
+      publish(revision => {
+        if (intent) revision[sessionId] = Symbol();
+        else delete revision[sessionId];
+      });
+    },
+  };
 }
 
 const intentsByStore = new WeakMap<object, ReturnType<typeof createModeIntents>>();
@@ -28,7 +51,7 @@ function modeIntents(context: object) {
   return intents;
 }
 
-function rootSessionFor(appStore: AppStore, sessionId: string): Session | undefined {
+function rootSessionFor(appStore: SessionModeStore, sessionId: string): Session | undefined {
   const session = appStore.state.currentSession;
   return session?.id === sessionId && !session.parent_session_id ? session : undefined;
 }
@@ -37,18 +60,18 @@ function defaultModeFor(sessionId: string): SessionMode {
   return peekArmWorkflow(sessionId)?.requires_agent ? "agent" : defaultSessionModePref();
 }
 
-export function captureInitialSessionMode(appStore: AppStore, sessionId: string): void {
+export function captureInitialSessionMode(appStore: SessionModeStore, sessionId: string): void {
   const session = rootSessionFor(appStore, sessionId);
-  const [intents, setIntent] = modeIntents(appStore.actions);
-  const entry = intents[sessionId];
+  const intents = modeIntents(appStore.actions);
+  const entry = intents.current.get(sessionId);
   if (!chatPrefsReady() || !session || session.started || entry?.initial) return;
-  setIntent(sessionId, { ...entry, initial: defaultModeFor(sessionId) });
+  intents.set(sessionId, { ...entry, initial: defaultModeFor(sessionId) });
 }
 
-export function sessionModeView(appStore: AppStore, sessionId: string) {
+export function sessionModeView(appStore: SessionModeStore, sessionId: string) {
   const session = rootSessionFor(appStore, sessionId);
-  const [intents] = modeIntents(appStore.actions);
-  const intent = intents[sessionId];
+  const intents = modeIntents(appStore.actions);
+  const intent = intents.observe(sessionId);
   const started = session?.started === true;
   const admission = intent?.admission;
   const confirmed = session?.mode;
@@ -67,17 +90,17 @@ export function sessionModeView(appStore: AppStore, sessionId: string) {
   };
 }
 
-export function setDraftSessionMode(appStore: AppStore, sessionId: string, mode: SessionMode): void {
-  const [intents, setIntent] = modeIntents(appStore.actions);
+export function setDraftSessionMode(appStore: SessionModeStore, sessionId: string, mode: SessionMode): void {
+  const intents = modeIntents(appStore.actions);
   const view = sessionModeView(appStore, sessionId);
   if (!view.show || view.started || view.admissionPending) return;
-  setIntent(sessionId, { ...intents[sessionId], draft: mode });
+  intents.set(sessionId, { ...intents.current.get(sessionId), draft: mode });
 }
 
-export function beginSessionModeAdmission(appStore: AppStore, sessionId: string, explicit?: SessionMode) {
-  const [intents, setIntent] = modeIntents(appStore.actions);
+export function beginSessionModeAdmission(appStore: SessionModeStore, sessionId: string, explicit?: SessionMode) {
+  const intents = modeIntents(appStore.actions);
   const session = rootSessionFor(appStore, sessionId);
-  const entry = intents[sessionId];
+  const entry = intents.current.get(sessionId);
   if (entry?.upgrade) return {
     mode: "agent" as const,
     confirm: () => confirmSessionModeAdmission(appStore, sessionId, "agent"),
@@ -90,7 +113,7 @@ export function beginSessionModeAdmission(appStore: AppStore, sessionId: string,
     finish() {},
   };
   const token = entry?.admission?.token ?? Symbol();
-  setIntent(sessionId, {
+  intents.set(sessionId, {
     ...entry,
     initial: entry?.initial ?? mode,
     admission: { mode, count: (entry?.admission?.count ?? 0) + 1, token },
@@ -99,10 +122,10 @@ export function beginSessionModeAdmission(appStore: AppStore, sessionId: string,
     mode,
     confirm: () => confirmSessionModeAdmission(appStore, sessionId, mode),
     finish() {
-      const current = intents[sessionId];
+      const current = intents.current.get(sessionId);
       if (current?.admission?.token !== token) return;
       const { count } = current.admission;
-      setIntent(sessionId, {
+      intents.set(sessionId, {
         ...current,
         admission: count > 1 ? { mode, count: count - 1, token } : undefined,
       });
@@ -110,36 +133,37 @@ export function beginSessionModeAdmission(appStore: AppStore, sessionId: string,
   };
 }
 
-export function setSessionModeUpgrade(appStore: AppStore, sessionId: string, upgrade: UpgradePhase | undefined) {
-  const [intents, setIntent] = modeIntents(appStore.actions);
-  setIntent(sessionId, { ...intents[sessionId], upgrade });
+export function setSessionModeUpgrade(appStore: SessionModeStore, sessionId: string, upgrade: UpgradePhase | undefined) {
+  const intents = modeIntents(appStore.actions);
+  intents.set(sessionId, { ...intents.current.get(sessionId), upgrade });
 }
 
 export function settleSessionModeIntent(context: object, session: { id: string; mode?: SessionMode; started?: boolean }) {
-  const [intents, setIntent] = modeIntents(context);
-  const current = intents[session.id];
+  const intents = modeIntents(context);
+  const current = intents.current.get(session.id);
   if (!session.started || !current) return;
-  setIntent(session.id, session.mode === "agent"
+  intents.set(session.id, session.mode === "agent"
     ? undefined
     : { upgrade: current.upgrade });
 }
 
 export function rebaseSessionModeIntents(context: object): void {
-  const current = intentsByStore.get(context);
-  if (!current) return;
-  const [intents, setIntent] = current;
-  const retained: Record<string, ModeIntent> = {};
-  for (const [sessionId, intent] of Object.entries(intents)) {
-    if (intent?.initial || intent?.draft || intent?.upgrade) retained[sessionId] = {
-      initial: intent.initial,
-      draft: intent.draft,
-      upgrade: intent.upgrade ? "reconciling" : undefined,
-    };
+  const intents = intentsByStore.get(context);
+  if (!intents) return;
+  for (const [sessionId, intent] of intents.current) {
+    if (!intent.initial && !intent.draft && !intent.upgrade) {
+      intents.set(sessionId, undefined);
+    } else if (intent.admission || intent.upgrade === "sending") {
+      intents.set(sessionId, {
+        initial: intent.initial,
+        draft: intent.draft,
+        upgrade: intent.upgrade ? "reconciling" : undefined,
+      });
+    }
   }
-  setIntent(reconcile(retained));
 }
 
-export function confirmSessionModeAdmission(appStore: AppStore, sessionId: string, mode: SessionMode | undefined) {
+export function confirmSessionModeAdmission(appStore: SessionModeStore, sessionId: string, mode: SessionMode | undefined) {
   if (!mode) return;
   const projection = { mode, started: true };
   applyCachedSessionMode(sessionId, projection);

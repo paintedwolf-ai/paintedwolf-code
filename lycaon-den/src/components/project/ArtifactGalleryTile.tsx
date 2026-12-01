@@ -2,10 +2,8 @@ import {
   Show,
   createEffect,
   createMemo,
-  createResource,
   createSignal,
   onCleanup,
-  untrack,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ArtifactListItem } from "../../api/types.ts";
@@ -37,89 +35,59 @@ export function ArtifactGalleryTile(props: ArtifactGalleryTileProps) {
   const caption = () => props.item.caption?.trim() || "";
   const artifactId = () => props.item.id.trim();
   const isVideo = () => isVisualVideoMime(props.item.mime);
-  let disposed = false;
-  let mediaRequest = 0;
   let activePreview: ArtifactPreview | null = null;
   let reportedId = "";
 
   onCleanup(() => {
-    disposed = true;
-    mediaRequest++;
-    if (activePreview) {
-      activePreview.release();
-      activePreview = null;
-    }
-    if (reportedId) {
-      props.onSrc(reportedId, null);
-      reportedId = "";
-    }
+    activePreview?.release();
+    activePreview = null;
+    if (reportedId) props.onSrc(reportedId, null);
   });
 
-  const [revealed, setRevealed] = createSignal(false);
+  const [revealed, setRevealed] = createSignal(false, { ownedWrite: true });
   const [menu, setMenu] = createSignal<ContextMenuAnchor | null>(null);
-  const resourceKey = createMemo(() => {
+  const request = createMemo(() => {
     const id = artifactId();
     const sid = props.item.session_id.trim();
     const hash = props.item.content_hash?.trim() ?? "";
-    return sid && id ? `${sid}\0${id}\0${hash}` : null;
-  });
-
-  const [blob] = createResource(resourceKey, async (key) => {
-    const request = ++mediaRequest;
-    const [sid = "", id = ""] = key.split("\0");
-    if (!sid || !id) throw new Error("artifact fetch missing session or id");
-    const body = await props.client.getSessionArtifact(sid, id);
-    const preview = await artifactPreview(body);
-    if (disposed || request !== mediaRequest) {
-      preview.release();
-      return null;
-    }
-    return preview;
-  });
+    return sid && id ? { id, sid, hash, client: props.client } : null;
+  }, { equals: (a, b) => a?.id === b?.id && a?.sid === b?.sid && a?.hash === b?.hash && a?.client === b?.client });
 
   const [src, setSrc] = createSignal<string | null>(null);
+  const [loadFailed, setLoadFailed] = createSignal(false);
   const [decodeFailed, setDecodeFailed] = createSignal(false);
 
-  createEffect(() => {
-    const hasError = blob.error !== undefined;
-    const loading = blob.loading;
-    const next = hasError ? null : (blob() ?? null);
-    if (hasError) setDecodeFailed(false);
-
-    // Keep the current preview visible until a replacement settles or fails.
-    if (loading && activePreview !== null && !hasError) {
-      return;
-    }
-    if (next === activePreview) {
-      return;
-    }
-
+  const settlePreview = (id: string, preview: ArtifactPreview | null, failed = false) => {
     const previous = activePreview;
-    activePreview = next;
-    const id = untrack(artifactId);
+    activePreview = preview?.src ? preview : null;
+    setLoadFailed(failed);
+    setDecodeFailed(preview !== null && !preview.src);
+    setSrc(activePreview?.src ?? null);
+    if (!previous || !activePreview) setRevealed(false);
+    if (reportedId && (!activePreview || reportedId !== id)) props.onSrc(reportedId, null);
+    reportedId = activePreview ? id : "";
+    if (activePreview) props.onSrc(id, activePreview.src);
+    if (preview && !activePreview) preview.release();
+    previous?.release();
+  };
 
-    if (!next || !next.src) {
-      next?.release();
-      activePreview = null;
-      setSrc(null);
-      setRevealed(false);
-      setDecodeFailed(!hasError && next !== null);
-      if (reportedId || id) {
-        props.onSrc(reportedId || id, null);
-        reportedId = "";
-      }
-      previous?.release();
+  createEffect(request, (target) => {
+    if (!target) {
+      settlePreview("", null);
       return;
     }
-
-    setDecodeFailed(false);
-    if (previous === null) {
-      setRevealed(false);
-    }
-    setSrc(next.src);
-    reportedId = id;
-    props.onSrc(id, next.src);
-    previous?.release();
+    // Keep the existing preview visible while the new bytes load.
+    let current = true;
+    void target.client.getSessionArtifact(target.sid, target.id)
+      .then(artifactPreview)
+      .then(
+        (preview) => {
+          if (current) settlePreview(target.id, preview);
+          else preview.release();
+        },
+        () => { if (current) settlePreview(target.id, null, true); },
+      );
+    return () => { current = false; };
   });
 
   const markReady = () => setRevealed(true);
@@ -152,12 +120,11 @@ export function ArtifactGalleryTile(props: ArtifactGalleryTileProps) {
 
   return (
     <figure
-      class="den-transcript-visual project-artifacts-tile"
-      classList={{ "den-transcript-visual--ready": revealed() }}
+      class={["den-transcript-visual project-artifacts-tile", { "den-transcript-visual--ready": revealed() }]}
       data-testid="project-artifact-tile"
       data-artifact-id={artifactId()}
       data-artifact-source={props.item.source}
-      draggable={chatRef() ? true : undefined}
+      draggable={chatRef() ? "true" : undefined}
       onDragStart={(event) => startChatAttachmentDrag(event, chatRef())}
       onContextMenu={(e) => {
         const projectId = props.projectId.trim();
@@ -176,7 +143,7 @@ export function ArtifactGalleryTile(props: ArtifactGalleryTileProps) {
             : `Enlarge visual ${props.index + 1} of ${props.total}`
         }
         aria-haspopup="dialog"
-        aria-busy={!revealed() && !blob.error && !decodeFailed()}
+        aria-busy={!revealed() && !loadFailed() && !decodeFailed() ? "true" : "false"}
         disabled={!src() || !revealed()}
         onClick={() => props.onOpen(props.index)}
       >
@@ -209,7 +176,7 @@ export function ArtifactGalleryTile(props: ArtifactGalleryTileProps) {
           )}
         </Show>
       </button>
-      <Show when={blob.error || decodeFailed()}>
+      <Show when={loadFailed() || decodeFailed()}>
         <p role="status" data-testid="project-artifact-load-error">
           This artifact could not be loaded.
         </p>

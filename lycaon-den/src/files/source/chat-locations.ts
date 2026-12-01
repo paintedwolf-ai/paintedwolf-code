@@ -2,19 +2,21 @@ import { createSignal } from "solid-js";
 import type { SourceChatLocation } from "../../api/types.ts";
 
 // Tree addresses use location IDs. History uses the outside namespace.
-const [locationsByProject, setLocationsByProject] = createSignal<ReadonlyMap<string, readonly SourceChatLocation[]>>(new Map());
-const [epochs, setEpochs] = createSignal<ReadonlyMap<string, number>>(new Map());
+const locationsByProject = new Map<string, readonly SourceChatLocation[]>();
+const [locationsVersion, bumpLocationsVersion] = createSignal(0);
+const epochs = new Map<string, number>();
+const [epochsVersion, bumpEpochsVersion] = createSignal(0);
 
 export function recordChatLocations(projectId: string, locations: readonly SourceChatLocation[]): void {
-  const current = chatLocations(projectId);
+  const current = locationsByProject.get(projectId) ?? [];
   if (current === locations || JSON.stringify(current) === JSON.stringify(locations)) return;
-  const next = new Map(locationsByProject());
-  next.set(projectId, locations);
-  setLocationsByProject(next);
+  locationsByProject.set(projectId, locations);
+  bumpLocationsVersion(value => value + 1);
 }
 
 function chatLocations(projectId: string): readonly SourceChatLocation[] {
-  return locationsByProject().get(projectId) ?? [];
+  locationsVersion();
+  return locationsByProject.get(projectId) ?? [];
 }
 
 export function chatLocation(projectId: string, rootId: string): SourceChatLocation | undefined {
@@ -22,13 +24,13 @@ export function chatLocation(projectId: string, rootId: string): SourceChatLocat
 }
 
 export function chatLocationsEpoch(projectId: string): number {
-  return epochs().get(projectId) ?? 0;
+  epochsVersion();
+  return epochs.get(projectId) ?? 0;
 }
 
 export function refreshChatLocations(projectId: string): void {
-  const next = new Map(epochs());
-  next.set(projectId, (next.get(projectId) ?? 0) + 1);
-  setEpochs(next);
+  epochs.set(projectId, (epochs.get(projectId) ?? 0) + 1);
+  bumpEpochsVersion(value => value + 1);
 }
 
 function parentPath(path: string): string {

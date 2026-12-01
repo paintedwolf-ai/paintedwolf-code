@@ -1,4 +1,5 @@
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { LycaonClient } from "../../api/client.ts";
 import type { CodeScanEvent, ProjectRoot } from "../../api/types.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
@@ -101,12 +102,12 @@ export function FilesPaneDeck(props: {
       class="den-files-pane-presentation"
       data-testid="files-pane-presentation"
       data-pending={String(props.pending)}
-      aria-busy={props.pending}
+      aria-busy={props.pending ? "true" : "false"}
     >
       <div
         class="den-files-pane-presentation__content den-retained-presentation"
         data-retained={props.retainedWait ? "true" : "false"}
-        aria-hidden={props.pending}
+        aria-hidden={props.pending ? "true" : "false"}
         inert={props.pending ? true : undefined}
       >
         <PresentationProvider preparation={props.preparation}>

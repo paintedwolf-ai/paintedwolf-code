@@ -1,4 +1,4 @@
-import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import type { BriefingRecordItem } from "../api/types.ts";
 import { briefingCopy } from "./briefing-copy.ts";
 import { EvidenceText } from "./EvidenceText.tsx";
@@ -20,7 +20,7 @@ export function EvidenceInput(props: { item: BriefingRecordItem }) {
     if (props.item.inclusion === "truncated") return copy.sentInPart;
     return props.item.key === "recent_results" && parts().some((part) => part.head) ? copy.resultCount(parts().length) : "";
   };
-  let body: HTMLDivElement | undefined;
+  const [body, setBody] = createSignal<HTMLDivElement>();
   const [overflows, setOverflows] = createSignal(false);
   const [expanded, setExpanded] = createSignal(false);
   const [fits, setFits] = createSignal(false);
@@ -31,8 +31,7 @@ export function EvidenceInput(props: { item: BriefingRecordItem }) {
     setExpanded(open);
     if (!open) root?.scrollIntoView?.({ block: "nearest" });
   };
-  onMount(() => {
-    const el = body;
+  createEffect(body, (el) => {
     if (!el || typeof ResizeObserver === "undefined") return;
     // The held height is a style rule, so overflow is read from the element, never computed from text.
     // Text only a little taller than the held height is shown whole: a control that reveals a line or two is noise.
@@ -46,8 +45,8 @@ export function EvidenceInput(props: { item: BriefingRecordItem }) {
     };
     const observer = new ResizeObserver(check);
     observer.observe(el);
-    check();
-    onCleanup(() => observer.disconnect());
+    untrack(check);
+    return () => observer.disconnect();
   });
   return (
     <div ref={(el) => (root = el)} class="den-briefing-evidence__input" data-testid="briefing-evidence-input" data-key={props.item.key} data-inclusion={props.item.inclusion}>
@@ -56,7 +55,7 @@ export function EvidenceInput(props: { item: BriefingRecordItem }) {
         <Show when={note()}><span class="den-walk-page__note">{note()}</span></Show>
       </p>
       <div
-        ref={(el) => (body = el)}
+        ref={setBody}
         class="den-briefing-evidence__body"
         data-expanded={expanded() || fits() ? "" : undefined}
         data-clamped={overflows() && !expanded() ? "" : undefined}
@@ -81,7 +80,7 @@ export function EvidenceInput(props: { item: BriefingRecordItem }) {
       </div>
       <Show when={overflows()}>
         <button type="button" class="den-chat-content-link den-briefing-evidence__more" data-testid="briefing-evidence-show-all"
-          aria-expanded={expanded()} aria-label={`${expanded() ? briefingCopy.showLess : briefingCopy.showAll}: ${name()}`}
+          aria-expanded={expanded() ? "true" : "false"} aria-label={`${expanded() ? briefingCopy.showLess : briefingCopy.showAll}: ${name()}`}
           onClick={toggle}>{expanded() ? briefingCopy.showLess : briefingCopy.showAll}</button>
       </Show>
     </div>

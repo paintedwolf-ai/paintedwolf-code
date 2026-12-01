@@ -1,6 +1,6 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type { AttentionRow } from "../../api/types.ts";
 import { ShellHeaderTitlebar } from "../shell/ShellHeaderTitlebar.tsx";
@@ -97,14 +97,14 @@ describe("stage title bar edge controls", () => {
     expect(edge("right")).toBeNull();
 
     const leading = panes({ nav: { collapsed: true } });
-    setCurrent(leading);
+    flush(() => setCurrent(leading));
     fireEvent.click(screen.getByTestId("nav-expand-btn"));
     expect(leading.nav.onExpand).toHaveBeenCalledOnce();
 
     const button = screen.getByTestId("nav-expand-btn");
     button.focus();
     const refreshed = panes({ nav: { collapsed: true } });
-    setCurrent(refreshed);
+    flush(() => setCurrent(refreshed));
     expect(screen.getByTestId("nav-expand-btn")).toBe(button);
     expect(document.activeElement).toBe(button);
     fireEvent.click(button);
@@ -112,18 +112,18 @@ describe("stage title bar edge controls", () => {
     expect(leading.nav.onExpand).toHaveBeenCalledOnce();
 
     const trailing = panes({ nav: { collapsed: true, side: "right" } });
-    setCurrent(trailing);
+    flush(() => setCurrent(trailing));
     expect(edge("left")).toBeNull();
     expect(edge("right")?.querySelector('[data-testid="nav-expand-btn"]')).toBeTruthy();
     fireEvent.click(screen.getByTestId("nav-expand-btn"));
     expect(trailing.nav.onExpand).toHaveBeenCalledOnce();
 
-    setCurrent(panes());
+    flush(() => setCurrent(panes()));
     expect(edge("left")).toBeNull();
     expect(edge("right")).toBeNull();
 
-    setCurrent(leading);
-    setCurrent(undefined);
+    flush(() => setCurrent(leading));
+    flush(() => setCurrent(undefined));
     expect(edge("left")).toBeNull();
     expect(edge("right")).toBeNull();
   });

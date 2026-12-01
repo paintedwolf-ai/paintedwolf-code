@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { Show, untrack } from "solid-js";
 import { PinIcon } from "../../components/primitives/PinIcon.tsx";
 import type { ContextMenuAnchor } from "../../components/ContextMenu.tsx";
 import { tauriDragRegionProps } from "../../platform/runtime.ts";
@@ -33,11 +33,10 @@ type FilesTabProps = {
 
 export function FilesTab(props: FilesTabProps) {
   const b = props.buffer;
-  const key = b.key;
+  const key = untrack(() => b.key, false);
   return (
     <div
-      class="den-files-tab"
-      classList={{
+      class={["den-files-tab", {
         "den-files-tab--active": props.active,
         "den-files-tab--preview": b.preview,
         "den-files-tab--pinned": b.pinned,
@@ -49,7 +48,7 @@ export function FilesTab(props: FilesTabProps) {
           props.dropBefore,
         "den-files-tab--drop-after":
           props.dropAfter,
-      }}
+      }]}
       data-files-ctx="tab"
       data-key={key}
       data-root={b.rootId}
@@ -64,9 +63,9 @@ export function FilesTab(props: FilesTabProps) {
           type="button"
           class="den-files-tab__label"
           role="tab"
-          aria-selected={props.active}
+          aria-selected={props.active ? "true" : "false"}
           aria-label={[props.name?.label ?? b.name, ...props.stateLabels].join(", ")}
-          aria-busy={props.active && props.pending}
+          aria-busy={props.active && props.pending ? "true" : "false"}
           aria-description={b.closeError ?? undefined}
           tabindex={
             props.focusable
@@ -142,11 +141,10 @@ export function FilesTab(props: FilesTabProps) {
             {(qualifier) => <span class="den-files-tab__qualifier">{qualifier()}</span>}
           </Show>
           <span
-            class="den-files-tab__dirty"
-            classList={{ "den-files-tab__dirty--visible": b.dirty }}
+            class={["den-files-tab__dirty", { "den-files-tab__dirty--visible": b.dirty }]}
             data-testid="files-tab-dirty"
             aria-label={b.dirty ? "Unsaved changes" : undefined}
-            aria-hidden={!b.dirty}
+            aria-hidden={!b.dirty ? "true" : "false"}
           />
           <Show
             when={

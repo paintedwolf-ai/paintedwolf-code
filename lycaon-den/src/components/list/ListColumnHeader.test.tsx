@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { ListColumnHeader } from "./ListColumnHeader.tsx";
 import type { ColumnSpec } from "../../list/list-columns.ts";
@@ -70,11 +70,11 @@ describe("ListColumnHeader", () => {
     const cell = () =>
       container.querySelector('[data-column="name"]')?.getAttribute("aria-sort");
     expect(cell()).toBe("none");
-    fireEvent.click(getByTestId("list-sort-name"));
+    flush(() => fireEvent.click(getByTestId("list-sort-name")));
     expect(cell()).toBe("ascending");
-    fireEvent.click(getByTestId("list-sort-name"));
+    flush(() => fireEvent.click(getByTestId("list-sort-name")));
     expect(cell()).toBe("descending");
-    fireEvent.click(getByTestId("list-sort-name"));
+    flush(() => fireEvent.click(getByTestId("list-sort-name")));
     expect(cell()).toBe("none");
     expect(sort()).toBeNull();
   });
@@ -127,6 +127,7 @@ describe("ListColumnHeader", () => {
     expect(widths().name).toBe(88);
     for (let i = 0; i < 20; i += 1) fireEvent.keyDown(grip, { key: "ArrowLeft" });
     expect(widths().name).toBe(60);
+    flush();
     // The template follows the accumulated width, so rows stay in step.
     expect(getByTestId("hdr").getAttribute("style")).toContain("60px");
   });

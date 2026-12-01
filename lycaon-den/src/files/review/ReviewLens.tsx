@@ -6,7 +6,6 @@ import {
   createMemo,
   createSignal,
   onCleanup,
-  untrack,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
@@ -160,7 +159,8 @@ export function ReviewLens(props: Props) {
     if (id === props.projectId.trim()) setScopeTick((n) => n + 1);
   }));
 
-  onCleanup(subscribeReviewLive(props.projectId, () => setLiveTick((n) => n + 1)));
+  createEffect(() => props.projectId, (projectId) =>
+    subscribeReviewLive(projectId, () => setLiveTick((n) => n + 1)));
 
   /** The answer's chat is running a turn, so its list is still filling. */
   const turnRunning = createMemo(() => {
@@ -207,18 +207,19 @@ export function ReviewLens(props: Props) {
     () => props.projectId,
   );
 
-  const loadStorage = (c: LycaonClient) =>
-    void c.getProjectSourceStorage(props.projectId).then(setStorage, () => undefined);
-
   // Showing the pane reads the comparison again; the files stage controls the request.
-  createEffect(() => {
-    const c = props.client;
-    void props.projectId;
-    if (props.visible === false || !c) return;
-    untrack(() => {
-      loadStorage(c);
-      requestScopeResolve(props.projectId);
-    });
+  createEffect(() => ({
+    c: props.client,
+    projectId: props.projectId,
+    visible: props.visible !== false,
+  }), ({ c, projectId, visible }) => {
+    if (!visible || !c) return;
+    let disposed = false;
+    void c.getProjectSourceStorage(projectId).then((next) => {
+      if (!disposed) setStorage(next);
+    }, () => undefined);
+    requestScopeResolve(projectId);
+    return () => { disposed = true; };
   });
 
   const inventoryPending = createMemo(() => {
@@ -227,20 +228,22 @@ export function ReviewLens(props: Props) {
   });
   // Poll inventory readiness; source batches refresh rows and completion refreshes the walk.
   createEffect(() => {
-    if (props.visible === false || !inventoryPending()) return;
-    const c = props.client;
-    if (!c) return;
+    if (props.visible === false || !inventoryPending() || !props.client) return;
+    return { c: props.client, projectId: props.projectId };
+  }, (input) => {
+    if (!input) return;
+    const { c, projectId } = input;
     let delay = INVENTORY_PROBE_MIN_MS;
     let timer: number | undefined;
     let disposed = false;
     const probe = () => {
       timer = window.setTimeout(() => {
-        void c.getProjectSourceStorage(props.projectId).then(
+        void c.getProjectSourceStorage(projectId).then(
           (next) => {
             if (disposed) return;
             setStorage(next);
             if (next.inventory.complete || next.inventory.status === "error") {
-              requestScopeResolve(props.projectId);
+              requestScopeResolve(projectId);
               return;
             }
             delay = Math.min(delay * 2, INVENTORY_PROBE_MAX_MS);
@@ -255,20 +258,21 @@ export function ReviewLens(props: Props) {
       }, delay);
     };
     probe();
-    onCleanup(() => {
+    return () => {
       disposed = true;
       if (timer !== undefined) window.clearTimeout(timer);
-    });
+    };
   });
 
   let reviewedRequest = 0;
   const [loadingReviewed, setLoadingReviewed] = createSignal<string | null>(null);
   onCleanup(() => { reviewedRequest++; });
-  createEffect(() => {
-    void shown();
-    void props.projectId;
-    void props.visible;
-    void props.navigationRevision;
+  createEffect(() => ({
+    shown: shown(),
+    projectId: props.projectId,
+    visible: props.visible,
+    revision: props.navigationRevision,
+  }), () => {
     reviewedRequest++;
     setLoadingReviewed(null);
   });
@@ -310,20 +314,17 @@ export function ReviewLens(props: Props) {
 
   // A file that just left New is the one that animates into Seen.
   const seenArrivals = createMemo(
-    (prev: { newKeys: ReadonlySet<string>; arrived: ReadonlySet<string> }) => {
+    (prev?: { newKeys: ReadonlySet<string>; arrived: ReadonlySet<string> }) => {
       const newKeys = new Set(allRows().map(rowKey));
       const arrived = new Set(
-        seenRows().map(rowKey).filter((key) => prev.newKeys.has(key)),
+        seenRows().map(rowKey).filter((key) => prev?.newKeys.has(key)),
       );
       return { newKeys, arrived };
     },
-    { newKeys: new Set<string>(), arrived: new Set<string>() },
   );
 
-  createEffect(() => {
-    if (props.visible !== false && seenRows().length > 0) {
-      requestFirstTimeTip("review-seen");
-    }
+  createEffect(() => props.visible !== false && seenRows().length > 0, (visible) => {
+    if (visible) requestFirstTimeTip("review-seen");
   });
 
   const viewReviewed = async (row: ReviewSeenRow) => {
@@ -416,7 +417,7 @@ export function ReviewLens(props: Props) {
                   class="den-review-lens__diffs den-icon-target"
                   data-testid="review-lens-open-diffs"
                   aria-label={diffsReason()}
-                  aria-pressed={diffsOpen()}
+                  aria-pressed={diffsOpen() ? "true" : "false"}
                   data-tip={diffsReason()}
                   disabled={comparisonOff() || allRows().length === 0}
                   onClick={openAllDiffs}
@@ -450,7 +451,7 @@ export function ReviewLens(props: Props) {
               <div
                 class="den-review-lens__list"
                 data-testid="review-lens-list"
-                aria-busy={loading() || undefined}
+                aria-busy={loading() ? "true" : undefined}
                 tabindex={allRows().length > 0 ? 0 : undefined}
                 onKeyDown={onListKeyDown}
               >
@@ -460,8 +461,7 @@ export function ReviewLens(props: Props) {
                   fallback={
                     <Show when={held() && !error() && record().coverage.length === 0}>
                       <p
-                        class="den-review-lens__empty"
-                        classList={{ "den-review-lens__empty--above-seen": seenRows().length > 0 }}
+                        class={["den-review-lens__empty", { "den-review-lens__empty--above-seen": seenRows().length > 0 }]}
                         data-testid="review-lens-empty"
                       >
                         {emptyCopy()}

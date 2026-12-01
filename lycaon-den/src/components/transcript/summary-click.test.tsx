@@ -1,6 +1,7 @@
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { stubFilesClient } from "../../test/source-client-fixture.ts";
 import { fileEditPreviewFixture } from "../../test/file-edit-fixture.ts";
 import { disclosureToggle } from "../../test/transcript-disclosure-fixture.ts";
@@ -134,7 +135,7 @@ const CARDS: Card[] = [
     name: "a file in a diff group",
     mount: () => {
       const group = mountCard(diffGroup, "diff-group");
-      fireEvent.click(disclosureToggle(group));
+      flush(() => fireEvent.click(disclosureToggle(group)));
       const row = group.querySelector<HTMLElement>('[data-testid="file-edit-diff"][data-path="src/cli.py"]');
       if (!row) throw new Error("diff row not found");
       return row;
@@ -162,7 +163,7 @@ const isOpen = (card: HTMLElement) => card.getAttribute("data-expanded") === "tr
 function expectEveryTargetToggles(mount: () => HTMLElement, startOpen: boolean): void {
   const ready = () => {
     const card = mount();
-    if (startOpen) fireEvent.click(summaryOf(card));
+    if (startOpen) flush(() => fireEvent.click(summaryOf(card)));
     expect(isOpen(card)).toBe(startOpen);
     return card;
   };
@@ -172,7 +173,7 @@ function expectEveryTargetToggles(mount: () => HTMLElement, startOpen: boolean):
   for (let index = 0; index < count; index += 1) {
     const card = ready();
     const target = clickTargets(card)[index]!;
-    fireEvent.click(target);
+    flush(() => fireEvent.click(target));
     expect(isOpen(card), target.outerHTML).toBe(!startOpen);
     cleanup();
   }

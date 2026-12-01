@@ -8,6 +8,6 @@ export type NetworkActions = {
   isBlocked: (host: string) => boolean;
 };
 
-export const NetworkActionContext = createContext<NetworkActions>();
+export const NetworkActionContext = createContext<NetworkActions | null>(null);
 
-export const useNetworkActions = () => useContext(NetworkActionContext);
+export const useNetworkActions = () => useContext(NetworkActionContext) ?? undefined;

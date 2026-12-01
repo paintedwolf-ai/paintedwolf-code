@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createEditorPreference } from "./editor-preference.ts";
 import type {
   BrowserPreset,
   DenExternalOpenPrefs,
@@ -142,7 +142,7 @@ export function normalizeExternalOpenPrefs(
   return Object.keys(next).length > 0 ? next : undefined;
 }
 
-const [resolved, setResolved] = createSignal(
+const [resolved, setResolved] = createEditorPreference(
   resolveExternalOpenPrefs(undefined),
 );
 

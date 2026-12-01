@@ -1,7 +1,7 @@
 import { nativeUpdateState } from "../settings/system/update-state.ts";
 import { RecoveryUpdates } from "./update/RecoveryUpdates.tsx";
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
-import type { JSX } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   engineStartupPhaseLabel,
   engineStartupState,
@@ -24,19 +24,15 @@ export function EngineStartupStage(): JSX.Element {
   const [status, setStatus] = createSignal<string>();
   // The native update decision defers itself after 30 seconds; the view says so and offers diagnostics.
   const [updateElapsed, setUpdateElapsed] = createSignal(0);
-  let updateTimer: ReturnType<typeof setInterval> | undefined;
-  createEffect(() => {
-    const pending = nativeUpdateState.state()?.startup_pending;
-    clearInterval(updateTimer);
-    updateTimer = undefined;
+  createEffect(() => nativeUpdateState.state()?.startup_pending, (pending) => {
     if (!pending) {
       setUpdateElapsed(0);
       return;
     }
     const started = Date.now();
-    updateTimer = setInterval(() => setUpdateElapsed(Date.now() - started), 1_000);
+    const updateTimer = setInterval(() => setUpdateElapsed(Date.now() - started), 1_000);
+    return () => clearInterval(updateTimer);
   });
-  onCleanup(() => clearInterval(updateTimer));
   const updateTakingLong = () => updateElapsed() >= 30_000;
 
   const progress = () => {

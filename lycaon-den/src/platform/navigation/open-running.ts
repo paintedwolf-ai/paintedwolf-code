@@ -34,10 +34,7 @@ const [activityFocusRequest, setActivityFocusRequest] =
 export { activityFocusRequest };
 
 export function clearActivityFocusRequest(serial?: number): void {
-  const cur = activityFocusRequest();
-  if (!cur) return;
-  if (serial !== undefined && cur.serial !== serial) return;
-  setActivityFocusRequest(null);
+  setActivityFocusRequest((current) => serial === undefined || current?.serial === serial ? null : current);
 }
 
 export function registerOpenRunningStageSink(next: OpenRunningSink): () => void {

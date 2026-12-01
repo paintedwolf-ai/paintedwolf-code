@@ -41,7 +41,7 @@ import { SYSTEM_FONT, sanitizeFontFamily } from "../../fonts/font-catalog.ts";
 import { isFirstTimeTipId } from "../../first-time-tips/first-time-tips-catalog.ts";
 import { parseTranscriptRowHeightsSessions } from "../../chat/transcript/layout/transcript-row-heights-persist.ts";
 import { parseTranscriptViewportState } from "../../chat/stream/transcript-viewport-state.ts";
-import { parseFilesHotExitState } from "../../files/documents/files-hot-exit.ts";
+import { parseFilesHotExitState } from "../../files/documents/files-hot-exit-parse.ts";
 import { parseFilesTreeViewState } from "../../files/tree/files-tree-view-state.ts";
 import { parseReviewLensState } from "../../files/review/review-model.ts";
 import { parseClosedBufferRing } from "../../files/tabs/closed-buffer-ring.ts";

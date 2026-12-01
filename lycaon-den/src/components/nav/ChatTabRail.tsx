@@ -1,4 +1,5 @@
-import { Show, createMemo, type JSX } from "solid-js";
+import { Show, createMemo } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { gitStatusRefreshPending } from "../../chat/actions/git-status-reads.ts";
 import { useChatTabChrome } from "../../chat/composer/chat-tab-chrome.tsx";

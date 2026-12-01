@@ -14,9 +14,14 @@ export type PendingChatDestinationRequest = ChatDestinationRequest & {
   id: string;
 };
 
-const [pending, setPending] = createSignal<
-  PendingChatDestinationRequest | null
->(null);
+let pending: PendingChatDestinationRequest | null = null;
+const [requestRevision, bumpRequestRevision] = createSignal(0);
+
+function setPending(next: PendingChatDestinationRequest | null): void {
+  if (pending === next) return;
+  pending = next;
+  bumpRequestRevision(revision => revision + 1);
+}
 let settlePending: ((destination: ChatDestination | null) => void) | undefined;
 let openDestination: ((destination: ChatDestination) => Promise<void>) | undefined;
 
@@ -35,7 +40,8 @@ export async function openChatDestination(destination: ChatDestination): Promise
 }
 
 export function pendingChatDestinationRequest(): PendingChatDestinationRequest | null {
-  return pending();
+  requestRevision();
+  return pending;
 }
 
 export function chooseChatDestination(

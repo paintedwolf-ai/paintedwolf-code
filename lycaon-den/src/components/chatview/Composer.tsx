@@ -1,7 +1,8 @@
 import { createComposerElevatedAccess, ElevatedAccessButton } from "./ComposerElevatedAccess.tsx";
 import { createComposerVaultUnlock, VaultUnlockButton } from "./ComposerVaultUnlock.tsx";
 import { createComposerEditMenu } from "./composer-edit-menu.ts";
-import { Show, batch, createEffect, createSignal, onCleanup, untrack, type JSX } from "solid-js";
+import { Show, createEffect, createSignal, flush, onCleanup, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   attachDispatcher,
   declinable,
@@ -202,7 +203,7 @@ export function Composer(props: Props) {
     return "Message…";
   };
 
-  const [text, setText] = createSignal(composerDraftForSession(props.sessionId));
+  const [text, setText] = createSignal(untrack(() => composerDraftForSession(props.sessionId), false));
   const slashListboxId = `den-composer-slash-${++nextSlashListboxId}`;
   const [composerErrors, setComposerErrors] = createSignal<Record<string, string>>({});
   const composerError = () => composerErrors()[destinationKey()] ?? null;
@@ -250,6 +251,7 @@ export function Composer(props: Props) {
     rehydrateDraftPulse: () => props.rehydrateDraftPulse,
     text,
     setText,
+    deferDraftMirror: (sessionId, draft) => deferMarkedDraftMirror(sessionId, draft),
     setComposerError,
     inputRef: () => inputRef,
     footerRef: () => footerRef,
@@ -293,6 +295,7 @@ export function Composer(props: Props) {
     editContextMenuItems,
     openEditContextMenu,
     clearSecretSelection,
+    deferMarkedDraftMirror,
   } = createComposerEditMenu({
     input: () => inputRef,
     text,
@@ -341,15 +344,15 @@ export function Composer(props: Props) {
 
   // Distinguishes this composer from other focus claimants.
   const focusClaim = {};
-  const [composerEl, setComposerEl] = createSignal<HTMLTextAreaElement | undefined>();
-  createEffect(() => {
-    const el = composerEl();
-    if (!el || props.claimFocus === false) {
-      releaseFocusRegion("composer", focusClaim);
-      return;
-    }
-    registerFocusRegion("composer", el, focusClaim);
-  });
+  const [composerEl, setComposerEl] = createSignal<HTMLTextAreaElement | undefined>(undefined, { ownedWrite: true });
+  createEffect(
+    () => props.claimFocus === false ? undefined : composerEl(),
+    el => {
+      if (!el) return;
+      registerFocusRegion("composer", el, focusClaim);
+      return () => releaseFocusRegion("composer", focusClaim);
+    },
+  );
 
   const sending = () => Boolean(props.pendingTranscriptSend && !props.streaming);
   const liveDesired = () => Boolean((props.streaming || sending()) && props.onStop);
@@ -386,16 +389,15 @@ export function Composer(props: Props) {
   const hint = createFadingInputHint(placeholder, () => !inputFocused() && text().length === 0);
   const resizeModeChrome = (mutate: () => void) => {
     resizeChrome(() => {
-      batch(mutate);
+      mutate();
+      // Measure the published mode chrome before choosing the new height.
+      flush();
       if (inputRef) fitDraftHeight(inputRef, scrollRef);
     });
   };
   /** A staged choice keeps focus on its control, so it arms Enter for the displayed chat only. */
   const holdsAskSend = () => presence() === "active" && sendArmedByAsk();
-  createEffect(() => {
-    setAskSendArmed(holdsAskSend(), focusClaim);
-    onCleanup(() => setAskSendArmed(false, focusClaim));
-  });
+
 
   const openExternalContentSearch = () => {
     const projectId = props.projectId.trim();
@@ -411,9 +413,9 @@ export function Composer(props: Props) {
     if (decisionSend() && (pendingSubmissions.get(submittedKey) ?? 0) > 0) {
       return;
     }
-    if (inFlightDrafts.get(submittedKey)?.has(text())) return;
-    const value = text().trim();
-    const submittedDraft = text();
+    const submittedDraft = inputRef?.value ?? text();
+    if (inFlightDrafts.get(submittedKey)?.has(submittedDraft)) return;
+    const value = submittedDraft.trim();
     const pending = sendableAttachments();
     const submittedAttachmentIDs = attachments().map((attachment) => attachment.id).join("\0");
     // A ready ask selection sends on its own; the message field may stay empty.
@@ -535,38 +537,49 @@ export function Composer(props: Props) {
     }
   };
 
-  // Composer-scoped commands belong to the composer whose input holds focus.
-  createEffect(() => {
-    if (!inputFocused() && !holdsAskSend()) return;
-    onCleanup(
-      registerCommandHandler("composer.send", () => {
-        void submit();
-      }),
-    );
-  });
-  createEffect(() => {
-    if (!inputFocused()) return;
-    onCleanup(
-      registerCommandHandler("composer.newline", () => {
-        insertNewline();
-      }),
-    );
-    onCleanup(
-      registerCommandHandler(
-        "composer.recallPrev",
-        declinable(() => walkPromptRecall("older")),
-      ),
-    );
-    onCleanup(
-      registerCommandHandler(
-        "composer.recallNext",
-        declinable(() => walkPromptRecall("newer")),
-      ),
-    );
+  // The focus event claims keyboard commands before another event can dispatch.
+  let focused = false;
+  let askArmed = false;
+  let removeSend: (() => void) | undefined;
+  let removeEditingCommands: (() => void) | undefined;
+  const syncSendHandler = () => {
+    if (focused || askArmed) {
+      removeSend ??= registerCommandHandler("composer.send", () => { void submit(); });
+    } else {
+      removeSend?.();
+      removeSend = undefined;
+    }
+  };
+  const setFocused = (next: boolean) => {
+    if (focused === next) return;
+    focused = next;
+    setInputFocused(next);
+    syncSendHandler();
+    if (next) {
+      const removeNewline = registerCommandHandler("composer.newline", insertNewline);
+      const removePrev = registerCommandHandler("composer.recallPrev", declinable(() => walkPromptRecall("older")));
+      const removeNext = registerCommandHandler("composer.recallNext", declinable(() => walkPromptRecall("newer")));
+      removeEditingCommands = () => {
+        removeNewline();
+        removePrev();
+        removeNext();
+      };
+    } else {
+      removeEditingCommands?.();
+      removeEditingCommands = undefined;
+    }
+    setComposerFocused(next, focusClaim);
+  };
+  createEffect(holdsAskSend, armed => {
+    askArmed = armed;
+    setAskSendArmed(armed, focusClaim);
+    syncSendHandler();
   });
   const detachListener = attachDispatcher();
   onCleanup(() => {
     detachListener();
+    removeSend?.();
+    removeEditingCommands?.();
     setComposerFocused(false, focusClaim);
     setAskSendArmed(false, focusClaim);
     releaseFocusRegion("composer", focusClaim);
@@ -638,7 +651,7 @@ export function Composer(props: Props) {
                 ref={(el) => {
                   inputRef = el;
                   setComposerEl(el);
-                  if (el) el.value = untrack(text);
+                  if (el) el.value = untrack(text, false);
                 }}
                 class="den-composer-input"
                 placeholder={hint.text()}
@@ -655,10 +668,8 @@ export function Composer(props: Props) {
                     growDraft();
                     return;
                   }
-                  batch(() => {
-                    setText(value);
-                    updateComposerDocumentDraft(destination(), value);
-                  });
+                  setText(value);
+                  updateComposerDocumentDraft(destination(), value);
                   growDraft();
                   revealCaret();
                 }}
@@ -678,14 +689,10 @@ export function Composer(props: Props) {
                   }
                 }}
                 onFocus={() => {
-                  setInputFocused(true);
-                  setComposerFocused(true, focusClaim);
+                  setFocused(true);
                   void acquireComposerDocumentLease(destination());
                 }}
-                onBlur={() => {
-                  setInputFocused(false);
-                  setComposerFocused(false, focusClaim);
-                }}
+                onBlur={() => setFocused(false)}
                 onBeforeInput={(e) => {
                   const input = e as InputEvent;
                   if (
@@ -731,7 +738,7 @@ export function Composer(props: Props) {
                   onSlashSuggestionKeyDown(event);
                 }}
                 aria-autocomplete={showSlashSuggestions() ? "list" : undefined}
-                aria-expanded={showSlashSuggestions()}
+                aria-expanded={showSlashSuggestions() ? "true" : "false"}
                 aria-controls={showSlashSuggestions() ? slashListboxId : undefined}
                 aria-activedescendant={
                   showSlashSuggestions()
@@ -789,8 +796,7 @@ export function Composer(props: Props) {
                 fallback={
                   <button
                     type="button"
-                    class="den-composer-send den-quiet-icon-btn"
-                    classList={{ "den-composer-send--armed": sendArmedByAsk() }}
+                    class={["den-composer-send den-quiet-icon-btn", { "den-composer-send--armed": sendArmedByAsk() }]}
                     data-armed={sendArmedByAsk() ? "" : undefined}
                     data-testid="composer-send"
                     disabled={(decisionSend() && submitPending()) || !canSubmit()}

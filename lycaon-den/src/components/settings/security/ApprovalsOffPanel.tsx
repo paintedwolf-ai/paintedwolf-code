@@ -41,10 +41,7 @@ export function ApprovalsOffPanel(props: Props) {
     }
   };
 
-  createEffect(() => {
-    props.client;
-    void reload();
-  });
+  createEffect(() => props.client, () => { void reload(); });
 
   const apply = async (next: boolean) => {
     const c = props.client;

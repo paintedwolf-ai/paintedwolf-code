@@ -1,7 +1,72 @@
-import { describe, expect, it } from "vitest";
+import { createEffect, createRoot, flush } from "solid-js";
+import { describe, expect, it, vi } from "vitest";
+import {
+  getAppStateSnapshot,
+  resetAppStateSnapshotForTests,
+} from "./app-state-snapshot.ts";
 import { createShellStore } from "./shell-store.ts";
 
 describe("shell-store", () => {
+  it("publishes whole navigation transitions and keeps the restore target until commit", () => {
+    resetAppStateSnapshotForTests();
+    const store = createShellStore("offline");
+    const navigationChanged = vi.fn();
+    const connectionChanged = vi.fn();
+    const dispose = createRoot((dispose) => {
+      createEffect(
+        () => [
+          store.state.activeProjectId,
+          store.state.foreground?.sessionId,
+          store.state.opening?.token,
+        ],
+        (navigation) => {
+          navigationChanged(navigation);
+        },
+      );
+      createEffect(
+        () => store.state.connection,
+        (connection) => {
+          connectionChanged(connection);
+        },
+      );
+      return dispose;
+    });
+    try {
+      store.commitStageScope({ projectId: "previous", sessionId: "old" });
+      flush();
+      expect(navigationChanged).toHaveBeenLastCalledWith(["previous", "old", undefined]);
+      expect(connectionChanged).toHaveBeenCalledExactlyOnceWith("offline");
+      navigationChanged.mockClear();
+
+      const token = store.beginWorkspaceOpening({ label: "next" });
+      expect(store.state.opening).toEqual({ token, label: "next" });
+      expect(store.state.activeProjectId).toBeNull();
+      expect(store.state.foreground).toBeNull();
+      expect(getAppStateSnapshot().lastActiveProjectId).toBe("previous");
+      flush();
+      expect(navigationChanged).toHaveBeenCalledExactlyOnceWith([null, undefined, token]);
+      navigationChanged.mockClear();
+
+      store.commitStageScope({ projectId: "next", sessionId: "chat" });
+      store.abandonWorkspaceOpening(token);
+      expect(store.state.activeProjectId).toBe("next");
+      expect(getAppStateSnapshot().lastActiveProjectId).toBe("next");
+      flush();
+      expect(navigationChanged).toHaveBeenCalledExactlyOnceWith(["next", "chat", undefined]);
+      expect(connectionChanged).toHaveBeenCalledTimes(1);
+      navigationChanged.mockClear();
+
+      store.setConnection("connected");
+      expect(store.state.connection).toBe("connected");
+      flush();
+      expect(connectionChanged).toHaveBeenLastCalledWith("connected");
+      expect(navigationChanged).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+      resetAppStateSnapshotForTests();
+    }
+  });
+
   it("commitStageScope binds active project and foreground", () => {
     const store = createShellStore("offline");
     store.commitStageScope({ projectId: "p1", sessionId: "s1" });

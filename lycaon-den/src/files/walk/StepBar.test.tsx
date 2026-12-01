@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { sourceEffectFixture } from "../source/source-effect-fixture.ts";
 import { stubFilesClient as stubClient } from "../../test/source-client-fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -452,11 +453,14 @@ describe("StepBar", () => {
     const grip = screen.getByTestId("walk-transport-grip");
     expect(transport.classList.contains("den-walk-transport--docked")).toBe(false);
     fireEvent.keyDown(grip, { key: "End" });
+    flush();
     expect(transport.classList.contains("den-walk-transport--docked")).toBe(true);
     fireEvent.keyDown(grip, { key: "ArrowUp" });
+    flush();
     expect(transport.classList.contains("den-walk-transport--docked")).toBe(false);
     expect(transport.classList.contains("den-walk-transport--positioned")).toBe(true);
     fireEvent.keyDown(grip, { key: "Home" });
+    flush();
     expect(transport.classList.contains("den-walk-transport--positioned")).toBe(false);
   });
 
@@ -479,6 +483,7 @@ describe("StepBar", () => {
     await mounted();
     await waitFor(() => expect(screen.getByTestId("walk-transport").dataset.boot).toBe("ready"));
     fireEvent.click(screen.getByTestId("walk-transport-close"));
+    flush();
     expect(isWalking(PID)).toBe(false);
     expect(screen.queryByTestId("walk-transport")).toBeNull();
   });
@@ -491,10 +496,12 @@ describe("StepBar", () => {
       false,
     );
     fireEvent.keyDown(grip, { key: "ArrowRight" });
+    flush();
     expect(transport.classList.contains("den-walk-transport--positioned")).toBe(
       true,
     );
     fireEvent.keyDown(grip, { key: "Home" });
+    flush();
     expect(transport.classList.contains("den-walk-transport--positioned")).toBe(
       false,
     );

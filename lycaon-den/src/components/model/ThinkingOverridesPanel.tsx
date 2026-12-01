@@ -1,5 +1,5 @@
 import { settingAnchor, settingLabel } from "../../settings/settings-registry.ts";
-import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { ModelPolicy, ModelRef, ProviderMeta, ThinkingOverride } from "../../api/types.ts";
 import { modelRefKey, parseModelRefKey } from "../../settings/providers/models-editor-model.ts";
 import {
@@ -49,10 +49,10 @@ export function ThinkingOverridesPanel(props: Props) {
     setExtra([]);
     setAdding(false);
   };
-  createEffect(on(() => props.scopeKey, () => {
+  createEffect(() => props.scopeKey, () => {
     close();
     setError(undefined);
-  }));
+  });
 
   const save = async (overrides: ThinkingOverride[]) => {
     setSaving(true);
@@ -89,7 +89,13 @@ export function ThinkingOverridesPanel(props: Props) {
         data-testid="thinking-overrides-toggle"
         checked={enabled()}
         disabled={busy()}
-        onChange={(event) => void toggle(event.currentTarget.checked)}
+        onChange={(event) => {
+          const checked = event.currentTarget.checked;
+          if (!checked && props.policy.thinking_overrides?.length) {
+            event.currentTarget.checked = enabled();
+          }
+          void toggle(checked);
+        }}
       >
         {props.project ? "Override thinking in this project" : settingLabel("thinking-overrides")}
       </DenCheckbox>

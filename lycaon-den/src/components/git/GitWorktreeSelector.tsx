@@ -54,8 +54,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                 <li class="git-worktrees__row">
                   <button
                     type="button"
-                    class="git-checkout__branch-option git-worktrees__option"
-                    classList={{ "git-worktrees__option--inspected": row.inspected }}
+                    class={["git-checkout__branch-option git-worktrees__option", { "git-worktrees__option--inspected": row.inspected }]}
                     data-testid="git-worktree-option"
                     data-worktree-id={row.entry.worktree_id}
                     aria-current={row.inspected ? "true" : undefined}
@@ -113,7 +112,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                       type="button"
                       class="git-strip__scope-unpin git-worktrees__expand"
                       data-testid="git-worktree-expand-path"
-                      aria-expanded={expanded()}
+                      aria-expanded={expanded() ? "true" : "false"}
                       aria-label={
                         expanded()
                           ? `Show short path for ${row.branchLabel}`

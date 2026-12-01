@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render } from "@solidjs/testing-library";
 import {
@@ -64,6 +65,7 @@ describe("SessionProtectionBanners", () => {
     expect(closeBtn).toBeTruthy();
     fireEvent.click(closeBtn!);
     expect(onDismiss).toHaveBeenCalledWith("mediation_unavailable");
+    flush();
     expect(queryByTestId("protection-mediation-unavailable")).toBeNull();
   });
 

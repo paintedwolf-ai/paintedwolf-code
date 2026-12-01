@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import "../../test/document-outbox-fixture.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -109,6 +110,7 @@ describe("Files tree and editor navigation", () => {
     expect(file()?.getAttribute("aria-current")).toBe("true");
 
     fireEvent.click(document.querySelector('.den-files-tree__label--dir[data-path="."]')!);
+    flush();
     expect(file()?.getAttribute("aria-current")).not.toBe("true");
     setFilesActiveBuffer(PROJECT, first.key);
     await waitFor(() => expect(pane.querySelector('[data-resident="active"]')?.getAttribute("data-resident-key")).toContain(first.key));
@@ -177,6 +179,7 @@ describe("Files tree and editor navigation", () => {
     await waitFor(() => expect(row()?.getAttribute("aria-current")).toBe("true"));
     const folder = document.querySelector('.den-files-tree__label--dir[data-path="nested"]')!;
     fireEvent.click(folder);
+    flush();
     expect(row()?.getAttribute("aria-current")).not.toBe("true");
     fireEvent.click(folder);
     await waitFor(() => expect(row()).toBeNull());

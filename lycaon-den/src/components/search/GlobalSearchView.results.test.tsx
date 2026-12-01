@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import {
   setupGlobalSearchViewTests,
@@ -54,7 +55,9 @@ describe("GlobalSearchView", () => {
     await waitFor(() => expect(searchMock).toHaveBeenCalled());
     const rows = await screen.findAllByTestId("search-result-row");
     fireEvent.click(rows[0]!);
+    flush();
     fireEvent.click(screen.getAllByTestId("search-result-open")[0]!);
+    flush();
     expect(onNavigate).toHaveBeenCalledWith(
       expect.objectContaining({ projectId: expect.any(String) }),
     );
@@ -96,7 +99,9 @@ describe("GlobalSearchView", () => {
     await waitFor(() => expect(searchMock).toHaveBeenCalled());
     const rows = await screen.findAllByTestId("search-result-row");
     fireEvent.click(rows[0]!);
+    flush();
     fireEvent.click(screen.getByTestId("search-result-open"));
+    flush();
     expect(onNavigate).toHaveBeenCalledWith(
       expect.objectContaining({
         projectId: "proj-a",
@@ -147,7 +152,9 @@ describe("GlobalSearchView", () => {
     await waitFor(() => expect(searchMock).toHaveBeenCalled());
     const rows = await screen.findAllByTestId("search-result-row");
     fireEvent.click(rows[0]!);
+    flush();
     fireEvent.click(screen.getByTestId("search-result-open"));
+    flush();
     expect(onNavigate).toHaveBeenCalledWith(
       expect.objectContaining({
         projectId: "proj-a",
@@ -340,19 +347,21 @@ describe("GlobalSearchView", () => {
     expect(screen.getAllByTestId("search-result-row")[0]?.textContent).toContain(
       "one.ts",
     );
-    fireEvent.click(screen.getByTestId("search-page-next"));
+    const next = screen.getByTestId("search-page-next");
+    fireEvent.click(next);
+    fireEvent.click(next);
+    flush();
 
     await waitFor(() => expect(searchMock).toHaveBeenCalledTimes(2));
     expect(searchMock.mock.calls[1]?.[2]).toMatchObject({ cursor: "page-2" });
+    await waitFor(() => expect(screen.getAllByTestId("search-result-row")[0]?.textContent).toContain("two.ts"));
     expect(screen.getAllByTestId("search-result-row")).toHaveLength(1);
-    expect(screen.queryByText("one.ts")).toBeNull();
-    expect(screen.getAllByTestId("search-result-row")[0]?.textContent).toContain(
-      "two.ts",
-    );
+    expect(screen.queryAllByText("one.ts")).toHaveLength(0);
     expect(screen.getByTestId("search-results-footer").textContent).toContain(
       "2–2 of 2 results",
     );
     fireEvent.click(screen.getByTestId("search-page-previous"));
+    flush();
     expect(screen.getAllByTestId("search-result-row")[0]?.textContent).toContain(
       "one.ts",
     );
@@ -436,6 +445,7 @@ describe("GlobalSearchView", () => {
       "1–100 of 201 results",
     );
     fireEvent.click(nextPage);
+    flush();
 
     await waitFor(() => expect(searchMock).toHaveBeenCalledTimes(2));
     expect(searchMock.mock.calls[1]?.[2]).toMatchObject({ cursor: "page-2" });
@@ -451,6 +461,7 @@ describe("GlobalSearchView", () => {
     expect(screen.queryByText("file-0.ts")).toBeNull();
 
     fireEvent.click(screen.getByTestId("search-page-next"));
+    flush();
     await waitFor(() => expect(searchMock).toHaveBeenCalledTimes(3));
     expect(searchMock.mock.calls[2]?.[2]).toMatchObject({ cursor: "page-3" });
     const retry = await screen.findByTestId("search-page-next");
@@ -459,6 +470,7 @@ describe("GlobalSearchView", () => {
       "Couldn't load the next page.",
     );
     fireEvent.click(retry);
+    flush();
 
     await waitFor(() => expect(searchMock).toHaveBeenCalledTimes(4));
     expect(searchMock.mock.calls[3]?.[2]).toMatchObject({ cursor: "page-3" });
@@ -473,6 +485,7 @@ describe("GlobalSearchView", () => {
     );
     expect(screen.queryByTestId("search-page-next")).toBeNull();
     fireEvent.click(screen.getByTestId("search-page-previous"));
+    flush();
     expect(screen.getAllByTestId("search-result-row")[0]?.textContent).toContain(
       "file-100.ts",
     );
@@ -497,20 +510,24 @@ describe("GlobalSearchView", () => {
 
     const announced = () => screen.getByTestId("search-selection-status").textContent ?? "";
     fireEvent.keyDown(view, { key: "ArrowDown" });
+    flush();
     const first = announced();
     expect(first).toContain("Press Enter to open");
 
     // The second row is announced in place of the first.
     fireEvent.keyDown(view, { key: "ArrowDown" });
+    flush();
     expect(announced()).toContain("Press Enter to open");
     expect(announced()).not.toBe(first);
 
     fireEvent.keyDown(view, { key: "Enter" });
+    flush();
     expect(onNavigate).toHaveBeenCalledWith(
       expect.objectContaining({ projectId: "proj-b" }),
     );
 
     fireEvent.keyDown(view, { key: "Escape" });
+    flush();
     expect(announced()).toBe("");
   });
 
@@ -573,10 +590,12 @@ describe("GlobalSearchView", () => {
 
     const filter = screen.getByTestId("search-filter");
     fireEvent.click(filter);
+    flush();
     fireEvent.input(screen.getByTestId("search-include-glob"), {
       target: { value: "src/**" },
     });
     fireEvent.click(filter);
+    flush();
 
     fireEvent.click(
       await screen.findByTestId("search-no-results-clear-filters"),
@@ -593,6 +612,7 @@ describe("GlobalSearchView", () => {
     );
 
     fireEvent.click(filter);
+    flush();
     expect(
       (screen.getByTestId("search-include-glob") as HTMLInputElement).value,
     ).toBe("");
@@ -653,7 +673,9 @@ describe("GlobalSearchView", () => {
     ));
     await waitFor(() => expect(searchMock).toHaveBeenCalled());
     fireEvent.click(screen.getByTestId("search-toggle-case"));
+    flush();
     fireEvent.click(screen.getByTestId("search-toggle-regex"));
+    flush();
     await waitFor(() =>
       expect(searchMock).toHaveBeenCalledWith(
         "toolbar",

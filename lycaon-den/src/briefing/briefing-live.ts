@@ -130,7 +130,17 @@ function ensureEntry(projectId: string, target: BriefingTarget): Entry {
     store.entries.set(key, existing);
     return existing;
   }
-  const [view, setView] = createSignal<BriefingView>({ snapshot: null, stalled: false });
+  let current: BriefingView = { snapshot: null, stalled: false };
+  const [published, publish] = createSignal(current);
+  const view = () => {
+    void published();
+    return current;
+  };
+  const setView = (next: BriefingView) => {
+    // Several host snapshots may arrive before observers settle.
+    current = next;
+    publish(next);
+  };
   const entry: Entry = { projectId, target, view, setView, targetKey: null, users: 0, inFlight: false,
     debounce: undefined, reconcile: undefined, reconciled: false };
   store.entries.set(key, entry);
@@ -243,9 +253,10 @@ export function retryBriefing(projectId: string, target: BriefingTarget): void {
  * A changed target, such as a card settling while open, is asked for anew.
  */
 export function useBriefing(projectId: Accessor<string | undefined>, target: Accessor<BriefingTarget | null>): Accessor<BriefingView> {
-  const [current, setCurrent] = createSignal<Entry | null>(null);
+  const [current, publishCurrent] = createSignal<Entry | null>(null);
+  let attached: Entry | null = null;
   const attach = (next: Entry | null) => {
-    const previous = current();
+    const previous = attached;
     if (previous === next) return false;
     if (previous) {
       previous.users--;
@@ -255,22 +266,26 @@ export function useBriefing(projectId: Accessor<string | undefined>, target: Acc
       }
     }
     if (next) next.users++;
-    setCurrent(next);
+    attached = next;
+    publishCurrent(next);
     evictInactive();
     return true;
   };
-  createEffect(() => {
-    const id = projectId();
-    const wanted = target();
-    untrack(() => {
-      if (!id || !wanted) return attach(null);
+  createEffect(
+    () => ({ id: projectId(), wanted: target() }),
+    ({ id, wanted }) => {
+      if (!id || !wanted) {
+        attach(null);
+        return;
+      }
       const entry = ensureEntry(id, wanted);
-      // A held answer stays current through events and reconnect, so a target
-      // is asked for again only when it has no answer or its attempt ended
-      // without one.
-      if (attach(entry) && needsAsking(entry.view())) requestBriefing(id, wanted, { fresh: true });
-    });
-  });
+      // A held answer stays current through events and reconnect. Ask again
+      // only if the attachment changed and its prior attempt gave no answer.
+      if (attach(entry) && needsAsking(untrack(entry.view, false))) {
+        requestBriefing(id, wanted, { fresh: true });
+      }
+    },
+  );
   onCleanup(() => attach(null));
   return () => current()?.view() ?? { snapshot: null, stalled: false };
 }

@@ -1,4 +1,4 @@
-import { Match, Show, Switch, createMemo, onMount } from "solid-js";
+import { Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js";
 import { chatLocation } from "../source/chat-locations.ts";
 import { FilesScopeChangeMark } from "../components/FilesScopeChangeMark.tsx";
 import { type FlatTreeRow } from "./project-files-tree-flat.ts";
@@ -21,13 +21,20 @@ import {
 
 export function SwitchDisplayRow(props: { row: DisplayRow }) {
   const ctx = useTree();
-  switch (props.row.kind) {
-    case "entry":
-      return props.row.entry.isDir ? (
-        <DirEntryRow row={props.row.entry} />
-      ) : (
+  const rowOfKind = <Kind extends DisplayRow["kind"]>(kind: Kind) => {
+    const row = props.row;
+    return row.kind === kind ? row as Extract<DisplayRow, { kind: Kind }> : undefined;
+  };
+  const entry = (isDirectory: boolean) => {
+    const row = rowOfKind("entry")?.entry;
+    return row?.isDir === isDirectory ? row : undefined;
+  };
+  return (
+    <Switch>
+      <Match when={entry(true)}>{(row) => <DirEntryRow row={row()} />}</Match>
+      <Match when={entry(false)}>{(row) => (
         <FileEntryRow
-          row={props.row.entry}
+          row={row()}
           renameFallback={(paddingLeft, entry) => (
             <>
               <RenameRow
@@ -51,41 +58,35 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
             </>
           )}
         />
-      );
-    case "naming":
-      return <NamingRow display={props.row} />;
-    case "create-error":
-      return (
+      )}</Match>
+      <Match when={rowOfKind("naming")}>{(row) => <NamingRow display={row()} />}</Match>
+      <Match when={rowOfKind("create-error")}>{(row) => (
         <p
           class="den-files-tree__hint--error den-files-tree__hint"
           role="alert"
           data-testid="files-tree-new-entry-error"
-          style={{ "padding-left": treeIndent(props.row.depth, ctx.fold(), 16) }}
+          style={{ "padding-left": treeIndent(row().depth, ctx.fold(), 16) }}
         >
-          {props.row.message}
+          {row().message}
         </p>
-      );
-    case "empty":
-      return (
-        <p class="den-files-tree__hint" style={{ "padding-left": treeIndent(props.row.depth, ctx.fold()) }}>
+      )}</Match>
+      <Match when={rowOfKind("empty")}>{(row) => (
+        <p class="den-files-tree__hint" style={{ "padding-left": treeIndent(row().depth, ctx.fold()) }}>
           Empty folder.
         </p>
-      );
-    case "error":
-      return (
+      )}</Match>
+      <Match when={rowOfKind("error")}>{(row) => (
         <p class="den-files-tree__hint--error den-files-tree__hint" role="alert">
-          {props.row.message}
+          {row().message}
         </p>
-      );
-    case "section-gap":
-      return null;
-    case "outside-section":
-      return (
+      )}</Match>
+      <Match when={props.row.kind === "outside-section"}>
         <h3 class="den-files-tree__section" data-testid="files-tree-outside-section">
           <span class="truncate">Outside project</span>
         </h3>
-      );
-  }
+      </Match>
+    </Switch>
+  );
 }
 
 /** All pinned rows use the same viewport coordinates and paint order. */
@@ -194,8 +195,7 @@ function DirEntryRow(props: {
       }
     >
       <div
-        class="den-files-tree__row"
-        classList={{
+        class={["den-files-tree__row", {
           "den-files-tree__row--root": isRoot(),
           "den-files-tree__row--active": isSelected(),
           "den-files-tree__row--drop-target": isDropTarget(),
@@ -203,7 +203,7 @@ function DirEntryRow(props: {
           "den-files-tree__row--move-pending": isPendingTarget(),
           "den-files-tree__row--dragging": isDragSource(),
           "den-files-tree__row--sticky": sticky(),
-        }}
+        }]}
         style={{ "padding-left": rowPaddingLeft() }}
         data-files-ctx="tree-row"
         data-testid={sticky() ? "files-tree-sticky-dir" : "files-tree-dir"}
@@ -234,10 +234,9 @@ function DirEntryRow(props: {
       >
         <button
           type="button"
-          class="den-files-tree__twisty"
-          classList={{ "den-files-tree__twisty--open": expanded() }}
+          class={["den-files-tree__twisty", { "den-files-tree__twisty--open": expanded() }]}
           aria-label={expanded() ? `Collapse ${row().name}` : `Expand ${row().name}`}
-          aria-expanded={expanded()}
+          aria-expanded={expanded() ? "true" : "false"}
           tabindex={-1}
           data-testid="files-tree-dir-toggle"
           data-root={row().rootId}
@@ -249,7 +248,7 @@ function DirEntryRow(props: {
         <button
           type="button"
           class="den-files-tree__label den-files-tree__label--dir"
-          aria-expanded={expanded()}
+          aria-expanded={expanded() ? "true" : "false"}
           aria-current={isSelected() ? "true" : undefined}
           aria-keyshortcuts="Shift+F10"
           tabindex={sticky() || !ctx.isTreeTabStop(row()) ? -1 : 0}
@@ -353,9 +352,9 @@ function DirEntryRow(props: {
 function NamingRow(props: { display: Extract<DisplayRow, { kind: "naming" }> }) {
   const ctx = useTree();
   const d = () => props.display;
-  let nameEl: HTMLInputElement | undefined;
+  const [nameEl, setNameEl] = createSignal<HTMLInputElement>();
   const st = () => ctx.dirState(d().rootId, d().dir);
-  onMount(() => nameEl?.focus());
+  createEffect(nameEl, (element) => element?.focus());
   return (
     <div
       class="den-files-tree__row gap-2 pr-2"
@@ -366,7 +365,7 @@ function NamingRow(props: { display: Extract<DisplayRow, { kind: "naming" }> }) 
         <FolderIcon />
       </Show>
       <input
-        ref={nameEl}
+        ref={setNameEl}
         type="text"
         class="den-files-tree__name-input"
         data-testid="files-tree-new-entry-input"

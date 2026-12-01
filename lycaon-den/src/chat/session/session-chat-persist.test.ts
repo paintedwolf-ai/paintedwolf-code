@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { createStore } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { captureSessionChatFromStore } from "./session-chat-cache.ts";
 import {
   parsePersistedSessionSnapshot,
   persistedSnapshotMatchesRevision,
@@ -67,6 +69,46 @@ function sampleSnapshot(): SessionChatSnapshot {
 describe("session-chat-persist", () => {
   beforeEach(() => {
     resetAppStateSnapshotForTests();
+  });
+
+  it("captures pending store data without sharing its transcript, workers, or turn clocks", () => {
+    const sample = sampleSnapshot();
+    const [state, setState] = createStore<Parameters<typeof captureSessionChatFromStore>[0]["state"]>({
+      currentSession: sample.session,
+      transcriptSessionId: sample.scope.sessionId,
+      transcript: sample.transcript,
+      transcriptWatermark: sample.transcriptWatermark,
+      workers: [{
+        id: "worker",
+        parent_session_id: sample.scope.sessionId,
+        agent_type: "implementer",
+        status: "running",
+        created_at: "t",
+      }],
+      workerTranscripts: {},
+      turnClocks: {
+        m1: { session_id: sample.scope.sessionId, active_ms: 10, work_ms: 5, running: false },
+      },
+      turnLoads: {},
+      workflowRuns: [],
+      workflowCatalog: [],
+      blueprints: [],
+      pendingCheckpoints: [],
+    });
+    const before = captureSessionChatFromStore({ state }, sample.scope);
+    setState(draft => {
+      draft.transcript.tail[0]!.content = "new text";
+      draft.workers[0]!.status = "complete";
+      draft.turnClocks.m1!.active_ms = 20;
+    });
+    const after = captureSessionChatFromStore({ state }, sample.scope);
+
+    expect(after?.messages[0]?.content).toBe("new text");
+    expect(after?.workers[0]?.status).toBe("complete");
+    expect(after?.turnClocks[0]?.active_ms).toBe(20);
+    expect(before?.messages[0]?.content).toBe("hi");
+    expect(before?.workers[0]?.status).toBe("running");
+    expect(before?.turnClocks[0]?.active_ms).toBe(10);
   });
 
   it("caps older pages to the resident message budget and stamps store revision", () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   TRANSCRIPT_ENTER_FADE_ANIMATION,
@@ -33,10 +33,12 @@ describe("transcript entry memory", () => {
   it("shows a hydrated row without an arrival fade or a retained fade key", () => {
     markTranscriptSessionHydrated("s1");
     const row = document.createElement("div");
-    createRoot(dispose => {
+    const dispose = createRoot(dispose => {
       useTranscriptEntry(() => ({ sessionId: "s1", entryKey: "u1" })).bindTranscriptEntry(row);
-      dispose();
+      return dispose;
     });
+    flush();
+    dispose();
     expect(row.classList.contains(FADE_CLASS)).toBe(false);
     expect(hasTranscriptEntryMemory("s1", "u1")).toBe(false);
   });
@@ -198,6 +200,7 @@ describe("useTranscriptEntry", () => {
       const { bindTranscriptEntry } = useTranscriptEntry(opts);
       bindTranscriptEntry(node);
     });
+    flush();
   };
 
   const bind = (
@@ -217,13 +220,16 @@ describe("useTranscriptEntry", () => {
       });
       const first = document.createElement("div");
       binding.bindTranscriptEntry(first);
+      flush();
       expect(hasTranscriptEntryMemory("delayed", "initial")).toBe(true);
       const next = variant === "replacement node" ? document.createElement("div") : first;
       binding.bindTranscriptEntry(variant === "unbound node" ? undefined : next);
       setKey("updated");
+      flush();
       expect(hasTranscriptEntryMemory("delayed", "updated")).toBe(variant !== "unbound node");
       dispose();
       setKey("after-disposal");
+      flush();
       expect(hasTranscriptEntryMemory("delayed", "after-disposal")).toBe(false);
     },
   );
@@ -263,6 +269,7 @@ describe("useTranscriptEntry", () => {
       binding.bindTranscriptEntry(row);
       scroller.append(row);
     });
+    flush();
     expect(hasTranscriptEntryMemory("scroll", "inserted")).toBe(false);
     expect(row.classList.contains(FADE_CLASS)).toBe(false);
   });

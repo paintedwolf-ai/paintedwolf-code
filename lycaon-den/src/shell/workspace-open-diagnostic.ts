@@ -135,25 +135,33 @@ function pageState(): { visibility: string; focused: boolean } {
  * the veil lifts. Runs under the caller's reactive owner.
  */
 export function traceWorkspaceOpening(
-  key: string,
+  workspaceKey: () => string | null,
   pending: () => readonly string[],
   revealed: () => boolean,
 ): void {
-  if (!isPerfCaptureEnabled()) return;
-  const started = performance.now();
-  const elapsed = () => Math.round(performance.now() - started);
+  let started = 0;
   let lifted = false;
   let recorded: string | undefined;
   createEffect(() => {
-    if (lifted) return;
-    if (revealed()) {
-      lifted = true;
-      recordPerfDiagnostic("workspace-opening-revealed", { key, elapsed_ms: elapsed(), ...pageState() });
-      return;
+    if (!isPerfCaptureEnabled()) return null;
+    const key = workspaceKey();
+    return key ? { key, waiting: revealed() ? null : pending().join(",") } : null;
+  }, (state, previous) => {
+    if (!state) return;
+    const { key, waiting } = state;
+    if (key !== previous?.key) {
+      started = performance.now();
+      lifted = false;
+      recorded = undefined;
     }
-    const waiting = pending().join(",");
-    if (waiting === recorded) return;
-    recorded = waiting;
-    recordPerfDiagnostic("workspace-opening-waiting", { key, elapsed_ms: elapsed(), pending: waiting, ...pageState() });
+    if (lifted) return;
+    const elapsed = Math.round(performance.now() - started);
+    if (waiting === null) {
+      lifted = true;
+      recordPerfDiagnostic("workspace-opening-revealed", { key, elapsed_ms: elapsed, ...pageState() });
+    } else if (waiting !== recorded) {
+      recorded = waiting;
+      recordPerfDiagnostic("workspace-opening-waiting", { key, elapsed_ms: elapsed, pending: waiting, ...pageState() });
+    }
   });
 }

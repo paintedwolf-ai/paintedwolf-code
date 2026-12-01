@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import type { CostSummary, SettingsLimitsResponse } from "../../../api/types.ts";
@@ -66,6 +67,7 @@ describe("BudgetsEditor", () => {
     render(() => <BudgetsEditor client={{ updateLimitsSettings } as never} settingsStore={settingsStore} />);
     fireEvent.click(await screen.findByTestId("spend-ceiling-enabled"));
     settingsStore.actions.setLimits({ ...initial, max_iterations: 700 });
+    flush();
     expect(screen.getByTestId("max-iterations")).toHaveProperty("value", "700");
     await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledWith({ spend_ceiling_enabled: true }));
     expect(settingsStore.state.limits?.max_iterations).toBe(700);

@@ -206,7 +206,7 @@ describe("regrouped activity span anchors", () => {
     const openKeys = new Set<string>(["activity-span:call-b"]);
     let items: TranscriptItem[] = [spanItem("call-b", ["call-b", "call-c"])];
     const [tick, setTick] = createSignal(0);
-    createRoot((dispose) => {
+    const { resolve, dispose } = createRoot((dispose) => {
       const resolve = bindTranscriptSpanAnchors({
         items: () => {
           tick();
@@ -217,12 +217,16 @@ describe("regrouped activity span anchors", () => {
           if (openKeys.delete(from)) openKeys.add(to);
         },
       });
+      return { resolve, dispose };
+    });
+    try {
+      setTick(1);
       items = [spanItem("call-a", ["call-a", "call-b", "call-c"])];
       expect(resolve("call-b")).toMatchObject({ rowKey: "call-a", offsetPx: 42 });
       expect(openKeys.has("activity-span:call-a")).toBe(true);
-      setTick(1);
+    } finally {
       dispose();
-    });
+    }
   });
 
   it("transfers multi-section activity_group disclosures and diff-file keys across prepend, eviction, and merge", () => {
@@ -253,7 +257,7 @@ describe("regrouped activity span anchors", () => {
     ]);
     let items: TranscriptItem[] = [groupItem("call-b", ["call-b", "call-c"], ["src/a.go"])];
     const [tick, setTick] = createSignal(0);
-    createRoot((dispose) => {
+    const { resolve, dispose } = createRoot((dispose) => {
       const resolve = bindTranscriptSpanAnchors({
         items: () => {
           tick();
@@ -264,6 +268,9 @@ describe("regrouped activity span anchors", () => {
           if (openKeys.delete(from)) openKeys.add(to);
         },
       });
+      return { resolve, dispose };
+    });
+    try {
       setTick(1);
 
       items = [groupItem("call-a", ["call-a", "call-b", "call-c"], ["src/a.go"])];
@@ -284,8 +291,9 @@ describe("regrouped activity span anchors", () => {
         offsetPx: -42,
       });
       expect(openKeys.has("diff-file:activity-group:call-b\0src/a.go")).toBe(true);
+    } finally {
       dispose();
-    });
+    }
   });
 
   it("prefers the path-matching command card and Activities disclosure shell in transcriptToolTarget", () => {

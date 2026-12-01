@@ -1,4 +1,4 @@
-import { For, Show, createSignal, createUniqueId, createEffect, on } from "solid-js";
+import { For, Show, createSignal, createUniqueId, createEffect } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { CodeScan, ScanWarningKind } from "../../api/types.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
@@ -46,7 +46,11 @@ export function ScanLimitations(props: {
     setExpanded(false);
     if (refocus) queueMicrotask(() => trigger?.focus());
   };
-  createEffect(on(() => props.scan.id, () => { setPage(0); close(); }, { defer: true }));
+  createEffect(() => props.scan.id, (id, previous) => {
+    if (previous === undefined || id === previous) return;
+    setPage(0);
+    close();
+  });
   return (
     <Show when={scanHasLimitations(props.scan)}>
       <DenButton variant="ghost" compact class="den-scans-issues-trigger" data-testid="scans-issues-trigger"
@@ -59,7 +63,7 @@ export function ScanLimitations(props: {
           class="den-scans-issues-popover" role="dialog" ariaLabel="Analysis issues" overflow="hidden"
           testId="scans-limitations" onDismiss={() => close()} onEscape={() => close(true)}>
           <Scrollport class="den-scans-issues-popover__scroll" contentClass="den-scans-issues-popover__content"
-            viewport={{ tabIndex: -1 }} viewportRef={(viewport) => queueMicrotask(() => viewport.focus())}>
+            viewport={{ tabindex: -1 }} viewportRef={(viewport) => queueMicrotask(() => viewport.focus())}>
           <div class="den-scans-issues-heading">
             <h3>Analysis issues</h3>
             <DenButton variant="ghost" compact aria-label="Close analysis issues" data-testid="scans-issues-close" onClick={() => close(true)}>Close</DenButton>

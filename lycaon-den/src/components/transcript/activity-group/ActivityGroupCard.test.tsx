@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import type { Message } from "../../../api/types.ts";
 import { stubFilesClient } from "../../../test/source-client-fixture.ts";
 import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
@@ -456,6 +456,7 @@ describe("ActivityGroupCard", () => {
 
     const filesShell = container.querySelector<HTMLElement>('[data-testid="diff-group"]')!;
     fireEvent.click(filesShell.querySelector<HTMLElement>("button.den-transcript-disclosure-toggle")!);
+    flush();
     expect(filesShell.getAttribute("data-expanded")).toBe("true");
 
     const diffCard = await waitFor(() => {
@@ -464,7 +465,8 @@ describe("ActivityGroupCard", () => {
       return card!;
     });
     if (diffCard.getAttribute("data-expanded") !== "true") {
-      fireEvent.click(diffCard.querySelector<HTMLButtonElement>("button.den-file-edit-header")!);
+      fireEvent.click(diffCard.querySelector<HTMLButtonElement>('[data-testid="file-edit-diff-toggle"]')!);
+      flush();
     }
 
     const showActivityBtn = await waitFor(() => {

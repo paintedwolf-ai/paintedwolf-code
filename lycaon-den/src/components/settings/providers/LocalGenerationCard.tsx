@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, Show, type Accessor } from "solid-js";
+import { createEffect, createSignal, Show, type Accessor } from "solid-js";
 import type { ProviderMeta } from "../../../api/types.ts";
 import { localGenerationView, localModelDisplayName } from "../../../settings/providers/local-generation-model.ts";
 import { providerDisplayName } from "../../../settings/providers/models-editor-model.ts";
@@ -40,8 +40,8 @@ export function LocalGenerationCard(props: Props) {
     }
   };
   const detail = () => failure() || status()?.detail;
-  createEffect(() => {
-    if (!view().waitingForMemory && !view().ready) return;
+  createEffect(view, (currentView) => {
+    if (!currentView.waitingForMemory && !currentView.ready) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -57,7 +57,7 @@ export function LocalGenerationCard(props: Props) {
       }
     };
     timer = setTimeout(() => void poll().catch(() => undefined), 5000);
-    onCleanup(() => { stopped = true; clearTimeout(timer); });
+    return () => { stopped = true; clearTimeout(timer); };
   });
   const recover = () => {
     const action = view().action;
@@ -70,7 +70,7 @@ export function LocalGenerationCard(props: Props) {
           <span class="den-settings-provider-name" data-testid={`provider-name-${props.provider().id}`}>{providerDisplayName(props.provider())}</span>
           <span class="den-activity-span-count">{MODELS_SETTINGS_COPY.includedProviderBadge}</span>
         </div>
-        <span class="den-settings-provider-status" data-configured={view().ready} role="status">
+        <span class="den-settings-provider-status" data-configured={String(view().ready)} role="status">
           {view().label}
         </span>
       </header>

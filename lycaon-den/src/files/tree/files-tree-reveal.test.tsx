@@ -1,5 +1,5 @@
 import { cleanup, render, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceDirListing } from "../../api/types.ts";
 import { createFilesTreeReveal } from "./files-tree-reveal.ts";
@@ -18,18 +18,19 @@ afterEach(() => { cleanup(); resetSourceTreeStoreForTests(); });
 function setup(initial: TreeBuffer[], result = listing([{ name: "file.ts", is_dir: false }])) {
   const [buffers, setBuffers] = createSignal(initial);
   const [available, setAvailable] = createSignal(true);
+  const [workspaceId, setWorkspaceId] = createSignal("workspace");
   const [roots, setRoots] = createSignal(["root"]);
   const [deleted, setDeleted] = createSignal<string[]>([]);
   const browse = vi.fn(async () => result);
   let reveal!: ReturnType<typeof createFilesTreeReveal>;
   render(() => {
     reveal = createFilesTreeReveal({
-      projectId: "project", workspaceId: () => "workspace", available,
+      projectId: "project", workspaceId, available,
       rootIds: roots, buffers, deletedPaths: deleted, browse,
     });
     return null;
   });
-  return { reveal, browse, setBuffers, setAvailable, setRoots, setDeleted };
+  return { reveal, browse, setBuffers, setAvailable, setWorkspaceId, setRoots, setDeleted };
 }
 
 describe("tab tree availability", () => {
@@ -45,8 +46,10 @@ describe("tab tree availability", () => {
     const { reveal, browse, setAvailable, setRoots } = setup([buffer]);
     expect(reveal.unavailable(buffer)).toBeTruthy();
     setRoots([]);
+    flush();
     expect(reveal.unavailable(file())).toBeTruthy();
     setAvailable(false);
+    flush();
     expect(reveal.unavailable(file({ sourcePresent: true }))).toBeTruthy();
     expect(browse).not.toHaveBeenCalled();
   });
@@ -67,9 +70,28 @@ describe("tab tree availability", () => {
     const { reveal, browse, setDeleted } = setup([buffer], listing([]));
     await waitFor(() => expect(browse).toHaveResolved());
     setDeleted([buffer.path]);
+    flush();
     expect(reveal.unavailable(buffer)).toBeNull();
     setDeleted([]);
+    flush();
     expect(reveal.unavailable(buffer)).toBeTruthy();
+  });
+
+  it("does not reuse an enabled reveal from the earlier physical workspace", async () => {
+    const buffer = file();
+    const { reveal, browse, setWorkspaceId } = setup([buffer]);
+    const select = vi.fn();
+    await waitFor(() => expect(reveal.unavailable(buffer)).toBeNull());
+    const action = reveal.action(() => buffer, select);
+    expect(action).toHaveProperty("onSelect");
+
+    browse.mockResolvedValue({ ...listing([]), workspace_id: "sibling-workspace" });
+    setWorkspaceId("sibling-workspace");
+    if ("onSelect" in action) action.onSelect();
+    expect(select).not.toHaveBeenCalled();
+    expect(reveal.unavailable(buffer)).toBeTruthy();
+    await waitFor(() => expect(reveal.unavailable(buffer)).toBe("This file is not in the current tree."));
+    expect(browse).toHaveBeenCalledTimes(2);
   });
 
   it("shares tree listings and rechecks an enabled action after the file is deleted", async () => {

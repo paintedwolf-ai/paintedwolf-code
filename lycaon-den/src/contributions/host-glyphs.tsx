@@ -1,5 +1,5 @@
 /*! Wrench attribution: ../../THIRD_PARTY_NOTICES.md#wrench-icon */
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { IconSlot } from "./theme-vocabulary.generated.ts";
 
 export type Glyph = () => JSX.Element;

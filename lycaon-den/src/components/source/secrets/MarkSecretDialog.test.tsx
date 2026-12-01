@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { ErrorBoundary } from "solid-js";
+import { Errored, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { MarkSecretFailure } from "./mark-secret-failure.ts";
 import { SECRET_SPAN_COPY } from "./secret-span-copy.ts";
@@ -28,9 +28,10 @@ function target(overrides: Partial<MarkSecretTarget> = {}): MarkSecretTarget {
 
 function open(overrides: Partial<MarkSecretTarget> = {}) {
   // The dialog portals to document.body, so queries go through `screen`.
+  const captured = target(overrides);
   return render(() => (
     <MarkSecretDialog
-      target={target(overrides)}
+      target={captured}
       onClose={vi.fn()}
       onMarked={vi.fn()}
       onError={vi.fn()}
@@ -59,24 +60,25 @@ describe("MarkSecretDialog ineligible preview", () => {
 describe("MarkSecretDialog refused preview", () => {
   it("reports the refusal in the sheet instead of reaching the stage boundary", async () => {
     const stageFailed = vi.fn();
+    const captured = target({
+      preview: vi.fn(async () => {
+        throw new MarkSecretFailure("That file changed while the sheet was open.");
+      }),
+    });
     render(() => (
-      <ErrorBoundary
+      <Errored
         fallback={(err) => {
           stageFailed(err);
           return <p data-testid="stage-boundary">Reload view</p>;
         }}
       >
         <MarkSecretDialog
-          target={target({
-            preview: vi.fn(async () => {
-              throw new MarkSecretFailure("That file changed while the sheet was open.");
-            }),
-          })}
+          target={captured}
           onClose={vi.fn()}
           onMarked={vi.fn()}
           onError={vi.fn()}
         />
-      </ErrorBoundary>
+      </Errored>
     ));
 
     const refusal = await screen.findByTestId("mark-secret-preview-error");
@@ -129,8 +131,10 @@ describe("MarkSecretDialog layout", () => {
     );
     expect((submit as HTMLButtonElement).disabled).toBe(true);
     fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "Registry key" } });
+    flush();
     expect((submit as HTMLButtonElement).disabled).toBe(true);
     fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Publish packages" } });
+    flush();
     expect((submit as HTMLButtonElement).disabled).toBe(false);
     const input = screen.getByTestId("mark-secret-name");
     for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {

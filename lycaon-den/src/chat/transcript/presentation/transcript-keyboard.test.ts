@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { createTranscriptKeyboard, lastTranscriptRow } from "./transcript-keyboard.ts";
 import { invokeCommand, resetDispatcherForTests } from "../../../shortcuts/dispatcher.ts";
 
@@ -31,6 +31,7 @@ it("reveals logical messages and does not reclaim focus after the user leaves", 
     createTranscriptKeyboard({ active: () => true, rows: () => [{ key: "a", kind: "user" }, { key: "time", kind: "time" }, { key: "b", kind: "assistant" }],
       root: () => viewport, viewport: () => viewport, reveal, loadEarlier: async () => {}, loadLater: async () => {}, reportError: error => { throw error; } });
   });
+  flush();
   viewport.focus();
   invokeCommand("chat.nextMessage");
   expect(reveal).toHaveBeenLastCalledWith(0);
@@ -59,6 +60,7 @@ it("loads older messages before choosing the previous row", async () => {
     createTranscriptKeyboard({ active: () => true, rows, root: () => viewport, viewport: () => viewport, reveal,
       loadEarlier: load, loadLater: async () => {}, reportError: error => { throw error; } });
   });
+  flush();
   row.focus();
   invokeCommand("chat.previousMessage");
   await Promise.resolve();
@@ -79,6 +81,7 @@ it("loads the history leading to the live tail before choosing the next row", as
     createTranscriptKeyboard({ active: () => true, rows, root: () => viewport, viewport: () => viewport, reveal,
       loadEarlier: async () => {}, loadLater: later, reportError: error => { throw error; } });
   });
+  flush();
   row.focus();
   invokeCommand("chat.nextMessage");
   await Promise.resolve();
@@ -109,8 +112,9 @@ function mountedMessages() {
       rows: () => [{ key: "first", kind: "user" }, { key: "last", kind: "assistant" }],
       root: () => viewport, viewport: () => viewport, reveal,
       loadEarlier: async () => {}, loadLater: async () => {}, reportError: error => { throw error; } });
-    for (const row of rows) keyboard.bindRow(row, row.dataset.msgId!);
+    for (const row of rows) keyboard.rowRef(row.dataset.msgId!)(row);
   });
+  flush();
   const arrow = (row: HTMLElement, key = "ArrowDown") => {
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
     row.dispatchEvent(event);
@@ -155,6 +159,7 @@ it("releases message navigation and pending focus when the transcript deactivate
   viewport.focus();
   invokeCommand("chat.nextMessage");
   setActive(false);
+  flush();
   reveal.mockClear();
   frames.shift()!(0);
   expect(document.activeElement).toBe(viewport);

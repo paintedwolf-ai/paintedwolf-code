@@ -107,9 +107,9 @@ export function LocalModelSelector(props: Props) {
     }
   };
 
-  createEffect(() => {
-    const waiting = localModelWaitingForMemory(status());
-    if (!transfer() && !(waiting && (props.onContinue || pending))) return;
+  createEffect(() => [status(), props.onContinue] as const, ([currentStatus, onContinue]) => {
+    const waiting = localModelWaitingForMemory(currentStatus);
+    if (currentStatus?.state !== "downloading" && !(waiting && (onContinue || pending))) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const interval = waiting ? 5000 : 750;
@@ -131,7 +131,7 @@ export function LocalModelSelector(props: Props) {
       if (!stopped) timer = setTimeout(() => void poll(), delay);
     };
     timer = setTimeout(() => void poll(), interval);
-    onCleanup(() => { stopped = true; clearTimeout(timer); });
+    return () => { stopped = true; clearTimeout(timer); };
   });
 
   const run = async (action: "apply" | "import" | "seed" | "cancel", path?: string) => {

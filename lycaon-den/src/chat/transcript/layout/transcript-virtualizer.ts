@@ -13,7 +13,7 @@ import {
   type VirtualizerOptions,
 } from "@tanstack/virtual-core";
 import { createElementVirtualizer } from "../../../layout/element-virtualizer.ts";
-import { batch, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { observeSharedContentBox } from "../../../layout/shared-resize-observer.ts";
 import { bufferedVirtualRange } from "../../../layout/virtual-runway.ts";
 import { scrollportMotionForViewport } from "../../../platform/scrolling/scrollport-motion.ts";
@@ -172,6 +172,16 @@ export function transcriptUnmountedSpace(
     beforePx: nonNegativeFinite(first.start - originPx),
     afterPx: nonNegativeFinite(total - nonNegativeFinite(last.end - originPx)),
   };
+}
+
+export function createTranscriptRunwaySpace(
+  rows: () => readonly Pick<VirtualItem, "start" | "end">[],
+  totalSize: () => number,
+  origin: () => number,
+): () => TranscriptUnmountedSpace {
+  return createMemo(() => transcriptUnmountedSpace(rows(), totalSize(), origin()), {
+    equals: (a, b) => a.beforePx === b.beforePx && a.afterPx === b.afterPx,
+  });
 }
 
 /** Initial tail offset in the shared scrollport. */
@@ -575,7 +585,6 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
   // Key changes invalidate memoized row measurements.
   const itemKeys = createMemo(
     () => opts.items().map((item) => item.key),
-    [] as (string | number)[],
     {
       equals: (a, b) => a.length === b.length && a.every((key, i) => key === b[i]),
     },
@@ -693,9 +702,7 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
     }
     measurementDepth++;
     try {
-      batch(() => {
-        for (const { index, size } of sizes) virtualizer.resizeItem(index, size);
-      });
+      for (const { index, size } of sizes) virtualizer.resizeItem(index, size);
     } finally {
       measurementDepth--;
       if (measurementDepth === 0) measurementAnchorIndex = undefined;

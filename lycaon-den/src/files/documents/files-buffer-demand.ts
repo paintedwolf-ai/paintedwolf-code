@@ -1,4 +1,4 @@
-import { createEffect, createMemo, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, untrack } from "solid-js";
 import { filesBufferNeedsBody, type FileBuffer } from "./files-buffer-state.ts";
 import { markFilesBufferLoading } from "./project-files-buffer-io.ts";
 import { presentFilesBufferVersion } from "./project-files-buffers.ts";
@@ -28,10 +28,7 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
     const s = state();
     const aimed = aimedKey();
     const active = aimed ? s.byKey[aimed] : undefined;
-    if (active && !active.preview && !active.jobId) {
-      hotExitActiveKey = active.key;
-    }
-    const durable: string[] = [hotExitActiveKey];
+    const durable: string[] = [];
     for (const key of s.order) {
       const buf = s.byKey[key];
       if (!buf || buf.preview || buf.jobId) continue;
@@ -44,10 +41,13 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
         buf.pinned ? "pinned" : "",
       ].join("\0"));
     }
-    const next = durable.join("\x01");
+    return { id: projectId(), activeKey: active && !active.preview && !active.jobId ? active.key : undefined, durable };
+  }, ({ id, activeKey, durable }) => {
+    if (activeKey) hotExitActiveKey = activeKey;
+    const next = [hotExitActiveKey, ...durable].join("\x01");
     if (next === hotExitPresentationKey) return;
     hotExitPresentationKey = next;
-    scheduleFilesHotExitPersist(projectId());
+    scheduleFilesHotExitPersist(id);
   });
 
   // File loading retains the displayed editor.
@@ -56,18 +56,21 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
     const key = aimedKey();
     const buf = key ? state().byKey[key] : undefined;
     if (!buf) return;
-    if (buf.content.state === "suspended" && !buf.loading && !buf.loadError && !versionForBuffer(buf)) {
-      untrack(() => markFilesBufferLoading(projectId(), buf.key));
-      return;
+    const historical = Boolean(versionForBuffer(buf));
+    const id = projectId();
+    if (buf.content.state === "suspended" && !buf.loading && !buf.loadError && !historical) {
+      return { id, key: buf.key, action: "wake" } as const;
     }
     if (!buf.loading) return;
-    if (versionForBuffer(buf)) {
-      // A past version is its own content; the working file is read on return.
-      presentFilesBufferVersion(projectId(), buf.key);
-      return;
-    }
-    if (!buf.jobId && !workspaceSettled()) return;
-    loadBuffer(buf);
+    if (historical) return { id, key: buf.key, action: "show-version" } as const;
+    if (buf.jobId || workspaceSettled()) return { id, buf, action: "load" } as const;
+  }, (demand) => {
+    if (!demand) return;
+    const { id, action } = demand;
+    if (action === "wake") markFilesBufferLoading(id, demand.key);
+    // A past version is its own content; the working file is read on return.
+    if (action === "show-version") presentFilesBufferVersion(id, demand.key);
+    if (action === "load") untrack(() => loadBuffer(demand.buf), false);
   });
 
   // A selection warms each neighbour once; eviction does not renew speculative demand.
@@ -77,35 +80,40 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
     if (!live()) return;
     const key = aimedKey();
     const s = state();
+    const index = key ? s.order.indexOf(key) : -1;
+    const requested = key ? s.byKey[key] : undefined;
+    const ready = requested?.loading === false && !requested.editorOpening;
+    const neighbors = [s.order[index - 1], s.order[index + 1]].flatMap((neighbor) => {
+      const buf = neighbor ? s.byKey[neighbor] : undefined;
+      if (!buf) return [];
+      const eligible = ready && !buf.loadError && !versionForBuffer(buf) && (Boolean(buf.jobId) || workspaceSettled());
+      return [{ buf, eligible }];
+    });
+    return { id: projectId(), key, neighbors };
+  }, (demand) => {
+    if (!demand) return;
+    const { id, key, neighbors } = demand;
     if (prefetchedAim !== key) {
       prefetchedAim = key;
       prefetchedNeighbors.clear();
-      const index = key ? s.order.indexOf(key) : -1;
-      for (const neighbor of [s.order[index - 1], s.order[index + 1]]) {
-        const buffer = neighbor ? s.byKey[neighbor] : undefined;
-        if (buffer && !filesBufferNeedsBody(buffer)) prefetchedNeighbors.add(buffer.key);
+      for (const { buf } of neighbors) {
+        if (!filesBufferNeedsBody(buf)) prefetchedNeighbors.add(buf.key);
       }
     }
-    if (!key || s.byKey[key]?.loading !== false) return;
-    const requested = s.byKey[key];
-    if (requested?.editorOpening) return;
-    const index = s.order.indexOf(key);
-    for (const neighbor of [s.order[index - 1], s.order[index + 1]]) {
-      const buf = neighbor ? s.byKey[neighbor] : undefined;
-      if (!buf || prefetchedNeighbors.has(buf.key) || buf.loadError || versionForBuffer(buf)) continue;
-      if (!buf.jobId && !workspaceSettled()) continue;
+    if (!key) return;
+    for (const { buf, eligible } of neighbors) {
+      if (!eligible || prefetchedNeighbors.has(buf.key)) continue;
       prefetchedNeighbors.add(buf.key);
-      if (buf.content.state === "suspended" && !buf.loading) untrack(() => markFilesBufferLoading(projectId(), buf.key));
-      if (buf.loading) loadBuffer(buf);
+      if (buf.content.state === "suspended" && !buf.loading) markFilesBufferLoading(id, buf.key);
+      if (buf.loading) untrack(() => loadBuffer(buf), false);
     }
   });
 
   // An idle stage keeps its aim cold, so only a live stage owes a presentation.
   const presentationAim = createMemo(() => ({ key: aimedKey(), revision: state().aimRevision,
-    pane: displayedPane(), pending: editorPresentationPending() && live() }), undefined,
+    pane: displayedPane(), pending: editorPresentationPending() && live() }),
     { equals: (a, b) => !!a && a.key === b.key && a.revision === b.revision && a.pane === b.pane && a.pending === b.pending });
-  createEffect(() => {
-    const { key, revision, pane, pending } = presentationAim();
+  createEffect(presentationAim, ({ key, revision, pane, pending }) => {
     if (!key || !pending) return;
     const started = Date.now();
     const inspect = () => {
@@ -123,7 +131,7 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
     };
     const paintCheck = setTimeout(inspect, 300);
     const delayedCheck = setTimeout(inspect, 10_000);
-    onCleanup(() => { clearTimeout(paintCheck); clearTimeout(delayedCheck); });
+    return () => { clearTimeout(paintCheck); clearTimeout(delayedCheck); };
   });
 
 }

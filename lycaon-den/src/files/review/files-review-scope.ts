@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { AppStore } from "../../store/app-state-model.ts";
-import { createResidentActivity } from "../../ui/resident-activity.ts";
+import { useResidentLive } from "../../ui/resident-activity.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { setSourceRefresh, type SourceRefresh } from "../source/source-refresh.ts";
 import { resolveScope, rebindScopeSubject, scopeContentEpoch, scopeMarksEpoch, setScopeResolver, subscribeResolvedScope } from "../tree/scope-resolution.ts";
@@ -17,6 +17,7 @@ export function createFilesReviewScope(options: Pick<FilesScope, "projectId" | "
   refreshWatchCoverage: () => Promise<unknown>;
 }) {
   const { projectId, client, chatSessionId, sessionScoped } = options;
+  const live = useResidentLive();
   /** Updates row decorations independently from tree structure. */
   const [scopeMarksVersion, setScopeMarksVersion] = createSignal(scopeMarksEpoch(projectId()));
   /** The resolved comparison behind review targets and tab labels. */
@@ -40,7 +41,6 @@ export function createFilesReviewScope(options: Pick<FilesScope, "projectId" | "
         ? { sessionId, title: options.appStore.state.currentSession?.title?.trim() ?? "", sessionScoped: sessionScoped() }
         : null;
     },
-    null,
     { equals: (a, b) => a?.sessionId === b?.sessionId && a?.title === b?.title && a?.sessionScoped === b?.sessionScoped },
   );
   /** Turn scopes refresh when the selected chat advances. */
@@ -49,7 +49,6 @@ export function createFilesReviewScope(options: Pick<FilesScope, "projectId" | "
   /** What the host would be asked; unchanged when another chat shares the checkout. */
   const question = createMemo(
     () => ({ subject: scopeSubject(), turn: subjectTurn() }),
-    undefined,
     {
       equals: (a, b) => {
         const scope = getSidebarScope(untrack(projectId));
@@ -68,18 +67,26 @@ export function createFilesReviewScope(options: Pick<FilesScope, "projectId" | "
       watchCoverage ? options.refreshWatchCoverage().catch(() => undefined) : Promise.resolve(),
     ]);
   };
-  createResidentActivity(() => {
-    createEffect(() => {
-      void projectId();
-      void client();
-      void question();
-      void refreshScopeMarks();
-    });
-    createEffect(() => rebindScopeSubject(projectId(), scopeSubject()));
-    setScopeResolver(projectId(), () => void refreshScopeMarks());
-    onCleanup(() => setScopeResolver(projectId(), null));
-    setSourceRefresh(projectId(), refreshSourcePresentation);
-    onCleanup(() => setSourceRefresh(projectId(), null));
+  createEffect(
+    () => live() ? { project: projectId(), client: client(), question: question() } : undefined,
+    input => {
+      if (input) void resolveScope(input.project, input.client, untrack(scopeSubject));
+    },
+  );
+  createEffect(
+    () => live() ? { project: projectId(), subject: scopeSubject() } : undefined,
+    input => {
+      if (input) rebindScopeSubject(input.project, input.subject);
+    },
+  );
+  createEffect(() => live() ? projectId() : undefined, project => {
+    if (!project) return;
+    setScopeResolver(project, () => void refreshScopeMarks());
+    setSourceRefresh(project, refreshSourcePresentation);
+    return () => {
+      setScopeResolver(project, null);
+      setSourceRefresh(project, null);
+    };
   });
   return { scopeMarksVersion, scopeContentVersion, refreshScopeMarks };
 }

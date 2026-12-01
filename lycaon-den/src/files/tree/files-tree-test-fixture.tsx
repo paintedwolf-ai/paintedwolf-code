@@ -1,5 +1,6 @@
 import { resetEditorPrefsForTests } from "../../settings/editor/editor-prefs.ts";
-import { createSignal, type ComponentProps } from "solid-js";
+import { createSignal } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { afterEach, vi } from "vitest";
 import { cleanup, render } from "@solidjs/testing-library";
 import { FilesTree } from "./FilesTree.tsx";

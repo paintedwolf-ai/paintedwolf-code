@@ -1,6 +1,7 @@
-import { splitProps } from "solid-js";
-import type { JSX } from "solid-js";
+import { omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cn } from "../../shared/cn.ts";
+import { nativeControlAttributes, type WithBooleanAria } from "./native-control-attributes.ts";
 
 export type DenButtonVariant =
   | "primary"
@@ -12,11 +13,14 @@ export type DenButtonVariant =
   /** Emphasized approval rejection. */
   | "no";
 
+type NativeButtonProps = JSX.ButtonHTMLAttributes<HTMLButtonElement>;
+
 type Props = {
   variant: DenButtonVariant;
   compact?: boolean;
   class?: string;
-} & Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "class">;
+  classList?: Record<string, boolean | undefined>;
+} & Omit<WithBooleanAria<NativeButtonProps>, "class">;
 
 const VARIANT_CLASS: Record<DenButtonVariant, string> = {
   primary: "btn-primary",
@@ -35,14 +39,14 @@ function variantClass(variant: DenButtonVariant, compact?: boolean): string {
 }
 
 export function DenButton(props: Props) {
-  const [local, rest] = splitProps(props, ["variant", "compact", "class", "children"]);
+  const rest = omit(props, "variant", "compact", "class", "classList", "children");
   return (
     <button
       type="button"
-      class={cn(variantClass(local.variant, local.compact), local.class)}
-      {...rest}
+      class={[cn(variantClass(props.variant, props.compact), props.class), props.classList]}
+      {...nativeControlAttributes<NativeButtonProps>(rest)}
     >
-      {local.children}
+      {props.children}
     </button>
   );
 }

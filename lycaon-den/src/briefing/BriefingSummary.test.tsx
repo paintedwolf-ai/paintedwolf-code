@@ -1,5 +1,5 @@
 import { render } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BriefingSnapshot } from "../api/types.ts";
 import { registerOpenFilesSurfaceSink, resetOpenFilesSurfaceForTests } from "../platform/navigation/open-files-surface.ts";
@@ -36,6 +36,7 @@ describe("BriefingSummary", () => {
     const [sections, setSections] = createSignal<SummarySection[]>([{ id: "purpose" }]);
     const first = render(() => <BriefingSummary recordId="r2" sections={sections()} />);
     setSections([{ id: "purpose", text, source: "summarizer" }]);
+    flush();
     const arrived = first.container.querySelector('[data-section="purpose"]')!;
     expect(arrived.textContent).toContain("Moves the checkToken call.");
     expect(arrived.querySelector(".den-briefing-summary__code")?.textContent).toBe("checkToken");
@@ -53,6 +54,7 @@ describe("BriefingSummary", () => {
     const [next, setNext] = createSignal<SummarySection[]>([{ id: "purpose" }]);
     const newer = render(() => <BriefingSummary recordId="r4" sections={next()} />);
     setNext([{ id: "purpose", text, source: "summarizer" }]);
+    flush();
     expect(newer.container.querySelectorAll(`.${SUMMARY_FADE_CLASS}`)).toHaveLength(1);
   });
 

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
 import { registerCommandHandler } from "../../../shortcuts/dispatcher.ts";
 import { focusRegion } from "../../../shortcuts/focus-region.ts";
 
@@ -31,7 +31,7 @@ export function createTranscriptKeyboard(options: {
   loadLater: (last: boolean) => Promise<void>;
   reportError: (error: unknown) => void;
 }) {
-  const [focusedKey, setFocusedKey] = createSignal<string>();
+  let focusedKey: string | undefined;
   let revision = 0;
   let focusFrame = 0;
   let navigatingMessages = false;
@@ -40,7 +40,7 @@ export function createTranscriptKeyboard(options: {
     navigatingMessages = true;
     const token = ++revision;
     const active = document.activeElement;
-    const key = active instanceof HTMLElement ? active.closest<HTMLElement>("[data-msg-id]")?.dataset.msgId ?? focusedKey() : focusedKey();
+    const key = active instanceof HTMLElement ? active.closest<HTMLElement>("[data-msg-id]")?.dataset.msgId ?? focusedKey : focusedKey;
     let rows = options.rows().filter(isMessage);
     let index = rows.findIndex(row => row.key === key);
     const atStart = direction === "first" || direction === -1 && index <= 0;
@@ -55,7 +55,7 @@ export function createTranscriptKeyboard(options: {
       ? direction === 1 ? 0 : rows.length - 1 : Math.max(0, Math.min(rows.length - 1, index + direction));
     const row = rows[next];
     if (!row) return;
-    setFocusedKey(row.key);
+    focusedKey = row.key;
     options.reveal(options.rows().findIndex(candidate => candidate.key === row.key));
     // The viewport publishes its virtual range on the next paint.
     let remaining = 60;
@@ -71,16 +71,19 @@ export function createTranscriptKeyboard(options: {
     focusFrame = requestAnimationFrame(focus);
   };
   const run = (direction: Parameters<typeof navigate>[0]) => { void navigate(direction).catch(options.reportError); };
-  createEffect(() => {
-    if (!options.active()) { revision++; navigatingMessages = false; return; }
-    for (const [id, direction] of [["chat.nextMessage", 1], ["chat.previousMessage", -1],
-      ["chat.firstMessage", "first"], ["chat.lastMessage", "last"]] as const) {
-      onCleanup(registerCommandHandler(id, () => run(direction)));
+  createEffect(options.active, (active) => {
+    if (!active) {
+      revision++;
+      navigatingMessages = false;
+      return;
     }
+    const commands = [["chat.nextMessage", 1], ["chat.previousMessage", -1],
+      ["chat.firstMessage", "first"], ["chat.lastMessage", "last"]] as const;
+    const unregister = commands.map(([id, direction]) => registerCommandHandler(id, () => run(direction)));
+    return () => { for (const stop of unregister) stop(); };
   });
-  createEffect(() => {
-    const viewport = options.viewport();
-    if (!options.active() || !viewport) return;
+  createEffect(() => options.active() ? options.viewport() : null, (viewport) => {
+    if (!viewport) return;
     // Direct reading input releases the mode entered by message-navigation commands.
     const read = () => {
       navigatingMessages = false;
@@ -94,30 +97,35 @@ export function createTranscriptKeyboard(options: {
     viewport.addEventListener("touchstart", read, { passive: true });
     viewport.addEventListener("wheel", read, { passive: true });
     viewport.addEventListener("keydown", keydown, { capture: true });
-    onCleanup(() => {
+    return () => {
       viewport.removeEventListener("pointerdown", read, true);
       viewport.removeEventListener("touchstart", read);
       viewport.removeEventListener("wheel", read);
       viewport.removeEventListener("keydown", keydown, true);
-    });
+    };
   });
   return {
-    bindRow(element: HTMLElement, key: string) {
-      element.tabIndex = -1;
-      const focused = () => setFocusedKey(key);
-      element.addEventListener("focusin", focused);
-      const keydown = (event: KeyboardEvent) => {
-        if (event.target !== element || event.altKey || event.ctrlKey || event.metaKey) return;
-        if (navigatingMessages && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-          event.preventDefault(); run(event.key === "ArrowDown" ? 1 : -1);
-        } else if (event.key === "Escape") { event.preventDefault(); focusRegion("composer"); }
+    rowRef(key: string) {
+      let unbind: (() => void) | undefined;
+      onCleanup(() => unbind?.());
+      return (element: HTMLElement) => {
+        unbind?.();
+        element.tabIndex = -1;
+        const focused = () => { focusedKey = key; };
+        element.addEventListener("focusin", focused);
+        const keydown = (event: KeyboardEvent) => {
+          if (event.target !== element || event.altKey || event.ctrlKey || event.metaKey) return;
+          if (navigatingMessages && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            event.preventDefault(); run(event.key === "ArrowDown" ? 1 : -1);
+          } else if (event.key === "Escape") { event.preventDefault(); focusRegion("composer"); }
+        };
+        element.addEventListener("keydown", keydown);
+        unbind = () => {
+          if (element.contains(document.activeElement)) options.viewport()?.focus({ preventScroll: true });
+          element.removeEventListener("focusin", focused);
+          element.removeEventListener("keydown", keydown);
+        };
       };
-      element.addEventListener("keydown", keydown);
-      onCleanup(() => {
-        if (element.contains(document.activeElement)) options.viewport()?.focus({ preventScroll: true });
-        element.removeEventListener("focusin", focused);
-        element.removeEventListener("keydown", keydown);
-      });
     },
   };
 }

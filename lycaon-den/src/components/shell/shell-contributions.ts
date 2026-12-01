@@ -1,7 +1,7 @@
 import { type Nav } from "./shell-navigation-state.ts";
 import { type ShellScope } from "./shell-scope.ts";
-import { createShellPeerWindows } from "./shell-peer-windows.ts";
-import { createEffect, createMemo, onCleanup, onMount } from "solid-js";
+import type { createShellPeerWindows } from "./shell-peer-windows.ts";
+import { createEffect, createMemo } from "solid-js";
 import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { isChatActivityLive } from "../../chat/session/session-activity.ts";
 import { contributionFrame } from "../../contributions/contribution-store.ts";
@@ -25,7 +25,7 @@ import { projectFilesState } from "../../files/documents/files-buffer-state.ts";
 import { stageFeatureEnabled, type StageFeatureFlags } from "../stage/stage-registry.tsx";
 import { runComposerPrefillEffect } from "../../chat/composer/add-to-chat.ts";
 import { contributionCommand, dispatchContributionCommand, registerUIEffectSink, registerCommandContextProvider, reportDispatchFailure, crossbarCommands, type CrossbarCommandState } from "../../contributions/dispatch.ts";
-import { attachAppMenuCommands, invalidateAppMenuProjection, syncAppMenu } from "../../platform/desktop/app-menu.ts";
+import { attachAppMenuCommands, invalidateAppMenuProjection, nativeAppMenuProjection, publishNativeAppMenu } from "../../platform/desktop/app-menu.ts";
 import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
 
 export function createShellContributions(options: Pick<ShellScope, "shell" | "appStore" | "activeChat" | "readyChat" | "nav"> & {
@@ -35,7 +35,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
   stageColumnStageId: () => ContextNavItemId | null;
   stageFeatureFlags: () => StageFeatureFlags;
   focusedPeerSubject: () => PeerOpenSubject | null;
-  focusedPeerViews: ReturnType<typeof createShellPeerWindows>["focusedPeerViews"];
+  focusedPeerViews: () => ReturnType<ReturnType<typeof createShellPeerWindows>["focusedPeerViews"]>;
   openStageWithPlacement: (stage: ContextNavItemId, arrival: "routed" | "deliberate") => void;
   openCommand: (commandId: string) => void;
   windowFocused: () => boolean;
@@ -168,27 +168,26 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
     };
   };
 
-  onMount(() => {
+  createEffect(() => undefined, () => {
     const unregisterEffects = registerUIEffectSink({
       navigate: navigateContributionDestination,
       composerPrefill: (text) => {
         void runComposerPrefillEffect(options.shell.state.activeProjectId, text);
       },
     });
-    onCleanup(unregisterEffects);
-  });
-  onMount(() => {
-    onCleanup(registerCommandContextProvider((projectId) =>
+    const unregisterContext = registerCommandContextProvider((projectId) =>
       projectId === options.shell.state.activeProjectId ? editorCommandTarget()?.context : undefined,
-    ));
-  });
-  createEffect(() => {
-    setShellFactState(currentShellFacts());
-  });
+    );
+    return () => {
+      unregisterContext();
+      unregisterEffects();
+    };
+  }, { schedule: true });
+  createEffect(currentShellFacts, setShellFactState, { schedule: true });
   const crossbarActions = createMemo<CrossbarCommandState>(() => {
     return crossbarCommands();
   });
-  onMount(() => {
+  createEffect(() => undefined, () => {
     const dispatchDeps = () => ({
       client: getLycaonClient(),
       projectId: options.shell.state.activeProjectId,
@@ -206,18 +205,22 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
       );
     };
     // Menus and shortcuts share command forms and result presentation.
-    onCleanup(attachAppMenuCommands(activateContribution));
-    onCleanup(registerHostCommandInvoker(activateContribution));
-  });
+    const detachMenu = attachAppMenuCommands(activateContribution);
+    const unregisterInvoker = registerHostCommandInvoker(activateContribution);
+    return () => {
+      unregisterInvoker();
+      detachMenu();
+    };
+  }, { schedule: true });
+  // Track the native menu's live command and shortcut facts in the calculation.
   createEffect(() => {
-    // The focused window supplies the app menu context.
-    if (!options.windowFocused()) {
-      invalidateAppMenuProjection();
-      return;
-    }
+    if (!options.windowFocused()) return null;
     const overrides = shortcutOverrides();
-    void syncAppMenu(Object.keys(overrides).length > 0 ? overrides : null);
-  });
+    return { sections: nativeAppMenuProjection(Object.keys(overrides).length > 0 ? overrides : null) };
+  }, (projection) => {
+    if (!projection) invalidateAppMenuProjection();
+    else if (projection.sections) void publishNativeAppMenu(projection.sections);
+  }, { schedule: true });
 
   return { crossbarActions };
 }

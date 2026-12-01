@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@solidjs/testing-library";
 import type { Message, TurnClock } from "../../api/types.ts";
@@ -124,16 +124,16 @@ describe("SessionTranscript time rows", () => {
     expect(tail).not.toBeNull();
     expect(tail.getAttribute("aria-hidden")).toBe("true");
     expect(text(tail)).toBe("");
-    setClocks({ u1: settled("u1", 0) });
+    flush(() => setClocks({ u1: settled("u1", 0) }));
     // The pending opener already bounds the previous turn.
     expect(text(tail)).toContain("Finished just now");
-    setActive(false);
+    flush(() => setActive(false));
     expect(container.querySelector('[data-testid="turn-tail"]')).toBe(tail);
     expect(tail.hasAttribute("aria-hidden")).toBe(false);
     expect(rows()).toHaveLength(before.length);
     rows().forEach((row, index) => expect(row).toBe(before[index]));
     expect(text(container.querySelector('[data-testid="turn-tail"] time'))).toBe("Finished just now");
-    setActive(true);
+    flush(() => setActive(true));
     // A newer pending opener keeps the previous turn settled.
     expect(text(tail)).toContain("Finished just now");
     rows().forEach((row, index) => expect(row).toBe(before[index]));
@@ -166,7 +166,7 @@ describe("SessionTranscript time rows", () => {
     expect(container.querySelector('[data-testid="turn-tail"]')).not.toBeNull();
 
     // The preference applies at once; assistant hover times stay in their toolbar.
-    void saveMessageTimes("always");
+    flush(() => { void saveMessageTimes("always"); });
     expect(userToolbar()?.querySelector('[data-testid="message-time"]')).toBeNull();
     const belowTime = container.querySelector(".den-msg-time-below");
     expect(text(belowTime)).toBe("12m ago");

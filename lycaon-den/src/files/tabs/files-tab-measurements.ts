@@ -1,4 +1,4 @@
-import { createEffect, createMemo, on, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, onCleanup, untrack } from "solid-js";
 import { glideScrollLeft } from "../../platform/scrolling/scrollport-reveal.ts";
 import { editorRevealInTreePref } from "../../settings/editor/editor-prefs.ts";
 import { fileTabKind } from "../tabs/files-tab-kind.ts";
@@ -60,10 +60,9 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
     clearTimeout(revealFallbackTimer);
   });
 
-  createEffect(() => {
-    const key = aimedKey();
+  createEffect(() => ({ key: aimedKey(), deferReveal: editorRevealInTreePref() }), ({ key, deferReveal }) => {
     setRovingTabKey(key);
-    if (editorRevealInTreePref()) {
+    if (deferReveal) {
       clearTimeout(revealFallbackTimer);
       revealFallbackTimer = setTimeout(() => {
         scrollActiveTabIntoView();
@@ -73,11 +72,15 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
     }
   });
 
-  createEffect(on(() => {
+  let mountedIcon = false;
+  createEffect(() => {
     const key = aimedKey();
     const buffer = key ? state().byKey[key] : null;
     return buffer ? fileTabKind(buffer, previousVersionForBuffer(buffer))?.icon : undefined;
-  }, scrollActiveTabIntoView, { defer: true }));
+  }, () => {
+    if (mountedIcon) scrollActiveTabIntoView();
+    mountedIcon = true;
+  });
 
   /** Invalidates measurements when tab content changes. */
   const tabStripSignature = createMemo(() => {
@@ -136,10 +139,11 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
   });
 
   // Observers follow strip mounts rather than tab selections.
-  createEffect(() => {
-    tabStripMountEpoch();
-    const scroller = scrollerElement();
-    const tablist = tabsElement();
+  createEffect(() => ({
+    epoch: tabStripMountEpoch(),
+    scroller: scrollerElement(),
+    tablist: tabsElement(),
+  }), ({ scroller, tablist }) => {
     if (!scroller || !tablist) return;
     scroller.addEventListener("scroll", scheduleRecount, { passive: true });
     const ro =
@@ -155,16 +159,16 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
     mo?.observe(tablist, { childList: true });
     const stopLayoutSettle = onShellLayoutSettled(scheduleRecount);
     scheduleRecount();
-    onCleanup(() => {
+    return () => {
       scroller.removeEventListener("scroll", scheduleRecount);
       ro?.disconnect();
       mo?.disconnect();
       stopLayoutSettle();
-    });
+    };
   });
 
   // Labels and status marks can resize tabs without adding elements.
-  createEffect(on(tabStripSignature, scheduleRecount));
+  createEffect(tabStripSignature, scheduleRecount);
 
   return { scrollActiveTabIntoView: syncScrollActiveTabIntoView };
 }

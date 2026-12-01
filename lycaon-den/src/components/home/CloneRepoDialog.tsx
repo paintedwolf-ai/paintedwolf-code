@@ -79,8 +79,7 @@ export function CloneRepoDialog(props: Props) {
             <label class="den-dialog__label">Clone into</label>
             <div class="den-dialog__pick">
               <span
-                class="den-dialog__pick-path"
-                classList={{ "den-dialog__pick-path--empty": !parent() }}
+                class={["den-dialog__pick-path", { "den-dialog__pick-path--empty": !parent() }]}
                 data-testid="clone-repo-parent"
               >
                 {parent() || "No folder chosen"}

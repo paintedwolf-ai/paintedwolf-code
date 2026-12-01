@@ -3,7 +3,7 @@ import { documentResidency, windowDocumentBudget } from "./files/documents/docum
 import { itemWindowViews } from "./platform/windows/item-windows.ts";
 import { editorReplica } from "./files/documents/editor-document.ts";
 import { applyFilesBufferDocumentStatus } from "./files/documents/files-buffer-state.ts";
-import { Show, createEffect, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, getOwner, runWithOwner, untrack } from "solid-js";
 import { Shell } from "./components/shell/Shell.tsx";
 import { createCriticalStop } from "./components/CriticalStopStage.tsx";
 import { ConfirmDestructiveHost } from "./components/ConfirmDestructiveDialog.tsx";
@@ -74,15 +74,21 @@ const entityRetire = createEntityRetire({
 });
 
 function App() {
-  const connectionBinding = bindAppConnection({
-    app: appStore, settings: settingsStore, costs: costStore, notices: noticeStore,
-    retire: entityRetire, recents: recentsStore, shell: shellStore, projects: projectsStore,
-  });
-  onCleanup(connectionBinding.dispose);
-  createEffect(() => documentResidency.setBudget(windowDocumentBudget(1 + itemWindowViews().length)));
-  onMount(() => {
-    if (connectionBinding.signal.aborted) return;
-    const stopDocumentDelivery = startDocumentOutboxRelay(getLycaonClient, id => !!editorReplica(id), document => applyFilesBufferDocumentStatus(document.project_id, document, true));
+  const owner = getOwner();
+  createEffect(
+    () => windowDocumentBudget(1 + itemWindowViews().length),
+    (budget) => { documentResidency.setBudget(budget); },
+  );
+  createEffect(() => undefined, () => {
+    const connectionBinding = bindAppConnection({
+      app: appStore, settings: settingsStore, costs: costStore, notices: noticeStore,
+      retire: entityRetire, recents: recentsStore, shell: shellStore, projects: projectsStore,
+    });
+    const stopDocumentDelivery = startDocumentOutboxRelay(
+      () => untrack(getLycaonClient),
+      id => !!editorReplica(id),
+      document => applyFilesBufferDocumentStatus(document.project_id, document, true),
+    );
     const stopComposerDocumentMirror = startComposerDocumentMirror();
     const subject = windowSubject();
     void startAppBoot({
@@ -103,19 +109,19 @@ function App() {
     // Only the main window delivers system notifications.
     const unmountNotifications = subject
       ? () => {}
-      : mountNotificationService({
+      : runWithOwner(owner, () => mountNotificationService({
           attention: attentionStore,
           getClient: getLycaonClient,
-        });
+        }));
     const unmountUpdates = subject || !isTauriRuntime()
       ? () => {}
-      : mountUpdateNotice({ notices: noticeStore });
-    const unmountWatchNotices = mountStandingWatchNotices({
+      : runWithOwner(owner, () => mountUpdateNotice({ notices: noticeStore }));
+    const unmountWatchNotices = runWithOwner(owner, () => mountStandingWatchNotices({
       notices: noticeStore,
       activeProjectId: () => shellStore.state.activeProjectId,
       getClient: () =>
         appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null,
-    });
+    }));
     let stopped = false;
     let stopUpdateRecovery = () => {};
     const releaseUpdateRecovery = () => {
@@ -144,11 +150,12 @@ function App() {
       unmountWatchNotices();
     };
     connectionBinding.signal.addEventListener("abort", releaseBackground, { once: true });
-    onCleanup(() => {
+    return () => {
+      connectionBinding.dispose();
       releaseBackground();
       rememberSessionChatFromStore(appStore);
       void flushTranscriptRowHeightsToDisk().catch(() => undefined);
-    });
+    };
   });
 
   const criticalStop = createCriticalStop(appStore);

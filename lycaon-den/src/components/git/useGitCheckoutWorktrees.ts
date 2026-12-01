@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { GitWorktreeEntry, GitWorktreesView } from "../../api/types.ts";
 import type { GitWorkspaceStatus } from "../../chat/actions/git-workspace-status.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -103,7 +103,8 @@ export function useGitCheckoutWorktrees(options: UseGitCheckoutWorktreesOptions)
   );
 
   createEffect(
-    on(contextKey, () => {
+    contextKey,
+    () => untrack(() => {
       version++;
       lastFollowedTarget = "";
       setView(undefined);
@@ -115,23 +116,17 @@ export function useGitCheckoutWorktrees(options: UseGitCheckoutWorktreesOptions)
   );
 
   createEffect(
-    on(
-      () => options.status(),
-      () => {
-        if (enabled()) void refreshList();
-      },
-      { defer: true },
-    ),
+    () => ({ status: options.status() }),
+    (_, previous) => {
+      if (previous) untrack(() => { if (enabled()) void refreshList(); });
+    },
   );
 
   createEffect(
-    on(
-      () => options.menuOpen(),
-      (open) => {
-        if (open && enabled()) void refreshList();
-      },
-      { defer: true },
-    ),
+    options.menuOpen,
+    (open, previous) => {
+      if (open && previous !== undefined) untrack(() => { if (enabled()) void refreshList(); });
+    },
   );
 
   onCleanup(() => {
@@ -276,34 +271,27 @@ export function useGitCheckoutWorktrees(options: UseGitCheckoutWorktreesOptions)
     return inspectedRow()?.shortDir;
   });
 
-  createEffect(() => {
-    options.onInspectionUnavailableChange?.(selection().unavailable);
+  createEffect(() => selection().unavailable, (unavailable) => {
+    untrack(() => options.onInspectionUnavailableChange?.(unavailable));
   });
 
   createEffect(() => {
     if (selection().unavailable) {
       const summary = selection().summary;
-      options.onInspectedTargetChange?.(
-        summary
-          ? {
-              branchLabel: unavailableBranchLabel(),
-              shortDir: summary.path ?? "unavailable",
-              isProjectCheckout: summary.isProjectCheckout === true,
-            }
-          : undefined,
-      );
-      return;
+      return summary ? {
+        branchLabel: unavailableBranchLabel(),
+        shortDir: summary.path ?? "unavailable",
+        isProjectCheckout: summary.isProjectCheckout === true,
+      } : undefined;
     }
     const row = inspectedRow();
-    options.onInspectedTargetChange?.(
-      row
-        ? {
-            branchLabel: row.branchLabel,
-            shortDir: row.shortDir,
-            isProjectCheckout: row.entry.is_project_checkout,
-          }
-        : undefined,
-    );
+    return row ? {
+      branchLabel: row.branchLabel,
+      shortDir: row.shortDir,
+      isProjectCheckout: row.entry.is_project_checkout,
+    } : undefined;
+  }, (target) => {
+    untrack(() => options.onInspectedTargetChange?.(target));
   });
 
   return {

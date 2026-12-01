@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createEditorPreference } from "./editor-preference.ts";
 import { DEN_FILES_TREE_LEVELS } from "../../../shared/app-state-types.ts";
 import type {
   DenEditorAgentActivityKinds,
@@ -81,8 +81,8 @@ export const DEN_EDITOR_PREF_KEYS = [
   "agentActivityKinds",
 ] as const satisfies ReadonlyArray<keyof DenEditorPrefs>;
 
-const [revealInTree, setRevealInTree] = createSignal(true);
-const [editorTreeVisibleLevelsPref, setTreeVisibleLevels] = createSignal<number>(DEN_FILES_TREE_LEVELS.default);
+const [revealInTree, setRevealInTree] = createEditorPreference(true);
+const [editorTreeVisibleLevelsPref, setTreeVisibleLevels] = createEditorPreference<number>(DEN_FILES_TREE_LEVELS.default);
 
 export function resolveEditorTreeVisibleLevels(prefs?: DenEditorPrefs): number {
   const value = prefs?.treeVisibleLevels;
@@ -105,9 +105,9 @@ function chosenEditorKeymap(prefs?: DenEditorPrefs): DenEditorKeymap | undefined
   return keymap === "standard" || keymap === "emacs" || keymap === "vim" ? keymap : undefined;
 }
 // An unchosen style resolves on read, once the runtime reports its platform.
-const [chosenKeymap, setEditorKeymapPref] = createSignal<DenEditorKeymap>();
+const [chosenKeymap, setEditorKeymapPref] = createEditorPreference<DenEditorKeymap | undefined>(undefined);
 const editorKeymapPref = (): DenEditorKeymap => chosenKeymap() ?? defaultEditorKeymap();
-const [editorTabMovesFocusPref, setEditorTabMovesFocusPref] = createSignal(false);
+const [editorTabMovesFocusPref, setEditorTabMovesFocusPref] = createEditorPreference(false);
 export { editorKeymapPref, editorTabMovesFocusPref };
 export function resolveEditorKeymap(prefs?: DenEditorPrefs, platform?: TauriPlatform): DenEditorKeymap {
   return chosenEditorKeymap(prefs) ?? defaultEditorKeymap(platform);
@@ -120,22 +120,22 @@ export async function saveEditorTabMovesFocus(value: boolean): Promise<void> {
   setEditorTabMovesFocusPref(value);
   await patchEditor({ tabMovesFocus: value });
 }
-const [wordWrap, setWordWrap] = createSignal(DEFAULT_EDITOR_WORD_WRAP);
-const [pretty, setPretty] = createSignal(DEFAULT_EDITOR_PRETTY);
-const [lineNumbers, setLineNumbers] = createSignal(DEFAULT_EDITOR_LINE_NUMBERS);
-const [fontSize, setFontSize] = createSignal(DEFAULT_EDITOR_FONT_SIZE);
-const [indentGuides, setIndentGuides] = createSignal(DEFAULT_EDITOR_INDENT_GUIDES);
-const [whitespace, setWhitespace] = createSignal(DEFAULT_EDITOR_WHITESPACE);
-const [indentStyle, setIndentStyle] = createSignal<DenEditorIndentStyle>(
+const [wordWrap, setWordWrap] = createEditorPreference(DEFAULT_EDITOR_WORD_WRAP);
+const [pretty, setPretty] = createEditorPreference(DEFAULT_EDITOR_PRETTY);
+const [lineNumbers, setLineNumbers] = createEditorPreference(DEFAULT_EDITOR_LINE_NUMBERS);
+const [fontSize, setFontSize] = createEditorPreference(DEFAULT_EDITOR_FONT_SIZE);
+const [indentGuides, setIndentGuides] = createEditorPreference(DEFAULT_EDITOR_INDENT_GUIDES);
+const [whitespace, setWhitespace] = createEditorPreference(DEFAULT_EDITOR_WHITESPACE);
+const [indentStyle, setIndentStyle] = createEditorPreference<DenEditorIndentStyle>(
   DEFAULT_EDITOR_INDENT_STYLE,
 );
-const [indentWidth, setIndentWidth] = createSignal(DEFAULT_EDITOR_INDENT_WIDTH);
-const [fontFamily, setFontFamily] = createSignal(DEFAULT_EDITOR_FONT_FAMILY);
-const [lineHeight, setLineHeight] = createSignal(DEFAULT_EDITOR_LINE_HEIGHT);
+const [indentWidth, setIndentWidth] = createEditorPreference(DEFAULT_EDITOR_INDENT_WIDTH);
+const [fontFamily, setFontFamily] = createEditorPreference(DEFAULT_EDITOR_FONT_FAMILY);
+const [lineHeight, setLineHeight] = createEditorPreference(DEFAULT_EDITOR_LINE_HEIGHT);
 const [versionComparison, setVersionComparison] =
-  createSignal<DenEditorVersionComparison>(DEFAULT_EDITOR_VERSION_COMPARISON);
-const [editorWalkControlsDefaultPref, setWalkControlsDefault] = createSignal<DenWalkControlsPlacement>("floating");
-const [editorWalkControlsLocationPref, setWalkControlsLocation] = createSignal<DenWalkControlsLocation>();
+  createEditorPreference<DenEditorVersionComparison>(DEFAULT_EDITOR_VERSION_COMPARISON);
+const [editorWalkControlsDefaultPref, setWalkControlsDefault] = createEditorPreference<DenWalkControlsPlacement>("floating");
+const [editorWalkControlsLocationPref, setWalkControlsLocation] = createEditorPreference<DenWalkControlsLocation | undefined>(undefined);
 
 export { editorTreeVisibleLevelsPref, editorWalkControlsDefaultPref, editorWalkControlsLocationPref };
 
@@ -152,14 +152,14 @@ export async function saveEditorWalkControlsLocation(value?: DenWalkControlsLoca
   await patchEditor({ walkControlsLocation: value });
 }
 
-const [scrollbarTicks, setScrollbarTicks] = createSignal(
+const [scrollbarTicks, setScrollbarTicks] = createEditorPreference(
   DEFAULT_EDITOR_SCROLLBAR_TICKS,
 );
-const [scrollbarTickKinds, setScrollbarTickKinds] = createSignal<OverviewTickKinds>(
+const [scrollbarTickKinds, setScrollbarTickKinds] = createEditorPreference<OverviewTickKinds>(
   resolveEditorScrollbarTickKinds(undefined),
 );
-const [agentActivity, setAgentActivity] = createSignal(DEFAULT_EDITOR_AGENT_ACTIVITY);
-const [agentActivityKinds, setAgentActivityKinds] = createSignal<AgentActivityKinds>(
+const [agentActivity, setAgentActivity] = createEditorPreference(DEFAULT_EDITOR_AGENT_ACTIVITY);
+const [agentActivityKinds, setAgentActivityKinds] = createEditorPreference<AgentActivityKinds>(
   resolveEditorAgentActivityKinds(undefined),
 );
 

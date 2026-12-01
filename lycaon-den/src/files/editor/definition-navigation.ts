@@ -1,6 +1,6 @@
 import { closeCompletion } from "@codemirror/autocomplete";
 import type { EditorView } from "@codemirror/view";
-import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { SourceDefinitionCandidate } from "../../api/types.ts";
 import { clearSymbolPending, markSymbolPending } from "../../components/source/editor/codemirror-theme.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
@@ -163,13 +163,11 @@ export function createDefinitionNavigation({
     });
   
     // Changing buffers cancels the active lookup.
-    createEffect(
-      on(
-        () => state().activeKey,
-        () => cancelGoToDefinition(),
-        { defer: true },
-      ),
-    );
+    let observed = false;
+    createEffect(() => state().activeKey, () => {
+      if (observed) cancelGoToDefinition();
+      observed = true;
+    });
   };
 
   return {

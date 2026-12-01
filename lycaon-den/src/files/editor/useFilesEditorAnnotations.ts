@@ -1,5 +1,5 @@
 import { closeCompletion } from "@codemirror/autocomplete";
-import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { CodeScanEvent, SecurityFinding, SourceDefinitionCandidate } from "../../api/types.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import {
@@ -51,7 +51,7 @@ export function useFilesEditorAnnotations(
 ) {
   const presence = useResidentPresence();
   const [mdView, setMdView] = createSignal<"code" | "preview">(
-    options.initialMarkdownView() ?? "code",
+    untrack(options.initialMarkdownView, false) ?? "code",
   );
   const [previewText, setPreviewText] = createSignal("");
   const [attrMarks, setAttrMarks] = createSignal<AttributionMark[]>([]);
@@ -83,13 +83,14 @@ export function useFilesEditorAnnotations(
     observeSource: observeSymbolSource,
   } = symbolNavigation;
 
-  createEffect(() => {
-    if (options.definitionPicker() != null) {
+  createEffect(() => options.definitionPicker() != null, (open) => {
+    if (!open) return;
+    untrack(() => {
       closeSymbolMenu("keep");
       lineFacts.hideLineFacts();
-      const v = options.currentView();
-      if (v) closeCompletion(v);
-    }
+      const view = options.currentView();
+      if (view) closeCompletion(view);
+    });
   });
 
   observeSymbolSource();
@@ -111,13 +112,9 @@ export function useFilesEditorAnnotations(
     return { ...enclosing, kind };
   });
 
-  createEffect(
-    on(
-      () => options.buffer().key,
-      () => closeSymbolMenu("keep"),
-      { defer: true },
-    ),
-  );
+  createEffect(() => options.buffer().key, (_key, previous) => {
+    if (previous !== undefined) closeSymbolMenu("keep");
+  });
 
   const languageLabel = createMemo(() =>
     languageLabelForPath(options.version()?.path ?? options.buffer().path),
@@ -125,17 +122,12 @@ export function useFilesEditorAnnotations(
   const isMarkdown = () => languageLabel() === "Markdown";
   const previewActive = () => isMarkdown() && mdView() === "preview";
 
-  createEffect(() => {
-    options.editorView();
-    setFilesEditorPresented(
-      options.projectId(),
-      options.buffer().key,
-      presence() === "active" &&
-        !previewActive() &&
-        !options.historicalActive() &&
-        !options.currentAbsent(),
-    );
-  });
+  createEffect(() => ({
+    view: options.editorView(),
+    projectId: options.projectId(),
+    key: options.buffer().key,
+    presented: presence() === "active" && !previewActive() && !options.historicalActive() && !options.currentAbsent(),
+  }), ({ projectId, key, presented }) => setFilesEditorPresented(projectId, key, presented));
 
   const [previewReady, setPreviewReady] = createSignal(false);
   const [previewDisplayed, setPreviewDisplayed] = createSignal(false);
@@ -160,36 +152,31 @@ export function useFilesEditorAnnotations(
     );
   });
 
-  createEffect(() => {
-    if (!previewActive()) {
+  createEffect(previewActive, (active) => {
+    if (!active) {
       setPreviewReady(false);
       setPreviewDisplayed(false);
     }
   });
 
   createEffect(() => {
-    if (previewActive() && !options.buffer().loading && !options.buffer().loadError) {
-      setPreviewText(filesBufferText(options.buffer()));
-    } else if (!previewActive()) {
-      setPreviewText("");
-    }
+    if (!previewActive()) return "";
+    const buffer = options.buffer();
+    if (!buffer.loading && !buffer.loadError) return filesBufferText(buffer);
+  }, (text) => {
+    if (text !== undefined) setPreviewText(text);
   });
 
-  createEffect(
-    on(
-      previewActive,
-      (active) => {
-        if (active) return;
-        const v = options.currentView();
-        if (!v) return;
-        v.requestMeasure();
-        if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => v.requestMeasure());
-        }
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(previewActive, (active, previous) => {
+    if (active || previous === undefined) return;
+    const view = options.currentView();
+    if (!view) return;
+    view.requestMeasure();
+    if (typeof requestAnimationFrame === "function") {
+      const frame = requestAnimationFrame(() => view.requestMeasure());
+      return () => cancelAnimationFrame(frame);
+    }
+  });
 
   observeEditorAnnotations({
     ...options,

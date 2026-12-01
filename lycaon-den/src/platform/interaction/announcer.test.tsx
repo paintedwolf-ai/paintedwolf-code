@@ -1,4 +1,4 @@
-import { render } from "@solidjs/testing-library";
+import { render, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
 import { Announcer, announce } from "./announcer.tsx";
 
@@ -16,12 +16,20 @@ describe("Announcer", () => {
 
     announce("Needs approval: write");
     expect(region.textContent).toBe("");
-    await Promise.resolve();
-    expect(region.textContent).toBe("Needs approval: write");
+    await waitFor(() => expect(region.textContent).toBe("Needs approval: write"));
+
+    const repeated: string[] = [];
+    const observer = new MutationObserver(() => repeated.push(region.textContent ?? ""));
+    observer.observe(region, { childList: true, characterData: true, subtree: true });
+    try {
+      announce("Needs approval: write");
+      await waitFor(() => expect(repeated).toEqual(["", "Needs approval: write"]));
+    } finally {
+      observer.disconnect();
+    }
 
     announce("First");
     announce("Second");
-    await Promise.resolve();
-    expect(region.textContent).toBe("Second");
+    await waitFor(() => expect(region.textContent).toBe("Second"));
   });
 });

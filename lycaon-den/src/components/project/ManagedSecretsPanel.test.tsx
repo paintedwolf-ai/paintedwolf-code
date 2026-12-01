@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { startElapsableClock, stopElapsableClock } from "../../test/elapse.ts";
@@ -347,8 +348,11 @@ describe("ManagedSecretsPanel", () => {
     clipboard.write.mockReturnValueOnce(new Promise<number>((resolve) => { finishCopy = () => resolve(1); }));
     await revealValue();
     fireEvent.click(screen.getByTestId("managed-secret-copy-value"));
+    flush();
     fireEvent.click(screen.getByTestId("managed-secret-hide-value"));
+    flush();
     fireEvent.click(screen.getByTestId("managed-secret-reveal-button"));
+    flush();
     await screen.findByText(REVEALED);
     finishCopy();
     await Promise.resolve();
@@ -398,11 +402,14 @@ describe("ManagedSecretsPanel", () => {
     await openDetail(SECRET_ID);
 
     fireEvent.click(screen.getByTestId("managed-secret-replace-value"));
+    flush();
     const field = screen.getByTestId("managed-secret-new-value") as HTMLInputElement;
     fireEvent.input(field, { target: { value: pasted } });
+    flush();
     expect(field.value).toBe(pasted);
 
     fireEvent.click(screen.getByTestId("managed-secret-value-submit"));
+    flush();
 
     await waitFor(() => expect(replaceProjectManagedSecretValue).toHaveBeenCalled());
     await screen.findByTestId("managed-secrets-error");
@@ -431,6 +438,7 @@ describe("ManagedSecretsPanel", () => {
       toString: () => "nat",
     } as unknown as Selection);
     fireEvent.copy(screen.getByTestId("managed-secret-revealed-value"));
+    flush();
 
     // The copy event already contains the selection.
     expect(clipboard.write).not.toHaveBeenCalled();
@@ -455,16 +463,21 @@ describe("ManagedSecretsPanel", () => {
 
     renderPanel(client);
     fireEvent.click(await screen.findByTestId("managed-secrets-add"));
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-add-name"), {
       target: { value: "Stripe test key" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-add-purpose"), {
       target: { value: "Charges the test-mode checkout" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-add-value"), {
       target: { value: "sk-test-entered-value" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("managed-secret-add-submit"));
+    flush();
 
     await waitFor(() =>
       expect(client.createProjectManagedSecret).toHaveBeenCalledWith("project-1", {
@@ -481,12 +494,15 @@ describe("ManagedSecretsPanel", () => {
   it("dismisses the agent-use deadline choices when the add form is clicked elsewhere", async () => {
     renderPanel(clientWith([]));
     fireEvent.click(await screen.findByTestId("managed-secrets-add"));
+    flush();
 
     const deadline = screen.getByTestId("managed-secret-agent-use-deadline-choice");
     fireEvent.click(deadline);
+    flush();
     expect(assertNamedControl(screen.getByTestId("den-select-listbox"), "listbox")).toBeTruthy();
 
     fireEvent.mouseDown(screen.getByTestId("managed-secret-add-name"));
+    flush();
     expect(screen.queryByTestId("den-select-listbox")).toBeNull();
   });
 
@@ -508,28 +524,37 @@ describe("ManagedSecretsPanel", () => {
 
     renderPanel(client);
     fireEvent.click(await screen.findByTestId("managed-secrets-add"));
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-add-name"), {
       target: { value: "  Registry token  " },
     });
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-add-purpose"), {
       target: { value: "  Publishes packages  " },
     });
+    flush();
     const valueInput = screen.getByTestId<HTMLInputElement>(
       "managed-secret-add-value",
     );
     expect(valueInput.type).toBe("password");
     fireEvent.input(valueInput, { target: { value: "  secret-bytes  " } });
+    flush();
     fireEvent.click(screen.getByTestId("managed-secret-add-value-reveal"));
+    flush();
     expect(valueInput.type).toBe("text");
 
     fireEvent.click(screen.getByTestId("managed-secret-agent-use-deadline-choice"));
+    flush();
     fireEvent.click(
       screen.getByTestId("den-select-listbox").querySelector('[data-value="custom"]') as HTMLElement,
     );
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-agent-use-deadline-date"), {
       target: { value: customDate },
     });
+    flush();
     fireEvent.click(screen.getByTestId("managed-secret-add-submit"));
+    flush();
 
     await waitFor(() =>
       expect(client.createProjectManagedSecret).toHaveBeenCalledWith("project-1", {
@@ -549,13 +574,17 @@ describe("ManagedSecretsPanel", () => {
 
     renderPanel(client);
     fireEvent.click(await screen.findByTestId("managed-secrets-add"));
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-add-name"), {
       target: { value: "Unlabelled" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-add-value"), {
       target: { value: "sk-test-entered-value" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("managed-secret-add-submit"));
+    flush();
 
     await screen.findByTestId("managed-secret-add-form");
     expect(client.createProjectManagedSecret).not.toHaveBeenCalled();
@@ -568,16 +597,21 @@ describe("ManagedSecretsPanel", () => {
 
     renderPanel(client);
     fireEvent.click(await screen.findByTestId("managed-secrets-add"));
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-add-name"), {
       target: { value: "Another name" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-add-purpose"), {
       target: { value: "Same bytes" },
     });
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-add-value"), {
       target: { value: "sk-test-entered-value" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("managed-secret-add-submit"));
+    flush();
 
     const note = await screen.findByTestId("managed-secrets-note");
     expect(note.textContent).toContain("Webhook signing key");
@@ -596,10 +630,13 @@ describe("ManagedSecretsPanel", () => {
     renderPanel(client);
     await openDetail(SECRET_ID);
     fireEvent.click(screen.getByTestId("managed-secret-replace-value"));
+    flush();
     fireEvent.input(screen.getByTestId("managed-secret-new-value"), {
       target: { value: "sk-test-replacement-value" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("managed-secret-value-submit"));
+    flush();
 
     await waitFor(() =>
       expect(client.replaceProjectManagedSecretValue).toHaveBeenCalledWith(
@@ -622,6 +659,7 @@ describe("ManagedSecretsPanel", () => {
 
     await openDetail(SECRET_ID);
     fireEvent.click(screen.getByTestId("managed-secret-replace-value"));
+    flush();
 
     expect(screen.getByTestId("managed-secret-value-form").textContent).toContain(
       "does not update that file",
@@ -639,6 +677,7 @@ describe("ManagedSecretsPanel", () => {
       "Restore value",
     );
     fireEvent.click(screen.getByTestId("managed-secret-replace-value"));
+    flush();
     expect(
       screen.getByTestId("managed-secret-value-form").textContent,
     ).toContain("no readable value");

@@ -16,10 +16,7 @@ export function createWindowClaim(deps: {
 }): WindowClaim {
   const [refusals, setRefusals] = createSignal(0);
 
-  createEffect(() => {
-    deps.rearmOn();
-    setRefusals(0);
-  });
+  createEffect(deps.rearmOn, () => { setRefusals(0); }, { defer: true });
 
   return {
     claim: () => {

@@ -319,7 +319,12 @@ export function ApprovalsPanel(props: Props) {
               checked={aiRationaleEnabled()}
               disabled={editingLocked()}
               data-testid="approval-ai-rationale-toggle"
-              onChange={(e) => void applyAIRationale(e.currentTarget.checked)}
+              onChange={({ currentTarget }) => {
+                const next = currentTarget.checked;
+                // Keep displaying the host setting while the save is pending.
+                currentTarget.checked = aiRationaleEnabled();
+                void applyAIRationale(next);
+              }}
             >
               <span class="sr-only">
                 {settingLabel("approval-ai-note")}
@@ -344,8 +349,7 @@ export function ApprovalsPanel(props: Props) {
 
   return (
     <div
-      class="den-settings-editor"
-      classList={{ "den-settings-editor--project": projectLocal() }}
+      class={["den-settings-editor", { "den-settings-editor--project": projectLocal() }]}
       data-testid="approvals-settings"
       data-scope={projectLocal() ? "project" : "global"}
     >
@@ -375,7 +379,7 @@ export function ApprovalsPanel(props: Props) {
                 type="button"
                 role="tab"
                 id={`approvals-tab-${t.id}`}
-                aria-selected={tab() === t.id}
+                aria-selected={tab() === t.id ? "true" : "false"}
                 aria-controls={`approvals-panel-${t.id}`}
                 class="den-underline-tab"
                 data-active={tab() === t.id}

@@ -22,7 +22,7 @@ export function RowPinButton(props: PinProps) {
       class="den-row-action den-inset-icon-btn"
       data-testid={props.testId}
       aria-label={props.pinned ? "Unpin chat" : "Pin chat"}
-      aria-pressed={props.pinned}
+      aria-pressed={props.pinned ? "true" : "false"}
       onClick={(e) => {
         e.stopPropagation();
         props.onToggle();

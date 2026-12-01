@@ -1,5 +1,5 @@
 import type { RewindPreviewResponse } from "../../api/types.ts";
-import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import type { MessageRecoveryHandlers } from "../transcript/UserBubble.tsx";
 import { lastRewindAnchorId, runRewind, type RecoveryTarget } from "../../chat/recovery/session-recovery.ts";
@@ -28,21 +28,21 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
   const [recoverPreviewRevision, setRecoverPreviewRevision] = createSignal(0);
   createEffect(() => {
     recoverPreviewRevision();
-    const target = recoverTarget();
-    const sessionId = props.sessionId;
+    return { target: recoverTarget(), sessionId: props.sessionId };
+  }, ({ target, sessionId }) => untrack(() => {
     setRecoverPreview(null);
     setRecoverError(null);
     if (!target) { setRecoverPreviewLoading(false); return; }
     const client = getLycaonClient();
     if (!client) { setRecoverPreviewLoading(false); setRecoverError("The host is unavailable."); return; }
     let active = true;
-    onCleanup(() => { active = false; });
     setRecoverPreviewLoading(true);
     void client.previewSessionRewind(sessionId, { message_id: target.messageId })
       .then((preview) => { if (active) setRecoverPreview(preview); })
       .catch((error: unknown) => { if (active) setRecoverError(error instanceof Error ? error.message : "Could not preview this rewind."); })
       .finally(() => { if (active) setRecoverPreviewLoading(false); });
-  });
+    return () => { active = false; };
+  }, false));
   const lastAskId = createMemo(() =>
     lastRewindAnchorId(props.appStore.state.messages),
   );
@@ -130,24 +130,17 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     };
   };
 
-  createEffect(
-    on(
-      () => props.sessionId,
-      (sessionId) => {
-        if (!sessionId) return;
-        onCleanup(
-          registerSessionPromptActions(sessionId, {
-            retry: () => void retryLastAsk()?.(),
-            keepGoing: (id) => {
-              if (id) void sendWithStreamFollow({ text: "Keep going", recoveryContinuationId: id });
-              else void keepGoingLastAsk()?.();
-            },
-            rewindAndRetry: () => void rewindAndRetryLastAsk()?.(),
-          }),
-        );
+  createEffect(() => props.sessionId, sessionId => {
+    if (!sessionId) return;
+    return registerSessionPromptActions(sessionId, {
+      retry: () => void retryLastAsk()?.(),
+      keepGoing: id => {
+        if (id) void sendWithStreamFollow({ text: "Keep going", recoveryContinuationId: id });
+        else void keepGoingLastAsk()?.();
       },
-    ),
-  );
+      rewindAndRetry: () => void rewindAndRetryLastAsk()?.(),
+    });
+  });
 
   const confirmRecovery = async () => {
     const target = recoverTarget();

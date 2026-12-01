@@ -186,13 +186,12 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
       data-ready={String(stageReady())}
       data-boot={stageReady() ? "ready" : "pending"}
       data-presentation={retainedWorkspacePending() ? "preparing" : "published"}
-      aria-busy={retainedWorkspacePending()}
+      aria-busy={retainedWorkspacePending() ? "true" : "false"}
     >
       <div
         ref={setLoadingLayer}
-        class="project-files-stage-boundary__loading"
-        classList={{ "project-files-stage-boundary__loading--ready": stageReady() }}
-        aria-hidden={stageReady()}
+        class={["project-files-stage-boundary__loading", { "project-files-stage-boundary__loading--ready": stageReady() }]}
+        aria-hidden={stageReady() ? "true" : "false"}
         inert={stageReady() ? true : undefined}
       >
         <Show when={!webkitAtspiWorkaroundActive() || loadingMounted()}>
@@ -200,19 +199,17 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
         </Show>
       </div>
       <div
-        class="project-files-stage-boundary__content den-retained-presentation"
-        classList={{ "project-files-stage-boundary__content--ready": stageReady() }}
+        class={["project-files-stage-boundary__content den-retained-presentation", { "project-files-stage-boundary__content--ready": stageReady() }]}
         data-retained={retainedWorkspacePending() ? "true" : "false"}
-        aria-hidden={!stageReady()}
+        aria-hidden={!stageReady() ? "true" : "false"}
         inert={!stageReady() || retainedWorkspacePending() ? true : undefined}
       >
         <div
-          class="project-files-view"
-          classList={{
+          class={["project-files-view", {
             "project-files-view--tree-collapsed": filesTreeCollapsed(),
             "project-files-view--tree-claimed": filesTreeClaimed(),
             "project-files-view--document": props.document != null,
-          }}
+          }]}
           data-testid="project-files-view"
           style={treeStyle()}
         >
@@ -235,6 +232,7 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
                 workspaceId={treeWorkspaceId()}
                 roots={filesRoots()}
                 onWorkspaceMismatch={refreshProjectWorkspace}
+                workspaceReady={workspaceSettled}
                 onInitialLoadSettled={(workspaceId) => {
                   if (workspaceSettled() && filesWorkspaceId() === workspaceId) {
                     setMountedTreeWorkspace(workspaceId);

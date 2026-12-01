@@ -145,6 +145,16 @@ export function observeLayoutBand(el: HTMLElement, scale: BandScale): () => void
   };
 }
 
+/** Creates an observer ref owned by the component that creates it. */
+export function createLayoutBandRef(scale: BandScale): (element: HTMLElement) => void {
+  let disconnect: (() => void) | undefined;
+  onCleanup(() => disconnect?.());
+  return (element) => {
+    disconnect?.();
+    disconnect = observeLayoutBand(element, scale);
+  };
+}
+
 /** Ref-callback form: binds for the lifetime of the owning component. */
 export function bindLayoutBand(el: HTMLElement, scale: BandScale): void {
   onCleanup(observeLayoutBand(el, scale));

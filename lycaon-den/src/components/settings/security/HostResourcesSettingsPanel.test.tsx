@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { assertNamedControl } from "../../../test/controls.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -102,6 +103,7 @@ describe("HostResourcesSettingsPanel", () => {
     fireEvent.click(screen.getByTestId("resource-row-docker"));
     const select = await screen.findByTestId("resource-access-docker");
     fireEvent.click(select);
+    flush();
     fireEvent.click(
       assertNamedControl(document.querySelector('[role="option"][data-value="ask"]')! as HTMLElement, "option"),
     );

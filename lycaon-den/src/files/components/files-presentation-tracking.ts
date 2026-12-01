@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect, onCleanup, untrack } from "solid-js";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { useResidentInteractive } from "../../ui/resident-presence-context.tsx";
 import { isPresented } from "../../ui/presented.ts";
@@ -48,8 +48,8 @@ export function createFilesPresentationTracking(options: FilesPresentationOption
       });
   };
   let presentedBufferKey: FileBufferKey | null = null;
-  const endPresentation = () => {
-    trackFilePresentation(currentProjectId(), presentationToken, null, completePresentation);
+  const endPresentation = (projectId: string) => {
+    trackFilePresentation(projectId, presentationToken, null, completePresentation);
     presentedBufferKey = null;
   };
   createEffect(() => {
@@ -58,26 +58,32 @@ export function createFilesPresentationTracking(options: FilesPresentationOption
     const stage = stageEl();
     const presentationClient = client();
     const presentationProject = currentProjectId();
-    const finish = (target: PresentationTarget) => completePresentation(target, presentationClient, presentationProject);
     if (!buf || !presentationClient || !stage || !presentationInteractive() ||
       editorPresentationPending() || !stageReady() || buf.jobId || versionForBuffer(buf) ||
       buf.kind !== "text" || buf.loadError || buf.loading) {
-      endPresentation();
-      return;
+      return { presentationProject, ready: undefined };
     }
-    if (presentedBufferKey !== buf.key) endPresentation();
-    const file = scopeFileFor(currentProjectId(), buf.rootId, buf.path);
+    const file = scopeFileFor(presentationProject, buf.rootId, buf.path);
     const target = buf.dirty || buf.diverged || buf.editorResolving ? null
       : filePresentationTarget(file, buf.fileId, buf.baseSha256);
+    return { presentationProject, ready: { key: buf.key, stage, presentationClient, target } };
+  }, ({ presentationProject, ready }) => {
+    if (!ready) {
+      endPresentation(presentationProject);
+      return;
+    }
+    const { key, stage, presentationClient, target } = ready;
+    const finish = (shown: PresentationTarget) => completePresentation(shown, presentationClient, presentationProject);
+    if (presentedBufferKey !== key) endPresentation(presentationProject);
     const pane = stage.querySelector(".den-files-editor-pane") ?? stage;
     let disposed = false;
     const publish = (painted: boolean) => {
       if (disposed) return;
       if (!painted || document.visibilityState === "hidden" || !isPresented(pane)) {
-        endPresentation();
+        endPresentation(presentationProject);
       } else if (target) {
         trackFilePresentation(presentationProject, presentationToken, target, finish);
-        presentedBufferKey = buf.key;
+        presentedBufferKey = key;
       }
     };
     let intersecting = false;
@@ -89,13 +95,13 @@ export function createFilesPresentationTracking(options: FilesPresentationOption
     }, { threshold: [0, 0.25, 1] }) : null;
     io?.observe(pane);
     if (!io) { intersecting = true; publish(true); }
-    onCleanup(() => {
+    return () => {
       disposed = true;
       io?.disconnect();
       document.removeEventListener("visibilitychange", visibilityChanged);
-    });
+    };
   });
-  onCleanup(endPresentation);
+  onCleanup(() => endPresentation(untrack(currentProjectId)));
 
   return { completePresentation };
 }

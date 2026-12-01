@@ -1,4 +1,5 @@
-import { Show, createEffect, createSignal, untrack, type JSX } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { contributionFrameReady } from "../../contributions/contribution-store.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { OnboardingGate } from "../onboarding/OnboardingGate.tsx";
@@ -17,19 +18,22 @@ import { needsOnboardingConfig, shouldShowOnboardingHardGate } from "../onboardi
 export function createShellOnboarding(appStore: AppStore, projects: ProjectsStore, settingsStore: SettingsStore) {
   const [modelsChecked, setModelsChecked] = createSignal(false);
   // Onboarding depends on provider policy.
-  const observeProviders = () => createEffect(() => {
-    if (appStore.state.sidecarStatus !== "connected") return;
-    const client = getLycaonClient();
-    if (!client) return;
-    void loadSettingsPanel(
-      settingsStore,
-      client,
-      untrack(() => projects.state.projects),
-      "providers",
-    ).finally(
-      () => setModelsChecked(true),
-    );
-  });
+  const observeProviders = () => createEffect(
+    () => appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null,
+    (client) => {
+      if (!client) return;
+      let active = true;
+      void untrack(() => loadSettingsPanel(
+        settingsStore,
+        client,
+        projects.state.projects,
+        "providers",
+      )).finally(() => {
+        if (active) setModelsChecked(true);
+      });
+      return () => { active = false; };
+    },
+  );
 
   const needsConfig = () =>
     needsOnboardingConfig({
@@ -59,18 +63,11 @@ export function createShellOnboarding(appStore: AppStore, projects: ProjectsStor
     });
   const showNoProviderBanner = () => providerGap() != null;
 
-  const observeBootFallback = () => createEffect(() => {
-    if (showOnboardingGate()) {
-      void dismissBootFallback();
-      return;
-    }
-    if (
-      suppressShellForFirstRun() &&
-      appStore.state.sidecarStatus === "disconnected"
-    ) {
-      void dismissBootFallback();
-    }
-  });
+  const observeBootFallback = () => createEffect(
+    () => showOnboardingGate() ||
+      (suppressShellForFirstRun() && appStore.state.sidecarStatus === "disconnected"),
+    (dismiss) => { if (dismiss) void dismissBootFallback(); },
+  );
 
   return {
     modelsChecked, showOnboardingGate, suppressShellForFirstRun,

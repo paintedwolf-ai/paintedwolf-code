@@ -3,7 +3,7 @@ import { DocumentFixture } from "../../test/document-fixture.ts";
 import { connectFilesEditorDocuments } from "../../files/editor/files-editor-synchronization.ts";
 import { editorReplica, resolveEditorDocument, resetEditorDocumentsForTests } from "../../files/documents/editor-document.ts";
 import { stubClient } from "../../test/client-fixture.ts";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createChatBlueprintState } from "./chat-blueprint-state.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -95,7 +95,7 @@ function createBlueprintState(overrides: {
   withWorkflow?: (fn: () => Promise<void>) => void;
   exitWorkflow?: (reason?: string) => void;
 } = {}) {
-  return createRoot((dispose) => {
+  const fixture = createRoot((dispose) => {
     const state = createChatBlueprintState({
       appStore: overrides.appStore ?? minimalStore(),
       sessionId: () => "sess-1",
@@ -116,6 +116,8 @@ function createBlueprintState(overrides: {
     });
     return { state, dispose };
   });
+  flush();
+  return fixture;
 }
 
 describe("createChatBlueprintState", () => {
@@ -148,8 +150,8 @@ describe("createChatBlueprintState", () => {
     const { state, dispose } = createBlueprintState({
       exitWorkflow: (reason) => reasons.push(reason),
     });
-    state.openReview();
-    state.reject();
+    flush(() => state.openReview());
+    flush(() => state.reject());
     expect(state.reviewOpen()).toBe(false);
     expect(reasons).toHaveLength(1);
     expect(reasons[0]).toContain("rejected");
@@ -280,7 +282,7 @@ describe("createChatBlueprintState", () => {
     const [run, setRun] = createSignal<WorkflowRun | null>(planRun);
     const { state, dispose } = createBlueprintState({ catalogRun: run });
     expect(state.selectedBlueprintPath()).toBe(BLUEPRINT_PATH);
-    setRun({ ...planRun, blueprint_path: nextPath } as WorkflowRun);
+    flush(() => setRun({ ...planRun, blueprint_path: nextPath } as WorkflowRun));
     expect(state.selectedBlueprintPath()).toBe(nextPath);
     dispose();
   });
@@ -292,7 +294,7 @@ describe("createChatBlueprintState", () => {
     } as WorkflowRun);
     const { state, dispose } = createBlueprintState({ catalogRun: run });
     expect(state.reviewOpen()).toBe(false);
-    setRun({ ...planRun, ui: { human_approval_awaiting: true } } as WorkflowRun);
+    flush(() => setRun({ ...planRun, ui: { human_approval_awaiting: true } } as WorkflowRun));
     expect(state.reviewOpen()).toBe(true);
     expect(state.reviewView()).toBe("preview");
     dispose();
@@ -308,7 +310,7 @@ describe("createChatBlueprintState", () => {
   it("does not put the same ask up twice after it is closed", () => {
     const first = createBlueprintState();
     expect(first.state.reviewOpen()).toBe(true);
-    first.state.closeReview();
+    flush(() => first.state.closeReview());
     first.dispose();
 
     // A remount — a stage crossfade, or a trip to Files and back.
@@ -323,7 +325,7 @@ describe("createChatBlueprintState", () => {
         ({ ...planRun, ui: { ...planUi, plan_revision_at: "r1" } }) as WorkflowRun,
     });
     expect(first.state.reviewOpen()).toBe(true);
-    first.state.closeReview();
+    flush(() => first.state.closeReview());
     first.dispose();
 
     const second = createBlueprintState({
@@ -336,10 +338,10 @@ describe("createChatBlueprintState", () => {
 
   it("openReview carries the requested initial Files markdown view", () => {
     const { state, dispose } = createBlueprintState();
-    state.openReview({ view: "code" });
+    flush(() => state.openReview({ view: "code" }));
     expect(state.reviewOpen()).toBe(true);
     expect(state.reviewView()).toBe("code");
-    state.closeReview();
+    flush(() => state.closeReview());
     expect(state.reviewOpen()).toBe(false);
     dispose();
   });
@@ -348,9 +350,9 @@ describe("createChatBlueprintState", () => {
     resetFilesTreeWindowStateForTests();
     const onOpenFiles = vi.fn();
     const { state, dispose } = createBlueprintState({ onOpenFiles });
-    state.openReview({ view: "code" });
+    flush(() => state.openReview({ view: "code" }));
     expect(state.selectedBlueprintPath()).toBe(BLUEPRINT_PATH);
-    state.openInFiles();
+    flush(() => state.openInFiles());
     expect(state.reviewOpen()).toBe(false);
     expect(filesTreeCollapsed()).toBe(true);
     expect(onOpenFiles).toHaveBeenCalledOnce();

@@ -67,9 +67,8 @@ function emptyView(projectId: string): ProjectBackgroundView {
 }
 
 const states = new Map<string, ProjectState>();
-const [published, setPublished] = createSignal<
-  ReadonlyMap<string, ProjectBackgroundView>
->(new Map());
+const published = new Map<string, ProjectBackgroundView>();
+const [viewVersion, bumpViewVersion] = createSignal(0);
 const projectBackgroundEventListeners = new Set<
   (ev: ProjectBackgroundEvent) => void
 >();
@@ -202,21 +201,18 @@ function buildView(projectId: string, s: ProjectState): ProjectBackgroundView {
 }
 
 function publish(projectId: string): void {
-  const next = new Map(published());
   const current = states.get(projectId);
-  if (current) {
-    next.set(projectId, buildView(projectId, current));
-  } else {
-    next.delete(projectId);
-  }
-  setPublished(next);
+  if (current) published.set(projectId, buildView(projectId, current));
+  else published.delete(projectId);
+  bumpViewVersion(value => value + 1);
 }
 
 /** Reactive background command state for one project. */
 export function projectBackgroundFor(projectId: string): ProjectBackgroundView {
   const id = projectId.trim();
   if (!id) return emptyView("");
-  return published().get(id) ?? emptyView(id);
+  viewVersion();
+  return published.get(id) ?? emptyView(id);
 }
 
 /** Applies a single `project_background` SSE event with revision reconciliation. */
@@ -513,18 +509,16 @@ export function retainProjectBackgroundProject(projectId: string | null): void {
   for (const id of [...states.keys()]) {
     if (id === keep) continue;
     states.delete(id);
+    published.delete(id);
     changed = true;
   }
-  if (changed) {
-    setPublished(
-      new Map([...published()].filter(([id]) => id === keep)),
-    );
-  }
+  if (changed) bumpViewVersion(value => value + 1);
 }
 
 export function resetProjectBackgroundForTests(): void {
   states.clear();
-  setPublished(new Map());
+  published.clear();
+  bumpViewVersion(value => value + 1);
 }
 
 /** Tooltip and aria-label for a chat row's live background command count. */

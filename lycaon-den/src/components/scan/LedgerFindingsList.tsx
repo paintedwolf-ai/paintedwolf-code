@@ -48,7 +48,7 @@ export function LedgerFindingsList(props: Props) {
   return (
     <section
       class="den-scans-list-pane"
-      aria-busy={ledger().query.loading()}
+      aria-busy={ledger().query.loading() ? "true" : "false"}
       data-testid="ledger-pane"
     >
       <Scrollport
@@ -101,8 +101,7 @@ export function LedgerFindingsList(props: Props) {
                 const checked = () => ledger().selected().has(key);
                 return (
                   <li
-                    class="den-ledger-row"
-                    classList={{ "den-ledger-row--absent": ledgerStateIsAbsent(entry.state) }}
+                    class={["den-ledger-row", { "den-ledger-row--absent": ledgerStateIsAbsent(entry.state) }]}
                   >
                     {/* Keep checkbox click target separate from row selection. */}
                     <label class="den-ledger-check" data-testid="ledger-row-check-label">
@@ -115,8 +114,7 @@ export function LedgerFindingsList(props: Props) {
                     </label>
                     <button
                       type="button"
-                      class="den-scans-row den-list-row"
-                      classList={{ "den-scans-row--active": props.selectedKey === key }}
+                      class={["den-scans-row den-list-row", { "den-scans-row--active": props.selectedKey === key }]}
                       style={{ "--den-list-cols": fitted.template() }}
                       data-testid="ledger-row"
                       data-state={entry.state}

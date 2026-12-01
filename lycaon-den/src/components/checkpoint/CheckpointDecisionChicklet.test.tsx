@@ -1,9 +1,10 @@
+import { flush } from "solid-js";
 import { disclosureToggle, isDisclosureOpen, expectSameCollapsedFace } from "../../test/transcript-disclosure-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { CheckpointDecisionChicklet as DecisionView } from "./CheckpointDecisionChicklet.tsx";
-import type { ComponentProps } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 vi.mock("../../platform/navigation/open-files-surface.ts", () => ({openFilesSurface: vi.fn()}));
 function CheckpointDecisionChicklet(props: ComponentProps<typeof DecisionView>) {
@@ -137,6 +138,7 @@ describe("CheckpointDecisionChicklet", () => {
     expect(revoke.parentElement).toBe(disclosureToggle(card).parentElement);
     expect(disclosureToggle(card).getAttribute("aria-controls")).toBe(getByTestId("checkpoint-decision-body").id);
     fireEvent.click(revoke);
+    flush();
     expect(isDisclosureOpen(card)).toBe(false);
     await vi.waitFor(() => {
       expect(revokeApprovalGrants).toHaveBeenCalledWith({
@@ -190,8 +192,10 @@ describe("CheckpointDecisionChicklet", () => {
     const el = getByTestId("checkpoint-decision-chicklet") as HTMLElement;
     expect(isDisclosureOpen(el)).toBe(false);
     fireEvent.click(disclosureToggle(el));
+    flush();
     expect(isDisclosureOpen(el)).toBe(true);
     fireEvent.click(getByTestId("checkpoint-decision-body").querySelector("button")!);
+    flush();
     expect(decisionText()).toContain("rm -rf /very/long/path/that/would/truncate");
     expect(getByTestId("checkpoint-decision-body").querySelector("pre")).toBeNull();
   });
@@ -212,7 +216,9 @@ describe("CheckpointDecisionChicklet", () => {
       />
     ));
     fireEvent.click(disclosureToggle(getByTestId("checkpoint-decision-chicklet")));
+    flush();
     fireEvent.click(getByTestId("checkpoint-decision-body").querySelector("button")!);
+    flush();
     expect(decisionText()).toContain("Keep the file");
   });
 
@@ -250,6 +256,7 @@ describe("CheckpointDecisionChicklet", () => {
     const el = getByTestId("checkpoint-decision-chicklet") as HTMLElement;
     expect(el.hasAttribute("data-transcript-disclosure")).toBe(true);
     fireEvent.click(disclosureToggle(el));
+    flush();
     expect(isDisclosureOpen(el)).toBe(true);
 
     expect(getByTestId("checkpoint-decision-body-status").textContent).toBe("Allowed");
@@ -286,12 +293,14 @@ describe("CheckpointDecisionChicklet", () => {
 
     // Expand chicklet and click review in composer
     fireEvent.click(disclosureToggle(el));
+    flush();
     expect(isDisclosureOpen(el)).toBe(true);
 
     const reviewBtn = getByTestId("checkpoint-decision-review-dock");
     expect(reviewBtn).toBeTruthy();
 
     fireEvent.click(reviewBtn);
+    flush();
     expect(approvalReviewTarget()).toEqual({
       sessionId: "s-test",
       checkpointId: "chk-pending",

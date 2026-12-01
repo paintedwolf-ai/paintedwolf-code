@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup } from "solid-js";
+import { Show, createSignal, flush, onCleanup } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { PresentationProvider, usePresentationParticipant } from "../../ui/presentation-context.tsx";
@@ -50,7 +50,7 @@ describe("walk presentation", () => {
     expect(screen.getByTestId("walk-transport").classList.contains("den-stage-boot")).toBe(true);
     expect(boot("step-bar")).toBe("pending");
     expect(boot("walk-transport")).toBe("pending");
-    expect(screen.getByTestId("step-bar").inert).toBe(true);
+    expect(screen.getByTestId("step-bar").hasAttribute("inert")).toBe(true);
     expect(screen.queryByRole("status")).toBeNull();
     setEditorReady(true);
     await waitFor(() => expect(boot("step-bar")).toBe("ready"));
@@ -59,6 +59,7 @@ describe("walk presentation", () => {
     expect(screen.getByTestId("walk-transport").classList.contains("den-stage-boot")).toBe(true);
     expect(screen.getByTestId("step-bar-read").textContent).toContain("1 of 1");
     fireEvent.click(screen.getByTestId("walk-transport-close"));
+    flush();
     expect(screen.queryByTestId("step-bar")).toBeNull();
     expect(screen.queryByTestId("walk-transport")).toBeNull();
   });
@@ -71,6 +72,7 @@ describe("walk presentation", () => {
     const client = walkClientFixture(response);
     vi.spyOn(client, "listProjectSourceWalk").mockImplementation(async () => { await gate; return response(); });
     const entering = enterWalk("p1", client, "s1");
+    flush();
     expect(screen.getByTestId("step-bar").classList.contains("den-stage-boot")).toBe(true);
     expect(screen.getByTestId("walk-transport").classList.contains("den-stage-boot")).toBe(true);
     expect(boot("step-bar")).toBe("pending");
@@ -126,6 +128,7 @@ describe("walk presentation", () => {
     const client = walkClientFixture(response);
     vi.spyOn(client, "listProjectSourceWalk").mockImplementation(async () => { await gate; return response(); });
     const entering = enterWalk("p1", client, "s1", null, { transition: "replace" });
+    flush();
     expect(boot("step-bar")).toBe("pending");
     expect(boot("walk-transport")).toBe("pending");
     release();

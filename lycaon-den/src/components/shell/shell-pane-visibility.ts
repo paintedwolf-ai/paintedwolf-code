@@ -80,42 +80,40 @@ export function createShellPaneVisibility({ windowSubject, splitLive, presentedS
       stageId: presentedStageId(),
     });
 
+  // Shell creates the pane controller before it binds residency.
+  const [layoutReady, setLayoutReady] = createSignal(false);
+  createEffect(() => undefined, () => { setLayoutReady(true); }, { schedule: true });
   // Preference object replacement is not a change to the pane's actual fit.
   const fitNavWidthPx = createMemo(preferredNavWidthPx);
-  // Residency is initialized later in Shell; effects first read it after setup.
-  const [fitStageFloorPx, setFitStageFloorPx] = createSignal(0);
-  const [fitSplitColumns, setFitSplitColumns] = createSignal(false);
-  createEffect(() => setFitStageFloorPx(responsiveStageFloorPx()));
-  createEffect(() => setFitSplitColumns(presentedSplitLive() && hiddenSplitPanePref() === null));
+  const fitStageFloorPx = createMemo(() => layoutReady() ? responsiveStageFloorPx() : 0);
+  const fitSplitColumns = createMemo(() => layoutReady() && presentedSplitLive() && hiddenSplitPanePref() === null);
   const fitChatWidthPx = createMemo(requestedChatWidthPx);
   let navWasAutomaticallyCollapsed = false;
-  createEffect(() => {
-    if (windowNavUserCollapsed()) {
+  createEffect(windowNavUserCollapsed, (collapsed) => {
+    if (collapsed) {
       navWasAutomaticallyCollapsed = false;
       setNavAutomaticallyCollapsed(false);
     }
   });
-  createEffect(() => {
-    const viewportWidthPx = layoutViewportWidthPx();
-    const navWidthPx = fitNavWidthPx();
-    const stageMinWidthPx = fitStageFloorPx();
-    const splitColumns = fitSplitColumns();
-    const chatWidthPx = fitChatWidthPx();
-    const claiming = windowGeometryClaimPending();
+  createEffect(() => layoutReady() ? {
+    viewportWidthPx: layoutViewportWidthPx(),
+    navWidthPx: fitNavWidthPx(),
+    stageMinWidthPx: fitStageFloorPx(),
+    splitColumns: fitSplitColumns(),
+    chatWidthPx: fitChatWidthPx(),
+    claiming: windowGeometryClaimPending(),
+  } : null, (fit) => {
+    if (!fit) return;
     if (untrack(windowNavUserCollapsed)) {
       navWasAutomaticallyCollapsed = false;
       setNavAutomaticallyCollapsed(false);
       return;
     }
     // Pending window size suspends collapse recalculation.
-    if (claiming) return;
+    if (fit.claiming) return;
     const shouldCollapse = shouldAutomaticallyCollapseNav({
+      ...fit,
       automaticCollapsed: navWasAutomaticallyCollapsed,
-      viewportWidthPx,
-      navWidthPx,
-      stageMinWidthPx,
-      splitColumns,
-      chatWidthPx,
     });
     const automatic = windowSubject == null && shouldCollapse;
     navWasAutomaticallyCollapsed = automatic;
@@ -180,7 +178,7 @@ export function createShellPaneVisibility({ windowSubject, splitLive, presentedS
   const hideContext = () => splitVisibility.hide("stage");
   const toggleContext = () => splitVisibility.toggle("stage");
   const contextHidden = () => presentedSplitLive() && hiddenSplitPanePref() === "stage";
-  createEffect(() => setStageShown(stageColumnOccupied() && !contextHidden()));
+  createEffect(() => layoutReady() && stageColumnOccupied() && !contextHidden(), setStageShown);
   onCleanup(startViewReporter());
 
   // Both seam controls share one claim, and therefore its refusals.

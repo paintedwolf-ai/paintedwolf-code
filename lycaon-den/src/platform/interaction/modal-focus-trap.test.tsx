@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
-import { createSignal, Show } from "solid-js";
+import { createSignal, flush, Show } from "solid-js";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -46,6 +46,7 @@ describe("modal focus traps", () => {
       expect(open()).toBe(true);
     }
     fireEvent.keyDown(control, { key: "Escape" });
+    flush();
     expect(open()).toBe(false);
     const destination = view.getByRole("button", { name: "Destination" });
     destination.focus();
@@ -55,7 +56,7 @@ describe("modal focus traps", () => {
   });
 
   it("controls and releases the app shortcut boundary with the modal", async () => {
-    const [open, setOpen] = createSignal(true);
+    const [open, setOpen] = createSignal(false);
 
     function Harness() {
       let dialog: HTMLDivElement | undefined;
@@ -70,6 +71,8 @@ describe("modal focus traps", () => {
     }
 
     render(() => <Harness />);
+    expect(shortcutCommandsSuspended()).toBe(false);
+    setOpen(true);
     await waitFor(() => expect(shortcutCommandsSuspended()).toBe(true));
     setOpen(false);
     await waitFor(() => expect(shortcutCommandsSuspended()).toBe(false));
@@ -89,6 +92,7 @@ describe("modal focus traps", () => {
     await waitFor(() => expect(shortcutCommandsSuspended()).toBe(true));
     const dialog = view.getByRole("dialog");
     setInteractive(false);
+    flush();
     expect(shortcutCommandsSuspended()).toBe(false);
     const destination = view.getByRole("button", { name: "Destination" });
     destination.focus();

@@ -20,7 +20,7 @@ import { mockReaderViewport } from "../../test/reader-viewport-mock.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { assertNamedControl } from "../../test/controls.ts";
 import { resetGitDiffsForTests } from "./git-diffs.ts";
-import * as layoutBands from "../../layout/layout-bands.ts";
+import * as sharedResize from "../../layout/shared-resize-observer.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
 import { diffWordWrapPref, saveDiffWordWrap } from "../../settings/appearance/display-prefs.ts";
@@ -483,12 +483,18 @@ describe("the diffs page", () => {
   });
 
   it("binds diffs layout band for responsive adaptation", async () => {
-    const bindSpy = vi.spyOn(layoutBands, "bindLayoutBand");
+    const boxes = vi.spyOn(sharedResize, "observeSharedContentBox");
+    onTestFinished(() => boxes.mockRestore());
     const client = clientFixture([fileFixture("a.go", [3, 4])]);
     render(() => <DiffsPage projectId="p1" client={client} address={TURN} onWalkTurn={() => {}} />);
 
     const page = screen.getByTestId("diffs-page");
-    expect(bindSpy).toHaveBeenCalledWith(page, layoutBands.LAYOUT_BAND_SCALES.diffsPage);
+    const observed = boxes.mock.calls.find(([element]) => element === page);
+    expect(observed).toBeDefined();
+    observed?.[1]({ width: 420, height: 800 });
+    expect(page.getAttribute("data-diffs-band")).toBe("max-520 max-640");
+    observed?.[1]({ width: 660, height: 800 });
+    expect(page.getAttribute("data-diffs-band")).toBe("");
   });
 
   it("shows an added file and a deleted file with stats details instead of whole diff rows", async () => {

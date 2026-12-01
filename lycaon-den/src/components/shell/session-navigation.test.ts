@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { createRoot } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createSessionNavigation } from "./session-navigation.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
+import type { SessionSummary } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 const seams = vi.hoisted(() => ({ update: vi.fn(), hydrate: vi.fn(), report: vi.fn(), retire: vi.fn() }));
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => ({ updateSession: seams.update }),
@@ -17,7 +18,11 @@ function mountNavigation() {
   appStore.actions.setCurrentSession({ id: "session", project_id: "project", status: "idle", title: "Original" } as never);
   appStore.actions.installTranscriptBaseline("session", [], 0);
   const recents = { state: { recents: [] }, registerSession: vi.fn(async () => undefined) };
-  const projectSessions = { state: { projectId: "project", rows: [] as Array<{ id: string }>, sort: "recent" }, setProject: vi.fn(), setSort: vi.fn(), refresh: vi.fn(async () => undefined) };
+  const [rows, setRows] = createSignal<SessionSummary[]>([]);
+  const projectSessions = {
+    state: { projectId: "project", get rows() { return rows(); }, sort: "recent" },
+    setProject: vi.fn(), setSort: vi.fn(), refresh: vi.fn(async () => undefined),
+  };
   const calls = { showProjects: vi.fn(), closeSearch: vi.fn(), closeCrossbar: vi.fn(), closeLauncher: vi.fn(),
     revealConversation: vi.fn(async () => true), focusComposer: vi.fn() };
   const navigation = createRoot((dispose) => {
@@ -27,7 +32,8 @@ function mountNavigation() {
       activeChat: () => shell.state.foreground ? { projectId: shell.state.foreground.projectId, sessionId: shell.state.foreground.sessionId } : null,
       nav: () => "projects", conversationInLayout: () => false, ...calls });
   });
-  return { shell, appStore, recents, projectSessions, calls, navigation };
+  flush();
+  return { shell, appStore, recents, projectSessions, setRows, calls, navigation };
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -46,7 +52,8 @@ describe("shell session navigation", () => {
   });
 
   it("runs same-project and cross-project hydration through the session switch service", async () => {
-    const { navigation, shell, appStore } = mountNavigation();
+    const { navigation, shell, appStore, projectSessions } = mountNavigation();
+    expect(projectSessions.setProject).toHaveBeenCalledWith("project");
     seams.hydrate.mockImplementation(async (store: ReturnType<typeof createAppStore>, _client, sessionId: string, _projects, _recents, options: { projectId: string }) => {
       store.actions.setCurrentSession({ id: sessionId, project_id: options.projectId, status: "idle" } as never);
       store.actions.installTranscriptBaseline(sessionId, [], 0);
@@ -55,11 +62,15 @@ describe("shell session navigation", () => {
     expect(shell.state.foreground?.sessionId).toBe("second"); expect(appStore.state.chatHydrationLock).toBeUndefined();
     await navigation.resumeSession({ projectId: "other", sessionId: "third", title: "Third" });
     expect(shell.state.activeProjectId).toBe("other"); expect(appStore.state.currentSession?.id).toBe("third");
+    flush();
+    expect(projectSessions.setProject).toHaveBeenLastCalledWith("other");
     expect(appStore.state.chatHydrationLock).toBeUndefined();
     seams.hydrate.mockRejectedValueOnce(new LycaonApiError("gone", 404, "session_not_found"));
     await navigation.resumeSession({ projectId: "other", sessionId: "gone", title: "Gone" });
     expect(seams.retire).toHaveBeenCalledWith({ projectId: "other", sessionId: "gone" });
     expect(shell.state.activeProjectId).toBeNull(); expect(appStore.state.currentSession).toBeUndefined();
+    flush();
+    expect(projectSessions.setProject).toHaveBeenLastCalledWith(null);
     expect(seams.report).toHaveBeenCalled();
   });
 
@@ -74,13 +85,13 @@ describe("shell session navigation", () => {
   });
 
   it("archiving the last chat in a project clears currentSession and removes it from the sidebar", async () => {
-    const { navigation, shell, appStore, projectSessions } = mountNavigation();
+    const { navigation, shell, appStore, projectSessions, setRows } = mountNavigation();
     seams.update.mockResolvedValueOnce({ id: "session", archived: true });
-    projectSessions.state.rows = [
+    flush(() => setRows([
       { mode: "agent" as const, started: true, id: "session", project_id: "project", title: "Original", pin_rank: null, message_count: 0, activity_at: "t", created_at: "t", posture: "build", status: "idle", owner_person_id: "u1" } as never,
-    ];
+    ]));
     (projectSessions as Record<string, unknown>).removeRow = vi.fn((id: string) => {
-      projectSessions.state.rows = projectSessions.state.rows.filter((r) => r.id !== id);
+      setRows((rows) => rows.filter((r) => r.id !== id));
     });
     expect(navigation.sidebarSections().chats).toHaveLength(1);
 
@@ -95,6 +106,7 @@ describe("shell session navigation", () => {
 
     expect(shell.state.foreground).toBeNull();
     expect(appStore.state.currentSession).toBeUndefined();
+    flush();
     expect(navigation.sidebarSections().chats).toHaveLength(0);
   });
 });

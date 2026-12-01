@@ -25,13 +25,15 @@ const NEUTRAL: SystemAppearance = {
   accent: null,
 };
 
+let currentAppearance = NEUTRAL;
 const [appearance, setAppearance] = createSignal<SystemAppearance>(NEUTRAL);
 const listeners = new Set<() => void>();
 let latestRevision = -1;
 
 /** The token adjustments the current system preferences call for. */
 export function systemThemeAdjustments(): SystemThemeAdjustments {
-  const current = appearance();
+  appearance();
+  const current = currentAppearance;
   if (!current.increaseContrast && !current.accent) return NO_SYSTEM_ADJUSTMENTS;
   return { accent: current.accent, increaseContrast: current.increaseContrast };
 }
@@ -53,7 +55,7 @@ function stampRoot(next: SystemAppearance): void {
 }
 
 function commit(next: SystemAppearance): void {
-  const prev = appearance();
+  const prev = currentAppearance;
   stampRoot(next);
   if (
     prev.increaseContrast === next.increaseContrast &&
@@ -62,6 +64,7 @@ function commit(next: SystemAppearance): void {
   ) {
     return;
   }
+  currentAppearance = next;
   setAppearance(next);
   for (const listener of listeners) listener();
 }
@@ -113,5 +116,4 @@ export function resetSystemAppearanceForTests(): void {
   latestRevision = -1;
   listeners.clear();
   commit(NEUTRAL);
-  setAppearance(NEUTRAL);
 }

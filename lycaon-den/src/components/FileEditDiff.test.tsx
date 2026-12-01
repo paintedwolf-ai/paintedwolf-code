@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { render, screen, waitFor, cleanup } from "@solidjs/testing-library";
 import { stubFilesClient } from "../test/source-client-fixture.ts";
 import { NoticeReporterProvider } from "../notices/notice-reporter.tsx";
@@ -93,9 +93,9 @@ describe("FileEditDiff", () => {
       </TranscriptViewportProvider>
     ));
 
-    assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click();
+    flush(() => assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click());
     expect(controller.following()).toBe(following);
-    assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click();
+    flush(() => assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click());
     expect(controller.following()).toBe(following);
   });
   it("opens the recorded outside file while keeping its diff disclosure independent", () => {
@@ -116,9 +116,9 @@ describe("FileEditDiff", () => {
 
     const toggle = assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button");
     expect(screen.queryByTestId("source-path-link")).toBeNull();
-    toggle.click();
-    assertNamedControl(screen.getByTestId("file-edit-diff-step-1"), "button").click();
-    assertNamedControl(screen.getByTestId("source-path-link"), "button").click();
+    flush(() => toggle.click());
+    flush(() => assertNamedControl(screen.getByTestId("file-edit-diff-step-1"), "button").click());
+    flush(() => assertNamedControl(screen.getByTestId("source-path-link"), "button").click());
     expect(open).toHaveBeenCalledWith({
       projectId: "p1", rootId: "outside", path: "tmp/notes.txt", absolutePath: "/tmp/notes.txt",
       fileId: "file-1", intent: "permanent",
@@ -166,7 +166,7 @@ describe("FileEditDiff", () => {
     const toggle = assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
 
-    toggle.click();
+    flush(() => toggle.click());
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -202,9 +202,9 @@ describe("FileEditDiff", () => {
         <FileEditDiff projectId="p1" sessionId="s1" fold={fold} rootRefs={[{ id: "r1", path: "/attached" }]} />
       </NoticeReporterProvider>
     ));
-    screen.getByText(path).click();
+    flush(() => screen.getByText(path).click());
     expect(screen.getByTestId("file-edit-diff").getAttribute("data-expanded")).toBe("true");
-    screen.queryByText("Open in Files")?.click();
+    flush(() => screen.queryByText("Open in Files")?.click());
     expect(openSourceLocation).toHaveBeenCalledTimes(calls);
     expect(reportError).not.toHaveBeenCalled();
   });
@@ -225,28 +225,28 @@ describe("FileEditDiff", () => {
     const card = screen.getByTestId("file-edit-diff");
     expect(screen.queryByTestId("file-edit-diff-strip")).toBeNull();
 
-    assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click();
+    flush(() => assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click());
     expect(card.getAttribute("data-expanded")).toBe("true");
     expect(screen.getByTestId("file-edit-diff-strip")).toBeTruthy();
 
     const secondEdit = assertNamedControl(screen.getByTestId("file-edit-diff-step-2"), "button");
-    secondEdit.click();
+    flush(() => secondEdit.click());
     expect(secondEdit.getAttribute("aria-pressed")).toBe("true");
     // Write 2 added a line; the range did not.
     expect(screen.getByTestId("file-edit-diff-stat").textContent).toBe("+1−0");
 
     const net = assertNamedControl(screen.getByTestId("file-edit-diff-net"), "button");
-    net.click();
+    flush(() => net.click());
     expect(net.getAttribute("aria-pressed")).toBe("true");
     await waitFor(() => expect(screen.getByTestId("file-edit-diff-stat").textContent).toBe("+1−1"));
   });
 
   it("hides the strip with the diff it belongs to", () => {
     render(() => <FileEditDiff projectId="p1" sessionId="s1" fold={multiWriteFold()} />);
-    assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click();
+    flush(() => assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click());
     expect(screen.getByTestId("file-edit-diff-strip")).toBeTruthy();
 
-    assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click();
+    flush(() => assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button").click());
     expect(
       screen.getByTestId("file-edit-diff").getAttribute("data-expanded"),
     ).toBe("false");
@@ -297,7 +297,11 @@ describe("FileEditDiff", () => {
       </>
     ));
     const card = (path: string) => document.querySelector<HTMLElement>(`.den-file-edit-diff[data-path="${path}"]`)!;
-    for (const path of ["new.py", "old.py", "gone.py"]) assertNamedControl(card(path).querySelector<HTMLElement>('[data-testid="file-edit-diff-toggle"]')!, "button").click();
+    flush(() => {
+      for (const path of ["new.py", "old.py", "gone.py"]) {
+        assertNamedControl(card(path).querySelector<HTMLElement>('[data-testid="file-edit-diff-toggle"]')!, "button").click();
+      }
+    });
     // Loaded rows carry their source row; a range placeholder does not.
     const rows = (path: string) => [...card(path).querySelectorAll<HTMLElement>(".cm-den-reader .cm-line[data-source-row]")];
     await waitFor(() => {
@@ -334,16 +338,16 @@ describe("FileEditDiff", () => {
     Object.defineProperty(card, "scrollHeight", { value: 200, configurable: true });
 
     const showButton = assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button");
-    showButton.click();
+    flush(() => showButton.click());
     expect(card.getAttribute("data-expanded")).toBe("true");
 
     const collapseButton = assertNamedControl(screen.getByTestId("file-edit-diff-toggle"), "button");
-    collapseButton.click();
+    flush(() => collapseButton.click());
 
     expect(animations).toHaveLength(2);
 
     // Reverses in-flight close.
-    collapseButton.click();
+    flush(() => collapseButton.click());
 
     expect(animations).toHaveLength(3);
     expect(animations[1]!.cancel).toHaveBeenCalled();

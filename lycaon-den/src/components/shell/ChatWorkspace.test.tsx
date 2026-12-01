@@ -1,5 +1,6 @@
 import { render } from "@solidjs/testing-library";
-import { For, createEffect, createSignal, type ComponentProps } from "solid-js";
+import { For, Show, createEffect, createSignal, flush } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace.tsx";
 import { createAppStore } from "../../store/app-state.ts";
@@ -26,20 +27,20 @@ const seams = vi.hoisted(() => ({
   verify: null as unknown as ComponentProps<typeof VerifyTestNudge>, limits: vi.fn(async () => ({ project: "host" })),
   chatThrows: false,
 }));
-vi.mock("../chatview/ChatView.tsx", () => ({ ChatView: (p: typeof seams.chat) => { if (seams.chatThrows) throw new Error("render failed"); createEffect(() => { seams.chat = { ...p }; }); return <div data-testid="chat-boundary">{p.sessionId}</div>; } }));
-vi.mock("../nav/ChatTabRail.tsx", () => ({ ChatTabRail: (p: typeof seams.rail) => { createEffect(() => { seams.rail = { ...p }; }); return <>{p.dock}</>; } }));
+vi.mock("../chatview/ChatView.tsx", () => ({ ChatView: (p: typeof seams.chat) => { if (seams.chatThrows) throw new Error("render failed"); createEffect(() => ({ ...p }), (next) => { seams.chat = next; }); return <div data-testid="chat-boundary">{p.sessionId}</div>; } }));
+vi.mock("../nav/ChatTabRail.tsx", () => ({ ChatTabRail: (p: typeof seams.rail) => { createEffect(() => ({ ...p }), (next) => { seams.rail = next; }); return <>{p.dock}</>; } }));
 vi.mock("../nav/ChatTopChromeStack.tsx", () => ({ ChatTopChromeStack: (p: typeof seams.stack) => {
-  createEffect(() => { seams.stack = { ...p }; });
-  return <For each={Object.values(p)}>{(slot) => slot.present() ? slot.children() : null}</For>;
+  createEffect(() => ({ ...p }), (next) => { seams.stack = next; });
+  return <For each={Object.values(p)}>{(slot) => <Show when={slot.present()}>{slot.children()}</Show>}</For>;
 } }));
-vi.mock("../SpendCeilingReachedNudge.tsx", () => ({ spendCeilingReachedNotice: () => ({}), SpendCeilingReachedNudge: (p: typeof seams.reached) => { createEffect(() => { seams.reached = { ...p }; }); return null; } }));
-vi.mock("../SpendCeilingApproachingNudge.tsx", () => ({ spendCeilingApproachingVisible: () => true, SpendCeilingApproachingNudge: (p: typeof seams.approaching) => { createEffect(() => { seams.approaching = { ...p }; }); return null; } }));
-vi.mock("../NoticeRail.tsx", () => ({ NoticeRail: (p: typeof seams.notices) => { createEffect(() => { seams.notices = { ...p }; }); return null; } }));
-vi.mock("./SessionProtectionBanners.tsx", () => ({ sessionProtectionPresent: () => true, SessionProtectionBanners: (p: typeof seams.protection) => { createEffect(() => { seams.protection = { ...p }; }); return null; } }));
-vi.mock("../home/DraftPromoteBanner.tsx", () => ({ DraftPromoteBanner: (p: typeof seams.promote) => { createEffect(() => { seams.promote = { ...p }; }); return null; } }));
-vi.mock("../home/NoFolderBanner.tsx", () => ({ NoFolderBanner: (p: typeof seams.folder) => { createEffect(() => { seams.folder = { ...p }; }); return null; } }));
-vi.mock("../NoProviderCard.tsx", () => ({ NoProviderCard: (p: typeof seams.provider) => { createEffect(() => { seams.provider = { ...p }; }); return null; } }));
-vi.mock("../VerifyTestNudge.tsx", () => ({ VerifyTestNudge: (p: typeof seams.verify) => { createEffect(() => { seams.verify = { ...p }; }); return null; } }));
+vi.mock("../SpendCeilingReachedNudge.tsx", () => ({ spendCeilingReachedNotice: () => ({}), SpendCeilingReachedNudge: (p: typeof seams.reached) => { createEffect(() => ({ ...p }), (next) => { seams.reached = next; }); return null; } }));
+vi.mock("../SpendCeilingApproachingNudge.tsx", () => ({ spendCeilingApproachingVisible: () => true, SpendCeilingApproachingNudge: (p: typeof seams.approaching) => { createEffect(() => ({ ...p }), (next) => { seams.approaching = next; }); return null; } }));
+vi.mock("../NoticeRail.tsx", () => ({ NoticeRail: (p: typeof seams.notices) => { createEffect(() => ({ ...p }), (next) => { seams.notices = next; }); return null; } }));
+vi.mock("./SessionProtectionBanners.tsx", () => ({ sessionProtectionPresent: () => true, SessionProtectionBanners: (p: typeof seams.protection) => { createEffect(() => ({ ...p }), (next) => { seams.protection = next; }); return null; } }));
+vi.mock("../home/DraftPromoteBanner.tsx", () => ({ DraftPromoteBanner: (p: typeof seams.promote) => { createEffect(() => ({ ...p }), (next) => { seams.promote = next; }); return null; } }));
+vi.mock("../home/NoFolderBanner.tsx", () => ({ NoFolderBanner: (p: typeof seams.folder) => { createEffect(() => ({ ...p }), (next) => { seams.folder = next; }); return null; } }));
+vi.mock("../NoProviderCard.tsx", () => ({ NoProviderCard: (p: typeof seams.provider) => { createEffect(() => ({ ...p }), (next) => { seams.provider = next; }); return null; } }));
+vi.mock("../VerifyTestNudge.tsx", () => ({ VerifyTestNudge: (p: typeof seams.verify) => { createEffect(() => ({ ...p }), (next) => { seams.verify = next; }); return null; } }));
 vi.mock("../../settings/extensions/verify-test-suggestion.ts", () => ({ createVerifyTestSuggestion: () => ({ suggesting: () => true }) }));
 vi.mock("../../notices/notice-select.ts", () => ({ hasSharedNotices: () => true, selectSessionNotices: () => [{ id: "notice" }] }));
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => ({ getLimitsSettings: seams.limits }) }));
@@ -54,7 +55,9 @@ function mountChat() {
   const [pending, setPending] = createSignal(false);
   const [presented, setPresented] = createSignal(true);
   const actions = { sendPrompt: vi.fn(async () => undefined), stopChat: vi.fn(async () => undefined), resumeSpendLimitedChat: vi.fn(async () => undefined) };
-  const sessionDrawer = { selectedWorkerId: () => "worker", worklogOpen: () => true, openWorklog: vi.fn(), openWorkers: vi.fn() };
+  const [selectedWorkerId] = createSignal<string | null>("worker");
+  const [worklogOpen] = createSignal(true);
+  const sessionDrawer = { selectedWorkerId, worklogOpen, openWorklog: vi.fn(), openWorkers: vi.fn() };
   const callbacks = { onPromote: vi.fn(), dismissDraftPromoteBanner: vi.fn(), dismissNoFolderBanner: vi.fn(),
     addFolderToActiveProject: vi.fn(async () => undefined), onOpenBudgets: vi.fn(), onOpenProviders: vi.fn(), onOpenTests: vi.fn(), onOpenFiles: vi.fn() };
   const notices = { index: () => new Map(), dismiss: vi.fn(), dismissScope: vi.fn() };
@@ -81,40 +84,39 @@ describe("chat workspace composition", () => {
     expect(seams.chat.onSend).toBe(actions.sendPrompt); expect(seams.chat.onStop).toBe(actions.stopChat);
     expect(seams.chat.onOpenWorker).toBe(sessionDrawer.openWorkers);
     expect(seams.rail.worklogOpen).toBe(true); expect(seams.rail.onOpenWorklog).toBe(sessionDrawer.openWorklog);
-    setActive(false); expect(seams.chat.surfaceActive).toBe(false);
-    setPending(true); expect(document.querySelector('.den-shell-stage--chat')?.getAttribute("data-boot")).toBe("ready");
+    flush(() => setActive(false)); expect(seams.chat.surfaceActive).toBe(false);
+    flush(() => setPending(true)); expect(document.querySelector('.den-shell-stage--chat')?.getAttribute("data-boot")).toBe("ready");
     expect(seams.rail.navCollapsed).toBe(true); expect(seams.rail.navSplitFallback).toBe(true);
     seams.rail.onNavExpand?.(); expect(showWindowNav).toHaveBeenCalledOnce();
   });
 
   it("has the hidden chat serve its session's tabs until the store holds another session", () => {
     const { setActive, setPresented } = mountChat();
-    setActive(false);
+    flush(() => setActive(false));
     expect(seams.chat.servesSessionTabs).toBe(true);
-    setPresented(false);
+    flush(() => setPresented(false));
     expect(seams.chat.servesSessionTabs).toBe(false);
   });
 
   it("routes notices, recovery limits, and project nudges to their owning scope", async () => {
     const { appStore, notices, settingsStore, callbacks, actions } = mountChat();
     expect(seams.notices.announceLive).toBe(true);
-    appStore.actions.setLLMCallStatus({ call_id: "c1", session_id: "session", provider: "mock", model: "mock", status: "active", tokens: {} } as never);
+    flush(() => appStore.actions.setLLMCallStatus({ call_id: "c1", session_id: "session", provider: "mock", model: "mock", status: "active", tokens: {} } as never));
     expect(seams.notices.announceLive).toBe(false);
     seams.notices.onDismiss?.("notice");
     expect(notices.dismiss).toHaveBeenCalledWith("notice");
     await seams.reached.onResume?.(); expect(actions.resumeSpendLimitedChat).toHaveBeenCalledWith({ projectId: "project", sessionId: "session" });
     seams.reached.onOpenBudgets?.(); expect(callbacks.onOpenBudgets).toHaveBeenCalledOnce();
     const projectLimits = { max_session_usd: 12 } as never;
-    seams.reached.onLimitsUpdated?.({ scope: "project", limits: projectLimits });
+    flush(() => seams.reached.onLimitsUpdated?.({ scope: "project", limits: projectLimits }));
     expect(settingsStore.state.effectiveLimits?.projectId).toBe("project");
     expect(settingsStore.state.effectiveLimits?.limits).toEqual(projectLimits);
     seams.approaching.onLimitsUpdated?.({ scope: "global", limits: projectLimits });
-    await Promise.resolve();
-    expect(settingsStore.state.limits).toEqual(projectLimits); expect(seams.limits).toHaveBeenCalledWith("project");
+    await vi.waitFor(() => expect(settingsStore.state.limits).toEqual(projectLimits)); expect(seams.limits).toHaveBeenCalledWith("project");
     seams.promote.onPromote(); seams.promote.onDismiss(); seams.folder.onAddFolder(); seams.folder.onDismiss();
     expect(callbacks.onPromote).toHaveBeenCalledWith("project"); expect(callbacks.dismissDraftPromoteBanner).toHaveBeenCalledWith("project");
     expect(callbacks.dismissNoFolderBanner).toHaveBeenCalledWith("project"); expect(callbacks.addFolderToActiveProject).toHaveBeenCalledOnce();
-    seams.provider.onOpenProviders(); seams.verify.onOpenSettings?.(); seams.provider.onDismiss?.();
+    seams.provider.onOpenProviders(); seams.verify.onOpenSettings?.(); flush(() => seams.provider.onDismiss?.());
     expect(callbacks.onOpenProviders).toHaveBeenCalledOnce(); expect(callbacks.onOpenTests).toHaveBeenCalledOnce();
     expect(seams.stack.provider?.present()).toBe(false);
     seams.protection.onDismiss?.("isolation_degraded" as never);

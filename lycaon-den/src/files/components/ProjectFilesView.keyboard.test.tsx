@@ -12,7 +12,7 @@ import { resetFileVersionSelectionForTests, selectedFileVersion, setSelectedFile
 import type { FileVersionView } from "../history/file-version.ts";
 import { invokeCommand } from "../../shortcuts/dispatcher.ts";
 import { isComparisonOff } from "../review/review-pane.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import type { ResidentPresence } from "../../ui/resident-surfaces.ts";
 
@@ -101,10 +101,12 @@ describe("Files stage keyboard", () => {
     await screen.findByTestId("files-editor");
 
     setPresence("pending");
+    flush();
     expect(invokeCommand("files.toggleComparison")).toBe("missing");
     expect(isComparisonOff(PROJECT)).toBe(false);
 
     setPresence("active");
+    flush();
     expect(invokeCommand("files.toggleComparison")).toBe("ran");
     expect(isComparisonOff(PROJECT)).toBe(true);
   });

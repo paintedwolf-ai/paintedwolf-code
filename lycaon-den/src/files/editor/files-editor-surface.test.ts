@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import type { EditorView } from "@codemirror/view";
 import type { ProjectFileDocumentSession } from "../components/project-files-view-props.ts";
@@ -25,9 +25,12 @@ it("publishes a file-window save session and retires it with the surface", async
     bindFilesEditorSurface({ ...f.scope, projectId: f.projectId, editorPaneEl: () => undefined,
       document: () => ({ rootId: "root", path: " file.ts ", onSessionChange }), performSave }); return stop;
   }); disposers.push(dispose);
+  flush();
   const session = onSessionChange.mock.calls[0]![0] as ProjectFileDocumentSession;
   expect(await session.save()).toBe(true); expect(performSave).not.toHaveBeenCalled();
-  applyFilesBufferDraft(f.projectId, key, "draft"); expect(await session.save()).toBe(true);
+  applyFilesBufferDraft(f.projectId, key, "draft");
+  flush();
+  expect(await session.save()).toBe(true);
   expect(performSave).toHaveBeenCalledWith(key);
   dispose(); expect(onSessionChange).toHaveBeenLastCalledWith(null);
 });
@@ -41,9 +44,13 @@ it("clears inline preview on close and binds find to the presented buffer", () =
   disposers.push(createRoot(dispose => {
     bindFilesEditorSurface({ ...f.scope, projectId: f.projectId, editorPaneEl: () => pane, document: () => undefined, performSave: vi.fn() }); return dispose;
   }));
+  flush();
   const find = vi.mocked(bindFindableView).mock.calls[0]![0];
   expect(find.enabled?.()).toBe(true); expect(find.root()).toBe(pane); expect(find.getEditorView?.()).toBe(view);
-  setOpened({ projectId: f.projectId, rootId: "root", path: "file.ts", bufferKey: key, mode: { kind: "inline" }, scope: { startLine: 1, endLine: 1, kind: "selection" }, anchor: { top: 0, left: 0, width: 10 } }); setOpened(null);
+  setOpened({ projectId: f.projectId, rootId: "root", path: "file.ts", bufferKey: key, mode: { kind: "inline" }, scope: { startLine: 1, endLine: 1, kind: "selection" }, anchor: { top: 0, left: 0, width: 10 } });
+  flush();
+  setOpened(null);
+  flush();
   expect(clearScopePreview).toHaveBeenCalledWith(view); expect(getFilesEditorView).toHaveBeenCalledWith(f.projectId, key);
 });
 
@@ -54,6 +61,7 @@ it("does not publish sessions for missing roots or blank document paths", () => 
       document: () => ({ rootId: "missing", path: "file.ts", onSessionChange }), performSave: vi.fn() }); return dispose;
   }));
   expect(onSessionChange).not.toHaveBeenCalled();
+  flush();
   const find = vi.mocked(bindFindableView).mock.calls[0]![0];
   expect(find.enabled?.()).toBe(false); expect(find.getEditorView?.()).toBeNull();
 });

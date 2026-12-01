@@ -97,11 +97,9 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
     enabled: boolean,
     input?: HTMLInputElement,
   ) => {
+    if (input) input.checked = pack.enabled;
     void (async () => {
-      if (!enabled && !(await warnDisablePack(pack))) {
-        if (input) input.checked = pack.enabled;
-        return;
-      }
+      if (!enabled && !(await warnDisablePack(pack))) return;
       await runAction(async () => {
         const updateExtensionPackRes = await client().updateExtensionPack(
           pack.id,

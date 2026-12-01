@@ -1,13 +1,16 @@
 import { contextAction } from "../context-actions.ts";
 import {
+  Match,
   Show,
+  Switch,
   createEffect,
-  createResource,
+  createMemo,
   createSignal,
-  onCleanup,
+  untrack,
 } from "solid-js";
 import { ResidentPortal } from "../primitives/ResidentPortal.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
+import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import type { VisualArtifact } from "../../api/types.ts";
 import { useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import { useArtifactDedup } from "../../chat/visual/artifact-dedup-context.tsx";
@@ -19,10 +22,7 @@ import {
   markVisualArtifactIntroDone,
   visualArtifactIntroDone,
 } from "../../chat/visual/visual-artifact-reveal.ts";
-import {
-  visualArtifactSrc,
-  visualArtifactSrcSync,
-} from "../../chat/visual/visual-artifact-src.ts";
+import { useVisualArtifactSource } from "../../chat/visual/visual-artifact-src.ts";
 import { isFilmstripMime } from "../../chat/visual/filmstrip-zip.ts";
 import { isTimelineMime } from "../../chat/visual/timeline-archive.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -56,42 +56,31 @@ export function TranscriptVisualArtifact(props: Props) {
 }
 
 function TranscriptVisualMedia(props: Props) {
-  if (isFilmstripMime(props.artifact.mime)) {
-    return (
-      <TranscriptVisualFilmstrip
-        artifact={props.artifact}
-        sessionId={props.sessionId}
-        client={props.client}
-        entryKey={props.entryKey}
-        prominent={props.prominent}
-        toolOutput={props.toolOutput}
-      />
-    );
-  }
-  if (isTimelineMime(props.artifact.mime)) {
-    return (
-      <TranscriptVisualTimeline
-        artifact={props.artifact}
-        sessionId={props.sessionId}
-        client={props.client}
-        entryKey={props.entryKey}
-        prominent={props.prominent}
-      />
-    );
-  }
-  if (isVisualVideoMime(props.artifact.mime)) {
-    const sessionId = props.sessionId?.trim() ?? "";
-    if (!props.client || !sessionId) return null;
-    return (
-      <LiveToolRecordingPlayer
-        client={props.client}
-        sessionId={sessionId}
-        artifactId={props.artifact.id}
-        label={props.artifact.caption}
-      />
-    );
-  }
-  return <TranscriptVisualRaster {...props} />;
+  const recordingTarget = () => {
+    const client = props.client;
+    const sessionId = props.sessionId?.trim();
+    if (client && sessionId) return { client, sessionId };
+  };
+  return (
+    <Switch fallback={<TranscriptVisualRaster {...props} />}>
+      <Match when={isFilmstripMime(props.artifact.mime)}>
+        <TranscriptVisualFilmstrip {...props} />
+      </Match>
+      <Match when={isTimelineMime(props.artifact.mime)}>
+        <TranscriptVisualTimeline {...props} />
+      </Match>
+      <Match when={isVisualVideoMime(props.artifact.mime)}>
+        <ShowLatest when={recordingTarget()}>
+          {target => <LiveToolRecordingPlayer
+            client={target().client}
+            sessionId={target().sessionId}
+            artifactId={props.artifact.id}
+            label={props.artifact.caption}
+          />}
+        </ShowLatest>
+      </Match>
+    </Switch>
+  );
 }
 
 function TranscriptVisualRaster(props: Props) {
@@ -107,53 +96,32 @@ function TranscriptVisualRaster(props: Props) {
   const sessionId = () => props.sessionId?.trim() ?? "";
   const artifactId = () => props.artifact.id.trim();
   // Mount-time state controls the intro animation.
-  const skipIntro = visualArtifactIntroDone(artifactId());
-  const [revealed, setRevealed] = createSignal(skipIntro);
+  const skipIntro = untrack(() => visualArtifactIntroDone(artifactId()), false);
+  const [revealed, setRevealed] = createSignal(skipIntro, { ownedWrite: true });
   // Host-stamped pixel size reserves the frame box before the img decodes.
   const reservedAspect = () => {
     const { width, height } = props.artifact;
     return width && height ? `${width} / ${height}` : undefined;
   };
   const caption = () => props.artifact.caption?.trim() || "";
-  createEffect(() => {
+  const canonical = createMemo(() => {
     const id = artifactId();
     const key = props.entryKey?.trim() ?? "";
-    if (!dedup || !id || !key) return;
-    const unregister = dedup.registerCanonical(id, key, () => setLightbox(true));
-    onCleanup(unregister);
+    if (dedup && id && key && dedup.isCanonicalEntry(id, key)) return { id, key };
+  }, { equals: (a, b) => a?.id === b?.id && a?.key === b?.key });
+  createEffect(canonical, target => {
+    if (dedup && target) {
+      return untrack(() => dedup.registerCanonical(target.id, target.key, () => setLightbox(true)), false);
+    }
   });
   // Stable keys and cached URLs preserve images across stream updates.
-  const cachedSrc = visualArtifactSrcSync(sessionId(), artifactId());
-  const [srcResource] = createResource(
-    () => {
-      const sid = sessionId();
-      const id = artifactId();
-      return props.client && sid && id ? `${sid}\0${id}` : null;
-    },
-    async (key) => {
-      const client = props.client;
-      if (!client) {
-        throw new Error("artifact fetch missing client");
-      }
-      const [sid, id] = key.split("\0");
-      if (!sid || !id) {
-        throw new Error("artifact fetch missing session or id");
-      }
-      return visualArtifactSrc(client, sid, id);
-    },
-    cachedSrc === undefined ? {} : { initialValue: cachedSrc },
-  );
-  // Guard resource errors inside the card.
-  useArtifactDeletion(artifactId, () => srcResource.error);
-  const srcFailed = () => srcResource.error !== undefined;
-  const src = () =>
-    srcResource.error === undefined ? srcResource() : undefined;
-  createEffect(() => {
-    if (!src()) {
-      if (!skipIntro) {
-        setRevealed(false);
-        setLightbox(false);
-      }
+  const { src, error: srcError } = useVisualArtifactSource(() => props.client, sessionId, artifactId);
+  useArtifactDeletion(artifactId, srcError);
+  const srcFailed = () => srcError() !== undefined;
+  createEffect(src, url => {
+    if (!url && !skipIntro) {
+      setRevealed(false);
+      setLightbox(false);
     }
   });
 
@@ -162,8 +130,8 @@ function TranscriptVisualRaster(props: Props) {
     markVisualArtifactIntroDone(artifactId());
   };
 
-  createEffect(() => {
-    if (!lightbox()) return;
+  createEffect(lightbox, open => {
+    if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -171,7 +139,7 @@ function TranscriptVisualRaster(props: Props) {
       }
     };
     window.addEventListener("keydown", onKey);
-    onCleanup(() => window.removeEventListener("keydown", onKey));
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   const onAddToChat = () => {
@@ -191,18 +159,22 @@ function TranscriptVisualRaster(props: Props) {
     };
   };
 
+  const errorMessage = () => {
+    const error = srcError();
+    return error instanceof LycaonApiError && error.code === "artifact_deleted"
+      ? "This artifact was deleted." : "This visual could not be loaded.";
+  };
   const card = (
     <figure
-      class="den-transcript-visual"
-      classList={{
+      class={["den-transcript-visual", {
         "den-transcript-visual--prominent": !!props.prominent,
         "den-transcript-visual--ready": revealed(),
         "den-transcript-visual--instant": skipIntro,
-      }}
+      }]}
       data-testid="transcript-visual-artifact"
       data-artifact-id={artifactId()}
       data-artifact-canonical={props.entryKey?.trim() || artifactId()}
-      draggable={chatRef() ? true : undefined}
+      draggable={chatRef() ? "true" : undefined}
       onDragStart={(event) => startChatAttachmentDrag(event, chatRef())}
       onContextMenu={(e) => {
         const projectId = props.projectId?.trim() ?? "";
@@ -214,13 +186,12 @@ function TranscriptVisualRaster(props: Props) {
     >
       <button
         type="button"
-        class="den-transcript-visual__frame"
-        classList={{ "den-transcript-visual__frame--sized": !!reservedAspect() }}
+        class={["den-transcript-visual__frame", { "den-transcript-visual__frame--sized": !!reservedAspect() }]}
         style={{ "aspect-ratio": reservedAspect() }}
         aria-label={caption() ? `Enlarge ${caption()}` : "Enlarge visual artifact"}
         data-testid="transcript-visual-artifact-enlarge"
         aria-haspopup="dialog"
-        aria-busy={!srcFailed() && !revealed()}
+        aria-busy={!srcFailed() && !revealed() ? "true" : "false"}
         disabled={!src() || !revealed()}
         onClick={() => setLightbox(true)}
       >
@@ -236,7 +207,7 @@ function TranscriptVisualRaster(props: Props) {
               height={props.artifact.height ?? undefined}
               style={{ "aspect-ratio": reservedAspect() }}
               ref={(el) => {
-                if (el?.complete && el.naturalWidth > 0) markReady();
+                if (el?.complete && el.naturalWidth > 0) untrack(markReady, false);
               }}
               onLoad={() => markReady()}
             />
@@ -249,8 +220,7 @@ function TranscriptVisualRaster(props: Props) {
           role="status"
           data-testid="transcript-visual-error"
         >
-          {srcResource.error instanceof LycaonApiError && srcResource.error.code === "artifact_deleted"
-            ? "This artifact was deleted." : "This visual could not be loaded."}
+          {errorMessage()}
         </p>
       </Show>
       <Show when={caption()}>

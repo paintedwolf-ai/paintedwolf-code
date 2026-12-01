@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLineGutterAttribution } from "../../components/source/annotations/line-gutter.ts";
 import { createSourceEditorState } from "../../components/source/editor/codemirror-theme.ts";
@@ -54,29 +54,35 @@ describe("editor line facts controller", () => {
     const cell = handle.closest<HTMLElement>(".cm-gutterElement")!;
 
     handle.click();
+    flush();
     expect(facts.lineFactsCard()).toMatchObject({ line: 2, path: "main.go", enter: false, projectId: "proj-1" });
     expect(handle.getAttribute("aria-expanded")).toBe("true");
     expect(cell.classList.contains("is-open")).toBe(true);
 
     // Clicking the open handle closes the card.
     handle.click();
+    flush();
     expect(facts.lineFactsCard()).toBeNull();
     expect(handle.getAttribute("aria-expanded")).toBe("false");
     expect(cell.classList.contains("is-open")).toBe(false);
 
     handle.focus();
     handle.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    flush();
     expect(facts.lineFactsCard()).toMatchObject({ line: 2, enter: true });
     facts.returnLineFactsFocus();
+    flush();
     expect(facts.lineFactsCard()).toBeNull();
     expect(document.activeElement).toBe(handle);
 
     view.dispatch({ selection: EditorSelection.range(0, 4) });
     view.contentDOM.focus();
     handle.click();
+    flush();
     expect(facts.lineFactsCard()).not.toBeNull();
 
     view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    flush();
     expect(facts.lineFactsCard()).toBeNull();
     expect(view.state.selection.main.from).toBe(0);
     expect(view.state.selection.main.to).toBe(4);

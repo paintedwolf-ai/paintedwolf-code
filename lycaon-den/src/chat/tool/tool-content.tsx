@@ -15,6 +15,6 @@ type ToolContent = {
   argsOffset: Accessor<number | undefined>;
   revealedCallId?: Accessor<string | undefined>;
 };
-const ToolContentContext = createContext<ToolContent>();
-export const ToolContentProvider = ToolContentContext.Provider;
-export const useToolContent = () => useContext(ToolContentContext);
+const ToolContentContext = createContext<ToolContent | null>(null);
+export const ToolContentProvider = ToolContentContext;
+export const useToolContent = () => useContext(ToolContentContext) ?? undefined;

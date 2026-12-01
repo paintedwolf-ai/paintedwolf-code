@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { REVEAL_FLASH_CLASS } from "../ui/reveal-flash.ts";
 import { settingDefinition } from "./settings-registry.ts";
 import {
@@ -129,6 +129,7 @@ describe("setting reveal requests", () => {
     });
 
     const request = requestSettingReveal(settingDefinition("editor-font-size"));
+    flush();
     expect(generalTab()).toBe("editor");
     expect(debugTab()).toBe("budgets");
 
@@ -142,12 +143,15 @@ describe("setting reveal requests", () => {
     const second = requestSettingReveal(settingDefinition("browser"));
     settleSettingReveal(first);
     expect(pendingSettingReveal()).toBe(second);
+    settleSettingReveal(second);
+    expect(pendingSettingReveal()).toBeNull();
   });
 
   it("expire when no Settings view lands them", () => {
     vi.useFakeTimers();
     try {
-      requestSettingReveal(settingDefinition("appearance"));
+      const request = requestSettingReveal(settingDefinition("appearance"));
+      expect(pendingSettingReveal()).toBe(request);
       vi.advanceTimersByTime(10_000);
       expect(pendingSettingReveal()).toBeNull();
     } finally {

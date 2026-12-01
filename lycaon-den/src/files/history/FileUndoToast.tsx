@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
 import type { FileUndo } from "../commands/file-mutations.ts";
 import {
@@ -13,15 +13,13 @@ type Props = {
 };
 
 export function FileUndoToast(props: Props) {
-  const [toast, setToast] = createSignal(getFileUndoToast(props.projectId));
-  createEffect(() => setToast(getFileUndoToast(props.projectId)));
-  onCleanup(
-    subscribeFileUndoToast((id) => {
-      if (id === props.projectId.trim()) {
-        setToast(getFileUndoToast(props.projectId));
-      }
-    }),
-  );
+  const [toast, setToast] = createSignal(getFileUndoToast(untrack(() => props.projectId)));
+  createEffect(() => props.projectId.trim(), (projectId) => {
+    setToast(getFileUndoToast(projectId));
+    return subscribeFileUndoToast((id) => {
+      if (id === projectId) setToast(getFileUndoToast(projectId));
+    });
+  });
 
   return (
     <Show keyed when={toast()}>

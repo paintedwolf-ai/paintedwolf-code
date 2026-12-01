@@ -55,13 +55,12 @@ function CitationRow(props: {
   const exploreQuery = () => exploreCitationRowQuery(item());
   return (
     <li
-      class="den-citation-grounding-citation"
-      classList={{
+      class={["den-citation-grounding-citation", {
         "den-citation-grounding-citation--matched": item().verdict === "matched",
         "den-citation-grounding-citation--traced": item().verdict === "traced",
         "den-citation-grounding-citation--unverifiable":
           item().verdict === "unverifiable",
-      }}
+      }]}
       data-testid="citation-grounding-citation"
       data-verdict={item().verdict ?? ""}
       data-handle={handle() || undefined}
@@ -246,12 +245,11 @@ function CheckRow(props: {
 }) {
   return (
     <li
-      class="den-citation-grounding-check"
-      classList={{
+      class={["den-citation-grounding-check", {
         "den-citation-grounding-check--passed": props.check.status === "passed",
         "den-citation-grounding-check--failed": props.check.status === "failed",
         "den-citation-grounding-check--advisory": props.check.status === "advisory",
-      }}
+      }]}
       data-testid="citation-grounding-check"
       data-check-id={props.check.id}
       data-status={props.check.status}
@@ -276,11 +274,10 @@ function CheckRow(props: {
       </Show>
       <Show when={props.check.failed.length > 0}>
         <ul
-          class="den-citation-grounding-tokens"
-          classList={{
+          class={["den-citation-grounding-tokens", {
             "den-citation-grounding-tokens--failed": props.check.status === "failed",
             "den-citation-grounding-tokens--review": props.check.status === "advisory",
-          }}
+          }]}
         >
           <For each={props.check.failed}>{(token) => <li>{token}</li>}</For>
         </ul>
@@ -311,8 +308,7 @@ export function CitationGroundingPanel(props: Props) {
   };
   return (
     <div
-      class="den-citation-grounding"
-      classList={{
+      class={["den-citation-grounding", {
         "den-citation-grounding--traced":
           (view().outcome === "traced" || view().hostAssembled) &&
           view().hadTraceableWork,
@@ -320,7 +316,7 @@ export function CitationGroundingPanel(props: Props) {
           view().outcome === "partial" &&
           !view().hostAssembled &&
           view().hadTraceableWork,
-      }}
+      }]}
       data-testid="citation-grounding-panel"
       data-outcome={view().outcome}
       data-host-assembled={view().hostAssembled ? "true" : undefined}

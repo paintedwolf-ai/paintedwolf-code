@@ -1,6 +1,6 @@
 import { preflightReport } from "../../platform/persistence/preflight-report.ts";
 import { createSignal, Show } from "solid-js";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { PreflightProbe, PreflightReport } from "../../api/types.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { SystemNudge } from "../SystemNudge.tsx";

@@ -1,7 +1,7 @@
 import { stubClient } from "../../test/client-fixture.ts";
 import { assertNamedControl } from "../../test/controls.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
@@ -268,7 +268,7 @@ describe("FileSummaryDrawer", () => {
     const retained = screen.getByTestId("file-summary-content").parentElement;
     expect(retained?.getAttribute("data-retained")).toBe("true");
     expect(retained?.getAttribute("aria-hidden")).toBe("true");
-    expect(retained?.inert).toBe(true);
+    expect(retained?.hasAttribute("inert")).toBe(true);
     expect(screen.getByTestId("file-summary-scroll").getAttribute("aria-busy")).toBe(
       "true",
     );
@@ -550,6 +550,7 @@ describe("FileSummaryDrawer", () => {
     await waitFor(() => expect(requestFileBriefing).toHaveBeenCalledTimes(1));
 
     fireEvent.click(toggle);
+    flush();
     fireEvent.click(toggle);
     await waitFor(() => expect(getFileBriefing).toHaveBeenCalledTimes(2));
     expect(requestFileBriefing).toHaveBeenCalledTimes(1);

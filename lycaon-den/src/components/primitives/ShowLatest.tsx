@@ -1,5 +1,6 @@
 import { Show, createMemo } from "solid-js";
-import type { Accessor, JSX } from "solid-js";
+import type { Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 const PRESENT = Symbol("ShowLatest.present");
 

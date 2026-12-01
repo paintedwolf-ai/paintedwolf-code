@@ -18,12 +18,12 @@ export interface RowAccordion {
   recordOpen?: (key: string, open: boolean) => void;
 }
 
-const RowAccordionContext = createContext<RowAccordion>();
+const RowAccordionContext = createContext<RowAccordion | null>(null);
 
-export const RowAccordionProvider = RowAccordionContext.Provider;
+export const RowAccordionProvider = RowAccordionContext;
 
 export function useRowAccordion(): RowAccordion | undefined {
-  return useContext(RowAccordionContext);
+  return useContext(RowAccordionContext) ?? undefined;
 }
 
 export function createRowAccordion(): RowAccordion {

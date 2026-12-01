@@ -5,10 +5,10 @@ import {
   createMemo,
   createSignal,
   createUniqueId,
-  on,
   onCleanup,
-  type JSX,
+  untrack,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Scrollport } from "./primitives/Scrollport.tsx";
 import type {
   GitBranchEntry,
@@ -86,11 +86,26 @@ export function GitCheckout(props: Props) {
   const [branchesLoading, setBranchesLoading] = createSignal(false);
   const [branchesError, setBranchesError] = createSignal<string>();
   const [query, setQuery] = createSignal("");
-  const [dialog, setDialog] = createSignal<Dialog>();
-  const [name, setName] = createSignal("");
+  const [dialog, publishDialog] = createSignal<Dialog>();
+  let currentDialog: Dialog | undefined;
+  const setDialog = (next: Dialog | undefined) => {
+    currentDialog = next;
+    publishDialog(next);
+  };
+  const [name, publishName] = createSignal("");
+  let enteredName = "";
+  const setName = (next: string) => {
+    enteredName = next;
+    publishName(next);
+  };
   const [actionError, setActionError] = createSignal<string>();
   const [actionBlocker, setActionBlocker] = createSignal<WorktreeRemovalBlocker>();
-  const [pending, setPending] = createSignal(false);
+  const [pending, publishPending] = createSignal(false);
+  let actionPending = false;
+  const setPending = (next: boolean) => {
+    actionPending = next;
+    publishPending(next);
+  };
   const [result, setResult] =
     createSignal<ReturnType<typeof formatWorktreeLandResult>>();
   let trigger: HTMLButtonElement | undefined;
@@ -109,7 +124,7 @@ export function GitCheckout(props: Props) {
   const checkoutKnown = () => !hasWorktreeSupport() || worktree() !== undefined;
   const boundBranch = () => worktree()?.branch;
   const inspection = useGitCheckoutWorktrees({
-    appStore: props.appStore,
+    get appStore() { return props.appStore; },
     projectId: () => props.projectId,
     sessionId: () => props.sessionId,
     repoId: () => props.repoId,
@@ -117,11 +132,11 @@ export function GitCheckout(props: Props) {
     scopedWorktree,
     boundBranch,
     menuOpen: () => props.menuOpen,
-    onListWorktrees: props.onListWorktrees,
-    onSelectWorktree: props.onSelectWorktree,
-    onClearWorktreePin: props.onClearWorktreePin,
-    onInspectionUnavailableChange: props.onInspectionUnavailableChange,
-    onInspectedTargetChange: props.onInspectedTargetChange,
+    get onListWorktrees() { return props.onListWorktrees; },
+    get onSelectWorktree() { return props.onSelectWorktree; },
+    get onClearWorktreePin() { return props.onClearWorktreePin; },
+    get onInspectionUnavailableChange() { return props.onInspectionUnavailableChange; },
+    get onInspectedTargetChange() { return props.onInspectedTargetChange; },
   });
   // Inspection stays available during running turns while mutations stay gated by busy().
   const triggerUnavailable = () =>
@@ -198,7 +213,8 @@ export function GitCheckout(props: Props) {
   );
 
   createEffect(
-    on(contextKey, () => {
+    contextKey,
+    () => untrack(() => {
       contextVersion++;
       viewVersion++;
       branchVersion++;
@@ -217,25 +233,21 @@ export function GitCheckout(props: Props) {
   );
   // Status refreshes also update merge counts; checkout target switches close open branch dialogs.
   createEffect(
-    on(
-      () => props.status?.worktree_id,
-      () => {
-        if (!pending() && dialog() === "branch") {
-          setDialog(undefined);
-          setActionError(undefined);
-        }
-      },
-      { defer: true },
-    ),
+    () => ({ checkout: props.status?.worktree_id }),
+    ({ checkout }, previous) => {
+      if (previous && previous.checkout !== checkout && !actionPending && currentDialog === "branch") {
+        setDialog(undefined);
+        setActionError(undefined);
+      }
+    },
   );
   createEffect(
-    on(
-      () => props.status,
-      () => {
-        if (!pending() && hasWorktreeSupport()) void refresh();
-      },
-      { defer: true },
-    ),
+    () => ({ status: props.status }),
+    (_, previous) => {
+      if (previous && !actionPending) {
+        untrack(() => { if (hasWorktreeSupport()) void refresh(); });
+      }
+    },
   );
   onCleanup(() => {
     contextVersion++;
@@ -257,9 +269,8 @@ export function GitCheckout(props: Props) {
     }
   };
   createEffect(
-    on(
-      () => props.menuOpen,
-      (open) => {
+    () => props.menuOpen,
+    (open) => untrack(() => {
         if (!open) {
           branchVersion++;
           return;
@@ -268,8 +279,7 @@ export function GitCheckout(props: Props) {
         setBranches([]);
         setActionError(undefined);
         if (canChangeBranch()) void loadBranches();
-      },
-    ),
+    }),
   );
 
   createAnchoredPopoverFocus(
@@ -280,17 +290,17 @@ export function GitCheckout(props: Props) {
       onEscape: () => props.onMenuOpenChange(false),
     },
   );
-  createEffect(() => {
-    if (!props.menuOpen) return;
+  createEffect(() => props.menuOpen, (open) => {
+    if (!open) return;
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !container?.contains(event.target))
         props.onMenuOpenChange(false);
     };
     document.addEventListener("pointerdown", outside);
-    onCleanup(() => document.removeEventListener("pointerdown", outside));
+    return () => document.removeEventListener("pointerdown", outside);
   });
   const closeDialog = () => {
-    if (pending()) return;
+    if (actionPending) return;
     setDialog(undefined);
     setActionError(undefined);
     setActionBlocker(undefined);
@@ -306,7 +316,7 @@ export function GitCheckout(props: Props) {
   };
 
   const perform = async (action: () => Promise<void>) => {
-    if (busy()) return;
+    if (actionPending || props.busy) return;
     const version = contextVersion;
     setPending(true);
     setActionError(undefined);
@@ -335,7 +345,7 @@ export function GitCheckout(props: Props) {
   const blockerNav = () =>
     resolveWorktreeBlockerNavigation({
       projectId: props.projectId,
-      appStore: props.appStore,
+      get appStore() { return props.appStore; },
       blocker: actionBlocker(),
       onDismissDialog: closeDialog,
     });
@@ -344,9 +354,10 @@ export function GitCheckout(props: Props) {
     void perform(() => props.onCheckout(next, false));
   };
   const submit = () => {
-    const mode = dialog();
-    const next = name().trim();
-    if (creating() && (!next || !canChangeBranch())) return;
+    const mode = currentDialog;
+    if (!mode || actionPending) return;
+    const next = enteredName.trim();
+    if ((mode === "branch" || mode === "worktree") && (!next || !canChangeBranch())) return;
     if (mode === "worktree" && !canCreateWorktree()) return;
     if (mode === "merge" && !canMerge()) return;
     const version = contextVersion;
@@ -408,7 +419,7 @@ export function GitCheckout(props: Props) {
           class="git-strip__branch"
           data-testid="git-branch"
           aria-label={`Branch and checkout: ${inspection.displayBranch()}`}
-          aria-expanded={props.menuOpen}
+          aria-expanded={props.menuOpen ? "true" : "false"}
           aria-controls={`${id}-menu`}
           aria-haspopup="dialog"
           aria-disabled={triggerUnavailable() ? "true" : undefined}

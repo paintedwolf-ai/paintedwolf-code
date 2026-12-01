@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { BrowseSegmented } from "./BrowseSegmented.tsx";
 import { DenField } from "../primitives/DenField.tsx";
 
@@ -60,6 +60,7 @@ describe("BrowseSegmented", () => {
       screen.getByTestId("extensions-kind-all").classList.contains("den-browse-segment--on"),
     ).toBe(true);
     fireEvent.click(screen.getByTestId("extensions-kind-policy"));
+    flush();
     expect(
       screen.getByTestId("extensions-kind-policy").classList.contains("den-browse-segment--on"),
     ).toBe(true);
@@ -102,12 +103,15 @@ describe("BrowseSegmented", () => {
 
     short.focus();
     fireEvent.keyDown(short, { key: "ArrowDown" });
+    flush();
     expect(document.activeElement).toBe(long);
     expect(long.tabIndex).toBe(0);
     expect(short.tabIndex).toBe(-1);
     fireEvent.keyDown(long, { key: "Home" });
+    flush();
     expect(short.getAttribute("aria-checked")).toBe("true");
     fireEvent.keyDown(short, { key: "End" });
+    flush();
     expect(long.getAttribute("aria-checked")).toBe("true");
   });
 
@@ -154,6 +158,7 @@ describe("BrowseSegmented", () => {
     expect(settled).toHaveBeenCalledExactlyOnceWith("ask");
 
     setValue("agent");
+    flush();
     vi.advanceTimersToNextFrame();
     expect(animate).toHaveBeenCalledOnce();
     expect(settled).toHaveBeenCalledTimes(1);
@@ -193,8 +198,10 @@ describe("BrowseSegmented", () => {
     stubRect(policy, { left: 185, top: 53, width: 112, height: 24 });
 
     setValue("policy");
+    flush();
     vi.advanceTimersToNextFrame();
     setValue("all");
+    flush();
     vi.advanceTimersToNextFrame();
     // The box matches the segment; CSS insets the painted fill.
     expect(thumb.style.transform).toBe("translate(2px, 2px)");
@@ -202,6 +209,7 @@ describe("BrowseSegmented", () => {
     expect(thumb.style.height).toBe("24px");
     expect(thumb.style.opacity).toBe("1");
     setValue("policy");
+    flush();
     vi.advanceTimersToNextFrame();
     expect(screen.getByTestId("seg-policy").getAttribute("aria-pressed")).toBe(
       "true",
@@ -271,8 +279,10 @@ describe("BrowseSegmented", () => {
     });
 
     setValue("all");
+    flush();
     frame?.(0);
     setValue("policy");
+    flush();
     frame?.(0);
     expect(animate).toHaveBeenCalledOnce();
 

@@ -181,13 +181,13 @@ function ConfigurationControl(props: {
   disabled: boolean;
   onChange: (value: ExtensionConfigurationValue) => void;
 }) {
-  const testId = `extensions-configuration-input-${props.property.id}`;
+  const testId = () => `extensions-configuration-input-${props.property.id}`;
   return (
     <Show
       when={props.property.type !== "boolean"}
       fallback={
         <DenCheckbox
-          data-testid={testId}
+          data-testid={testId()}
           aria-label={props.property.id}
           checked={props.value === true}
           disabled={props.disabled}
@@ -199,7 +199,7 @@ function ConfigurationControl(props: {
         when={props.property.type !== "enum"}
         fallback={
           <DenSelect
-            data-testid={testId}
+            data-testid={testId()}
             aria-label={props.property.id}
             value={typeof props.value === "string" ? props.value : ""}
             disabled={props.disabled}
@@ -215,7 +215,7 @@ function ConfigurationControl(props: {
           when={props.property.type !== "number"}
           fallback={
             <DenNumberInput
-              data-testid={testId}
+              data-testid={testId()}
               aria-label={props.property.id}
               value={typeof props.value === "number" ? String(props.value) : ""}
               min={props.property.min}
@@ -229,7 +229,7 @@ function ConfigurationControl(props: {
           }
         >
           <DenInput
-            data-testid={testId}
+            data-testid={testId()}
             aria-label={props.property.id}
             value={configurationText(props.value)}
             disabled={props.disabled}

@@ -168,9 +168,8 @@ export function ScannersSettingsPanel(props: Props) {
   const scopedProjectId = () => (projectLocal() ? props.projectId : undefined);
 
   const reload = scannerQuery.refresh;
-  createEffect(() => {
-    const current = product();
-    if (current) props.onEnabledChange?.(current.enabled);
+  createEffect(() => [product(), props.onEnabledChange] as const, ([current, onEnabledChange]) => {
+    if (current) onEnabledChange?.(current.enabled);
   });
 
   const engines = () => catalog()?.scanners ?? [];
@@ -482,7 +481,7 @@ export function ScannersSettingsPanel(props: Props) {
                         type="button"
                         class="den-dialog__row"
                         data-testid={`scanners-add-option-${candidate.id}`}
-                        aria-current={candidate.current}
+                        aria-current={candidate.current ? "true" : "false"}
                         disabled={
                           saving() || !candidate.installed || candidate.current
                         }
@@ -611,12 +610,10 @@ export function ScannersSettingsPanel(props: Props) {
                   data-testid="scanners-custom-id"
                   autocomplete="off"
                   value={customDraft().id}
-                  onInput={(e) =>
-                    setCustomDraft({
-                      ...customDraft(),
-                      id: e.currentTarget.value,
-                    })
-                  }
+                  onInput={(event) => {
+                    const id = event.currentTarget.value;
+                    setCustomDraft((draft) => ({ ...draft, id }));
+                  }}
                 />
               </DenField>
               <p class="den-dialog__hint">{C.fieldIdHint}</p>
@@ -634,12 +631,10 @@ export function ScannersSettingsPanel(props: Props) {
                   data-testid="scanners-custom-label"
                   autocomplete="off"
                   value={customDraft().label ?? ""}
-                  onInput={(e) =>
-                    setCustomDraft({
-                      ...customDraft(),
-                      label: e.currentTarget.value,
-                    })
-                  }
+                  onInput={(event) => {
+                    const label = event.currentTarget.value;
+                    setCustomDraft((draft) => ({ ...draft, label }));
+                  }}
                 />
               </DenField>
               <DenField label={C.fieldSoftLimit}>
@@ -720,8 +715,7 @@ export function ScannersSettingsPanel(props: Props) {
 
   return (
     <div
-      class="den-settings-editor"
-      classList={{ "den-settings-editor--project": projectLocal() }}
+      class={["den-settings-editor", { "den-settings-editor--project": projectLocal() }]}
       data-testid="scanners-settings-panel"
       data-scope={projectLocal() ? "project" : "global"}
     >

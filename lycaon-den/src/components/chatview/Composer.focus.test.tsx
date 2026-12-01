@@ -1,5 +1,5 @@
 import { Composer } from "../../test/composer-view-fixture.tsx";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "@solidjs/testing-library";
 
@@ -19,10 +19,12 @@ describe("Composer", () => {
     expect(document.activeElement).not.toBe(input);
 
     setSessionId("sess-a");
+    flush();
     await Promise.resolve();
     expect(document.activeElement).toBe(input);
 
     setSessionId("sess-b");
+    flush();
     await Promise.resolve();
     expect(document.activeElement).toBe(input);
   });
@@ -42,6 +44,7 @@ describe("Composer", () => {
     expect(document.activeElement).not.toBe(input);
 
     setPulse((n) => n + 1);
+    flush();
     await Promise.resolve();
     expect(document.activeElement).toBe(input);
   });
@@ -64,8 +67,10 @@ describe("Composer", () => {
     field.focus();
 
     setStatus("busy");
+    flush();
     await Promise.resolve();
     setStatus("idle");
+    flush();
     await Promise.resolve();
     expect(document.activeElement).toBe(field);
 
@@ -88,15 +93,18 @@ describe("Composer", () => {
     input.blur();
 
     setStatus("idle");
+    flush();
     await Promise.resolve();
     expect(document.activeElement).toBe(input);
 
     const field = document.createElement("input");
     document.body.appendChild(field);
     setStatus("preparing");
+    flush();
     await Promise.resolve();
     field.focus();
     setStatus("idle");
+    flush();
     await Promise.resolve();
     expect(document.activeElement).toBe(field);
 
@@ -118,11 +126,13 @@ describe("Composer", () => {
     const input = getByTestId("chat-composer") as HTMLTextAreaElement;
 
     setPulse(1);
+    flush();
     await Promise.resolve();
     expect(document.activeElement).toBe(input);
     const callsAfterFirst = focusSpy.mock.calls.length;
 
     setPulse(2);
+    flush();
     await Promise.resolve();
     expect(focusSpy.mock.calls.length).toBe(callsAfterFirst);
     focusSpy.mockRestore();
@@ -178,6 +188,7 @@ describe("Composer", () => {
     expect(document.activeElement).toBe(findInput);
 
     setPulse(1);
+    flush();
     await Promise.resolve();
     expect(document.activeElement).toBe(findInput);
     expect(document.activeElement).not.toBe(composer);
@@ -217,6 +228,7 @@ describe("Composer", () => {
     const composer = getByTestId("chat-composer") as HTMLTextAreaElement;
 
     setPulse(1);
+    flush();
     await Promise.resolve();
     expect(document.activeElement).toBe(settings);
     expect(document.activeElement).not.toBe(composer);
@@ -254,6 +266,7 @@ describe("Composer", () => {
     const composer = getByTestId("chat-composer") as HTMLTextAreaElement;
 
     setPulse(1);
+    flush();
     await Promise.resolve();
     expect(document.activeElement).toBe(files);
     expect(document.activeElement).not.toBe(composer);

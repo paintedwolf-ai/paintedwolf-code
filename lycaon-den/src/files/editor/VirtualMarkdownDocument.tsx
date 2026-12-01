@@ -1,6 +1,6 @@
 import type { VirtualItem, Virtualizer } from "@tanstack/virtual-core";
 import { createElementVirtualizer } from "../../layout/element-virtualizer.ts";
-import { For, batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import { For, createEffect, createMemo, createSignal, onCleanup, onSettled, untrack } from "solid-js";
 import type { Token } from "marked";
 import type { MarkdownPreviewBlock } from "../../chat/markdown/markdown-preview-document.ts";
 import { bufferedVirtualRange } from "../../layout/virtual-runway.ts";
@@ -16,6 +16,7 @@ export type PreviewDocument = {
 };
 
 type PaintedBlock = VirtualItem & { tokens: Token[] };
+type PaintedFrame = { rows: PaintedBlock[]; offset: number };
 const CACHE_BLOCKS = 128;
 /** Waits out a scroll gesture before the extent changes again. */
 const SIZE_SWEEP_RETRY_MS = 200;
@@ -35,8 +36,6 @@ export function VirtualMarkdownDocument(props: {
   const unsizable = new Set<number>();
   const [revision, setRevision] = createSignal(0);
   const [offset, setOffset] = createSignal(0);
-  const [painted, setPainted] = createSignal<PaintedBlock[]>([]);
-  const [paintedOffset, setPaintedOffset] = createSignal(0);
   let disposed = false;
   let published = false;
   let windowEl: HTMLDivElement | undefined;
@@ -62,15 +61,18 @@ export function VirtualMarkdownDocument(props: {
     observeElementOffset: (instance, receive) => {
       const element = instance.scrollElement;
       if (!element) return () => {};
-      const sample = () => batch(() => {
-        setOffset(element.scrollTop);
-        receive(element.scrollTop, false);
-      });
+      const sample = () => {
+        const currentOffset = element.scrollTop;
+        setOffset(currentOffset);
+        receive(currentOffset, false);
+      };
       element.addEventListener("scroll", sample, { passive: true });
       // Application offsets update the visible range before paint.
       const stop = motion()?.subscribeCommits(sample);
-      sample();
+      let observing = true;
+      queueMicrotask(() => { if (observing) sample(); });
       return () => {
+        observing = false;
         element.removeEventListener("scroll", sample);
         stop?.();
       };
@@ -97,6 +99,15 @@ export function VirtualMarkdownDocument(props: {
     const visible = wanted().filter((item) => item.end > top && item.start < bottom);
     // Only visible cache misses retain the painted window.
     return visible.length > 0 && visible.every((item) => cache.has(item.index));
+  });
+  const painted = createMemo<PaintedFrame>((previous) => {
+    if (!ready()) return previous ?? { rows: [], offset: 0 };
+    revision();
+    const rows = wanted().flatMap((item) => {
+      const tokens = cache.get(item.index);
+      return tokens ? [{ ...item, tokens }] : [];
+    });
+    return { rows, offset: offset() };
   });
 
   let sweepFor: number | undefined;
@@ -203,14 +214,14 @@ export function VirtualMarkdownDocument(props: {
     else cancel();
   }
 
-  createEffect(() => {
-    const desired = new Set(wanted().map((item) => item.index));
+  createEffect(wanted, (items) => {
+    const desired = new Set(items.map((item) => item.index));
     for (const [index, cancel] of requests) {
       if (desired.has(index) || index === sweepFor) continue;
       cancel();
       requests.delete(index);
     }
-    for (const item of wanted()) {
+    for (const item of items) {
       const cached = cache.get(item.index);
       if (cached) {
         cache.delete(item.index);
@@ -221,28 +232,13 @@ export function VirtualMarkdownDocument(props: {
     }
   });
 
-  createEffect(() => {
-    const currentOffset = offset();
-    if (!ready()) return;
-    const next: PaintedBlock[] = [];
-    for (const item of wanted()) {
-      const tokens = cache.get(item.index);
-      if (!tokens) continue;
-      next.push({ ...item, tokens });
-    }
-    batch(() => {
-      setPainted(next);
-      setPaintedOffset(currentOffset);
-    });
-  });
-
-  createEffect(() => {
-    if (published || !ready()) return;
-    onCleanup(afterPaint(() => {
-      if (!ready()) return;
+  createEffect(ready, (contentReady) => {
+    if (published || !contentReady) return;
+    return afterPaint(() => {
+      if (disposed || published || !ready()) return;
       published = true;
       props.document.ready();
-    }));
+    });
   });
   onCleanup(() => {
     disposed = true;
@@ -273,49 +269,51 @@ export function VirtualMarkdownDocument(props: {
       }, SIZE_SWEEP_WIDTH_MS);
     });
     observer.observe(element);
-    onCleanup(() => {
+    return () => {
       if (settle !== undefined) clearTimeout(settle);
       observer.disconnect();
-    });
+    };
   };
 
-  const retained = () => !ready() && painted().length > 0;
+  onSettled(() => {
+    if (!windowEl) return;
+    const stop = observeColumnWidth(windowEl);
+    scheduleSizeSweep(0);
+    return stop;
+  });
+
+  const retained = () => !ready() && painted().rows.length > 0;
   return (
     <div
       class="den-markdown-preview-window"
-      ref={(element) => {
-        windowEl = element;
-        onMount(() => {
-          observeColumnWidth(element);
-          scheduleSizeSweep(0);
-        });
-      }}
+      ref={(element) => { windowEl = element; }}
       style={{ height: `${virtualizer.getTotalSize()}px`, overflow: "clip", "transition-property": "none" }}
     >
       <div
         class="den-retained-presentation"
         data-retained={retained() ? "true" : "false"}
-        aria-busy={!ready()}
+        aria-busy={ready() ? "false" : "true"}
         inert={retained() ? true : undefined}
       >
-        <For each={painted().map((item) => item.index)}>{(index) => {
-          const initial = untrack(() => painted().find((entry) => entry.index === index));
-          if (!initial) return null;
-          const item = createMemo<PaintedBlock>((previous) => painted().find((entry) => entry.index === index) ?? previous ?? initial, initial);
-          return (
+        <For each={painted().rows} keyed={(item) => item.index}>
+          {(item) => (
             <div
-              data-index={index}
-              ref={(element) => onMount(() => virtualizer.measureElement(element))}
+              data-index={item().index}
+              ref={(element) => {
+                queueMicrotask(() => {
+                  if (!disposed && element.isConnected) virtualizer.measureElement(element);
+                });
+              }}
               class="den-markdown-preview-block"
               style={{
-                transform: `translateY(${item().start + (retained() ? offset() - paintedOffset() : 0)}px)`,
+                transform: `translateY(${item().start + (retained() ? offset() - painted().offset : 0)}px)`,
                 "transition-property": "none",
               }}
             >
               <MarkdownBody source={item().tokens} projectId={props.projectId} />
             </div>
-          );
-        }}</For>
+          )}
+        </For>
       </div>
     </div>
   );

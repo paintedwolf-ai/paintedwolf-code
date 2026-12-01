@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 import { ATTENTION_CLASS_LABEL } from "../../attention/attention-model.ts";
 import {
   initialMruIndex,
@@ -33,10 +33,8 @@ export function RecentChatSwitcher(
     setIndex(0);
   };
 
-  const commit = () => {
+  const commit = (at: number) => {
     if (!open()) return;
-    // Capture the selected index before reset.
-    const at = index();
     const entry = props.entries[at];
     close();
     // The current chat is a no-op.
@@ -58,19 +56,19 @@ export function RecentChatSwitcher(
     cancel: close,
   });
 
-  createEffect(() => {
-    if (!open()) return;
+  createEffect(open, (visible) => {
+    if (!visible) return;
     const onKeyUp = (e: KeyboardEvent) => {
       // Releasing the opening modifier commits the selection.
-      if (e.key === "Control" || e.key === "Meta") commit();
+      if (e.key === "Control" || e.key === "Meta") commit(index());
     };
     window.addEventListener("keyup", onKeyUp);
     // Blur cancels gestures that cannot receive keyup.
     window.addEventListener("blur", close);
-    onCleanup(() => {
+    return () => {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", close);
-    });
+    };
   });
 
   const liveSelection = () => {
@@ -105,19 +103,15 @@ export function RecentChatSwitcher(
                   <li>
                     <button
                       type="button"
-                      class="recent-switcher__row"
-                      classList={{
+                      class={["recent-switcher__row", {
                         "recent-switcher__row--active": i() === index(),
-                      }}
+                      }]}
                       data-testid="recent-switcher-row"
                       data-active={i() === index() ? "true" : undefined}
                       data-session-id={entry.sessionId}
                       aria-current={i() === index() ? "true" : undefined}
                       onMouseEnter={() => setIndex(i())}
-                      onClick={() => {
-                        setIndex(i());
-                        commit();
-                      }}
+                      onClick={() => commit(i())}
                     >
                       <Show when={entry.attention}>
                         {(att) => (

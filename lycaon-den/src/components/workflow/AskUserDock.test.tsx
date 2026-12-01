@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { stubClient } from "../../test/client-fixture.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { stockBindingId } from "../../contributions/stock-frame-test.ts";
@@ -86,9 +87,11 @@ describe("AskUserDock", () => {
     );
     expect(visibility.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(visibility);
+    flush();
     expect(input.type).toBe("text");
     expect(visibility.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(visibility);
+    flush();
     expect(input.type).toBe("password");
 
     for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
@@ -100,13 +103,18 @@ describe("AskUserDock", () => {
       fireEvent.click(
         assertNamedControl(screen.getByTestId("workflow-secret-submit"), "button"),
       );
-    } else fireEvent.keyDown(input, { key: "Enter" });
+    } else {
+      fireEvent.input(input, { target: { value: "updated fixture" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      fireEvent.keyDown(input, { key: "Enter" });
+    }
 
     await vi.waitFor(() => expect(c.resolveWorkflowSecret).toHaveBeenCalledWith(
       "run-1",
       "secret-1",
-      { expected_revision: 7, secret_value: "x" },
+      { expected_revision: 7, secret_value: method === "keyboard" ? "updated fixture" : "x" },
     ));
+    expect(c.resolveWorkflowSecret).toHaveBeenCalledTimes(1);
     expect(c.resolveWorkflowFeedback).not.toHaveBeenCalled();
     expect(c.resolveWorkflowDecision).not.toHaveBeenCalled();
   });
@@ -192,6 +200,7 @@ describe("AskUserDock", () => {
     const beforeChoice = hint();
     expect(beforeChoice).toContain("Enter");
     fireEvent.click(getByLabelText("blue"));
+    flush();
     // A choice changes what the hint asks for next.
     expect(hint()).not.toBe(beforeChoice);
     expect(hint()).toContain("Enter");
@@ -547,10 +556,13 @@ describe("AskUserDock", () => {
     ));
     expect(lastReady(ready)).toBe(false);
     fireEvent.click(getByLabelText("red"));
+    flush();
     expect(lastReady(ready)).toBe(true);
     fireEvent.click(getByLabelText("red"));
+    flush();
     expect(lastReady(ready)).toBe(false);
     fireEvent.click(getByLabelText("blue"));
+    flush();
     expect(lastReady(ready)).toBe(true);
     unmount();
     expect(lastReady(ready)).toBe(false);
@@ -591,6 +603,7 @@ describe("AskUserDock", () => {
     fireEvent.change(
       grid.querySelectorAll("input[type=radio][name=ask-user-dock-artifact-compare]")[0]!,
     );
+    flush();
     expect(lastReady(ready)).toBe(true);
   });
 
@@ -625,6 +638,7 @@ describe("AskUserDock", () => {
     expect(dock.hasAttribute("data-minimized")).toBe(false);
 
     fireEvent.click(getByTestId("ask-user-dock-minimize"));
+    flush();
     expect(dock.hasAttribute("data-minimized")).toBe(true);
     expect(queryByTestId("ask-user-dock-minimize")).toBeNull();
     // The body stays mounted so a selection survives the round trip.
@@ -634,6 +648,7 @@ describe("AskUserDock", () => {
     );
 
     fireEvent.click(getByTestId("ask-user-dock-expand"));
+    flush();
     expect(dock.hasAttribute("data-minimized")).toBe(false);
     expect(queryByTestId("ask-user-dock-expand")).toBeNull();
   });
@@ -650,6 +665,7 @@ describe("AskUserDock", () => {
       />
     ));
     fireEvent.click(getByTestId("ask-user-dock-minimize"));
+    flush();
     expect(seen).toEqual([true]);
     // Caller kept it false, so the dock stays expanded.
     expect(getByTestId("ask-user-dock").hasAttribute("data-minimized")).toBe(false);
@@ -673,8 +689,10 @@ describe("AskUserDock", () => {
       />
     ));
     fireEvent.click(getByTestId("ask-user-dock-minimize"));
+    flush();
     expect(getByTestId("ask-user-dock").hasAttribute("data-minimized")).toBe(true);
     expect(await submit!("")).toBe(false);
+    flush();
     expect(getByTestId("ask-user-dock").hasAttribute("data-minimized")).toBe(false);
   });
 
@@ -693,6 +711,7 @@ describe("AskUserDock", () => {
     expect(dock.hasAttribute("data-composer-armed")).toBe(false);
 
     setComposerDraft("sess-1", "all of the above");
+    flush();
     expect(dock.hasAttribute("data-composer-armed")).toBe(true);
   });
 
@@ -708,6 +727,7 @@ describe("AskUserDock", () => {
       .not.toBeNull();
 
     setComposerDraft("sess-1", "all of the above");
+    flush();
     expect(dock.hasAttribute("data-composer-armed")).toBe(true);
     expect(options.classList.contains("den-ask-user-dock-superseded")).toBe(true);
     // The rail carries the instruction once armed.
@@ -723,6 +743,7 @@ describe("AskUserDock", () => {
       />
     ));
     setComposerDraft("sess-1", "and green");
+    flush();
     expect(getByTestId("ask-user-redirect-rail").textContent).toContain(
       "adds what you typed",
     );

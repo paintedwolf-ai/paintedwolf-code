@@ -1,4 +1,4 @@
-import { Show, createMemo, createRenderEffect, createSignal, onCleanup } from "solid-js";
+import { Show, createMemo, createRenderEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { Token } from "marked";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { useChatDestinationScope } from "../../chat/composer/chat-destination-scope.tsx";
@@ -123,7 +123,7 @@ export function MarkdownBody(props: Props) {
     if (next) setMenu(next);
   };
 
-  let rootRef: HTMLDivElement | undefined;
+  const [root, setRoot] = createSignal<HTMLDivElement>();
   const viewport = useTranscriptViewport();
   const disclosures = useTranscriptDisclosureStore() ?? viewport?.disclosures;
   const codeFold = createMarkdownCodeFoldController({
@@ -136,9 +136,8 @@ export function MarkdownBody(props: Props) {
   /* eslint-disable solid/no-innerhtml -- sanitized markdown HTML only */
   const bodyEl = (
     <div
-      ref={rootRef}
-      class={className()}
-      classList={{ "markdown-body--untrusted": props.untrusted === true }}
+      ref={setRoot}
+      class={[className(), { "markdown-body--untrusted": props.untrusted === true }]}
       innerHTML={html()}
       onClick={onClick}
       onKeyDown={onClick}
@@ -149,17 +148,22 @@ export function MarkdownBody(props: Props) {
   /* eslint-enable solid/no-innerhtml */
 
   // Attach fence chrome synchronously so initial measurements read folded height.
-  createRenderEffect(() => {
-    if (props.inline) {
-      codeFold.clear();
-      return;
-    }
-    html();
-    if (rootRef) syncMarkdownFenceChrome(rootRef, codeFold);
-  });
-  createRenderEffect(() => {
-    if (!props.inline) codeFold.syncState();
-  });
+  createRenderEffect(
+    () => ({ element: root(), inline: props.inline, html: props.inline ? undefined : html() }),
+    ({ element, inline }) => {
+      if (inline) {
+        codeFold.clear();
+      } else if (element) {
+        untrack(() => syncMarkdownFenceChrome(element, codeFold), false);
+      }
+    },
+  );
+  createRenderEffect(
+    () => ({ inline: props.inline, revision: disclosures?.revision(), scope: props.disclosureScope }),
+    ({ inline }) => {
+      if (!inline) untrack(codeFold.syncState, false);
+    },
+  );
 
   return (
     <>

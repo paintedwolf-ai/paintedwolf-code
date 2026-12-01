@@ -31,12 +31,11 @@ export function ProgressStepLabel(props: { label: string }) {
 export function ProgressStepRow(props: { step: ProgressStep; leaving?: boolean }) {
   return (
     <li
-      class="progress-strip__item"
-      classList={{
+      class={["progress-strip__item", {
         "progress-strip__item--done": props.step.state === "done",
         "progress-strip__item--na": props.step.state === "na",
         "progress-strip__item--leaving": props.leaving === true,
-      }}
+      }]}
       data-testid="progress-strip-item"
       data-kind="plan"
       data-state={props.step.state}

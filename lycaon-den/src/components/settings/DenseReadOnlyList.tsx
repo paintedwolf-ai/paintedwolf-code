@@ -27,22 +27,8 @@ export function DenseReadOnlyList(props: Props) {
   const testId = () => props.testId ?? "dense-read-only-list";
   const [page, setPage] = createSignal(0);
 
-  createEffect(() => {
-    props.items;
-    pageSize();
-    setPage(0);
-  });
-
+  createEffect(() => [props.items, pageSize()] as const, () => { setPage(0); });
   const paged = createMemo(() => paginateSlice(props.items, page(), pageSize()));
-
-  createEffect(() => {
-    const { pageCount } = paged();
-    if (pageCount === 0) {
-      if (page() !== 0) setPage(0);
-      return;
-    }
-    if (page() > pageCount - 1) setPage(pageCount - 1);
-  });
 
   return (
     <div class="den-dense-list" data-testid={testId()} role="region" aria-label={props.ariaLabel}>
@@ -78,7 +64,7 @@ export function DenseReadOnlyList(props: Props) {
           </For>
         </ul>
         <TablePager
-          page={page()}
+          page={paged().page}
           pageSize={pageSize()}
           total={paged().total}
           onPageChange={setPage}

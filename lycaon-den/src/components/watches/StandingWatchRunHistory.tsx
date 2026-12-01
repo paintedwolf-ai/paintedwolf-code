@@ -25,25 +25,30 @@ export function StandingWatchRunHistory(props: Props) {
   const [nextCursor, setNextCursor] = createSignal<string | null>(null);
   const [loadingMore, setLoadingMore] = createSignal(false);
 
-  createEffect(() => {
+  const request = createMemo(() => {
     const watchId = props.watch.watch_id;
-    const pid = props.projectId;
+    const projectId = props.projectId;
     const client = props.client();
+    return client && projectId && watchId ? { client, projectId, watchId } : undefined;
+  }, { equals: (a, b) => a?.client === b?.client && a?.projectId === b?.projectId && a?.watchId === b?.watchId });
+  type Request = NonNullable<ReturnType<typeof request>>;
+  let active: Request | undefined;
+  let older: Request | undefined;
+  createEffect(request, (target) => {
+    active = target;
+    older = undefined;
     setExtraRuns([]);
     setNextCursor(null);
-    if (!client || !pid || !watchId) return;
-    let cancelled = false;
-    void client
-      .listWatchRuns(pid, watchId, { limit: 20 })
+    setLoadingMore(false);
+    if (!target) return;
+    void target.client.listWatchRuns(target.projectId, target.watchId, { limit: 20 })
       .then((res) => {
-        if (cancelled) return;
+        if (active !== target) return;
         setExtraRuns(res.runs);
         setNextCursor(res.next_cursor ?? null);
       })
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
+    return () => { active = undefined; };
   });
 
   const mergedRuns = createMemo(() => {
@@ -64,19 +69,20 @@ export function StandingWatchRunHistory(props: Props) {
 
   const loadOlder = async () => {
     const cursor = nextCursor();
-    const client = props.client();
-    if (!cursor || !client || loadingMore()) return;
+    const target = active;
+    if (!cursor || !target || older === target) return;
+    older = target;
     setLoadingMore(true);
     try {
-      const res = await client.listWatchRuns(
-        props.projectId,
-        props.watch.watch_id,
-        { cursor, limit: 20 },
-      );
+      const res = await target.client.listWatchRuns(target.projectId, target.watchId, { cursor, limit: 20 });
+      if (active !== target) return;
       setExtraRuns((prev) => [...prev, ...res.runs]);
       setNextCursor(res.next_cursor ?? null);
     } finally {
-      setLoadingMore(false);
+      if (active === target) {
+        older = undefined;
+        setLoadingMore(false);
+      }
     }
   };
 

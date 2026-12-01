@@ -1,5 +1,5 @@
 import { transcriptRowsForActiveCall } from "../../chat/session/transcript-tool-call-rows.ts";
-import { createMemo, createSignal, onCleanup } from "solid-js";
+import { createMemo, createSignal, onCleanup, snapshot } from "solid-js";
 import { softPauseWorkerHint } from "../../chat/composer/composer-rules.ts";
 import { subscribeBackgroundProcessStore } from "../../chat/tool/background-process-store.ts";
 import { isBackendReachable } from "../../platform/connection/sidecar-status.ts";
@@ -12,7 +12,7 @@ import {
 import { createThinkingLabelHold } from "../../chat/session/thinking-label-hold.ts";
 import { hasImmediateWaitTransition } from "../../chat/session/wait-target-activity.ts";
 import { sameSessionWorkers, sessionWorkers } from "../../chat/actions/chat-actions.ts";
-import { plainMessageRows } from "../../chat/transcript/projection/plain-message-rows.ts";
+import { transcriptMessageSnapshot } from "../../chat/transcript/projection/plain-message-rows.ts";
 import { buildChatTranscriptBlocks } from "../../chat/workflow/workflow-spans.ts";
 import { catalogWorkflowRun } from "../../workflow/workflow-run-stack.ts";
 import { verboseModePref } from "../../settings/system/debug-prefs.ts";
@@ -35,7 +35,6 @@ export function createChatViewActivity(props: ChatViewProps) {
 
   const workers = createMemo(
     () => sessionWorkers(props.appStore, props.sessionId),
-    undefined,
     { equals: sameSessionWorkers },
   );
   const chatLive = () => isChatActivityLive(props.appStore, props.sessionId);
@@ -149,8 +148,11 @@ export function createChatViewActivity(props: ChatViewProps) {
       return previous?.sessionId === sessionId ? previous : undefined;
     }
     const transcript = props.appStore.state.transcript;
+    void transcript.revision;
     const messages = props.appStore.state.transcriptSessionId === sessionId
-      ? plainMessageRows(transcript.hasTailGap ? contiguousWindowRows(transcript) : props.appStore.state.messages)
+      ? transcript.hasTailGap
+        ? contiguousWindowRows(snapshot(transcript))
+        : transcriptMessageSnapshot(props.appStore)
       : [];
     const blocks = buildChatTranscriptBlocks(messages, props.appStore.state.workflowRuns, activeRun(), {
       sessionId,

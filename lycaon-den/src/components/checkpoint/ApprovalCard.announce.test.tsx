@@ -1,4 +1,4 @@
-import type { ComponentProps } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { render } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 

@@ -1,5 +1,6 @@
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
-import { Show, type JSX } from "solid-js";
+import { Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../settings/security/project-settings-overlay-copy.ts";
 
 type Props = {

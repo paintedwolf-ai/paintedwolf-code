@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ARTIFACT_REFRESH_DEBOUNCE_MS,
@@ -141,6 +142,7 @@ describe("artifact-change-store", () => {
       op: "deleted",
     });
 
+    flush();
     expect(artifactWasDeleted("art-del")).toBe(true);
     expect(visualArtifactSrcSync("sess-1", "art-del")).toBeUndefined();
     expect(revokeSpy).toHaveBeenCalledWith("blob:test/deleted");

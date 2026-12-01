@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { cleanup, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityEvent, Message } from "../../api/types.ts";
@@ -98,7 +99,8 @@ describe("parked command presentation", () => {
     const store = mountActivity([call]);
     expect(screen.getByRole("status").textContent).toBe("Waiting for a command to finish...");
     store.actions.upsertMessage(parkedResult());
-    vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
+    flush();
+    flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
     expect(screen.getByRole("status").textContent).toBe("Waiting · sleep 120...");
   });
 
@@ -137,7 +139,8 @@ describe("parked command presentation", () => {
       ...park, activity_id: "other-running", kind: "running_tool", tool_name: "read",
       tool_call_id: "other-call", wait_triggers: undefined, started_at: "2026-10-28T00:00:00Z",
     });
-    vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
+    flush();
+    flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
     expect(screen.getByRole("status").textContent).toBe("Reading · README.md...");
   });
 
@@ -160,14 +163,17 @@ describe("parked command presentation", () => {
       ...park, activity_id: "running", kind: "running_tool", tool_call_id: "resumed-call", wait_triggers: undefined,
       started_at: "2026-10-28T00:02:00Z",
     });
-    vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
+    flush();
+    flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
     expect(screen.getByRole("status").textContent).toBe("Running command · printf done...");
   });
 
   it("removes an interrupted wait while its historical parked result remains", async () => {
     const store = mountActivity();
     store.actions.setActivity({ ...park, status: "done" });
+    flush();
     await Promise.resolve();
+    flush();
     expect(screen.queryByTestId("thinking-indicator")).toBeNull();
   });
 
@@ -258,7 +264,8 @@ describe("parked command presentation", () => {
       },
     );
     expect(ok).toBe(true);
-    vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
+    flush();
+    flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
     expect(buildIndex).toHaveBeenCalledOnce();
     buildIndex.mockRestore();
     expect(screen.getByRole("status").textContent).toBe("Waiting · sleep 120...");
@@ -282,7 +289,8 @@ describe("parked command presentation", () => {
     expect(store.actions.upsertMessage({
       ...call, id: "live", ord: size + 4, seq: size + 4, tool_calls: [], content: "Live reply",
     })).toBe(true);
-    vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
+    flush();
+    flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
     expect(lookup).toHaveBeenCalledOnce();
     expect(buildIndex).toHaveBeenCalledOnce();
     const indexedRows = buildIndex.mock.lastCall?.[0].map(row => row.id);
@@ -322,7 +330,8 @@ describe("parked command presentation", () => {
       wait_triggers: undefined,
       status: "active",
     });
-    vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
+    flush();
+    flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
     expect(screen.getByRole("status").textContent).toBe("Reading · main.go...");
 
     // Append initial incomplete result, then replace that same array slot in place with completed.
@@ -361,11 +370,14 @@ describe("parked command presentation", () => {
         outcome: "completed",
       },
     });
-    vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
+    flush();
+    flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
     expect(screen.getByRole("status").textContent).toBe("Preparing context...");
 
     store.actions.setActivity({ ...park, activity_id: "bg", kind: "preparing_context", status: "done" });
+    flush();
     await Promise.resolve();
+    flush();
     expect(screen.queryByTestId("thinking-indicator")).toBeNull();
   });
 });
@@ -390,6 +402,7 @@ describe("terminal background command wait delivery presentation", () => {
       wait_delivery: "waiting", wait_triggers: ["process_done"], wait_handles: [INCIDENT_HANDLE],
     };
     appStore.actions.setActivity(waitAct);
+    flush();
 
     const spans = () => [...container.querySelectorAll<HTMLElement>("[data-testid='activity-span-card']")];
     expect(spans()).toHaveLength(2);
@@ -398,8 +411,8 @@ describe("terminal background command wait delivery presentation", () => {
     expect(waitSpan!.getAttribute("data-status")).toBe("running");
     expect(screen.getByTestId("thinking-indicator").textContent).toBe("Waiting for a command to finish...");
 
-    openSpanCardIfClosed(cmdSpan!);
-    openSpanCardIfClosed(waitSpan!);
+    flush(() => openSpanCardIfClosed(cmdSpan!));
+    flush(() => openSpanCardIfClosed(waitSpan!));
     const cmdRow = cmdSpan!.querySelector<HTMLElement>("[data-tool-call-id='cmd-34']")!;
     const waitRowBefore = waitSpan!.querySelector<HTMLElement>("[data-tool-call-id='wait-35']")!;
     expect(cmdRow.getAttribute("data-status")).toBe("running");
@@ -419,6 +432,7 @@ describe("terminal background command wait delivery presentation", () => {
     });
 
     appStore.actions.setActivity({ ...waitAct, wait_delivery: "report_pending" });
+    flush();
     expect(cmdSpan!.getAttribute("data-status")).toBe("done");
     expect(cmdRow.getAttribute("data-status")).toBe("done");
     expect(screen.getByTestId("thinking-indicator").textContent).toBe(`${TERMINAL_WAIT_DELIVERY_LABEL}...`);
@@ -438,6 +452,7 @@ describe("terminal background command wait delivery presentation", () => {
       indexing: { root_id: "r1", root_label: "web_app", directories_visited: 214, credential_files_read: 3 },
     };
     appStore.actions.setActivity(credAct);
+    flush();
     expect(screen.getByTestId("thinking-indicator").textContent)
       .toBe("Checking credential files in web_app · 214 folders · 3 files...");
     expect(waitSpan!.getAttribute("data-status")).toBe("running");
@@ -445,18 +460,24 @@ describe("terminal background command wait delivery presentation", () => {
       .toBe("Checking credential files in web_app · 214 folders · 3 files");
 
     appStore.actions.setActivity({ ...credAct, status: "done" });
+    flush();
     expect(screen.getByTestId("thinking-indicator").textContent).toBe(`${TERMINAL_WAIT_DELIVERY_LABEL}...`);
     expect(waitSpan!.querySelector(".den-activity-span-name")?.textContent).toBe(TERMINAL_WAIT_DELIVERY_LABEL);
 
     // Deliver benign wait result and settle session activity.
     appStore.actions.upsertMessage(waitSettledResult("wait-35"));
     appStore.actions.setActivity({ ...waitAct, status: "done" });
+    flush();
     appStore.actions.setCurrentSession({ ...appStore.state.currentSession!, status: "idle" });
+    flush();
 
     expect(waitSpan!.getAttribute("data-status")).toBe("done");
     expect(screen.queryByTestId("thinking-indicator")?.textContent ?? "").not.toContain(TERMINAL_WAIT_DELIVERY_LABEL);
-    vi.advanceTimersByTime(COMPOSER_STATUS_HIDE_SETTLE_MS);
+    flush();
+    flush(() => vi.advanceTimersByTime(COMPOSER_STATUS_HIDE_SETTLE_MS));
+    flush();
     await Promise.resolve();
+    flush();
     expect(screen.queryByTestId("thinking-indicator")).toBeNull();
     expect(waitSpan!.querySelector(":scope > .den-transcript-disclosure-header")?.getAttribute("aria-label"))
       .toContain(", done,");
@@ -493,7 +514,8 @@ describe("terminal background command wait delivery presentation", () => {
       termination_reason: "exited",
     });
     expect(screen.getByTestId("thinking-indicator").textContent).not.toContain(TERMINAL_WAIT_DELIVERY_LABEL);
-    vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
+    flush();
+    flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
     expect(screen.getByTestId("thinking-indicator").textContent).toBe("Thinking...");
     const firstSpan = container.querySelector<HTMLElement>("[data-testid='activity-span-card']")!;
     expect(firstSpan.getAttribute("data-status")).toBe("done");
@@ -506,6 +528,7 @@ describe("terminal background command wait delivery presentation", () => {
       wait_delivery: "report_pending", wait_triggers: ["process_done"], wait_handles: [INCIDENT_HANDLE],
     };
     appStore.actions.setActivity(waitAct);
+    flush();
     const spans = [...container.querySelectorAll<HTMLElement>("[data-testid='activity-span-card']")];
     const activeWaitSpan = spans[spans.length - 1]!;
     expect(activeWaitSpan.getAttribute("data-status")).toBe("running");
@@ -523,6 +546,7 @@ describe("terminal background command wait delivery presentation", () => {
 
     appStore.actions.upsertMessage(waitSettledResult("wait-after-exit", 6));
     appStore.actions.setActivity({ ...waitAct, status: "done" });
+    flush();
     expect(activeWaitSpan.getAttribute("data-status")).toBe("done");
     expect(screen.getByTestId("thinking-indicator").textContent).toBe("Thinking...");
 
@@ -550,7 +574,8 @@ describe("terminal background command wait delivery presentation", () => {
       exit_code: 0,
     });
     expect(screen.getByTestId("thinking-indicator").textContent).not.toContain(TERMINAL_WAIT_DELIVERY_LABEL);
-    vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS);
+    flush();
+    flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
     expect(screen.getByTestId("thinking-indicator").textContent).toBe("Waiting...");
     appStore.actions.upsertMessage({
       ...waitSettledResult("wait-foreign", 9),
@@ -575,10 +600,11 @@ describe("terminal background command wait delivery presentation", () => {
       ...waitSettledResult("wait-instant", 11),
       tool_result: { ...waitSettledResult("wait-instant", 11).tool_result!, assistant_message_id: "assistant-instant" },
     });
+    flush();
     const finalSpans = [...container.querySelectorAll<HTMLElement>("[data-testid='activity-span-card']")];
     const instantSpan = finalSpans[finalSpans.length - 1]!;
     expect(instantSpan.getAttribute("data-status")).toBe("done");
-    openSpanCardIfClosed(instantSpan);
+    flush(() => openSpanCardIfClosed(instantSpan));
     expect(instantSpan.querySelector("[data-tool-call-id='wait-instant']")?.getAttribute("data-status")).toBe("done");
   });
 });

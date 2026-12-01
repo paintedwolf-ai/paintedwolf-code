@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 // @vitest-environment jsdom
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -105,6 +106,7 @@ describe("ProjectRunningView", () => {
       revision: 1,
       processes: [],
     });
+    flush();
 
     const onOpenSession = vi.fn();
     render(() => (
@@ -136,6 +138,7 @@ describe("ProjectRunningView", () => {
         session_title: "UI work",
       }),
     });
+    flush();
 
     expect(screen.queryByTestId("project-running-empty")).toBeNull();
     expect(
@@ -160,6 +163,7 @@ describe("ProjectRunningView", () => {
     patchProjectBackgroundSession("proj_1", "sess_1", {
       session_archived: true,
     });
+    flush();
     expect(
       screen.getByTestId("project-running-group-archived-sess_1").textContent,
     ).toBe("Archived");
@@ -173,6 +177,7 @@ describe("ProjectRunningView", () => {
       title: "Design system server",
       archived: false,
     });
+    flush();
     expect(
       screen.getByTestId("project-running-group-title-sess_1").textContent,
     ).toBe("Design system server");
@@ -182,6 +187,7 @@ describe("ProjectRunningView", () => {
 
     // Open chat button invokes onOpenSession.
     fireEvent.click(screen.getByTestId("project-running-open-chat-bg_1"));
+    flush();
     expect(onOpenSession).toHaveBeenCalledWith("sess_1");
   });
 
@@ -194,6 +200,7 @@ describe("ProjectRunningView", () => {
         makeProcess({ process_id: "bg_1", command: "npm run watch" }),
       ],
     });
+    flush();
 
     let resolveStop!: (res: BackgroundProcessStopResult) => void;
     const client = stubClient({
@@ -225,6 +232,7 @@ describe("ProjectRunningView", () => {
     expect((stopBtn as HTMLButtonElement).disabled).toBe(false);
 
     fireEvent.click(stopBtn);
+    flush();
 
     expect(client.stopProjectBackgroundProcess).toHaveBeenCalledWith(
       "proj_1",
@@ -265,6 +273,7 @@ describe("ProjectRunningView", () => {
         termination_reason: "stopped_by_user",
       }),
     });
+    flush();
 
     await waitFor(() => {
       expect(screen.queryByTestId("project-running-row-bg_1")).toBeNull();
@@ -276,6 +285,7 @@ describe("ProjectRunningView", () => {
     expect(screen.queryByTestId("project-running-ended-list")).toBeNull();
 
     fireEvent.click(endedToggle);
+    flush();
     expect(endedToggle.getAttribute("aria-expanded")).toBe("true");
     expect(
       screen.getByTestId("project-running-ended-reason-bg_1").textContent,
@@ -291,6 +301,7 @@ describe("ProjectRunningView", () => {
         makeProcess({ process_id: "bg_1", command: "python -m http.server" }),
       ],
     });
+    flush();
 
     const stopFn = vi
       .fn<() => Promise<BackgroundProcessStopResult>>()
@@ -323,6 +334,7 @@ describe("ProjectRunningView", () => {
       name: "Stop python -m http.server",
     });
     fireEvent.click(stopBtn);
+    flush();
 
     await waitFor(() => {
       expect(
@@ -334,6 +346,7 @@ describe("ProjectRunningView", () => {
 
     // Retry clears the error and enters pending-stop state.
     fireEvent.click(stopBtn);
+    flush();
     expect(stopFn).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId("project-running-stop-error-bg_1")).toBeNull();
     expect(stopBtn.textContent).toBe("Stopping…");
@@ -343,12 +356,14 @@ describe("ProjectRunningView", () => {
     const appStore = createAppStore();
     appStore.actions.setSidecarStatus("connected");
     applyProjectBackgroundSnapshot("proj_1", { revision: 1, processes: [makeProcess()] });
+    flush();
     render(() => <ProjectRunningView projectId="proj_1" appStore={appStore} onOpenSession={() => undefined} />);
     const control = screen.getByTestId("project-running-open-chat-bg_1");
     control.focus();
     for (let revision = 2; revision <= 8; revision += 1) {
       const command = `watch revision ${revision}`;
       applyProjectBackgroundSnapshot("proj_1", { revision, processes: [makeProcess({ command })] });
+      flush();
       expect(screen.getByTestId("project-running-command-bg_1").textContent).toBe(command);
       expect(screen.getByTestId("project-running-open-chat-bg_1")).toBe(control);
       expect(document.activeElement).toBe(control);

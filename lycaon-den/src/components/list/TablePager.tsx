@@ -86,12 +86,11 @@ export function TablePager(props: Props) {
   return (
     <Show when={visible()}>
       <div
-        class={`den-table-pager ${props.class ?? ""}`}
-        classList={{ "den-table-pager-compact": props.compact }}
+        class={[`den-table-pager ${props.class ?? ""}`, { "den-table-pager-compact": props.compact }]}
         data-testid={testId()}
         role="navigation"
         aria-label={props.ariaLabel ?? "Table pagination"}
-        aria-busy={props.loading ? true : undefined}
+        aria-busy={props.loading ? "true" : undefined}
       >
         <StableLabel
           class="den-table-pager-range"

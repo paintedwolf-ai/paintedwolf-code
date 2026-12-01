@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   clampColumnWidth,
   columnFirstDirection,
@@ -54,11 +54,10 @@ export function ListColumnHeader<T>(props: ListColumnHeaderProps<T>) {
       <For each={props.columns}>
         {(col, index) => (
           <div
-            class="den-list-header__cell"
-            classList={{
+            class={["den-list-header__cell", {
               "den-list-header__cell--end": col.align === "end",
               "den-list-header__cell--sorted": props.sort?.key === col.key,
-            }}
+            }]}
             role="columnheader"
             aria-sort={columnSortable(col) ? sortAriaValue(props.sort, col.key) : undefined}
             data-column={col.key}

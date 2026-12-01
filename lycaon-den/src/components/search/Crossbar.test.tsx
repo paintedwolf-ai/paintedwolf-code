@@ -1,6 +1,6 @@
 import { applySourceChangesEvent } from "../../files/source/source-events.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { Crossbar } from "./Crossbar.tsx";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -109,6 +109,7 @@ describe("Crossbar", () => {
     render(() => <Crossbar open={open()} originProjectId="p1" initialMode="files"
       onClose={() => setOpen(false)} onEscalate={vi.fn()} onNavigateHit={vi.fn()} />);
     fireEvent.input(screen.getByTestId("crossbar-input"), { target: { value: "ts" } });
+    flush();
     await vi.advanceTimersByTimeAsync(280);
     expect(screen.getAllByTestId("crossbar-inventory-file")).toHaveLength(1);
     expect(screen.getByTestId("crossbar-coverage").textContent).toBe("Results may be incomplete. Still indexing…");
@@ -118,6 +119,7 @@ describe("Crossbar", () => {
     expect(searchProjectSource.mock.calls.map(call => call[1])).toEqual(["ts", "ts"]);
     const signal = searchProjectSource.mock.calls[1]?.[2]?.signal;
     setOpen(false);
+    flush();
     expect(signal).toMatchObject({ aborted: true });
     await vi.advanceTimersByTimeAsync(10000);
     expect(searchProjectSource).toHaveBeenCalledTimes(2);
@@ -208,8 +210,10 @@ describe("Crossbar", () => {
     render(() => <Crossbar open originProjectId="p1"
       onClose={vi.fn()} onEscalate={vi.fn()} onNavigateHit={vi.fn()} />);
     fireEvent.input(screen.getByTestId("crossbar-input"), { target: { value: "#" } });
+    flush();
     await screen.findByTestId("crossbar-hit-status");
     fireEvent.click(screen.getByTestId("crossbar-mode-code"));
+    flush();
     expect((screen.getByTestId("crossbar-input") as HTMLInputElement).value).toBe("");
     expect(search).not.toHaveBeenCalled();
   });
@@ -221,9 +225,11 @@ describe("Crossbar", () => {
       onClose={vi.fn()} onEscalate={vi.fn()} onNavigateHit={vi.fn()} />);
     const input = screen.getByTestId("crossbar-input") as HTMLInputElement;
     fireEvent.input(input, { target: { value: ">settings" } });
+    flush();
     expect(screen.getByTestId("crossbar-mode-actions").getAttribute("aria-selected")).toBe("true");
     expect(screen.queryAllByTestId(/^crossbar-action-/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByTestId("crossbar-mode-everything"));
+    flush();
     expect(input.value).toBe("settings");
     expect(screen.getByTestId("crossbar-mode-everything").getAttribute("aria-selected")).toBe("true");
   });
@@ -299,13 +305,16 @@ describe("Crossbar", () => {
         onClose={vi.fn()} onEscalate={vi.fn()} onNavigateHit={vi.fn()} />);
       const input = screen.getByTestId("crossbar-input");
       fireEvent.input(input, { target: { value: path } });
+      flush();
       const rows = await screen.findAllByTestId("crossbar-inventory-file");
       expect(rows.map((row) => row.textContent)).toEqual([
         expect.stringContaining("@Primary"),
         expect.stringContaining("@Second folder"),
       ]);
       fireEvent.keyDown(input, { key: "ArrowDown" });
+      flush();
       fireEvent.keyDown(input, { key: "Enter" });
+      flush();
       await waitFor(() => expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
         projectId: "p1", rootId: "secondary-root", path,
       })));
@@ -321,10 +330,12 @@ describe("Crossbar", () => {
     render(() => <Crossbar open={open()} originProjectId={null} onClose={() => setOpen(false)} onEscalate={vi.fn()} onNavigateHit={vi.fn()} />);
     const input = screen.getByTestId("crossbar-input");
     fireEvent.input(input, { target: { value: "first" } });
+    flush();
     await vi.advanceTimersByTimeAsync(280);
     expect(search).toHaveBeenCalledTimes(1);
     const firstSignal = search.mock.calls[0]?.[3];
     fireEvent.input(input, { target: { value: "second" } });
+    flush();
     expect(firstSignal).toMatchObject({ aborted: true });
     await vi.advanceTimersByTimeAsync(280);
     expect(search).toHaveBeenCalledTimes(2);
@@ -333,6 +344,7 @@ describe("Crossbar", () => {
     expect(search.mock.calls[2]?.[0]).toBe("second");
     const activeSignal = search.mock.calls[2]?.[3];
     setOpen(false);
+    flush();
     expect(activeSignal).toMatchObject({ aborted: true });
     await vi.advanceTimersByTimeAsync(30_000);
     expect(search).toHaveBeenCalledTimes(3);
@@ -415,11 +427,13 @@ describe("Crossbar", () => {
     ));
     const input = screen.getByTestId("crossbar-input");
     fireEvent.input(input, { target: { value: "ship" } });
+    flush();
     expect(screen.queryByTestId("crossbar-searching")).toBeNull();
     await vi.advanceTimersByTimeAsync(350);
     expect(searchContributionSource).not.toHaveBeenCalled();
 
     fireEvent.input(input, { target: { value: "issues: sh" } });
+    flush();
     expect(screen.queryByTestId("crossbar-searching")).toBeNull();
     await vi.advanceTimersByTimeAsync(280);
     expect(searchContributionSource).toHaveBeenCalledOnce();
@@ -433,9 +447,11 @@ describe("Crossbar", () => {
     expect(screen.getAllByRole("tab", { selected: true }).map((tab) => tab.textContent)).toEqual(["Issues"]);
     for (const label of ["Everything", "Actions", "Messages", "Files", "Code", "Evidence"]) {
       fireEvent.click(screen.getByRole("tab", { name: label }));
+      flush();
       expect(screen.getAllByRole("tab", { selected: true }).map((tab) => tab.textContent)).toEqual([label]);
       expect((input as HTMLInputElement).value).toBe("sh");
       fireEvent.click(screen.getByRole("tab", { name: "Issues" }));
+      flush();
       expect((input as HTMLInputElement).value).toBe("issues: sh");
       expect(screen.getAllByRole("tab", { selected: true }).map((tab) => tab.textContent)).toEqual(["Issues"]);
     }
@@ -464,10 +480,12 @@ describe("Crossbar", () => {
     fireEvent.input(screen.getByTestId("crossbar-input"), {
       target: { value: "settings" },
     });
+    flush();
     const settingsRow = screen.getByTestId(
       `crossbar-action-${stockId("settings-open")}`,
     );
     fireEvent.click(settingsRow);
+    flush();
     expect(settings).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
   });
@@ -493,9 +511,11 @@ describe("Crossbar", () => {
     fireEvent.input(screen.getByTestId("crossbar-input"), {
       target: { value: "settings" },
     });
+    flush();
     fireEvent.click(
       screen.getByTestId(`crossbar-action-${stockId("settings-open")}`),
     );
+    flush();
     expect(closedWhenHandlerRan).toBe(true);
   });
 
@@ -512,10 +532,12 @@ describe("Crossbar", () => {
     ));
 
     fireEvent.click(screen.getByTestId("crossbar-mode-actions"));
+    flush();
     expect(
       screen.getByTestId("crossbar-mode-actions").getAttribute("aria-selected"),
     ).toBe("true");
     fireEvent.click(screen.getByTestId("crossbar-mode-evidence"));
+    flush();
     expect(
       screen.getByTestId("crossbar-mode-evidence").getAttribute("aria-selected"),
     ).toBe("true");
@@ -548,6 +570,7 @@ describe("Crossbar", () => {
       code: "KeyJ",
       metaKey: true,
     });
+    flush();
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
 
     expect(
@@ -561,6 +584,7 @@ describe("Crossbar", () => {
       code: "Digit5",
       metaKey: true,
     });
+    flush();
     expect(
       screen
         .getByTestId("crossbar-mode-symbols")
@@ -571,6 +595,7 @@ describe("Crossbar", () => {
       code: "Digit7",
       metaKey: true,
     });
+    flush();
     expect(
       screen
         .getByTestId("crossbar-mode-evidence")
@@ -628,13 +653,15 @@ describe("Crossbar", () => {
       expect(document.activeElement).toBe(screen.getByTestId("crossbar-input"));
     });
     fireEvent.click(screen.getByTestId("crossbar-backdrop"));
-    expect(document.activeElement).toBe(opener);
+    flush();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
 
     setOpen(true);
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByTestId("crossbar-input"));
     });
     fireEvent.click(screen.getByTestId("crossbar-escalate"));
+    flush();
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByTestId("search-destination"));
     });
@@ -656,6 +683,7 @@ describe("Crossbar", () => {
     const recent = screen.getByTestId("crossbar-recent");
     expect(recent.textContent).toContain("kind:code auth");
     fireEvent.click(recent);
+    flush();
     expect(
       (screen.getByTestId("crossbar-input") as HTMLInputElement).value,
     ).toBe("kind:code auth");
@@ -677,9 +705,11 @@ describe("Crossbar", () => {
     fireEvent.input(screen.getByTestId("crossbar-input"), {
       target: { value: "settings" },
     });
+    flush();
     fireEvent.click(
       screen.getByTestId(`crossbar-action-${stockId("settings-open")}`),
     );
+    flush();
     expect(listRecentActionIds()).toEqual([stockId("settings-open")]);
   });
 
@@ -767,30 +797,36 @@ describe("Crossbar", () => {
     ).toBe(true);
 
     fireEvent.keyDown(input, { key: "ArrowDown", code: "ArrowDown" });
+    flush();
     expect(
       rows[1]?.classList.contains("den-crossbar__row--active"),
     ).toBe(true);
 
     fireEvent.keyDown(input, { key: "ArrowDown", code: "ArrowDown" });
+    flush();
     expect(
       rows[2]?.classList.contains("den-crossbar__row--active"),
     ).toBe(true);
     // Enter opens the row the highlight is on.
     fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+    flush();
     expect(onNavigateTarget).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: "p3" }));
 
     fireEvent.keyDown(input, { key: "ArrowUp", code: "ArrowUp" });
+    flush();
     expect(
       rows[1]?.classList.contains("den-crossbar__row--active"),
     ).toBe(true);
 
     fireEvent.input(input, { target: { value: "target t" } });
+    flush();
     const filteredRows = screen.getAllByTestId("crossbar-goto");
     expect(
       filteredRows[0]?.classList.contains("den-crossbar__row--active"),
     ).toBe(true);
 
     fireEvent.keyDown(input, { key: "ArrowDown", code: "ArrowDown" });
+    flush();
     expect(
       filteredRows[1]?.classList.contains("den-crossbar__row--active"),
     ).toBe(true);

@@ -19,7 +19,7 @@ import {
   startupCompanionPref,
 } from "../../shell/workspace-layout.ts";
 import { includedProvider, publishedTier } from "../../test/local-generation-fixture.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { providerModel } from "../../test/provider-fixtures.ts";
 import { stageLabelFor } from "../stage/stage-registry.tsx";
 import { ONBOARDING_LAYOUT_COPY } from "./onboarding-layout-copy.ts";
@@ -111,9 +111,14 @@ function mockClient(overrides: Partial<LycaonClient> = {}): LycaonClient {
   } as never;
 }
 
+function click(element: HTMLElement) {
+  fireEvent.click(element);
+  flush();
+}
+
 async function advanceToLayout(): Promise<void> {
-  fireEvent.click(screen.getByRole("radio", {name: "Use no local model"}));
-  fireEvent.click(screen.getByRole("button", { name: "Continue without a local model" }));
+  click(screen.getByRole("radio", {name: "Use no local model"}));
+  click(screen.getByRole("button", { name: "Continue without a local model" }));
   await waitFor(() => {
     expect(screen.getByTestId("onboarding-layout")).toBeTruthy();
   });
@@ -121,7 +126,7 @@ async function advanceToLayout(): Promise<void> {
 
 async function advanceToWelcome(): Promise<void> {
   await advanceToLayout();
-  fireEvent.click(screen.getByTestId("onboarding-layout-continue"));
+  click(screen.getByTestId("onboarding-layout-continue"));
   await waitFor(() => {
     expect(screen.getByTestId("onboarding-welcome")).toBeTruthy();
   });
@@ -161,7 +166,7 @@ describe("Local model setup", () => {
     await advanceToWelcome();
     expect(screen.getByTestId("onboarding-welcome-settings-teach").textContent).toContain("AI providers");
     expect(client.testProvider).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("onboarding-welcome-dismiss"));
+    click(screen.getByTestId("onboarding-welcome-dismiss"));
     expect(completeFirstRunSetup).toHaveBeenCalledOnce();
   });
 
@@ -185,7 +190,7 @@ describe("Local model setup", () => {
     expect(await screen.findByTestId("onboarding-layout")).toBeTruthy();
     expect(screen.getByTestId("onboarding-progress").textContent).toBe("1 / 2");
     expect(screen.queryByTestId("onboarding-layout-back")).toBeNull();
-    fireEvent.click(screen.getByTestId("onboarding-layout-continue"));
+    click(screen.getByTestId("onboarding-layout-continue"));
     expect(screen.getByTestId("onboarding-progress").textContent).toBe("2 / 2");
     expect(completeModelStep).toHaveBeenCalledOnce();
   });
@@ -194,9 +199,9 @@ describe("Local model setup", () => {
     const store = createSettingsStore();
     const client = mockClient({listProviders:vi.fn().mockRejectedValue(new Error("Host offline"))});
     render(() => <OnboardingGate client={client} settingsStore={store} settingsChecked={true} />);
-    fireEvent.click(screen.getByRole("button", {name: "Check again"}));
+    click(screen.getByRole("button", {name: "Check again"}));
     expect(await screen.findByText("Host offline")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", {name: "Continue without configuring a model"}));
+    click(screen.getByRole("button", {name: "Continue without configuring a model"}));
     expect(await screen.findByTestId("onboarding-layout")).toBeTruthy();
     expect(client.deleteLocalModel).not.toHaveBeenCalled();
     expect(client.selectLocalModel).not.toHaveBeenCalled();
@@ -213,11 +218,11 @@ describe("Local model setup", () => {
       state: "idle", recovery_action: "none",
       available_models: [{...publishedTier, download_available: false}],
     })]);
-    expect(screen.getByTestId("onboarding-progress").textContent).toBe("1 / 2");
+    expect((await screen.findByTestId("onboarding-progress")).textContent).toBe("1 / 2");
     expect(screen.queryByTestId("onboarding-layout-back")).toBeNull();
-    fireEvent.click(screen.getByTestId("onboarding-layout-continue"));
+    click(screen.getByTestId("onboarding-layout-continue"));
     expect(screen.getByTestId("onboarding-welcome").textContent).toContain("AI providers");
-    fireEvent.click(screen.getByTestId("onboarding-welcome-dismiss"));
+    click(screen.getByTestId("onboarding-welcome-dismiss"));
     expect(completeFirstRunSetup).toHaveBeenCalledOnce();
     expect(completeModelStep).not.toHaveBeenCalled();
     expect(client.deleteLocalModel).not.toHaveBeenCalled();
@@ -250,8 +255,8 @@ describe("Local model setup", () => {
     firstRunComplete = true;
     render(() => <OnboardingGate client={mockClient()} settingsStore={createSettingsStore({providers: [normalProvider]})} settingsChecked={true} />);
     expect(screen.getByTestId("onboarding-progress").textContent).toBe("1 / 1");
-    fireEvent.click(screen.getByRole("radio", {name: "Use no local model"}));
-    fireEvent.click(screen.getByRole("button", {name: "Continue without a local model"}));
+    click(screen.getByRole("radio", {name: "Use no local model"}));
+    click(screen.getByRole("button", {name: "Continue without a local model"}));
     await waitFor(() => expect(completeModelStep).toHaveBeenCalledOnce());
     expect(completeFirstRunSetup).not.toHaveBeenCalled();
   });
@@ -338,7 +343,7 @@ describe("Setup navigation and accessibility", () => {
     expect(dock.querySelector(".den-shell-dock-link-active")?.textContent).toContain(
       "Settings",
     );
-    fireEvent.click(getByTestId("settings-nav-approvals"));
+    click(getByTestId("settings-nav-approvals"));
     expect(providers.classList.contains("den-shell-nav-sub-link-active")).toBe(
       true,
     );
@@ -363,14 +368,14 @@ describe("Setup navigation and accessibility", () => {
     ));
     await advanceToWelcome();
     expect(queryByTestId("onboarding-welcome-skip")).toBeNull();
-    fireEvent.click(getByTestId("onboarding-welcome-back"));
+    click(getByTestId("onboarding-welcome-back"));
     await waitFor(() => {
       expect(getByTestId("onboarding-layout")).toBeTruthy();
     });
     expect(queryByTestId("onboarding-welcome")).toBeNull();
     expect(queryByTestId("onboarding-layout-skip")).toBeNull();
 
-    fireEvent.click(getByTestId("onboarding-layout-back"));
+    click(getByTestId("onboarding-layout-back"));
     await waitFor(() => {
       expect(getByTestId("onboarding-local-model")).toBeTruthy();
     });
@@ -403,8 +408,8 @@ describe("Setup navigation and accessibility", () => {
         settingsChecked={true}
       />
     ));
-    fireEvent.click(screen.getByRole("radio", {name: "Use no local model"}));
-    fireEvent.click(screen.getByRole("button", {name: "Continue without a local model"}));
+    click(screen.getByRole("radio", {name: "Use no local model"}));
+    click(screen.getByRole("button", {name: "Continue without a local model"}));
     expect(await screen.findByTestId("onboarding-layout")).toBeTruthy();
     pressEscape();
     await waitFor(() => {
@@ -503,7 +508,7 @@ describe("OnboardingGate starting layout page", () => {
 
   it("writes Open at launch as soon as a card is picked", async () => {
     const { getByTestId } = await renderAtLayout();
-    fireEvent.click(radio("onboarding-layout-split-radio"));
+    click(radio("onboarding-layout-split-radio"));
     await waitFor(() => {
       expect(startupCompanionPref()).toBe("files");
     });
@@ -512,7 +517,7 @@ describe("OnboardingGate starting layout page", () => {
       ONBOARDING_LAYOUT_COPY.splitName(stageLabelFor("files")),
     );
 
-    fireEvent.click(radio("onboarding-layout-chat-radio"));
+    click(radio("onboarding-layout-chat-radio"));
     await waitFor(() => {
       expect(startupCompanionPref()).toBeNull();
     });
@@ -545,7 +550,7 @@ describe("OnboardingGate starting layout page", () => {
     expect(getByTestId("onboarding-layout-split").textContent).toContain(
       ONBOARDING_LAYOUT_COPY.splitName(stageLabelFor("search")),
     );
-    fireEvent.click(radio("onboarding-layout-split-radio"));
+    click(radio("onboarding-layout-split-radio"));
     expect(startupCompanionPref()).toBe("search");
   });
 

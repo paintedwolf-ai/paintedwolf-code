@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createEffect, createRoot, createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal, flush } from "solid-js";
 import { applyProductTextScale, applyTextScale, resetTextScaleForTests } from "../../../platform/desktop/accessibility-text-size.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTranscriptGeometry } from "./transcript-geometry.ts";
@@ -29,6 +29,7 @@ function fixture() {
     disposals.push(dispose);
     return createTranscriptGeometry({ viewport: () => null, root: () => root, enabled: () => true });
   });
+  flush();
   return { root, geometry };
 }
 describe("transcript column geometry", () => {
@@ -39,20 +40,28 @@ describe("transcript column geometry", () => {
     const snapshots: { key?: string; body?: number }[] = [];
     createRoot((dispose) => {
       disposals.push(dispose);
-      createEffect(() => snapshots.push({ key: f.geometry.key(), body: f.geometry.metrics()?.bodyPx }));
+      createEffect(
+        () => ({ key: f.geometry.key(), body: f.geometry.metrics()?.bodyPx }),
+        (snapshot) => { snapshots.push(snapshot); },
+      );
     });
+    flush();
     const initial = f.geometry.key();
     applyTextScale(1.25);
     f.root.style.fontSize = "17.5px";
     expect(f.geometry.key()).toBe(initial);
+    flush();
     await Promise.resolve();
+    flush();
     expect(snapshots).toHaveLength(2);
     expect(snapshots[1]?.body).toBe(17.5);
     expect(snapshots[1]?.key).not.toBe(initial);
     applyProductTextScale(1.2);
     f.root.style.fontSize = "21px";
     expect(f.geometry.key()).toBe(snapshots[1]?.key);
+    flush();
     await Promise.resolve();
+    flush();
     expect(snapshots).toHaveLength(3);
     expect(snapshots[2]?.body).toBe(21);
     expect(snapshots[2]?.key).not.toBe(snapshots[1]?.key);
@@ -66,12 +75,17 @@ describe("transcript column geometry", () => {
       disposals.push(dispose);
       const geometry = createTranscriptGeometry({ viewport: () => null, root: () => undefined, enabled: () => true });
       geometry.attach({ queueMeasurement, forgetMeasurement, remeasureMounted: vi.fn() } as unknown as MeasuredTranscriptVirtualizer);
-      geometry.bindRow(row, () => item().index);
+      geometry.rowRef(() => item().index)(row);
     });
+    flush();
     expect(queueMeasurement).toHaveBeenCalledTimes(1);
-    for (let n = 0; n < 100; n++) setItem({ index: 4, size: 101 + n });
+    for (let n = 0; n < 100; n++) {
+      setItem({ index: 4, size: 101 + n });
+      flush();
+    }
     expect(queueMeasurement).toHaveBeenCalledTimes(1);
     setItem({ index: 5, size: 200 });
+    flush();
     expect(queueMeasurement).toHaveBeenCalledTimes(2);
     expect(row.dataset.index).toBe("5");
     disposals.pop()!();
@@ -81,6 +95,7 @@ describe("transcript column geometry", () => {
     const f = fixture();
     const style = vi.spyOn(window, "getComputedStyle");
     resize.listener!({ width: 600, height: 800 });
+    flush();
     const key = f.geometry.key();
     const reads = style.mock.calls.length;
     expect(reads).toBe(2);
@@ -88,18 +103,22 @@ describe("transcript column geometry", () => {
     expect(style).toHaveBeenCalledTimes(reads);
     expect(f.geometry.key()).toBe(key);
     resize.listener!({ width: 500, height: 1000 });
+    flush();
     expect(f.geometry.key()).not.toBe(key);
     expect(style).toHaveBeenCalledTimes(reads + 2);
   });
   it("retains content metrics for gap changes and refreshes them for interior spacing", () => {
     const f = fixture();
     resize.listener!({ width: 600, height: 800 });
+    flush();
     const metrics = f.geometry.metrics();
     const key = f.geometry.key();
     setTranscriptSpacing({ ...DEFAULT_TRANSCRIPT_SPACING, itemGap: 25 });
+    flush();
     expect(f.geometry.metrics()).toBe(metrics);
     expect(f.geometry.key()).toBe(key);
     setTranscriptSpacing({ ...DEFAULT_TRANSCRIPT_SPACING, paragraphGap: 1.5 });
+    flush();
     expect(f.geometry.metrics()).not.toBe(metrics);
     expect(f.geometry.metrics()?.spacing?.paragraphGap).toBe(1.5);
     expect(f.geometry.key()).not.toBe(key);

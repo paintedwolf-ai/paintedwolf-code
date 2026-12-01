@@ -1,5 +1,5 @@
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
-import { batch, For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, flush, onCleanup, untrack } from "solid-js";
 import { SessionModeSwitch } from "../chatview/SessionModeSwitch.tsx";
 import { ASK_INPUT_HINT } from "../chatview/session-mode-copy.ts";
 import { createHomeIdeaDraftMode } from "../../home/idea-draft-mode.ts";
@@ -132,7 +132,6 @@ export function HomeView(props: Props) {
     () => ideaMode.mode() === "ask" ? ASK_INPUT_HINT : IDEA_HINT,
     () => residentPresence() === "active" && !idea(),
   );
-  const clearIdeaModeIfEmpty = () => { if (!hasIdeaDraft()) ideaMode.clear(); };
   const [listPage, setListPage] = createSignal(0);
   const [listSortKey, setListSortKey] = createSignal<ProjectListSortKey>("updated");
   const [listSortDir, setListSortDir] = createSignal<ProjectListSortDir>("desc");
@@ -167,15 +166,15 @@ export function HomeView(props: Props) {
     setListPage(0);
   };
 
-  createEffect(() => {
-    if (props.section !== "all") {
+  createEffect(() => props.section === "all" ? rows() : null, (allRows) => {
+    if (!allRows) {
       setListPage(0);
       setSelected(new Set<string>());
       return;
     }
-    const pageCount = Math.max(1, Math.ceil(rows().length / ALL_PROJECTS_PAGE_SIZE));
-    if (listPage() > pageCount - 1) setListPage(Math.max(0, pageCount - 1));
-    const alive = new Set(rows().map((r) => r.id));
+    const pageCount = Math.max(1, Math.ceil(allRows.length / ALL_PROJECTS_PAGE_SIZE));
+    setListPage((page) => Math.min(page, pageCount - 1));
+    const alive = new Set(allRows.map((row) => row.id));
     setSelected((prev) => {
       let changed = false;
       const next = new Set<string>();
@@ -187,24 +186,17 @@ export function HomeView(props: Props) {
     });
   });
 
-  createEffect(() => {
-    const el = selectAllRef;
-    if (!el) return;
-    const some = pageSelectedCount() > 0;
-    el.indeterminate = some && !pageAllSelected();
-  });
+  createEffect(() => props.section === "all" && pageSelectedCount() > 0 && !pageAllSelected(), (partial) => {
+    if (selectAllRef) selectAllRef.indeterminate = partial;
+  }, { schedule: true });
 
   const boot = useSurfaceReveal({
     ready: () => isResolved(props.registry),
   });
   const bootAttrs = () => surfaceRevealDom(boot);
 
-  createEffect(() => {
-    idea();
-    // Re-measure after the stage becomes visible.
-    boot.ready();
-    autoGrowIdea(ideaRef);
-  });
+  // Re-measure after the stage becomes visible.
+  createEffect(() => [idea(), boot.ready()], () => autoGrowIdea(ideaRef), { schedule: true });
 
   // Serialized so a burst of drops sees the caps it actually lands against.
   let intakeQueue: Promise<void> = Promise.resolve();
@@ -217,37 +209,37 @@ export function HomeView(props: Props) {
   };
 
   const removeIdeaAttachment = (id: string) => {
-    setIdeaAttachments((prev) => {
-      const victim = prev.find((item) => item.id === id);
-      if (victim) revokeHomeIdeaAttachment(victim);
-      return prev.filter((item) => item.id !== id);
+    flush(() => {
+      setIdeaAttachments((prev) => {
+        const victim = prev.find((item) => item.id === id);
+        if (victim) revokeHomeIdeaAttachment(victim);
+        return prev.filter((item) => item.id !== id);
+      });
     });
-    clearIdeaModeIfEmpty();
+    if (!hasIdeaDraft()) ideaMode.clear();
   };
 
   const clearIdeaAttachments = composition.clearAttachments;
 
   // Home stays mounted while hidden; it takes window drops only while presented.
-  createEffect(() => {
-    if (residentPresence() === "idle") return;
-    onCleanup(registerChatDrop({
+  createEffect(residentPresence, (presence) => {
+    if (presence === "idle") return;
+    return registerChatDrop({
       htmlTarget: frameRef,
       onDragActive: (active) => setDragActive(active),
       onDrop: (event) => {
         setDragActive(false);
         appendDroppedItems(event.items);
       },
-    }));
+    });
+  }, { schedule: true });
+
+  createEffect(() => props.restoredComposition?.(), (saved) => {
+    void untrack(() => composition.restore(saved, ideaMode.select));
   });
 
-  createEffect(on(() => props.restoredComposition?.(), (saved) => {
-    void composition.restore(saved, ideaMode.select);
-  }));
-
-  onMount(() => {
-    onCleanup(() => {
-      for (const item of ideaAttachments()) revokeHomeIdeaAttachment(item);
-    });
+  onCleanup(() => {
+    for (const item of ideaAttachments()) revokeHomeIdeaAttachment(item);
   });
 
   // A rejected chip travels with the idea; the chat asks for it to be fixed.
@@ -257,13 +249,16 @@ export function HomeView(props: Props) {
 
   /** Hands the idea to its chat in the same reactive update that clears Home. */
   const submit = () => {
+    // Enter may follow an input or mode selection before Solid publishes it.
+    flush();
     const mode = ideaMode.mode();
     if (!mode || !canSubmit()) return;
-    batch(() => {
-      const frozen = composition.take();
-      props.onSubmitIdea({ ...frozen, text: frozen.text.trim(), mode });
+    const frozen = flush(() => {
+      const draft = composition.take();
       ideaMode.clear();
+      return draft;
     });
+    props.onSubmitIdea({ ...frozen, text: frozen.text.trim(), mode });
   };
 
   const deleteOne = (id: string) => {
@@ -319,12 +314,11 @@ export function HomeView(props: Props) {
   return (
     <section
       ref={frameRef}
-      class="home-view-frame"
-      classList={bootAttrs().classList}
+      class={["home-view-frame", bootAttrs().classList]}
       data-boot={bootAttrs()["data-boot"]}
       data-testid="home-view"
-      aria-busy={bootAttrs()["aria-busy"]}
-      aria-hidden={bootAttrs()["aria-hidden"]}
+      aria-busy={bootAttrs()["aria-busy"] ? "true" : "false"}
+      aria-hidden={bootAttrs()["aria-hidden"] ? "true" : "false"}
       inert={bootAttrs().inert}
     >
       <Show when={dragActive()}>
@@ -393,7 +387,7 @@ export function HomeView(props: Props) {
                 onInput={(e) => {
                   const cleared = Boolean(idea()) && !e.currentTarget.value;
                   setIdea(e.currentTarget.value);
-                  if (cleared) clearIdeaModeIfEmpty();
+                  if (cleared && ideaAttachments().length === 0) ideaMode.clear();
                   autoGrowIdea(e.currentTarget);
                 }}
                 onPaste={(e) => {
@@ -439,7 +433,7 @@ export function HomeView(props: Props) {
                 data-testid="home-idea-attach-clear"
                 onClick={() => {
                   clearIdeaAttachments();
-                  clearIdeaModeIfEmpty();
+                  if (!idea()) ideaMode.clear();
                 }}
               >
                 Clear all
@@ -454,8 +448,7 @@ export function HomeView(props: Props) {
               <For each={ideaAttachments()}>
                 {(att) => (
                   <li
-                    class="den-composer-chip"
-                    classList={{ "den-composer-chip--reject": att.kind === "reject" }}
+                    class={["den-composer-chip", { "den-composer-chip--reject": att.kind === "reject" }]}
                     data-testid="home-idea-attachment-chip"
                     data-kind={att.kind}
                     data-tip={
@@ -614,8 +607,7 @@ export function HomeView(props: Props) {
                 <span class="den-list-head-glyph" aria-hidden="true" />
                 <button
                   type="button"
-                  class="den-list-sort"
-                  classList={{ "den-list-sort--active": listSortKey() === "name" }}
+                  class={["den-list-sort", { "den-list-sort--active": listSortKey() === "name" }]}
                   aria-sort={
                     listSortKey() === "name"
                       ? listSortDir() === "asc"
@@ -633,8 +625,7 @@ export function HomeView(props: Props) {
                 </button>
                 <button
                   type="button"
-                  class="den-list-sort den-list-sort--activity"
-                  classList={{ "den-list-sort--active": listSortKey() === "updated" }}
+                  class={["den-list-sort den-list-sort--activity", { "den-list-sort--active": listSortKey() === "updated" }]}
                   aria-sort={
                     listSortKey() === "updated"
                       ? listSortDir() === "asc"

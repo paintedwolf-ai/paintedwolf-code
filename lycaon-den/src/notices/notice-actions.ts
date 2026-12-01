@@ -24,15 +24,16 @@ export type SessionPromptActions = {
   rewindAndRetry: () => void;
 };
 
-const [shellSinks, setShellSinks] = createSignal<ShellNoticeActionSinks | null>(null);
+let shellSinks: ShellNoticeActionSinks | null = null;
+const [actionRevision, setActionRevision] = createSignal(0);
+const notifyActionChange = () => setActionRevision(revision => revision + 1);
 
 /** Each session keeps a stack so an overlapping remount never drops the surviving registration. */
-const [sessionActions, setSessionActions] = createSignal<
-  ReadonlyMap<string, readonly SessionPromptActions[]>
->(new Map());
+const sessionActions = new Map<string, readonly SessionPromptActions[]>();
 
 export function setShellNoticeActionSinks(next: ShellNoticeActionSinks | null): void {
-  setShellSinks(next);
+  shellSinks = next;
+  notifyActionChange();
 }
 
 /** Registers one chat's prompt recovery handlers under its own session id. */
@@ -40,32 +41,27 @@ export function registerSessionPromptActions(
   sessionId: string,
   handlers: SessionPromptActions,
 ): () => void {
-  setSessionActions((prev) => {
-    const next = new Map(prev);
-    next.set(sessionId, [...(prev.get(sessionId) ?? []), handlers]);
-    return next;
-  });
+  sessionActions.set(sessionId, [...(sessionActions.get(sessionId) ?? []), handlers]);
+  notifyActionChange();
   return () => {
-    setSessionActions((prev) => {
-      const stack = prev.get(sessionId);
-      if (!stack?.includes(handlers)) return prev;
-      const next = new Map(prev);
-      const rest = stack.filter((h) => h !== handlers);
-      if (rest.length > 0) next.set(sessionId, rest);
-      else next.delete(sessionId);
-      return next;
-    });
+    const stack = sessionActions.get(sessionId);
+    if (!stack?.includes(handlers)) return;
+    const rest = stack.filter((h) => h !== handlers);
+    if (rest.length > 0) sessionActions.set(sessionId, rest);
+    else sessionActions.delete(sessionId);
+    notifyActionChange();
   };
 }
 
 export function resetNoticeActionSinksForTest(): void {
-  setShellSinks(null);
-  setSessionActions(new Map());
+  shellSinks = null;
+  sessionActions.clear();
+  notifyActionChange();
 }
 
 function promptActionsFor(scope: NoticeScope | undefined): SessionPromptActions | null {
   if (scope?.kind !== "session") return null;
-  const stack = sessionActions().get(scope.sessionId);
+  const stack = sessionActions.get(scope.sessionId);
   return stack?.[stack.length - 1] ?? null;
 }
 
@@ -86,7 +82,7 @@ function actionFor(
 ): NoticeActionButton | null {
   switch (kind) {
     case "open_ai_providers": {
-      const open = shellSinks()?.openAIProviders;
+      const open = shellSinks?.openAIProviders;
       return open
         ? { id: kind, label: "Open AI providers", variant: "secondary", run: open }
         : null;
@@ -136,6 +132,7 @@ export function noticeActions(notice: ActionableNotice): readonly NoticeActionBu
     return [];
   }
 
+  actionRevision();
   const result: NoticeActionButton[] = [];
   for (const a of notice.actions) {
     const kind = a.trim();

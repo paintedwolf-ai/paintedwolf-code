@@ -1,5 +1,5 @@
 import { assertNamedControl } from "../../test/controls.ts";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { GrantMenu } from "./GrantMenu.tsx";
@@ -26,6 +26,7 @@ describe("GrantMenu keyboard", () => {
     const face = screen.getByTestId("approval-grant-face");
     expect(face.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(face);
+    flush();
     expect(face.getAttribute("aria-expanded")).toBe("true");
     await waitFor(() => expect(focusedOffer()).toBe("a"));
 
@@ -34,10 +35,12 @@ describe("GrantMenu keyboard", () => {
     ];
     for (const [key, expected] of steps) {
       fireEvent.keyDown(document.activeElement!, { key });
+      flush();
       await waitFor(() => expect(focusedOffer()).toBe(expected));
     }
 
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    flush();
     expect(open()).toBe(false);
     expect(screen.queryByTestId("approval-grant-menu")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(face));
@@ -47,8 +50,10 @@ describe("GrantMenu keyboard", () => {
     const { open } = mountMenu({ face: { title: "Face" }, items: [{ id: "a", title: "A" }] });
     const face = screen.getByTestId("approval-grant-face");
     fireEvent.click(face);
+    flush();
     await waitFor(() => expect(focusedOffer()).toBe("a"));
     fireEvent.pointerDown(document.body);
+    flush();
     expect(open()).toBe(false);
     expect(document.activeElement).not.toBe(face);
   });
@@ -70,14 +75,17 @@ describe("GrantMenu face", () => {
   it("splits picking the face from opening the other items", () => {
     const { open, onPick } = mountMenu({ face: { id: "once", title: "Face" }, items: [{ id: "chat", title: "Chat" }] });
     fireEvent.click(screen.getByTestId("approval-grant-face"));
+    flush();
     expect(onPick).toHaveBeenCalledWith("once");
     expect(open()).toBe(false);
 
     const caret = screen.getByTestId("approval-grant-caret");
     fireEvent.click(caret);
+    flush();
     expect(open()).toBe(true);
     expect(caret.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(screen.getByTestId("approval-grant-menu").querySelector('[data-offer-id="chat"]')!);
+    flush();
     expect(onPick).toHaveBeenLastCalledWith("chat");
     expect(open()).toBe(false);
   });
@@ -95,6 +103,7 @@ describe("GrantMenu rows", () => {
       ],
     });
     setOpen(true);
+    flush();
     const list = screen.getByTestId("approval-grant-menu").querySelector(".den-approval-grant-list")!;
     const rows = [...list.children].map((row) =>
       row.getAttribute("data-offer-id") ??
@@ -112,6 +121,7 @@ describe("GrantMenu rows", () => {
       note: "menu note",
     });
     setOpen(true);
+    flush();
     const menu = screen.getByTestId("approval-grant-menu");
     const held = menu.querySelector<HTMLButtonElement>('[data-offer-id="held"]')!;
     expect(menu.querySelector('[data-offer-id="open"]')?.querySelector('[data-testid="approval-grant-item-meta"]')?.textContent).toBe("open coverage");
@@ -119,6 +129,7 @@ describe("GrantMenu rows", () => {
     expect(held.textContent).not.toContain("held coverage");
     expect(held.disabled).toBe(true);
     fireEvent.click(held);
+    flush();
     expect(onPick).not.toHaveBeenCalled();
     expect(menu.textContent).toContain("menu note");
   });
@@ -141,9 +152,11 @@ describe("GrantMenu pick", () => {
       />
     ));
     fireEvent.click(assertNamedControl(view.getByTestId("approval-grant-face"), "button"));
+    flush();
     const item = screen.getByTestId("approval-grant-menu").querySelector<HTMLButtonElement>("[role=menuitem]")!;
     item.focus();
     fireEvent.click(item);
+    flush();
     expect(onPick).toHaveBeenCalledWith("chat");
     expect(focusedAtPick).toBe(item);
     expect(open()).toBe(false);

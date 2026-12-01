@@ -1,5 +1,4 @@
-import { createEffect, onCleanup, untrack } from "solid-js";
-import { unwrap } from "solid-js/store";
+import { createEffect, onCleanup, snapshot } from "solid-js";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { canEditLoadedSource } from "../../components/source/editor/source-editor-model.ts";
@@ -9,6 +8,7 @@ import { applyFilesBufferEditorDocument, setFilesBufferDocumentOpening } from ".
 import { projectFilesState, type FileBuffer } from "./files-buffer-state.ts";
 import { workspaceMismatchId } from "../source/source-workspace-identity.ts";
 import { WORKSPACE_IDENTITY_RECONCILE_LIMIT } from "../source/files-workspace-fault.ts";
+import { structurallyEqual } from "../../store/projection-store.ts";
 
 function supportsDocument(buffer: FileBuffer): boolean {
   return buffer.content.state !== "suspended" && !buffer.loading && !buffer.loadError && !buffer.deleted && (
@@ -42,13 +42,13 @@ export function createFilesDocumentOpening(options: {
   let disposed = false;
   const current = (target: DocumentOpeningTarget<FileBuffer>) => {
     const buffer = projectFilesState(projectId).byKey[target.key];
-    return !disposed && live() && settled() && !!buffer && unwrap(buffer) === target.instance && supportsDocument(buffer) && identity(buffer, workspace()) === target.identity;
+    return !disposed && live() && settled() && !!buffer && buffer === target.instance && supportsDocument(buffer) && identity(buffer, workspace()) === target.identity;
   };
   const controller = new FileDocumentOpeningController<FileBuffer, EditorDocumentState>({
     current,
     open: async (buffer, incarnation, background, wanted) => {
       const target = { key: buffer.key, identity: identity(buffer, workspace()),
-        instance: unwrap(projectFilesState(projectId).byKey[buffer.key] ?? buffer), value: buffer };
+        instance: projectFilesState(projectId).byKey[buffer.key] ?? buffer, value: buffer };
       const previous = editorReplica(buffer.documentId);
       // Document acquisition precedes asynchronous release checks.
       let document: EditorDocumentState | null;
@@ -67,7 +67,10 @@ export function createFilesDocumentOpening(options: {
       }
       return document;
     },
-    state: (buffer, state) => setFilesBufferDocumentOpening(projectId, buffer.key, state),
+    state: (buffer, state) => {
+      const current = projectFilesState(projectId).byKey[buffer.key]?.editorOpening;
+      if (!structurallyEqual(current, state)) setFilesBufferDocumentOpening(projectId, buffer.key, state);
+    },
     accept: (buffer, document) => {
       workspaceRecoveries = 0;
       admitted.add(document.documentId);
@@ -101,10 +104,17 @@ export function createFilesDocumentOpening(options: {
         const buffer = state.byKey[key];
         if (!buffer || !supportsDocument(buffer)) continue;
         if (buffer.documentId && admitted.has(buffer.documentId) && editorReplica(buffer.documentId) && !buffer.editorOpening) continue;
-        targets.push({ key, identity: identity(buffer, workspaceId), instance: unwrap(buffer), value: { ...unwrap(buffer) }, background: key !== selected });
+        targets.push({ key, identity: identity(buffer, workspaceId), instance: buffer, value: { ...snapshot(buffer) }, background: key !== selected });
       }
     }
-    untrack(() => controller.reconcile(client, reachable, targets));
+    return { client, reachable, targets };
+  }, ({ client, reachable, targets }) => {
+    // Reconciliation reads current buffer identity and may publish an opening status.
+    let superseded = false;
+    queueMicrotask(() => {
+      if (!superseded) controller.reconcile(client, reachable, targets);
+    });
+    return () => { superseded = true; };
   });
   return (key) => { workspaceRecoveries = 0; controller.retry(key); };
 }

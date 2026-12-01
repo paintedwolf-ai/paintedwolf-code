@@ -1,5 +1,6 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { SourceOperationStatus } from "../../api/types.ts";
@@ -62,6 +63,7 @@ it("shows terminal failure without a spinner and offers an explicit retry", asyn
   fireEvent.click(assertNamedControl(screen.getByTestId("retry"), "button"));
   await waitFor(() => expect(retry).toHaveBeenCalledWith(failed));
   fireEvent.click(assertNamedControl(screen.getByTestId("dismiss"), "button"));
+  flush();
   expect(screen.queryByTestId("file-operations")).toBeNull();
 });
 

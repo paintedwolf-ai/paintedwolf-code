@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { disclosureToggle, isDisclosureOpen, expectSameCollapsedFace } from "../../test/transcript-disclosure-fixture.ts";
 import { stubFilesClient } from "../../test/source-client-fixture.ts";
 import { fileEditPreviewFixture } from "../../test/file-edit-fixture.ts";
@@ -86,15 +87,15 @@ describe("TranscriptDiffGroup", () => {
       <TranscriptDiffGroup folds={folds} layout="chat" entryKey="held-group" />
     </TranscriptDisclosureProvider>);
     let view = mount();
-    disclosureToggle(screen.getByTestId("diff-group")).click();
+    flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
     const chosen = folds.at(-1)!;
-    if (count > 1) diffToggle(chosen.path).click();
+    if (count > 1) flush(() => diffToggle(chosen.path).click());
     expect(store.isOpen(transcriptDisclosureKey.diffFile(chosen.key))).toBe(true);
     view.unmount();
     view = mount();
     expect(isDisclosureOpen(screen.getByTestId("diff-group"))).toBe(true);
     expect(diffToggle(chosen.path)).toBeTruthy();
-    diffToggle(chosen.path).click();
+    flush(() => diffToggle(chosen.path).click());
     view.unmount();
     mount();
     expect(diffToggle(chosen.path)).toBeTruthy();
@@ -107,7 +108,7 @@ describe("TranscriptDiffGroup", () => {
     render(() => <TranscriptDisclosureProvider value={store}>
       <TranscriptDiffGroup folds={folds} layout="chat" entryKey="shared-group" />
     </TranscriptDisclosureProvider>);
-    disclosureToggle(screen.getByTestId("diff-group")).click();
+    flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
     // A fold is keyed by the first write to its file, which is also that write's tool row.
     const writer = transcriptDisclosureKey.tool(folds[0]!.key);
     store.setUserOpen(writer, true);
@@ -133,7 +134,7 @@ describe("TranscriptDiffGroup", () => {
     );
     expect(screen.queryAllByTestId("file-edit-diff")).toHaveLength(0);
 
-    disclosureToggle(group).click();
+    flush(() => disclosureToggle(group).click());
     expect(isDisclosureOpen(group)).toBe(true);
     expect(screen.getAllByTestId("file-edit-diff")).toHaveLength(1);
     expect(screen.getByTestId("file-edit-diff").getAttribute("data-expanded")).toBe(
@@ -165,7 +166,7 @@ describe("TranscriptDiffGroup", () => {
     renderGroup();
     const group = screen.getByTestId("diff-group") as HTMLElement;
 
-    disclosureToggle(group).click();
+    flush(() => disclosureToggle(group).click());
     expect(isDisclosureOpen(group)).toBe(true);
     expect(
       screen
@@ -176,7 +177,7 @@ describe("TranscriptDiffGroup", () => {
 
   it("lists files in first-touch order, one row each", () => {
     renderGroup();
-    disclosureToggle(screen.getByTestId("diff-group")).click();
+    flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
     const paths = screen
       .getAllByTestId("file-edit-diff")
       .map((row) => row.getAttribute("data-path"));
@@ -185,7 +186,7 @@ describe("TranscriptDiffGroup", () => {
 
   it("gives every row the manifest chrome, closed and unopened", () => {
     renderGroup();
-    disclosureToggle(screen.getByTestId("diff-group")).click();
+    flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
     for (const row of screen.getAllByTestId("file-edit-diff")) {
       expect(row.getAttribute("data-chrome")).toBe("row");
       expect(row.getAttribute("data-expanded")).toBe("false");
@@ -195,7 +196,7 @@ describe("TranscriptDiffGroup", () => {
 
   it("keeps every disclosure on the right — group caret and row marks alike", () => {
     renderGroup();
-    disclosureToggle(screen.getByTestId("diff-group")).click();
+    flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
     const summary = screen
       .getByTestId("diff-group")
       .querySelector(":scope > .den-transcript-disclosure-header")!;
@@ -210,18 +211,18 @@ describe("TranscriptDiffGroup", () => {
 
   it("opens one diff at a time", () => {
     renderGroup();
-    disclosureToggle(screen.getByTestId("diff-group")).click();
+    flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
     const rows = () => screen.getAllByTestId("file-edit-diff");
     const openState = () =>
       rows().map((row) => row.getAttribute("data-expanded"));
 
-    diffToggle("src/pipeline.py").click();
+    flush(() => diffToggle("src/pipeline.py").click());
     expect(openState()).toEqual(["true", "false", "false"]);
 
-    diffToggle("tests/test_cli.py").click();
+    flush(() => diffToggle("tests/test_cli.py").click());
     expect(openState()).toEqual(["false", "false", "true"]);
 
-    diffToggle("tests/test_cli.py").click();
+    flush(() => diffToggle("tests/test_cli.py").click());
     expect(openState()).toEqual(["false", "false", "false"]);
   });
 
@@ -237,9 +238,9 @@ describe("TranscriptDiffGroup", () => {
       />
     ));
     expect(screen.queryAllByTestId("source-path-link")).toEqual([]);
-    disclosureToggle(screen.getByTestId("diff-group")).click();
+    flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
     const opened = ["src/pipeline.py", "src/cli.py", "tests/test_cli.py"].map((path) => {
-      diffToggle(path).click();
+      flush(() => diffToggle(path).click());
       const link = screen.getByTestId("source-path-link");
       return [link.textContent, link.getAttribute("data-den-source-path")];
     });
@@ -252,21 +253,21 @@ describe("TranscriptDiffGroup", () => {
 
   it("toggles a diff from its path either way", () => {
     renderGroup();
-    disclosureToggle(screen.getByTestId("diff-group")).click();
+    flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
     const row = screen.getAllByTestId("file-edit-diff")[0]!;
     const path = row.querySelector<HTMLElement>(".den-file-edit-diff-header .den-source-path-plain")!;
     expect(path.textContent).toContain("pipeline.py");
-    path.click();
+    flush(() => path.click());
     expect(row.getAttribute("data-expanded")).toBe("true");
-    path.click();
+    flush(() => path.click());
     expect(row.getAttribute("data-expanded")).toBe("false");
   });
 
   it("toggles from anywhere else on the row", () => {
     renderGroup();
-    disclosureToggle(screen.getByTestId("diff-group")).click();
+    flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
     const row = screen.getAllByTestId("file-edit-diff")[1]!;
-    row.querySelector<HTMLElement>(".den-file-edit-diff-header")!.click();
+    flush(() => row.querySelector<HTMLElement>(".den-file-edit-diff-header")!.click());
     expect(row.getAttribute("data-expanded")).toBe("true");
   });
 
@@ -283,14 +284,14 @@ describe("TranscriptDiffGroup", () => {
     const group = screen.getByTestId("diff-group") as HTMLElement;
     const summary = disclosureToggle(group);
 
-    summary.click();
+    flush(() => summary.click());
     expect(isDisclosureOpen(group)).toBe(true);
     expect(screen.getByTestId("file-edit-diff").getAttribute("data-expanded")).toBe("true");
 
-    summary.click();
+    flush(() => summary.click());
     expect(isDisclosureOpen(group)).toBe(false);
 
-    summary.click();
+    flush(() => summary.click());
     expect(isDisclosureOpen(group)).toBe(true);
     expect(screen.getByTestId("file-edit-diff").getAttribute("data-expanded")).toBe("true");
   });

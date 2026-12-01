@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { McpProvider, McpToolInfo } from "../../../api/types.ts";
 
 import { type LoadState, loadFailed, loaded, unloaded } from "../../../store/load-state.ts";
@@ -42,21 +42,22 @@ export function createMcpProviderTools({ currentClient, projectId, providers, pr
   };
 
   // Provider changes invalidate cached tool definitions even when reconnecting fails.
-  const observeProviderTools = () => createEffect(on(
+  const observeProviderTools = () => createEffect(
     () => [currentClient(), projectId(), providers()] as const,
     (next, previous) => {
+      if (!previous) return;
       toolsGeneration += 1;
       setToolsById({});
       setToolsLoadingId(undefined);
-      if (previous && (next[0] !== previous[0] || next[1] !== previous[1])) {
+      if (next[0] !== previous[0] || next[1] !== previous[1]) {
         setToolsOpenId(undefined);
         return;
       }
-      const opened = next[2].find((provider) => provider.id === toolsOpenId());
+      const openedId = untrack(toolsOpenId);
+      const opened = next[2].find((provider) => provider.id === openedId);
       if (opened) void loadTools(opened);
     },
-    { defer: true },
-  ));
+  );
 
   const toggleTools = async (provider: McpProvider) => {
     if (toolsOpenId() === provider.id) {

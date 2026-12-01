@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stockBindingId } from "../../contributions/stock-frame-test.ts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
@@ -64,6 +65,7 @@ describe("FilesOpenList", () => {
       expect(row.querySelector(".den-files-open-list__kind")).toBeNull();
     }
     fireEvent.input(screen.getByTestId("files-open-list-filter"), { target: { value: "group summary" } });
+    flush();
     expect(screen.getAllByTestId("files-open-list-row")).toHaveLength(1);
     expect(screen.getByTestId("files-open-list-row").getAttribute("data-key")).toBe("walk");
   });
@@ -71,12 +73,14 @@ describe("FilesOpenList", () => {
   it("includes inactive historical tabs when filtering by previous version", () => {
     const key = load("src/history.ts");
     const currentKey = load("src/current.ts");
+    flush();
     render(() => <FilesOpenList open rows={[
       { key, buffer: projectFilesState(PROJECT).byKey[key]!, previousVersion: true },
       { key: currentKey, buffer: projectFilesState(PROJECT).byKey[currentKey]! },
     ]} activeKey={currentKey} anchorEl={document.body}
       onClose={vi.fn()} onActivate={vi.fn()} onCloseBuffer={vi.fn()} onRowContextMenu={vi.fn()} />);
     fireEvent.input(screen.getByTestId("files-open-list-filter"), { target: { value: "previous version" } });
+    flush();
     expect(screen.getAllByTestId("files-open-list-row")).toHaveLength(1);
     const row = screen.getByTestId("files-open-list-row");
     expect(row.getAttribute("data-key")).toBe(key);
@@ -112,14 +116,19 @@ describe("FilesOpenList", () => {
     };
     applyFilesBufferLoad(PROJECT, key, source);
     applyFilesBufferUnsupportedEncoding(PROJECT, key, "unknown");
+    flush();
     expect(label()).toBe("Encoding");
     applyFilesBufferLoad(PROJECT, key, { ...source, binary: true, over_limit: false });
+    flush();
     expect(label()).toBe("Binary");
     applyFilesBufferLoad(PROJECT, key, { ...source, binary: true, over_limit: false, mime: "image/png" });
+    flush();
     expect(label()).toBe("Image");
     markFilesBufferLoading(PROJECT, key);
+    flush();
     expect(label()).toBeUndefined();
     applyFilesBufferLoadError(PROJECT, key, "Permission denied");
+    flush();
     expect(label()).toBeUndefined();
   });
 
@@ -177,6 +186,7 @@ describe("FilesOpenList", () => {
     fireEvent.input(screen.getByTestId("files-open-list-filter"), {
       target: { value: "zzz" },
     });
+    flush();
     expect(screen.getByTestId("files-open-list-empty").textContent).toContain(
       'No open files match "zzz"',
     );
@@ -184,6 +194,7 @@ describe("FilesOpenList", () => {
     fireEvent.input(screen.getByTestId("files-open-list-filter"), {
       target: { value: "a.ts" },
     });
+    flush();
     const filtered = screen.getAllByTestId("files-open-list-row");
     expect(filtered).toHaveLength(1);
     fireEvent.click(

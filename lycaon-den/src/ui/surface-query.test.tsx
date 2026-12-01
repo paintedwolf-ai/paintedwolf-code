@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { createMemo, createSignal, For } from "solid-js";
+import { createMemo, createSignal, flush, For } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { createPreparation } from "./presentation.ts";
+import { createPreparation, PRESENTATION_LOADING_GRACE_MS } from "./presentation.ts";
 import { PresentationProvider } from "./presentation-context.tsx";
 import { ResidentPresenceProvider } from "./resident-presence-context.tsx";
 import { createSurfaceQuery } from "./surface-query.ts";
@@ -47,6 +47,51 @@ describe("surface queries", () => {
     expect(view.container.textContent).toBe("readyready");
   });
 
+  it("keeps a shared request alive through equal-key rebuilds and aborts it after the last consumer leaves", async () => {
+    const client = {};
+    const [address, setAddress] = createSignal({ client, key: "a", label: "First" });
+    const pending = deferred<string>();
+    const load = vi.fn((_source: ReturnType<typeof address>, _signal: AbortSignal) => pending.promise);
+    const Consumer = () => {
+      createSurfaceQuery({ name: "rows", source: address, load });
+      return null;
+    };
+    const first = render(Consumer);
+    const second = render(Consumer);
+    await waitFor(() => expect(load).toHaveBeenCalledOnce());
+    const signal = load.mock.calls[0]![1];
+
+    setAddress({ client, key: "a", label: "Renamed" });
+    flush();
+    expect(load).toHaveBeenCalledOnce();
+    expect(signal.aborted).toBe(false);
+    first.unmount();
+    expect(signal.aborted).toBe(false);
+    second.unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("delays cold loading feedback and clears it as soon as the read settles", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = {};
+      const pending = deferred<string>();
+      const view = render(() => {
+        const query = createSurfaceQuery({ name: "rows", source: () => ({ client, key: "a" }), load: () => pending.promise });
+        return <output>{query.showLoading() ? "Loading" : query.value() ?? ""}</output>;
+      });
+      await vi.advanceTimersByTimeAsync(PRESENTATION_LOADING_GRACE_MS - 1);
+      expect(view.container.textContent).toBe("");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(view.container.textContent).toBe("Loading");
+      pending.resolve("Ready");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(view.container.textContent).toBe("Ready");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("retains same-scope results but never displays another project's late response", async () => {
     const client = {};
     const [address, setAddress] = createSignal({ key: "a:1", project: "a" });
@@ -67,6 +112,7 @@ describe("surface queries", () => {
     expect(field.value).toBe("unfinished edit");
     expect(query.displayed()?.source.key).toBe("a:1");
     setAddress({ key: "b:1", project: "b" });
+    flush();
     expect(query.value()).toBeUndefined();
     second.resolve("late a");
     third.resolve("new b");
@@ -102,6 +148,7 @@ describe("surface queries", () => {
     setPresence("active");
     await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
     setPresence("idle");
+    flush();
     setPresence("active");
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
@@ -118,7 +165,9 @@ describe("surface queries", () => {
     render(() => <ResidentPresenceProvider presence={presence()}><Consumer /></ResidentPresenceProvider>);
     await waitFor(() => expect(query.value()).toEqual(["first"]));
     query.publish(["first", "second"]);
-    setPresence("idle"); setPresence("active");
+    setPresence("idle");
+    flush();
+    setPresence("active");
     await Promise.resolve();
     expect(query.value()).toEqual(["first", "second"]);
     expect(load).toHaveBeenCalledOnce();

@@ -1,4 +1,4 @@
-import { createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { cn } from "../../shared/cn.ts";
 import { startPointerResize } from "../../layout/pointer-resize.ts";
 import type { ResizeSession } from "../../layout/resize-session.ts";
@@ -31,12 +31,10 @@ export type ResizeHandleProps = {
 
 /** Keyboard and pointer resize handle with interruption cleanup. */
 export function ResizeHandle(props: ResizeHandleProps) {
-  const [measuredAxis, setMeasuredAxis] = createSignal<ResizeAxis>(
-    props.axis === "auto" ? "width" : props.axis,
-  );
+  const [measuredAxis, setMeasuredAxis] = createSignal<ResizeAxis>("width");
+  const [handleEl, setHandleEl] = createSignal<HTMLElement>();
 
-  const axisOf = (el: HTMLElement): ResizeAxis => {
-    if (props.axis !== "auto") return props.axis;
+  const measureAxis = (el: HTMLElement): ResizeAxis => {
     const declared = getComputedStyle(el)
       .getPropertyValue("--den-resize-axis")
       .trim();
@@ -45,32 +43,32 @@ export function ResizeHandle(props: ResizeHandleProps) {
     return rect.width > rect.height ? "height" : "width";
   };
 
+  const axisOf = (el: HTMLElement) => props.axis === "auto" ? measureAxis(el) : props.axis;
   const activeAxis = () => (props.axis === "auto" ? measuredAxis() : props.axis);
   const direction = () => props.direction ?? 1;
   const keyStep = () => props.keyStep ?? 16;
 
-  let handleEl: HTMLElement | undefined;
   let cancelActive: (() => void) | undefined;
 
   // Refresh the CSS-selected axis before interaction.
-  const syncAxis = () => {
-    if (props.axis !== "auto" || !handleEl) return;
-    setMeasuredAxis(axisOf(handleEl));
-  };
+  const syncAxis = (event: Event) => setMeasuredAxis(axisOf(event.currentTarget as HTMLElement));
 
-  const attachMeasure = (el: HTMLElement) => {
-    handleEl = el;
-    if (props.axis !== "auto") return;
-    syncAxis();
-    // Container-query layout may settle after mount.
-    const settle = setTimeout(syncAxis, 0);
-    onCleanup(() => clearTimeout(settle));
-    if (typeof ResizeObserver === "undefined") return;
-    // A split drag can flip the axis without a window resize.
-    const observer = new ResizeObserver(syncAxis);
-    observer.observe(el);
-    onCleanup(() => observer.disconnect());
-  };
+  createEffect(
+    () => props.axis === "auto" ? handleEl() : undefined,
+    (element) => {
+      if (!element) return;
+      const measure = () => setMeasuredAxis(measureAxis(element));
+      measure();
+      // Container-query layout may settle after mount.
+      const settle = setTimeout(measure, 0);
+      const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+      observer?.observe(element);
+      return () => {
+        clearTimeout(settle);
+        observer?.disconnect();
+      };
+    },
+  );
 
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
@@ -99,7 +97,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
-    const axis = activeAxis();
+    const axis = axisOf(e.currentTarget as HTMLElement);
     const grow = axis === "width" ? "ArrowRight" : "ArrowDown";
     const shrink = axis === "width" ? "ArrowLeft" : "ArrowUp";
     let delta = 0;
@@ -122,19 +120,18 @@ export function ResizeHandle(props: ResizeHandleProps) {
     if (!props.onReset) return;
     e.preventDefault();
     e.stopPropagation();
-    props.onReset(activeAxis());
+    props.onReset(axisOf(e.currentTarget as HTMLElement));
   };
 
   onCleanup(() => cancelActive?.());
 
   return (
     <div
-      ref={attachMeasure}
-      class={cn("den-resize-handle", props.class)}
-      classList={{
+      ref={setHandleEl}
+      class={[cn("den-resize-handle", props.class), {
         "den-resize-handle--width": activeAxis() === "width",
         "den-resize-handle--height": activeAxis() === "height",
-      }}
+      }]}
       role="separator"
       tabindex={0}
       aria-orientation={activeAxis() === "width" ? "vertical" : "horizontal"}

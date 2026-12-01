@@ -1,5 +1,5 @@
 /** Nav / registry icons for Context stages — registered with the stage registry. */
-import type { JSX } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { SearchIcon } from "../search/SearchIcons.tsx";
 import { SecurityScannersIcon } from "../settings/SettingsEditorTitle.tsx";

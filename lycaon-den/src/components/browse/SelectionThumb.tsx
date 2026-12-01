@@ -1,4 +1,4 @@
-import { createEffect, createMemo, on, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, onCleanup, onSettled, untrack } from "solid-js";
 import {
   playSelectionTravel,
   shouldSnapSelectionTravel,
@@ -172,12 +172,12 @@ export function SelectionThumb(props: Props) {
 
   // Selection and geometry notifications share one placement before paint.
   const active = createMemo(() => props.active);
-  createEffect(on(active, () => {
+  createEffect(active, () => {
     awaitingSelection = true;
     schedulePlace(true);
-  }));
+  }, { schedule: true });
 
-  createEffect(() => {
+  onSettled(() => {
     const thumb = thumbRef;
     if (!thumb) return;
     const track = thumb.parentElement;
@@ -190,10 +190,10 @@ export function SelectionThumb(props: Props) {
         ? null
         : new MutationObserver(() => schedulePlace());
     mutationObserver?.observe(track, { childList: true, subtree: true });
-    onCleanup(() => {
+    return () => {
       resizeObserver.disconnect();
       mutationObserver?.disconnect();
-    });
+    };
   });
 
   onCleanup(() => {

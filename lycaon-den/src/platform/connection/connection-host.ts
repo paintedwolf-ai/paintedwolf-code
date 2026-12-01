@@ -8,10 +8,18 @@ import { contractCompatible, noteHostInfo, type HostInfoNote } from "./host-iden
 export class ConnectionHost {
   // Reactive so views that read the client before connecting re-run once it binds.
   private readonly clientSignal = createSignal<LycaonClient | null>(null);
+  private clientValue: LycaonClient | null = null;
   private currentConnection: BackendConnection | null = null;
   private currentGeneration = 0;
-  private get currentClient(): LycaonClient | null { return this.clientSignal[0](); }
-  private set currentClient(client: LycaonClient | null) { this.clientSignal[1](() => client); }
+  private get currentClient(): LycaonClient | null {
+    // Handshakes read the bound client immediately; views follow its publication.
+    void this.clientSignal[0]();
+    return this.clientValue;
+  }
+  private set currentClient(client: LycaonClient | null) {
+    this.clientValue = client;
+    this.clientSignal[1](() => client);
+  }
   get client(): LycaonClient | null { return this.currentClient; }
   get connection(): BackendConnection | null { return this.currentConnection; }
   get generation(): number { return this.currentGeneration; }

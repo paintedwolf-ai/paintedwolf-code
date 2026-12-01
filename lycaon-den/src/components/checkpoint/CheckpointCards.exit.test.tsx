@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
 import type { NoticeReporter } from "../../notices/notice-store.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -162,6 +163,7 @@ describe("CheckpointCards dock exit", () => {
 
     // The host resolves the checkpoint; the store drops it in one update.
     setPending([]);
+    flush();
 
     const slot = screen.getByTestId("composer-chrome-slot-checkpoint");
     expect(slot.dataset.closing).toBe("true");
@@ -212,6 +214,7 @@ describe("CheckpointCards dock exit", () => {
     await flushRaf();
 
     setPending([]);
+    flush();
     expect(screen.getByTestId("tool-approval-card").hasAttribute("inert")).toBe(true);
 
     setPending([toolApproval("cp-2")]);
@@ -251,6 +254,7 @@ describe("CheckpointCards dock exit", () => {
     await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalled());
     if (moved) elsewhere.focus();
     setPending([]);
+    flush();
     await flushRaf();
     expect(onFocusReturn).toHaveBeenCalledTimes(returned);
     expect(document.activeElement).toBe(moved ? elsewhere : composer);

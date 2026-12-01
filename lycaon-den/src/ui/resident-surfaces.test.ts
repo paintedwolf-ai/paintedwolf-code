@@ -1,4 +1,4 @@
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import {
   chatSessionKey,
@@ -24,6 +24,7 @@ function withStack(
     return d;
   });
   try {
+    flush();
     run(stack);
   } finally {
     dispose();
@@ -37,7 +38,7 @@ describe("useResidentStack", () => {
       expect(stack.keys()).toEqual(["files"]);
       expect(stack.presence("files")).toBe("active");
       expect(stack.pending()).toBeNull();
-      setActive("files");
+      flush(() => setActive("files"));
       expect(stack.presence("files")).toBe("active");
     });
   });
@@ -45,11 +46,11 @@ describe("useResidentStack", () => {
   it("prepares a first visit before idling the outgoing surface", () => {
     const [active, setActive] = createSignal<string | null>("files");
     withStack(active, (stack) => {
-      setActive("search");
+      flush(() => setActive("search"));
       expect(stack.keys()).toEqual(["files", "search"]);
       expect(stack.presence("files")).toBe("active");
       expect(stack.presence("search")).toBe("pending");
-      stack.markReady("search");
+      flush(() => stack.markReady("search"));
       expect(stack.presence("files")).toBe("idle");
       expect(stack.presence("search")).toBe("active");
       expect(stack.pending()).toBeNull();
@@ -59,10 +60,10 @@ describe("useResidentStack", () => {
   it("swaps instantly when returning to a prepared surface", () => {
     const [active, setActive] = createSignal<string | null>("files");
     withStack(active, (stack) => {
-      stack.markReady("files");
-      setActive("search");
-      stack.markReady("search");
-      setActive("files");
+      flush(() => stack.markReady("files"));
+      flush(() => setActive("search"));
+      flush(() => stack.markReady("search"));
+      flush(() => setActive("files"));
       expect(stack.presence("files")).toBe("active");
       expect(stack.presence("search")).toBe("idle");
       expect(stack.pending()).toBeNull();
@@ -73,16 +74,16 @@ describe("useResidentStack", () => {
     const [active, setActive] = createSignal<string | null>("first");
     const [generation, setGeneration] = createSignal(1);
     withStack(active, stack => {
-      stack.markReady("first", 1);
-      setActive("second");
-      stack.markReady("second", 0);
-      setGeneration(2);
-      setActive("first");
+      flush(() => stack.markReady("first", 1));
+      flush(() => setActive("second"));
+      flush(() => stack.markReady("second", 0));
+      flush(() => setGeneration(2));
+      flush(() => setActive("first"));
       expect(stack.displayed()).toBe("second");
       expect(stack.pending()).toBe("first");
-      stack.markReady("first", 1);
+      flush(() => stack.markReady("first", 1));
       expect(stack.displayed()).toBe("second");
-      stack.markReady("first", 2);
+      flush(() => stack.markReady("first", 2));
       expect(stack.displayed()).toBe("first");
     }, { generation: key => key === "first" ? generation() : 0 });
   });
@@ -90,12 +91,12 @@ describe("useResidentStack", () => {
   it("prepares a revisited surface whose first load was interrupted", () => {
     const [active, setActive] = createSignal<string | null>("files");
     withStack(active, (stack) => {
-      setActive("search");
-      stack.markReady("search");
-      setActive("files");
+      flush(() => setActive("search"));
+      flush(() => stack.markReady("search"));
+      flush(() => setActive("files"));
       expect(stack.presence("search")).toBe("active");
       expect(stack.presence("files")).toBe("pending");
-      stack.markReady("files");
+      flush(() => stack.markReady("files"));
       expect(stack.presence("files")).toBe("active");
     });
   });
@@ -104,18 +105,18 @@ describe("useResidentStack", () => {
     const [active, setActive] = createSignal<string | null>("first");
     const [ready, setReady] = createSignal(true);
     withStack(active, (stack) => {
-      stack.markReady("first");
-      setReady(false);
-      setActive("second");
-      stack.markReady("second");
+      flush(() => stack.markReady("first"));
+      flush(() => setReady(false));
+      flush(() => setActive("second"));
+      flush(() => stack.markReady("second"));
       expect(stack.displayed()).toBe("first");
       expect(stack.pending()).toBe("second");
-      setReady(true);
+      flush(() => setReady(true));
       expect(stack.displayed()).toBe("second");
-      setReady(false);
-      setActive("first");
+      flush(() => setReady(false));
+      flush(() => setActive("first"));
       expect(stack.displayed()).toBe("second");
-      setReady(true);
+      flush(() => setReady(true));
       expect(stack.displayed()).toBe("first");
     }, { canPublish: ready });
   });
@@ -124,15 +125,15 @@ describe("useResidentStack", () => {
     const [active, setActive] = createSignal<string | null>("first");
     const [ready, setReady] = createSignal(true);
     withStack(active, (stack) => {
-      stack.markReady("first");
-      setReady(false);
-      setActive("second");
-      stack.markReady("second");
-      setActive("third");
-      setReady(true);
+      flush(() => stack.markReady("first"));
+      flush(() => setReady(false));
+      flush(() => setActive("second"));
+      flush(() => stack.markReady("second"));
+      flush(() => setActive("third"));
+      flush(() => setReady(true));
       expect(stack.displayed()).toBe("first");
       expect(stack.pending()).toBe("third");
-      stack.markReady("third");
+      flush(() => stack.markReady("third"));
       expect(stack.displayed()).toBe("third");
     }, { canPublish: ready });
   });
@@ -140,7 +141,7 @@ describe("useResidentStack", () => {
   it("ignores markReady for a key that is not pending", () => {
     const [active] = createSignal<string | null>("files");
     withStack(active, (stack) => {
-      stack.markReady("files");
+      flush(() => stack.markReady("files"));
       expect(stack.presence("files")).toBe("active");
     });
   });
@@ -148,7 +149,7 @@ describe("useResidentStack", () => {
   it("keeps a pending surface behind the active surface", () => {
     const [active, setActive] = createSignal<string | null>("files");
     withStack(active, (stack) => {
-      setActive("search");
+      flush(() => setActive("search"));
       expect(stack.presence("search")).toBe("pending");
       expect(stack.presence("files")).toBe("active");
     });
@@ -160,11 +161,11 @@ describe("useResidentStack", () => {
     withStack(
       active,
       (stack) => {
-        setActive("stage:p1:search");
-        stack.markReady("stage:p1:search");
+        flush(() => setActive("stage:p1:search"));
+        flush(() => stack.markReady("stage:p1:search"));
         expect(stack.keys()).toEqual(["stage:p1:files", "stage:p1:search"]);
-        setProjectId("p2");
-        setActive("stage:p2:files");
+        flush(() => setProjectId("p2"));
+        flush(() => setActive("stage:p2:files"));
         expect(stack.keys()).toEqual(["stage:p2:files"]);
         expect(stack.presence("stage:p2:files")).toBe("active");
       },
@@ -178,10 +179,10 @@ describe("useResidentStack", () => {
     withStack(
       active,
       (stack) => {
-        setActive(SURFACE_HOME);
-        stack.markReady(SURFACE_HOME);
-        setProjectId("p2");
-        setActive("stage:p2:files");
+        flush(() => setActive(SURFACE_HOME));
+        flush(() => stack.markReady(SURFACE_HOME));
+        flush(() => setProjectId("p2"));
+        flush(() => setActive("stage:p2:files"));
         expect(stack.keys()).toEqual([
           SURFACE_SETTINGS,
           SURFACE_HOME,
@@ -195,7 +196,8 @@ describe("useResidentStack", () => {
 
 describe("surface keys", () => {
   it("round-trips stage and chat identities", () => {
-    expect(parseStageSurfaceKey(stageSurfaceKey("p1", "files"))).toBe("files");
+    expect(parseStageSurfaceKey(stageSurfaceKey("p1", "files"))).toEqual({ projectId: "p1", stage: "files" });
+    expect(parseStageSurfaceKey(stageSurfaceKey(null, "search"))).toEqual({ projectId: null, stage: "search" });
     expect(parseChatSessionKey(chatSessionKey("p1", "s1"))).toEqual({
       projectId: "p1",
       sessionId: "s1",

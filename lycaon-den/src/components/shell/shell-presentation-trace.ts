@@ -49,10 +49,12 @@ function describe(facts: ShellPresentationFacts): PerfDetail {
 
 /** Records each stretch in which the window presents no content. */
 export function traceShellPresentation(facts: ShellPresentationFacts): void {
-  if (!isPerfCaptureEnabled()) return;
   let emptySince: number | undefined;
-  createEffect(() => {
-    const empty = shellPresentsNothing(facts);
+  createEffect(() => isPerfCaptureEnabled() ? shellPresentsNothing(facts) : null, (empty) => {
+    if (empty === null) {
+      emptySince = undefined;
+      return;
+    }
     if (empty === (emptySince !== undefined)) return;
     if (empty) {
       emptySince = performance.now();

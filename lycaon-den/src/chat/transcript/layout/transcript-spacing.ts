@@ -1,4 +1,4 @@
-import { createEffect, createRoot, createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal, untrack } from "solid-js";
 import { effectiveTextScale } from "../../../platform/desktop/accessibility-text-size.ts";
 import { CHAT_GAPS_PX } from "./chat-gap-defaults.ts";
 
@@ -62,16 +62,28 @@ export type TranscriptSpacing = { readonly [K in keyof typeof TRANSCRIPT_SPACING
 export const DEFAULT_TRANSCRIPT_SPACING: TranscriptSpacing = Object.freeze(Object.fromEntries(
   Object.entries(TRANSCRIPT_SPACING).map(([key, spec]) => [key, spec.value]),
 ) as TranscriptSpacing);
-const [spacing, setSpacing] = createSignal(DEFAULT_TRANSCRIPT_SPACING);
+let currentSpacing = DEFAULT_TRANSCRIPT_SPACING;
+const [spacingRevision, bumpSpacingRevision] = createSignal(0);
+function spacing(): TranscriptSpacing {
+  spacingRevision();
+  return currentSpacing;
+}
 export const transcriptSpacing = spacing;
 
-const [rootRemPx, setRootRemPx] = createSignal(TRANSCRIPT_ROOT_REM_PX);
+let currentRootRemPx = TRANSCRIPT_ROOT_REM_PX;
+const [rootRemRevision, bumpRootRemRevision] = createSignal(0);
+function rootRemPx(): number {
+  rootRemRevision();
+  return currentRootRemPx;
+}
 /** Root font size in px; rem seams resolve against it. */
 export const transcriptRootRemPx = rootRemPx;
 
 /** One published root size keeps CSS seams and virtual geometry on the same number. */
 export function publishTranscriptRootRemPx(px: number): void {
-  if (Number.isFinite(px) && px > 0 && px !== rootRemPx()) setRootRemPx(px);
+  if (!Number.isFinite(px) || px <= 0 || px === currentRootRemPx) return;
+  currentRootRemPx = px;
+  bumpRootRemRevision(revision => revision + 1);
 }
 
 export function transcriptActionReservePx(values: TranscriptSpacing, remPx: number): number {
@@ -99,8 +111,9 @@ export function setTranscriptSpacing(next: TranscriptSpacing): void {
   if (keys.some((key) => !Number.isFinite(next[key]) || next[key] < 0)) {
     throw new Error("Transcript spacing must contain finite nonnegative values.");
   }
-  if (keys.every((key) => spacing()[key] === next[key])) return;
-  setSpacing(Object.freeze({ ...next }));
+  if (keys.every(key => currentSpacing[key] === next[key])) return;
+  currentSpacing = Object.freeze({ ...next });
+  bumpSpacingRevision(revision => revision + 1);
 }
 
 export function transcriptSpacingStyles(values: TranscriptSpacing): Record<string, string> {
@@ -110,17 +123,18 @@ export function transcriptSpacingStyles(values: TranscriptSpacing): Record<strin
 
 /** Installs defaults before the first render; later publications preserve DOM identity. */
 export function installTranscriptSpacing(root: HTMLElement): () => void {
-  return createRoot((dispose) => {
-    createEffect(() => {
-      for (const [key, value] of Object.entries(transcriptSpacingStyles(spacing()))) {
-        if (root.style.getPropertyValue(key) !== value) root.style.setProperty(key, value);
-      }
-    });
-    createEffect(() => {
-      // The root font size carries the composed text scale that rem seams follow.
-      effectiveTextScale();
-      publishTranscriptRootRemPx(Number.parseFloat(getComputedStyle(root).fontSize));
-    });
+  const apply = (values: TranscriptSpacing) => {
+    for (const [key, value] of Object.entries(transcriptSpacingStyles(values))) {
+      if (root.style.getPropertyValue(key) !== value) root.style.setProperty(key, value);
+    }
+  };
+  const publishFontSize = () => publishTranscriptRootRemPx(Number.parseFloat(getComputedStyle(root).fontSize));
+  apply(currentSpacing);
+  publishFontSize();
+  return createRoot(dispose => {
+    createEffect(spacing, apply);
+    // The root font size carries the composed text scale that rem seams follow.
+    createEffect(effectiveTextScale, () => untrack(publishFontSize, false));
     return dispose;
   });
 }

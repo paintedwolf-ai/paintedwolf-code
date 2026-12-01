@@ -1,4 +1,4 @@
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createWindowClaim } from "./window-claim.ts";
 
@@ -23,6 +23,7 @@ describe("window claim", () => {
       expect(claim.refusals()).toBe(0);
       claim.claim();
       await Promise.resolve();
+      flush();
       expect(widenWindowBy).toHaveBeenCalledWith(201);
       expect(claim.refusals()).toBe(0);
       dispose();
@@ -38,9 +39,11 @@ describe("window claim", () => {
       });
       claim.claim();
       await Promise.resolve();
+      flush();
       expect(claim.refusals()).toBe(1);
       claim.claim();
       await Promise.resolve();
+      flush();
       expect(claim.refusals()).toBe(2);
       dispose();
     });
@@ -56,9 +59,10 @@ describe("window claim", () => {
       });
       claim.claim();
       await Promise.resolve();
+      flush();
       expect(claim.refusals()).toBe(1);
 
-      setViewport(1600);
+      flush(() => setViewport(1600));
       expect(claim.refusals()).toBe(0);
       dispose();
     });

@@ -228,7 +228,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
         },
         dismiss: hideLineFacts,
         refresh: () => {
-          const held = lineFactsCard();
+          const held = untrack(lineFactsCard, false);
           if (!held) return;
           queueMicrotask(() => {
             if (lineFactsCard() !== held) return;
@@ -266,13 +266,10 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
       });
   };
   const observePresence = () => {
-  createEffect(() => {
-    agentPresenceFor(projectId());
-    untrack(() => {
+    createEffect(() => agentPresenceFor(projectId()), () => untrack(() => {
       const held = lineFactsCard();
       if (held && binding.view) showLineFacts(binding.view, held.line, held.anchor, held.enter);
-    });
-  });
+    }));
   };
   return {
     lineFactsCard,

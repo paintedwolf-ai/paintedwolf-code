@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AgentWatch, ProjectBackgroundProcess } from "../../api/types.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -79,60 +79,57 @@ export function ProjectRunningView(props: Props) {
   const resolveClient = (): LycaonClient | null =>
     props.client ?? getLycaonClient();
 
-  createEffect(() => {
-    const projectId = props.projectId;
-    const client = resolveClient();
-    ensureProjectBackgroundHydrated(client, projectId);
-    ensureProjectWatchesHydrated(client, projectId);
-  });
+  createEffect(
+    () => ({ projectId: props.projectId, client: resolveClient() }),
+    ({ projectId, client }) => untrack(() => {
+      ensureProjectBackgroundHydrated(client, projectId);
+      ensureProjectWatchesHydrated(client, projectId);
+    }, false),
+  );
 
   const bgView = () => projectBackgroundFor(props.projectId);
   const watchesView = () => projectWatchesFor(props.projectId);
-
-  // Consume in-app Activity navigation intents (Edit and keep, Review in Activity, notice links).
-  createEffect(() => {
+  const currentIntent = createMemo(() => {
     const intent = activityFocusRequest();
-    if (!intent) return;
-    if (intent.projectId && intent.projectId !== props.projectId) return;
+    return intent && (!intent.projectId || intent.projectId === props.projectId) ? intent : undefined;
+  });
 
-    if (intent.createNew) {
-      setSelectedWatchId(null);
-      setEditorSeed(createBlankEditorSeed());
-      clearActivityFocusRequest(intent.serial);
-      return;
-    }
+  createEffect(() => {
+    const sessionId = currentIntent()?.prefillFromWatch?.sessionId;
+    if (sessionId) return { sessionId, client: resolveClient() };
+  }, (request) => {
+    if (request) untrack(() => ensureSessionWatchesHydrated(request.client, request.sessionId), false);
+  });
+
+  // Leave a prefill request pending until both the watch and its standing basis are available.
+  createEffect(() => {
+    const intent = currentIntent();
+    if (!intent) return;
+    const { serial } = intent;
+    if (intent.createNew) return { serial, watchId: null, seed: createBlankEditorSeed() };
     if (intent.watchId) {
       const target = watchesView().standingById.get(intent.watchId);
-      setSelectedWatchId(intent.watchId);
-      if (target) setEditorSeed(seedFromExistingStandingWatch(target));
-      clearActivityFocusRequest(intent.serial);
-      return;
+      return { serial, watchId: intent.watchId, seed: target ? seedFromExistingStandingWatch(target) : undefined };
     }
-    if (intent.sessionId) {
-      setHighlightedSessionId(intent.sessionId);
-      clearActivityFocusRequest(intent.serial);
-      return;
-    }
-    if (intent.prefillFromWatch) {
-      const { sessionId, handle } = intent.prefillFromWatch;
-      ensureSessionWatchesHydrated(resolveClient(), sessionId);
-      const found =
-        sessionWatchesFor(sessionId).byHandle.get(handle) ??
-        watchesView().liveAgentWatches.find(
-          (w) => w.session_id === sessionId && w.handle === handle,
-        );
-      if (!found) return;
-      const replaced = found.standing_draft?.replaces
-        ? watchesView().standingById.get(found.standing_draft.replaces)
-        : undefined;
-      if (found.standing_draft?.replaces && !replaced && !watchesView().hydrated) {
-        return;
-      }
-      const seed = buildEditorSeedFromAgentWatch(found, replaced, Date.now());
-      setSelectedWatchId(seed.watchId ?? null);
-      setEditorSeed(seed);
-      clearActivityFocusRequest(intent.serial);
-    }
+    if (intent.sessionId) return { serial, sessionId: intent.sessionId };
+    if (!intent.prefillFromWatch) return;
+
+    const { sessionId, handle } = intent.prefillFromWatch;
+    const view = watchesView();
+    const found = sessionWatchesFor(sessionId).byHandle.get(handle) ??
+      view.liveAgentWatches.find((watch) => watch.session_id === sessionId && watch.handle === handle);
+    if (!found) return;
+    const replaces = found.standing_draft?.replaces;
+    const replaced = replaces ? view.standingById.get(replaces) : undefined;
+    if (replaces && !replaced && !view.hydrated) return;
+    const seed = buildEditorSeedFromAgentWatch(found, replaced, Date.now());
+    return { serial, watchId: seed.watchId ?? null, seed };
+  }, (request) => {
+    if (!request) return;
+    if (request.sessionId) setHighlightedSessionId(request.sessionId);
+    if (request.watchId !== undefined) setSelectedWatchId(request.watchId);
+    if (request.seed) setEditorSeed(request.seed);
+    clearActivityFocusRequest(request.serial);
   });
 
   const isDisconnected = () =>

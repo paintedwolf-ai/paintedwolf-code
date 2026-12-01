@@ -11,27 +11,29 @@ import { persistAppStateInBackground } from "../../store/app-state-background-wr
 
 const DEFAULT_ON = true;
 
-const [enabled, setEnabled] = createSignal(DEFAULT_ON);
-const [finished, setFinished] = createSignal(DEFAULT_ON);
-const [needsYou, setNeedsYou] = createSignal(DEFAULT_ON);
-const [needsApproval, setNeedsApproval] = createSignal(DEFAULT_ON);
+let currentPrefs = resolveNotificationPrefs();
+const [prefsVersion, bumpPrefsVersion] = createSignal(0);
 const [permissionResult, setPermissionResult] = createSignal<EnsureNotificationPermissionResult | null>(null);
 const [deliveryOutcome, setDeliveryOutcome] = createSignal<NotificationDeliveryOutcome | null>(null);
 
 export function notificationsEnabledPref(): boolean {
-  return enabled();
+  prefsVersion();
+  return currentPrefs.enabled;
 }
 
 export function notificationFinishedPref(): boolean {
-  return finished();
+  prefsVersion();
+  return currentPrefs.finished;
 }
 
 export function notificationNeedsYouPref(): boolean {
-  return needsYou();
+  prefsVersion();
+  return currentPrefs.needsYou;
 }
 
 export function notificationNeedsApprovalPref(): boolean {
-  return needsApproval();
+  prefsVersion();
+  return currentPrefs.needsApproval;
 }
 
 export function notificationPermissionResult(): EnsureNotificationPermissionResult | null {
@@ -87,27 +89,27 @@ export function resolveNotificationPrefs(
   };
 }
 
+function publishPrefs(next: Required<DenNotificationPrefs>): void {
+  if (next.enabled === currentPrefs.enabled && next.finished === currentPrefs.finished
+    && next.needsYou === currentPrefs.needsYou && next.needsApproval === currentPrefs.needsApproval) return;
+  currentPrefs = next;
+  bumpPrefsVersion(value => value + 1);
+}
+
 export function syncNotificationPrefsFromSnapshot(): void {
-  const notifications = getAppStateSnapshot().notifications;
-  setEnabled(resolveNotificationsEnabled(notifications));
-  setFinished(resolveNotificationFinished(notifications));
-  setNeedsYou(resolveNotificationNeedsYou(notifications));
-  setNeedsApproval(resolveNotificationNeedsApproval(notifications));
+  publishPrefs(resolveNotificationPrefs(getAppStateSnapshot().notifications));
 }
 
 export function notificationPrefsLive(): DenNotificationPrefs {
-  return {
-    enabled: enabled(),
-    finished: finished(),
-    needsYou: needsYou(),
-    needsApproval: needsApproval(),
-  };
+  prefsVersion();
+  return { ...currentPrefs };
 }
 
 async function persistKey(
   key: keyof DenNotificationPrefs,
   value: boolean,
 ): Promise<void> {
+  publishPrefs({ ...currentPrefs, [key]: value });
   await persistAppStateInBackground({
     notifications: {
       ...getAppStateSnapshot().notifications,
@@ -117,23 +119,19 @@ async function persistKey(
 }
 
 export async function saveNotificationsEnabled(value: boolean): Promise<void> {
-  setEnabled(value);
   await persistKey("enabled", value);
 }
 
 export async function saveNotificationFinished(value: boolean): Promise<void> {
-  setFinished(value);
   await persistKey("finished", value);
 }
 
 export async function saveNotificationNeedsYou(value: boolean): Promise<void> {
-  setNeedsYou(value);
   await persistKey("needsYou", value);
 }
 
 export async function saveNotificationNeedsApproval(
   value: boolean,
 ): Promise<void> {
-  setNeedsApproval(value);
   await persistKey("needsApproval", value);
 }

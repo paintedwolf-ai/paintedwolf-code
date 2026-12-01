@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { flush } from "solid-js";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import type { ProviderMeta } from "../../../api/types.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
@@ -7,7 +8,7 @@ import { providerModel } from "../../../test/provider-fixtures.ts";
 import { ProvidersPanel } from "./ProvidersPanel.tsx";
 import { providers, kinds, bedrockKind, vertexKind, renderCredentialModeCard } from "../../../test/provider-panel-fixture.tsx";
 
-
+afterEach(cleanup);
 
 describe("ProvidersPanel provider endpoint semantics", () => {
   function renderAddForm(
@@ -85,11 +86,12 @@ describe("ProvidersPanel provider endpoint semantics", () => {
 
     fireEvent.click(await screen.findByTestId("providers-add"));
     fireEvent.click(await screen.findByTestId("add-provider-kind-azure"));
-    const addButton = screen.getByTestId("add-provider-btn") as HTMLButtonElement;
+    const addButton = await screen.findByTestId<HTMLButtonElement>("add-provider-btn");
     expect(addButton.disabled).toBe(true);
     fireEvent.input(screen.getByTestId("add-provider-models"), {
       target: { value: "chat-prod=gpt-4.1, summarizer" },
     });
+    flush();
     expect(addButton.disabled).toBe(false);
     fireEvent.click(addButton);
 
@@ -134,9 +136,10 @@ describe("ProvidersPanel provider endpoint semantics", () => {
     fireEvent.input(limit, { target: { value: "5" } });
     fireEvent.submit(form);
     expect(updateProvider).toHaveBeenCalledWith("openai", { max_concurrent_requests: 5 });
-    expect(save.disabled).toBe(true);
     fireEvent.submit(form);
     expect(updateProvider).toHaveBeenCalledTimes(1);
+    flush();
+    expect(save.disabled).toBe(true);
     complete();
     await waitFor(() => expect(save.disabled).toBe(false));
 

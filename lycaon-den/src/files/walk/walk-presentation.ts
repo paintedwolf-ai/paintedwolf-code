@@ -1,4 +1,4 @@
-import { createEffect, createMemo, on, type Accessor } from "solid-js";
+import { createEffect, createMemo, type Accessor } from "solid-js";
 import { createPreparation, createPresentationWaiting } from "../../ui/presentation.ts";
 import { useSurfaceReveal } from "../../ui/surface-reveal.ts";
 
@@ -16,7 +16,11 @@ export function createWalkPresentation(options: {
     ready: () => options.active() && !options.loading() && (options.ready?.() ?? true) && preparation.ready(),
   });
   const unprepared = createMemo(() => !options.active() || options.loading());
-  createEffect(on(unprepared, (value) => { if (value) reveal.reset(); }, { defer: true }));
+  let mounted = false;
+  createEffect(unprepared, (value) => {
+    if (mounted && value) reveal.reset();
+    mounted = true;
+  });
   const waiting = createPresentationWaiting(() => options.active() && !reveal.ready());
   return { preparation, reveal, waiting };
 }

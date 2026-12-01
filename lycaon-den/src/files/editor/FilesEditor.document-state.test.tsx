@@ -28,7 +28,7 @@ import {
   waitFor,
 } from "@solidjs/testing-library";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
@@ -247,6 +247,7 @@ describe("FilesEditor", () => {
     expect(document.querySelectorAll("[data-state-action]")).toHaveLength(0);
     expect(notices()).toEqual([]);
     setOpening({ status: "error", message: "Unable to read the local checkpoint." });
+    flush();
     expect(notices()).toMatchObject([{ code: "files_editing_unavailable", message: "Unable to read the local checkpoint." }]);
     fireEvent.click(assertNamedControl(screen.getByTestId("files-editor-retry-editing"), "button"));
     expect(retry).toHaveBeenCalledOnce();

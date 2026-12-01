@@ -42,7 +42,7 @@ export function ActivityEndedSection(props: Props) {
         <button
           type="button"
           class="project-running-ended__toggle flex items-center gap-den-2 text-left text-den-body font-medium text-den-text-muted"
-          aria-expanded={endedExpanded()}
+          aria-expanded={endedExpanded() ? "true" : "false"}
           data-testid="project-running-ended-toggle"
           onClick={() => setEndedExpanded((prev) => !prev)}
         >

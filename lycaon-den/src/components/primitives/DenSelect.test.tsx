@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { DenSelect } from "./DenSelect.tsx";
 
 const OPTIONS = [
@@ -19,21 +19,27 @@ describe("DenSelect", () => {
     const change = vi.fn();
     render(() => <DenSelect aria-label="Preset" options={OPTIONS} value="alpha" disabled={disabled()} onValueChange={change} />);
     fireEvent.click(screen.getByRole("button", { name: "Preset" }));
+    flush();
     const listbox = screen.getByRole("listbox");
     fireEvent.keyDown(listbox, { key: "End" });
+    flush();
     const pick = () => input === "pointer"
       ? fireEvent.click(screen.getByRole("option", { name: /Bravo/ }))
       : fireEvent.keyDown(listbox, { key: "Enter" });
     setDisabled(true);
+    flush();
     for (const option of screen.getAllByRole("option")) {
       expect(option.getAttribute("aria-disabled")).toBe("true");
     }
     pick();
+    flush();
     expect(change).not.toHaveBeenCalled();
     expect(screen.getByRole("listbox")).toBe(listbox);
     setDisabled(false);
+    flush();
     expect(screen.getByRole("option", { name: /Blocked/ }).getAttribute("aria-disabled")).toBe("true");
     pick();
+    flush();
     expect(change).toHaveBeenCalledExactlyOnceWith("bravo");
     expect(screen.queryByRole("listbox")).toBeNull();
   });
@@ -54,6 +60,7 @@ describe("DenSelect", () => {
     expect(trigger.tagName).toBe("BUTTON");
     expect(trigger.textContent).toContain("Alpha");
     fireEvent.click(trigger);
+    flush();
 
     const listbox = screen.getByRole("listbox", { name: "Preset" });
     await waitFor(() => expect(document.activeElement).toBe(listbox));
@@ -62,6 +69,7 @@ describe("DenSelect", () => {
     ).toBe("false");
 
     fireEvent.click(screen.getByRole("option", { name: /Bravo/ }));
+    flush();
     expect(changed).toEqual(["bravo"]);
     expect(screen.queryByRole("listbox")).toBeNull();
   });
@@ -83,7 +91,9 @@ describe("DenSelect", () => {
     render(() => <Example />);
     for (const label of [/Bravo/, /Alpha/, /Bravo/, /Alpha/]) {
       fireEvent.click(screen.getByTestId("preset"));
+      flush();
       fireEvent.click(screen.getByRole("option", { name: label }));
+      flush();
     }
     expect(screen.getByTestId("preset").textContent).toContain("Alpha");
   });
@@ -103,7 +113,9 @@ describe("DenSelect", () => {
     };
     render(() => <Example />);
     fireEvent.click(screen.getByTestId("preset"));
+    flush();
     fireEvent.click(screen.getByRole("option", { name: /Bravo/ }));
+    flush();
     expect(screen.getByTestId("preset").textContent).toContain("Bravo");
   });
 
@@ -120,16 +132,21 @@ describe("DenSelect", () => {
     ));
     const trigger = screen.getByTestId("preset");
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    flush();
     const listbox = screen.getByRole("listbox");
     await waitFor(() => expect(document.activeElement).toBe(listbox));
 
     fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    flush();
     expect(listbox.getAttribute("aria-activedescendant")).toContain("option-2");
     fireEvent.keyDown(listbox, { key: "Home" });
+    flush();
     expect(listbox.getAttribute("aria-activedescendant")).toContain("option-0");
     fireEvent.keyDown(listbox, { key: "End" });
+    flush();
     expect(listbox.getAttribute("aria-activedescendant")).toContain("option-2");
     fireEvent.keyDown(listbox, { key: "Enter" });
+    flush();
     expect(onValueChange).toHaveBeenCalledOnce();
   });
 
@@ -144,9 +161,11 @@ describe("DenSelect", () => {
     ));
     const trigger = screen.getByTestId("preset");
     fireEvent.keyDown(trigger, { key: "b" });
+    flush();
     const listbox = screen.getByRole("listbox");
     expect(listbox.getAttribute("aria-activedescendant")).toContain("option-2");
     fireEvent.keyDown(listbox, { key: "Escape" });
+    flush();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
@@ -161,6 +180,7 @@ describe("DenSelect", () => {
       />
     ));
     fireEvent.click(screen.getByTestId("preset"));
+    flush();
     expect(screen.queryByRole("listbox")).toBeNull();
     view.unmount();
 
@@ -173,8 +193,10 @@ describe("DenSelect", () => {
       />
     ));
     fireEvent.click(screen.getByTestId("active-preset"));
+    flush();
     expect(screen.getByRole("listbox")).toBeTruthy();
     fireEvent.mouseDown(document.body);
+    flush();
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
@@ -195,6 +217,7 @@ describe("DenSelect", () => {
         />
       ));
       fireEvent.click(screen.getByTestId("preset"));
+      flush();
       await waitFor(() => expect(opts.length).toBeGreaterThan(0));
       expect(opts.every((o) => o.preventScroll === true)).toBe(true);
     } finally {
@@ -218,8 +241,10 @@ describe("DenSelect", () => {
         />
       ));
       fireEvent.click(screen.getByTestId("preset"));
+      flush();
       await waitFor(() => expect(screen.getByRole("listbox")).toBeTruthy());
       fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
+      flush();
       await waitFor(() => expect(screen.getByRole("listbox")).toBeTruthy());
       expect(calls).toEqual([]);
     } finally {
@@ -238,6 +263,7 @@ describe("DenSelect", () => {
     ));
 
     fireEvent.click(screen.getByTestId("preset"));
+    flush();
     const listbox = screen.getByRole("listbox");
 
     for (const target of [
@@ -251,6 +277,7 @@ describe("DenSelect", () => {
     }
 
     fireEvent(window, new Event("resize"));
+    flush();
     expect(screen.queryByRole("listbox")).toBeTruthy();
   });
 
@@ -265,6 +292,7 @@ describe("DenSelect", () => {
     ));
     const trigger = screen.getByTestId("preset");
     fireEvent.click(trigger);
+    flush();
     expect(screen.getByRole("listbox")).toBeTruthy();
 
     trigger.getBoundingClientRect = () =>

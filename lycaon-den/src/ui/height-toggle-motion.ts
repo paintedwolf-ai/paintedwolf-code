@@ -19,8 +19,8 @@ const HEIGHT_EPSILON_PX = 0.5;
 const heightToggleAnimations = new WeakMap<
   HTMLElement,
   {
-    animation: Animation;
     opening: boolean;
+    waitingForBody: boolean;
     /** Settles a toggle a reversal replaced; the replacement keeps the lock and body state. */
     supersede: () => void;
   }
@@ -55,6 +55,8 @@ interface HeightToggleController {
   resetBodyVisibility: () => void;
   collapsedHeight: () => number;
   bodyStillOpen: () => boolean;
+  /** The opening body is mounted by the reactive turn after showBody. */
+  deferOpeningMeasurement?: boolean;
   opacity?: HeightToggleOpacity;
   duration?: number;
   easing?: string;
@@ -111,7 +113,7 @@ export function animateHeightToggle(
   if (previous && previous.opening === opening) return;
 
   const scrollport = shell.parentElement ? scrollportMotionContaining(shell.parentElement) : undefined;
-  if (typeof shell.animate !== "function" || prefersReducedMotion(shell.ownerDocument.defaultView)) {
+  if (previous?.waitingForBody || typeof shell.animate !== "function" || prefersReducedMotion(shell.ownerDocument.defaultView)) {
     // A collapse states its contraction before it lands, so its scrollport can keep the range.
     const change = scrollport?.declareHeightChange(shell, {
       contraction: opening ? 0 : Math.max(0, shell.getBoundingClientRect().height - ctrl.collapsedHeight()),
@@ -144,9 +146,22 @@ export function animateHeightToggle(
   shell.style.borderRadius = radius;
   // The clip keeps rounded overflow stable during interpolation.
   shell.style.clipPath = roundedInset(radius);
-  // A reversal cancels the old animation under the new lock. Cancelling first would
-  // restore the old start height while the scrollport resizes its held range.
+  let stopAnimation: (() => void) | undefined;
+  let endHeightChange: (() => void) | undefined;
+  const state = {
+    opening,
+    waitingForBody: opening && ctrl.deferOpeningMeasurement === true,
+    supersede: () => {
+      if (heightToggleAnimations.get(shell) === state) heightToggleAnimations.delete(shell);
+      stopAnimation?.();
+      endHeightChange?.();
+      ctrl.onSettled?.();
+    },
+  };
+  heightToggleAnimations.set(shell, state);
+  // Keep the replacement lock while the previous animation settles.
   previous?.supersede();
+  if (heightToggleAnimations.get(shell) !== state) return;
 
   if (opening) {
     delete shell.dataset.closing;
@@ -155,70 +170,77 @@ export function animateHeightToggle(
     shell.dataset.closing = "true";
   }
 
-  const endHeight = opening ? shell.scrollHeight : collapsedHeight;
-  // Declared before the first frame, with the contraction a collapse will make.
-  const change = scrollport?.declareHeightChange(shell, { contraction: Math.max(0, startHeight - endHeight) });
-  const opacity = ctrl.opacity;
-  const keyframes: Keyframe[] | PropertyIndexedKeyframes = opacity
-    ? heightKeyframes(startHeight, endHeight, opacity)
-    : { height: [`${startHeight}px`, `${endHeight}px`] };
-
-  const animation = shell.animate(keyframes, {
-    duration: ctrl.duration ?? HEIGHT_TOGGLE_MS,
-    easing: ctrl.easing ?? HEIGHT_TOGGLE_EASING,
-    fill: "forwards",
-  });
-  const supersede = () => {
-    animation.oncancel = null;
-    animation.onfinish = null;
-    animation.cancel();
-    heightToggleAnimations.delete(shell);
-    change?.end();
-    ctrl.onSettled?.();
-  };
-  const state = { animation, opening, supersede };
-  heightToggleAnimations.set(shell, state);
-
   const releaseLock = () => {
     unlockShell(shell);
     ctrl.resetBodyVisibility();
     heightToggleAnimations.delete(shell);
-    change?.end();
+    endHeightChange?.();
     ctrl.onSettled?.();
   };
 
-  animation.oncancel = () => {
+  const measureAndAnimate = () => {
     if (heightToggleAnimations.get(shell) !== state) return;
-    if (!opening) {
-      ctrl.hideBody();
-      ctrl.closeBody();
+    if (state.waitingForBody && !shell.isConnected) {
+      releaseLock();
+      return;
     }
-    releaseLock();
-  };
+    state.waitingForBody = false;
+    const endHeight = opening ? shell.scrollHeight : collapsedHeight;
+    // Declare the contraction before the first frame.
+    const change = scrollport?.declareHeightChange(shell, { contraction: Math.max(0, startHeight - endHeight) });
+    endHeightChange = change ? () => change.end() : undefined;
+    const opacity = ctrl.opacity;
+    const keyframes: Keyframe[] | PropertyIndexedKeyframes = opacity
+      ? heightKeyframes(startHeight, endHeight, opacity)
+      : { height: [`${startHeight}px`, `${endHeight}px`] };
 
-  animation.onfinish = () => {
-    if (heightToggleAnimations.get(shell) !== state) return;
-    shell.style.height = `${endHeight}px`;
-    animation.oncancel = null;
-    animation.cancel();
+    const animation = shell.animate(keyframes, {
+      duration: ctrl.duration ?? HEIGHT_TOGGLE_MS,
+      easing: ctrl.easing ?? HEIGHT_TOGGLE_EASING,
+      fill: "forwards",
+    });
+    stopAnimation = () => {
+      animation.oncancel = null;
+      animation.onfinish = null;
+      animation.cancel();
+    };
 
-    if (!opening) {
-      ctrl.hideBody();
-      ctrl.closeBody();
-    }
-
-    const unlock = () => {
+    animation.oncancel = () => {
       if (heightToggleAnimations.get(shell) !== state) return;
-      if (!opening && ctrl.bodyStillOpen()) {
+      if (!opening) {
         ctrl.hideBody();
         ctrl.closeBody();
-        requestAnimationFrame(unlock);
-        return;
       }
       releaseLock();
     };
-    requestAnimationFrame(unlock);
+
+    animation.onfinish = () => {
+      if (heightToggleAnimations.get(shell) !== state) return;
+      shell.style.height = `${endHeight}px`;
+      animation.oncancel = null;
+      animation.cancel();
+
+      if (!opening) {
+        ctrl.hideBody();
+        ctrl.closeBody();
+      }
+
+      const unlock = () => {
+        if (heightToggleAnimations.get(shell) !== state) return;
+        if (!opening && ctrl.bodyStillOpen()) {
+          ctrl.hideBody();
+          ctrl.closeBody();
+          requestAnimationFrame(unlock);
+          return;
+        }
+        releaseLock();
+      };
+      requestAnimationFrame(unlock);
+    };
   };
+
+  if (state.waitingForBody) queueMicrotask(measureAndAnimate);
+  else measureAndAnimate();
 }
 
 export interface HeightFollow {

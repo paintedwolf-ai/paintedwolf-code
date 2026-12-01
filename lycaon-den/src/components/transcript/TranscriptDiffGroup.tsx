@@ -1,4 +1,5 @@
-import { createMemo, createSignal, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import {
   fileEditLineStat,
@@ -122,7 +123,7 @@ export function TranscriptDiffGroup(props: Props) {
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
 
   bindFindRevealHost({
-    id: `diff-group-reveal:${props.entryKey}`,
+    id: () => `diff-group-reveal:${props.entryKey}`,
     hostEl,
     isCollapsed: () => !open(),
     revealForFind: revealTemporarily,
@@ -169,10 +170,12 @@ export function TranscriptDiffGroup(props: Props) {
     const host = hostEl();
     const expanding = host ? heightToggleDirectionFor(host, open()) === "open" : !open();
     const fold = props.folds[0];
-    onToggleClick(event);
     if (expanding && props.folds.length === 1 && fold) {
+      // The row may mount after the group opens. Retain its initial choice now.
+      accordion.recordOpen(fold.key, true);
       accordion.open(fold.key);
     }
+    onToggleClick(event);
   };
 
   return (

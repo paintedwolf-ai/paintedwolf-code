@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js";
 import { ResidentPortal } from "../primitives/ResidentPortal.tsx";
 import {
   FIRST_TIME_TIPS,
@@ -276,13 +276,13 @@ export function FirstTimeTipsLayer() {
     ) ?? null;
   });
 
-  onMount(() => {
+  onSettled(() => {
     const invalidateViewport = () => {
       if (isShellLayoutUnstable()) return;
       if (!firstTimeTipsPrefsReady() || !firstTimeTipsEnabledPref()) return;
       setViewportVersion((version) => version + 1);
     };
-    invalidateViewport();
+    untrack(invalidateViewport);
     const coalescedInvalidate = createFrameCoalescer(invalidateViewport);
     window.addEventListener("resize", coalescedInvalidate.schedule);
     const stopViewportSettle = onShellLayoutSettled(invalidateViewport);
@@ -335,39 +335,41 @@ export function FirstTimeTipsLayer() {
         "style",
       ],
     });
-    onCleanup(() => {
+    return () => {
       window.removeEventListener("resize", coalescedInvalidate.schedule);
       coalescedInvalidate.cancel();
       stopViewportSettle();
       stopScrollActivity();
       anchorObserver?.disconnect();
-    });
+    };
   });
 
   createEffect(() => {
     void viewportVersion();
-    const id = activeId();
+    return { id: activeId(), panel: tipElement() };
+  }, ({ id, panel }) => {
     if (!id) {
       setPosition(null);
       return;
     }
     const tip = FIRST_TIME_TIPS[id];
+    let active = true;
 
     const updatePosition = () => {
-      if (isShellLayoutUnstable()) return;
+      if (!active || isShellLayoutUnstable()) return;
       const target = visibleTipAnchor(id);
       if (!target) {
         setPosition(null);
         return;
       }
       const rect = target.getBoundingClientRect();
-      const panel = tipElement();
+      const mountedPanel = panel?.isConnected ? panel : undefined;
       const popout = {
         width: Math.min(
-          panel?.offsetWidth || ESTIMATED_POPOUT_SIZE.width,
+          mountedPanel?.offsetWidth || ESTIMATED_POPOUT_SIZE.width,
           window.innerWidth - VIEWPORT_MARGIN_PX * 2,
         ),
-        height: panel?.offsetHeight || ESTIMATED_POPOUT_SIZE.height,
+        height: mountedPanel?.offsetHeight || ESTIMATED_POPOUT_SIZE.height,
       };
       const next = resolveFirstTimeTipPosition(
         rect,
@@ -396,15 +398,15 @@ export function FirstTimeTipsLayer() {
     observer?.observe(document.documentElement);
     const target = visibleTipAnchor(id);
     if (target) observer?.observe(target);
-    const panel = tipElement();
-    if (panel) observer?.observe(panel);
-    onCleanup(() => {
+    if (panel?.isConnected) observer?.observe(panel);
+    return () => {
+      active = false;
       window.removeEventListener("resize", coalescedPosition.schedule);
       coalescedPosition.cancel();
       stopPositionSettle();
       stopScrollActivity();
       observer?.disconnect();
-    });
+    };
   });
 
   const dismiss = (id: FirstTimeTipId) => {
@@ -448,11 +450,10 @@ export function FirstTimeTipsLayer() {
             {(tipPosition) => (
               <ResidentPortal mount={document.body}>
                 <section
-                  class="den-first-time-tip den-stage-enter-fade"
-                  classList={{
+                  class={["den-first-time-tip den-stage-enter-fade", {
                     [`den-first-time-tip--${tipPosition().placement}`]: true,
                     "den-first-time-tip--scroll-held": anchorScrolls() > 0,
-                  }}
+                  }]}
                   data-testid={`first-time-tip-${id}`}
                   role="dialog"
                   aria-labelledby={`first-time-tip-title-${id}`}

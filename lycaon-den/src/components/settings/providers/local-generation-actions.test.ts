@@ -1,3 +1,4 @@
+import { createEffect, createRoot, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { includedProvider } from "../../../test/local-generation-fixture.ts";
 import { createLocalGenerationActions } from "./local-generation-actions.ts";
@@ -14,16 +15,30 @@ describe("local model recovery", () => {
     };
     const publish = vi.fn();
     const actions = createLocalGenerationActions(() => client, publish);
-    const first = actions.recover(provider, "retry");
-    expect(actions.busy(provider.id)).toBe(true);
-    await actions.recover(provider, "repair");
-    expect(client.repairLocalGeneration).not.toHaveBeenCalled();
-    finish();
-    await first;
-    expect(client.loadLocalGeneration).toHaveBeenCalledExactlyOnceWith(provider.id);
-    expect(publish).toHaveBeenCalledWith([provider]);
-    expect(actions.busy(provider.id)).toBe(false);
-    expect(actions.error(provider.id)).toBeUndefined();
+    const observedBusy = vi.fn();
+    const dispose = createRoot(dispose => {
+      createEffect(() => actions.busy(provider.id), busy => { observedBusy(busy); });
+      return dispose;
+    });
+    try {
+      flush();
+      const first = actions.recover(provider, "retry");
+      expect(actions.busy(provider.id)).toBe(true);
+      await actions.recover(provider, "repair");
+      expect(client.repairLocalGeneration).not.toHaveBeenCalled();
+      flush();
+      expect(observedBusy.mock.calls).toEqual([[false], [true]]);
+      finish();
+      await first;
+      expect(client.loadLocalGeneration).toHaveBeenCalledExactlyOnceWith(provider.id);
+      expect(publish).toHaveBeenCalledWith([provider]);
+      expect(actions.busy(provider.id)).toBe(false);
+      expect(actions.error(provider.id)).toBeUndefined();
+      flush();
+      expect(observedBusy.mock.calls).toEqual([[false], [true], [false]]);
+    } finally {
+      dispose();
+    }
   });
 
   it("preserves failed repair details while refreshing authoritative status", async () => {

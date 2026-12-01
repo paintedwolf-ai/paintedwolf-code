@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   applyTurnOutcome,
@@ -6,12 +7,13 @@ import {
   sessionIdleDisposition,
 } from "./turn-outcome.ts";
 
-beforeEach(resetTurnOutcomesForTests);
+beforeEach(() => flush(resetTurnOutcomesForTests));
 
 describe("turn outcome", () => {
   it("records each session's wire disposition separately", () => {
     applyTurnOutcome({ id: "s1", idle_disposition: "user_stopped" });
     applyTurnOutcome({ id: "s2", idle_disposition: "turn_error" });
+    flush();
     expect(sessionIdleDisposition("s1")).toBe("user_stopped");
     expect(sessionIdleDisposition("s2")).toBe("turn_error");
     expect(sessionIdleDisposition("s3")).toBeUndefined();
@@ -20,12 +22,14 @@ describe("turn outcome", () => {
   it("does not invent or clear an outcome without a wire disposition", () => {
     applyTurnOutcome({ id: "s1", idle_disposition: "completed" });
     applyTurnOutcome({ id: "s1" });
+    flush();
     expect(sessionIdleDisposition("s1")).toBe("completed");
   });
 
   it("clears a prior stop when the next turn goes busy", () => {
     applyTurnOutcome({ id: "s1", idle_disposition: "user_stopped" });
     applyTurnOutcome({ id: "s1", status: "busy" });
+    flush();
     expect(sessionIdleDisposition("s1")).toBeUndefined();
   });
 
@@ -33,6 +37,7 @@ describe("turn outcome", () => {
     applyTurnOutcome({ id: "s1", idle_disposition: "user_stopped" });
     applyTurnOutcome({ id: "s1", status: "busy" });
     applyTurnOutcome({ id: "s1", status: "idle", idle_disposition: "completed" });
+    flush();
     expect(sessionIdleDisposition("s1")).toBe("completed");
   });
 

@@ -7,7 +7,7 @@ import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import { explicitSourceEncoding } from "../source/files-source-read.ts";
 import { contextAction } from "../../components/context-actions.ts";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
-import { Show, createEffect, createSignal, createMemo, onCleanup } from "solid-js";
+import { Show, createEffect, createSignal, createMemo, onCleanup, untrack } from "solid-js";
 import type { ProjectRoot } from "../../api/types.ts";
 import { OpenInButton } from "../../components/OpenInButton.tsx";
 import { fileOpenTarget } from "../source/file-open-target.ts";
@@ -69,10 +69,7 @@ export function FilesInfoCard(props: Props) {
     return sourceReaderAccess(client, projectId, { kind: "current", ...address, decode_as: explicitSourceEncoding(buffer.encoding) }, props.sessionId);
   });
   usePresentationParticipant("file-reader", () => !reader() || reader() === readyReader());
-  createEffect(() => {
-    const access = reader();
-    onCleanup(() => access?.release?.());
-  });
+  createEffect(reader, (access) => access ? () => access.release?.() : undefined);
   observeSurfaceFailure(
     { code: "files_document_unavailable", title: "Could not load the file", suggestedAction: "Reload the file, or reopen it from the file tree." },
     () => (props.projectId ? props.buffer.loadError : null),
@@ -85,9 +82,8 @@ export function FilesInfoCard(props: Props) {
     kind: "copy" | "encoding";
   } | null>(null);
 
-  createEffect(() => {
-    props.onInnerLayerChange(openInMenuOpen() || toolbarMenu() != null);
-  });
+  createEffect(() => ({ open: openInMenuOpen() || toolbarMenu() != null, report: props.onInnerLayerChange }),
+    ({ open, report }) => untrack(() => report(open), false));
 
   const root = () => props.roots.find((r) => r.id === props.buffer.rootId);
   const absolutePath = (): string | undefined => {
@@ -157,8 +153,7 @@ export function FilesInfoCard(props: Props) {
         <span class="den-files-editor__toolbar-actions">
           <button
             type="button"
-            class="den-files-editor__tool den-inset-icon-btn"
-            classList={{ "den-files-editor__tool--ok": copiedPath() }}
+            class={["den-files-editor__tool den-inset-icon-btn", { "den-files-editor__tool--ok": copiedPath() }]}
             data-testid="files-info-copy-toolbar"
             data-tip-pos="below"
             aria-label="Copy path"

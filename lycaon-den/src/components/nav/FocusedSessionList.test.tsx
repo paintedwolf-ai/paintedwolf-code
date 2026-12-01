@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, onTestFinished, vi, beforeEach } from "vitest";
 import { applyWebEngineFact } from "../../platform/desktop/webkit-atspi-workaround.ts";
 import { FocusedSessionList } from "./FocusedSessionList.tsx";
@@ -114,6 +114,7 @@ describe("FocusedSessionList", () => {
     expect(markers).toHaveLength(1);
 
     fireEvent.click(screen.getByText("Other"));
+    flush();
     expect(props.onSelectSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s2" }),
     );
@@ -172,8 +173,10 @@ describe("FocusedSessionList", () => {
     ));
 
     fireEvent.contextMenu(screen.getByText("Fix tests"));
+    flush();
     expect(screen.getByTestId("context-menu")).toBeTruthy();
     fireEvent.click(screen.getByTestId("session-menu-archive"));
+    flush();
     expect(props.onArchiveSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s1" }),
     );
@@ -181,7 +184,9 @@ describe("FocusedSessionList", () => {
     expect(screen.queryByTestId("context-menu")).toBeNull();
 
     fireEvent.contextMenu(screen.getByText("Fix tests"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-delete"));
+    flush();
     expect(props.onDeleteSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s1" }),
     );
@@ -211,28 +216,38 @@ describe("FocusedSessionList", () => {
       "2 open window views",
     );
     fireEvent.click(screen.getByText("Draft"));
+    flush();
     expect(props.onSelectSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "s1" }));
     fireEvent.click(screen.getByTestId("session-window-glyph"));
+    flush();
     expect(raiseWindow).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s1" }),
       3,
     );
     fireEvent.contextMenu(screen.getByText("Draft"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-focus-window"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-focus-view-7"));
+    flush();
     expect(raiseWindow).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s1" }),
       7,
     );
     fireEvent.contextMenu(screen.getByText("Draft"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-close-window"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-close-view-3"));
+    flush();
     expect(closeWindow).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s1" }),
       3,
     );
     fireEvent.contextMenu(screen.getByText("Draft"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-open-window"));
+    flush();
     expect(openInNewWindow).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "s1" }));
   });
 
@@ -246,6 +261,7 @@ describe("FocusedSessionList", () => {
       />
     ));
     fireEvent.contextMenu(screen.getByText("Draft"));
+    flush();
     expect(screen.queryByTestId("session-menu-focus-window")).toBeNull();
     expect(screen.queryByTestId("session-menu-close-window")).toBeNull();
     expect(screen.queryByTestId("session-menu-open-window")).toBeNull();
@@ -257,8 +273,10 @@ describe("FocusedSessionList", () => {
       <FocusedSessionList {...props} sections={chats(row())} />
     ));
     fireEvent.contextMenu(screen.getByText("Draft"));
+    flush();
     expect(screen.getByTestId("session-menu-pin").textContent).toBe("Pin");
     fireEvent.click(screen.getByTestId("session-menu-pin"));
+    flush();
     expect(props.onTogglePin).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s1" }),
       true,
@@ -273,8 +291,10 @@ describe("FocusedSessionList", () => {
       />
     ));
     fireEvent.contextMenu(screen.getByText("Draft"));
+    flush();
     expect(screen.getByTestId("session-menu-pin").textContent).toBe("Unpin");
     fireEvent.click(screen.getByTestId("session-menu-pin"));
+    flush();
     expect(pinnedProps.onTogglePin).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s1" }),
       false,
@@ -312,6 +332,7 @@ describe("FocusedSessionList", () => {
     expect(entry.textContent).toContain("All chats");
     expect(entry.textContent).toContain("42");
     fireEvent.click(entry);
+    flush();
     expect(props.onOpenAllChats).toHaveBeenCalled();
   });
 
@@ -320,7 +341,9 @@ describe("FocusedSessionList", () => {
     vi.stubGlobal("navigator", { clipboard: { writeText } });
     render(() => <FocusedSessionList {...baseProps()} sections={chats(row())} />);
     fireEvent.contextMenu(screen.getByText("Draft"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-copy-id"));
+    flush();
     expect(writeText).toHaveBeenCalledWith("s1");
     vi.unstubAllGlobals();
   });
@@ -329,11 +352,15 @@ describe("FocusedSessionList", () => {
     const props = baseProps();
     render(() => <FocusedSessionList {...props} sections={chats(row())} />);
     fireEvent.contextMenu(screen.getByText("Draft"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-rename"));
+    flush();
     const input = screen.getByTestId("session-rename-input") as HTMLInputElement;
     expect(input.value).toBe("Draft");
     fireEvent.input(input, { target: { value: "Ship checklist" } });
+    flush();
     fireEvent.keyDown(input, { key: "Enter" });
+    flush();
     expect(props.onRenameSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s1" }),
       "Ship checklist",
@@ -344,10 +371,13 @@ describe("FocusedSessionList", () => {
     const props = baseProps();
     render(() => <FocusedSessionList {...props} sections={chats(row())} />);
     fireEvent.click(screen.getByTestId("session-rename-action"));
+    flush();
     const input = screen.getByTestId("session-rename-input") as HTMLInputElement;
     expect(input.value).toBe("Draft");
     fireEvent.input(input, { target: { value: "Renamed inline" } });
+    flush();
     fireEvent.keyDown(input, { key: "Enter" });
+    flush();
     expect(props.onRenameSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s1" }),
       "Renamed inline",
@@ -358,10 +388,13 @@ describe("FocusedSessionList", () => {
     const props = baseProps();
     render(() => <FocusedSessionList {...props} sections={chats(row())} />);
     fireEvent.dblClick(screen.getByText("Draft"));
+    flush();
     const input = screen.getByTestId("session-rename-input") as HTMLInputElement;
     expect(input.value).toBe("Draft");
     fireEvent.input(input, { target: { value: "Renamed by dblclick" } });
+    flush();
     fireEvent.keyDown(input, { key: "Enter" });
+    flush();
     expect(props.onRenameSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: "s1" }),
       "Renamed by dblclick",
@@ -372,10 +405,14 @@ describe("FocusedSessionList", () => {
     const props = baseProps();
     render(() => <FocusedSessionList {...props} sections={chats(row())} />);
     fireEvent.contextMenu(screen.getByText("Draft"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-rename"));
+    flush();
     const input = screen.getByTestId("session-rename-input");
     fireEvent.input(input, { target: { value: "Nope" } });
+    flush();
     fireEvent.keyDown(input, { key: "Escape" });
+    flush();
     expect(props.onRenameSession).not.toHaveBeenCalled();
     expect(screen.queryByTestId("session-rename-input")).toBeNull();
     expect(screen.getByText("Draft")).toBeTruthy();
@@ -389,6 +426,7 @@ describe("FocusedSessionList", () => {
       />
     ));
     fireEvent.contextMenu(screen.getByText("Draft"));
+    flush();
     expect(
       (screen.getByTestId("session-menu-export") as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -404,8 +442,11 @@ describe("FocusedSessionList", () => {
       />
     ));
     fireEvent.contextMenu(screen.getByText("With history"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-export"));
+    flush();
     fireEvent.click(screen.getByTestId("session-menu-export-md"));
+    flush();
     expect(exportSessionTranscript).toHaveBeenCalledWith(client, "s1", "md");
   });
 
@@ -441,8 +482,10 @@ describe("FocusedSessionList", () => {
     expect(unpin?.getAttribute("aria-pressed")).toBe("true");
     expect(pin?.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(pin!);
+    flush();
     expect(props.onTogglePin).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "c1" }), true);
     fireEvent.click(unpin!);
+    flush();
     expect(props.onTogglePin).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "p1" }), false);
     expect(props.onSelectSession).not.toHaveBeenCalled();
   });
@@ -462,16 +505,21 @@ describe("FocusedSessionList", () => {
       />
     ));
     fireEvent.contextMenu(screen.getByText("Top"));
+    flush();
     expect((screen.getByTestId("session-menu-move-up") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId("session-menu-move-down"));
+    flush();
     expect(props.onMovePin).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "p1" }), 2);
 
     fireEvent.contextMenu(screen.getByText("Bottom"));
+    flush();
     expect((screen.getByTestId("session-menu-move-down") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId("session-menu-move-up"));
+    flush();
     expect(props.onMovePin).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "p2" }), 1);
 
     fireEvent.contextMenu(screen.getByText("Loose"));
+    flush();
     expect(screen.queryByTestId("session-menu-move-up")).toBeNull();
   });
 
@@ -480,11 +528,13 @@ describe("FocusedSessionList", () => {
     render(() => <FocusedSessionList {...props} sections={chats(row())} />);
     const trigger = screen.getByTestId("focused-session-list-sort");
     fireEvent.click(trigger);
+    flush();
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(
       screen.getByTestId("focused-session-list-sort-created").getAttribute("aria-checked"),
     ).toBe("true");
     fireEvent.click(screen.getByTestId("focused-session-list-sort-activity"));
+    flush();
     expect(props.onSortChange).toHaveBeenCalledWith("activity");
   });
 
@@ -497,14 +547,17 @@ describe("FocusedSessionList", () => {
     const list = screen.getByTestId("focused-session-list");
 
     fireEvent.pointerEnter(list);
+    flush();
     setSections(chats(
       row({ sessionId: "b", title: "Beta" }),
       row({ sessionId: "a", title: "Alpha" }),
       row({ sessionId: "c", title: "Gamma" }),
     ));
+    flush();
     expect(titles("focused-session-list-chats")).toEqual(["Alpha", "Beta", "Gamma"]);
 
     fireEvent.pointerLeave(list);
+    flush();
     expect(titles("focused-session-list-chats")).toEqual(["Beta", "Alpha", "Gamma"]);
   });
 
@@ -518,7 +571,9 @@ describe("FocusedSessionList", () => {
     };
     render(() => <FocusedSessionList {...props} sections={sections()} />);
     fireEvent.pointerEnter(screen.getByTestId("focused-session-list"));
+    flush();
     fireEvent.click(screen.getAllByTestId("session-pin-action")[0]!);
+    flush();
     expect(titles("focused-session-list-pinned")).toEqual(["Alpha"]);
     expect(titles("focused-session-list-chats")).toEqual(["Beta"]);
   });
@@ -533,11 +588,15 @@ describe("FocusedSessionList", () => {
       <FocusedSessionList {...baseProps()} sections={sections()} sortSettled={settled()} />
     ));
     fireEvent.pointerEnter(screen.getByTestId("focused-session-list"));
+    flush();
     setSettled(false);
     setSections(chats(row({ sessionId: "b", title: "Beta" }), row({ sessionId: "a", title: "Alpha" })));
+    flush();
     expect(titles("focused-session-list-chats")).toEqual(["Beta", "Alpha"]);
     setSettled(true);
+    flush();
     setSections(chats(row({ sessionId: "a", title: "Alpha" }), row({ sessionId: "b", title: "Beta" })));
+    flush();
     expect(titles("focused-session-list-chats")).toEqual(["Beta", "Alpha"]);
   });
 
@@ -560,6 +619,7 @@ describe("FocusedSessionList", () => {
     ));
     const wrapper = document.querySelector<HTMLElement>(".focused-session-list__item > .den-list-row--nav")!;
     fireEvent.pointerEnter(wrapper);
+    flush();
     expect(document.querySelector(".focused-session-list__time")).toBeTruthy();
   });
 
@@ -577,16 +637,21 @@ describe("FocusedSessionList", () => {
     expect(time()).toBeTruthy();
 
     fireEvent.pointerEnter(wrapper);
+    flush();
     expect(time()).toBeNull();
     fireEvent.pointerLeave(wrapper);
+    flush();
     expect(time()).toBeTruthy();
 
     const rename = screen.getByTestId("session-rename-action");
     rename.focus();
+    flush();
     expect(time()).toBeNull();
     fireEvent.pointerLeave(wrapper);
+    flush();
     expect(time()).toBeNull();
     rename.blur();
+    flush();
     expect(time()).toBeTruthy();
   });
 
@@ -607,17 +672,23 @@ describe("FocusedSessionList", () => {
 
     first.focus();
     fireEvent.keyDown(first, { key: "ArrowDown" });
+    flush();
     expect(document.activeElement).toBe(second);
     fireEvent.keyDown(second, { key: "ArrowDown" });
+    flush();
     expect(document.activeElement).toBe(second);
     fireEvent.keyDown(second, { key: "ArrowUp" });
+    flush();
     expect(document.activeElement).toBe(first);
     fireEvent.keyDown(first, { key: "ArrowUp" });
+    flush();
     expect(document.activeElement).toBe(first);
 
     fireEvent.keyDown(second, { key: "Enter" });
+    flush();
     expect(props.onSelectSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "s2" }));
     fireEvent.keyDown(second, { key: "Escape" });
+    flush();
   });
 
   it("shows the running background command indicator with tooltip and updates live as commands start and end", () => {
@@ -649,6 +720,7 @@ describe("FocusedSessionList", () => {
         ports: ["127.0.0.1:8000"],
       },
     });
+    flush();
     const indicator = screen.getByTestId("session-background-running");
     expect(indicator.getAttribute("data-tip")).toBe("1 background command running");
     expect(indicator.getAttribute("aria-label")).toBe("1 background command running");
@@ -662,6 +734,7 @@ describe("FocusedSessionList", () => {
       running: false,
       termination_reason: "stopped_by_user",
     });
+    flush();
     expect(screen.queryByTestId("session-background-running")).toBeNull();
   });
 });

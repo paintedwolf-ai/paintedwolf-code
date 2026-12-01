@@ -29,18 +29,21 @@ import {
 import { setShortcutOverrides } from "../../shortcuts/dispatcher.ts";
 import { shortcutPlatform } from "../../shortcuts/platform.ts";
 
-const [overrides, setOverrides] = createSignal<Record<string, string>>({});
+let currentOverrides: Record<string, string> = {};
+const [overridesVersion, bumpOverridesVersion] = createSignal(0);
 
 type ShortcutRefusal = { ok: false; reason: string };
 export type ShortcutSaveResult = { ok: true } | ShortcutRefusal;
 
 /** Keybinding declaration ID (or nav.leader) → canonical binding. */
 export function shortcutOverrides(): Record<string, string> {
-  return overrides();
+  overridesVersion();
+  return currentOverrides;
 }
 
 function applyOverrides(next: Record<string, string>): void {
-  setOverrides(next);
+  currentOverrides = next;
+  bumpOverridesVersion(value => value + 1);
   setShortcutOverrides(Object.keys(next).length > 0 ? next : null);
 }
 
@@ -133,7 +136,7 @@ function validateDeclarationBinding(
   if (!parsed) {
     return refuse("That key combination can’t be used as a shortcut.");
   }
-  const leaderChord = resolveKeymap(overrides(), source).leaderChord;
+  const leaderChord = resolveKeymap(currentOverrides, source).leaderChord;
   if (parsed.kind === "chord" && parsed.chord === leaderChord) {
     return refuse(
       `${displayBinding(parsed.chord, shortcutPlatform())} is the leader key. Change the leader first, or pick another combination.`,
@@ -212,8 +215,8 @@ export async function saveShortcutOverride(
   if (entryId === NAV_LEADER_ID) {
     const verdict = validateLeader(binding, source);
     if (!verdict.ok) return verdict;
-    const previous = resolveKeymap(overrides(), source).leaderChord;
-    const next = rebindLeaderOverrides(overrides(), verdict.chord, previous);
+    const previous = resolveKeymap(currentOverrides, source).leaderChord;
+    const next = rebindLeaderOverrides(currentOverrides, verdict.chord, previous);
     const shadowed = leaderShadowedBindings(resolveKeymap(next, source));
     if (shadowed.length > 0) {
       return refuse(
@@ -229,7 +232,7 @@ export async function saveShortcutOverride(
   if (!normalized) {
     return refuse("That key combination can’t be used as a shortcut.");
   }
-  const next = { ...overrides(), [entryId]: normalized };
+  const next = { ...currentOverrides, [entryId]: normalized };
   const verdict = validateDeclarationBinding(entryId, normalized, next, source);
   if (!verdict.ok) return verdict;
   applyOverrides(next);
@@ -238,8 +241,8 @@ export async function saveShortcutOverride(
 }
 
 export async function clearShortcutOverride(entryId: string): Promise<void> {
-  if (!(entryId in overrides())) return;
-  let next = { ...overrides() };
+  if (!(entryId in currentOverrides)) return;
+  let next = { ...currentOverrides };
   if (entryId === NAV_LEADER_ID) {
     const previous = resolveKeymap(
       next,

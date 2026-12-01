@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { rememberCompanionStage } from "../../shell/workspace-layout.ts";
 import { isHomePresentation, type ProjectPresentation } from "../../shell/project-presentation.ts";
@@ -52,11 +52,8 @@ export function createShellResidency({ activeProjectId, nav, showHome, launchSur
     );
   };
 
-  createEffect(() => {
-    const stage = placeableStageId();
-    const projectId = activeProjectId();
-    if (!stage || !projectId) return;
-    void rememberCompanionStage(stage);
+  createEffect(() => [activeProjectId(), placeableStageId()] as const, ([projectId, stage]) => {
+    if (projectId && stage) void untrack(() => rememberCompanionStage(stage));
   });
 
   const chatActive = createMemo(

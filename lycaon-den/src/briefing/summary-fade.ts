@@ -1,4 +1,4 @@
-import { createMemo, type Accessor } from "solid-js";
+import { createMemo, untrack, type Accessor } from "solid-js";
 
 /** Den's entry fade; reduced motion collapses it globally. */
 export const SUMMARY_FADE_CLASS = "den-enter-fade";
@@ -37,7 +37,7 @@ export function clearSummaryFades(): void {
 
 /** A completed summary fades as one group, once, only if it arrives while open. */
 export function createSummaryFade(key: Accessor<string | undefined>): Accessor<boolean> {
-  const identity = createMemo(key);
-  markSummaryShown(identity());
-  return createMemo(() => claimSummaryFade(identity()));
+  const initial = untrack(key);
+  markSummaryShown(initial);
+  return createMemo(() => claimSummaryFade(key()));
 }

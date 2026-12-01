@@ -6,6 +6,7 @@ import {
   For,
   onCleanup,
   Show,
+  untrack,
 } from "solid-js";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { checkpointRowLabel } from "./checkpoint-row-label.ts";
@@ -48,7 +49,16 @@ function checkpointHighRisk(checkpoint: PendingCheckpoint): boolean {
 
 export function CheckpointCards(props: Props) {
   const [requestedId, setRequestedId] = createSignal<string | null>(null);
-  const [minimized, setMinimized] = createSignal(false);
+  let currentMinimized = false;
+  const [publishedMinimized, publishMinimized] = createSignal(currentMinimized);
+  const minimized = () => {
+    publishedMinimized();
+    return currentMinimized;
+  };
+  const setMinimized = (next: boolean) => {
+    currentMinimized = next;
+    publishMinimized(next);
+  };
   let seenIds = new Set<string>();
 
   const rows = () =>
@@ -56,7 +66,9 @@ export function CheckpointCards(props: Props) {
 
   createEffect(() => {
     const target = approvalReviewTarget();
-    if (!target || target.sessionId !== props.sessionId || !rows().some(row => row.checkpointId === target.checkpointId)) return;
+    if (target?.sessionId === props.sessionId && rows().some(row => row.checkpointId === target.checkpointId)) return target;
+  }, target => {
+    if (!target) return;
     setRequestedId(target.checkpointId);
     setMinimized(false);
     let stopped = false;
@@ -73,11 +85,11 @@ export function CheckpointCards(props: Props) {
       attributeFilter: ["inert", "hidden", "aria-hidden", "class", "style"] });
     const timeout = setTimeout(() => consumeApprovalReview(target), 6000);
     queueMicrotask(focusReview);
-    onCleanup(() => {
+    return () => {
       stopped = true;
       observer.disconnect();
       clearTimeout(timeout);
-    });
+    };
   });
 
   // Prefer the requested pending card, then arrival order.
@@ -92,8 +104,7 @@ export function CheckpointCards(props: Props) {
   });
 
   // Track arrivals without making the previous IDs a reactive dependency.
-  createEffect(() => {
-    const ids = new Set(rows().map((row) => row.checkpointId));
+  createEffect(() => new Set(rows().map(row => row.checkpointId)), ids => {
     let arrived = false;
     for (const id of ids) {
       if (!seenIds.has(id)) arrived = true;
@@ -120,17 +131,15 @@ export function CheckpointCards(props: Props) {
   });
 
   const focusReturn = createResolvedFocusReturn(() => props.onFocusReturn?.());
-  createEffect(() => {
-    expandedRows();
-    const done = retired();
-    queueMicrotask(() => focusReturn.settle(done));
+  createEffect(() => ({ shown: expandedRows(), done: retired() }), ({ done }) => {
+    let current = true;
+    queueMicrotask(() => { if (current) focusReturn.settle(done); });
+    return () => { current = false; };
   });
   onCleanup(() => focusReturn.settle(true));
 
   // Composer Send targets the visible card.
-  createEffect(() => {
-    setDockVisibleCheckpointId(expanded()?.checkpointId ?? null);
-  });
+  createEffect(() => expanded()?.checkpointId ?? null, id => { setDockVisibleCheckpointId(id); });
   onCleanup(() => setDockVisibleCheckpointId(null));
 
   const projectId = () =>
@@ -141,13 +150,16 @@ export function CheckpointCards(props: Props) {
   const notices = useNotices();
 
   const decisions = createCheckpointDecisions({
-    client: props.client,
+    client: untrack(() => props.client, false),
     sessionId: () => props.sessionId,
     projectId,
     onStart: (id) => focusReturn.note(id),
     reportError: (error) => notices.reportError(error),
   });
-  createEffect(() => decisions.retain(rows().map((checkpoint) => checkpoint.checkpointId)));
+  createEffect(
+    () => rows().map(checkpoint => checkpoint.checkpointId),
+    ids => untrack(() => { decisions.retain(ids); }, false),
+  );
 
   return (
     <>

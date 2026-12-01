@@ -1,5 +1,6 @@
 import type { DenReaderViewState } from "../../../../shared/app-state-types.ts";
-import { Show, createEffect, createMemo, createSignal, onCleanup, untrack, type JSX } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { SourceComparisonFrame, SourceReaderMatch, SourceContributor } from "../../../api/types.ts";
 import type { SourceReaderAccess } from "../../../api/source-reader.ts";
 import { useResidentInteractive } from "../../../ui/resident-presence-context.tsx";
@@ -70,18 +71,24 @@ export function SourceReader(props: {
   const [beforeHost, setBeforeHost] = createSignal<HTMLDivElement>();
   const [afterHost, setAfterHost] = createSignal<HTMLDivElement>();
   const [error, setError] = createSignal<unknown>();
-  const initialMode = props.split && !props.current ? "split" : props.current ? "after" : "changes";
-  const heldWindow = props.scrollPastEnd === false ? inlineWindows.get(props.access) : undefined;
+  const initial = untrack(() => ({
+    access: props.access,
+    current: props.current,
+    split: props.split,
+    inline: props.scrollPastEnd === false,
+  }), false);
+  const initialMode = initial.split && !initial.current ? "split" : initial.current ? "after" : "changes";
+  const heldWindow = initial.inline ? inlineWindows.get(initial.access) : undefined;
   const restoredWindow = heldWindow?.mode === initialMode ? heldWindow : undefined;
   const [retainedHeight, setRetainedHeight] = createSignal<number | undefined>(restoredWindow?.height);
   let publishedWindow: NonNullable<typeof heldWindow> | undefined = restoredWindow;
   const [summarized, setSummarized] = createSignal<{ access: SourceReaderAccess; change: SourceReaderChange } | undefined>(
-    restoredWindow ? { access: props.access, change: restoredWindow.change } : undefined,
+    restoredWindow ? { access: initial.access, change: restoredWindow.change } : undefined,
   );
   // File-change classification waits for the host summary.
   const change = () => { const held = summarized(); return held?.access === props.access ? held.change : undefined; };
   const fullSide = (): ReaderSide => readerContentSide(change() ?? "changed");
-  const [mode, setMode] = createSignal<ComparisonMode>(props.current ? "after" : "changes");
+  const [mode, setMode] = createSignal<ComparisonMode>(initial.current ? "after" : "changes");
   const [contentHeight, setContentHeight] = createSignal(100);
   const split = createMemo(() => !!props.split && mode() === "changes" && change() === "changed");
   const prefs = createMemo<EditorDisplayPrefs>(() => {
@@ -200,13 +207,15 @@ export function SourceReader(props: {
     if (held) held.height = height;
   };
   // Editor construction runs untracked to prevent extension reads from subscribing the effect.
-  createEffect(() => {
-    const after = afterHost(), before = beforeHost(), divided = split();
-    if (!after || divided && !before) return;
-    untrack(() => buildEditors(after, before, divided));
-  });
+  createEffect(
+    () => ({ after: afterHost(), before: beforeHost(), divided: split() }),
+    ({ after, before, divided }) => {
+      if (!after || (divided && !before)) return;
+      return untrack(() => buildEditors(after, before, divided), false);
+    },
+  );
 
-  function buildEditors(after: HTMLElement, before: HTMLDivElement | undefined, divided: boolean): void {
+  function buildEditors(after: HTMLElement, before: HTMLDivElement | undefined, divided: boolean): () => void {
     const make = (parent: HTMLElement, side?: ReaderSide) => new ReaderEditor({
       surface: "reader", label: `Text of ${props.path}`,
       parent, side, scrollPastEnd: props.scrollPastEnd, changes: () => readerShowsChangeMarks(untrack(change) ?? "changed") && ["changes", "full"].includes(untrack(mode)), facts: facts.show, hideFacts: facts.hide, prefs: untrack(prefs), access: () => props.access, fullSide,
@@ -229,94 +238,107 @@ export function SourceReader(props: {
       if (restored.viewport) editor?.restoreViewport(restored.viewport);
     }
     const editorAccess = props.access;
-    onCleanup(() => {
+    return () => untrack(() => {
       const editor = editors.find(editor => editor.view.hasFocus) ?? editors.at(-1);
       captureViewState(editor);
       savedEditorState = { access: editorAccess, selection: editor?.selection(), viewport: editor?.viewportAnchor() };
       splitEditors?.destroy(); splitEditors = undefined; for (const editor of editors) editor.destroy(); editors = [];
-    });
+    }, false);
   }
-  createEffect(() => { const value = prefs(); for (const editor of editors) editor.prefs(value); });
-  createEffect(() => {
-    void findController.query(); void findController.isOpen();
-    for (const editor of editors) editor.clearMatch();
-  });
-  createEffect(() => {
-    const active = live();
-    if (!active) { generation++; detach?.(); detach = undefined; controller.abort(); return; }
-    const access = props.access;
-    if (displayed && displayed.access !== access) setMode(props.current ? "after" : "changes");
-    const requestedMode = props.split && mode() === "changes" ? "split" : mode();
-    if (displayed?.access === access && session) {
-      const current = session;
-      const modeChanged = displayed.mode !== requestedMode;
-      displayed.mode = requestedMode;
-      if (modeChanged) setRetainedHeight(undefined);
-      const viewport = savedEditorState?.access === access && savedEditorState.viewport
-        || editors.at(-1)?.viewportAnchor();
-      savedEditorState = undefined;
-      generation++; controller.abort();
-      controller = new AbortController();
+  createEffect(prefs, (value) => untrack(() => {
+    for (const editor of editors) editor.prefs(value);
+  }, false));
+  createEffect(
+    () => [findController.query(), findController.isOpen()] as const,
+    () => { for (const editor of editors) editor.clearMatch(); },
+  );
+  createEffect(
+    () => {
+      if (!live()) return;
+      return { access: props.access, mode: mode(), current: props.current, split: props.split };
+    },
+    (request) => untrack(() => {
+      if (!request) { generation++; detach?.(); detach = undefined; controller.abort(); return; }
+      const { access, current, split } = request;
+      if (displayed && displayed.access !== access) {
+        const defaultMode = current ? "after" : "changes";
+        if (request.mode !== defaultMode) {
+          setMode(defaultMode);
+          return;
+        }
+      }
+      const requestedMode = split && request.mode === "changes" ? "split" : request.mode;
+      if (displayed?.access === access && session) {
+        const current = session;
+        const modeChanged = displayed.mode !== requestedMode;
+        displayed.mode = requestedMode;
+        if (modeChanged) setRetainedHeight(undefined);
+        const viewport = savedEditorState?.access === access && savedEditorState.viewport
+          || editors.at(-1)?.viewportAnchor();
+        savedEditorState = undefined;
+        generation++; controller.abort();
+        controller = new AbortController();
+        const token = generation;
+        detach ??= current.attach();
+        preparation = (async () => {
+          if (!modeChanged) { await current.refresh(); await loadWindow(viewport?.rank ?? frames[0]?.span.start ?? 0); return; }
+          const previous = await current.frame(viewport?.rank ?? frames[0]?.span.start ?? 0, 1, controller.signal);
+          if (token !== generation) return;
+          const classification = untrack(change);
+          const resolvedMode = readerComparesSides(classification ?? "changed") ? requestedMode : readerContentSide(classification ?? "changed");
+          await current.mode(resolvedMode);
+          if (token !== generation) return;
+          const frame = await current.frameAt({ row: previous.rows[0]?.index ?? 0 }, controller.signal);
+          if (token !== generation) return;
+          await loadWindow(frame.span.start);
+          if (token !== generation) return;
+          for (const editor of editors) editor.restoreViewport({ rank: frame.span.start, fraction: viewport?.fraction ?? 0 });
+        })().catch(cause => { if (token === generation && !controller.signal.aborted) reportError(cause); });
+        return;
+      }
+      const previous = session;
+      stopUpdates?.(); stopUpdates = undefined;
+      session = undefined; detach?.(); detach = undefined;
+      if (previous) void previous.close().catch(reportError);
+      displayed = { access, mode: requestedMode };
+      generation++; controller.abort(); controller = new AbortController();
       const token = generation;
-      detach ??= current.attach();
-      preparation = (async () => {
-        if (!modeChanged) { await current.refresh(); await loadWindow(viewport?.rank ?? frames[0]?.span.start ?? 0); return; }
-        const previous = await current.frame(viewport?.rank ?? frames[0]?.span.start ?? 0, 1, controller.signal);
+      snapshotSHA = "";
+      // The current comparison stays visible until the next window loads.
+      setError(undefined); props.onReady?.(false);
+      preparation = access.summary().then(async reader => {
         if (token !== generation) return;
-        const classification = untrack(change);
-        const resolvedMode = readerComparesSides(classification ?? "changed") ? requestedMode : readerContentSide(classification ?? "changed");
-        await current.mode(resolvedMode);
+        const classification = sourceReaderChange(reader);
+        setSummarized({ access, change: classification });
+        const resolvedMode = readerComparesSides(classification) ? requestedMode : readerContentSide(classification);
+        const next = await access.presentation({ mode: resolvedMode }, controller.signal);
+        if (token !== generation) { await next.close(); return; }
+        session = next;
+        stopUpdates = next.subscribe(followProjection);
+        detach = next.attach();
+        await next.ready(controller.signal);
         if (token !== generation) return;
-        const frame = await current.frameAt({ row: previous.rows[0]?.index ?? 0 }, controller.signal);
+        if (!reader.rows) { inlineWindows.delete(access); setRetainedHeight(undefined); publish([], true); props.onReady?.(true); return; }
+        const restored = props.restoreViewState?.(reader.after.sha256 ?? "");
+        const offset = Math.min(Math.max(0, reader.rows - 1), restored?.viewport?.rank ?? 0);
+        // Nothing is painted to rescan yet, so a read cancelled by a coordinate change loads again in the current ones.
+        // A released session cancels every read; it stays a failure.
+        for (;;) {
+          try { await loadWindow(offset, true); break; }
+          catch (cause) { if (token !== generation || controller.signal.aborted || next.isReleased() || !superseded(cause)) throw cause; }
+        }
         if (token !== generation) return;
-        await loadWindow(frame.span.start);
-        if (token !== generation) return;
-        for (const editor of editors) editor.restoreViewport({ rank: frame.span.start, fraction: viewport?.fraction ?? 0 });
-      })().catch(cause => { if (token === generation && !controller.signal.aborted) reportError(cause); });
-      return;
-    }
-    const previous = session;
-    stopUpdates?.(); stopUpdates = undefined;
-    session = undefined; detach?.(); detach = undefined;
-    if (previous) void previous.close().catch(reportError);
-    displayed = { access, mode: requestedMode };
-    generation++; controller.abort(); controller = new AbortController();
-    const token = generation;
-    snapshotSHA = "";
-    // The current comparison stays visible until the next window loads.
-    setError(undefined); props.onReady?.(false);
-    preparation = access.summary().then(async reader => {
-      if (token !== generation) return;
-      const classification = sourceReaderChange(reader);
-      setSummarized({ access, change: classification });
-      const resolvedMode = readerComparesSides(classification) ? requestedMode : readerContentSide(classification);
-      const next = await access.presentation({ mode: resolvedMode }, controller.signal);
-      if (token !== generation) { await next.close(); return; }
-      session = next;
-      stopUpdates = next.subscribe(followProjection);
-      detach = next.attach();
-      await next.ready(controller.signal);
-      if (token !== generation) return;
-      if (!reader.rows) { inlineWindows.delete(access); setRetainedHeight(undefined); publish([], true); props.onReady?.(true); return; }
-      const restored = props.restoreViewState?.(reader.after.sha256 ?? "");
-      const offset = Math.min(Math.max(0, reader.rows - 1), restored?.viewport?.rank ?? 0);
-      // Nothing is painted to rescan yet, so a read cancelled by a coordinate change loads again in the current ones.
-      // A released session cancels every read; it stays a failure.
-      for (;;) {
-        try { await loadWindow(offset, true); break; }
-        catch (cause) { if (token !== generation || controller.signal.aborted || next.isReleased() || !superseded(cause)) throw cause; }
-      }
-      if (token !== generation) return;
-      for (const editor of editors) {
-        if (restored?.selection) editor.restoreSelection(restored.selection);
-        if (restored?.viewport) editor.restoreViewport(restored.viewport);
-      }
-      snapshotSHA = reader.after.sha256 ?? "";
-    }).catch(cause => {
-      // Failures clear retained rows to avoid showing the wrong comparison.
-      if (token === generation && !controller.signal.aborted) { inlineWindows.delete(access); setRetainedHeight(undefined); publish([], true); reportError(cause); props.onReady?.(true); }
-    });
-  });
+        for (const editor of editors) {
+          if (restored?.selection) editor.restoreSelection(restored.selection);
+          if (restored?.viewport) editor.restoreViewport(restored.viewport);
+        }
+        snapshotSHA = reader.after.sha256 ?? "";
+      }).catch(cause => {
+        // Failures clear retained rows to avoid showing the wrong comparison.
+        if (token === generation && !controller.signal.aborted) { inlineWindows.delete(access); setRetainedHeight(undefined); publish([], true); reportError(cause); props.onReady?.(true); }
+      });
+    }, false),
+  );
 
   async function revealRow(row: number, match?: SourceReaderMatch): Promise<void> {
     const token = generation, navigation = ++navigationGeneration;
@@ -385,7 +407,14 @@ export function SourceReader(props: {
     focus: () => (editors.find(editor => editor.view.hasFocus) ?? editors[editors.length - 1])?.view.focus(),
     fullFile: () => setMode("full"), content: () => props.access.content(fullSide()), revealRow,
   };
-  createEffect(() => { props.onHandle?.(handle); onCleanup(() => props.onHandle?.(undefined)); });
+  createEffect(
+    () => ({ notify: props.onHandle }),
+    ({ notify }) => {
+      if (!notify) return;
+      notify(handle);
+      return () => notify(undefined);
+    },
+  );
   onCleanup(() => { generation++; controller.abort(); stopUpdates?.(); detach?.(); if (session) void session.close().catch(() => {}); props.onReady?.(false); });
   bindFindableView({ id: `source-reader:${crypto.randomUUID()}`, root: host, primary: () => !!props.primaryFind && interactive(), enabled: interactive });
   observeSurfaceFailure(SOURCE_COMPARISON_FAILURE, error, () => props.projectId);

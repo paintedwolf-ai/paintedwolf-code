@@ -1,9 +1,8 @@
 import {
+  createEffect,
   createSignal,
-  onCleanup,
-  onMount,
-  type ComponentProps,
 } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import {
   TranscriptViewportProvider,
   createTranscriptViewportController,
@@ -23,22 +22,23 @@ function TranscriptViewportTestBoundary(
     render: () => ReturnType<typeof SessionTranscriptView>;
   },
 ) {
-  let host!: HTMLDivElement;
+  const [host, setHost] = createSignal<HTMLDivElement>();
   const [ready, setReady] = createSignal(false);
-  onMount(() => {
-    bindScrollportMotion(host, host, host);
-    props.viewport.attachStream(host);
+  createEffect(host, (element) => {
+    if (!element) return;
+    bindScrollportMotion(element, element, element);
+    props.viewport.attachStream(element);
     const unregister = registerTranscriptViewport(props.viewport);
     setReady(true);
-    onCleanup(() => {
+    return () => {
       unregister();
       props.viewport.attachStream(null);
-      unbindScrollportMotion(host);
-    });
+      unbindScrollportMotion(element);
+    };
   });
   return (
     <TranscriptViewportProvider value={props.viewport}>
-      <div class="den-chat-stream" ref={host}>
+      <div class="den-chat-stream" ref={setHost}>
         {ready() ? props.render() : null}
       </div>
     </TranscriptViewportProvider>

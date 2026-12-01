@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
+import { Show, createEffect, createSignal, flush, onCleanup, untrack } from "solid-js";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import type { TurnClock } from "../../api/types.ts";
 import { turnClockElapsedMs } from "../../chat/session/turn-clock.ts";
@@ -31,10 +31,11 @@ type Props = {
 /** Presents the composer's activity line as its lane opens and closes. */
 export function ComposerActivityIndicator(props: Props) {
   const present = () => props.present ?? true;
-  const [mounted, setMounted] = createSignal(untrack(present));
+  const [mounted, setMounted] = createSignal(untrack(present, false));
   let line: HTMLParagraphElement | undefined;
   let fade: Animation | undefined;
   let reconcileQueued = false;
+  let disposed = false;
 
   const resize = (mutate: () => void) => {
     if (props.resize) props.resize(mutate);
@@ -70,10 +71,15 @@ export function ComposerActivityIndicator(props: Props) {
   // Runs outside Solid's update batch, so each mount lands inside `resize`.
   const reconcile = () => {
     reconcileQueued = false;
+    if (disposed) return;
     const el = line;
     if (present()) {
       if (!mounted()) {
-        resize(() => setMounted(true));
+        resize(() => {
+          setMounted(true);
+          // The new line belongs in the measured lane before its fade starts.
+          flush();
+        });
         if (line && moves(line)) {
           runFade(line, [
             { ...ENTER_OFFSET, offset: 0 },
@@ -93,7 +99,10 @@ export function ComposerActivityIndicator(props: Props) {
     if (!mounted() || el?.hasAttribute(COMPOSER_ACTIVITY_LEAVING_ATTR)) return;
     if (!el || !moves(el)) {
       cancelFade();
-      resize(() => setMounted(false));
+      resize(() => {
+        setMounted(false);
+        flush();
+      });
       return;
     }
     const from = pose(el);
@@ -112,14 +121,15 @@ export function ComposerActivityIndicator(props: Props) {
     );
   };
 
-  createEffect(
-    on(present, () => {
-      if (reconcileQueued) return;
-      reconcileQueued = true;
-      queueMicrotask(reconcile);
-    }, { defer: true }),
-  );
-  onCleanup(cancelFade);
+  createEffect(present, (_, previous) => {
+    if (previous === undefined || reconcileQueued) return;
+    reconcileQueued = true;
+    queueMicrotask(reconcile);
+  });
+  onCleanup(() => {
+    disposed = true;
+    cancelFade();
+  });
 
   return (
     <Show when={mounted()}>

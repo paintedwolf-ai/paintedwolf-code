@@ -1,7 +1,7 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import type { SearchHit } from "../../api/types.ts";
 import { SearchHitDetail } from "./SearchHitDetail.tsx";
 
@@ -132,9 +132,11 @@ describe("SearchHitDetail", () => {
     fireEvent.click(screen.getByRole("button", { name: "Output in Files" }));
     const signal = loadSearchToolContent.mock.calls[0]?.[2] as AbortSignal;
     setHit({ ...hit(), score: 2 });
+    flush();
     expect(signal.aborted).toBe(false);
     expect(assertNamedControl(screen.getByTestId("search-tool-content-open"), "button").hasAttribute("disabled")).toBe(true);
     setHit({ ...hit(), hit_id: "second", source_ref: "call_2", source: "message" });
+    flush();
     expect(signal.aborted).toBe(true);
     finish({ messageId: "old-result" });
     await waitFor(() => expect(screen.getByRole("button", { name: "Input in Files" }).hasAttribute("disabled")).toBe(false));

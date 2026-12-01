@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -72,7 +73,9 @@ describe("ContributionCommandFlow", () => {
         onBack={vi.fn()} onClose={vi.fn()} />);
       target = { ...target, path: "other.ts", document_revision: 5 };
       fireEvent.input(screen.getByLabelText("Title *"), { target: { value: "Review" } });
+      flush();
       fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-run"), "button"));
+      flush();
       await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
       expect(invokeProjectCommand).toHaveBeenCalledWith("p1", command.id,
         expect.objectContaining({ context: { root_id: "root", path: "chosen.ts", document_revision: 4 } }));
@@ -119,9 +122,13 @@ describe("ContributionCommandFlow", () => {
     const title = screen.getByLabelText("Title *") as HTMLInputElement;
     await waitFor(() => expect(document.activeElement).toBe(title));
     fireEvent.input(title, { target: { value: "Ship it" } });
+    flush();
     fireEvent.click(screen.getByLabelText("Priority"));
+    flush();
     fireEvent.click(screen.getByRole("option", { name: "high" }));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-run"), "button"));
+    flush();
 
     await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
     expect(invokeProjectCommand).toHaveBeenCalledWith(
@@ -133,8 +140,10 @@ describe("ContributionCommandFlow", () => {
     expect(output.textContent).toContain("<img src=x");
     expect(output.querySelector("img")).toBeNull();
     fireEvent.click(assertNamedControl(screen.getByTestId("copy"), "button"));
+    flush();
     expect(clipboard.copy).toHaveBeenCalledWith(`<img src=x onerror="alert(1)">`);
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-result-back"), "button"));
+    flush();
     expect(onBack).toHaveBeenCalledOnce();
     expect(invokeProjectCommand).toHaveBeenCalledOnce();
   });
@@ -193,17 +202,25 @@ describe("ContributionCommandFlow", () => {
 
     expect(resolveContributionChoices).not.toHaveBeenCalled();
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-load-choices"), "button"));
+    flush();
     const choice = await screen.findByLabelText("Repository one");
     fireEvent.click(choice);
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-back"), "button"));
+    flush();
     expect((screen.getByLabelText("Repository one") as HTMLInputElement).checked).toBe(true);
     expect(resolveContributionChoices).toHaveBeenCalledOnce();
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
     await screen.findByRole("alert");
     fireEvent.click(screen.getByRole("checkbox"));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
     await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
     expect(invokeProjectCommand).toHaveBeenCalledWith(
       "p1",
@@ -255,14 +272,21 @@ describe("ContributionCommandFlow", () => {
     ));
 
     fireEvent.click(screen.getByLabelText("Organization A"));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-load-choices"), "button"));
+    flush();
     const firstSignal = resolveContributionChoices.mock.calls[0]?.[4] as AbortSignal;
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-back"), "button"));
+    flush();
     fireEvent.click(screen.getByLabelText("Organization B"));
+    flush();
     expect(firstSignal.aborted).toBe(true);
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-step-primary"), "button"));
+    flush();
     fireEvent.click(assertNamedControl(screen.getByTestId("contribution-command-load-choices"), "button"));
+    flush();
 
     resolveFirst({ frame_revision: "frame-1", provider: "tracker", choices: [{ id: "old", label: "Old repository" }] });
     await Promise.resolve();

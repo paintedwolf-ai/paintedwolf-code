@@ -1,4 +1,4 @@
-import { createEffect, on, onCleanup } from "solid-js";
+import { createEffect } from "solid-js";
 import { subscribeSourceInvalidation } from "../files/source/source-invalidation.ts";
 import { createBoundedDebouncedAsyncScheduler } from "../store/coalesced-async.ts";
 
@@ -8,7 +8,7 @@ export function createSourceSearchRefresh(
   refresh: () => Promise<void>,
 ): void {
   let initialized = false;
-  createEffect(on(active, (live) => {
+  createEffect(active, (live) => {
     const returning = initialized;
     initialized = true;
     if (!live) return;
@@ -17,6 +17,6 @@ export function createSourceSearchRefresh(
     }, 400, 2000);
     const unsubscribe = subscribeSourceInvalidation(scheduler.schedule);
     if (returning) scheduler.schedule();
-    onCleanup(() => { unsubscribe(); scheduler.cancel(); });
-  }));
+    return () => { unsubscribe(); scheduler.cancel(); };
+  }, { schedule: true });
 }

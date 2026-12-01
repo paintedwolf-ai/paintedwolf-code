@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const isTauriRuntime = vi.fn(() => true);
@@ -335,7 +336,7 @@ describe("attachAppMenuCommands", () => {
     menuListener?.({ payload: stockId("session-new") });
     expect(activate).not.toHaveBeenCalled();
 
-    seedStockFrame({ projectOpen: true });
+    flush(() => seedStockFrame({ projectOpen: true }));
     menuListener?.({ payload: stockId("session-new") });
     expect(activate).toHaveBeenCalledOnce();
     stop();

@@ -102,7 +102,7 @@ describe("TextEditContextMenuHost", () => {
       fireEvent.contextMenu(link, { button: 2 });
     }
     fireEvent.click(await screen.findByTestId("open-in-menu"));
-    expect(screen.getByTestId("open-in-browser")).toBeTruthy();
+    expect(await screen.findByTestId("open-in-browser")).toBeTruthy();
     expect(screen.getByTestId("link-menu-copy")).toBeTruthy();
     expect(screen.queryByTestId("text-edit-copy")).toBeNull();
   });

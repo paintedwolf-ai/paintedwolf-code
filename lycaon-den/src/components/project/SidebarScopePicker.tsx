@@ -8,7 +8,6 @@ import {
   createMemo,
   createSignal,
   onCleanup,
-  onMount,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
@@ -150,11 +149,14 @@ export function SidebarScopePicker(props: Props) {
   });
 
   createEffect(() => {
+    const projectId = props.projectId.trim();
     const selected = scope();
     if (selected.kind !== "pin") return;
     const pin = pins().find((entry) =>
-      entry.project_id === props.projectId.trim() && entry.id === selected.pinId);
-    if (pin) hydrateReviewPinLabel(props.projectId, pin.id, pin.label?.trim() || "Untitled pin");
+      entry.project_id === projectId && entry.id === selected.pinId);
+    return pin ? { projectId, id: pin.id, label: pin.label?.trim() || "Untitled pin" } : undefined;
+  }, (pin) => {
+    if (pin) hydrateReviewPinLabel(pin.projectId, pin.id, pin.label);
   });
 
   const [deletedLinesTick, setDeletedLinesTick] = createSignal(0);
@@ -209,9 +211,7 @@ export function SidebarScopePicker(props: Props) {
   const availability = createMemo(() => ({ chatSelected: selectedChat() != null, commitAvailable: commitAvailable() }));
   const offered = (scope: ReviewLensScope) => reviewScopeAvailable(scope, availability());
 
-  createEffect(() => {
-    const c = props.client;
-    const pid = props.projectId;
+  createEffect(() => ({ c: props.client, pid: props.projectId }), ({ c, pid }) => {
     if (!c || !pid.trim()) {
       setPinsState(() => unloaded<SourcePin[]>());
       setNextPinCursor("");
@@ -232,9 +232,7 @@ export function SidebarScopePicker(props: Props) {
         if (!cancelled) setPinsState(() => loadFailed<SourcePin[]>(err));
       },
     );
-    onCleanup(() => {
-      cancelled = true;
-    });
+    return () => { cancelled = true; };
   });
 
   const loadOlderPins = async () => {
@@ -334,8 +332,9 @@ export function SidebarScopePicker(props: Props) {
     setComparisonOff(props.projectId, true);
   };
 
-  onMount(() => {
-    requestFirstTimeTip("files-review-scope");
+  const [tipAnchor, setTipAnchor] = createSignal<HTMLButtonElement>();
+  createEffect(tipAnchor, (element) => {
+    if (element) requestFirstTimeTip("files-review-scope");
   });
 
   return (
@@ -352,11 +351,12 @@ export function SidebarScopePicker(props: Props) {
           data-tip={`Scope: ${label()}`}
           data-tip-pos="below"
           aria-haspopup="dialog"
-          aria-expanded={pickerOpen()}
+          aria-expanded={pickerOpen() ? "true" : "false"}
           aria-controls="sidebar-scope-picker-menu"
           aria-label={`Scope: ${label()}`}
           ref={(element) => {
             triggerEl = element;
+            setTipAnchor(element);
           }}
           onClick={() => {
             setPickerOpen((v) => !v);
@@ -465,7 +465,7 @@ export function SidebarScopePicker(props: Props) {
               <button
                 type="button"
                 class="den-sidebar-scope-picker__menu-item"
-                aria-pressed={scopeSelected((s) => s.kind === "new")}
+                aria-pressed={scopeSelected((s) => s.kind === "new") ? "true" : "false"}
                 data-testid="sidebar-scope-opt-new"
                 onClick={() => applyScope({ kind: "new" })}
               >
@@ -481,7 +481,7 @@ export function SidebarScopePicker(props: Props) {
               <button
                 type="button"
                 class="den-sidebar-scope-picker__menu-item"
-                aria-pressed={scopeSelected((s) => s.kind === "turn")}
+                aria-pressed={scopeSelected((s) => s.kind === "turn") ? "true" : "false"}
                 disabled={!offered({ kind: "turn" })}
                 data-testid="sidebar-scope-opt-turn"
                 onClick={pickTurn}
@@ -498,7 +498,7 @@ export function SidebarScopePicker(props: Props) {
               <button
                 type="button"
                 class="den-sidebar-scope-picker__menu-item"
-                aria-pressed={scopeSelected((s) => s.kind === "session")}
+                aria-pressed={scopeSelected((s) => s.kind === "session") ? "true" : "false"}
                 disabled={!offered({ kind: "session" })}
                 data-testid="sidebar-scope-opt-chat"
                 onClick={pickWholeChat}
@@ -515,7 +515,7 @@ export function SidebarScopePicker(props: Props) {
               <button
                 type="button"
                 class="den-sidebar-scope-picker__menu-item"
-                aria-pressed={scopeSelected((s) => s.kind === "commit")}
+                aria-pressed={scopeSelected((s) => s.kind === "commit") ? "true" : "false"}
                 disabled={!offered({ kind: "commit" })}
                 data-tip={
                   commitAvailable()
@@ -540,10 +540,9 @@ export function SidebarScopePicker(props: Props) {
             />
             <li>
               <label
-                class="den-sidebar-scope-picker__option den-sidebar-scope-picker__option--toggle"
-                classList={{
+                class={["den-sidebar-scope-picker__option den-sidebar-scope-picker__option--toggle", {
                   "den-sidebar-scope-picker__option--disabled": markingNeedsAuthors(),
-                }}
+                }]}
                 data-testid="sidebar-scope-mark-my-edits"
                 data-tip={
                   markingNeedsAuthors()
@@ -645,7 +644,7 @@ export function SidebarScopePicker(props: Props) {
                       (s) =>
                         s.kind === "pin" &&
                         s.pinId === pin.id,
-                    )}
+                    ) ? "true" : "false"}
                     data-testid={`sidebar-scope-opt-pin-${pin.id}`}
                     data-tip={pinGitTitle(pin)}
                     onClick={() =>
@@ -703,7 +702,7 @@ export function SidebarScopePicker(props: Props) {
                 <button
                   type="button"
                   class="den-sidebar-scope-picker__menu-item den-sidebar-scope-picker__menu-item--off"
-                  aria-pressed={comparisonOff()}
+                  aria-pressed={comparisonOff() ? "true" : "false"}
                   data-testid="sidebar-scope-opt-off"
                   onClick={turnOffComparison}
                 >

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 import { measureSync, perfMark } from "../chat/stream/den-main-thread-perf.ts";
 
 /**
@@ -57,14 +57,14 @@ function reschedule(): void {
   clear();
   running = next;
   if (next === null) {
-    perfMark("now-clock-stop");
+    untrack(() => perfMark("now-clock-stop"), false);
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", resample);
     }
     return;
   }
   if (wasIdle) {
-    perfMark("now-clock-start");
+    untrack(() => perfMark("now-clock-start"), false);
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", resample);
     }
@@ -89,15 +89,14 @@ export function useNow(
   resolution: NowResolution,
   enabled: () => boolean = () => true,
 ): () => number {
-  let subscribed = false;
-  const sync = (next: boolean) => {
-    if (next === subscribed) return;
-    subscribed = next;
-    subscribers[resolution] = Math.max(0, subscribers[resolution] + (next ? 1 : -1));
+  createEffect(enabled, (active) => {
+    if (!active) return;
+    subscribers[resolution]++;
     reschedule();
-  };
-  sync(untrack(enabled));
-  createEffect(() => sync(enabled()));
-  onCleanup(() => sync(false));
+    return () => {
+      subscribers[resolution] = Math.max(0, subscribers[resolution] - 1);
+      reschedule();
+    };
+  });
   return resolution === "second" ? nowSecondMs : nowMinuteMs;
 }

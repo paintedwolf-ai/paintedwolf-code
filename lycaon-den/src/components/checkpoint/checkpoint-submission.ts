@@ -7,19 +7,26 @@ type Submission = { pending: boolean; accepted?: boolean; notice?: AppNotice };
 
 /** Keeps accepted decisions disabled until the host retires their cards. */
 export function createCheckpointSubmission() {
-  const [states, setStates] = createSignal<Record<string, Submission>>({});
+  let current: Record<string, Submission> = {};
+  const [published, publish] = createSignal(current);
+  const states = () => {
+    published();
+    return current;
+  };
+  const setStates = (next: Record<string, Submission>) => {
+    current = next;
+    publish(next);
+  };
   let retained: ReadonlySet<string> | undefined;
   let disposed = false;
   onCleanup(() => { disposed = true; });
 
   const finish = (id: string, notice?: AppNotice, accepted = false) => {
     if (disposed) return;
-    setStates((previous) => {
-      const next = { ...previous };
-      if (retained && !retained.has(id)) delete next[id];
-      else next[id] = { pending: false, accepted, notice };
-      return next;
-    });
+    const next = { ...current };
+    if (retained && !retained.has(id)) delete next[id];
+    else next[id] = { pending: false, accepted, notice };
+    setStates(next);
   };
 
   return {
@@ -27,13 +34,13 @@ export function createCheckpointSubmission() {
     notice: (id: string) => states()[id]?.notice,
     retain(ids: readonly string[]) {
       retained = new Set(ids);
-      setStates((previous) => Object.fromEntries(
-        Object.entries(previous).filter(([id, state]) => retained?.has(id) || state.pending),
+      setStates(Object.fromEntries(
+        Object.entries(current).filter(([id, state]) => retained?.has(id) || state.pending),
       ));
     },
     async run(id: string, scope: NoticeScope, operation: () => Promise<void>): Promise<boolean> {
-      if (disposed || states()[id]?.pending || states()[id]?.accepted) return false;
-      setStates((previous) => ({ ...previous, [id]: { pending: true } }));
+      if (disposed || current[id]?.pending || current[id]?.accepted) return false;
+      setStates({ ...current, [id]: { pending: true } });
       try {
         await operation();
         finish(id, undefined, true);

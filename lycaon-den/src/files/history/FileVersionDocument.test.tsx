@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal, type Setter } from "solid-js";
+import { createSignal, flush, type Setter } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
@@ -30,6 +30,7 @@ it("announces each historical selection after its requested rows are ready", asy
   await screen.findByTestId("source-reader");
   await waitFor(() => expect(ready).toHaveBeenLastCalledWith(true));
   select(snapshot("selected version\n"));
+  flush();
   expect(ready).toHaveBeenLastCalledWith(false);
   await screen.findByTestId("source-reader");
   await waitFor(() => expect(ready).toHaveBeenLastCalledWith(true));
@@ -90,7 +91,7 @@ for (const outcome of ["success", "failure", "superseded"] as const) {
     expect(original.isConnected).toBe(true);
     expect(outgoing.dataset.resident).toBe("active");
     expect(outgoing.dataset.presentation).toBe("published");
-    expect(outgoing.inert).toBe(true);
+    expect(outgoing.hasAttribute("inert")).toBe(true);
     expect(ready).toHaveBeenLastCalledWith(false);
     if (outcome === "superseded") {
       select(snapshot("latest contents\n"));
@@ -126,6 +127,7 @@ it("keeps an equivalent historical resource mounted when its projection is rebui
   const reads = rows.mock.calls.length;
   ready.mockClear();
   setVersion({ ...initial, source: { ...initial.source } });
+  flush();
   expect(ready).toHaveBeenLastCalledWith(true);
   expect(screen.getByText(/retained contents/).closest(".cm-editor")).toBe(editor);
   expect(rows).toHaveBeenCalledTimes(reads);

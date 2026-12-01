@@ -2,7 +2,7 @@ import { createExtensionActions } from "./extension-actions.ts";
 import { SurfaceDeck } from "../../primitives/SurfaceDeck.tsx";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { ThemeIcon } from "../../primitives/ThemeIcon.tsx";
-import { For, Show, Switch, Match, createEffect, createMemo, createSignal, createUniqueId } from "solid-js";
+import { For, Show, Switch, Match, createEffect, createMemo, createSignal, createUniqueId, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ExtensionsWriteTarget } from "../../../api/http-capabilities/extensions.ts";
 import type {
@@ -60,7 +60,7 @@ export function ExtensionsSettingsPanel(props: Props) {
   const surface = (): ExtensionsSurface => props.surface;
   const isProject = () => surface() === "project";
   const [tab, setTabState] = createSignal<ExtensionsTab>(
-    rememberedExtensionsTab(surface()),
+    untrack(() => rememberedExtensionsTab(surface())),
   );
   const setTab = (next: ExtensionsTab) => {
     rememberExtensionsTab(surface(), next);
@@ -83,12 +83,8 @@ export function ExtensionsSettingsPanel(props: Props) {
     scope: (source) => source.projectId ?? "device",
     load: ({ client, projectId }) => client.getExtensionsCatalog(projectId),
   });
-  createEffect((prev) => {
-    const rev = props.extensionsRevision?.();
-    if (prev !== undefined && rev !== prev) {
-      void catalogQuery.refresh();
-    }
-    return rev;
+  createEffect(() => props.extensionsRevision?.(), (revision, previous) => {
+    if (previous !== undefined && revision !== previous) void catalogQuery.refresh();
   });
   const packs = () => catalogQuery.value()?.packs ?? [];
   const metaPacks = () => catalogQuery.value()?.meta_packs ?? [];
@@ -259,17 +255,17 @@ export function ExtensionsSettingsPanel(props: Props) {
         : undefined;
   const reload = catalogQuery.refresh;
 
-  createEffect(() => {
-    const view = catalogQuery.value();
-    if (!view) return;
-    if (selectedPackId() && !(view.packs ?? []).some((pack) => pack.id === selectedPackId())) {
-      setSelectedPackId(undefined);
-    }
-    if (selectedUnitId() && !(view.units ?? []).some((unit) => unit.id === selectedUnitId())) {
-      setSelectedUnitId(undefined);
-    }
+  createEffect(
+    () => [catalogQuery.value(), selectedPackId(), selectedUnitId()] as const,
+    ([view, packId, unitId]) => {
+      if (!view) return;
+      if (packId && !(view.packs ?? []).some((pack) => pack.id === packId)) setSelectedPackId(undefined);
+      if (unitId && !(view.units ?? []).some((unit) => unit.id === unitId)) setSelectedUnitId(undefined);
+    },
+  );
+  createEffect(() => [catalogQuery.ready(), props.onReadyChange] as const, ([ready, onReady], previous) => {
+    if (!previous || ready !== previous[0] || onReady !== previous[1]) onReady?.(ready);
   });
-  createEffect(() => props.onReadyChange?.(catalogQuery.ready()));
 
   const filteredUnits = createMemo(() => {
     let list = units();
@@ -290,10 +286,7 @@ export function ExtensionsSettingsPanel(props: Props) {
     paginateSlice(filteredUnits(), unitPage(), EXTENSION_UNITS_PAGE_SIZE),
   );
 
-  createEffect(() => {
-    const page = pagedUnits().page;
-    if (page !== unitPage()) setUnitPage(page);
-  });
+  createEffect(() => pagedUnits().page, (page) => { setUnitPage(page); });
 
   const selectKindFilter = (kind: string) => {
     setKindFilter(kind);
@@ -305,28 +298,27 @@ export function ExtensionsSettingsPanel(props: Props) {
     setUnitPage(0);
   };
 
-  createEffect(() => {
-    const id = selectedUnitId();
-    const pid = projectId();
-    props.client;
-    detailRevision();
-    const revision = ++unitDetailRevision;
-    if (!id) {
-      setUnitDetail(undefined);
-      return;
-    }
-    void props.client
-      .getExtensionUnit(id, pid)
-      .then((detail) => {
-        if (revision === unitDetailRevision) setUnitDetail(detail);
-      })
-      .catch((err) => {
-        if (revision === unitDetailRevision) {
-          setActionError(catchNotice(err, C.actionError));
-          setUnitDetail(undefined);
-        }
-      });
-  });
+  createEffect(
+    () => [selectedUnitId(), projectId(), props.client, detailRevision()] as const,
+    ([id, pid, client]) => {
+      const revision = ++unitDetailRevision;
+      if (!id) {
+        setUnitDetail(undefined);
+        return;
+      }
+      void client.getExtensionUnit(id, pid)
+        .then((detail) => {
+          if (revision === unitDetailRevision) setUnitDetail(detail);
+        })
+        .catch((err) => {
+          if (revision === unitDetailRevision) {
+            setActionError(catchNotice(err, C.actionError));
+            setUnitDetail(undefined);
+          }
+        });
+      return () => { unitDetailRevision++; };
+    },
+  );
 
   const tabs = createMemo((): { id: ExtensionsTab; label: string }[] =>
     isProject()
@@ -342,12 +334,10 @@ export function ExtensionsSettingsPanel(props: Props) {
         ],
   );
 
-  createEffect(() => {
-    const allowed = new Set(tabs().map((t) => t.id));
-    if (!allowed.has(tab())) {
-      setTab(isProject() ? "units" : "model");
-    }
-  });
+  createEffect(
+    () => tabs().some((candidate) => candidate.id === tab()) ? undefined : isProject() ? "units" : "model",
+    (next) => { if (next) setTab(next); },
+  );
 
   const unitDetailOpen = () => selectedUnitId() != null && unitDetail() != null;
 
@@ -454,7 +444,7 @@ export function ExtensionsSettingsPanel(props: Props) {
               type="button"
               role="tab"
               id={`${idPrefix}-tab-${t.id}`}
-              aria-selected={tab() === t.id}
+              aria-selected={tab() === t.id ? "true" : "false"}
               aria-controls={`${idPrefix}-panel-${t.id}`}
               class="den-underline-tab"
               data-active={tab() === t.id}

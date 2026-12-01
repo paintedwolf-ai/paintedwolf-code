@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId } from "solid-js";
 import { createAnchoredPopoverFocus } from "../../platform/interaction/modal-focus-trap.ts";
 import { createRovingFocus } from "../../platform/interaction/roving-focus.ts";
 import { AnchoredSurface } from "../../components/primitives/AnchoredSurface.tsx";
@@ -23,23 +23,24 @@ function WalkNavigator(props: Props & { onClose: () => void; availableHeight: nu
     })).filter((chapter) => chapter.entries.length > 0);
   });
   const select = (index: number) => { props.onSelect(index); props.onClose(); };
-  let list: HTMLDivElement | undefined;
-  createRovingFocus(() => list, { items: "button[data-walk-destination]" });
-  onMount(() => {
+  const [list, setList] = createSignal<HTMLDivElement>();
+  createRovingFocus(list, { items: "button[data-walk-destination]" });
+  createEffect(list, (element) => {
+    if (!element) return;
     const frame = requestAnimationFrame(() => {
-      const current = list?.querySelector<HTMLElement>('[aria-current="step"]');
-      if (list && current) list.scrollTop += current.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 2 + current.clientHeight / 2;
+      const current = element.querySelector<HTMLElement>('[aria-current="step"]');
+      if (current) element.scrollTop += current.getBoundingClientRect().top - element.getBoundingClientRect().top - element.clientHeight / 2 + current.clientHeight / 2;
     });
-    onCleanup(() => cancelAnimationFrame(frame));
+    return () => cancelAnimationFrame(frame);
   });
   return <div class="den-walk-navigator" style={{ "max-height": `min(28rem, ${Math.max(0, props.availableHeight - 14)}px)` }}>
     <DenInput class="den-walk-navigator__search" type="search" aria-label="Find in walk" data-testid="walk-navigator-search" placeholder="Find in history…" value={query()}
-      onInput={(event) => { setQuery(event.currentTarget.value); if (list) list.scrollTop = 0; }}
+      onInput={(event) => { setQuery(event.currentTarget.value); const element = list(); if (element) element.scrollTop = 0; }}
       onKeyDown={(event) => {
-        if (event.key === "ArrowDown") { event.preventDefault(); list?.querySelector<HTMLButtonElement>("button")?.focus(); }
+        if (event.key === "ArrowDown") { event.preventDefault(); list()?.querySelector<HTMLButtonElement>("button")?.focus(); }
       }} />
     <Show when={searching()}><span class="shrink-0 text-den-text-muted text-den-caption" role="status">{entries().length} matching changes</span></Show>
-    <Scrollport class="den-walk-navigator__list" contentClass="den-walk-navigator__rows" viewportRef={(el) => { list = el; }}
+    <Scrollport class="den-walk-navigator__list" contentClass="den-walk-navigator__rows" viewportRef={setList}
       viewport={{ role: "toolbar", "aria-label": "Changes by turn", "aria-orientation": "vertical", "data-testid": "walk-navigator-toolbar" }}>
       <For each={turns()}>{(turn) => <>
         <div class="den-walk-navigator__turn">
@@ -78,7 +79,7 @@ export function WalkPosition(props: Props) {
   });
   return <>
     <button type="button" class="den-step-bar__read" data-testid="step-bar-read"
-      ref={trigger} aria-haspopup="dialog" aria-expanded={open()} aria-controls={open() ? id : undefined}
+      ref={trigger} aria-haspopup="dialog" aria-expanded={open() ? "true" : "false"} aria-controls={open() ? id : undefined}
       aria-label={`Step ${props.at + 1} of ${props.walk.steps.length}. Browse walk history`}
       onClick={() => setOpen(!open())}>
       <b class="den-step-bar__count">

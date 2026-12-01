@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const capture = vi.hoisted(() => ({
@@ -21,18 +21,19 @@ describe("workspace opening trace", () => {
   });
 
   it("records each change in what the veil waits on, then its reveal once", () => {
+    const [workspaceKey, setWorkspaceKey] = createSignal("project:p1");
     const [pending, setPending] = createSignal<readonly string[]>(["session-list", "project/files-stage/tree"]);
     const [revealed, setRevealed] = createSignal(false);
     const dispose = createRoot((dispose) => {
-      traceWorkspaceOpening("project:p1", pending, revealed);
+      traceWorkspaceOpening(workspaceKey, pending, revealed);
       return dispose;
     });
-    setPending(["session-list", "project/files-stage/tree"]);
-    setPending(["paint"]);
-    setRevealed(true);
-    setPending(["chat-hydration"]);
-    setRevealed(false);
-    setRevealed(true);
+    flush(() => setPending(["session-list", "project/files-stage/tree"]));
+    flush(() => setPending(["paint"]));
+    flush(() => setRevealed(true));
+    flush(() => setPending(["chat-hydration"]));
+    flush(() => setRevealed(false));
+    flush(() => setRevealed(true));
 
     expect(capture.record.mock.calls.map(([event, detail]) => [event, detail.pending])).toEqual([
       ["workspace-opening-waiting", "session-list,project/files-stage/tree"],
@@ -44,12 +45,23 @@ describe("workspace opening trace", () => {
       visibility: document.visibilityState,
       focused: document.hasFocus(),
     });
+    capture.record.mockClear();
+    flush(() => {
+      setWorkspaceKey("project:p2");
+      setRevealed(false);
+      setPending(["paint"]);
+    });
+    flush(() => setRevealed(true));
+    expect(capture.record.mock.calls.map(([event, detail]) => [event, detail.key, detail.pending])).toEqual([
+      ["workspace-opening-waiting", "project:p2", "paint"],
+      ["workspace-opening-revealed", "project:p2", undefined],
+    ]);
     dispose();
   });
 
   it("records nothing while capture is off", () => createRoot((dispose) => {
     capture.enabled = false;
-    traceWorkspaceOpening("project:p1", () => ["paint"], () => false);
+    traceWorkspaceOpening(() => "project:p1", () => ["paint"], () => false);
     expect(capture.record).not.toHaveBeenCalled();
     dispose();
   }));

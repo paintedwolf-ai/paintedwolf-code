@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { CostSummaryPanel } from "./CostSummaryPanel.tsx";
 import type { CostSummary } from "../../api/types.ts";
 
@@ -38,10 +38,12 @@ describe("CostSummaryPanel", () => {
     const total = screen.getByTestId("cost-summary-total-usd");
     expect(screen.getByTestId("cost-cache-comparison").textContent).toContain("$0.50 less");
     setSummary({ ...summary()!, estimated_nano_usd: 2_000_000_000, cache_savings: { estimated_nano_usd: -250_000_000, unpriced_tokens: 0 } });
+    flush();
     expect(screen.getByTestId("cost-summary-total-usd")).toBe(total);
     expect(total.textContent).toBe("$2.00");
     expect(screen.getByTestId("cost-cache-comparison").textContent).toContain("$0.25 more");
     setSummary(undefined);
+    flush();
     expect(screen.queryByTestId("cost-cache-comparison")).toBeNull();
   });
   it("renders totals and estimate disclaimer", () => {

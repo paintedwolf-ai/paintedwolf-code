@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
@@ -5,7 +6,7 @@ import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { approvalOptionFixture, toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 import { TranscriptViewportProvider, createTranscriptViewportController } from "../../chat/stream/transcript-viewport.tsx";
 import { ApprovalCard as ApprovalCardView } from "./ApprovalCard.tsx";
-import type { ComponentProps } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 vi.mock("../../platform/navigation/open-files-surface.ts", () => ({openFilesSurface: vi.fn()}));
@@ -429,6 +430,7 @@ describe("ApprovalCard approval plan", () => {
       />
     ));
     fireEvent.click(view.getByTestId("approval-grant-face"));
+    flush();
     const menu = screen.getByTestId("approval-grant-menu");
     const titles = [...menu.querySelectorAll(".den-approval-grant-item-title")].map(
       (el) => el.textContent,
@@ -507,6 +509,7 @@ describe("ApprovalCard approval plan", () => {
       "Allow once",
     );
     fireEvent.click(view.getByTestId("approval-grant-face"));
+    flush();
     const menu = screen.getByTestId("approval-grant-menu");
     const titles = [...menu.querySelectorAll(".den-approval-grant-item-title")].map(
       (el) => el.textContent,

@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   filesTreeClaimed,
@@ -34,14 +35,17 @@ describe("files tree window state", () => {
   it("keeps the navigator visibility in the current window only", () => {
     expect(filesTreeCollapsed()).toBe(false);
     setFilesTreeCollapsed(true);
+    flush();
     expect(filesTreeCollapsed()).toBe(true);
   });
 
   it("keeps an explicit Show claim until the next resize clears it", () => {
     expect(filesTreeClaimed()).toBe(false);
     setFilesTreeClaimed(true);
+    flush();
     expect(filesTreeClaimed()).toBe(true);
     resetFilesTreeWindowStateForTests();
+    flush();
     expect(filesTreeClaimed()).toBe(false);
   });
 });

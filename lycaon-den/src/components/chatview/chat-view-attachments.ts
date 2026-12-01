@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import { composerComposeBlockReason } from "../../chat/composer/composer-rules.ts";
 import { addToChat, composerAttachBlockMessage, ingestChatDrop } from "../../chat/composer/add-to-chat.ts";
 import { registerChatAttachmentDrop } from "../../chat/composer/chat-attachment-drag.ts";
@@ -38,10 +38,9 @@ export function createChatViewAttachments(
   const refuse = (reason: string) => notices().publish({ message: reason });
 
   // A retained chat stays mounted while hidden; only the presented chat takes window drops.
-  createEffect(() => {
-    const el = chatRootEl();
-    if (!el || !surfaceActive()) return;
-    onCleanup(registerChatDrop({
+  createEffect(() => surfaceActive() ? chatRootEl() : undefined, el => {
+    if (!el) return;
+    return registerChatDrop({
       htmlTarget: el,
       onDragActive,
       onDrop: (event) => {
@@ -51,13 +50,12 @@ export function createChatViewAttachments(
           if (result.refusedReason) refuse(result.refusedReason);
         });
       },
-    }));
+    });
   });
 
-  createEffect(() => {
-    const el = chatRootEl();
+  createEffect(chatRootEl, el => {
     if (!el) return;
-    onCleanup(registerChatAttachmentDrop(el, {
+    return registerChatAttachmentDrop(el, {
       onDragActive,
       onDrop: (ref) => {
         setDragActive(false);
@@ -68,7 +66,7 @@ export function createChatViewAttachments(
           if (!result.ok) refuse(result.reason);
         });
       },
-    }));
+    });
   });
 
   return { dragActive, dropBlockedReason };

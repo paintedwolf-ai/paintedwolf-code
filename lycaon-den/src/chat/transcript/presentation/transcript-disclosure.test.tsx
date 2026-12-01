@@ -2,7 +2,7 @@ import { assertNamedControl } from "../../../test/controls.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { applyWebEngineFact } from "../../../platform/desktop/webkit-atspi-workaround.ts";
 import { fireEvent, render } from "@solidjs/testing-library";
-import { createRoot, createSignal, onCleanup } from "solid-js";
+import { createRoot, createSignal, flush, onCleanup } from "solid-js";
 import { bindScrollportMotion, scrollportMotionForHost, unbindScrollportMotion } from "../../../platform/scrolling/scrollport-motion.ts";
 import {
   TranscriptViewportProvider,
@@ -32,7 +32,10 @@ function Disclosure() {
 
 /** A disclosure assembled by hand, so motion runs against stubbed geometry. */
 function manualDisclosure() {
-  const disclosure = useTranscriptDisclosure();
+  const { disclosure, dispose } = createRoot((dispose) => ({
+    disclosure: useTranscriptDisclosure(),
+    dispose,
+  }));
   const shell = document.createElement("div");
   shell.setAttribute("data-transcript-disclosure", "");
   const toggle = document.createElement("button");
@@ -48,8 +51,15 @@ function manualDisclosure() {
     animations.push(animation);
     return animation;
   });
-  const click = () => disclosure.onToggleClick({ currentTarget: toggle, target: toggle } as unknown as
-    MouseEvent & { currentTarget: HTMLElement; target: Element });
+  const click = () => {
+    disclosure.onToggleClick({ currentTarget: toggle, target: toggle } as unknown as
+      MouseEvent & { currentTarget: HTMLElement; target: Element });
+    flush();
+  };
+  onTestFinished(() => {
+    shell.remove();
+    dispose();
+  });
   return { disclosure, shell, body, animations, click };
 }
 
@@ -84,6 +94,8 @@ describe("transcript disclosure leases", () => {
       motion.notifyLayoutMutated();
       expect(host.scrollTop).toBe(0);
       if (animated) {
+        await Promise.resolve();
+        expect(details.animate).toHaveBeenCalledOnce();
         animation.onfinish?.call(animation, new Event("finish") as AnimationPlaybackEvent);
         await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       }
@@ -96,7 +108,7 @@ describe("transcript disclosure leases", () => {
     }
   });
 
-  it("keeps following through the animated disclosure path", () => {
+  it("keeps following through the animated disclosure path", async () => {
     const viewport = createTranscriptViewportController({ sessionId: () => "s1" });
     const view = render(() => (
       <TranscriptViewportProvider value={viewport}>
@@ -112,6 +124,7 @@ describe("transcript disclosure leases", () => {
     details.animate = vi.fn(() => animation);
 
     fireEvent.click(summary);
+    await Promise.resolve();
     expect(details.animate).toHaveBeenCalledOnce();
     expect(viewport.following()).toBe(true);
     animation.onfinish?.call(animation, new Event("finish") as AnimationPlaybackEvent);
@@ -128,10 +141,12 @@ describe("transcript disclosure leases", () => {
     ));
 
     fireEvent.click(view.getByTestId("details"));
+    flush();
 
     expect(controller.following()).toBe(following);
     expect(controller.disclosures.isOpen(ROW)).toBe(true);
     fireEvent.click(view.getByTestId("details"));
+    flush();
     expect(controller.following()).toBe(following);
     expect(controller.disclosures.isOpen(ROW)).toBe(false);
   });
@@ -143,6 +158,7 @@ describe("transcript disclosure leases", () => {
       </TranscriptViewportProvider>
     ));
     fireEvent.click(first.getByTestId("details"));
+    flush();
     expect(controller.disclosures.isOpen(ROW)).toBe(true);
     first.unmount();
 
@@ -156,7 +172,8 @@ describe("transcript disclosure leases", () => {
 
   it("mounts the panel only while open under the WebKitGTK workaround", () => {
     applyWebEngineFact({ engine: "webkitgtk", version: "2.52.6" });
-    onTestFinished(() => applyWebEngineFact(null));
+    flush();
+    onTestFinished(() => { applyWebEngineFact(null); flush(); });
     const controller = createTranscriptViewportController({ sessionId: () => "s1" });
     const view = render(() => (
       <TranscriptViewportProvider value={controller}>
@@ -167,9 +184,76 @@ describe("transcript disclosure leases", () => {
     expect(view.queryByTestId("panel")).toBeNull();
     expect(toggle.hasAttribute("aria-controls")).toBe(false);
     fireEvent.click(toggle);
+    flush();
     const panel = view.getByTestId("panel");
     expect(panel.hidden).toBe(false);
     expect(toggle.getAttribute("aria-controls")).toBe(panel.id);
+  });
+
+  it("measures an opening animation after its deferred panel body mounts", async () => {
+    const view = render(() => {
+      const disclosure = useTranscriptDisclosure();
+      return (
+        <TranscriptDisclosureShell disclosure={disclosure} data-testid="shell">
+          <TranscriptDisclosureToggle disclosure={disclosure}>Details</TranscriptDisclosureToggle>
+          <TranscriptDisclosurePanel disclosure={disclosure}>
+            <span data-testid="measured-body">Body</span>
+          </TranscriptDisclosurePanel>
+        </TranscriptDisclosureShell>
+      );
+    });
+    const shell = view.getByTestId("shell");
+    const toggle = view.getByRole("button");
+    Object.defineProperty(shell, "scrollHeight", {
+      get: () => view.queryByTestId("measured-body") ? 180 : 28,
+    });
+    shell.getBoundingClientRect = () => ({ height: 28 }) as DOMRect;
+    shell.animate = vi.fn(() => ({ cancel: vi.fn() }) as unknown as Animation);
+    expect(view.queryByTestId("measured-body")).toBeNull();
+    fireEvent.click(toggle);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(view.getByTestId("measured-body")).toBeTruthy();
+    expect(shell.animate).toHaveBeenCalledWith(
+      { height: ["28px", "180px"] },
+      expect.objectContaining({ duration: 240 }),
+    );
+  });
+
+  it.each([false, true])("reverses a pending opening before measurement (reopen=%s)", async (reopen) => {
+    const view = render(() => <Disclosure />);
+    const shell = view.getByTestId("shell");
+    const toggle = view.getByRole("button");
+    Object.defineProperty(shell, "scrollHeight", { value: 180 });
+    shell.getBoundingClientRect = () => ({ height: 28 }) as DOMRect;
+    shell.animate = vi.fn(() => ({ cancel: vi.fn() }) as unknown as Animation);
+
+    fireEvent.click(toggle);
+    expect(shell.style.height).toBe("28px");
+    expect(shell.animate).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    expect(shell.hasAttribute("data-animating")).toBe(false);
+    if (reopen) fireEvent.click(toggle);
+    await Promise.resolve();
+
+    expect(shell.animate).toHaveBeenCalledTimes(reopen ? 1 : 0);
+    expect(shell.getAttribute("data-expanded")).toBe(String(reopen));
+    expect(view.getByTestId("panel").hidden).toBe(!reopen);
+  });
+
+  it("releases the waiting lock when a disclosure unmounts before measurement", async () => {
+    const view = render(() => <Disclosure />);
+    const shell = view.getByTestId("shell");
+    shell.getBoundingClientRect = () => ({ height: 28 }) as DOMRect;
+    shell.animate = vi.fn(() => ({ cancel: vi.fn() }) as unknown as Animation);
+
+    fireEvent.click(view.getByRole("button"));
+    expect(shell.style.height).toBe("28px");
+    view.unmount();
+    await Promise.resolve();
+
+    expect(shell.animate).not.toHaveBeenCalled();
+    expect(shell.style.height).toBe("");
+    expect(shell.hasAttribute("data-animating")).toBe(false);
   });
 
   it("exposes the toggle as a button that controls its panel", () => {
@@ -189,6 +273,7 @@ describe("transcript disclosure leases", () => {
     const layouts = vi.fn();
     view.getByTestId("shell").addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, layouts);
     fireEvent.click(toggle);
+    flush();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(panel.hidden).toBe(false);
     expect(view.getByTestId("shell").getAttribute("data-expanded") === "true").toBe(true);
@@ -214,9 +299,11 @@ describe("transcript disclosure leases", () => {
     const toggle = assertNamedControl(view.getByTestId("toggle"), "button");
     expect(toggle.classList.contains("den-transcript-disclosure-header")).toBe(false);
     fireEvent.click(view.getByTestId("words"));
+    flush();
     expect(onClick).toHaveBeenCalledOnce();
     expect(view.getByTestId("shell").getAttribute("data-expanded")).toBe("true");
     fireEvent.click(view.getByTestId("summary"));
+    flush();
     expect(view.getByTestId("shell").getAttribute("data-expanded")).toBe("false");
   });
 
@@ -255,70 +342,67 @@ describe("transcript disclosure leases", () => {
   });
 
   it("animates measured open and close heights without dropping the body early", async () => {
-    await createRoot(async (dispose) => {
-      const { disclosure, shell, body, animations, click } = manualDisclosure();
-      const layouts = vi.fn();
-      shell.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, layouts);
+    const { disclosure, shell, body, animations, click } = manualDisclosure();
+    const layouts = vi.fn();
+    shell.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, layouts);
 
-      click();
-      expect(layouts).toHaveBeenCalledTimes(1);
-      expect(disclosure.open()).toBe(true);
-      expect(shell.style.height).toBe("28px");
-      expect(shell.hasAttribute("data-animating")).toBe(true);
-      expect(shell.animate).toHaveBeenLastCalledWith(
-        { height: ["28px", "180px"] },
-        expect.objectContaining({ duration: 240, fill: "forwards" }),
-      );
-      animations[0]!.onfinish?.call(animations[0]!, new Event("finish") as AnimationPlaybackEvent);
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      expect(layouts).toHaveBeenCalledTimes(2);
+    click();
+    await Promise.resolve();
+    expect(layouts).toHaveBeenCalledTimes(1);
+    expect(disclosure.open()).toBe(true);
+    expect(shell.style.height).toBe("28px");
+    expect(shell.hasAttribute("data-animating")).toBe(true);
+    expect(shell.animate).toHaveBeenLastCalledWith(
+      { height: ["28px", "180px"] },
+      expect.objectContaining({ duration: 240, fill: "forwards" }),
+    );
+    animations[0]!.onfinish?.call(animations[0]!, new Event("finish") as AnimationPlaybackEvent);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(layouts).toHaveBeenCalledTimes(2);
 
-      click();
-      expect(layouts).toHaveBeenCalledTimes(3);
-      expect(disclosure.open()).toBe(true);
-      expect(shell.dataset.closing).toBe("true");
-      expect(shell.animate).toHaveBeenLastCalledWith(
-        { height: ["180px", "28px"] },
-        expect.objectContaining({ duration: 240, fill: "forwards" }),
-      );
-      animations[1]!.onfinish?.call(animations[1]!, new Event("finish") as AnimationPlaybackEvent);
-      expect(disclosure.open()).toBe(false);
-      expect(body.style.display).toBe("none");
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      expect(layouts).toHaveBeenCalledTimes(4);
-      expect(shell.style.height).toBe("");
-      expect(body.style.display).toBe("");
-      expect(shell.hasAttribute("data-animating")).toBe(false);
-      shell.remove();
-      dispose();
-    });
+    click();
+    expect(layouts).toHaveBeenCalledTimes(3);
+    expect(disclosure.open()).toBe(true);
+    expect(shell.dataset.closing).toBe("true");
+    expect(shell.animate).toHaveBeenLastCalledWith(
+      { height: ["180px", "28px"] },
+      expect.objectContaining({ duration: 240, fill: "forwards" }),
+    );
+    animations[1]!.onfinish?.call(animations[1]!, new Event("finish") as AnimationPlaybackEvent);
+    flush();
+    expect(disclosure.open()).toBe(false);
+    expect(body.style.display).toBe("none");
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(layouts).toHaveBeenCalledTimes(4);
+    expect(shell.style.height).toBe("");
+    expect(body.style.display).toBe("");
+    expect(shell.hasAttribute("data-animating")).toBe(false);
   });
 
   it("reverses an in-flight close instead of swallowing the second click", async () => {
-    await createRoot(async (dispose) => {
-      const { shell, animations, click } = manualDisclosure();
-      click();
-      animations[0]!.onfinish?.call(animations[0]!, new Event("finish") as AnimationPlaybackEvent);
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      click();
-      click();
-      expect(animations).toHaveLength(3);
-      expect(animations[1]!.cancel).toHaveBeenCalledOnce();
-      expect(shell.dataset.closing).toBeUndefined();
-      shell.remove();
-      dispose();
-    });
+    const { shell, animations, click } = manualDisclosure();
+    click();
+    await Promise.resolve();
+    animations[0]!.onfinish?.call(animations[0]!, new Event("finish") as AnimationPlaybackEvent);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    click();
+    click();
+    await Promise.resolve();
+    expect(animations).toHaveLength(3);
+    expect(animations[1]!.cancel).toHaveBeenCalledOnce();
+    expect(shell.dataset.closing).toBeUndefined();
   });
 
   it("tracks dynamic key changes reactively", () => {
-    createRoot((dispose) => {
+    const { disclosure, dispose, setKey } = createRoot((dispose) => {
       const [key, setKey] = createSignal("initial");
-      const disclosure = useTranscriptDisclosure(() => transcriptDisclosureKey.tool(key()));
-      expect(disclosure.key).toBe(transcriptDisclosureKey.tool("initial"));
-      setKey("updated");
-      expect(disclosure.key).toBe(transcriptDisclosureKey.tool("updated"));
-      dispose();
+      return { disclosure: useTranscriptDisclosure(() => transcriptDisclosureKey.tool(key())), dispose, setKey };
     });
+    onTestFinished(dispose);
+    expect(disclosure.key).toBe(transcriptDisclosureKey.tool("initial"));
+    setKey("updated");
+    flush();
+    expect(disclosure.key).toBe(transcriptDisclosureKey.tool("updated"));
   });
 
   it("defers panel child creation until open and disposes it when closed", () => {
@@ -351,36 +435,36 @@ describe("transcript disclosure leases", () => {
     expect(view.queryByTestId("child")).toBeNull();
 
     fireEvent.click(toggle);
+    flush();
     expect(mounts).toHaveBeenCalledTimes(1);
     expect(view.getByTestId("child")).toBeTruthy();
 
     fireEvent.click(toggle);
+    flush();
     expect(cleanups).toHaveBeenCalledTimes(1);
     expect(view.queryByTestId("child")).toBeNull();
     expect(toggle.getAttribute("aria-controls")).toBe(panel.id);
   });
 
   it("returns focus to the toggle when a focused descendant closes", async () => {
-    await createRoot(async (dispose) => {
-      const { disclosure, shell, body, animations, click } = manualDisclosure();
-      shell.querySelector("button")?.classList.add("den-transcript-disclosure-toggle");
+    const { disclosure, shell, body, animations, click } = manualDisclosure();
+    shell.querySelector("button")?.classList.add("den-transcript-disclosure-toggle");
 
-      click();
-      animations[0]!.onfinish?.call(animations[0]!, new Event("finish") as AnimationPlaybackEvent);
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    click();
+    await Promise.resolve();
+    animations[0]!.onfinish?.call(animations[0]!, new Event("finish") as AnimationPlaybackEvent);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-      const inside = document.createElement("button");
-      inside.textContent = "Inside";
-      body.appendChild(inside);
-      inside.focus();
-      expect(document.activeElement).toBe(inside);
+    const inside = document.createElement("button");
+    inside.textContent = "Inside";
+    body.appendChild(inside);
+    inside.focus();
+    expect(document.activeElement).toBe(inside);
 
-      click();
-      animations[1]!.onfinish?.call(animations[1]!, new Event("finish") as AnimationPlaybackEvent);
-      expect(disclosure.open()).toBe(false);
-      expect(document.activeElement).toBe(shell.querySelector("button"));
-      shell.remove();
-      dispose();
-    });
+    click();
+    animations[1]!.onfinish?.call(animations[1]!, new Event("finish") as AnimationPlaybackEvent);
+    flush();
+    expect(disclosure.open()).toBe(false);
+    expect(document.activeElement).toBe(shell.querySelector("button"));
   });
 });

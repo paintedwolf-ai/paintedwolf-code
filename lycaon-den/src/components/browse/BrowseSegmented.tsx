@@ -68,7 +68,7 @@ export function BrowseSegmented<Id extends string>(props: BrowseSegmentedProps<I
       class={cn("den-browse-segmented", props.size === "compact" && "den-browse-segmented--compact", props.class)}
       role={radio() ? "radiogroup" : "group"}
       aria-label={props.ariaLabel}
-      aria-busy={props.busy || undefined}
+      aria-busy={props.busy ? "true" : undefined}
       data-testid={props.testId}
     >
       <SelectionThumb active={props.value} onSelectionSettled={() => props.onSelectionSettled?.(props.value)} />
@@ -80,17 +80,16 @@ export function BrowseSegmented<Id extends string>(props: BrowseSegmentedProps<I
             <>
               <button
                 type="button"
-                class="den-browse-segment"
-                classList={{ "den-browse-segment--on": selected() }}
+                class={["den-browse-segment", { "den-browse-segment--on": selected() }]}
                 data-testid={opt.testId}
                 data-value={opt.id}
                 role={radio() ? "radio" : undefined}
                 aria-label={opt.ariaLabel ?? opt.label}
-                aria-pressed={!radio() ? selected() : undefined}
-                aria-checked={radio() ? selected() : undefined}
-                aria-disabled={disabled(opt) || undefined}
+                aria-pressed={!radio() ? (selected() ? "true" : "false") : undefined}
+                aria-checked={radio() ? (selected() ? "true" : "false") : undefined}
+                aria-disabled={disabled(opt) ? "true" : undefined}
                 aria-describedby={opt.description ? descriptionId : undefined}
-                tabIndex={radio() ? (selected() ? 0 : -1) : undefined}
+                tabindex={radio() ? (selected() ? 0 : -1) : undefined}
                 disabled={!radio() && props.disabled}
                 onPointerDown={(event) => {
                   if (props.keepFocus) event.preventDefault();

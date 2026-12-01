@@ -107,6 +107,7 @@ export type FilesTreeProps = {
   /** Receives the workspace identified by a conflicting response. */
   onWorkspaceMismatch?: (workspaceId: string) => void;
   /** Signals when initial root listings settle. */
+  workspaceReady?: () => boolean;
   onInitialLoadSettled?: (workspaceId: string) => void;
 };
 
@@ -194,7 +195,7 @@ export type TreeOps = {
   ) => void;
 };
 
-export const TreeContext = createContext<TreeOps>();
+export const TreeContext = createContext<TreeOps | null>(null);
 
 export function useTree(): TreeOps {
   const ctx = useContext(TreeContext);

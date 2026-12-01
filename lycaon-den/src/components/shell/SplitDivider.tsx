@@ -1,4 +1,4 @@
-import { createEffect, on, onCleanup } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
 import { startPointerResize } from "../../layout/pointer-resize.ts";
 import type { ResizeSession } from "../../layout/resize-session.ts";
 import { dragRequestsHide, PANE_HIDDEN_PX } from "../../layout/drag-to-hide.ts";
@@ -108,7 +108,7 @@ export function SplitDivider(props: SplitDividerProps) {
     }
   };
 
-  createEffect(on(props.stageOnLeft, () => cancelActive?.(), { defer: true }));
+  createEffect(props.stageOnLeft, () => cancelActive?.(), { defer: true });
   onCleanup(() => cancelActive?.());
 
   return (

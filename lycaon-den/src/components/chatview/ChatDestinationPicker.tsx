@@ -79,8 +79,7 @@ export function ChatDestinationPicker(props: Props) {
     }
   };
 
-  createEffect(() => {
-    const current = request();
+  createEffect(request, (current) => {
     if (!current) return;
     const gen = ++generation;
     setProjects([]);
@@ -111,6 +110,7 @@ export function ChatDestinationPicker(props: Props) {
       .finally(() => {
         if (gen === generation) setLoadingProjects(false);
       });
+    return () => { generation += 1; };
   });
 
   const changeProject = (nextProjectId: string) => {
@@ -228,8 +228,7 @@ export function ChatDestinationPicker(props: Props) {
                       <li>
                         <button
                           type="button"
-                          class="den-dialog__row"
-                          classList={{ "chat-destination-row--suggested": suggested }}
+                          class={["den-dialog__row", { "chat-destination-row--suggested": suggested }]}
                           data-testid="chat-destination-row"
                           data-session-id={session.id}
                           onClick={() =>

@@ -1,6 +1,5 @@
-import { produce } from "solid-js/store";
 import { loadFailed, loaded } from "./load-state.ts";
-import type { SetStoreFunction } from "solid-js/store";
+import type { StoreSetter } from "solid-js";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
 
 export function gitWorktreeTargetKey(projectId: string, repoId: string): string {
@@ -19,7 +18,7 @@ export function resolveGitWorktreeTarget(
   return target || undefined;
 }
 
-export function createGitCacheActions(setState: SetStoreFunction<AppState>): Pick<AppStoreActions,
+export function createGitCacheActions(setState: StoreSetter<AppState>): Pick<AppStoreActions,
   | "setGitStatus"
   | "setGitStatusLoadFailed"
   | "setGitRepos"
@@ -29,76 +28,62 @@ export function createGitCacheActions(setState: SetStoreFunction<AppState>): Pic
   | "clearGitWorktreeTargets"> {
   return {
     setGitStatus(status) {
-      setState(
-        produce((s) => {
-          s.gitStatus = loaded(status);
-        }),
-      );
+      setState((s) => {
+        s.gitStatus = loaded(status);
+      });
     },
     setGitStatusLoadFailed(err) {
-      setState(
-        produce((s) => {
-          // A failed refresh preserves the displayed repository status.
-          s.gitStatus = loadFailed(err, s.gitStatus);
-        }),
-      );
+      setState((s) => {
+        // A failed refresh preserves the displayed repository status.
+        s.gitStatus = loadFailed(err, s.gitStatus);
+      });
     },
     setGitRepos(repos, activeRepoId) {
-      setState(
-        produce((s) => {
-          s.gitRepos = repos;
-          s.gitActiveRepoId = activeRepoId;
-        }),
-      );
+      setState((s) => {
+        s.gitRepos = repos;
+        s.gitActiveRepoId = activeRepoId;
+      });
     },
     setGitScopePin(pin) {
-      setState(
-        produce((s) => {
-          s.gitScopePin = pin;
-        }),
-      );
+      setState((s) => {
+        s.gitScopePin = pin;
+      });
     },
     clearGitScopePin() {
-      setState(
-        produce((s) => {
-          s.gitScopePin = null;
-        }),
-      );
+      setState((s) => {
+        s.gitScopePin = null;
+      });
     },
     setGitWorktreeTarget(projectId, repoId, worktreeId) {
       const key = gitWorktreeTargetKey(projectId, repoId);
       const next = worktreeId?.trim() ?? "";
-      setState(
-        produce((s) => {
-          if (!s.gitWorktreeTargets) s.gitWorktreeTargets = {};
-          const prev = s.gitWorktreeTargets[key] ?? "";
-          if (prev === next) return;
-          if (next) {
-            s.gitWorktreeTargets[key] = next;
-          } else {
-            delete s.gitWorktreeTargets[key];
-          }
-          s.gitWorktreeEpoch = (s.gitWorktreeEpoch ?? 0) + 1;
-        }),
-      );
+      setState((s) => {
+        if (!s.gitWorktreeTargets) s.gitWorktreeTargets = {};
+        const prev = s.gitWorktreeTargets[key] ?? "";
+        if (prev === next) return;
+        if (next) {
+          s.gitWorktreeTargets[key] = next;
+        } else {
+          delete s.gitWorktreeTargets[key];
+        }
+        s.gitWorktreeEpoch = (s.gitWorktreeEpoch ?? 0) + 1;
+      });
     },
     clearGitWorktreeTargets(projectId) {
       const prefix = projectId?.trim() ? `${projectId.trim()}\u0000` : "";
-      setState(
-        produce((s) => {
-          if (!s.gitWorktreeTargets) return;
-          let changed = false;
-          for (const key of Object.keys(s.gitWorktreeTargets)) {
-            if (!prefix || key.startsWith(prefix)) {
-              delete s.gitWorktreeTargets[key];
-              changed = true;
-            }
+      setState((s) => {
+        if (!s.gitWorktreeTargets) return;
+        let changed = false;
+        for (const key of Object.keys(s.gitWorktreeTargets)) {
+          if (!prefix || key.startsWith(prefix)) {
+            delete s.gitWorktreeTargets[key];
+            changed = true;
           }
-          if (changed) {
-            s.gitWorktreeEpoch = (s.gitWorktreeEpoch ?? 0) + 1;
-          }
-        }),
-      );
+        }
+        if (changed) {
+          s.gitWorktreeEpoch = (s.gitWorktreeEpoch ?? 0) + 1;
+        }
+      });
     },
   };
 }

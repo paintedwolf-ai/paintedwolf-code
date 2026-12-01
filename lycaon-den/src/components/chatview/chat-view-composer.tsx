@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, on } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { composerAttachFocusPulse } from "../../chat/composer/add-to-chat.ts";
 import { isChatActivityLive } from "../../chat/session/session-activity.ts";
 import { pendingCheckpointsForSession } from "../../chat/actions/chat-actions.ts";
@@ -109,6 +109,11 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     ),
   );
   /** Phase identity preserves dock-local answers. */
+  const checkpointConnection = createMemo(() => {
+    const client = connectedClient();
+    return client ? { client } : undefined;
+  }, { equals: (previous, next) => previous?.client === next?.client });
+
   const askDockPhaseId = createMemo(() => {
     const phaseId = (pendingAsk()?.phase_id ?? "").trim();
     if (!phaseId || !props.sessionId || !getLycaonClient()) return null;
@@ -121,25 +126,24 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   );
 
   createEffect(
-    on(
-      () => pendingAsk()?.phase_id,
-      (phase, prev) => {
+    () => pendingAsk()?.phase_id,
+    (phase, prev) => untrack(() => {
         if (!phase || phase === prev) return;
         // The ask controls composer focus.
         closeFind();
         setAskRefocusPulse((n) => n + 1);
         setAskMinimized(false);
-      },
-    ),
+    }, false),
   );
 
   createEffect(() => {
-    const sessionId = props.sessionId;
-    const pendingWf = peekArmWorkflow(sessionId);
-    if (!pendingWf) return;
-    const next = armedWorkflowFromPickerRow(pendingWf);
-    if (!next) return;
-    const current = workflow.armed();
+    const pending = peekArmWorkflow(props.sessionId);
+    if (!pending) return;
+    const next = armedWorkflowFromPickerRow(pending);
+    return next ? { next, current: workflow.armed() } : undefined;
+  }, requested => {
+    if (!requested) return;
+    const { current, next } = requested;
     if (
       current &&
       current.workflow_id === next.workflow_id &&
@@ -320,8 +324,8 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                       .length,
                 ),
               children: () => (
-                <Show when={connectedClient()} keyed>
-                  {(client) => (
+                <Show when={checkpointConnection()} keyed>
+                  {({ client }) => (
                     <CheckpointCards
                       appStore={props.appStore}
                       projects={props.projects}

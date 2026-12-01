@@ -10,32 +10,34 @@ export function changedLimitsFields(limits: SettingsLimitsResponse, edits: Setti
 }
 
 export function createLimitsDraft(limits: () => SettingsLimitsResponse | undefined) {
-  const [edits, setEdits] = createSignal<LimitsEdits>({});
+  let edits: LimitsEdits = {};
+  const [editVersion, bumpEditVersion] = createSignal(0);
   let saving = false;
+  const publishEdits = (next: LimitsEdits) => {
+    edits = next;
+    bumpEditVersion(value => value + 1);
+  };
   const value = createMemo(() => {
     const current = limits();
-    return current ? { ...current, ...edits() } : undefined;
+    editVersion();
+    return current ? { ...current, ...edits } : undefined;
   });
   return {
     value,
-    dirty: () => Object.keys(edits()).length > 0,
+    dirty: () => { editVersion(); return Object.keys(edits).length > 0; },
     edit<K extends keyof LimitsEdits>(key: K, next: LimitsEdits[K]) {
-      setEdits((prior) => {
-        const updated = { ...prior, [key]: next };
-        // A revert during a save must follow the in-flight write back to the host.
-        if (!saving && next === limits()?.[key]) delete updated[key];
-        return updated;
-      });
+      const updated = { ...edits, [key]: next };
+      // A revert during a save must follow the in-flight write back to the host.
+      if (!saving && next === limits()?.[key]) delete updated[key];
+      publishEdits(updated);
     },
-    beginSave() { saving = true; return edits(); },
+    beginSave() { saving = true; return edits; },
     acknowledge(sent: LimitsEdits) {
-      setEdits((prior) => {
-        const remaining = { ...prior };
-        for (const key of Object.keys(sent) as (keyof LimitsEdits)[]) {
-          if (remaining[key] === sent[key]) delete remaining[key];
-        }
-        return remaining;
-      });
+      const remaining = { ...edits };
+      for (const key of Object.keys(sent) as (keyof LimitsEdits)[]) {
+        if (remaining[key] === sent[key]) delete remaining[key];
+      }
+      publishEdits(remaining);
     },
     finishSave() { saving = false; },
   };

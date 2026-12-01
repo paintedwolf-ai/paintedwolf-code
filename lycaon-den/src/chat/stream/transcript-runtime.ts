@@ -1,4 +1,4 @@
-import { createEffect, createMemo, onCleanup, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, untrack, type Accessor } from "solid-js";
 
 /** Scroll subscriptions belong to an active, hydrated session and its DOM viewport. */
 export function watchTranscriptRuntime(options: {
@@ -14,8 +14,12 @@ export function watchTranscriptRuntime(options: {
     const id = options.sessionId();
     return id === options.currentSessionId() ? id : undefined;
   });
-  createEffect(() => {
-    if (!sessionId() || !options.stream()) return;
-    onCleanup(untrack(options.bind));
-  });
+  createEffect(
+    () => sessionId() ? { stream: options.stream() } : undefined,
+    target => {
+      if (!target?.stream) return;
+      const release = untrack(options.bind, false);
+      return () => untrack(release, false);
+    },
+  );
 }

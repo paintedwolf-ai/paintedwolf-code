@@ -22,6 +22,8 @@
     "test:e2e:desktop": "PLAYWRIGHT_E2E=desktop playwright test --project=desktop"
   },
   "dependencies": {
+    "@dnd-kit/collision": "0.5.3",
+    "@dnd-kit/dom": "0.5.3",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-css": "^6.3.1",
@@ -40,10 +42,9 @@
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.6",
-    "@dnd-kit/collision": "0.5.3",
-    "@dnd-kit/dom": "0.5.3",
     "@replit/codemirror-emacs": "6.1.0",
     "@replit/codemirror-vim": "6.4.0",
+    "@solidjs/web": "2.0.4",
     "@tanstack/virtual-core": "3.19.13",
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-dialog": "^2.8.4",
@@ -54,7 +55,7 @@
     "marked": "18.2.1",
     "overlayscrollbars": "^2.16.0",
     "semver": "^7.8.6",
-    "solid-js": "^1.9.18",
+    "solid-js": "2.0.4",
     "tailwind-merge": "^3.7.1",
     "yjs": "13.6.32"
   },
@@ -69,7 +70,8 @@
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@redocly/cli": "2.82.0",
-    "@solidjs/testing-library": "^0.8.10",
+    "@solidjs/testing-library": "1.0.0-rc.2",
+    "@solidjs/vite-plugin": "3.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.12.6",
     "@types/node": "^26.6.6",
@@ -92,7 +94,6 @@
     "typescript-eslint": "^8.74.0",
     "undici": "^8.13.1",
     "vite": "^8.3.8",
-    "vite-plugin-solid": "^2.11.17",
     "vitest": "^5.1.1",
     "yaml": "^2.9.1"
   },

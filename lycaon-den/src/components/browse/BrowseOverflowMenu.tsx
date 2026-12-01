@@ -29,7 +29,7 @@ export function BrowseOverflowMenu(props: BrowseOverflowMenuProps) {
     else if (triggerEl) open(triggerEl);
   };
   const binding = bindChromeContextMenu(open);
-  createEffect(() => { if (props.disabled) close(); });
+  createEffect(() => props.disabled, (disabled) => { if (disabled) close(); });
 
   return <>
     <Show when={props.variant === "icon"} fallback={
@@ -40,7 +40,7 @@ export function BrowseOverflowMenu(props: BrowseOverflowMenuProps) {
     }>
       <button type="button" class="den-browse-overflow__icon-trigger den-inset-icon-btn"
         data-testid={`${testId()}-trigger`} aria-label={label()} aria-haspopup="menu"
-        aria-expanded={menu() != null} disabled={props.disabled}
+        aria-expanded={menu() != null ? "true" : "false"} disabled={props.disabled}
         ref={(el) => { triggerEl = el; }} onClick={toggle}
         onKeyDown={binding.onKeyDown} onContextMenu={binding.onContextMenu}>
         <ThemeIcon slot="more" size={16} />

@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import { contributionCommandAvailable } from "../../contributions/dispatch.ts";
@@ -30,9 +31,11 @@ afterEach(() => {
 it("offers outside opening only in Files when a chat and native picker are available", () => {
   const command = "painted-wolf/platform:files-open-outside-file";
   seedStockFrame();
+  flush();
   expect(contributionCommandAvailable(command)).toBe(true);
   for (const facts of [{ sessionExists: false }, { outsideFilePickerAvailable: false }, { filesStageActive: false }]) {
     seedStockFrame(facts);
+    flush();
     expect(contributionCommandAvailable(command)).toBe(false);
   }
 });

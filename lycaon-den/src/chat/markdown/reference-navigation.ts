@@ -3,7 +3,7 @@ import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
 import { openSourceLocation, type SourceNavigationAction } from "../../platform/navigation/open-source.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import { createPresentationIntent, createPresentationWaiting } from "../../ui/presentation.ts";
-import type { ProseNavigationIndex } from "./prose-path-opens.ts";
+import type { ProseNavigationIndex } from "./prose-navigation-index.ts";
 
 type ReferenceSelection = {
   action: SourceNavigationAction;
@@ -29,7 +29,7 @@ export function createReferenceNavigation(props: {
   });
   const dismiss = () => { selection.cancel(); setChooser(undefined); };
   onCleanup(selection.dispose);
-  createEffect(() => { props.scope(); dismiss(); });
+  createEffect(props.scope, dismiss, { schedule: true });
 
   const resolveAndApply = async (state: ReferenceSelection, candidateIndex?: number) => {
     const local = selection.begin();

@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import "../../../test/client-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +33,7 @@ describe("GeneralSettingsPanel chat preferences", () => {
     await waitFor(() => expect(agent.hasAttribute("disabled")).toBe(false));
     expect(agent.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(ask);
+    flush();
     expect(getAppStateSnapshot().chat?.defaultSessionMode).toBe("ask");
     expect(ask.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(agent);
@@ -44,6 +46,7 @@ describe("GeneralSettingsPanel chat preferences", () => {
     await waitFor(() => expect(hover.getAttribute("aria-pressed")).toBe("true"));
 
     fireEvent.click(screen.getByTestId("display-message-times-always"));
+    flush();
     expect(messageTimesPref()).toBe("always");
     await waitFor(() => expect(getAppStateSnapshot().chat?.messageTimes).toBe("always"));
     expect(screen.getByTestId("display-message-times-always").getAttribute("aria-pressed")).toBe("true");

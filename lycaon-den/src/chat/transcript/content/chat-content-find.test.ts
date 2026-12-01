@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../../api/http.ts";
 import { openFind, resetFindControllerForTests, setFindQuery } from "../../../find/find-controller.ts";
@@ -24,6 +24,7 @@ function bind(find: ChatContentAccess["find"], refresh?: (access: { setRevision:
     bindChatContentFind({ access: () => access, host: () => host, collapsed: () => false, expand: () => () => {}, reveal: () => {}, onError });
     return dispose;
   });
+  flush();
   const matches = () => {
     const found = listFindRevealHosts().find(candidate => candidate.hostEl() === host);
     return found ? getFindRevealHost(found.id)?.remoteMatches?.() ?? [] : [];
@@ -32,7 +33,10 @@ function bind(find: ChatContentAccess["find"], refresh?: (access: { setRevision:
 }
 
 async function search(query: string) {
-  openFind(); setFindQuery(query);
+  flush(() => {
+    openFind();
+    setFindQuery(query);
+  });
   await vi.advanceTimersByTimeAsync(200);
 }
 

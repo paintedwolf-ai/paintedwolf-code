@@ -170,9 +170,9 @@ export function createFilesTreeEditing(options: TreeEditingOptions) {
   };
 
   const observeRename = () => {
-  createEffect(() => {
-    if (!renaming()) setRenameError(null);
-  });
+    createEffect(renaming, (active) => {
+      if (!active) setRenameError(null);
+    });
   };
 
   return {

@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { render, screen, cleanup } from "@solidjs/testing-library";
 import { afterEach, expect, it, vi } from "vitest";
 import { createThinkingLabelHold } from "./thinking-label-hold.ts";
@@ -18,11 +18,13 @@ it("shows measured progress immediately and reacts to subsequent counts", () => 
     return <span data-testid="activity-label">{held()}</span>;
   });
   expect(screen.getByTestId("activity-label").textContent).toBe("Waiting on provider");
-  setLabel("Searching files · 8 searched");
-  setImmediate(true);
+  flush(() => {
+    setLabel("Searching files · 8 searched");
+    setImmediate(true);
+  });
   expect(screen.getByTestId("activity-label").textContent).toBe("Searching files · 8 searched");
-  setLabel("Searching files · 120 searched");
+  flush(() => setLabel("Searching files · 120 searched"));
   expect(screen.getByTestId("activity-label").textContent).toBe("Searching files · 120 searched");
-  setVisible(false);
+  flush(() => setVisible(false));
   expect(screen.getByTestId("activity-label").textContent).toBe("");
 });

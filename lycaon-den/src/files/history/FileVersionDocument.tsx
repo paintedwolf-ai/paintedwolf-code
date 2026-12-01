@@ -4,7 +4,7 @@ import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
 import { tipWithShortcut } from "../../shortcuts/display-binding-for.ts";
 import type { SourceContributor } from "../../api/types.ts";
-import { Show, createMemo, createEffect, createSignal } from "solid-js";
+import { Show, createMemo, createEffect, createSignal, untrack } from "solid-js";
 import type { DenEditorVersionComparison } from "../../../shared/app-state-types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ContextMenuAnchor } from "../../components/ContextMenu.tsx";
@@ -44,11 +44,16 @@ export function FileVersionDocument(props: FileVersionDocumentProps) {
     preview: props.preview,
     identity: JSON.stringify([props.version()?.source, props.version()?.rootId, props.version()?.path, props.version()?.availability, props.version()?.beforeAvailability]),
     content: props.version()?.source.kind === "text" && props.comparison() === "current" ? props.currentContent() : null,
-  }), undefined, { equals: (previous, next) => previous.client === next.client && previous.projectId === next.projectId &&
+  }), { equals: (previous, next) => previous.client === next.client && previous.projectId === next.projectId &&
     previous.sessionId === next.sessionId && previous.preview === next.preview && previous.comparison === next.comparison &&
     previous.content === next.content && previous.identity === next.identity });
   const [displayed, setDisplayed] = createSignal<string | null>(null);
-  createEffect(() => { void props.version(); props.onReady?.(displayed() === candidate().key); });
+  createEffect(() => {
+    void props.version();
+    return { ready: displayed() === candidate().key, report: props.onReady };
+  }, ({ ready, report }) => {
+    report?.(ready);
+  });
   return <SurfaceDeck class="den-files-tab-deck" active={candidate().key} retain={key => key === candidate().key} retainOutgoing
     onDisplayedChange={setDisplayed}>
     {() => {
@@ -57,7 +62,7 @@ export function FileVersionDocument(props: FileVersionDocumentProps) {
       usePresentationParticipant("historical-document", ready);
       return <FileVersionContent {...props} client={selected.client} projectId={selected.projectId} sessionId={selected.sessionId} preview={selected.preview}
         version={() => selected.version} comparison={() => selected.comparison} currentContent={() => selected.content}
-        onReady={setReady} onHandle={handle => { if (selected === candidate()) props.onHandle?.(handle); }} />;
+        onReady={setReady} onHandle={handle => untrack(() => { if (selected === candidate()) props.onHandle?.(handle); })} />;
     }}
   </SurfaceDeck>;
 }
@@ -76,7 +81,7 @@ function FileVersionContent(props: FileVersionDocumentProps) {
     if (version.source.kind !== "text") return undefined;
     return sourceReaderAccess(client, props.projectId, { kind: "text", path: version.path, before: props.comparison() === "current" ? props.currentContent() : version.beforeAvailability === "absent" ? null : version.source.before, after: version.availability === "absent" ? null : version.source.after }, props.sessionId);
   });
-  createEffect(() => { if (!access()) props.onReady?.(true); });
+  createEffect(access, (reader) => { if (!reader) props.onReady?.(true); });
   // The shown text always needs the after side; comparing with before needs both.
   const unavailable = (): ContentNotice | null => {
     if (!props.client) return { tone: "error", message: "Reconnect to read this comparison." };
@@ -87,12 +92,12 @@ function FileVersionContent(props: FileVersionDocumentProps) {
       ?? (props.comparison() === "before" ? sourceContentNotice(versionBeforeSide(version)) : null);
   };
   return <div class="den-file-version__document" data-testid="file-version-document" hidden={!props.version()}>
-    <Show when={unavailable()}>{notice => <div class="den-file-version__state" classList={{ "den-file-version__state--error": notice().tone === "error" }} role={notice().tone === "error" ? "alert" : "status"}>{notice().message}</div>}</Show>
-    <Show when={!props.preview && !access()}><div class="den-document-actions"><button type="button" class="den-document-action den-document-action--exit" data-testid="file-version-exit" aria-label="Back to the current file" data-tip={tipWithShortcut("Back to the current file", "files.currentVersion", { also: "Esc" })} data-tip-pos="below" onClick={props.onCurrent}><ThemeIcon slot="back" size={11} />Current</button></div></Show>
+    <Show when={unavailable()}>{notice => <div class={["den-file-version__state", { "den-file-version__state--error": notice().tone === "error" }]} role={notice().tone === "error" ? "alert" : "status"}>{notice().message}</div>}</Show>
+    <Show when={!props.preview && !access()}><div class="den-document-actions"><button type="button" class="den-document-action den-document-action--exit" data-testid="file-version-exit" aria-label="Back to the current file" data-tip={tipWithShortcut("Back to the current file", "files.currentVersion", { also: "Esc" })} data-tip-pos="below" onClick={() => props.onCurrent()}><ThemeIcon slot="back" size={11} />Current</button></div></Show>
     <div class="den-file-version__host" data-testid="file-version-file">
       <Show keyed when={access()}>{reader => <SourceReader projectId={props.projectId} access={reader} path={props.version()?.path ?? props.buffer.path}
-        leadingActions={<Show when={!props.preview}><button type="button" class="den-document-action den-document-action--exit" data-testid="file-version-exit" aria-label="Back to the current file" data-tip={tipWithShortcut("Back to the current file", "files.currentVersion", { also: "Esc" })} data-tip-pos="below" onClick={props.onCurrent}><ThemeIcon slot="back" size={11} />Current</button></Show>}
-        trailingActions={<Show when={!props.preview}><button type="button" class="den-document-action" data-testid="file-version-compare-trigger" aria-haspopup="menu" aria-expanded={props.comparisonMenuOpen()} data-tip={tipWithShortcut("Compare options", "files.toggleComparison")} data-tip-pos="below" onClick={event => props.onOpenComparisonMenu(event.currentTarget)}>Compare: {props.comparison() === "current" ? "Current" : "Before"} ▾</button></Show>}
+        leadingActions={<Show when={!props.preview}><button type="button" class="den-document-action den-document-action--exit" data-testid="file-version-exit" aria-label="Back to the current file" data-tip={tipWithShortcut("Back to the current file", "files.currentVersion", { also: "Esc" })} data-tip-pos="below" onClick={() => props.onCurrent()}><ThemeIcon slot="back" size={11} />Current</button></Show>}
+        trailingActions={<Show when={!props.preview}><button type="button" class="den-document-action" data-testid="file-version-compare-trigger" aria-haspopup="menu" aria-expanded={props.comparisonMenuOpen() ? "true" : "false"} data-tip={tipWithShortcut("Compare options", "files.toggleComparison")} data-tip-pos="below" onClick={event => props.onOpenComparisonMenu(event.currentTarget)}>Compare: {props.comparison() === "current" ? "Current" : "Before"} ▾</button></Show>}
         displayPrefs={currentDisplayPrefs(props.buffer)} primaryFind onContributor={props.onContributor} onReady={props.onReady} onHandle={props.onHandle} />}</Show>
     </div>
   </div>;

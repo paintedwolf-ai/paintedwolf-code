@@ -1,3 +1,4 @@
+import { createEffect, createRoot, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createSettingsStore, type SettingsState } from "./settings-store.ts";
 import {
@@ -15,6 +16,47 @@ import type {
 } from "../api/types.ts";
 
 describe("scoped settings projections", () => {
+  it("publishes overlay and effective policies together without changing device pricing", () => {
+    const device = createSettingsStore();
+    const project = createSettingsStore(undefined, device);
+    const policy = (model: string): ModelPolicy => ({
+      coordinator: { provider_id: "local", model },
+      lite: { provider_id: "local", model },
+      agent_pool: { selection: "round_robin", models: [] },
+    });
+    const policies = vi.fn();
+    const pricing = vi.fn();
+    const readPolicies = () => [
+      project.state.modelPolicy?.coordinator?.model,
+      project.state.effectiveModelPolicy?.coordinator?.model,
+    ];
+    const dispose = createRoot(close => {
+      createEffect(readPolicies, value => { policies(value); });
+      createEffect(() => project.state.pricing, value => { pricing(value); });
+      return close;
+    });
+    try {
+      flush();
+      project.actions.setModelPolicy(policy("overlay"), policy("effective"));
+      expect(readPolicies()).toEqual(["overlay", "effective"]);
+      flush();
+      expect(policies.mock.calls).toEqual([
+        [[undefined, undefined]],
+        [["overlay", "effective"]],
+      ]);
+      expect(pricing.mock.calls).toEqual([[undefined]]);
+
+      project.actions.setPricing({ cost_tracking_enabled: true, sources: [], available_sources: [] });
+      expect(project.state.pricing).toBe(device.state.pricing);
+      expect(project.state.pricing?.cost_tracking_enabled).toBe(true);
+      flush();
+      expect(pricing).toHaveBeenCalledTimes(2);
+      expect(policies).toHaveBeenCalledTimes(2);
+    } finally {
+      dispose();
+    }
+  });
+
   it("settles unresolved project scope as a retryable panel error", async () => {
     const store = createSettingsStore();
     const client = stubClient();

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
 import type { ChatSpanBlock } from "../../chat/workflow/workflow-spans.ts";
 import type { Message } from "../../api/types.ts";
@@ -78,7 +78,7 @@ describe("Pending transcript rows", () => {
       <SessionTranscript messages={[]} pendingSends={entries()} />
     ));
     expect(queryAllByTestId("pending-send-bubble")).toHaveLength(1);
-    setEntries([]);
+    flush(() => setEntries([]));
     expect(queryAllByTestId("pending-send-bubble")).toHaveLength(0);
   });
 
@@ -96,16 +96,16 @@ describe("Pending transcript rows", () => {
     const row = bubble.closest("[data-msg-id]");
     const marker = view.getByTestId("transcript-day");
     expect(view.queryAllByTestId("message-time")).toHaveLength(times === "always" ? 1 : 0);
-    setMessages([{
+    flush(() => setMessages([{
       id: pending.operationId, content: pending.text, role: "user", origin: "user",
       authority: "user", trust_tier: "trusted", ord: 1,
       created_at: new Date(pending.createdAt).toISOString(),
-    }]);
+    }]));
     expect(view.getByTestId("transcript-article-user")).toBe(bubble);
     expect(bubble.closest("[data-msg-id]")).toBe(row);
     expect(view.getByTestId("transcript-day")).toBe(marker);
     expect(view.queryAllByTestId("pending-send-bubble")).toHaveLength(0);
-    setEntries([]);
+    flush(() => setEntries([]));
     expect(view.getByTestId("transcript-article-user")).toBe(bubble);
     expect(view.getAllByTestId("transcript-day")).toHaveLength(1);
     expect(view.queryAllByTestId("message-time")).toHaveLength(times === "always" ? 1 : 0);

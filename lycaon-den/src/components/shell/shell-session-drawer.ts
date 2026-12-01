@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 import type { RecentSession } from "../../../shared/app-state-types.ts";
 import { pendingCheckpointsForSession, sessionWorkers } from "../../chat/actions/chat-actions.ts";
 import { reviewPendingApproval } from "../../chat/checkpoint/approval-review.ts";
@@ -69,9 +69,9 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
     }
   };
 
-  const observeActiveChat = () => createEffect(() => {
-    activeChat()?.sessionId;
-    flushWorkerTranscriptCoalesce(appStore);
+  const observeActiveChat = () => createEffect(() => activeChat()?.sessionId, (sessionId, previous) => {
+    if (sessionId === previous) return;
+    untrack(() => flushWorkerTranscriptCoalesce(appStore));
     clearReturnAnchor();
     setDrawerContent(null);
     setSelectedWorkerId(null);

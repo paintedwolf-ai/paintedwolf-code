@@ -20,8 +20,7 @@ function StaticSettingsNavSidebar(props: { section: SettingsSection }) {
               <li>
                 <button
                   type="button"
-                  class="den-shell-nav-sub-link"
-                  classList={{ "den-shell-nav-sub-link-active": props.section === item.id }}
+                  class={["den-shell-nav-sub-link", { "den-shell-nav-sub-link-active": props.section === item.id }]}
                   data-testid={`settings-nav-${item.id}`}
                 >
                   <Show when={props.section === item.id}>

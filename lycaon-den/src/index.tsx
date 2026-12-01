@@ -11,7 +11,7 @@ import "./platform/themed-scrollbars.css";
 import "./components/home/home-alignment.css";
 import "./accessibility-appearance.css";
 import { installTranscriptSpacing } from "./chat/transcript/layout/transcript-spacing.ts";
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import App from "./App.tsx";
 import { syncOsColorScheme } from "./theme.ts";
 import { setupProjectThumbnailThemeInvalidation } from "./home/thumbnail-store.ts";

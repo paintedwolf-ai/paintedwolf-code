@@ -1,4 +1,5 @@
-import { ErrorBoundary, type JSX } from "solid-js";
+import { Errored, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { CriticalStop } from "../CriticalStop.tsx";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 
@@ -24,23 +25,23 @@ function errorFacts(err: unknown): string {
 export function StageErrorBoundary(props: Props): JSX.Element {
   const copy = CLIENT_NOTICES.view_render_failed;
   return (
-    <ErrorBoundary
+    <Errored
       fallback={(err, reset) => {
         // Reset retries the stage.
-        console.error(`[stage:${props.stage}] render failed`, err);
+        console.error(`[stage:${props.stage}] render failed`, untrack(err));
         return (
           <CriticalStop
             code={STAGE_RENDER_FAILED_CODE}
             title={copy.title}
             message={copy.message}
             detail={copy.suggestedAction}
-            facts={errorFacts(err)}
+            facts={errorFacts(err())}
             primaryAction={{ label: "Reload view", onClick: reset }}
           />
         );
       }}
     >
       {props.children}
-    </ErrorBoundary>
+    </Errored>
   );
 }

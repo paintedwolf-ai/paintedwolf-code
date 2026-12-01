@@ -1,15 +1,16 @@
 import { outsideFileId } from "../source/outside-namespace.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { createPresentationWaiting } from "../../ui/presentation.ts";
 import { observeSurfaceFailure } from "../../notices/surface-failure.ts";
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import {
   Show,
-  batch,
   createEffect,
   createMemo,
   createSignal,
   onCleanup,
+  untrack,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectRoot } from "../../api/types.ts";
@@ -85,9 +86,10 @@ export function FilesImageViewer(props: Props) {
   );
   usePresentationParticipant("file-image", () => Boolean(loadError() || props.buffer.loadError || !props.client || dimensions()));
 
-  createEffect(() => {
-    props.onInnerLayerChange(toolbarMenu() != null);
-  });
+  createEffect(
+    () => ({ open: toolbarMenu() != null, notify: props.onInnerLayerChange }),
+    ({ open, notify }) => { untrack(() => notify(open), false); },
+  );
 
   const root = () => props.roots.find((r) => r.id === props.buffer.rootId);
   const absolutePath = (): string | undefined => {
@@ -110,16 +112,19 @@ export function FilesImageViewer(props: Props) {
     if (buf.loading || !c) return null;
     // A successful source refresh can replace bytes at the same path.
     void buf.editRevision;
+    const projectId = props.projectId;
+    const fileId = outsideFileId(projectId, buf);
+    const worktreeId = buf.jobId || fileId
+      ? undefined
+      : bufferCheckoutWorktreeId(projectId, buf) ?? activeProjectWorktreeIds(projectId);
     return {
-      client: c, projectId: props.projectId, path: buf.path,
-      rootId: buf.rootId || undefined, fileId: outsideFileId(props.projectId, buf), jobId: buf.jobId, sessionId: props.sessionId,
+      client: c, projectId, path: buf.path,
+      rootId: buf.rootId || undefined, fileId, worktreeId, jobId: buf.jobId, sessionId: props.sessionId,
     };
   });
   let loadedSource: ReturnType<typeof source> | undefined;
 
-  createEffect(() => {
-    if (!live()) return;
-    const request = source();
+  createEffect(() => live() ? source() : null, (request) => {
     if (!request || request === loadedSource) return;
     let cancelled = false;
     let candidateUrl: string | undefined;
@@ -129,6 +134,7 @@ export function FilesImageViewer(props: Props) {
     void request.client.getProjectSourceRaw(request.projectId, request.path, {
       rootId: request.rootId,
       ...(request.fileId ? { fileId: request.fileId } : {}),
+      ...(request.worktreeId ? { worktreeId: request.worktreeId } : {}),
       workerId: request.jobId,
       sessionId: request.sessionId,
       signal: abort.signal,
@@ -142,15 +148,13 @@ export function FilesImageViewer(props: Props) {
         const publish = () => {
           if (cancelled) return;
           loadedSource = request;
-          batch(() => {
-            setBlobUrl((prev) => {
-              if (prev) URL.revokeObjectURL(prev);
-              return url;
-            });
-            candidateUrl = undefined;
-            setDimensions({ w: img.naturalWidth, h: img.naturalHeight });
-            setLoadingRaw(false);
+          setBlobUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return url;
           });
+          candidateUrl = undefined;
+          setDimensions({ w: img.naturalWidth, h: img.naturalHeight });
+          setLoadingRaw(false);
         };
         const failed = () => {
           if (cancelled) return;
@@ -172,11 +176,11 @@ export function FilesImageViewer(props: Props) {
           err instanceof Error ? err.message : "Failed to load image.",
         );
       });
-    onCleanup(() => {
+    return () => {
       cancelled = true;
       abort.abort();
       if (candidateUrl) URL.revokeObjectURL(candidateUrl);
-    });
+    };
   });
 
   const flashCopied = () => {
@@ -333,8 +337,7 @@ export function FilesImageViewer(props: Props) {
           />
           <button
             type="button"
-            class="den-files-editor__tool den-inset-icon-btn"
-            classList={{ "den-files-editor__tool--ok": copiedPath() }}
+            class={["den-files-editor__tool den-inset-icon-btn", { "den-files-editor__tool--ok": copiedPath() }]}
             data-testid="files-image-copy-toolbar"
             data-tip-pos="below"
             aria-label="Copy path"
@@ -354,16 +357,12 @@ export function FilesImageViewer(props: Props) {
         </p>
       </Show>
       <Scrollport
-        class="den-files-image__stage"
-        classList={{
-          "den-files-image__stage--fit": zoomMode() === "fit",
-          "den-files-image__stage--actual": zoomMode() === "actual",
-        }}
+        class={`den-files-image__stage den-files-image__stage--${zoomMode()}`}
         axis="both"
         contentClass="den-files-image__canvas"
         viewportRef={(el) => { stageEl = el; }}
         viewport={{
-          tabIndex: 0,
+          tabindex: 0,
           role: "img",
           "aria-label": props.buffer.name,
           onKeyDown: onStageKeyDown,

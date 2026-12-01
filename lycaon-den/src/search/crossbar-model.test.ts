@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { crossbarCommands } from "../contributions/dispatch.ts";
 import {
@@ -308,10 +309,12 @@ describe("crossbar-model", () => {
         .map((r) => (r.kind === "action" ? r.command.id : ""));
 
     seedStockFrame({ projectOpen: false, sessionExists: false });
+    flush();
     expect(actionIds()).toContain(stockId("project-new"));
     expect(actionIds()).not.toContain(stockId("session-new"));
 
     seedStockFrame({ projectOpen: true });
+    flush();
     expect(actionIds()).toContain(stockId("session-new"));
   });
 
@@ -328,9 +331,11 @@ describe("crossbar-model", () => {
       ).some((r) => r.kind === "action" && r.command.id === stockId("session-stop"));
 
     seedStockFrame({ activityLive: true, sessionIdle: false });
+    flush();
     expect(hasStop()).toBe(true);
 
     seedStockFrame({ activityLive: false, sessionIdle: true });
+    flush();
     expect(hasStop()).toBe(false);
   });
 

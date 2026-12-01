@@ -1,4 +1,5 @@
-import { For, Show, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { AnchoredSurface } from "../../primitives/AnchoredSurface.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { ThemeIcon } from "../../primitives/ThemeIcon.tsx";
@@ -42,8 +43,14 @@ export function RemovedLinesPopover(props: Props) {
   const release = () => {
     pressed = false;
   };
-  onMount(() => document.addEventListener("pointerup", release, true));
-  onCleanup(() => document.removeEventListener("pointerup", release, true));
+  createEffect(() => props.preview !== null, (open) => {
+    if (!open) return;
+    document.addEventListener("pointerup", release, true);
+    return () => {
+      release();
+      document.removeEventListener("pointerup", release, true);
+    };
+  });
 
   const selecting = (): boolean => {
     if (pressed) return true;

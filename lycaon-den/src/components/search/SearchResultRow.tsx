@@ -38,8 +38,7 @@ export function SearchResultRow(props: Props) {
 
   return (
     <article
-      class="den-search-row den-list-row"
-      classList={{ "den-search-row--selected": props.selected }}
+      class={["den-search-row den-list-row", { "den-search-row--selected": props.selected }]}
       style={{ "--den-list-cols": props.gridTemplate }}
       data-testid="search-result-row"
       data-hit-kind={props.hit.hit_kind}

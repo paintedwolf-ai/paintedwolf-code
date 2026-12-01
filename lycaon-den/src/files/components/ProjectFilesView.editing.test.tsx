@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import "../../test/document-outbox-fixture.ts";
 import { PROJECT, ROOTS, loadedBuffer, editorDocumentFixtureFor, resetProjectFilesViewTest, PROJECT_SOURCE_IDENTITY, waitForFilesStageReady } from "./project-files-view-test-harness.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -306,6 +307,7 @@ describe("ProjectFilesView stage chrome", () => {
     expect(cell.querySelectorAll("[data-tip]")).toHaveLength(1);
     expect(tab.querySelector(".den-files-tab__name-end")).toBeNull();
     fireEvent.dblClick(tab);
+    flush();
     expect(assertNamedControl(screen.getByTestId("files-tab"), "tab")).toBe(tab);
     expect(tab.getAttribute("aria-label")).toBe("Review changes, Group summary");
     expect(tab.querySelector(".den-files-tab-kind-icon")).toBe(icon);

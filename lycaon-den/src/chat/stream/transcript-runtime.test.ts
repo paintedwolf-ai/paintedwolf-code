@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { watchTranscriptRuntime } from "./transcript-runtime.ts";
 
@@ -15,8 +15,10 @@ it("retains scroll subscriptions across session snapshots and incidental binding
     return dispose;
   });
   try {
+    flush();
     expect(bind).toHaveBeenCalledTimes(1);
     for (let i = 0; i < 100; i++) { setSession({ id: "chat", title: String(i) }); setPanel(i); }
+    flush();
     expect(bind).toHaveBeenCalledTimes(1);
     expect(stop).not.toHaveBeenCalled();
   } finally { dispose(); }
@@ -36,15 +38,16 @@ describe("transcript runtime lifecycle", () => {
       return dispose;
     });
     try {
+      flush();
       expect(bind).toHaveBeenCalledTimes(1);
-      setHydrating(true); expect(stop).toHaveBeenCalledTimes(1);
-      setHydrating(false); expect(bind).toHaveBeenCalledTimes(2);
-      setActive(false); expect(stop).toHaveBeenCalledTimes(2);
-      setActive(true); expect(bind).toHaveBeenCalledTimes(3);
-      setSessionId("second"); expect(stop).toHaveBeenCalledTimes(3);
-      setCurrentSessionId("second"); expect(bind).toHaveBeenCalledTimes(4);
-      setStream(undefined); expect(stop).toHaveBeenCalledTimes(4);
-      setStream(document.createElement("div")); expect(bind).toHaveBeenCalledTimes(5);
+      setHydrating(true); flush(); expect(stop).toHaveBeenCalledTimes(1);
+      setHydrating(false); flush(); expect(bind).toHaveBeenCalledTimes(2);
+      setActive(false); flush(); expect(stop).toHaveBeenCalledTimes(2);
+      setActive(true); flush(); expect(bind).toHaveBeenCalledTimes(3);
+      setSessionId("second"); flush(); expect(stop).toHaveBeenCalledTimes(3);
+      setCurrentSessionId("second"); flush(); expect(bind).toHaveBeenCalledTimes(4);
+      setStream(undefined); flush(); expect(stop).toHaveBeenCalledTimes(4);
+      setStream(document.createElement("div")); flush(); expect(bind).toHaveBeenCalledTimes(5);
     } finally { dispose(); }
     expect(stop).toHaveBeenCalledTimes(5);
   });

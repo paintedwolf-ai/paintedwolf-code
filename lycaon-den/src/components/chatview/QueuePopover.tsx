@@ -1,7 +1,7 @@
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
-import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import type { QueueItem } from "../../api/types.ts";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
 import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
@@ -57,14 +57,9 @@ export function QueuePopover(props: Props) {
   let editEl: HTMLTextAreaElement | undefined;
 
   // An empty queue reopens when its first item arrives.
-  createEffect(
-    on(
-      () => count() > 0,
-      (active) => {
-        if (active) setOpen(true);
-      },
-    ),
-  );
+  createEffect(() => count() > 0, (active, previous) => {
+    if (active && !previous) setOpen(true);
+  });
 
   const statusText = () => {
     if (props.sending) {
@@ -215,10 +210,9 @@ export function QueuePopover(props: Props) {
               <div class="queue-card__head-actions">
                 <button
                   type="button"
-                  class="queue-card__icon-btn den-inset-icon-btn"
-                  classList={{ "queue-card__icon-btn--active": props.paused }}
+                  class={["queue-card__icon-btn den-inset-icon-btn", { "queue-card__icon-btn--active": props.paused }]}
                   data-testid="queue-pause"
-                  aria-pressed={props.paused}
+                  aria-pressed={props.paused ? "true" : "false"}
                   disabled={props.sending || props.items.length === 0}
                   aria-label={props.paused ? "Resume queue" : "Pause queue"}
                   data-tip={
@@ -288,11 +282,10 @@ export function QueuePopover(props: Props) {
                         ref={(el) => {
                           rowEls[i()] = el;
                         }}
-                        class="queue-row"
-                        classList={{
+                        class={["queue-row", {
                           "queue-row--dragging": dragIndex() === i(),
                           ...rowDropClass(i()),
-                        }}
+                        }]}
                         data-group={groupPosition(i())}
                         data-testid="queue-item"
                         data-queue-id={item.id}
@@ -391,15 +384,14 @@ export function QueuePopover(props: Props) {
                           const isLinked = () => linked(item, next());
                           return (
                             <li
-                              class="queue-connector"
-                              classList={{ "queue-connector--linked": isLinked() }}
+                              class={["queue-connector", { "queue-connector--linked": isLinked() }]}
                             >
                               <button
                                 type="button"
                                 class="queue-connector__toggle"
                                 data-testid="queue-link-toggle"
                                 disabled={props.sending}
-                                aria-pressed={isLinked()}
+                                aria-pressed={isLinked() ? "true" : "false"}
                                 aria-label={
                                   isLinked()
                                     ? "Unlink from next message"
@@ -447,7 +439,7 @@ export function QueuePopover(props: Props) {
           class="queue-pill"
           data-testid="queue-pill"
           data-state={props.sending ? "sending" : "queued"}
-          aria-expanded={open()}
+          aria-expanded={open() ? "true" : "false"}
           onClick={() => setOpen((v) => !v)}
         >
           <ThemeIcon slot="queue" size={13} />

@@ -7,7 +7,7 @@ import { settingControl, settingLabel } from "../../../settings/settings-registr
 import { useResidentLive } from "../../../ui/resident-activity.ts";
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
-import { For, Show, createEffect, createMemo, createSignal, on, type Accessor } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, type Accessor, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { McpProvider } from "../../../api/types.ts";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
@@ -146,9 +146,7 @@ export function McpSettingsPanel(props: Props) {
 
   const listVisible = () => !projectLocal() || projectOverrideEnabled();
 
-  createEffect(() => {
-    const list = listProviders();
-    const cur = selectedProviderId();
+  createEffect(() => [listProviders(), selectedProviderId()] as const, ([list, cur]) => {
     if (list.length === 0) {
       setSelectedProviderId(undefined);
       return;
@@ -158,16 +156,14 @@ export function McpSettingsPanel(props: Props) {
     }
   });
 
-  createEffect(
-    on(selectedProviderId, (id) => {
-      if (!id) return;
-      const provider = listProviders().find((s) => s.id === id);
-      if (provider && !isRejectedProvider(provider)) {
-        setConnectionDraft(draftFromProvider(provider));
-        setConnectionError(undefined);
-      }
-    }),
-  );
+  createEffect(selectedProviderId, (id) => {
+    if (!id) return;
+    const provider = untrack(listProviders).find((s) => s.id === id);
+    if (provider && !isRejectedProvider(provider)) {
+      setConnectionDraft(draftFromProvider(provider));
+      setConnectionError(undefined);
+    }
+  });
 
   observeProviderTools();
   observeSignIn();
@@ -184,8 +180,7 @@ export function McpSettingsPanel(props: Props) {
 
   return (
     <div
-      class="den-settings-editor"
-      classList={{ "den-settings-editor--project": projectLocal() }}
+      class={["den-settings-editor", { "den-settings-editor--project": projectLocal() }]}
       data-testid="mcp-settings-panel"
       data-scope={projectLocal() ? "project" : "global"}
     >

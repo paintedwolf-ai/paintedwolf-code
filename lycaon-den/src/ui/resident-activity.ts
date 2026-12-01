@@ -1,4 +1,4 @@
-import { createEffect, createMemo, onCleanup, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, untrack, type Accessor } from "solid-js";
 import { focusWithoutScroll } from "../platform/interaction/focus.ts";
 import { useResidentInteractive, useResidentPresence } from "./resident-presence-context.tsx";
 import { isPresented } from "./presented.ts";
@@ -16,10 +16,10 @@ export function useResidentLive(): Accessor<boolean> {
 export function createResidentActivity(setup: () => void | Cleanup): void {
   const live = useResidentLive();
 
-  createEffect(() => {
-    if (!live()) return;
-    const cleanup = untrack(setup);
-    if (cleanup) onCleanup(cleanup);
+  createEffect(live, active => {
+    if (!active) return;
+    const cleanup = untrack(setup, false);
+    if (cleanup) return () => untrack(cleanup, false);
   });
 }
 
@@ -34,9 +34,8 @@ export function createResidentFocus(
   let focusedTarget: HTMLElement | null = null;
   let wasActive = false;
 
-  createEffect(() => {
-    const active = interactive();
-    if (!active) {
+  createEffect(() => interactive() ? { target: target() } : undefined, request => {
+    if (!request) {
       wasActive = false;
       focusedTarget = null;
       return;
@@ -47,7 +46,7 @@ export function createResidentFocus(
     }
     const requestedActivation = activation;
     // Resolve again after child refs attach.
-    const initialTarget = target() ?? null;
+    const initialTarget = request.target ?? untrack(target, false);
     const initialFocus = document.activeElement;
     let cancelRetry: (() => void) | undefined;
     let observer: MutationObserver | undefined;
@@ -110,10 +109,10 @@ export function createResidentFocus(
     }
     // Focusing before the prepared editor paints forces layout in navigation.
     scheduleFocus(true);
-    onCleanup(() => {
+    return () => {
       disposed = true;
       cancelRetry?.();
       observer?.disconnect();
-    });
+    };
   });
 }

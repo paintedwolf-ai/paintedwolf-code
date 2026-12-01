@@ -136,10 +136,8 @@ export function SessionWorkersDrawer(props: Props) {
     resetEmptyRetry();
   });
 
-  createEffect((wasOpen) => {
-    props.sessionId;
-    const isOpen = open();
-    if (isOpen && !wasOpen) {
+  createEffect(() => ({ sessionId: props.sessionId, open: open() }), (current, previous) => untrack(() => {
+    if (current.open && !previous?.open) {
       debouncedClosedHydrate.cancel();
       flushWorkerTranscriptCoalesce(props.appStore);
       resetEmptyRetry();
@@ -152,48 +150,42 @@ export function SessionWorkersDrawer(props: Props) {
             client,
             props.projectDir,
             props.projects,
-            props.sessionId,
+            current.sessionId,
           ).catch(() => undefined);
           await runTranscriptHydrate();
         })();
       }
-    } else if (!isOpen && wasOpen) {
+    } else if (!current.open && previous?.open) {
       flushWorkerTranscriptCoalesce(props.appStore);
       resetEmptyRetry();
     }
-    return isOpen;
-  }, false);
+  }), { schedule: true });
 
-  createEffect(
-    (prev?: { open: boolean; selected: string | null; rev: string }) => {
-      props.sessionId;
-      const isOpen = open();
-      const selected = props.selectedId ?? null;
-      const backgroundHydrate = props.backgroundHydrate;
-      const rev = coldHydrateRevision();
-      // Keep cache reads outside the effect dependency set.
-      untrack(() => {
-        if (isOpen) {
-          const opened = prev != null && !prev.open;
-          const selectedChanged = prev != null && prev.selected !== selected;
-          const revChanged = prev != null && prev.rev !== rev;
-          if (selectedChanged) resetEmptyRetry();
-          // The open effect refreshes the roster first.
-          if (!opened && (selectedChanged || revChanged)) {
-            void runTranscriptHydrate();
-          }
-          return;
-        }
-        flushWorkerTranscriptCoalesce(props.appStore);
-        if (backgroundHydrate === true) {
-          debouncedClosedHydrate.schedule();
-        } else {
-          debouncedClosedHydrate.cancel();
-        }
-      });
-      return { open: isOpen, selected, rev };
-    },
-  );
+  createEffect(() => ({
+    sessionId: props.sessionId,
+    open: open(),
+    selected: props.selectedId ?? null,
+    backgroundHydrate: props.backgroundHydrate,
+    rev: coldHydrateRevision(),
+  }), (current, previous) => untrack(() => {
+    if (current.open) {
+      const opened = previous != null && !previous.open;
+      const selectedChanged = previous != null && previous.selected !== current.selected;
+      const revChanged = previous != null && previous.rev !== current.rev;
+      if (selectedChanged) resetEmptyRetry();
+      // The open effect refreshes the roster first.
+      if (!opened && (selectedChanged || revChanged)) {
+        void runTranscriptHydrate();
+      }
+      return;
+    }
+    flushWorkerTranscriptCoalesce(props.appStore);
+    if (current.backgroundHydrate === true) {
+      debouncedClosedHydrate.schedule();
+    } else {
+      debouncedClosedHydrate.cancel();
+    }
+  }), { schedule: true });
 
   return (
     <WorkersDrawer

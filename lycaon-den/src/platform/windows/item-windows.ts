@@ -85,16 +85,33 @@ export type ItemWindowView = {
   stageId?: string;
 };
 
-const [inventoryReady, setInventoryReady] = createSignal(false);
-export const itemWindowInventoryReady = inventoryReady;
+let inventoryReadyNow = false;
+const [inventoryReady, publishInventoryReady] = createSignal(false);
 
-const [views, setViews] = createSignal<readonly ItemWindowView[]>([]);
+export function itemWindowInventoryReady(): boolean {
+  inventoryReady();
+  return inventoryReadyNow;
+}
+
+function setInventoryReady(next: boolean): void {
+  inventoryReadyNow = next;
+  publishInventoryReady(next);
+}
+
+let currentViews: readonly ItemWindowView[] = [];
+const [views, publishViews] = createSignal(currentViews);
+
+function setViews(next: readonly ItemWindowView[]): void {
+  currentViews = next;
+  publishViews(next);
+}
 type ViewMirror = { users: number; ready: Promise<void>; stop: () => void };
 let viewMirror: ViewMirror | undefined;
 
 /** Live native window registry. */
 export function itemWindowViews(): readonly ItemWindowView[] {
-  return views();
+  views();
+  return currentViews;
 }
 
 export async function openItemWindow(

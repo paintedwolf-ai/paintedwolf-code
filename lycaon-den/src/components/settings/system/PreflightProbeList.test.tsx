@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { setPreflightReport } from "../../../platform/persistence/preflight-report.ts";
 import { resetPreflightStore } from "../../../platform/persistence/preflight-store.ts";
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
@@ -58,6 +59,7 @@ describe("PreflightProbeList", () => {
     const recheck = getByTestId("preflight-recheck") as HTMLButtonElement;
     expect(getPreflight).not.toHaveBeenCalled();
     fireEvent.click(recheck);
+    flush();
     expect(getPreflight).toHaveBeenCalledOnce();
     expect(recheck.disabled).toBe(true);
 

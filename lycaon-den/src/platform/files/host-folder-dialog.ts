@@ -2,8 +2,11 @@ export type HostFolderPresenter = () => Promise<string | null>;
 
 let presenter: HostFolderPresenter | null = null;
 
-export function setHostFolderPresenter(next: HostFolderPresenter | null): void {
+export function setHostFolderPresenter(next: HostFolderPresenter | null): () => void {
   presenter = next;
+  return () => {
+    if (presenter === next) presenter = null;
+  };
 }
 
 /** Host paths are entered in the app; browser prompts may be unavailable. */

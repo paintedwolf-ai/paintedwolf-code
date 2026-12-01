@@ -161,8 +161,7 @@ export function HostResourcesSettingsPanel(props: Props) {
 
   return (
     <div
-      class="den-settings-editor"
-      classList={{ "den-settings-editor--embedded": props.embedded === true }}
+      class={["den-settings-editor", { "den-settings-editor--embedded": props.embedded === true }]}
       data-testid="host-resources-settings-panel"
     >
       <div class="den-settings-header">

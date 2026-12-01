@@ -80,17 +80,17 @@ export function FilesOpenList(props: Props) {
     });
   });
 
-  createEffect(() => {
-    void filtered().length;
+  createEffect(() => filtered().length, () => {
     setHighlight(0);
   });
 
-  createEffect(() => {
-    if (props.open) {
-      setQuery("");
-      setHighlight(0);
-      queueMicrotask(() => filterEl?.focus());
-    }
+  createEffect(() => props.open, (open) => {
+    if (!open) return;
+    setQuery("");
+    setHighlight(0);
+    let opened = true;
+    queueMicrotask(() => { if (opened) filterEl?.focus(); });
+    return () => { opened = false; };
   });
 
   const move = (dir: 1 | -1) => {
@@ -175,8 +175,7 @@ export function FilesOpenList(props: Props) {
                   };
                   return (
                     <div
-                      class="den-files-open-list__row"
-                      classList={{
+                      class={["den-files-open-list__row", {
                         "den-files-open-list__row--active":
                           row.key === props.activeKey,
                         "den-files-open-list__row--highlight":
@@ -184,7 +183,7 @@ export function FilesOpenList(props: Props) {
                         "den-files-open-list__row--preview": row.buffer.preview,
                         "den-files-open-list__row--pinned": row.buffer.pinned,
                         "den-files-open-list__row--after-pin": showSep(),
-                      }}
+                      }]}
                       role="listitem"
                       data-testid="files-open-list-row"
                       data-key={row.key}
@@ -244,10 +243,9 @@ export function FilesOpenList(props: Props) {
                           )}
                         </Show>
                         <span
-                          class="den-files-open-list__name"
-                          classList={{
+                          class={["den-files-open-list__name", {
                             "den-files-agent-name": Boolean(row.agent?.name),
-                          }}
+                          }]}
                           data-file-change={row.change?.kind}
                           style={row.agent?.name ? agentNameStyle(row.agent.name.chat) : undefined}
                           data-agent-phase={row.agent?.name?.phase}

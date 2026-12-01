@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 import { composeQueryWithProjectScope, projectScopeIsCurrent, projectScopedCodeQuery, removeFilterToken, stripProjectScopeToken, toggleResultType } from "../../search/search-query-model.ts";
 import type { SearchResultType } from "../../search/search-result-types.ts";
 import { clearSearchRefinements, searchRefinementOccurrences } from "../../search/search-filter-model.ts";
@@ -30,16 +30,10 @@ export function createSearchQueryControls(options: Options) {
     return options.originProjectId() ? projectScopedCodeQuery("") : "";
   };
   const [query, setQuery] = createSignal(initialQuery());
-  createEffect(
-    on(
-      () => options.seedSerial(),
-      () => {
-        const seed = options.seed()?.trim();
-        if (seed) setQuery(seed);
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(options.seedSerial, () => {
+    const seed = untrack(options.seed, false)?.trim();
+    if (seed) setQuery(seed);
+  }, { defer: true });
   // Apply one-shot replace flags.
   const arm = consumeReplaceArm();
   const [matchPrefs, setMatchPrefs] = createSignal<SearchMatchPrefs>(

@@ -1,6 +1,6 @@
 import { resetSessionTranscriptChatTest } from "./session-transcript-chat-test-harness.ts";
 
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
@@ -505,7 +505,7 @@ describe("SessionTranscript stacked activity groups", () => {
     expect(approvalChicklet?.getAttribute("data-status")).toBe("approved");
     expect(approvalChicklet?.textContent).toContain("Allowed");
     expect(cards[1]!.querySelector('[data-testid="activity-span-card"]')?.getAttribute("data-status")).toBe("done");
-    fireEvent.click(cards[1]!.querySelector<HTMLButtonElement>('[data-testid="activity-span-card"] button')!);
+    flush(() => fireEvent.click(cards[1]!.querySelector<HTMLButtonElement>('[data-testid="activity-span-card"] button')!));
     const rejectedCommand = cards[1]!.querySelector('[data-tool-call-id="call-122"]');
     expect(rejectedCommand?.getAttribute("data-status")).toBe("error");
     expect(rejectedCommand?.textContent).toContain("Did not complete");
@@ -514,14 +514,14 @@ describe("SessionTranscript stacked activity groups", () => {
     expect(cards[2]!.textContent).toContain("1 wait");
 
     // Cross-group Show activity from late_from_115.go in Interval 2 reveals call-115 inside Interval 1.
-    fireEvent.click(
+    flush(() => fireEvent.click(
       cards[1]!.querySelector<HTMLButtonElement>('[data-testid="diff-group"] button.den-transcript-disclosure-toggle')!,
-    );
+    ));
     const lateDiff = [...cards[1]!.querySelectorAll<HTMLElement>('[data-testid="file-edit-diff"]')].find((el) =>
       el.textContent?.includes("late_from_115.go"),
     );
     expect(lateDiff).toBeTruthy();
-    fireEvent.click(lateDiff!.querySelector<HTMLButtonElement>('[data-testid="file-edit-diff-toggle"]')!);
+    flush(() => fireEvent.click(lateDiff!.querySelector<HTMLButtonElement>('[data-testid="file-edit-diff-toggle"]')!));
     const showActivityBtn = await waitFor(() => {
       const btn = lateDiff!.querySelector<HTMLButtonElement>('[data-testid="file-edit-show-activity"]');
       expect(btn).toBeTruthy();

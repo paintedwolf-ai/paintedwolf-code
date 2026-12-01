@@ -39,13 +39,12 @@ export function SearchHitDetail(props: Props) {
   const [toolError, setToolError] = createSignal<string>();
   let toolRequest: AbortController | undefined;
   const hitKey = createMemo(() => props.hit.hit_id);
-  createEffect(() => {
-    hitKey();
+  createEffect(hitKey, () => {
     toolRequest?.abort();
     toolRequest = undefined;
     setOpeningTool(false);
     setToolError(undefined);
-  });
+  }, { defer: true });
   onCleanup(() => toolRequest?.abort());
   const openTool = async () => {
     if (openingTool()) return;

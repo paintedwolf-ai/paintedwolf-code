@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
@@ -37,6 +38,7 @@ describe("document history routing", () => {
   function mount(style: "standard" | "emacs") {
     setShortcutPlatformForTests("linux");
     resetEditorPrefsForTests({ keymap: style });
+    flush();
     const stepHistory = vi.fn();
     const replica = { stepHistory, attachEditor: vi.fn(), detachEditor: vi.fn(), acceptEditorTransaction: vi.fn(),
       history: { boundary: vi.fn() } } as unknown as DocumentReplica;

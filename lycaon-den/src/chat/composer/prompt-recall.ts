@@ -1,15 +1,13 @@
-import { createSignal } from "solid-js";
-
 /** How many sent prompts a session remembers for ↑ recall. */
 export const PROMPT_RECALL_CAP = 20;
 
 /** Per-session prompt recall lasts for the current window. */
-const [rings, setRings] = createSignal<Record<string, string[]>>({});
+const rings = new Map<string, string[]>();
 /** Per-session cursor: -1 means "not in recall", 0 is the newest prompt. */
-const [cursors, setCursors] = createSignal<Record<string, number>>({});
+const cursors = new Map<string, number>();
 
 function ringFor(sessionId: string): string[] {
-  return rings()[sessionId] ?? [];
+  return rings.get(sessionId) ?? [];
 }
 
 export function recordSentPrompt(
@@ -19,13 +17,10 @@ export function recordSentPrompt(
   const id = sessionId?.trim();
   const value = text.trim();
   if (!id || !value) return;
-  setRings((prev) => {
-    const current = prev[id] ?? [];
-    // Consecutive repeats share one history entry.
-    const deduped = current[0] === value ? current : [value, ...current];
-    return { ...prev, [id]: deduped.slice(0, PROMPT_RECALL_CAP) };
-  });
-  setCursors((prev) => ({ ...prev, [id]: -1 }));
+  const current = ringFor(id);
+  // Consecutive repeats share one history entry.
+  if (current[0] !== value) rings.set(id, [value, ...current].slice(0, PROMPT_RECALL_CAP));
+  cursors.delete(id);
 }
 
 /** Returns null at the history boundary and an empty string when leaving recall. */
@@ -37,11 +32,12 @@ export function walkRecall(
   if (!id) return null;
   const ring = ringFor(id);
   if (ring.length === 0) return null;
-  const cursor = cursors()[id] ?? -1;
+  const cursor = cursors.get(id) ?? -1;
   const next = direction === "older" ? cursor + 1 : cursor - 1;
   if (next >= ring.length) return null; // already at the oldest
   if (next < -1) return null; // already out of recall
-  setCursors((prev) => ({ ...prev, [id]: next }));
+  if (next < 0) cursors.delete(id);
+  else cursors.set(id, next);
   return next < 0 ? "" : (ring[next] ?? "");
 }
 
@@ -62,17 +58,17 @@ export function caretAtRecallEdge(
 export function inRecall(sessionId: string | null | undefined): boolean {
   const id = sessionId?.trim();
   if (!id) return false;
-  return (cursors()[id] ?? -1) >= 0;
+  return (cursors.get(id) ?? -1) >= 0;
 }
 
 /** Typing leaves recall while preserving the edited text. */
 export function exitRecall(sessionId: string | null | undefined): void {
   const id = sessionId?.trim();
   if (!id) return;
-  setCursors((prev) => (prev[id] === undefined || prev[id] === -1 ? prev : { ...prev, [id]: -1 }));
+  cursors.delete(id);
 }
 
 export function resetPromptRecallForTests(): void {
-  setRings({});
-  setCursors({});
+  rings.clear();
+  cursors.clear();
 }

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import { glideScrollLeft } from "../../platform/scrolling/scrollport-reveal.ts";
 import { STEP_RAIL_EDGE, stepRailLayout, stepRailPosition, stepRailReveal, stepRailWindow } from "./step-rail-layout.ts";
 
@@ -26,7 +26,7 @@ export function createStepRail(options: {
   let element: HTMLDivElement | undefined;
   let observer: ResizeObserver | undefined;
   let frame: number | undefined;
-  let previous = layout();
+  let previous = untrack(layout);
 
   let cancelGlide: (() => void) | undefined;
   const scrollTo = (left: number, animate = false) => {
@@ -49,7 +49,7 @@ export function createStepRail(options: {
     // A distant jump lands immediately; adjacent steps can ease into view.
     scrollTo(target, animate && Math.abs(target - left) < width());
   };
-  createEffect(on(layout, (next) => {
+  createEffect(layout, (next) => untrack(() => {
     const left = untrack(offset);
     const selectedX = stepRailPosition(previous, untrack(options.at));
     const wasVisible = selectedX >= left && selectedX <= left + previous.width;
@@ -57,13 +57,15 @@ export function createStepRail(options: {
     scrollTo(previous.maxScroll > 0 ? STEP_RAIL_EDGE + anchor * next.pitch : 0);
     if (previous.width === 0 || (next.width !== previous.width && wasVisible)) reveal(untrack(options.at), false);
     previous = next;
-  }));
+  }, false));
   const selection = createMemo(options.selection);
-  createEffect(on(selection, () => reveal()));
+  createEffect(selection, () => untrack(() => reveal(), false));
 
   const attach = (el: HTMLDivElement) => {
     element = el;
-    setWidth(el.clientWidth);
+    queueMicrotask(() => {
+      if (element === el && el.isConnected) setWidth(el.clientWidth);
+    });
     observer?.disconnect();
     if (typeof ResizeObserver === "undefined") return;
     observer = new ResizeObserver(() => {
@@ -76,6 +78,7 @@ export function createStepRail(options: {
     observer.observe(el);
   };
   onCleanup(() => {
+    element = undefined;
     cancelGlide?.();
     observer?.disconnect();
     if (frame !== undefined) cancelAnimationFrame(frame);

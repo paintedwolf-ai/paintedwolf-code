@@ -1,6 +1,6 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { Show, createSignal } from "solid-js";
+import { Show, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
 import {
@@ -127,12 +127,15 @@ describe("FirstTimeTipsLayer", () => {
     const held = () => tip.classList.contains("den-first-time-tip--scroll-held");
 
     fireEvent.scroll(screen.getByTestId("editor-scroller"));
+    flush();
     expect(held()).toBe(false);
     fireEvent.scroll(document.body);
+    flush();
     expect(held()).toBe(true);
     // The scroller carries the mark; the document root never does.
     expect(document.documentElement.hasAttribute("data-den-scrolling")).toBe(false);
     fireEvent(document.body, new Event("scrollend"));
+    flush();
     expect(held()).toBe(false);
   });
 
@@ -258,6 +261,31 @@ describe("FirstTimeTipsLayer", () => {
     expect(screen.getByTestId("first-time-tip-selected-chat")).toBe(first);
   });
 
+  it("removes resize handlers and cancels a queued measurement on unmount", async () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    const { unmount } = render(() => (
+      <>
+        <button data-first-time-tip-anchor="selected-chat" type="button" />
+        <FirstTimeTipsLayer />
+      </>
+    ));
+    requestFirstTimeTip("selected-chat");
+    await screen.findByTestId("first-time-tip-selected-chat");
+    fireEvent(window, new Event("resize"));
+    unmount();
+
+    const resizeHandlers = add.mock.calls.filter(([event]) => event === "resize");
+    expect(resizeHandlers.length).toBeGreaterThan(1);
+    for (const [event, handler] of resizeHandlers) {
+      expect(remove).toHaveBeenCalledWith(event, handler);
+    }
+    const measure = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    const count = measure.mock.calls.length;
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(measure.mock.calls.length).toBe(count);
+  });
+
   it("keeps the mounted tip through shell layout settlement", async () => {
     render(() => (
       <>
@@ -353,6 +381,7 @@ describe("FirstTimeTipsLayer", () => {
     setFilesVisible(true);
     await screen.findByTestId("first-time-tip-files-review-scope");
     fireEvent.click(screen.getByTestId("first-time-tip-dismiss"));
+    flush();
     expect(requestedFirstTimeTips()).not.toContain("files-review-scope");
   });
 
@@ -455,8 +484,7 @@ describe("FirstTimeTipsLayer", () => {
     render(() => (
       <>
         <div
-          class="den-shell-workspace-veil"
-          classList={{ "den-shell-workspace-veil--hidden": !veiled() }}
+          class={["den-shell-workspace-veil", { "den-shell-workspace-veil--hidden": !veiled() }]}
           data-testid="shell-workspace-veil"
         />
         <button data-first-time-tip-anchor="files-review-scope" type="button" />
@@ -483,6 +511,7 @@ describe("FirstTimeTipsLayer", () => {
 
     fireEvent.click(screen.getByTestId("first-time-tip-disable"));
     expect(getAppStateSnapshot().firstTimeTips?.enabled).toBe(false);
+    flush();
     expect(screen.queryByTestId("first-time-tip-files-review-scope")).toBeNull();
     expect(requestedFirstTimeTips()).toContain("files-review-scope");
 

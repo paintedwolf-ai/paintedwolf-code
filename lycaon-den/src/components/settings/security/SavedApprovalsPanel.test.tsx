@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -9,6 +10,7 @@ import { SavedApprovalsPanel } from "./SavedApprovalsPanel.tsx";
 
 function openSavedApprovalsOverflow() {
   fireEvent.click(screen.getByTestId("saved-approvals-overflow-trigger"));
+  flush();
 }
 
 function mockClient(
@@ -85,6 +87,7 @@ describe("SavedApprovalsPanel", () => {
     expect(screen.queryByTestId("saved-approvals-add-socket")).toBeNull();
     expect(screen.getByTestId("saved-approvals-toolbar").textContent).toContain("1");
     fireEvent.input(screen.getByTestId("saved-approvals-search"), { target: { value: "no match" } });
+    flush();
     expect(screen.getByTestId("saved-approvals-band-elevated").querySelector('[data-grant-id="host"]')).toBeTruthy();
     expect(screen.getByTestId("saved-approvals-no-matches")).toBeTruthy();
   });
@@ -110,6 +113,7 @@ describe("SavedApprovalsPanel", () => {
     expect(revokeElevatedAccess).not.toHaveBeenCalled();
     expect(screen.queryByTestId("saved-approvals-toolbar")).toBeNull();
     fireEvent.click(await screen.findByTestId("saved-approvals-revoke-elevated"));
+    flush();
     await waitFor(() => expect(revokeElevatedAccess).toHaveBeenCalledWith("chat-1"));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Shared project and device approvals"));
     await waitFor(() => expect(screen.queryByTestId("saved-approvals-band-elevated")).toBeNull());
@@ -130,10 +134,13 @@ describe("SavedApprovalsPanel", () => {
     expect(screen.getByTestId("saved-secret-recipients").textContent).toContain("Processes in this chat");
     const search = screen.getByTestId("saved-approvals-search");
     fireEvent.input(search, { target: { value: "SERVICE PASSWORD" } });
+    flush();
     await waitFor(() => expect(screen.getByTestId("saved-secret-recipients")).toBeTruthy());
     fireEvent.input(search, { target: { value: "127.0.0.1:8080" } });
+    flush();
     await waitFor(() => expect(screen.getByTestId("saved-secret-recipients")).toBeTruthy());
     fireEvent.input(search, { target: { value: "different service" } });
+    flush();
     await waitFor(() => expect(screen.queryByTestId("saved-secret-recipients")).toBeNull());
   });
 
@@ -238,6 +245,7 @@ describe("SavedApprovalsPanel", () => {
     expect(screen.queryByTestId("saved-approvals-category-socket_path")).toBeNull();
 
     fireEvent.click(screen.getByTestId("saved-approvals-category-write_root"));
+    flush();
     expect(screen.getAllByTestId("saved-approvals-row")).toHaveLength(1);
     expect(screen.getByTestId("saved-approvals-count").textContent).toBe(
       "1 of 3",
@@ -267,6 +275,7 @@ describe("SavedApprovalsPanel", () => {
     fireEvent.input(screen.getByTestId("saved-approvals-search"), {
       target: { value: "audio.input" },
     });
+    flush();
     expect(screen.getAllByTestId("saved-approvals-row")).toHaveLength(1);
     expect(screen.getAllByText("audio.input")).toBeTruthy();
   });
@@ -293,6 +302,7 @@ describe("SavedApprovalsPanel", () => {
       expect(screen.getAllByTestId("saved-approvals-row")).toHaveLength(2);
     });
     fireEvent.click(screen.getAllByTestId("saved-approvals-revoke")[0]!);
+    flush();
 
     await waitFor(() => {
       expect(revokeApprovalGrants).toHaveBeenCalledWith({ ids: ["g1"] });
@@ -331,6 +341,7 @@ describe("SavedApprovalsPanel", () => {
         '[data-testid="saved-approvals-revoke-group"]',
       )!,
     );
+    flush();
 
     await waitFor(() => {
       expect(revokeApprovalGrants).toHaveBeenCalledWith({ ids: ["p1", "p2"] });
@@ -375,6 +386,7 @@ describe("SavedApprovalsPanel", () => {
     });
     openSavedApprovalsOverflow();
     fireEvent.click(screen.getByTestId("saved-approvals-clear-expired"));
+    flush();
     await waitFor(() => {
       expect(revokeApprovalGrants).toHaveBeenCalledWith({ ids: ["old"] });
     });
@@ -384,6 +396,7 @@ describe("SavedApprovalsPanel", () => {
     });
     openSavedApprovalsOverflow();
     fireEvent.click(screen.getByTestId("saved-approvals-revoke-missing"));
+    flush();
     await waitFor(() => {
       expect(revokeApprovalGrants).toHaveBeenCalledWith({ ids: ["gone"] });
     });
@@ -405,6 +418,7 @@ describe("SavedApprovalsPanel", () => {
       expect(screen.getByTestId("saved-approvals-band-project")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("saved-approvals-revoke-group"));
+    flush();
 
     await waitFor(() => {
       expect(window.confirm).toHaveBeenCalled();
@@ -435,6 +449,7 @@ describe("SavedApprovalsPanel", () => {
       expect(screen.getByTestId("saved-approvals-band-project")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("saved-approvals-revoke-group"));
+    flush();
 
     await waitFor(() => {
       expect(screen.getByTestId("saved-approvals-action-error").textContent).toMatch(/1/);
@@ -513,6 +528,7 @@ describe("SavedApprovalsPanel", () => {
       expect(screen.getByTestId("saved-approvals-revoke")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("saved-approvals-revoke"));
+    flush();
 
     await waitFor(() => {
       expect(confirmSpy).toHaveBeenCalledWith("Applies to the next command.");
@@ -557,6 +573,7 @@ describe("SavedApprovalsPanel", () => {
     });
     expect(screen.queryByTestId("saved-approvals-socket-create")).toBeNull();
     fireEvent.click(screen.getByTestId("saved-approvals-add-socket"));
+    flush();
     await waitFor(() => {
       expect(screen.getByTestId("saved-approvals-socket-create")).toBeTruthy();
     });
@@ -564,7 +581,9 @@ describe("SavedApprovalsPanel", () => {
     fireEvent.input(screen.getByTestId("saved-approvals-socket-path"), {
       target: { value: "/tmp/svc.sock" },
     });
+    flush();
     fireEvent.click(screen.getByTestId("saved-approvals-socket-resolve"));
+    flush();
 
     await waitFor(() => {
       expect(screen.getByTestId("saved-approvals-socket-confirm")).toBeTruthy();
@@ -580,6 +599,7 @@ describe("SavedApprovalsPanel", () => {
     });
 
     fireEvent.click(screen.getByTestId("saved-approvals-socket-confirm-create"));
+    flush();
 
     await waitFor(() => {
       expect(createApprovalGrant).toHaveBeenCalledWith({

@@ -46,10 +46,10 @@ export function ScanRunPicker(props: ScanRunPickerProps) {
   const [open, setOpen] = createSignal(false);
   const [activeRun, setActiveRun] = createSignal(0);
   let triggerEl: HTMLButtonElement | undefined;
-  createEffect(() => {
-    const count = props.scans.length;
-    setActiveRun((held) => Math.min(held, Math.max(0, count - 1)));
-  });
+  createEffect(
+    () => props.scans.length,
+    (count) => { setActiveRun((held) => Math.min(held, Math.max(0, count - 1))); },
+  );
 
   const resetActiveRun = () => {
     const selected = props.scans.findIndex(
@@ -195,7 +195,7 @@ export function ScanRunPicker(props: ScanRunPickerProps) {
                 viewport={{
                   id: listboxId,
                   role: "listbox",
-                  tabIndex: 0,
+                  tabindex: 0,
                   "aria-label": "Scan runs",
                   "data-testid": "scans-run-listbox",
                   get "aria-activedescendant"() {
@@ -211,18 +211,17 @@ export function ScanRunPicker(props: ScanRunPickerProps) {
                     <button
                       id={`${listboxId}-option-${index()}`}
                       type="button"
-                      class="flex w-full flex-col items-start gap-0.5 rounded-den-sm border-0 bg-transparent p-2 text-left text-den-text hover:bg-[var(--den-selection-hover)]"
-                      classList={{
+                      class={["flex w-full flex-col items-start gap-0.5 rounded-den-sm border-0 bg-transparent p-2 text-left text-den-text hover:bg-[var(--den-selection-hover)]", {
                         "bg-[var(--den-selection)]": props.selectedId === scan.id,
                         "bg-[var(--den-selection-hover)]":
                           activeRun() === index() && props.selectedId !== scan.id,
                         "shadow-[inset_0_0_0_1px_var(--den-accent)]":
                           activeRun() === index() && props.selectedId === scan.id,
-                      }}
+                      }]}
                       data-testid="scans-run-card"
                       role="option"
                       tabindex={-1}
-                      aria-selected={props.selectedId === scan.id}
+                      aria-selected={props.selectedId === scan.id ? "true" : "false"}
                       data-run-index={index()}
                       onPointerMove={() => setActiveRun(index())}
                       onClick={() => pickRun(scan.id)}

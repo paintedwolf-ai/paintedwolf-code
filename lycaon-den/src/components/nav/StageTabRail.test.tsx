@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -140,6 +141,7 @@ describe("StageTabRail", () => {
       workflowCatalog: wfStore.state.workflowCatalog,
       blueprints: wfStore.state.blueprints,
     });
+    flush();
     fireEvent.click(screen.getByTestId("workflow-pause"));
     fireEvent.click(screen.getByTestId("workflow-advance"));
     fireEvent.click(screen.getByTestId("workflow-leave"));

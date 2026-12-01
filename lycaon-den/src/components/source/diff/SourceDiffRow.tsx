@@ -1,6 +1,6 @@
 import { ThemeIcon } from "../../primitives/ThemeIcon.tsx";
 import { Scrollport } from "../../primitives/Scrollport.tsx";
-import { For, Show, createMemo, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { For, Show, createMemo, createEffect, createSignal, untrack } from "solid-js";
 import { useRowAccordion } from "../../../chat/transcript/presentation/row-accordion.ts";
 import type { FileEditLineStat } from "../../../chat/file-edit/file-edit-fold.ts";
 import { openDiffViewer } from "../../../platform/navigation/in-app-diff.ts";
@@ -11,7 +11,7 @@ import { SourceChangeChip } from "./SourceChangeChip.tsx";
 import { LineStat, WholeFileDetails } from "./SourceDiffParts.tsx";
 import { wholeFileChange } from "../reader/source-reader-change.ts";
 import { animateHeightToggle, heightToggleTargetFor } from "../../../ui/height-toggle-motion.ts";
-import { bindDisclosureSummary } from "../../../ui/disclosure-summary.ts";
+import { createDisclosureSummaryRef } from "../../../ui/disclosure-summary.ts";
 import { SOURCE_COMPARISON_FAILURE, SOURCE_SEARCH_FAILURE, SourceReader, type SourceReaderHandle } from "../reader/SourceReader.tsx";
 import { observeSurfaceFailure } from "../../../notices/surface-failure.ts";
 import { bindReaderFind } from "../reader/source-reader-find.ts";
@@ -50,9 +50,8 @@ export function SourceDiffRow(props: Props) {
   const viewport = useTranscriptViewport();
   const accordion = useRowAccordion();
   // Virtualized rows retain disclosure state across remounts.
-  const [openOverride, setOpenOverride] = createSignal<boolean | null>(
-    accordion?.heldOpen?.(props.source.key) ?? null,
-  );
+  const initialOpen = untrack(() => accordion?.heldOpen?.(props.source.key) ?? null, false);
+  const [openOverride, setOpenOverride] = createSignal<boolean | null>(initialOpen);
   const [active, setActive] = createSignal<ActiveRevision>("net");
   const [findRoot, setFindRoot] = createSignal<HTMLElement | null>(null);
   let root: HTMLElement | undefined;
@@ -65,7 +64,7 @@ export function SourceDiffRow(props: Props) {
     openOverride() ?? (asRow() ? false : !diffCollapsedPref());
 
   // A source rebuilt from the same writes leaves the strip and its comparison alone.
-  const revisions = createMemo(() => props.source.revisions, undefined, { equals: sameDiffRowRevisions });
+  const revisions = createMemo(() => props.source.revisions, { equals: sameDiffRowRevisions });
   const hasRevisions = () => revisions().length > 1;
   const activeIndex = (): number | null => {
     const at = active();
@@ -77,21 +76,29 @@ export function SourceDiffRow(props: Props) {
   const access = createMemo(() => props.source.access(activeIndex()));
   const ownerNet = () => (activeIndex() == null ? props.netStat?.() : undefined);
   const stat = () => props.source.stat(activeIndex()) ?? ownerNet() ?? hostStat();
-  createEffect(() => {
-    const reader = access(); const index = activeIndex();
-    setHostStat(null); setStatError(undefined);
-    // Measured comparisons already include line counts.
-    if (!reader || (revisions().length <= 1 && !bodyOpen())) return;
-    // An owner that measures the net change leaves it to the owner.
-    if (index == null && props.netStat && revisions().length > 1) return;
-    let cancelled = false;
-    void reader.summary().then(summary => {
-      if (cancelled) return;
-      setHostStat(summary);
-      if (index == null) props.onNetStat?.(summary);
-    }).catch(cause => { if (!cancelled) setStatError(cause); });
-    onCleanup(() => { cancelled = true; });
-  });
+  createEffect(
+    () => {
+      const reader = access();
+      const index = activeIndex();
+      const revisionCount = revisions().length;
+      // An owner that measures the net change leaves it to the owner.
+      const ownerMeasures = index == null && props.netStat && revisionCount > 1;
+      const shouldRead = Boolean(reader && !ownerMeasures && (revisionCount > 1 || bodyOpen()));
+      return { reader, index, shouldRead };
+    },
+    ({ reader, index, shouldRead }) => {
+      setHostStat(null);
+      setStatError(undefined);
+      if (!reader || !shouldRead) return;
+      let cancelled = false;
+      void untrack(() => reader.summary(), false).then((summary) => {
+        if (cancelled) return;
+        setHostStat(summary);
+        if (index == null) props.onNetStat?.(summary);
+      }).catch((cause) => { if (!cancelled) setStatError(cause); });
+      return () => { cancelled = true; };
+    },
+  );
   const searchState = bindReaderFind({ access, host: findRoot, collapsed: () => !bodyOpen(),
     expand: () => { const previous = openOverride(); setOpenOverride(true); return () => setOpenOverride(previous); },
     reveal: async (row, match) => { setOpenOverride(true); await Promise.resolve(); await readerHandle()?.revealRow(row, match); },
@@ -148,9 +155,10 @@ export function SourceDiffRow(props: Props) {
   }
 
   if (accordion) {
-    onCleanup(
-      accordion.register({
-        key: props.source.key,
+    createEffect(
+      () => props.source.key,
+      (key) => accordion.register({
+        key,
         el: () => root ?? null,
         domOpen: () => bodyOpen(),
         apply: applyOpen,
@@ -159,7 +167,10 @@ export function SourceDiffRow(props: Props) {
     if (accordion.recordOpen) {
       const record = accordion.recordOpen;
       // Only this row's own state is recorded; the record's reads are not dependencies.
-      createEffect(on(bodyOpen, (open) => record(props.source.key, open)));
+      createEffect(
+        () => ({ key: props.source.key, open: bodyOpen() }),
+        ({ key, open }) => untrack(() => { record(key, open); }, false),
+      );
     }
   }
 
@@ -172,14 +183,14 @@ export function SourceDiffRow(props: Props) {
     applyOpen(!currentTarget);
   }
 
+  const bindSummary = createDisclosureSummaryRef(() => toggle);
   return (
     <article
       ref={(el) => {
         root = el;
         setFindRoot(el);
       }}
-      class="den-file-edit-diff"
-      classList={{ "den-transcript-card": !asRow(), "den-transcript-disclosure-card": !asRow() }}
+      class={["den-file-edit-diff", { "den-transcript-card": !asRow(), "den-transcript-disclosure-card": !asRow() }]}
       data-testid="file-edit-diff"
       data-path={path()}
       data-chrome={asRow() ? "row" : "card"}
@@ -189,7 +200,7 @@ export function SourceDiffRow(props: Props) {
       <div
         ref={(el) => {
           header = el;
-          bindDisclosureSummary(el, () => toggle);
+          bindSummary(el);
         }}
         class="den-file-edit-diff-header"
       >
@@ -233,7 +244,7 @@ export function SourceDiffRow(props: Props) {
           ref={(el) => { toggle = el; }}
           type="button"
           class="den-file-edit-diff-disclosure"
-          aria-expanded={bodyOpen()}
+          aria-expanded={bodyOpen() ? "true" : "false"}
           aria-label={`${bodyOpen() ? "Collapse" : "Show"} diff for ${path()}`}
           data-testid="file-edit-diff-toggle"
           onClick={toggleDiff}
@@ -259,7 +270,7 @@ export function SourceDiffRow(props: Props) {
               <button
                 type="button"
                 class="den-file-edit-diff-step"
-                aria-pressed={activeIndex() === null}
+                aria-pressed={activeIndex() === null ? "true" : "false"}
                 data-testid="file-edit-diff-net"
                 onClick={() => setActive("net")}
               >
@@ -271,7 +282,7 @@ export function SourceDiffRow(props: Props) {
                   <button
                     type="button"
                     class="den-file-edit-diff-step"
-                    aria-pressed={activeIndex() === index()}
+                    aria-pressed={activeIndex() === index() ? "true" : "false"}
                     aria-label={revision.ariaLabel}
                     data-testid={`file-edit-diff-step-${index() + 1}`}
                     onClick={() => setActive(index())}

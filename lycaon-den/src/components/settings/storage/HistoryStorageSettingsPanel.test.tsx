@@ -81,7 +81,7 @@ describe("HistoryStorageSettingsPanel", () => {
     const input = screen.getByTestId("history-recordings-limit");
     input.focus();
     fireEvent.input(input, { target: { value: "60" } });
-    expect(screen.queryByTestId("history-save")).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId("history-save")).toBeNull());
     expect(document.activeElement).toBe(input);
     await preview();
     expect(client.previewHistoryRetention).toHaveBeenLastCalledWith(expect.objectContaining({ policy: expect.objectContaining({ recordings: { mode: "max_age", max_age_days: 60 } }) }));
@@ -120,14 +120,15 @@ describe("HistoryStorageSettingsPanel", () => {
     render(() => <HistoryStorageSettingsPanel client={client} />);
     await waitFor(() => expect(client.listProjects).toHaveBeenCalled());
     fireEvent.click(assertNamedControl(screen.getByTestId("protect-project"), "button"));
-    fireEvent.click(screen.getByRole("option", { name: "Example project" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Example project" }));
     await waitFor(() => expect(client.listProjectSessions).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByTestId("protect-archived")).not.toHaveProperty("disabled", true));
     fireEvent.click(screen.getByTestId("protect-archived"));
     await waitFor(() => expect(client.listProjectSessions).toHaveBeenLastCalledWith("project-1", { archived: true, limit: 100 }));
     await waitFor(() => expect(screen.getByTestId("protect-task")).not.toHaveProperty("disabled", true));
     fireEvent.click(assertNamedControl(screen.getByTestId("protect-task"), "button"));
-    fireEvent.click(screen.getByRole("option", { name: "Old task" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Old task" }));
+    await waitFor(() => expect(screen.getByTestId("protect-history")).not.toHaveProperty("disabled", true));
     fireEvent.click(assertNamedControl(screen.getByTestId("protect-history"), "button"));
     await waitFor(() => expect(client.createHistoryProtection).toHaveBeenCalledWith({ scope_type: "session", scope_id: "task-1", protected: true }));
   });

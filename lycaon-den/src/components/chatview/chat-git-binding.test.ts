@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRoot } from "solid-js";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { createRoot, flush } from "solid-js";
 import { valueOf } from "../../store/load-state.ts";
 import { createChatGitBinding } from "./chat-git-binding.ts";
 import { gitStatusRefreshPending } from "../../chat/actions/git-status-reads.ts";
@@ -62,16 +62,19 @@ function deferred<T>() {
 }
 
 function bindingFor(client: ReturnType<typeof stubClient>, appStore: ReturnType<typeof createAppStore>, reportError: () => void) {
-  return createChatGitBinding({
-    appStore: () => appStore,
-    projects: () => projects,
-    projectDir: () => "/work/app",
-    projectId: () => project.id,
-    sessionId: () => "session-1",
-    clientOrThrow: () => client,
-    chatNotices: () => ({ reportError }),
-    sendWithStreamFollow: vi.fn(),
-  })();
+  return createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createChatGitBinding({
+      appStore: () => appStore,
+      projects: () => projects,
+      projectDir: () => "/work/app",
+      projectId: () => project.id,
+      sessionId: () => "session-1",
+      clientOrThrow: () => client,
+      chatNotices: () => ({ reportError }),
+      sendWithStreamFollow: vi.fn(),
+    })();
+  });
 }
 
 describe("chat Git binding", () => {
@@ -88,20 +91,17 @@ describe("chat Git binding", () => {
     appStore.actions.setGitRepos([repo], REPO_ID);
     const reportError = vi.fn();
 
-    await createRoot(async (dispose) => {
-      const binding = bindingFor(client, appStore, reportError);
+    const binding = bindingFor(client, appStore, reportError);
 
-      void binding.onRefreshRepos();
-      await vi.waitFor(() => expect(client.listGitRepos).toHaveBeenCalledTimes(1));
-      expect(binding.busy()).toBe(false);
+    void binding.onRefreshRepos();
+    await vi.waitFor(() => expect(client.listGitRepos).toHaveBeenCalledTimes(1));
+    expect(binding.busy()).toBe(false);
 
-      binding.onPull();
-      expect(binding.busy()).toBe(true);
-      await vi.waitFor(() => expect(reportError).toHaveBeenCalledWith(pullError));
-      expect(client.pullGit).toHaveBeenCalledWith(project.id, REPO_ID, "session-1");
-      expect(binding.busy()).toBe(false);
-      dispose();
-    });
+    flush(() => binding.onPull());
+    expect(binding.busy()).toBe(true);
+    await vi.waitFor(() => expect(reportError).toHaveBeenCalledWith(pullError));
+    expect(client.pullGit).toHaveBeenCalledWith(project.id, REPO_ID, "session-1");
+    expect(binding.busy()).toBe(false);
   });
 
   it.each([
@@ -126,23 +126,20 @@ describe("chat Git binding", () => {
     appStore.actions.setGitRepos([repo], REPO_ID);
     const reportError = vi.fn();
 
-    await createRoot(async (dispose) => {
-      const binding = bindingFor(client, appStore, reportError);
-      if (operation === "commit") {
-        await expect(binding.onCommit("fixture commit")).resolves.toBe(false);
-      } else {
-        const run = { stash: binding.onStash, discard: binding.onDiscard, push: binding.onPush }[operation];
-        run();
-        await vi.waitFor(() => expect(reportError).toHaveBeenCalled());
-      }
-      expect(reportError).toHaveBeenCalledTimes(1);
-      expect(reportError).toHaveBeenCalledWith(refusal);
-      for (const [name, write] of Object.entries(writes)) {
-        expect(write, name).toHaveBeenCalledTimes(name === method ? 1 : 0);
-      }
-      expect(binding.busy()).toBe(false);
-      dispose();
-    });
+    const binding = bindingFor(client, appStore, reportError);
+    if (operation === "commit") {
+      await expect(binding.onCommit("fixture commit")).resolves.toBe(false);
+    } else {
+      const run = { stash: binding.onStash, discard: binding.onDiscard, push: binding.onPush }[operation];
+      run();
+      await vi.waitFor(() => expect(reportError).toHaveBeenCalled());
+    }
+    expect(reportError).toHaveBeenCalledTimes(1);
+    expect(reportError).toHaveBeenCalledWith(refusal);
+    for (const [name, write] of Object.entries(writes)) {
+      expect(write, name).toHaveBeenCalledTimes(name === method ? 1 : 0);
+    }
+    expect(binding.busy()).toBe(false);
   });
 
   it("pulls the repository whose status is shown before the repository set loads", async () => {
@@ -168,12 +165,10 @@ describe("chat Git binding", () => {
     });
     const reportError = vi.fn();
 
-    await createRoot(async (dispose) => {
-      bindingFor(client, appStore, reportError).onPull();
-      await vi.waitFor(() => expect(reportError).toHaveBeenCalledTimes(1));
-      expect(client.pullGit).toHaveBeenCalledWith(project.id, REPO_ID, "session-1");
-      dispose();
-    });
+    const binding = bindingFor(client, appStore, reportError);
+    flush(() => binding.onPull());
+    await vi.waitFor(() => expect(reportError).toHaveBeenCalledTimes(1));
+    expect(client.pullGit).toHaveBeenCalledWith(project.id, REPO_ID, "session-1");
   });
 
   it("keeps a push's fresh status when a background read is requested mid-write", async () => {
@@ -209,19 +204,16 @@ describe("chat Git binding", () => {
     appStore.actions.setGitRepos([repo], REPO_ID);
     const reportError = vi.fn();
 
-    await createRoot(async (dispose) => {
-      const binding = bindingFor(client, appStore, reportError);
-      binding.onPush();
-      expect(binding.busy()).toBe(true);
+    const binding = bindingFor(client, appStore, reportError);
+    flush(() => binding.onPush());
+    expect(binding.busy()).toBe(true);
 
-      await binding.onRefreshRepos();
-      finishPush({ repo_id: REPO_ID, revision: 2, refreshing: false });
-      await vi.waitFor(() => expect(binding.busy()).toBe(false));
+    await binding.onRefreshRepos();
+    finishPush({ repo_id: REPO_ID, revision: 2, refreshing: false });
+    await vi.waitFor(() => expect(binding.busy()).toBe(false));
 
-      expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
-      expect(reportError).not.toHaveBeenCalled();
-      dispose();
-    });
+    expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
+    expect(reportError).not.toHaveBeenCalled();
   });
 
   it("loads the repository set and host status when a pull fails during the first read", async () => {
@@ -245,23 +237,20 @@ describe("chat Git binding", () => {
     appStore.actions.setGitStatus({ ...shown, files: [] });
     const reportError = vi.fn();
 
-    await createRoot(async (dispose) => {
-      const binding = bindingFor(client, appStore, reportError);
-      const firstRead = binding.onRefreshRepos();
-      await vi.waitFor(() => expect(client.listGitRepos).toHaveBeenCalledTimes(1));
+    const binding = bindingFor(client, appStore, reportError);
+    const firstRead = binding.onRefreshRepos();
+    await vi.waitFor(() => expect(client.listGitRepos).toHaveBeenCalledTimes(1));
 
-      binding.onPull();
-      await vi.waitFor(() => expect(reportError).toHaveBeenCalledWith(pullError));
-      expect(binding.busy()).toBe(false);
-      firstSet.resolve(repoSet({ behind: 0 }));
-      await firstRead;
-      await vi.waitFor(() => expect(gitStatusRefreshPending(appStore)).toBe(false));
+    flush(() => binding.onPull());
+    await vi.waitFor(() => expect(reportError).toHaveBeenCalledWith(pullError));
+    expect(binding.busy()).toBe(false);
+    firstSet.resolve(repoSet({ behind: 0 }));
+    await firstRead;
+    await vi.waitFor(() => expect(gitStatusRefreshPending(appStore)).toBe(false));
 
-      expect(appStore.state.gitRepos).toEqual(repoSet({ behind: 2 }).repos);
-      expect(valueOf(appStore.state.gitStatus)?.behind).toBe(2);
-      expect(reportError).toHaveBeenCalledTimes(1);
-      dispose();
-    });
+    expect(appStore.state.gitRepos).toEqual(repoSet({ behind: 2 }).repos);
+    expect(valueOf(appStore.state.gitStatus)?.behind).toBe(2);
+    expect(reportError).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -288,33 +277,30 @@ describe("chat Git binding", () => {
     appStore.actions.setGitStatus({ ...shown, files: [] });
     const reportError = vi.fn();
 
-    await createRoot(async (dispose) => {
-      const binding = bindingFor(client, appStore, reportError);
-      const firstRead = binding.onRefreshRepos();
-      await vi.waitFor(() => expect(client.listGitRepos).toHaveBeenCalledTimes(1));
+    const binding = bindingFor(client, appStore, reportError);
+    const firstRead = binding.onRefreshRepos();
+    await vi.waitFor(() => expect(client.listGitRepos).toHaveBeenCalledTimes(1));
 
-      binding.onPush();
-      await vi.waitFor(() => expect(client.listGitRepos).toHaveBeenCalledTimes(2));
-      expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
-      // The host publishes a board snapshot after the push lands.
-      appStore.actions.setBoard(undefined);
-      if (writeFirst) {
-        pushSet.resolve(repoSet({ ahead: 0 }));
-        await vi.waitFor(() => expect(binding.busy()).toBe(false));
-        firstSet.resolve(repoSet({ ahead: 1 }));
-        await firstRead;
-      } else {
-        firstSet.resolve(repoSet({ ahead: 1 }));
-        await firstRead;
-        pushSet.resolve(repoSet({ ahead: 0 }));
-        await vi.waitFor(() => expect(binding.busy()).toBe(false));
-      }
+    flush(() => binding.onPush());
+    await vi.waitFor(() => expect(client.listGitRepos).toHaveBeenCalledTimes(2));
+    expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
+    // The host publishes a board snapshot after the push lands.
+    appStore.actions.setBoard(undefined);
+    if (writeFirst) {
+      pushSet.resolve(repoSet({ ahead: 0 }));
+      await vi.waitFor(() => expect(binding.busy()).toBe(false));
+      firstSet.resolve(repoSet({ ahead: 1 }));
+      await firstRead;
+    } else {
+      firstSet.resolve(repoSet({ ahead: 1 }));
+      await firstRead;
+      pushSet.resolve(repoSet({ ahead: 0 }));
+      await vi.waitFor(() => expect(binding.busy()).toBe(false));
+    }
 
-      expect(appStore.state.gitRepos).toEqual(repoSet({ ahead: 0 }).repos);
-      expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
-      expect(reportError).not.toHaveBeenCalled();
-      dispose();
-    });
+    expect(appStore.state.gitRepos).toEqual(repoSet({ ahead: 0 }).repos);
+    expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
+    expect(reportError).not.toHaveBeenCalled();
   });
 
   it("keeps a push's status when a board snapshot and its status read arrive mid-push", async () => {
@@ -346,23 +332,20 @@ describe("chat Git binding", () => {
     const board = { git: { available: true, repo_id: REPO_ID, label: "app", branch: "main", dirty: true,
       staged_count: 0, unstaged_count: 1, others: [], others_truncated: 0 } } as unknown as BoardView;
 
-    await createRoot(async (dispose) => {
-      const binding = bindingFor(client, appStore, reportError);
-      binding.onPush();
-      appStore.actions.setBoard(board);
-      const boardRefresh = maybeRefreshGitAfterBoard(appStore, client, "/work/app", [project]);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      finishPush({ repo_id: REPO_ID, revision: 2, refreshing: false });
-      await boardRefresh;
-      await vi.waitFor(() => expect(binding.busy()).toBe(false));
+    const binding = bindingFor(client, appStore, reportError);
+    flush(() => binding.onPush());
+    appStore.actions.setBoard(board);
+    const boardRefresh = maybeRefreshGitAfterBoard(appStore, client, "/work/app", [project]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    finishPush({ repo_id: REPO_ID, revision: 2, refreshing: false });
+    await boardRefresh;
+    await vi.waitFor(() => expect(binding.busy()).toBe(false));
 
-      const statuses = published.mock.calls.map(([status]) => status);
-      expect(statuses.length).toBeGreaterThan(0);
-      expect(statuses.every((status) => status.ahead === 0 && !status.dirty)).toBe(true);
-      expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
-      expect(reportError).not.toHaveBeenCalled();
-      dispose();
-    });
+    const statuses = published.mock.calls.map(([status]) => status);
+    expect(statuses.length).toBeGreaterThan(0);
+    expect(statuses.every((status) => status.ahead === 0 && !status.dirty)).toBe(true);
+    expect(valueOf(appStore.state.gitStatus)?.ahead).toBe(0);
+    expect(reportError).not.toHaveBeenCalled();
   });
 
   it("threads selected checkout worktree_id through onDraftMessage and onListBranches", async () => {
@@ -384,20 +367,17 @@ describe("chat Git binding", () => {
     appStore.actions.setGitWorktreeTarget(project.id, REPO_ID, "wt-pin");
     const reportError = vi.fn();
 
-    await createRoot(async (dispose) => {
-      const binding = bindingFor(client, appStore, reportError);
-      await expect(binding.onDraftMessage()).resolves.toBe("feat: drafted");
-      expect(client.draftGitCommitMessage).toHaveBeenCalledWith(project.id, REPO_ID, "session-1", "wt-pin");
+    const binding = bindingFor(client, appStore, reportError);
+    await expect(binding.onDraftMessage()).resolves.toBe("feat: drafted");
+    expect(client.draftGitCommitMessage).toHaveBeenCalledWith(project.id, REPO_ID, "session-1", "wt-pin");
 
-      const branches = await binding.onListBranches();
-      expect(branches).toHaveLength(1);
-      expect(client.listGitBranches).toHaveBeenCalledWith(project.id, REPO_ID, "session-1", "wt-pin");
+    const branches = await binding.onListBranches();
+    expect(branches).toHaveLength(1);
+    expect(client.listGitBranches).toHaveBeenCalledWith(project.id, REPO_ID, "session-1", "wt-pin");
 
-      failDraft = true;
-      await expect(binding.onDraftMessage()).resolves.toBe("");
-      expect(reportError).toHaveBeenCalledWith(draftErr);
-      dispose();
-    });
+    failDraft = true;
+    await expect(binding.onDraftMessage()).resolves.toBe("");
+    expect(reportError).toHaveBeenCalledWith(draftErr);
   });
 
   it("wires worktree listing, checkout selection/unpinning, and Open in Files stage navigation", async () => {
@@ -422,27 +402,24 @@ describe("chat Git binding", () => {
     const disposeSurface = registerOpenFilesSurfaceSink((req) => openedSurface.push(req));
 
     try {
-      await createRoot(async (dispose) => {
-        const binding = bindingFor(client, appStore, reportError);
-        const listed = await binding.onListWorktrees?.(REPO_ID);
-        expect(listed?.project_checkout_id).toBe("wt-prim");
-        expect(client.listGitWorktrees).toHaveBeenCalledWith(project.id, REPO_ID, "session-1");
+      const binding = bindingFor(client, appStore, reportError);
+      const listed = await binding.onListWorktrees?.(REPO_ID);
+      expect(listed?.project_checkout_id).toBe("wt-prim");
+      expect(client.listGitWorktrees).toHaveBeenCalledWith(project.id, REPO_ID, "session-1");
 
-        const entry = { worktree_id: "wt-sib", path: "/work/sib" } as GitWorktreeEntry;
-        await binding.onSelectWorktree?.(REPO_ID, entry);
-        expect(client.getGitStatus).toHaveBeenCalledWith(project.id, REPO_ID, "session-1", "wt-sib");
+      const entry = { worktree_id: "wt-sib", path: "/work/sib" } as GitWorktreeEntry;
+      await binding.onSelectWorktree?.(REPO_ID, entry);
+      expect(client.getGitStatus).toHaveBeenCalledWith(project.id, REPO_ID, "session-1", "wt-sib");
 
-        await binding.onClearWorktreePin?.(REPO_ID, "wt-prim");
-        expect(client.getGitStatus).toHaveBeenCalledWith(project.id, REPO_ID, "session-1", "wt-prim");
+      await binding.onClearWorktreePin?.(REPO_ID, "wt-prim");
+      expect(client.getGitStatus).toHaveBeenCalledWith(project.id, REPO_ID, "session-1", "wt-prim");
 
-        failStatus = true;
-        await binding.onSelectWorktree?.(REPO_ID, entry);
-        await binding.onClearWorktreePin?.(REPO_ID, "wt-prim");
+      failStatus = true;
+      await binding.onSelectWorktree?.(REPO_ID, entry);
+      await binding.onClearWorktreePin?.(REPO_ID, "wt-prim");
 
-        binding.onOpenInFiles?.();
-        expect(openedSurface).toEqual([{ kind: "stage", projectId: project.id }]);
-        dispose();
-      });
+      binding.onOpenInFiles?.();
+      expect(openedSurface).toEqual([{ kind: "stage", projectId: project.id }]);
     } finally {
       disposeSurface();
     }

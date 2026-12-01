@@ -117,7 +117,7 @@ export function FileSummaryPanel(props: Props) {
     <section
       class="den-file-summary"
       data-testid="file-summary-content"
-      aria-busy={summarizing() ? true : undefined}
+      aria-busy={summarizing() ? "true" : undefined}
     >
       <button
         type="button"
@@ -157,12 +157,12 @@ export function FileSummaryPanel(props: Props) {
         <Show
           when={hasSections()}
           fallback={
-            <div class="den-file-summary__markdown" classList={{ [SUMMARY_FADE_CLASS]: fade() }} data-testid="file-summary-fallback">
+            <div class={["den-file-summary__markdown", { [SUMMARY_FADE_CLASS]: fade() }]} data-testid="file-summary-fallback">
               <MarkdownBody untrusted source={fallbackMarkdown()} />
             </div>
           }
         >
-          <div class="den-file-summary__sections" classList={{ [SUMMARY_FADE_CLASS]: fade() }} data-testid="file-summary-sections">
+          <div class={["den-file-summary__sections", { [SUMMARY_FADE_CLASS]: fade() }]} data-testid="file-summary-sections">
             <For each={props.summary?.sections ?? []}>
               {(section) => (
                 <FileSummarySectionLine

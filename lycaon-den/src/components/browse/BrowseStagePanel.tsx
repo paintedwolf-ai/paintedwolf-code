@@ -1,8 +1,9 @@
-import { Show, createSignal, type JSX } from "solid-js";
+import { Show, createSignal } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { useSettingsBackend } from "../../settings/settings-backend.ts";
 import { surfaceRevealDom, useSurfaceReveal } from "../../ui/surface-reveal.ts";
-import { LAYOUT_BAND_SCALES, bindLayoutBand } from "../../layout/layout-bands.ts";
+import { LAYOUT_BAND_SCALES, createLayoutBandRef } from "../../layout/layout-bands.ts";
 import {
   clampListPaneSizePx,
   listPaneSizeMinPx,
@@ -53,6 +54,7 @@ export function BrowseStagePanel(props: BrowseStagePanelProps) {
     name: "browse-stage",
   });
   const bootAttrs = () => surfaceRevealDom(boot);
+  const bandRef = createLayoutBandRef(LAYOUT_BAND_SCALES.browseStage);
 
   const showBody = () => {
     if (!requireClient()) return true;
@@ -87,16 +89,15 @@ export function BrowseStagePanel(props: BrowseStagePanelProps) {
 
   return (
     <div
-      ref={(el) => bindLayoutBand(el, LAYOUT_BAND_SCALES.browseStage)}
-      class="den-browse-stage"
-      classList={{
+      ref={bandRef}
+      class={["den-browse-stage", {
         ...bootAttrs().classList,
         "den-browse-stage--with-detail": props.detail != null,
-      }}
+      }]}
       data-testid={props.testId ?? "browse-stage-panel"}
       data-boot={bootAttrs()["data-boot"]}
-      aria-busy={bootAttrs()["aria-busy"]}
-      aria-hidden={bootAttrs()["aria-hidden"]}
+      aria-busy={bootAttrs()["aria-busy"] ? "true" : "false"}
+      aria-hidden={bootAttrs()["aria-hidden"] ? "true" : "false"}
       inert={bootAttrs().inert}
     >
       <BrowseChrome
@@ -119,11 +120,10 @@ export function BrowseStagePanel(props: BrowseStagePanelProps) {
       <Show when={showBody()}>
         <div
           ref={setBodyEl}
-          class="den-browse-body"
-          classList={{
+          class={["den-browse-body", {
             "den-browse-body--with-detail": props.detail != null,
             "den-browse-body--split": resizable(),
-          }}
+          }]}
         >
           <Show
             when={props.scrollHost === "main"}

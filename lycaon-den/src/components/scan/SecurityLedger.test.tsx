@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   CodeScan,
@@ -290,7 +290,7 @@ describe("Security ledger", () => {
     renderStage();
     await screen.findByTestId("ledger-rows");
     fireEvent.click(screen.getByTestId("ledger-tab-all"));
-    openFilterPanel();
+    flush(openFilterPanel);
     for (const state of ["fixed", "unverified", "not_observed", "ignored"]) {
       expect(screen.getByTestId(`ledger-filter-state-${state}`)).toBeTruthy();
     }
@@ -546,7 +546,7 @@ describe("Security ledger", () => {
         "Full scan · 1 of 2 done",
       ),
     );
-    fireEvent.click(toggle);
+    flush(() => fireEvent.click(toggle));
     const readouts = screen.getAllByTestId("scans-full-scan-readout").map((el) => el.textContent);
     expect(readouts).toEqual(["Complete", "2 of 8 chunks · 900 files"]);
   });
@@ -565,10 +565,10 @@ describe("Security ledger", () => {
     ));
     await screen.findByTestId("scans-empty-progress");
 
-    setPresence("idle");
+    flush(() => setPresence("idle"));
     let settle!: (page: FindingLedgerResponse) => void;
     client.queryProjectFindings.mockImplementationOnce(() => new Promise((resolve) => { settle = resolve; }));
-    setPresence("active");
+    flush(() => setPresence("active"));
 
     await vi.waitFor(() => expect(settle).toBeTypeOf("function"));
     expect(screen.queryByTestId("scans-empty")).toBeNull();

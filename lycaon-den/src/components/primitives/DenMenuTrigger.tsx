@@ -1,4 +1,5 @@
-import { type Accessor, type JSX } from "solid-js";
+import { type Accessor } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { cn } from "../../shared/cn.ts";
 import { useTriggerGroup } from "./DenTriggerGroup.tsx";
 
@@ -34,9 +35,9 @@ export function DenMenuTrigger(props: Props) {
       data-testid={props.testId}
       data-open={segment && props.open ? "true" : undefined}
       aria-haspopup={props.popup}
-      aria-expanded={props.open}
+      aria-expanded={props.open ? "true" : "false"}
       aria-controls={props.open ? props.controls : undefined}
-      aria-pressed={props.active}
+      aria-pressed={props.active === undefined ? undefined : props.active ? "true" : "false"}
       disabled={props.disabled}
       onClick={() => props.onClick()}
       onKeyDown={props.onKeyDown}

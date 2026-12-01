@@ -3,7 +3,6 @@ import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/fi
 import { retainFileDocument } from "../documents/files-residency.ts";
 import { DocumentCapacityError, type DocumentReservation } from "../documents/document-residency.ts";
 import { onCleanup } from "solid-js";
-import { unwrap } from "solid-js/store";
 import { LycaonApiError } from "../../api/http.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import { loadFormatSettingsForBuffer } from "../../components/source/editor/format-settings-load.ts";
@@ -51,7 +50,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     const editRevision = buf.editRevision;
     const requestKey = bufferRequestIdentity(projectId(), buf);
     let settledKey = bufferKey;
-    const loadToken = bufferLoadRequests.begin(requestKey, unwrap(buf));
+    const loadToken = bufferLoadRequests.begin(requestKey, buf);
     if (loadToken == null) return;
     const isCurrent = () => {
       const current = projectFilesState(projectId()).byKey[settledKey];
@@ -212,7 +211,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     const bufferKey = buf.key;
     const requestKey = bufferRequestIdentity(projectId(), buf);
     let settledKey = bufferKey;
-    const reopenToken = bufferLoadRequests.begin(requestKey, unwrap(buf));
+    const reopenToken = bufferLoadRequests.begin(requestKey, buf);
     if (reopenToken == null) return;
     markFilesBufferLoading(projectId(), bufferKey);
     const isCurrent = () =>

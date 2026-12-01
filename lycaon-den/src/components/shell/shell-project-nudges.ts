@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 import { isChatActivityLive } from "../../chat/session/session-activity.ts";
 import { captureProjectThumbnail } from "../../home/capture-thumbnail.ts";
 import { draftPromoteFirstTurnComplete, rememberDraftProjectExchange, shouldShowDraftPromoteBanner } from "../../home/draft-promote.ts";
@@ -58,11 +58,14 @@ export function createShellProjectNudges({ appStore, activeProject, activeProjec
 
     createEffect(() => {
       const project = activeProject();
-      if (!project?.is_draft || !activeSessionHasExchange()) return;
-      setDraftProjectsWithExchange((prev) =>
-        rememberDraftProjectExchange(prev, project.id),
-      );
-    });
+      return project?.is_draft && activeSessionHasExchange() ? project.id : null;
+    }, (projectId) => {
+      if (projectId) {
+        setDraftProjectsWithExchange((prev) =>
+          rememberDraftProjectExchange(prev, projectId),
+        );
+      }
+    }, { schedule: true });
 
     const showPromoteNudge = createMemo(() => {
       const project = activeProject();
@@ -94,9 +97,12 @@ export function createShellProjectNudges({ appStore, activeProject, activeProjec
       const projectId = activeProjectId();
       const messageCount = appStore.state.messages.length;
       const idle = !chat || !isChatActivityLive(appStore, chat.sessionId);
-      if (nav() !== "projects" || !chat || !projectId || messageCount === 0 || !idle) {
-        return;
-      }
+      return nav() === "projects" && chat && projectId && messageCount > 0 && idle
+        ? { projectId, messageCount }
+        : null;
+    }, (pending) => {
+      if (!pending) return;
+      const { projectId, messageCount } = pending;
       let idleHandle: number | undefined;
       const capture = () => {
         // An untracked read prevents thumbnail capture from triggering itself.
@@ -128,13 +134,13 @@ export function createShellProjectNudges({ appStore, activeProject, activeProjec
         );
       };
       const timer = setTimeout(captureWhenIdle, 1500);
-      onCleanup(() => {
+      return () => {
         clearTimeout(timer);
         if (idleHandle !== undefined && typeof cancelIdleCallback === "function") {
           cancelIdleCallback(idleHandle);
         }
-      });
-    });
+      };
+    }, { schedule: true });
 
     return { showPromoteNudge, showNoFolderBanner };
   };

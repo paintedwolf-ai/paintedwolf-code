@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TranscriptItem } from "../projection/transcript-item-model.ts";
 
@@ -12,6 +12,7 @@ import { mockScrollerMotion } from "../../../test/scroll-mock.ts";
 import {
   TRANSCRIPT_VIRTUAL_BUFFER_VIEWPORTS,
   TRANSCRIPT_VIRTUAL_MIN_BUFFER_ROWS,
+  createTranscriptRunwaySpace,
   createTranscriptVirtualizer,
   type CreateTranscriptVirtualizerOptions,
   type TranscriptVirtualizer,
@@ -466,6 +467,7 @@ describe("createTranscriptVirtualizer", () => {
     });
 
     await Promise.resolve();
+    flush();
     expect(virtualizer!.options.rangeExtractor).not.toBe(initialExtractor!);
     expect(virtualizer!.getVirtualItems().length).toBeGreaterThan(
       initialRowCount,
@@ -764,25 +766,26 @@ describe("createTranscriptVirtualizer", () => {
       item("assistant", "b"),
       item("tool", "c"),
     ]);
-    createRoot((dispose) => {
+    const virtualizer = createRoot((dispose) => {
       disposers.push(dispose);
-      const virtualizer = createTestTranscriptVirtualizer({
+      return createTestTranscriptVirtualizer({
         items,
         scrollElement: () => scrollEl,
         ...jsdomObservers(300),
       });
-      const layoutKey = virtualizer.options.getItemKey;
-      expect([0, 1, 2].map(layoutKey)).toEqual(["a", "b", "c"]);
-
-      setItems([items()[2]!, items()[0]!, items()[1]!]);
-
-      expect([0, 1, 2].map(layoutKey)).toEqual(["a", "b", "c"]);
-      expect([0, 1, 2].map((i) => virtualizer.options.getItemKey(i))).toEqual([
-        "c",
-        "a",
-        "b",
-      ]);
     });
+    const layoutKey = virtualizer.options.getItemKey;
+    expect([0, 1, 2].map(layoutKey)).toEqual(["a", "b", "c"]);
+
+    setItems([items()[2]!, items()[0]!, items()[1]!]);
+    flush();
+
+    expect([0, 1, 2].map(layoutKey)).toEqual(["a", "b", "c"]);
+    expect([0, 1, 2].map((i) => virtualizer.options.getItemKey(i))).toEqual([
+      "c",
+      "a",
+      "b",
+    ]);
   });
 
   it("mints a new getItemKey identity when a same-count substitution changes keys", () => {
@@ -791,26 +794,28 @@ describe("createTranscriptVirtualizer", () => {
       item("user", "a"),
       item("user", "b"),
     ]);
-    createRoot((dispose) => {
+    const virtualizer = createRoot((dispose) => {
       disposers.push(dispose);
-      const virtualizer = createTestTranscriptVirtualizer({
+      return createTestTranscriptVirtualizer({
         items,
         scrollElement: () => scrollEl,
         ...jsdomObservers(300),
       });
-      // A new key function invalidates measurements even when the count is unchanged.
-      const keyFnBefore = virtualizer.options.getItemKey;
-      setItems([items()[0]!, item("assistant", "c")]);
-      expect(virtualizer.options.getItemKey).not.toBe(keyFnBefore);
-      expect(virtualizer.options.getItemKey(1)).toBe("c");
-      expect(
-        virtualizer.getVirtualItems().map((row) => String(row.key)),
-      ).toEqual(["a", "c"]);
-      // An identical rebuild keeps the identity, so nothing re-measures.
-      const keyFnAfter = virtualizer.options.getItemKey;
-      setItems([...items()]);
-      expect(virtualizer.options.getItemKey).toBe(keyFnAfter);
     });
+    // A new key function invalidates measurements even when the count is unchanged.
+    const keyFnBefore = virtualizer.options.getItemKey;
+    setItems([items()[0]!, item("assistant", "c")]);
+    flush();
+    expect(virtualizer.options.getItemKey).not.toBe(keyFnBefore);
+    expect(virtualizer.options.getItemKey(1)).toBe("c");
+    expect(
+      virtualizer.getVirtualItems().map((row) => String(row.key)),
+    ).toEqual(["a", "c"]);
+    // An identical rebuild keeps the identity, so nothing re-measures.
+    const keyFnAfter = virtualizer.options.getItemKey;
+    setItems([...items()]);
+    flush();
+    expect(virtualizer.options.getItemKey).toBe(keyFnAfter);
   });
 
   describe("reading row anchoring", () => {
@@ -849,6 +854,7 @@ describe("createTranscriptVirtualizer", () => {
       const reading = virtualizer.getVirtualItemForOffset(1_000)?.key;
 
       setItems([...users("old", 5), ...items()]);
+      flush();
 
       // The range follows at once; the scrollport once the rows have painted.
       expect(virtualizer.scrollOffset).toBe(1_000 + 5 * rowExtent);
@@ -861,6 +867,7 @@ describe("createTranscriptVirtualizer", () => {
     it("keeps the reading row when rows above it are evicted", async () => {
       const { virtualizer, items, setItems, shifts } = anchoredVirtualizer(users("u", 40), 1_000);
       setItems(items().slice(3));
+      flush();
       await Promise.resolve();
       expect(shifts).toEqual([-3 * rowExtent]);
       expect(virtualizer.scrollOffset).toBe(1_000 - 3 * rowExtent);
@@ -869,7 +876,9 @@ describe("createTranscriptVirtualizer", () => {
     it("carries successive row changes in one scrollport move", async () => {
       const { virtualizer, items, setItems, shifts } = anchoredVirtualizer(users("u", 40), 1_000);
       setItems([...users("old", 2), ...items()]);
+      flush();
       setItems([...users("older", 3), ...items()]);
+      flush();
       await Promise.resolve();
       expect(shifts).toEqual([5 * rowExtent]);
       expect(virtualizer.scrollOffset).toBe(1_000 + 5 * rowExtent);
@@ -890,6 +899,7 @@ describe("createTranscriptVirtualizer", () => {
       });
 
       setItems([...users("old", 5), ...items()]);
+      flush();
       await Promise.resolve();
       expect(virtualizer.scrollOffset).toBe(1_100);
     });
@@ -916,6 +926,7 @@ describe("createTranscriptVirtualizer", () => {
       virtualizer.prepareLanding(3_500);
       setUnloaded({ before: 0, after: 400 });
       setItems(users("top", 10));
+      flush();
       await Promise.resolve();
 
       const extent = virtualizer.residentExtent();
@@ -1076,6 +1087,7 @@ it("re-estimates only unmounted rows on a geometry change and keeps measured row
     shifts.length = 0;
 
     setBasis("wide");
+    flush();
     await Promise.resolve();
 
     // The mounted row keeps its measurement until the remeasure at the new width lands.
@@ -1192,6 +1204,73 @@ it("uses the transcript origin for row positions without duplicating outer chrom
   } finally { dispose(); }
 });
 
+it("keeps the reactive runway and mounted window at the measured extent", () => {
+  const element = mockScrollEl(300);
+  const replacement = mockScrollEl(300);
+  const rows = Array.from({ length: 200 }, (_, index) => item("user", `runway-${index}`));
+  const [scroller, setScroller] = createSignal(element);
+  const [scrollRevision, setScrollRevision] = createSignal(0);
+  const origin = () => 24;
+  const unsubscribe = vi.fn();
+  let notifyOffset!: (offset: number, isScrolling: boolean) => void;
+  const { virtualizer, runway, dispose } = createRoot(dispose => {
+    const virtualizer = createTestTranscriptVirtualizer({
+      items: () => rows,
+      scrollElement: scroller,
+      originPx: origin,
+      ...jsdomObservers(300, 400, 2_000),
+      observeElementOffset: (_instance, notify) => {
+        notifyOffset = notify;
+        notify(2_000, false);
+        return unsubscribe;
+      },
+    });
+    const runway = createTranscriptRunwaySpace(
+      () => { scrollRevision(); return virtualizer.getVirtualItems(); },
+      virtualizer.getTotalSize,
+      origin,
+    );
+    return { virtualizer, runway, dispose };
+  });
+  const expectPaintedExtent = () => {
+    const mounted = virtualizer.getVirtualItems();
+    const { beforePx, afterPx } = runway();
+    expect(beforePx).toBe(mounted[0]!.start - origin());
+    expect(beforePx + mounted.at(-1)!.end - mounted[0]!.start + afterPx).toBe(virtualizer.getTotalSize());
+  };
+  try {
+    flush();
+    expectPaintedExtent();
+    const firstRunway = runway();
+    setScrollRevision(1);
+    flush();
+    expect(runway()).toBe(firstRunway);
+
+    notifyOffset(7_000, false);
+    flush();
+    expect(runway().beforePx).toBeGreaterThan(firstRunway.beforePx);
+    expectPaintedExtent();
+
+    const mounted = virtualizer.getVirtualItems().at(-1)!;
+    const measuredExtent = virtualizer.getTotalSize() + 20;
+    virtualizer.resizeItems([{ index: mounted.index, size: mounted.size + 20 }]);
+    expect(virtualizer.getTotalSize()).toBe(measuredExtent);
+    flush();
+    expectPaintedExtent();
+
+    setScroller(replacement);
+    flush();
+    expect(virtualizer.scrollElement).toBe(replacement);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expectPaintedExtent();
+  } finally {
+    dispose();
+    element.remove();
+    replacement.remove();
+  }
+  expect(unsubscribe).toHaveBeenCalledTimes(2);
+});
+
 it("delivers the latest application correction instead of an older captured scroll event", () => {
   const element = mockScrollEl(300);
   const motion = bindScrollportMotion(element, element, element);
@@ -1251,7 +1330,9 @@ it("carries the captured row through successive layouts before native scroll del
   try {
     motion.commit(250, "restore_anchor");
     setGap(27.125);
+    flush();
     setGap(0);
+    flush();
     await Promise.resolve();
     expect(element.scrollTop).toBe(222);
     expect(transcriptReadingPosition(virtualizer)).toEqual({ rowKey: "captured-gap-2", rowOffsetPx: 22 });
@@ -1277,6 +1358,7 @@ it("combines relayout and measurements against the offset before native contract
   try {
     motion.commit(10_500, "restore_anchor");
     setGap(0);
+    flush();
     // Contraction shrinks the extent and clamps the offset, before its scroll event is delivered.
     Object.defineProperty(element, "scrollHeight", { value: 10_000, configurable: true });
     element.scrollTop = 9_700;

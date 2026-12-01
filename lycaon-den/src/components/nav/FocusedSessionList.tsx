@@ -2,7 +2,8 @@ import { windowMenuItems } from "../window-menu-items.ts";
 import { contextAction } from "../context-actions.ts";
 import { countForSession, countLabel } from "../../notices/notice-rollup.ts";
 import type { NoticeIndex } from "../../notices/notice-store.ts";
-import { Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { AttentionIndex } from "../../attention/attention-model.ts";
 import {
   ATTENTION_CLASS_LABEL,
@@ -161,13 +162,12 @@ export function FocusedSessionList(props: Props) {
     pinnedTravel.dispose();
     chatsTravel.dispose();
   });
-  createEffect(on(() => pinned().map((row) => row.sessionId).join("\0"), () => pinnedTravel.moved()));
-  createEffect(on(() => chats().map((row) => row.sessionId).join("\0"), () => chatsTravel.moved()));
-  createEffect(() => {
-    if (props.loaded && (chats().length > 0 || pinned().length > 0)) {
-      requestFirstTimeTip("selected-chat");
-    }
-  });
+  createEffect(() => pinned().map((row) => row.sessionId).join("\0"), () => pinnedTravel.moved());
+  createEffect(() => chats().map((row) => row.sessionId).join("\0"), () => chatsTravel.moved());
+  createEffect(
+    () => props.loaded && (chats().length > 0 || pinned().length > 0),
+    (available) => { if (available) requestFirstTimeTip("selected-chat"); },
+  );
 
   const activeIndex = (rows: readonly SidebarChatRow[]) => rows.findIndex(isActive);
 
@@ -285,8 +285,7 @@ export function FocusedSessionList(props: Props) {
 
   const renderRow = (row: () => SidebarChatRow, index: () => number, rowGroup: Group) => (
     <li
-      class="focused-session-list__item"
-      classList={{ "is-dragging": drag()?.sessionId === row().sessionId }}
+      class={["focused-session-list__item", { "is-dragging": drag()?.sessionId === row().sessionId }]}
       style={rowGroup === "pinned" ? dragStyle(row(), index()) : undefined}
       {...navRow(index())}
       {...travelKey(row().sessionId)}
@@ -323,14 +322,13 @@ export function FocusedSessionList(props: Props) {
         >
           <button
             type="button"
-            class="focused-session-list__row den-shell-nav-sub-link"
+            class={["focused-session-list__row den-shell-nav-sub-link", {
+              "den-shell-nav-sub-link-active": isSelected(row()),
+              "focused-session-list__row--active": isSelected(row()),
+            }]}
             data-project-id={row().projectId}
             data-session-id={row().sessionId}
             aria-current={isSelected(row()) ? "true" : undefined}
-            classList={{
-              "den-shell-nav-sub-link-active": isSelected(row()),
-              "focused-session-list__row--active": isSelected(row()),
-            }}
             onClick={() => {
               props.onSelectSession(row());
             }}
@@ -528,8 +526,7 @@ export function FocusedSessionList(props: Props) {
         <div class="focused-session-list__branch">
           <ul
             ref={pinnedList}
-            class="focused-session-list__list"
-            classList={{ "focused-session-list__list--dragging": drag() !== null }}
+            class={["focused-session-list__list", { "focused-session-list__list--dragging": drag() !== null }]}
             data-testid="focused-session-list-pinned"
           >
             <NavSelectionDot index={activeIndex(pinned())} />
@@ -546,7 +543,7 @@ export function FocusedSessionList(props: Props) {
           class="focused-session-list__sort"
           data-testid="focused-session-list-sort"
           aria-haspopup="menu"
-          aria-expanded={sortMenu() !== null}
+          aria-expanded={sortMenu() !== null ? "true" : "false"}
           aria-label={`Sort chats: ${sortLabel()}`}
           onClick={(e) => setSortMenu(sortMenu() ? null : e.currentTarget)}
         >
@@ -575,8 +572,7 @@ export function FocusedSessionList(props: Props) {
         </Show>
         <button
           type="button"
-          class="focused-session-list__all den-shell-nav-sub-link"
-          classList={{ "den-shell-nav-sub-link-active": props.allChatsActive === true }}
+          class={["focused-session-list__all den-shell-nav-sub-link", { "den-shell-nav-sub-link-active": props.allChatsActive === true }]}
           data-testid="all-chats-entry"
           aria-current={props.allChatsActive === true ? "page" : undefined}
           onClick={() => props.onOpenAllChats()}
