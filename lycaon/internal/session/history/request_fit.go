@@ -106,6 +106,9 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		return budget
 	}
 	budget := measure(req)
+	if budget.AttemptCeiling > 0 {
+		req.MaxTokens = modelcall.CapOutputTokens(budget.Output, req.MaxTokens, budget.AttemptCeiling)
+	}
 	if budget.Err != nil {
 		return req, budget.Err
 	}

@@ -56,20 +56,19 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		return nil, errors.New("native generation: model is not configured")
 	}
 	timing := attemptTiming{started: time.Now()}
-	maximum := outputLimit(req)
+	admission := requestAdmission{maximum: outputLimit(req), agentTools: req.AgentToolAttempt && req.ToolsCallable()}
 	priority := requestPriority(req)
 	begin := func(work context.Context, measured measuredResult) (*progressCursor, error) {
-		return p.runtime.prepare(work, measured, schema, maximum, req.Composition, priority, contract)
+		return p.runtime.prepare(work, measured, schema, admission.maximum, req.Composition, priority, contract)
 	}
-	admission := requestAdmission{maximum: maximum}
 	start := func() (context.Context, func(), *progressCursor, error) {
-		return p.runtime.acquireGeneration(ctx, model, render, maximum, priority, &timing, &admission, begin)
+		return p.runtime.acquireGeneration(ctx, model, render, priority, &timing, &admission, begin)
 	}
 	work, release, cursor, err := start()
 	if err != nil {
 		return nil, err
 	}
-	req.RecordBudget(maximum, nil, nil)
+	req.RecordBudget(admission.maximum, nil, nil)
 	timing.begun = time.Now()
 	out := make(chan modelcall.StreamChunk, 8)
 	go func() {
@@ -88,7 +87,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 				p.runtime.settleReadiness(err)
 				release()
 			} else {
-				minimum := admission.prepared.measurement.InputTokens + maximum
+				minimum := admission.prepared.measurement.InputTokens + admission.maximum
 				warning := p.runtime.warningFor(admission.prepared.artifact, minimum)
 				err = admission.wait(ctx, p.runtime, release, err, settlement.memory, warning)
 				if err == nil {

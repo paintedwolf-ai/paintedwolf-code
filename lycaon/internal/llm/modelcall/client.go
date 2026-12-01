@@ -110,6 +110,8 @@ type CompletionRequest struct {
 	Composition RequestComposition
 	// Think is the call site's reasoning directive.
 	Think ThinkLevel
+	// AgentToolAttempt identifies an executable Agent round projected by the coordinator.
+	AgentToolAttempt bool `json:"-" yaml:"-"`
 	// MaxTokens caps completion output when positive.
 	MaxTokens int
 	// ResponseFormat requests structured output.
