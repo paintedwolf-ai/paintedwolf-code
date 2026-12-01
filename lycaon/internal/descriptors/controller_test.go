@@ -245,3 +245,25 @@ func TestBlockedAdmissionWakesOnRelease(t *testing.T) {
 		}
 	})
 }
+
+func TestOpaqueWatchHandoffAccountsForRetiringNativeHandles(t *testing.T) {
+	now := time.Now()
+	obs := observation{limit: 256, count: 6, ok: true}
+	c := newController(func() observation { return obs }, func() time.Time { return now })
+	watch, ok := c.TryAcquire(Watch, 48)
+	if !ok {
+		t.Fatal("native watch unavailable")
+	}
+	obs.count += 22
+	watch.Release()
+	next, ok := c.TryAcquire(Scan, 186)
+	if ok {
+		next.Release()
+		t.Fatal("ordinary handoff spent the protected floor while native watcher handles were retiring")
+	}
+	next, ok = c.TryAcquire(Scan, 150)
+	if !ok {
+		t.Fatal("smaller ordinary acquisition should fit")
+	}
+	next.Release()
+}

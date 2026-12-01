@@ -211,6 +211,11 @@ func (c *Controller) tryLocked(class Class, slots int) (*Lease, bool) {
 	return &Lease{owner: c, class: class, slots: slots}, true
 }
 func (c *Controller) returnLocked(class Class, n int) {
+	// Native watch invalidation can return before the kernel retires its vnodes.
+	// Reconcile that residual before any class can spend the released capacity.
+	if class == Watch && n >= margin {
+		c.next = time.Time{}
+	}
 	c.state.ByClass[class] -= n
 	c.state.Reserved -= n
 	if c.changed != nil {
