@@ -131,26 +131,39 @@ type Lease struct {
 	closed bool
 }
 
-func (c *Controller) tryLocked(class Class, slots int) (*Lease, bool) {
+func (c *Controller) reserveLocked(class Class, slots int) bool {
 	c.refreshLocked()
 	s := &c.state
 	if class >= classCount || slots < 1 || s.ByClass[class]+slots > caps[class] {
-		return nil, false
+		return false
 	}
 	if class != Critical && class != Control {
 		ordinaryUsed := s.Reserved - s.ByClass[Critical] - s.ByClass[Control]
 		if !s.Sampled || s.Pressure || s.Unmanaged+ordinaryUsed+slots > s.Capacity-margin-criticalReserve {
-			return nil, false
+			return false
 		}
 	} else if s.Capacity > 0 && s.Capacity < criticalReserve+margin {
-		return nil, false
+		return false
 	}
 	// The protected allowance is carved out before ordinary grants. At a real
 	// externally caused shortage permit one bounded attempt: only the open can
 	// settle whether short critical I/O remains possible.
 	s.Reserved += slots
 	s.ByClass[class] += slots
+	return true
+}
+
+func (c *Controller) tryLocked(class Class, slots int) (*Lease, bool) {
+	if !c.reserveLocked(class, slots) {
+		return nil, false
+	}
 	return &Lease{owner: c, class: class, slots: slots}, true
+}
+func (c *Controller) returnLocked(class Class, n int) {
+	c.state.ByClass[class] -= n
+	c.state.Reserved -= n
+	close(c.changed)
+	c.changed = make(chan struct{})
 }
 
 func (c *Controller) TryAcquire(class Class, slots int) (*Lease, bool) {
@@ -200,9 +213,6 @@ func (l *Lease) Release() {
 		defer c.mu.Unlock()
 		l.forgetLocked()
 		l.closed = true
-		c.state.ByClass[l.class] -= l.slots
-		c.state.Reserved -= l.slots
-		close(c.changed)
-		c.changed = make(chan struct{})
+		c.returnLocked(l.class, l.slots)
 	})
 }

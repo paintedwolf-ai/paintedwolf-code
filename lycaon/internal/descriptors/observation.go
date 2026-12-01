@@ -53,3 +53,6 @@ func (l *Lease) forgetLocked() {
 	}
 	l.ids = nil
 }
+
+// Measure returns an independent process census for serial ownership checks.
+func Measure() (int, bool) { o := nativeSample(); return o.count, o.ok }

@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/watchfd"
 )
 
 // inotifyRoot binds a real inotify watcher to a fresh root and records the
@@ -33,7 +33,7 @@ func newInotifyRoot(t *testing.T, maxDirs int) *inotifyRoot {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
 	testutil.FailErr(t, "mkdir .git", os.Mkdir(filepath.Join(root, ".git"), 0o755))
-	fixture := &inotifyRoot{t: t, root: root, registry: &watcherRegistry{byDir: map[string]*worktreeWatcher{}, maxDirs: maxDirs, budget: watchfd.NewBudget(maxDirs)}}
+	fixture := &inotifyRoot{t: t, root: root, registry: &watcherRegistry{byDir: map[string]*worktreeWatcher{}, maxDirs: maxDirs, budget: descriptors.NewWatchRegistrations(maxDirs)}}
 	t.Cleanup(fixture.registry.CloseAll)
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
 		if event.ProjectDir != root || event.Kind != WorktreeChanged || event.Source != SourceWatcher {
@@ -172,7 +172,7 @@ func TestInotifyDoesNotFollowSymlinkedDirectories(t *testing.T) {
 
 func TestInotifyCoversALargeSeededTreeCompletely(t *testing.T) {
 	const fanout, depth = 40, 3
-	fixture := newInotifyRoot(t, watchfd.MaxDirs)
+	fixture := newInotifyRoot(t, descriptors.MaxWatchDirectories)
 	var directories []WatchDirectory
 	var deepest string
 	for a := range fanout {

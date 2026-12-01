@@ -23,7 +23,7 @@ const rootErrorBuffer = 4
 
 // sharedFsnotify is the process's one fsnotify stream. inotify caps instances
 // per user (fs.inotify.max_user_instances, commonly 128) across every process,
-// while watchfd already budgets the registrations themselves, so a root costs
+// while the registration budget bounds directory watches, so a root costs
 // registrations rather than an instance.
 var sharedFsnotify = &fsnotifyMux{}
 
