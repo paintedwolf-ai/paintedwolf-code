@@ -19,10 +19,11 @@ export function ApprovalsOffPanel(props: Props) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | undefined>();
 
-  const [verified,setVerified]=createSignal(false);
-  let generation=0;
+  const [verified, setVerified] = createSignal(false);
+  const unavailable = "Approval settings are unavailable. Refresh before changing this setting.";
+  let generation = 0;
   const reload = async () => {
-    const request=++generation;
+    const request = ++generation;
     setVerified(false);
     setConfirming(false);
     setAcknowledged(false);
@@ -30,13 +31,13 @@ export function ApprovalsOffPanel(props: Props) {
     if (!c) return;
     try {
       const cfg = await c.getApprovalsSettings();
-      if(request !== generation) return;
+      if (request !== generation) return;
       setNeverAsk(cfg.never_ask ?? DEFAULT_NEVER_ASK);
       setVerified(true);
       setError(undefined);
     } catch {
-      if(request !== generation) return;
-      setError("Approval settings are unavailable. Refresh before changing this setting.");
+      if (request !== generation) return;
+      setError(unavailable);
     }
   };
 
@@ -51,7 +52,19 @@ export function ApprovalsOffPanel(props: Props) {
     setBusy(true);
     setError(undefined);
     try {
+      const request = generation;
+      try {
+        const current = await c.getApprovalsSettings();
+        if (generation !== request) return;
+        setNeverAsk(current.never_ask ?? DEFAULT_NEVER_ASK);
+      } catch {
+        if (generation !== request) return;
+        setVerified(false);
+        setError(unavailable);
+        return;
+      }
       const cfg = await c.updateApprovalsSettings({ never_ask: next });
+      if (generation !== request) return;
       setNeverAsk(cfg.never_ask ?? next);
       setConfirming(false);
       setAcknowledged(false);
