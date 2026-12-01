@@ -31,7 +31,7 @@ func TestWaitRepairsOwnedWatchConditionAndParks(t *testing.T) {
 	args := map[string]any{
 		"reason":         reason,
 		"until_complete": true,
-		"conditions":    []any{map[string]any{"kind": "process_done", "handles": []any{handoff.WatchHandle}}},
+		"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{handoff.WatchHandle}}},
 	}
 	run := func(tc tools.ToolContext) (string, error) { return reg.Run(ctx, "wait", args, tc) }
 	other := tc
