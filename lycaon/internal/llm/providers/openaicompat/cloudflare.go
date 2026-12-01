@@ -244,7 +244,7 @@ func fetchCloudflareDailyNeurons(
 ) (float64, error) {
 	if client == nil {
 		client = providerhttp.DiscoveryClient(httpclient.DiscoveryTimeout)
-		defer client.CloseIdleConnections()
+		defer providerhttp.Retire(client)
 	}
 	now := time.Now().UTC()
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -299,6 +299,6 @@ func fetchCloudflareDailyNeurons(
 func (p *CloudflareProvider) CloseIdleConnections() {
 	p.Provider.CloseIdleConnections()
 	if p.ownsUsageClient {
-		p.client.CloseIdleConnections()
+		providerhttp.Retire(p.client)
 	}
 }
