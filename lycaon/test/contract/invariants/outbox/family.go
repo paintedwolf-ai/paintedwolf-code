@@ -77,6 +77,7 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/turn_closeout.go:checkpointTurnTx", Reason: "saves the attempt's recovery checkpoint and advances its turn's progress clock"},
 	{Key: "internal/session/store/turn_closeout.go:sealTurnCloseoutSQL", Reason: "points the session at the finalized closeout used for recovery"},
 	{Key: "internal/session/store/turn_sql.go:TouchTurnProgress", Reason: "refreshes the running turn's progress clock for the watchdog"},
+	{Key: "internal/session/store/turn_sql_recovery.go:ClaimPortableRecovery", Reason: "reserves a private attempt while the same turn stays running; ordinary tool receipt and turn settlement announce its eventual result"},
 	{Key: "internal/session/store/turn_sql_recovery.go:finishTurnSQL", Reason: "settles the turn and its attempt. Session lifecycle events announce session status"},
 	{Key: "internal/session/store/turn_sql_recovery.go:interruptUnpublishedAttempts", Reason: "fences private execution receipts during recovery; the interrupted-idle session transition announces the recovery after commit"},
 
