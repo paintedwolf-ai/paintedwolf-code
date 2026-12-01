@@ -199,6 +199,7 @@ jobs:
           PW_PREPARED_DECIDE_IMAGE: ${{ steps.prepared-bialy.outputs.image }}
           PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.native-python.outputs.image }}
           PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.native-python.outputs.engine }}
+          LYCAON_BROWSER_REQUIRED: ${{ matrix.managed_browser && '1' || '' }}
           # Admission runs with loopback networking only, where the runner can isolate it.
           OFFLINE: ${{ (inputs.profile == 'fast' || inputs.profile == 'integration') && runner.os == 'Linux' }}
           PW_CI_PACKAGE_TIMINGS: ${{ needs.plan.outputs.package-timings }}

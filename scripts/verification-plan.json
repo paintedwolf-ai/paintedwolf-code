@@ -1760,6 +1760,7 @@
     },
     "managed_browser": {
       "targets": {
+        "coverage:changes": [],
         "den:harness:canary": [],
         "den:harness:test": []
       }
