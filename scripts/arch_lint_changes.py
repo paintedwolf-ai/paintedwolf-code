@@ -50,18 +50,25 @@ def build(root, out_dir):
 def knip(tree, policy):
     """Den's unused files, exports and types under knip's production mode."""
     den = policy["den"]
+    head_den = ROOT / den["dir"]
     den_dir = tree / den["dir"]
     modules = den_dir / "node_modules"
     if tree != ROOT:
-        # The base tree is judged with the working tree's dependencies and knip policy.
+        # Knip loads build configs, so each tree needs the dependencies its configs import.
         if not modules.exists():
-            modules.symlink_to(ROOT / den["dir"] / "node_modules", target_is_directory=True)
-        config = ROOT / den["dir"] / "knip.json"
+            if (den_dir / "bun.lock").read_bytes() == (head_den / "bun.lock").read_bytes():
+                modules.symlink_to(head_den / "node_modules", target_is_directory=True)
+            else:
+                run(["bun", "install", "--frozen-lockfile"], cwd=den_dir)
+        config = head_den / "knip.json"
         if config.exists():
             shutil.copyfile(config, den_dir / "knip.json")
+    # Keep the analyzer and its policy identical across the comparison.
+    launcher, program, *options = den["command"]
+    command = [launcher, str(head_den / program), *options]
     # Node can cut piped output short when it exits; a file receives all of it.
     with tempfile.TemporaryFile(mode="w+") as out:
-        result = subprocess.run(den["command"], cwd=den_dir, stdout=out, stderr=subprocess.PIPE, text=True)
+        result = subprocess.run(command, cwd=den_dir, stdout=out, stderr=subprocess.PIPE, text=True)
         if result.returncode != 0:
             raise RuntimeError(f"knip: {result.stderr.strip()}")
         out.seek(0)
