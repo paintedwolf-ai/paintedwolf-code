@@ -18,9 +18,10 @@ type utilityLanes struct {
 }
 
 type singleLane struct {
-	busy              bool
+	active            int
+	limit             int
 	generation        uint64
-	backgroundCancel  context.CancelFunc
+	background        map[uint64]context.CancelFunc
 	backgroundReady   time.Time
 	foregroundWaiting int
 	foregroundQueue   []*laneWaiter
@@ -97,15 +98,29 @@ func (l *utilityLanes) laneLocked(providerID string) *singleLane {
 }
 
 func preemptBackgroundLocked(ctx context.Context, lane *singleLane, foreground bool) {
-	if foreground && lane.backgroundCancel != nil && ctx.Err() == nil {
-		lane.backgroundCancel()
-		lane.backgroundCancel = nil
-		lane.busy = false
+	if !foreground || ctx.Err() != nil || lane.active < max(lane.limit, 1) {
+		return
+	}
+	for _, cancel := range lane.background {
+		if cancel == nil {
+			return
+		}
+	}
+	for id, cancel := range lane.background {
+		if lane.limit > 1 {
+			// Network work retains capacity until its upstream stream actually drains.
+			lane.background[id] = nil
+		} else {
+			delete(lane.background, id)
+			lane.active--
+		}
+		cancel()
+		break
 	}
 }
 
 func wakeNextLocked(lane *singleLane) {
-	if lane.busy {
+	if lane.active >= max(1, lane.limit) {
 		return
 	}
 	if len(lane.foregroundQueue) > 0 {
@@ -152,7 +167,7 @@ func removeWaiterLocked(lane *singleLane, w *laneWaiter) {
 }
 
 func (l *utilityLanes) tryClaimLocked(lane *singleLane, foreground bool, preempt context.CancelFunc, waiter *laneWaiter) (func(), bool, time.Duration) {
-	if lane.busy {
+	if lane.active >= max(1, lane.limit) {
 		return nil, false, 0
 	}
 	if foreground {
@@ -183,17 +198,24 @@ func (l *utilityLanes) tryClaimLocked(lane *singleLane, foreground bool, preempt
 	if waiter != nil {
 		detachWaiterLocked(lane, waiter)
 	}
-	lane.busy = true
+	lane.active++
 	lane.generation++
 	generation := lane.generation
-	lane.backgroundCancel = preempt
+	if preempt != nil {
+		if lane.background == nil {
+			lane.background = make(map[uint64]context.CancelFunc)
+		}
+		lane.background[generation] = preempt
+	}
+	wakeNextLocked(lane)
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
 			l.mu.Lock()
-			if lane.generation == generation {
-				lane.busy = false
-				lane.backgroundCancel = nil
+			_, held := lane.background[generation]
+			if preempt == nil || held {
+				delete(lane.background, generation)
+				lane.active--
 				if foreground {
 					lane.backgroundReady = time.Now().Add(backgroundIdleWait)
 				}

@@ -43,6 +43,7 @@ export type ProviderDetailCardProps = {
   patchCard: (id: string, patch: Partial<ProviderCardDraft>) => void;
   onRenameLabel: (provider: ProviderMeta, next: string) => void;
   onRemoveProvider: (provider: ProviderMeta) => void;
+  onSaveConcurrency: (provider: ProviderMeta, limit: number | null) => void;
   onSaveEndpoint: (provider: ProviderMeta) => void;
   onSaveModels: (provider: ProviderMeta) => void;
   onSetCredentialMode: (provider: ProviderMeta, requireApiKey: boolean) => void;
@@ -170,6 +171,18 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
           {toolCallStateCopy(provider())}
         </p>
       </Show>
+
+      <form class="den-settings-actions" onSubmit={(event) => {
+        event.preventDefault();
+        const value = new FormData(event.currentTarget).get("concurrency");
+        props.onSaveConcurrency(provider(), value === "" ? null : Number(value));
+      }}>
+        <label>Concurrent model requests
+          <input name="concurrency" type="number" min="1" step="1"
+            value={provider().max_concurrent_requests ?? ""} placeholder="Provider default" />
+        </label>
+        <button type="submit" disabled={props.card(provider().id).savingConcurrency}>Save</button>
+      </form>
 
       <Show when={providerContextWindowState(provider()) === "unknown"}>
         <p class="den-settings-hint" data-testid={`provider-context-window-${provider().id}`} data-context-window="unknown">{contextWindowStateCopy(provider())}</p>

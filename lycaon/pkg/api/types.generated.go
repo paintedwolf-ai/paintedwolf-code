@@ -2847,6 +2847,8 @@ type CreateProviderRequest struct {
 	APIKeyEnv string `json:"api_key_env,omitempty"`
 	// Whether this AI provider needs an API key. Omit to take the kind's default.
 	RequiresAPIKey *bool `json:"requires_api_key,omitempty"`
+	// Generation concurrency override. An omitted override uses the provider default.
+	MaxConcurrentRequests *int `json:"max_concurrent_requests,omitempty"`
 	// True trusts the destination this instance resolves with detected credentials.
 	SecretScreenTrusted *bool `json:"secret_screen_trusted,omitempty"`
 	// Configured models. Omit so live discovery fills the list.
@@ -6084,6 +6086,8 @@ type ProviderMeta struct {
 	RequiresAPIKey bool `json:"requires_api_key"`
 	// Names the credential chain this kind can authenticate with instead of a stored key (aws-sdk-chain, google-adc). Empty when a stored key is the only way in. Setting requires_api_key false on an instance of such a kind selects the ambient chain — there is no separate credential-mode field.
 	AmbientAuth string `json:"ambient_auth,omitempty"`
+	// Generation concurrency override. An omitted override uses the provider default.
+	MaxConcurrentRequests *int `json:"max_concurrent_requests,omitempty"`
 	// True while this instance is trusted with detected credentials, so a request to it raises no secret card and sends the detected value unchanged. Transcript redaction, managed-secret references, and the credential vault are unaffected. The decision is bound to the resolved destination (kind, endpoint, endpoint style, ambient auth); changing any of those withdraws it. Omitted means false.
 	SecretScreenTrusted bool `json:"secret_screen_trusted,omitempty"`
 	// Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT; the host omits unsupported kinds/instances from list projections.
@@ -9701,6 +9705,8 @@ type UpdateProviderRequest struct {
 	APIKeyEnv *string `json:"api_key_env,omitempty"`
 	// Whether this AI provider needs an API key. Null inherits the provider kind default.
 	RequiresAPIKey *bool `json:"requires_api_key,omitempty"`
+	// Generation concurrency override. An omitted override uses the provider default.
+	MaxConcurrentRequests *int `json:"max_concurrent_requests,omitempty"`
 	// True trusts the destination this update resolves with detected credentials; false withdraws it. Omit to keep the stored decision, which the host withdraws on its own when the update changes the destination. Null withdraws the stored trust decision.
 	SecretScreenTrusted *bool `json:"secret_screen_trusted,omitempty"`
 	// Configured model overrides. Null clears stored overrides so live discovery supplies available models.

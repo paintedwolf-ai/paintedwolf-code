@@ -80,7 +80,7 @@ func (r *RegistrySummarizer) newUtilityAdmission(p modelcall.Provider, class Uti
 	if r != nil && p != nil {
 		adm.plane = r.Plane
 		adm.capacityKey = modelcall.CapacityKey(p)
-		adm.singleFlight = p.Profile().UtilitySingleFlight
+		adm.singleFlight = r.Plane.limited(p)
 	}
 	return adm
 }
@@ -194,7 +194,7 @@ func (r *RegistrySummarizer) planeAcquire(ctx context.Context, p modelcall.Provi
 		return ctx, func() {}, nil
 	}
 	if class == UtilityClassBackground || class == UtilityClassGift {
-		return r.Plane.lanes.acquireBackground(ctx, modelcall.CapacityKey(p), p.Profile().UtilitySingleFlight)
+		return r.Plane.lanes.acquireBackground(ctx, modelcall.CapacityKey(p), r.Plane.limited(p))
 	}
 	release, err := r.Plane.acquireLane(ctx, p, class)
 	return ctx, release, err

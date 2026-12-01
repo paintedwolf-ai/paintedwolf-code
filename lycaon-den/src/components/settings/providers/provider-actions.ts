@@ -126,6 +126,19 @@ export function createProviderActions(options: ProviderActionsOptions) {
     }
   };
 
+  const saveConcurrency = async (provider: ProviderMeta, limit: number | null) => {
+    if (card(provider.id).savingConcurrency || (limit !== null && (!Number.isSafeInteger(limit) || limit < 1))) return;
+    patchCard(provider.id, { savingConcurrency: true });
+    try {
+      await client().updateProvider(provider.id, { max_concurrent_requests: limit });
+      await refreshProviders();
+    } catch (err) {
+      patchCard(provider.id, { testMessage: err instanceof Error ? err.message : String(err) });
+    } finally {
+      patchCard(provider.id, { savingConcurrency: false });
+    }
+  };
+
   const saveEndpoint = async (provider: ProviderMeta) => {
     const baseUrl = card(provider.id).baseUrl.trim();
     if (!baseUrl) return;
@@ -319,5 +332,5 @@ export function createProviderActions(options: ProviderActionsOptions) {
     });
 
   };
-  return { card, patchCard, onKindChange, addProvider, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders };
+  return { card, patchCard, onKindChange, addProvider, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders };
 }

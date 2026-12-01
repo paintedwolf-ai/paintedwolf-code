@@ -37,10 +37,11 @@ type ProviderConfig struct {
 
 // ProviderEntry describes one configured provider instance.
 type ProviderEntry struct {
-	ID      string `yaml:"id"`
-	Kind    string `yaml:"kind,omitempty"`
-	Label   string `yaml:"label,omitempty"`
-	BaseURL string `yaml:"base_url"`
+	MaxConcurrentRequests *int   `yaml:"max_concurrent_requests,omitempty"`
+	ID                    string `yaml:"id"`
+	Kind                  string `yaml:"kind,omitempty"`
+	Label                 string `yaml:"label,omitempty"`
+	BaseURL               string `yaml:"base_url"`
 	// EndpointStyle controls how BaseURL resolves.
 	EndpointStyle EndpointStyle `yaml:"endpoint_style,omitempty"`
 	// ReasoningWire selects assistant reasoning replay; omitted inherits the kind.
