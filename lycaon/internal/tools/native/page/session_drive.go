@@ -42,7 +42,7 @@ func ActHandler(pages *pagesession.Registry, live LivePreview, objectives ...pro
 		}
 		var objective *pageTransition
 		if id, _ := args["objective_id"].(string); id != "" {
-			objective, err = prepareTransition(ctx, objectives, tctx, entry, id, in.Actions)
+			objective, err = prepareTransition(ctx, objectives, pages, tctx, entry, id, in.Actions)
 			if err != nil {
 				return "", err
 			}

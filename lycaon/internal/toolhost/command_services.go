@@ -263,6 +263,8 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	programs.Supervisor.Interrupter = services.Recorder
 	if r.verifyTool != nil && services.Recorder != nil {
 		r.verifyTool.ChildReceipt = services.Recorder.ReadVerificationChild
+		r.verifyTool.SingleChild = services.Recorder.SingleVerificationChild
+		r.verifyTool.MatchingChild = services.Recorder.MatchingVerificationChild
 	}
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock

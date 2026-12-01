@@ -12,7 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"io"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[string]any, tc tools.ToolContext) (string, error) {
@@ -43,7 +45,24 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 		if _, ok := args["command"]; ok {
 			return "", fmt.Errorf("an existing execution cannot start another command")
 		}
+		if note, ok := args["inspection_note"].(string); ok {
+			note = strings.TrimSpace(note)
+			if t.ChildReceipt == nil || note == "" || utf8.RuneCountInString(note) > 256 {
+				return "", fmt.Errorf("manual inspection requires a scoped receipt and a concise note")
+			}
+			child, err := t.ChildReceipt(ctx, objective.SessionID, objective.TurnID, ref)
+			if err != nil {
+				return "", err
+			}
+			if child.StartedAt.Before(declared) {
+				return "", fmt.Errorf("receipt predates objective")
+			}
+			return t.publishVerification(ctx, objective.Artifact, progress.VerificationObservation{Objective: objective, ReceiptID: ref, Method: "manual_inspection", InspectionNote: note})
+		}
 		return t.verifyChild(ctx, tc, objective, declared, ref)
+	}
+	if source, ok := args["command"].(string); ok && source != "" && objective.Predicate.Checker != "" {
+		return t.runObjectiveChecker(ctx, tc, objective, declared, args, source)
 	}
 	if objective.Predicate.Kind != "page_count" {
 		return "", fmt.Errorf("objective requires a scoped %s observation", objective.Predicate.Kind)

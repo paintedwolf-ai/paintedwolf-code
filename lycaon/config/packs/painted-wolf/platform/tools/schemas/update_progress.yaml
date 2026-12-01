@@ -26,6 +26,7 @@ schema:
           required: [kind]
           properties:
             kind: {type: string, enum: [page_count, transition, suite, exit_status]}
+            checker: {type: string, maxLength: 512}
             action_selector: {type: string, maxLength: 512}
             selector: {type: string, maxLength: 512}
             expected: {type: string, maxLength: 512}

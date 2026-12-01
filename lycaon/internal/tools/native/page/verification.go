@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 	"time"
@@ -28,6 +29,8 @@ func documentVersion(ctx context.Context, entry *pagesession.Entry) string {
 }
 
 type pageTransition struct {
+	registry         *pagesession.Registry
+	tc               tools.ToolContext
 	store            progress.Store
 	objective        progress.VerificationObjective
 	observed         progress.VerificationObservation
@@ -35,7 +38,7 @@ type pageTransition struct {
 	initiallyMatched bool
 }
 
-func prepareTransition(ctx context.Context, stores []progress.Store, tc tools.ToolContext, entry *pagesession.Entry, id string, actions []browser.CaptureAction) (*pageTransition, error) {
+func prepareTransition(ctx context.Context, stores []progress.Store, registry *pagesession.Registry, tc tools.ToolContext, entry *pagesession.Entry, id string, actions []browser.CaptureAction) (*pageTransition, error) {
 	if len(stores) != 1 || stores[0] == nil || tc.Identity.ToolCallID == "" {
 		return nil, fmt.Errorf("progress verification unavailable")
 	}
@@ -50,14 +53,14 @@ func prepareTransition(ctx context.Context, stores []progress.Store, tc tools.To
 			break
 		}
 	}
-	if o.Predicate.Kind != "transition" || o.Artifact.Kind != "deployment" || o.Artifact.Identity != entry.ID || o.TurnID != tc.Turn.UserIntentID || o.SessionID != tc.Identity.SessionID {
+	if o.Predicate.Kind != "transition" || o.TurnID != tc.Turn.UserIntentID || o.SessionID != tc.Identity.SessionID {
 		return nil, fmt.Errorf("transition does not address this session and page")
 	}
 	if o.Predicate.ActionSelector == "" || len(actions) != 1 || actions[0].Type != "click" || actions[0].Selector != o.Predicate.ActionSelector || actions[0].Testid != "" {
 		return nil, fmt.Errorf("transition requires its declared click selector")
 	}
-	check := &pageTransition{store: stores[0], entry: entry, objective: o, observed: progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: o, Method: "browser_transition", Selector: o.Predicate.Selector}}
-	if documentVersion(ctx, entry) != o.Artifact.Version {
+	check := &pageTransition{store: stores[0], registry: registry, tc: tc, entry: entry, objective: o, observed: progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: o, Method: "browser_transition", Selector: o.Predicate.Selector}}
+	if check.currentArtifact(ctx) != o.Artifact {
 		return nil, fmt.Errorf("transition requires the declared document version")
 	}
 	check.initiallyMatched, err = check.matches(ctx)
@@ -75,8 +78,7 @@ func (p *pageTransition) matches(ctx context.Context) (bool, error) {
 	return strings.TrimSpace(text) == p.objective.Predicate.Expected, err
 }
 func (p *pageTransition) finish(ctx context.Context) (*progress.VerificationDecision, error) {
-	actual := p.objective.Artifact
-	actual.Version = documentVersion(ctx, p.entry)
+	actual := p.currentArtifact(ctx)
 	if actual == p.objective.Artifact && !p.initiallyMatched {
 		matches, err := p.matches(ctx)
 		if err != nil {
@@ -98,4 +100,21 @@ func (p *pageTransition) finish(ctx context.Context) (*progress.VerificationDeci
 		}
 	}
 	return nil, fmt.Errorf("transition objective disappeared")
+}
+
+func (p *pageTransition) currentArtifact(ctx context.Context) progress.VerificationArtifact {
+	loader := documentVersion(ctx, p.entry)
+	switch p.objective.Artifact.Kind {
+	case "deployment":
+		return progress.VerificationArtifact{Kind: "deployment", Identity: p.entry.ID, Version: loader}
+	case "source_tree":
+		rev, root, path := p.registry.DocumentSource(p.tc.Identity.SessionID, p.entry.ID, loader)
+		if rev != "" && root != "" {
+			current, identity := sourceledger.VerificationState(ctx, p.tc.Source.Observations, path)
+			if rev == current && root == identity {
+				return progress.VerificationArtifact{Kind: "source_tree", Identity: root, Version: rev}
+			}
+		}
+	}
+	return progress.VerificationArtifact{}
 }

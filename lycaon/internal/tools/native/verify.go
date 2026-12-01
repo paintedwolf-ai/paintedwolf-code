@@ -15,6 +15,8 @@ import (
 
 // VerifyTool runs the selected project check through the command program runtime.
 type VerifyTool struct {
+	MatchingChild   func(context.Context, string, string, string, string) (string, error)
+	SingleChild     func(context.Context, string, string) (string, error)
 	ChildReceipt    func(context.Context, string, string, string) (invocation.VerificationChild, error)
 	Progress        progress.Store
 	RootSession     func(context.Context, string) string
