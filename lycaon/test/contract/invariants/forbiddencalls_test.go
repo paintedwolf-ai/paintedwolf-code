@@ -324,3 +324,17 @@ func TestPortablePythonPlatformAdapterBoundaryNegativeControl(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogSQLiteAdmissionInvariant(t *testing.T) {
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "catalog-sqlite-opens-use-admission")
+	for _, tc := range []struct {
+		source string
+		want   invariantstest.Outcome
+	}{
+		{"package sourcecatalog\n", invariantstest.Passes},
+		{"package sourcecatalog\nimport alias \"database/sql\"\nvar bypass = alias.OpenDB\n", invariantstest.Violates},
+	} {
+		files := map[string]string{"lycaon/internal/db/open.go": "package db\nfunc OpenCatalog(){}\n", "lycaon/internal/sourcecatalog/store.go": tc.source}
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
+	}
+}
