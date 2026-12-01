@@ -59,6 +59,22 @@ class SourceSnapshotTests(unittest.TestCase):
         os.mkfifo(path)
         return path
 
+    def test_capture_reuses_committed_source_identity_only_for_the_same_tree(self):
+        def capture():
+            result = subprocess.run(
+                ["bash", str(self.repo / "scripts" / "test-source-snapshot.sh"), "capture"],
+                env=self.env, capture_output=True, text=True, check=True,
+            )
+            return result.stdout.strip()
+
+        self.assertEqual(capture(), self.commit)
+        path = self.repo / "value.go"
+        path.write_text("package changed\n")
+        snapshot = capture()
+        self.assertNotEqual(snapshot, self.commit)
+        self.assertEqual(git(self.repo, "rev-parse", snapshot + "^"), self.commit)
+        self.assertEqual(git(self.repo, "show", f"{snapshot}:value.go"), "package changed")
+
     def test_caches_survive_runs_while_build_outputs_do_not(self):
         parent_cache, compiled = self.work / "parent-cache", self.work / "compiled-cache"
         parent_cache.mkdir()
