@@ -264,7 +264,7 @@ func buildOutputTruncatedRecoveryMessage(truncated *failure.ProviderOutputTrunca
 func buildOutputTruncatedTerminalMessage(truncated *failure.ProviderOutputTruncatedError) api.Message {
 	content := "I couldn’t finish that reply."
 	if truncated != nil && truncated.ToolCallTruncated {
-		content = "I couldn’t confirm the result of that step."
+		content = api.UnconfirmedStepNotice
 	}
 	if truncated != nil && truncated.NoCallsReleased {
 		content = "I couldn’t finish that step. Nothing from that attempt ran."

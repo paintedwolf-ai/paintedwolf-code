@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // LegacyNoticePredicate identifies a trusted historical diagnostic on messages AS m.
@@ -34,7 +34,7 @@ func repairLegacyNoticeSearch(ctx context.Context, writer *sql.DB) error {
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE evidence_index SET snippet = ?, truncated = 0
 		WHERE source = 'message' AND hit_kind = 'message' AND role = 'assistant'
-		AND message_id IN (SELECT m.id FROM messages m WHERE `+LegacyNoticePredicate+`)`, messageview.UnconfirmedStepNotice); err != nil {
+		AND message_id IN (SELECT m.id FROM messages m WHERE `+LegacyNoticePredicate+`)`, api.UnconfirmedStepNotice); err != nil {
 		return err
 	}
 	return tx.Commit()
