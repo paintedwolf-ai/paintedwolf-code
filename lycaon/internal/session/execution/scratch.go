@@ -3,7 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/scratch"
 
@@ -22,8 +22,7 @@ func (m *Lifetime) SessionDirectories(ctx context.Context, sess *api.Session) (s
 	}
 	dirs, err := m.scratch.Ensure(name)
 	if err != nil {
-		slog.ErrorContext(ctx, "prepare session folders", "session_id", sess.ID, "error", err)
-		return scratch.Directories{}, nil
+		return scratch.Directories{}, fmt.Errorf("prepare session folders: %w", err)
 	}
 	return dirs, nil
 }

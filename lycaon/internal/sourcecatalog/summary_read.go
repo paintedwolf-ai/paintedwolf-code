@@ -379,6 +379,10 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
 		return nil, pagedview.ErrExpired
 	}
+	policy := c.policyFor(ctx, root.Path)
+	if err := policy.scope.Err(); err != nil {
+		return nil, err
+	}
 	key := "summary\x00" + rootKey(projectID, root) + "\x00" + scope.Key + fmt.Sprint(scope.PruneNestedVCS)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -400,7 +404,7 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 	s := &summaryStore{
 		storeCore: storeCore{
 			projectID: projectID, root: root, file: filepath.Join(dir, hex.EncodeToString(sum[:])+treeFileSuffix),
-			full: true, lastUsed: time.Now(), policy: c.policyFor(ctx, root.Path),
+			full: true, lastUsed: time.Now(), policy: policy,
 		},
 		scope: scope,
 	}

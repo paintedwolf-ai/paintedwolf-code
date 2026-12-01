@@ -115,6 +115,87 @@ func (q *Queries) InterruptRunningTurnAttemptsForSession(ctx context.Context, ar
 	return err
 }
 
+const interruptUnpublishedAttempt = `-- name: InterruptUnpublishedAttempt :execrows
+UPDATE turn_attempts SET status = 'interrupted', error = ?1,
+    updated_at = ?2, completed_at = ?2
+WHERE id = ?3 AND turn_id = ?4
+  AND phase = 'model' AND status IN ('running', 'interrupted')
+`
+
+type InterruptUnpublishedAttemptParams struct {
+	Reason    string `json:"reason"`
+	Stamp     string `json:"stamp"`
+	AttemptID string `json:"attempt_id"`
+	TurnID    string `json:"turn_id"`
+}
+
+func (q *Queries) InterruptUnpublishedAttempt(ctx context.Context, arg InterruptUnpublishedAttemptParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, interruptUnpublishedAttempt,
+		arg.Reason,
+		arg.Stamp,
+		arg.AttemptID,
+		arg.TurnID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const interruptUnpublishedSubmissions = `-- name: InterruptUnpublishedSubmissions :exec
+UPDATE prompt_submissions SET status = 'interrupted', error = ?1,
+    completed_at = ?2
+WHERE status IN ('running', 'queued') AND EXISTS (
+    SELECT 1 FROM turn_submissions ts JOIN turns t ON t.id = ts.turn_id
+    WHERE ts.submission_id = prompt_submissions.id AND t.session_id = prompt_submissions.session_id
+      AND t.id = ?3 AND t.active_attempt_id = ?4
+)
+`
+
+type InterruptUnpublishedSubmissionsParams struct {
+	Reason    string         `json:"reason"`
+	Stamp     sql.NullString `json:"stamp"`
+	TurnID    string         `json:"turn_id"`
+	AttemptID sql.NullString `json:"attempt_id"`
+}
+
+func (q *Queries) InterruptUnpublishedSubmissions(ctx context.Context, arg InterruptUnpublishedSubmissionsParams) error {
+	_, err := q.db.ExecContext(ctx, interruptUnpublishedSubmissions,
+		arg.Reason,
+		arg.Stamp,
+		arg.TurnID,
+		arg.AttemptID,
+	)
+	return err
+}
+
+const interruptUnpublishedTurn = `-- name: InterruptUnpublishedTurn :execrows
+UPDATE turns SET status = 'interrupted', error = ?1, revision = revision + 1,
+    updated_at = ?2, completed_at = ?2
+WHERE id = ?3 AND active_attempt_id = ?4
+  AND status IN ('running', 'recovering')
+`
+
+type InterruptUnpublishedTurnParams struct {
+	Reason    string         `json:"reason"`
+	Stamp     string         `json:"stamp"`
+	TurnID    string         `json:"turn_id"`
+	AttemptID sql.NullString `json:"attempt_id"`
+}
+
+func (q *Queries) InterruptUnpublishedTurn(ctx context.Context, arg InterruptUnpublishedTurnParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, interruptUnpublishedTurn,
+		arg.Reason,
+		arg.Stamp,
+		arg.TurnID,
+		arg.AttemptID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const listRecoveringTurnsForSession = `-- name: ListRecoveringTurnsForSession :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
@@ -151,6 +232,55 @@ func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID s
 			&i.CompletedAt,
 			&i.ProgressedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnpublishedTurnAttempts = `-- name: ListUnpublishedTurnAttempts :many
+SELECT t.id AS turn_id, a.id AS attempt_id,
+       CASE WHEN json_extract(a.checkpoint_json, '$.provider_completed_attempt_id') = a.id
+                 AND length(json_extract(a.checkpoint_json, '$.provider_completed_output_id')) > 0
+            THEN 1 ELSE 0 END AS provider_completed
+FROM turns t JOIN turn_attempts a ON a.turn_id = t.id AND a.id = t.active_attempt_id
+WHERE (?1 = '' OR t.session_id = ?1)
+  AND t.origin = 'user' AND a.phase = 'model'
+  AND ((t.status = 'running' AND a.status = 'running')
+       OR (t.status = 'recovering' AND a.status = 'interrupted'
+           AND t.error = 'host stopped during turn execution'))
+  AND NOT EXISTS (
+      SELECT 1 FROM model_outputs m
+      WHERE m.turn_attempt_id = a.id AND m.session_id = t.session_id
+        AND (json_extract(a.checkpoint_json, '$.provider_completed_output_id') IS NULL
+             OR m.id = json_extract(a.checkpoint_json, '$.provider_completed_output_id'))
+  )
+`
+
+type ListUnpublishedTurnAttemptsRow struct {
+	TurnID            string `json:"turn_id"`
+	AttemptID         string `json:"attempt_id"`
+	ProviderCompleted int64  `json:"provider_completed"`
+}
+
+// Boot and explicitly fenced single-session repair share this query.
+func (q *Queries) ListUnpublishedTurnAttempts(ctx context.Context, sessionFilter interface{}) ([]ListUnpublishedTurnAttemptsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnpublishedTurnAttempts, sessionFilter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnpublishedTurnAttemptsRow
+	for rows.Next() {
+		var i ListUnpublishedTurnAttemptsRow
+		if err := rows.Scan(&i.TurnID, &i.AttemptID, &i.ProviderCompleted); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

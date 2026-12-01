@@ -224,7 +224,9 @@ func (t *sqlTurns) CheckpointTurn(ctx context.Context, turnID, attemptID string,
 
 // SettleModelOutput copies one live output into immutable storage exactly once.
 func (t *sqlTurns) SettleModelOutput(ctx context.Context, out ModelOutput) (ModelOutput, error) {
-	return settleModelOutputSQL(ctx, t.core, out)
+	return publishModelOutput(ctx, out, func(ctx context.Context, out ModelOutput) (ModelOutput, error) {
+		return settleModelOutputSQL(ctx, t.core, out)
+	})
 }
 
 func settleModelOutputSQL(ctx context.Context, s *sqlCore, out ModelOutput) (ModelOutput, error) {

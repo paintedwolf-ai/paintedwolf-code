@@ -8,6 +8,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// ErrSettlementPending leaves the durable submission claim for fenced reconciliation.
+var ErrSettlementPending = errors.New("turn settlement pending")
+
 // ErrSessionNotFound is returned when a session id is unknown.
 var ErrSessionNotFound = errors.New("session not found")
 

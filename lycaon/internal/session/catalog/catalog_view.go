@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -65,18 +66,25 @@ func (m *Service) PublishedDeviceView(ctx context.Context) *catalogview.View {
 	return view
 }
 
+func unavailableProjectView(err error) *catalogview.View {
+	if err == nil {
+		err = errors.New("project catalog is unavailable")
+	}
+	return &catalogview.View{Unavailable: err}
+}
+
 func (m *Service) withProjectOARConfig(ctx context.Context, projectID string, view *catalogview.View) *catalogview.View {
 	if m == nil || view == nil || view.Rules == nil || m.projects == nil {
 		return view
 	}
 	p, err := m.projects.Get(ctx, projectID)
 	if err != nil || p == nil {
-		return view
+		return unavailableProjectView(err)
 	}
 	rules, err := oar.ConfiguredProjectRuleSet(view.Rules, project.PrimaryRootPath(p))
 	if err != nil {
 		m.logViewFailOnce(projectID+":oar-config", err)
-		return view
+		return unavailableProjectView(err)
 	}
 	if rules == view.Rules {
 		return view
@@ -84,7 +92,7 @@ func (m *Service) withProjectOARConfig(ctx context.Context, projectID string, vi
 	return view.WithRules(rules)
 }
 
-// ViewForProject returns the scoped view or a logged device fallback.
+// ViewForProject returns the scoped view or its unavailability cause.
 func (m *Service) ViewForProject(ctx context.Context, projectID string) *catalogview.View {
 	if m == nil {
 		return nil
@@ -99,12 +107,12 @@ func (m *Service) ViewForProject(ctx context.Context, projectID string) *catalog
 	eff, err := m.EffectiveCatalogForProject(ctx, projectID)
 	if err != nil || eff == nil {
 		m.logViewFailOnce(projectID, err)
-		return m.DeviceView(ctx)
+		return unavailableProjectView(err)
 	}
 	view, committed, err := m.viewCache.ForCommitted(ctx, eff)
 	if err != nil {
 		m.logViewFailOnce(projectID+":"+eff.Revision, err)
-		return m.DeviceView(ctx)
+		return unavailableProjectView(err)
 	}
 	if committed != eff {
 		m.rememberCommittedCatalog(projectID, eff, committed)
@@ -127,7 +135,7 @@ func (m *Service) rememberCommittedCatalog(projectID string, from, to *extpacks.
 
 // ViewForSession returns the catalog view for sess's project (device when unset).
 func (m *Service) ViewForSession(ctx context.Context, sess *api.Session) *catalogview.View {
-	if m == nil {
+	if m == nil || m.viewCache == nil {
 		return nil
 	}
 	if sess == nil {
@@ -136,15 +144,12 @@ func (m *Service) ViewForSession(ctx context.Context, sess *api.Session) *catalo
 	eff, err := m.effectiveCatalogForSession(ctx, sess)
 	if err != nil || eff == nil {
 		m.logViewFailOnce(sess.ProjectID, err)
-		return m.DeviceView(ctx)
-	}
-	if m.viewCache == nil {
-		return m.DeviceView(ctx)
+		return unavailableProjectView(err)
 	}
 	view, _, err := m.viewCache.ForCommitted(ctx, eff)
 	if err != nil {
 		m.logViewFailOnce(sess.ProjectID+":"+eff.Revision, err)
-		return m.DeviceView(ctx)
+		return unavailableProjectView(err)
 	}
 	return m.withProjectOARConfig(ctx, sess.ProjectID, view)
 }
@@ -160,7 +165,7 @@ func (m *Service) ViewForSessionID(ctx context.Context, sessionID string) *catal
 	}
 	sess, err := m.store.Get(ctx, sessionID)
 	if err != nil || sess == nil {
-		return m.DeviceView(ctx)
+		return unavailableProjectView(err)
 	}
 	return m.ViewForSession(ctx, sess)
 }
@@ -177,8 +182,8 @@ func (m *Service) logViewFailOnce(key string, err error) {
 		prefix = prefix[:24]
 	}
 	if err != nil {
-		slog.Warn("catalog view resolve failed; using device view", "key", prefix, "error", err)
+		slog.Warn("catalog view unavailable", "key", prefix, "error", err)
 		return
 	}
-	slog.Warn("catalog view resolve failed; using device view", "key", prefix)
+	slog.Warn("catalog view unavailable", "key", prefix)
 }

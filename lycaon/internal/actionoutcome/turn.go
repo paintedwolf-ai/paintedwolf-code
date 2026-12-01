@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -136,6 +137,12 @@ func (t *Turn) Finish(result *promptresult.Result, err error, canceledBy api.Tur
 }
 
 func PromptFailureCode(err error) api.NoticeCode {
+	if code, ok := noticeerr.CodeOf(err); ok && code == api.NoticeCodeTurnSettlementPending {
+		return code
+	}
+	if descriptors.Classify(err) != descriptors.NoLimit {
+		return api.NoticeCodePromptFileLimit
+	}
 	if code, ok := noticeerr.CodeOf(err); ok {
 		return code
 	}

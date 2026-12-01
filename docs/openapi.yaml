@@ -30706,6 +30706,8 @@ components:
         - grounding_escalated
         - session_spend_ceiling_reached
         - coordinator_not_continued
+        - turn_settlement_pending
+        - prompt_file_limit
         - prompt_failed
         - turn_closeout_tool_call
         - host_fault
@@ -31426,6 +31428,7 @@ components:
         - model_refused
         - project_mutation_in_progress
         - prompt_failed
+        - prompt_file_limit
         - provider_context_too_small
         - provider_empty_completion
         - provider_not_configured
@@ -31442,6 +31445,7 @@ components:
         - session_spend_ceiling_reached
         - thinking_override_unavailable
         - turn_closeout_tool_call
+        - turn_settlement_pending
         - user_image_not_visible
         - workflow_active
         - workflow_not_runnable
@@ -36186,6 +36190,13 @@ components:
             - retained
             - failed
             - interrupted
+        managed_files_state:
+          type: string
+          enum:
+            - pending
+            - removed
+            - retained
+          description: Independent receipt for the deleted project's engine-managed data directory.
         extensions:
           type: array
           items:

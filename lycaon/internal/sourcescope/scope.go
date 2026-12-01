@@ -27,6 +27,7 @@ const (
 
 // Scope applies one plane's admission policy and is safe for concurrent use.
 type Scope struct {
+	unavailable  error
 	root         string
 	plane        Plane
 	floor        []gitignore.Pattern
@@ -111,6 +112,14 @@ func patternsAtAnyDepth(raw []string) []gitignore.Pattern {
 	return out
 }
 
+// Err reports a failed read of an applicable project policy. Nil scopes have no project restrictions.
+func (s *Scope) Err() error {
+	if s == nil {
+		return nil
+	}
+	return s.unavailable
+}
+
 // Identity covers admission options; ignore-file changes are tracked by the source watcher.
 func (s *Scope) Identity() string { return s.identity }
 
@@ -124,6 +133,9 @@ func (s *Scope) SurveyOptions(base sandbox.SurveyOptions) sandbox.SurveyOptions 
 
 // PruneDir assumes all ancestor directories were admitted.
 func (s *Scope) PruneDir(rel, _ string) (string, bool) {
+	if s.unavailable != nil {
+		return "project policy unavailable", true
+	}
 	rel = cleanRel(rel)
 	if rel == "." {
 		return "", false
@@ -163,6 +175,9 @@ func (s *Scope) matchesOrIgnored(rel string, patterns []gitignore.Pattern) bool 
 
 // AdmitFile assumes the parent directory was admitted.
 func (s *Scope) AdmitFile(rel, _ string) bool {
+	if s.unavailable != nil {
+		return false
+	}
 	rel = cleanRel(rel)
 	if rel == "." {
 		return false
@@ -175,6 +190,9 @@ func (s *Scope) AdmitFile(rel, _ string) bool {
 
 // AdmitPath checks the entry and every ancestor for paths received outside a directory walk.
 func (s *Scope) AdmitPath(rel string, isDir bool) bool {
+	if s.unavailable != nil {
+		return false
+	}
 	rel = cleanRel(rel)
 	if rel == "." {
 		return true

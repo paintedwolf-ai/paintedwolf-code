@@ -3,11 +3,11 @@ package execution
 import (
 	"context"
 	"encoding/json"
-
 	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
@@ -101,12 +101,12 @@ func (m *Journal) Finish(
 		}
 		resultJSON = string(raw)
 	}
-	_, err := m.store.FinishTurn(
+	err := m.store.SettleTurn(
 		ctx, execution.Turn.ID, execution.Attempt.ID, status,
 		strings.TrimSpace(finalOutputID), resultJSON, failure,
 	)
 	if err != nil {
-		return fmt.Errorf("finish durable turn: %w", err)
+		return noticeerr.WithCode(fmt.Errorf("%w: %w", store.ErrSettlementPending, err), api.NoticeCodeTurnSettlementPending)
 	}
 	return nil
 }

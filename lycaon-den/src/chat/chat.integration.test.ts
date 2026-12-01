@@ -557,7 +557,7 @@ describe("chat integration", () => {
 
     await expect(
       sendChatPrompt(appStore, recents, async () => client, "sess-1", DEMO_PROJECT_ID, "/tmp/p", emptyProjects, "Hi"),
-    ).rejects.toThrow(/already ran and failed/);
+    ).rejects.toThrow(/review its recorded actions/i);
 
     expect(appStore.state.sessionActivity["sess-1"]?.promptSubmissions).toBeUndefined();
     expect(appStore.state.pendingSends["sess-1"]).toBeUndefined();

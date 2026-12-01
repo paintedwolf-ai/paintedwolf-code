@@ -244,3 +244,28 @@ func TestDefaultHostDiscoveryHasNoRepositorySizeCeiling(t *testing.T) {
 		t.Fatal("default discovery excludes files because a repository is large")
 	}
 }
+
+func TestUnreadableApplicableDeclarationClosesOnlyItsRoot(t *testing.T) {
+	root := t.TempDir()
+	other := t.TempDir()
+	scopePath := ProjectScopePath(root)
+	testutil.FailErr(t, "write bad project config", os.MkdirAll(scopePath, 0700))
+	p, err := NewProvider(Config{}, func(context.Context, string) bool { return true })
+	testutil.FailErr(t, "create provider", err)
+	for _, read := range []func(context.Context, string) *Scope{p.Capture, p.Catalog} {
+		failed := read(t.Context(), root)
+		if failed.Err() == nil || failed.AdmitFile("source", "") || failed.AdmitPath("source", false) {
+			t.Fatal("applicable read failure admitted source")
+		}
+		if _, pruned := failed.PruneDir("dir", ""); !pruned {
+			t.Fatal("admitted directory with unreadable scope")
+		}
+		if s := read(t.Context(), other); s.Err() != nil || !s.AdmitFile("source", "") {
+			t.Fatal("isolated root blocked")
+		}
+	}
+	testutil.FailErr(t, "remove bad config", os.Remove(scopePath))
+	if s := p.Capture(t.Context(), root); s.Err() != nil || !s.AdmitFile("source", "") {
+		t.Fatal("subsequent fresh read remained blocked")
+	}
+}
