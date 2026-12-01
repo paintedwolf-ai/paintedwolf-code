@@ -261,6 +261,9 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	programs.Recorder, programs.Blobs, programs.Projector = services.Recorder, services.Blobs, services.Projector
 	programs.Progress, programs.Sessions, programs.SourceRuns = services.Progress, services.Sessions, services.SourceRuns
 	programs.Supervisor.Interrupter = services.Recorder
+	if r.verifyTool != nil && services.Recorder != nil {
+		r.verifyTool.ChildReceipt = services.Recorder.ReadVerificationChild
+	}
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
 	r.owners.startSSH = services.GitStartSSH

@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"maps"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 // VerifyTool runs the selected project check through the command program runtime.
 type VerifyTool struct {
+	ChildReceipt    func(context.Context, string, string, string) (invocation.VerificationChild, error)
 	Progress        progress.Store
 	RootSession     func(context.Context, string) string
 	Inputs          ExecutionRevisions

@@ -8,8 +8,11 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/promptattach/docext"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"io"
+	"strconv"
+	"time"
 )
 
 func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[string]any, tc tools.ToolContext) (string, error) {
@@ -25,14 +28,22 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 		return "", err
 	}
 	var objective progress.VerificationObjective
+	var declared time.Time
 	for _, r := range snap.Rows {
 		if r.ID == id && r.Verification != nil {
 			objective = r.Verification.Objective
+			declared = r.Verification.DeclaredAt
 			break
 		}
 	}
 	if objective.ItemID == "" || objective.TurnID != tc.Turn.UserIntentID {
 		return "", fmt.Errorf("verification objective is unavailable in this turn")
+	}
+	if ref, ok := args["execution_id"].(string); ok && ref != "" {
+		if _, ok := args["command"]; ok {
+			return "", fmt.Errorf("an existing execution cannot start another command")
+		}
+		return t.verifyChild(ctx, tc, objective, declared, ref)
 	}
 	if objective.Predicate.Kind != "page_count" {
 		return "", fmt.Errorf("objective requires a scoped %s observation", objective.Predicate.Kind)
@@ -70,15 +81,49 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 	if err := t.Inputs.Verify(ctx, tc, stream.Revision); err != nil {
 		return "", err
 	}
-	applied, err := t.Progress.Apply(ctx, session, progress.Mutation{}, progress.ApplyOptions{CurrentArtifact: actual, Observation: &check})
+	return t.publishVerification(ctx, actual, check)
+}
+
+func (t *VerifyTool) publishVerification(ctx context.Context, actual progress.VerificationArtifact, check progress.VerificationObservation) (string, error) {
+	applied, err := t.Progress.Apply(ctx, check.Objective.SessionID, progress.Mutation{}, progress.ApplyOptions{CurrentArtifact: actual, Observation: &check})
 	if err != nil {
 		return "", err
 	}
 	for _, r := range applied.Snapshot.Rows {
-		if r.ID == id {
+		if r.ID == check.Objective.ItemID {
 			raw, err := json.Marshal(r.Verification)
 			return string(raw), err
 		}
 	}
 	return "", fmt.Errorf("verified item disappeared during publication")
+}
+
+func (t *VerifyTool) verifyChild(ctx context.Context, tc tools.ToolContext, o progress.VerificationObjective, declared time.Time, id string) (string, error) {
+	if t.ChildReceipt == nil || o.Predicate.Kind != "exit_status" || o.Artifact.Kind != "file" {
+		return "", fmt.Errorf("child exit verification requires a versioned input file and an exit-status predicate")
+	}
+	receipt, err := t.ChildReceipt(ctx, o.SessionID, o.TurnID, id)
+	if err != nil {
+		return "", err
+	}
+	if declared.IsZero() || receipt.StartedAt.Before(declared) || receipt.Selector != o.Predicate.Selector {
+		return "", fmt.Errorf("execution does not check this declared selector")
+	}
+	stream, err := t.Inputs.OpenNamedStream(ctx, tc, o.Artifact.Identity, 0)
+	if err != nil {
+		return "", err
+	}
+	defer stream.Reader.Close()
+	current := stream.Revision
+	actual := o.Artifact
+	actual.Version = current.ContentSHA256
+	check := progress.VerificationObservation{Objective: o, ReceiptID: id, Method: "child_exit", Selector: receipt.Selector}
+	for _, input := range receipt.Inputs {
+		if input.Role == toolcontract.SourceRevision && input.Path == current.Path && input.RootID == current.RootID && input.ContentSHA256 != "" && input.ContentSHA256 == o.Artifact.Version && input.Representation == current.Representation {
+			check.Executed = true
+			check.Observed = strconv.Itoa(receipt.Status)
+			break
+		}
+	}
+	return t.publishVerification(ctx, actual, check)
 }

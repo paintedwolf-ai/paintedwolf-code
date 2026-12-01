@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -146,9 +147,10 @@ type ObjectiveSpec struct {
 }
 
 type VerificationRecord struct {
-	Objective VerificationObjective `json:"objective"`
-	Decision  VerificationDecision  `json:"decision"`
-	History   []VerificationAttempt `json:"history,omitempty"`
+	DeclaredAt time.Time             `json:"declared_at"`
+	Objective  VerificationObjective `json:"objective"`
+	Decision   VerificationDecision  `json:"decision"`
+	History    []VerificationAttempt `json:"history,omitempty"`
 }
 
 type VerificationAttempt struct {
@@ -202,7 +204,7 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 				return errors.New("verification objective already bound; create a new objective for a changed subject")
 			}
 			if row.Verification == nil {
-				row.Verification = &VerificationRecord{Objective: objective, Decision: VerificationDecision{Status: "unverified", Reason: "awaiting_receipt"}}
+				row.Verification = &VerificationRecord{DeclaredAt: time.Now().UTC(), Objective: objective, Decision: VerificationDecision{Status: "unverified", Reason: "awaiting_receipt"}}
 			}
 		}
 		if observed := opts.Observation; observed != nil && observed.Objective.ItemID == row.ID {

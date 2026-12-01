@@ -10,6 +10,7 @@ schema:
   type: object
   properties:
     secret_use: {type: object, additionalProperties: false, required: [services], description: "Origins for `{{paintedwolf-secret:…}}`.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: Origin URLs., items: {type: string, maxLength: 1024}}}}
+    execution_id: {type: string, description: "Settled child receipt for a declared process assertion. Its selector is operation_id@arguments_digest."}
     objective_id: {type: string, pattern: "^p[1-9][0-9]*$", description: "Check the declared objective for this progress row. A PDF page-count objective uses the structural document reader."}
     command: {type: string, description: "Bash source. Leave empty for the default."}
     cwd: {type: string, description: "Folder for the statement. Empty = the session folder; `@label` or `@label/sub` = any attached folder; `@scratch`/`@output` = session scratch/output; absolute paths are accepted."}
