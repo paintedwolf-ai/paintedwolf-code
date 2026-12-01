@@ -31,12 +31,9 @@ var structuralEncodedBytes atomic.Int64
 // A spill has no path, so the block cache keys on this serial instead.
 var structuralSpillSerial atomic.Uint64
 
-// structuralSpilledBytes is how much encoded structure lives in spill files.
-var structuralSpilledBytes atomic.Int64
-
 // SpilledBytes reports disk held by spill files. They have no directory entry,
 // so a size walk of the cache tree misses them.
-func SpilledBytes() int64 { return structuralSpilledBytes.Load() }
+func SpilledBytes() int64 { return scratch.CatalogBackingBytes() }
 
 var (
 	errStructuralSegmentsClosed = errors.New("structural segments are closed")
@@ -125,7 +122,6 @@ func (s *structuralSegments) Append(ctx context.Context, body []byte) (uint64, e
 		if err := s.appendSpillLocked(record); err != nil {
 			return 0, err
 		}
-		structuralSpilledBytes.Add(int64(len(record)))
 	}
 	s.records++
 	s.bytes += int64(len(record))
@@ -171,7 +167,6 @@ func (s *structuralSegments) startSpillLocked() error {
 		}
 	}
 	s.spill, s.spillID, s.chunks = file, structuralSpillSerial.Add(1), nil
-	structuralSpilledBytes.Add(s.bytes)
 	structuralResidentBytes.Add(-s.resident)
 	s.resident = 0
 	return nil
@@ -377,7 +372,6 @@ func (s *structuralSegments) Close() error {
 		return nil
 	}
 	// Closing the last descriptor is what reclaims the bytes of an unlinked file.
-	structuralSpilledBytes.Add(-encoded)
 	clearStructuralSpillBlocks(spillID)
 	return file.Close()
 }
