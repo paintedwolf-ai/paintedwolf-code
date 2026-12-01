@@ -64,6 +64,7 @@ func (s *backingStore) open(dir string, spool bool, limit int64) (*Extent, error
 			lease.Release()
 			return nil, err
 		}
+		lease.Attach(file.Fd())
 		f = &backingFile{domain: domain, file: file, lease: lease, free: make(map[int64]struct{})}
 		s.files[domain] = f
 	}
@@ -113,6 +114,7 @@ func (s *backingStore) release(f *backingFile, pages []int64, closing bool) erro
 		if !f.domain.spool {
 			s.catalogBytes -= f.pages * backingPageBytes
 		}
+		f.lease.BeforeClose()
 		err := f.file.Close()
 		f.lease.Release()
 		return err
