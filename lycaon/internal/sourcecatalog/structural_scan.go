@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"io"
 	"math"
 	"os"
@@ -451,7 +452,7 @@ func (q *structuralScanQueue) writeSpool(rel string) error {
 		if err := os.MkdirAll(q.dir, 0o700); err != nil { // #nosec G703 -- dir is a host-owned catalog or temporary directory.
 			return err
 		}
-		file, err := createStructuralTempFile(q.dir, "structural-scan-*.tmp")
+		file, err := scratch.OpenAnonymous(q.dir, "structural-scan-*.tmp")
 		if err != nil {
 			return err
 		}

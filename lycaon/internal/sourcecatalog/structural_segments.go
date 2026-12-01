@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 const (
@@ -56,7 +57,7 @@ type structuralSegments struct {
 	dir         string
 	memoryLimit int64
 	chunks      []structuralSegmentChunk
-	spill       *os.File
+	spill       *scratch.Extent
 	spillID     uint64
 	spillBuffer []byte
 	spillOffset int64
@@ -154,11 +155,9 @@ func (s *structuralSegments) appendMemoryLocked(record []byte) bool {
 	return true
 }
 
-// The spill is unlinked at creation, so its descriptor is the only handle and a
-// killed process leaves nothing behind. That descriptor lives as long as the
-// segment, so open spills grow with the chain until compaction collapses it.
+// Spilled segments keep independent extent lifetimes within a shared backing file.
 func (s *structuralSegments) startSpillLocked() error {
-	file, err := createStructuralTempFile(s.dir, "structural-segments-*.tmp")
+	file, err := scratch.NewCatalogExtent(s.dir, defaultTreeStorePolicy().maxBytes)
 	if err != nil {
 		return err
 	}

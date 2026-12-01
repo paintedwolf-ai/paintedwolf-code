@@ -1,6 +1,6 @@
 //go:build windows
 
-package sourcecatalog
+package scratch
 
 import (
 	"crypto/rand"
@@ -13,8 +13,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func createStructuralTempFile(dir, pattern string) (*os.File, error) {
-	prefix, suffix := structuralTempPatternParts(pattern)
+// OpenAnonymous creates a private scratch file with no reopenable payload name.
+func OpenAnonymous(dir, pattern string) (*os.File, error) {
+	prefix, suffix := tempPatternParts(pattern)
 	var lastErr error
 	for range 128 {
 		var nonce [12]byte
@@ -28,7 +29,7 @@ func createStructuralTempFile(dir, pattern string) (*os.File, error) {
 		}
 		handle, err := windows.CreateFile(path,
 			windows.GENERIC_READ|windows.GENERIC_WRITE|windows.DELETE,
-			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+			0,
 			nil,
 			windows.CREATE_NEW,
 			windows.FILE_ATTRIBUTE_TEMPORARY|windows.FILE_FLAG_DELETE_ON_CLOSE,
@@ -45,7 +46,7 @@ func createStructuralTempFile(dir, pattern string) (*os.File, error) {
 	return nil, lastErr
 }
 
-func structuralTempPatternParts(pattern string) (string, string) {
+func tempPatternParts(pattern string) (string, string) {
 	star := strings.LastIndex(pattern, "*")
 	if star < 0 {
 		return pattern, ""

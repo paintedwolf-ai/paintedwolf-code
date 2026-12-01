@@ -1,0 +1,74 @@
+package scratch
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestBoundedExtentReclaimsSpaceWithoutInvalidatingOtherReaders(t *testing.T) {
+	s := backingStore{files: make(map[backingDomain]*backingFile)}
+	dir := t.TempDir()
+	open := func() *Extent {
+		t.Helper()
+		e, err := s.open(dir, false, 2*backingPageBytes)
+		testutil.FailErr(t, "open test extent", err)
+		t.Cleanup(func() { _ = e.Close() })
+		return e
+	}
+	a, b, c := open(), open(), open()
+	if len(s.files) != 1 {
+		t.Fatal("domains did not share one physical file")
+	}
+	_, err := a.Write(bytes.Repeat([]byte{1}, backingPageBytes))
+	testutil.FailErr(t, "fill first page", err)
+	_, err = b.Write([]byte{2})
+	testutil.FailErr(t, "append second page", err)
+	if n, err := c.Write([]byte{3}); n != 0 || !errors.Is(err, descriptors.ErrCapacity) {
+		t.Fatalf("over-budget write returned %d, %v", n, err)
+	}
+	testutil.FailErr(t, "close first extent", a.Close())
+	_, err = c.Write([]byte{3})
+	testutil.FailErr(t, "reuse freed page", err)
+	buf := make([]byte, 1)
+	if _, err = a.ReadAt(buf, 0); !errors.Is(err, os.ErrClosed) {
+		t.Fatal("closed extent could read reused page")
+	}
+	_, err = b.ReadAt(buf, 0)
+	testutil.FailErr(t, "read independent extent", err)
+	if buf[0] != 2 || s.catalogBytes != 2*backingPageBytes {
+		t.Fatal("independent extent overwritten or accounting changed")
+	}
+	testutil.FailErr(t, "return tail", b.Close())
+	if s.catalogBytes != backingPageBytes {
+		t.Fatal("free tail was not truncated")
+	}
+	testutil.FailErr(t, "return last page", c.Close())
+	if s.catalogBytes != 0 || len(s.files) != 0 {
+		t.Fatal("empty arena retained")
+	}
+}
+
+func TestSpoolCloseRevokesSnapshotAcrossReuse(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	first, err := NewByteSpool()
+	testutil.FailErr(t, "open first spool", err)
+	second, err := NewByteSpool()
+	testutil.FailErr(t, "open second spool", err)
+	defer second.Close()
+	_, err = first.Write([]byte("first-canary"))
+	testutil.FailErr(t, "write first spool", err)
+	r, err := first.Reader()
+	testutil.FailErr(t, "open snapshot", err)
+	testutil.FailErr(t, "revoke first spool", first.Close())
+	_, err = second.Write([]byte("other-canary"))
+	testutil.FailErr(t, "write second spool", err)
+	buf := make([]byte, 5)
+	if n, err := r.ReadAt(buf, 0); n != 0 || !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("revoked reader returned %d bytes and %v", n, err)
+	}
+}

@@ -1,0 +1,147 @@
+package scratch
+
+import (
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/lycaon/lycaon/internal/descriptors"
+)
+
+// Each page is owned by exactly one logical extent until its last I/O completes.
+const backingPageBytes = 64 << 10
+
+type backingDomain struct {
+	directory string
+	spool     bool
+}
+type backingFile struct {
+	domain backingDomain
+	file   *os.File
+	lease  *descriptors.Lease
+	refs   int
+	pages  int64
+	free   map[int64]struct{}
+}
+
+type backingStore struct {
+	mu           sync.Mutex
+	files        map[backingDomain]*backingFile
+	catalogBytes int64
+}
+
+var privateBacking = backingStore{files: make(map[backingDomain]*backingFile)}
+
+// NewCatalogExtent opens a logical segment in the cache directory's shared arena.
+func NewCatalogExtent(dir string, byteLimit int64) (*Extent, error) {
+	if byteLimit <= 0 {
+		return nil, os.ErrInvalid
+	}
+	return privateBacking.open(dir, false, byteLimit)
+}
+
+func (s *backingStore) open(dir string, spool bool, limit int64) (*Extent, error) {
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err = filepath.Abs(canonical)
+	if err != nil {
+		return nil, err
+	}
+	domain := backingDomain{directory: canonical, spool: spool}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.files[domain]
+	if f == nil {
+		lease, ok := descriptors.Process().TryAcquire(descriptors.Backing, 1)
+		if !ok {
+			return nil, descriptors.ErrCapacity
+		}
+		file, err := OpenAnonymous(canonical, "pw-backing-*.tmp")
+		if err != nil {
+			lease.Release()
+			return nil, err
+		}
+		f = &backingFile{domain: domain, file: file, lease: lease, free: make(map[int64]struct{})}
+		s.files[domain] = f
+	}
+	f.refs++
+	return &Extent{store: s, backing: f, limit: limit}, nil
+}
+
+func (s *backingStore) reserve(f *backingFile, n int64, limit int64) ([]int64, error) {
+	if n == 0 {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	growth := max(0, n-int64(len(f.free)))
+	if !f.domain.spool && growth > (limit-s.catalogBytes)/backingPageBytes {
+		return nil, descriptors.ErrCapacity
+	}
+	pages := make([]int64, 0, n)
+	for id := range f.free {
+		pages = append(pages, id)
+		delete(f.free, id)
+		if int64(len(pages)) == n {
+			break
+		}
+	}
+	for int64(len(pages)) < n {
+		pages = append(pages, f.pages)
+		f.pages++
+	}
+	if !f.domain.spool {
+		s.catalogBytes += growth * backingPageBytes
+	}
+	return pages, nil
+}
+
+func (s *backingStore) release(f *backingFile, pages []int64, closing bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, page := range pages {
+		f.free[page] = struct{}{}
+	}
+	if closing {
+		f.refs--
+	}
+	if f.refs == 0 {
+		delete(s.files, f.domain)
+		if !f.domain.spool {
+			s.catalogBytes -= f.pages * backingPageBytes
+		}
+		err := f.file.Close()
+		f.lease.Release()
+		return err
+	}
+	tail := f.pages
+	for tail > 0 {
+		if _, ok := f.free[tail-1]; !ok {
+			break
+		}
+		tail--
+	}
+	if tail == f.pages {
+		return nil
+	}
+	if err := f.file.Truncate(tail * backingPageBytes); err != nil {
+		return err
+	}
+	for id := tail; id < f.pages; id++ {
+		delete(f.free, id)
+	}
+	if !f.domain.spool {
+		s.catalogBytes -= (f.pages - tail) * backingPageBytes
+	}
+	f.pages = tail
+	return nil
+}
+
+// CatalogBackingBytes includes allocated high-water gaps awaiting reuse or truncation.
+func CatalogBackingBytes() int64 {
+	privateBacking.mu.Lock()
+	defer privateBacking.mu.Unlock()
+	return privateBacking.catalogBytes
+}

@@ -11,20 +11,15 @@ import (
 // Closing the spool invalidates its readers and releases the file.
 type ByteSpool struct {
 	mu   sync.Mutex
-	file *os.File
+	file *Extent
 	size int64
 }
 
 // NewByteSpool removes the file's name before any bytes can be written. The OS
 // also releases the storage after host loss; no named temporary file exposes raw bytes.
 func NewByteSpool() (*ByteSpool, error) {
-	file, err := os.CreateTemp("", "painted-wolf-spool-*")
+	file, err := privateBacking.open(os.TempDir(), true, 0)
 	if err != nil {
-		return nil, err
-	}
-	if err := os.Remove(file.Name()); err != nil {
-		_ = file.Close()
-		_ = os.Remove(file.Name())
 		return nil, err
 	}
 	return &ByteSpool{file: file}, nil
