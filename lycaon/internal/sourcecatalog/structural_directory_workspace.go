@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
-	_ "modernc.org/sqlite"
 )
 
 const structuralDirectoryWorkspaceMemory = 32 << 20
@@ -160,7 +160,7 @@ func (w *structuralDirectoryWorkspace) writeSQL(ctx context.Context, key string,
 func (w *structuralDirectoryWorkspace) spill(ctx context.Context) error {
 	var err error
 	// An empty SQLite filename creates a private disk-backed temporary database.
-	w.db, err = sql.Open("sqlite", "")
+	w.db, err = catalogdb.OpenCatalog("")
 	if err != nil {
 		return err
 	}

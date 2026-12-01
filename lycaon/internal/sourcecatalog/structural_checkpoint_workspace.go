@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"math"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -18,7 +19,7 @@ type structuralCheckpointWorkspace struct {
 }
 
 func newStructuralCheckpointWorkspace(ctx context.Context) (*structuralCheckpointWorkspace, error) {
-	db, err := sql.Open("sqlite", "")
+	db, err := catalogdb.OpenCatalog("")
 	if err != nil {
 		return nil, err
 	}
