@@ -51,7 +51,7 @@ func (s *Handler) HandleReplaceEditorDocumentRetention(w http.ResponseWriter, r 
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	if !s.responses.RequireJSONObjectKeys(w, raw, "client_id", "retained_clients", "document_ids") {
+	if !s.responses.RequireJSONObjectKeys(w, raw, "client_id", "document_ids") {
 		return
 	}
 	if strings.TrimSpace(req.ClientID) == "" {
