@@ -20,19 +20,28 @@ const (
 
 // OutputTruncatedOutcome carries structured details when a prompt turn ends on
 // an output token limit after recovery.
+type RecoveryStageOutcome struct {
+	CallID           string `json:"call_id,omitempty"`
+	FinishReason     string `json:"finish_reason,omitempty"`
+	CompletionTokens int    `json:"completion_tokens,omitempty"`
+}
+
 type OutputTruncatedOutcome struct {
-	ProviderID          string `json:"provider_id,omitempty"`
-	Model               string `json:"model,omitempty"`
-	FinishReason        string `json:"finish_reason,omitempty"`
-	MaxTokens           int    `json:"max_tokens,omitempty"`
-	ConfiguredMaxTokens int    `json:"configured_max_tokens,omitempty"`
-	ProviderMaxTokens   int    `json:"provider_max_tokens,omitempty"`
-	LowOutputCeiling    bool   `json:"low_output_ceiling,omitempty"`
-	NoAutomaticRetry    bool   `json:"no_automatic_retry,omitempty"`
-	ToolCallTruncated   bool   `json:"tool_call_truncated,omitempty"`
-	ToolName            string `json:"tool_name,omitempty"`
-	ToolArgsBytes       int    `json:"tool_args_bytes,omitempty"`
-	Notice              string `json:"notice,omitempty"`
+	CallID              string                `json:"call_id,omitempty"`
+	RecoveryPlan        *RecoveryStageOutcome `json:"recovery_plan,omitempty"`
+	RecoveryAction      *RecoveryStageOutcome `json:"recovery_action,omitempty"`
+	ProviderID          string                `json:"provider_id,omitempty"`
+	Model               string                `json:"model,omitempty"`
+	FinishReason        string                `json:"finish_reason,omitempty"`
+	MaxTokens           int                   `json:"max_tokens,omitempty"`
+	ConfiguredMaxTokens int                   `json:"configured_max_tokens,omitempty"`
+	ProviderMaxTokens   int                   `json:"provider_max_tokens,omitempty"`
+	LowOutputCeiling    bool                  `json:"low_output_ceiling,omitempty"`
+	NoAutomaticRetry    bool                  `json:"no_automatic_retry,omitempty"`
+	ToolCallTruncated   bool                  `json:"tool_call_truncated,omitempty"`
+	ToolName            string                `json:"tool_name,omitempty"`
+	ToolArgsBytes       int                   `json:"tool_args_bytes,omitempty"`
+	Notice              string                `json:"notice,omitempty"`
 }
 
 // CloseoutBlocked records why a turn stopped at a gated closeout while the

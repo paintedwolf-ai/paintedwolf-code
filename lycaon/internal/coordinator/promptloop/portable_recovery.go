@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -18,10 +19,11 @@ import (
 var errPortablePlanReady = errors.New("portable recovery plan screened")
 
 type portableRecovery struct {
-	failure     *failure.ProviderOutputTruncatedError
-	target      modelcall.RecoveryTarget
-	instruction api.Message
-	plan        *api.Message
+	planOutcome, actionOutcome *promptresult.RecoveryStageOutcome
+	failure                    *failure.ProviderOutputTruncatedError
+	target                     modelcall.RecoveryTarget
+	instruction                api.Message
+	plan                       *api.Message
 }
 
 func portableTool(name string) bool { return name == "command" || name == "python" }
@@ -100,4 +102,24 @@ func (r *portableRecovery) acceptPlan(ctx context.Context, l *modelTurn, sess *a
 func (r *portableRecovery) acceptsAction(c *modelcall.Completion) bool {
 	return c != nil && c.ProviderID == r.target.Provider && c.Model == r.target.Model && c.FinishReason == "eos" &&
 		len(c.ToolCalls) == 1 && portableTool(c.ToolCalls[0].Name) && !c.ToolCalls[0].ArgsMalformed && !c.ToolCalls[0].ArgsTruncated
+}
+
+// recordTerminal preserves a provider stop separately from the host's decision
+// to reject malformed, unscreened or irrelevant content.
+func (r *portableRecovery) recordTerminal(callID string, c *modelcall.Completion, err error) {
+	fact := &promptresult.RecoveryStageOutcome{CallID: callID}
+	if c != nil {
+		fact.FinishReason = c.FinishReason
+		fact.CompletionTokens = c.Usage.CompletionTokens
+	}
+	var truncated *failure.ProviderOutputTruncatedError
+	if errors.As(err, &truncated) {
+		fact.FinishReason = truncated.FinishReason
+		fact.CompletionTokens = truncated.CompletionTokens
+	}
+	if r.plan == nil {
+		r.planOutcome = fact
+	} else {
+		r.actionOutcome = fact
+	}
 }

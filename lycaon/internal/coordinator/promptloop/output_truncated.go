@@ -219,6 +219,7 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 	st.output.id = ""
 	st.proseFinishDelivered = true
 	st.output.truncatedOutcome = &promptresult.OutputTruncatedOutcome{
+		CallID:              truncated.CallID,
 		ProviderID:          strings.TrimSpace(truncated.ProviderID),
 		Model:               strings.TrimSpace(truncated.Model),
 		FinishReason:        strings.TrimSpace(truncated.FinishReason),
@@ -231,6 +232,10 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		ToolName:            strings.TrimSpace(truncated.ToolName),
 		ToolArgsBytes:       truncated.ToolArgsBytes,
 		Notice:              msg.Content,
+	}
+	if r := st.output.portable; r != nil {
+		st.output.truncatedOutcome.RecoveryPlan = r.planOutcome
+		st.output.truncatedOutcome.RecoveryAction = r.actionOutcome
 	}
 	return false, nil
 }
