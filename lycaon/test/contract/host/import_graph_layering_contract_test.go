@@ -66,6 +66,7 @@ func layeringRules() []layeringRule {
 			// publication use the same filesystem primitives as other durable writers.
 			allowImports: []string{
 				modulePath + "/internal/configdir",
+				modulePath + "/internal/descriptors",
 				modulePath + "/internal/enginepaths",
 				modulePath + "/internal/fileclone",
 				modulePath + "/internal/fseffect",
@@ -74,6 +75,12 @@ func layeringRules() []layeringRule {
 				modulePath + "/internal/timelayout",
 			},
 			why: "db is the SQL adapter; depending on other internal/* packages would create cycles via every storage user",
+		},
+		{
+			name:      "descriptors remains a resource leaf",
+			fromGlob:  modulePath + "/internal/descriptors",
+			forbidden: modulePath + "/internal/",
+			why:       "the process-wide controller accounts for platform resources without depending on storage or domain owners",
 		},
 		{
 			name:         "fseffect stays below database and domain packages",

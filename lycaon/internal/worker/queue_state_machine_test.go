@@ -275,6 +275,12 @@ func TestSQLWorkerQueueStateMachine(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		run++
 		m := newQueueMachine(t, filepath.Join(dir, fmt.Sprintf("queue-%d.db", run)))
+		// Each sample owns the current store, including any replacement from restart.
+		rt.Cleanup(func() {
+			if err := m.store.Close(); err != nil {
+				rt.Fatalf("close sample database: %v", err)
+			}
+		})
 		for range rapid.IntRange(1, 4).Draw(rt, "backlog") {
 			m.enqueue(rt)
 		}
