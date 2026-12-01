@@ -258,17 +258,18 @@ func (q *Queries) ExpireWorkerWaitLeases(ctx context.Context, arg ExpireWorkerWa
 
 const failWorkerJob = `-- name: FailWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'failed', error = ?1, failure_json = ?2,
-    completed_at = COALESCE(completed_at, ?3),
+SET status = 'failed', result_json = ?1, error = ?2, failure_json = ?3,
+    completed_at = COALESCE(completed_at, ?4),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
-    merge_status = CASE WHEN CAST(?4 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(?4 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    merge_status = CASE WHEN CAST(?5 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
+    workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?5 AND status = 'running'
-  AND claim_token = ?6 AND cancel_requested_at IS NULL
+WHERE id = ?6 AND status = 'running'
+  AND claim_token = ?7 AND cancel_requested_at IS NULL
 `
 
 type FailWorkerJobParams struct {
+	PartialResult  sql.NullString `json:"partial_result"`
 	Error          sql.NullString `json:"error"`
 	FailureJson    sql.NullString `json:"failure_json"`
 	CompletedAt    sql.NullString `json:"completed_at"`
@@ -280,6 +281,7 @@ type FailWorkerJobParams struct {
 // A failed write round with changes keeps them pending on its branch.
 func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, failWorkerJob,
+		arg.PartialResult,
 		arg.Error,
 		arg.FailureJson,
 		arg.CompletedAt,
@@ -773,6 +775,23 @@ func (q *Queries) InsertWorkerResult(ctx context.Context, arg InsertWorkerResult
 	return err
 }
 
+const lastFailedWorkerAcceptedReport = `-- name: LastFailedWorkerAcceptedReport :one
+SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance
+FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
+WHERE w.id = ?1 AND m.role = 'tool'
+  AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
+  AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
+  AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
+ORDER BY m.ord DESC LIMIT 1
+`
+
+func (q *Queries) LastFailedWorkerAcceptedReport(ctx context.Context, jobID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastFailedWorkerAcceptedReport, jobID)
+	var acceptance string
+	err := row.Scan(&acceptance)
+	return acceptance, err
+}
+
 const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites :many
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
     CAST(CASE
@@ -858,6 +877,54 @@ func (q *Queries) ListExpiredWorkerJobIDs(ctx context.Context, expiredBefore sql
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFailedWorkerFindingNotes = `-- name: ListFailedWorkerFindingNotes :many
+WITH RECURSIVE ancestors(id,parent_session_id) AS (
+    SELECT s.id,s.parent_session_id FROM sessions s
+    JOIN worker_jobs w ON w.parent_session_id = s.id WHERE w.id = ?1
+    UNION ALL
+    SELECT s.id,s.parent_session_id FROM sessions s JOIN ancestors a ON s.id = a.parent_session_id
+)
+SELECT f.id, f.summary, f.ref, COUNT(*) OVER () AS total
+FROM findings f JOIN ancestors a ON a.id = f.session_id AND a.parent_session_id IS NULL
+WHERE f.agent = ?1
+ORDER BY f.id LIMIT 8
+`
+
+type ListFailedWorkerFindingNotesRow struct {
+	ID      int64  `json:"id"`
+	Summary string `json:"summary"`
+	Ref     string `json:"ref"`
+	Total   int64  `json:"total"`
+}
+
+func (q *Queries) ListFailedWorkerFindingNotes(ctx context.Context, jobID string) ([]ListFailedWorkerFindingNotesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFailedWorkerFindingNotes, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFailedWorkerFindingNotesRow
+	for rows.Next() {
+		var i ListFailedWorkerFindingNotesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Summary,
+			&i.Ref,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

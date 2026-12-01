@@ -235,9 +235,15 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 	if failure != nil {
 		risk = strings.TrimSpace(failure.Error())
 	}
-	report := workercompletion.WorkerCompletionReport{LegStatus: "blocked"}
+	report := workercompletion.WorkerCompletionReport{LegStatus: "blocked", Brief: "Worker coverage is incomplete."}
+	if m.tasks != nil {
+		if job, ok := m.tasks.Get(task.JobID); ok && job != nil && job.ParentSessionID == task.ParentSessionID && job.Result != nil && job.Result.CompletionReport != nil {
+			report = workercompletion.ReportFromWire(job.Result.CompletionReport)
+			task.GroundingOut = job.Result.Grounding
+		}
+	}
 	if risk != "" {
-		report.RemainingRisk = []string{risk}
+		report.RemainingRisk = append(report.RemainingRisk, risk)
 	}
 	task.Report = report
 	task.Status = string(api.WorkerSummaryStatusFailed)
