@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const setTheme = vi.fn(async () => undefined);
 const theme = vi.fn(async (): Promise<"light" | "dark" | null> => "dark");
@@ -89,10 +89,6 @@ describe("setupWindowChrome", () => {
     isFocused.mockResolvedValue(false);
     document.documentElement.style.colorScheme = "";
     document.documentElement.className = "";
-  });
-
-  afterEach(() => {
-    vi.resetModules();
   });
 
   it("follows system via setTheme(null), seeds from theme(), and reconciles onThemeChanged", async () => {
