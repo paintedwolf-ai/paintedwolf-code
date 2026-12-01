@@ -178,7 +178,10 @@ func (w *structuralDirectoryWorkspace) spill(ctx context.Context) error {
 			return err
 		}
 	}
-	w.tx, err = w.db.BeginTx(ctx, nil)
+	// Every statement uses the caller's context. This private database has no
+	// competing borrower. Keep rollback owned by Close so a canceled context
+	// cannot release a connection asynchronously after catalog drain returns.
+	w.tx, err = w.db.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return err
 	}
