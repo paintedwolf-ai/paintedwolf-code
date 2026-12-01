@@ -71,7 +71,7 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 		if len(stale) == 0 && repochange.DirWatched(s.root.Path, ".") {
 			generation.verifiedEpoch = verifyEpoch
 		}
-		if err := s.copySpace.Resize(generation.copyBudget, defaultTreeStorePolicy().maxBytes); err == nil {
+		if err := s.copySpace.ReserveCopy(generation.copyPlan, defaultTreeStorePolicy().maxBytes); err == nil {
 			s.installStructureLocked(generation)
 			retained = true
 		}

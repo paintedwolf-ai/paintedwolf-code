@@ -1,6 +1,7 @@
 package sourcecatalog
 
 import (
+	"context"
 	"errors"
 	"sync"
 )
@@ -36,4 +37,18 @@ func capacityOpportunity(err error, before <-chan struct{}) <-chan struct{} {
 		return nil
 	}
 	return before
+}
+
+// An admitted replacement owns copy capacity even when ordinary writers
+// cannot grow. Trigger one repair of this exact head outside their lifetime.
+func (s *indexStore) requestPressureCompaction(ctx context.Context) {
+	s.mu.Lock()
+	g := s.structure
+	if g == nil || g.id == 0 || s.pins.drained || s.pressureGeneration == g.id || len(g.segments) < 2 && g.compactionDebtBytes == 0 {
+		s.mu.Unlock()
+		return
+	}
+	s.pressureGeneration = g.id
+	s.mu.Unlock()
+	s.checkpoint.schedule(ctx, s.checkpointStructure, true)
 }

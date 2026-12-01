@@ -177,7 +177,7 @@ func (s *indexStore) installPreparedStructure(ctx context.Context, next *structu
 		s.mu.Unlock()
 		return false, nil
 	}
-	if err := s.copySpace.Resize(next.copyBudget, defaultTreeStorePolicy().maxBytes); err != nil {
+	if err := s.copySpace.ReserveCopy(next.copyPlan, defaultTreeStorePolicy().maxBytes); err != nil {
 		s.mu.Unlock()
 		next.close()
 		return false, err

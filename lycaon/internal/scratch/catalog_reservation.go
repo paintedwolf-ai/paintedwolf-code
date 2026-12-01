@@ -12,7 +12,9 @@ var ErrCatalogCapacity = fmt.Errorf("catalog working capacity unavailable: %w", 
 // such as a SQLite temporary database. Its owner caps the resource to the
 // reserved size before allowing any I/O that could extend it.
 type CatalogReservation struct {
-	bytes int64 // protected by privateBacking.mu
+	bytes  int64 // protected by privateBacking.mu
+	file   *backingFile
+	claims int64
 }
 
 func (r *CatalogReservation) Resize(size, limit int64) error {
@@ -42,7 +44,15 @@ func (r *CatalogReservation) ResizeFrom(size, limit int64, source *CatalogReserv
 	return nil
 }
 
-func (r *CatalogReservation) Close() { _ = r.Resize(0, 0) }
+func (r *CatalogReservation) Close() {
+	s := &privateBacking
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reserved -= r.bytes
+	r.bytes = 0
+	r.releaseClaimsLocked(s)
+	s.observeLocked(0)
+}
 
 type CatalogUsage struct {
 	Allocated, Reserved, Reusable int64
@@ -76,8 +86,8 @@ func (r *CatalogReservation) available(n int64) int64 {
 func (r *CatalogReservation) Take() *CatalogReservation {
 	privateBacking.mu.Lock()
 	defer privateBacking.mu.Unlock()
-	out := &CatalogReservation{bytes: r.bytes}
-	r.bytes = 0
+	out := &CatalogReservation{bytes: r.bytes, file: r.file, claims: r.claims}
+	r.bytes, r.file, r.claims = 0, nil, 0
 	return out
 }
 

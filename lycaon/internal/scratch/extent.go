@@ -14,6 +14,7 @@ type Extent struct {
 	mu      sync.RWMutex
 	store   *backingStore
 	backing *backingFile
+	domain  backingDomain
 	pages   []int64
 	size    int64
 	limit   int64

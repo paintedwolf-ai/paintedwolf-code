@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
@@ -44,6 +46,8 @@ func TestStressStructuralSpillConvergence(t *testing.T) {
 	const roots = 4
 	var stores [roots]*indexStore
 	var pins [roots]*GenerationPin
+	var partial [roots]*GenerationPin
+	var views [roots]*Navigation
 	structuralResidentBytes.Add(structuralResidentLimit)
 	defer structuralResidentBytes.Add(-structuralResidentLimit)
 	for i := range stores {
@@ -66,19 +70,35 @@ func TestStressStructuralSpillConvergence(t *testing.T) {
 		idx, observation, err := b.children(t.Context(), ".")
 		testutil.FailErr(t, "read delta base", err)
 		observation.Path, observation.Sequence, observation.FirstListed = ".", int64(seq), 1
+		observation.Complete = seq <= roots
+		if seq <= roots {
+			var rows []pagedview.RangeItem[TreeItem]
+			for _, name := range []string{"a.txt", "z.txt"} {
+				row, err := b.item(t.Context(), indexNode{path: name, name: name, regular: true})
+				testutil.FailErr(t, "prepare fixture row", err)
+				rows = append(rows, row)
+			}
+			testutil.FailErr(t, "seed ordered rows", idx.SetBatch(t.Context(), rows))
+			observation.Entries = len(rows)
+		}
 		testutil.FailErr(t, "save coverage", b.save(t.Context(), idx, observation))
 		next, err := s.prepareBoundedPublication(t.Context(), b, s.structure.id)
 		testutil.FailErr(t, "seal bounded partial", err)
 		testutil.FailErr(t, "size replacement", s.prepareCopyBudget(t.Context(), next))
 		installed, err := s.installPreparedStructure(t.Context(), next, s.structure.id)
 		testutil.FailErr(t, "install partial revision", err)
-		if !installed || next.complete {
+		if !installed || next.complete != observation.Complete {
 			t.Fatal("partial not installed")
 		}
 		b.close()
 		if pins[i] == nil {
 			pins[i], err = s.retainGeneration(0, true)
 			testutil.FailErr(t, "pin first revision", err)
+			views[i], err = pins[i].OpenNavigation(t.Context())
+			testutil.FailErr(t, "open stable view", err)
+		} else if partial[i] == nil {
+			partial[i], err = s.retainGeneration(0, true)
+			testutil.FailErr(t, "pin first incomplete revision", err)
 		}
 		peakSegments = max(peakSegments, len(next.segments))
 		if len(next.segments) >= structuralCompactionSegments {
@@ -95,15 +115,24 @@ func TestStressStructuralSpillConvergence(t *testing.T) {
 		}
 		if seq%1000 == 0 || seq == visits {
 			peakFD = max(peakFD, descriptors())
-			checkCoverage(t, pins[i].value, int64(i+1))
-			checkCoverage(t, s.structure, int64(seq))
+			checkCoverage(t, pins[i].value, int64(i+1), true)
+			checkCoverage(t, partial[i].value, int64(i+1+roots), false)
+			checkCoverage(t, s.structure, int64(seq), false)
+			entry, err := views[i].Entry(t.Context(), "z.txt")
+			testutil.FailErr(t, "read old full navigation", err)
+			if entry.IsDir {
+				t.Fatal("file row became directory")
+			}
 		}
 	}
 	for i, s := range stores {
+		testutil.FailErr(t, "close view before joining root drain", views[i].Close())
 		s.stores.trees = map[string]projectionStore{"test": s}
 		testutil.FailErr(t, "drain retained root", s.stores.Drain(t.Context()))
-		checkCoverage(t, pins[i].value, int64(i+1))
+		checkCoverage(t, pins[i].value, int64(i+1), true)
+		checkCoverage(t, partial[i].value, int64(i+1+roots), false)
 		pins[i].Release()
+		partial[i].Release()
 	}
 	u := scratch.CatalogWorkingSet()
 	end := descriptors()
@@ -113,11 +142,24 @@ func TestStressStructuralSpillConvergence(t *testing.T) {
 	t.Logf("%d revisions, peak %d segments, %d bytes, descriptors %d/%d/%d", visits, peakSegments, peakBytes, start, peakFD, end)
 }
 
-func checkCoverage(t *testing.T, g *structuralGeneration, sequence int64) {
+func checkCoverage(t *testing.T, g *structuralGeneration, sequence int64, complete bool) {
 	t.Helper()
 	d, ok, err := g.directories.Get(t.Context(), ".")
 	testutil.FailErr(t, "read retained coverage", err)
-	if !ok || d.observation.Complete || d.observation.Sequence != sequence {
+	if !ok || d.observation.Complete != complete || d.observation.Sequence != sequence {
 		t.Fatalf("coverage found=%v expected=%d got=%d complete=%v", ok, sequence, d.observation.Sequence, d.observation.Complete)
+	}
+	idx := pagedview.RangeIndex[TreeItem]{Store: g, Root: d.page}
+	rows, err := idx.ReadAfter(t.Context(), "", 2)
+	testutil.FailErr(t, "read ordered data from immutable graph", err)
+	var paths []string
+	for _, row := range rows {
+		paths = append(paths, row.Value.Path)
+		if row.BaselineFingerprint != TreeRowFingerprint(row.Value.Path, "file", false, false, "") {
+			t.Fatal("baseline changed across compaction")
+		}
+	}
+	if !slices.Equal(paths, []string{"a.txt", "z.txt"}) {
+		t.Fatal("ordering changed")
 	}
 }

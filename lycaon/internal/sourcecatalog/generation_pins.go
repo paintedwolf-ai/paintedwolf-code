@@ -153,6 +153,12 @@ func (p *GenerationPin) Release() {
 func (s *indexStore) installStructureLocked(next *structuralGeneration) {
 	previous := s.structure
 	s.structure = next
+	if previous != nil && previous.id != 0 && previous.id == s.pressureGeneration {
+		select {
+		case s.inventory.wake <- struct{}{}:
+		default:
+		}
+	}
 	if next.complete {
 		for _, segment := range next.segments {
 			segment.retain()

@@ -72,20 +72,21 @@ CREATE TRIGGER IF NOT EXISTS totals_update AFTER UPDATE OF regular,indexed,hidde
 
 // The persistent frontier supports partial queries and resumes interrupted discovery.
 type indexStore struct {
-	writer          writeAdmission
-	publicationGate chan struct{}
-	copyFreeze      chan struct{}
-	copySpace       scratch.CatalogReservation
-	structureFile   string
-	structure       *structuralGeneration
-	completed       *structuralGeneration
-	checkpoint      structuralCheckpoint
-	invalidation    observationInvalidation
-	stores          *TreeStores
-	inventory       inventoryWork
-	navigation      navigationResources
-	pins            generationPins
-	collapse        collapseCache
+	writer             writeAdmission
+	publicationGate    chan struct{}
+	copyFreeze         chan struct{}
+	pressureGeneration int64
+	copySpace          scratch.CatalogReservation
+	structureFile      string
+	structure          *structuralGeneration
+	completed          *structuralGeneration
+	checkpoint         structuralCheckpoint
+	invalidation       observationInvalidation
+	stores             *TreeStores
+	inventory          inventoryWork
+	navigation         navigationResources
+	pins               generationPins
+	collapse           collapseCache
 	storeCore
 	updatedPolicy        atomic.Pointer[walkPolicy]
 	observations         pagedview.Preparation[string, DirectoryObservation]

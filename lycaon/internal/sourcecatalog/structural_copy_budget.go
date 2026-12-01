@@ -13,20 +13,24 @@ import (
 // tail pages of a rolling segment writer, and the SQLite remap B-tree.
 func (g *structuralGeneration) initialCopyBudget() int64 {
 	var encoded, records int64
-	spilled := false
+	var extent *scratch.Extent
 	for _, segment := range g.segments {
 		b := segment.bytes
 		b.mu.RLock()
 		encoded += b.bytes
 		records += b.records
-		spilled = spilled || b.spill != nil
+		if b.spill != nil {
+			extent = b.spill
+		}
 		b.mu.RUnlock()
 	}
-	if !spilled {
+	g.copyPlan.Extent = extent
+	if extent == nil {
 		return 0
 	}
 	dest := encoded * 2
-	return dest + (1+dest/(structuralSegmentWriterTarget-maxStructuralSegmentEntry))*scratch.CatalogPageBytes + records*128 + 128<<10
+	g.copyPlan.Payload = dest + (1+dest/(structuralSegmentWriterTarget-maxStructuralSegmentEntry))*scratch.CatalogPageBytes
+	return g.copyPlan.Payload + records*128 + 128<<10
 }
 
 // A sizing traversal writes only the bounded remap table. Maximum-width
@@ -61,14 +65,16 @@ func measureStructuralCopy(ctx context.Context, g *structuralGeneration) (int64,
 	if _, err = copy.directory(ctx, g, g.directories.root, 0); err != nil {
 		return 0, err
 	}
-	return size.allocated + catalogPageRound(size.current) + w.budget.pages*w.budget.pageBytes, nil
+	g.copyPlan.Payload = size.allocated + catalogPageRound(size.current)
+	return g.copyPlan.Payload + w.budget.pages*w.budget.pageBytes, nil
 }
 
 // Most publications use the inexpensive bound. Only cost a traversal when
 // that bound alone would prevent the replacement from fitting.
 func (s *indexStore) prepareCopyBudget(ctx context.Context, g *structuralGeneration) error {
 	g.copyBudget = g.initialCopyBudget()
-	if s.copySpace.CanResize(g.copyBudget, defaultTreeStorePolicy().maxBytes) {
+	g.copyPlan.Total = g.copyBudget
+	if s.copySpace.FitsCopy(g.copyPlan, defaultTreeStorePolicy().maxBytes) {
 		return nil
 	}
 	precise, err := measureStructuralCopy(ctx, g)
@@ -76,7 +82,8 @@ func (s *indexStore) prepareCopyBudget(ctx context.Context, g *structuralGenerat
 		return err
 	}
 	g.copyBudget = precise
-	if !s.copySpace.CanResize(precise, defaultTreeStorePolicy().maxBytes) {
+	g.copyPlan.Total = precise
+	if !s.copySpace.FitsCopy(g.copyPlan, defaultTreeStorePolicy().maxBytes) {
 		var source int64
 		for _, seg := range g.segments {
 			b := seg.bytes

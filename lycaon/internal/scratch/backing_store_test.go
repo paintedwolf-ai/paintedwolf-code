@@ -3,7 +3,9 @@ package scratch
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
@@ -93,4 +95,85 @@ func TestWorkspaceReservationAndCatalogPagesShareCeiling(t *testing.T) {
 	remap.Close()
 	_, err = e.Write([]byte{1})
 	testutil.FailErr(t, "use released workspace capacity", err)
+}
+
+func TestCopyEscrowClaimsReusableArenaPages(t *testing.T) {
+	dir := t.TempDir()
+	base := CatalogWorkingSet()
+	limit := base.Allocated + base.Reserved + 2*CatalogPageBytes
+	open := func() *Extent {
+		e, err := NewCatalogExtent(dir, limit)
+		testutil.FailErr(t, "open extent", err)
+		t.Cleanup(func() { _ = e.Close() })
+		return e
+	}
+	old, source := open(), open()
+	_, err := old.Write([]byte{1})
+	testutil.FailErr(t, "create interior page", err)
+	_, err = source.Write([]byte{2})
+	testutil.FailErr(t, "hold later page", err)
+	testutil.FailErr(t, "release hole", old.Close())
+	var escrow CatalogReservation
+	t.Cleanup(escrow.Close)
+	plan := CatalogCopy{Extent: source, Payload: CatalogPageBytes, Total: CatalogPageBytes}
+	testutil.FailErr(t, "reserve copy within existing high-water", escrow.ReserveCopy(plan, limit))
+	intruder := open()
+	if _, err = intruder.Write([]byte{3}); !errors.Is(err, ErrCatalogCapacity) {
+		t.Fatalf("ordinary writer consumed escrow: %v", err)
+	}
+	dest, err := escrow.NewExtent(dir, limit)
+	testutil.FailErr(t, "open destination", err)
+	defer dest.Close()
+	_, err = dest.Write([]byte{4})
+	testutil.FailErr(t, "use reserved hole", err)
+	buf := make([]byte, 1)
+	_, err = source.ReadAt(buf, 0)
+	testutil.FailErr(t, "read unrelated source", err)
+	if buf[0] != 2 || CatalogWorkingSet().Allocated != limit-base.Reserved {
+		t.Fatal("source or high water changed")
+	}
+}
+
+type failedArenaWrite struct {
+	arenaIO
+	fail error
+}
+
+func (f failedArenaWrite) WriteAt(p []byte, off int64) (int, error) {
+	n, err := f.arenaIO.WriteAt(p[:1], off)
+	if err != nil {
+		return n, err
+	}
+	return n, f.fail
+}
+
+func TestFailedArenaAppendReturnsAllProvisionalPages(t *testing.T) {
+	for _, failure := range []error{nil, syscall.ENOSPC, syscall.EIO} {
+		e, err := NewCatalogExtent(t.TempDir(), 4*CatalogPageBytes)
+		testutil.FailErr(t, "open extent", err)
+		_, err = e.Write([]byte("previous"))
+		testutil.FailErr(t, "commit first record", err)
+		base := CatalogWorkingSet()
+		f := e.backing
+		native := f.file
+		f.file = failedArenaWrite{arenaIO: native, fail: failure}
+		_, err = e.Write(make([]byte, 2*CatalogPageBytes))
+		want := failure
+		if want == nil {
+			want = io.ErrShortWrite
+		}
+		if !errors.Is(err, want) || e.Size() != 8 || CatalogWorkingSet() != base {
+			t.Fatalf("failed append left changed state: size=%d err=%v usage=%+v", e.Size(), err, CatalogWorkingSet())
+		}
+		f.file = native
+		_, err = e.Write([]byte("-next"))
+		testutil.FailErr(t, "retry aborted append", err)
+		b := make([]byte, 13)
+		_, err = e.ReadAt(b, 0)
+		testutil.FailErr(t, "read committed payload", err)
+		if string(b) != "previous-next" {
+			t.Fatalf("unexpected payload %q", b)
+		}
+		testutil.FailErr(t, "close extent", e.Close())
+	}
 }

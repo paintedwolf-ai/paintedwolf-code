@@ -164,6 +164,7 @@ func (s *indexStore) runInventory(ctx context.Context) {
 		if err != nil {
 			slog.WarnContext(ctx, "Source inventory failed", "root", s.root.ID, "error", err)
 			if errors.Is(err, scratch.ErrCatalogCapacity) {
+				s.requestPressureCompaction(ctx)
 				// Source invalidation may make an unchanged oversized copy smaller.
 				retry.Stop()
 				wake = s.inventory.wake
