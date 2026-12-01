@@ -36,7 +36,9 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 	testutil.FailErr(t, "bind worker to child", q.SetChildSessionID(t.Context(), id, child.ID))
 	var providerCalls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		providerCalls.Add(1)
+		if r.Method == http.MethodPost {
+			providerCalls.Add(1)
+		}
 		http.Error(w, "fixture unavailable", http.StatusBadRequest)
 	}))
 	defer provider.Close()
