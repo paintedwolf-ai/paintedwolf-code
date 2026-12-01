@@ -119,3 +119,21 @@ func (s *Streams) Subscribe(person string) (func(), bool) {
 		}
 	}), true
 }
+
+// Dial charges the peak of a dual-stack dial, proxy handshake and socket
+// custody. Keeping the envelope until close includes idle transport pools.
+func (c *Controller) Dial(next func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		lease, ok := c.TryAcquire(Outbound, 4)
+		if !ok {
+			return nil, ErrCapacity
+		}
+		conn, err := next(ctx, network, address)
+		if err != nil {
+			lease.Release()
+			c.NoteError(err)
+			return nil, err
+		}
+		return &admittedConn{Conn: conn, lease: lease}, nil
+	}
+}

@@ -20,6 +20,7 @@ const (
 	Catalog
 	Child
 	Transient
+	Outbound
 	classCount
 )
 const (
@@ -31,7 +32,7 @@ const (
 	maxWaiters      = 128
 )
 
-var caps = [classCount]int{Backing: 8, Scan: 512, Watch: 4096, Socket: 128, Control: 1, Critical: CriticalSlots, Catalog: 1024, Child: 1024, Transient: 1024}
+var caps = [classCount]int{Backing: 8, Scan: 512, Watch: 4096, Socket: 128, Control: 1, Critical: CriticalSlots, Catalog: 1024, Child: 1024, Transient: 1024, Outbound: 512}
 var ErrCapacity = errors.New("engine capacity temporarily unavailable")
 
 type Snapshot struct {
