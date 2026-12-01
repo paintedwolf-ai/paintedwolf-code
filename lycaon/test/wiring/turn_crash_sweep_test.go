@@ -450,9 +450,6 @@ func checkProviderCompletionCut(t *testing.T, run crashRun, priorOutputs int, ma
 			}
 		}
 	}
-	if !markerDurable {
-		return
-	}
 	attempts := rowsOf(t, run.crashed, "turn_attempts")
 	if len(attempts) != 1 {
 		t.Fatalf("attempts at the cut = %d, want one", len(attempts))
@@ -462,17 +459,25 @@ func checkProviderCompletionCut(t *testing.T, run crashRun, priorOutputs int, ma
 		OutputID  string `json:"provider_completed_output_id"`
 	}
 	testutil.FailErr(t, "decode provider completion checkpoint", json.Unmarshal([]byte(attempts[0]["checkpoint_json"].(string)), &marker))
+	outputExists := slices.ContainsFunc(rowsOf(t, run.crashed, "model_outputs"), func(output map[string]any) bool {
+		return output["id"] == marker.OutputID
+	})
+	if !markerDurable {
+		if marker.OutputID != "" && !outputExists {
+			t.Fatal("the next provider completion marker survived a cut before its commit")
+		}
+		return
+	}
 	if marker.AttemptID != attempts[0]["id"] || marker.OutputID == "" {
 		t.Fatal("provider completion marker is missing at the output cut")
 	}
-	for _, output := range rowsOf(t, run.crashed, "model_outputs") {
-		if output["id"] == marker.OutputID {
-			t.Fatal("provider output already exists at the output cut")
-		}
+	if outputExists {
+		t.Fatal("provider output already exists at the output cut")
 	}
+	// TestOutputCrashBoundary covers recovery of a persisted prompt submission.
 	const reason = "The provider completed, but its output was not durably published."
 	for _, dump := range []storeDump{run.boot1, run.boot2} {
-		for _, table := range []string{"turns", "turn_attempts", "prompt_submissions"} {
+		for _, table := range []string{"turns", "turn_attempts"} {
 			rows := rowsOf(t, dump, table)
 			if len(rows) != 1 || rows[0]["status"] != "interrupted" || rows[0]["error"] != reason {
 				t.Errorf("%s did not record the provider-completed unpublished interruption", table)
