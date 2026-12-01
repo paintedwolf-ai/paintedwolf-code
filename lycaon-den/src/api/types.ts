@@ -12520,6 +12520,16 @@ export interface components {
             /** @description What a parked call waits on: the wait's stated reason, or the statement a parked command's program waits at (`sleep 30`, `wait %1`). Present only with state parked. */
             reason?: string;
         };
+        WorkerFindingDisposition: {
+            /** @description One-based position in the submitted findings array. */
+            submitted_row: number;
+            /** @enum {string} */
+            disposition: "accepted" | "equivalent" | "invalid";
+            /** @description One-based position in the full durable normalized findings array. */
+            retained_row?: number;
+            /** @enum {string} */
+            reason?: "missing_claim_text" | "equivalent_finding";
+        };
         WorkerCoverageGap: {
             /** @description Worker-local gap id; the host scopes it to the task. */
             id: string;
@@ -12577,6 +12587,7 @@ export interface components {
             reason?: string;
         };
         WorkerCompletionReport: {
+            readonly finding_dispositions?: components["schemas"]["WorkerFindingDisposition"][];
             coverage_gaps?: components["schemas"]["WorkerCoverageGap"][];
             coverage_review?: components["schemas"]["CoverageReview"];
             verification?: components["schemas"]["CitationVerification"];
@@ -33900,6 +33911,7 @@ export type ToolFeedback = components["schemas"]["ToolFeedback"];
 export type ToolResultUiVisibility = components["schemas"]["ToolResultUiVisibility"];
 export type WorkerDispatch = components["schemas"]["WorkerDispatch"];
 export type ToolCompletion = components["schemas"]["ToolCompletion"];
+export type WorkerFindingDisposition = components["schemas"]["WorkerFindingDisposition"];
 export type WorkerCoverageGap = components["schemas"]["WorkerCoverageGap"];
 export type CitationGroundingCitedEvidence = components["schemas"]["CitationGroundingCitedEvidence"];
 export type CoverageAssessment = components["schemas"]["CoverageAssessment"];
