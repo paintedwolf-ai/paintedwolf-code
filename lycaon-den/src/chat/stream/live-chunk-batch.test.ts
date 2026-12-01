@@ -45,6 +45,15 @@ describe("live chunk batching", () => {
     expect(f.apply).toHaveBeenCalledTimes(2);
   });
 
+  it("clears composing progress when a new snapshot arrives before paint", () => {
+    const f = fixture();
+    f.batch.push({ composing_tokens: 1 });
+    f.batch.push({ composing_tokens: 32 });
+    f.batch.push({ reset: true, token: "Accepted answer" });
+    f.paint();
+    expect(f.apply).toHaveBeenLastCalledWith({ reset: true, token: "Accepted answer" });
+  });
+
   it("flushes EOF text and drops aborted queued text", () => {
     const f = fixture();
     f.batch.push({ token: "a" });
