@@ -52,7 +52,7 @@ func TestStructuralCopyBudgetMeasuresReachabilityAtSixteenMiB(t *testing.T) {
 			if g.copyBudget >= g.encodedBytes || g.copyBudget < 3<<20 {
 				t.Fatalf("reachability budget %d for encoded %d", g.copyBudget, g.encodedBytes)
 			}
-			testutil.FailErr(t, "reserve measured copy", s.copySpace.Resize(g.copyBudget, treePolicy.maxBytes))
+			testutil.FailErr(t, "reserve measured copy", s.copySpace.ReserveCopy(g.copyPlan, treePolicy.maxBytes))
 			defer s.copySpace.Close()
 			s.structure = g
 			work, err := newStructuralCompaction(t.Context(), s, g)

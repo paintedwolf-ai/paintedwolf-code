@@ -94,6 +94,7 @@ func cloneStructuralGeneration(src *structuralGeneration, id int64) *structuralG
 		segments:            segments,
 		encodedBytes:        src.encodedBytes,
 		copyBudget:          src.copyBudget,
+		copyPlan:            src.copyPlan,
 		compactionDebtBytes: src.compactionDebtBytes,
 		verifiedEpoch:       src.verifiedEpoch,
 	}
@@ -223,7 +224,7 @@ func (s *indexStore) installAdoptedStructure(ctx context.Context, next *structur
 		next.close()
 		return false, nil
 	}
-	if err := s.copySpace.Resize(next.copyBudget, defaultTreeStorePolicy().maxBytes); err != nil {
+	if err := s.copySpace.ReserveCopy(next.copyPlan, defaultTreeStorePolicy().maxBytes); err != nil {
 		s.mu.Unlock()
 		next.close()
 		return false, err

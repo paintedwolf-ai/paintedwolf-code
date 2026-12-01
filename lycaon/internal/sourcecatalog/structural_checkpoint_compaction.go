@@ -227,7 +227,7 @@ func (w *structuralCompaction) close() {
 		if w.escrow != nil {
 			w.store.mu.Lock()
 			if !w.store.pins.drained && w.store.structure == w.borrowed && w.borrowed != nil {
-				_ = w.store.copySpace.ResizeFrom(w.borrowed.copyBudget, defaultTreeStorePolicy().maxBytes, w.escrow)
+				_ = w.store.copySpace.RestoreCopy(w.borrowed.copyPlan, defaultTreeStorePolicy().maxBytes, w.escrow)
 			}
 			w.store.mu.Unlock()
 			w.escrow.Close()

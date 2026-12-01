@@ -16,12 +16,13 @@ type backingDomain struct {
 	spool     bool
 }
 type backingFile struct {
-	domain backingDomain
-	file   *os.File
-	lease  *descriptors.Lease
-	refs   int
-	pages  int64
-	free   map[int64]struct{}
+	domain  backingDomain
+	file    *os.File
+	lease   *descriptors.Lease
+	refs    int
+	pages   int64
+	claimed int64
+	free    map[int64]struct{}
 }
 
 type backingStore struct {
@@ -80,7 +81,7 @@ func (s *backingStore) open(dir string, spool bool, limit int64) (*Extent, error
 		s.files[domain] = f
 	}
 	f.refs++
-	return &Extent{store: s, backing: f, limit: limit}, nil
+	return &Extent{store: s, backing: f, domain: domain, limit: limit}, nil
 }
 
 func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *CatalogReservation) ([]int64, error) {
@@ -89,7 +90,12 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *Cat
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	growth := max(0, n-int64(len(f.free)))
+	var claims int64
+	if escrow != nil && escrow.file == f {
+		claims = min(n, escrow.claims)
+	}
+	reuse := min(n, int64(len(f.free))-f.claimed+claims)
+	growth := n - reuse
 	cost := growth * backingPageBytes
 	transfer := escrow.available(cost)
 	if !f.domain.spool && cost-transfer > limit-s.catalogBytes-s.reserved {
@@ -98,8 +104,15 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *Cat
 		}
 		return nil, ErrCatalogCapacity
 	}
+	if claims > 0 {
+		escrow.claims -= claims
+		f.claimed -= claims
+	}
 	pages := make([]int64, 0, n)
 	for id := range f.free {
+		if int64(len(pages)) == reuse {
+			break
+		}
 		pages = append(pages, id)
 		delete(f.free, id)
 		if int64(len(pages)) == n {
@@ -124,6 +137,9 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *Cat
 func (s *backingStore) release(f *backingFile, pages []int64, closing bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.releaseLocked(f, pages, closing)
+}
+func (s *backingStore) releaseLocked(f *backingFile, pages []int64, closing bool) error {
 	if !f.domain.spool {
 		defer s.observeLocked(0)
 	}
@@ -133,7 +149,7 @@ func (s *backingStore) release(f *backingFile, pages []int64, closing bool) erro
 	if closing {
 		f.refs--
 	}
-	if f.refs == 0 {
+	if f.refs == 0 && f.claimed == 0 {
 		delete(s.files, f.domain)
 		if !f.domain.spool {
 			s.catalogBytes -= f.pages * backingPageBytes
@@ -144,7 +160,7 @@ func (s *backingStore) release(f *backingFile, pages []int64, closing bool) erro
 		return err
 	}
 	tail := f.pages
-	for tail > 0 {
+	for tail > 0 && f.pages-tail < int64(len(f.free))-f.claimed {
 		if _, ok := f.free[tail-1]; !ok {
 			break
 		}
