@@ -135,6 +135,11 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 		return nil, ClassifyStoreFailure(fmt.Errorf("initialize Home start store identity: %w", err))
 	}
 
+	if err := repairLegacyNoticeSearch(ctx, writer); err != nil {
+		_ = writer.Close()
+		return nil, ClassifyStoreFailure(fmt.Errorf("repair historical notice search: %w", err))
+	}
+
 	if created {
 		if err := os.Chmod(dbPath, defaultDBFileMode); err != nil { // #nosec G703 -- local SQLite store path
 			_ = writer.Close()
