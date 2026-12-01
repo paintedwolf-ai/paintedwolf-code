@@ -127,7 +127,8 @@ describe("ProjectRootSummary", () => {
     ["moved", { ...ROOT, path: "/moved", credential_screening_issue: "Different attachment" }],
   ] as const)("clears the old warning when the authoritative root is %s", async (_case, current) => {
     const cached = { ...ROOT, credential_screening_issue: "Old screening warning" };
-    render(() => <ProjectRootSummary projectId="p1" root={cached} roots={[cached]} client={summaryClient(current)}
+    const client = summaryClient(current);
+    render(() => <ProjectRootSummary projectId="p1" root={cached} roots={[cached]} client={client}
       onOpenFile={() => {}} onOpenChanges={() => {}} />);
     await waitFor(() => expect(screen.queryByText("Old screening warning")).toBeNull());
     expect(screen.queryByText("Different attachment")).toBeNull();
