@@ -93,20 +93,34 @@ func TestSedSharedArgumentInterpretationModes(t *testing.T) {
 }
 
 func TestPythonEffectModeUsesDeclaredAuthority(t *testing.T) {
-	for _, command := range []string{"python", "pytest"} {
-		spec := loadCatalogLookup().specs[command]
-		for _, readOnly := range []bool{false, true} {
-			want := "default"
-			if readOnly {
-				want = "read-only"
-			}
-			if mode, ok := SelectPythonMode(spec, readOnly); !ok || mode != want {
-				t.Errorf("%s readOnly=%t: got (%q, %t), want %q", command, readOnly, mode, ok, want)
-			}
+	for _, tc := range []struct {
+		words []string
+		want  BoundInvocation
+	}{
+		{[]string{"pytest", "-q", "tests/test_a.py"}, BoundInvocation{Command: "pytest", Mode: "default", ReadOnlyMode: "read-only"}},
+		{[]string{"markdown-it", "README.md"}, BoundInvocation{Command: "markdown-it", Mode: "default"}},
+	} {
+		if got, ok := Resolve(t.Context(), tc.words); !ok || got != tc.want {
+			t.Errorf("Resolve(%v) = (%+v, %t), want %+v", tc.words, got, ok, tc.want)
 		}
-		spec.Effects = []toolcontract.EffectRequirement{{Mode: "unexpected"}}
-		if mode, ok := SelectPythonMode(spec, true); ok || mode != "" {
-			t.Errorf("%s admitted undeclared read-only mode: (%q, %t)", command, mode, ok)
+	}
+	for _, command := range []string{"python", "python3"} {
+		if got, ok := Resolve(t.Context(), []string{command, "-c", "print(42)"}); ok {
+			t.Errorf("bare interpreter %s resolved to %+v", command, got)
+		}
+	}
+
+	spec := loadCatalogLookup().specs["pytest"]
+	if mode, ok := SelectPythonMode(spec, false); !ok || mode != "default" {
+		t.Errorf("pytest write-capable authority selected (%q, %t), want default", mode, ok)
+	}
+	if mode, ok := SelectPythonMode(spec, true); !ok || mode != "read-only" {
+		t.Errorf("pytest read-only authority selected (%q, %t), want read-only", mode, ok)
+	}
+	spec.Effects = []toolcontract.EffectRequirement{{Mode: "unexpected"}}
+	for _, readOnly := range []bool{false, true} {
+		if mode, ok := SelectPythonMode(spec, readOnly); ok || mode != "" {
+			t.Errorf("pytest readOnly=%t accepted undeclared mode (%q, %t)", readOnly, mode, ok)
 		}
 	}
 }

@@ -1,36 +1,25 @@
-package commandprogram_test
+package commandprogram
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestCatalogBinderPythonOperandBoundary(t *testing.T) {
 	t.Parallel()
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	if err != nil {
-		t.Fatalf("ReadOnlyLanguageV1: %v", err)
-	}
-	var spec toolcontract.CommandSpecification
-	for _, c := range catalog.Commands {
-		if c.Name == "python" {
-			spec = c
-			break
-		}
-	}
-	if spec.Name != "python" {
-		t.Fatal("python command missing from language catalog")
-	}
-
-	makeFields := func(words ...string) commandprogram.Fields {
-		out := make(commandprogram.Fields, len(words))
-		for i, w := range words {
-			out[i] = commandprogram.Field{Value: w}
-		}
-		return out
+	// Interpreter grammar is exercised through an explicit declaration.
+	spec := toolcontract.CommandSpecification{
+		Name:    "python",
+		Aliases: []string{"python3"},
+		Forms: []toolcontract.OptionForm{
+			{Spellings: []string{"-u"}},
+			{Spellings: []string{"-B"}},
+			{Spellings: []string{"-c"}, Arity: 1, ValueRole: "code"},
+			{Spellings: []string{"-m"}, Arity: 1, ValueRole: "module"},
+		},
 	}
 
 	cases := []struct {
@@ -68,7 +57,7 @@ func TestCatalogBinderPythonOperandBoundary(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			bound, err := (commandprogram.CatalogBinder{}).Bind(spec, makeFields(tc.argv...))
+			bound, err := (CatalogBinder{}).Bind(spec, argvFields(tc.argv...))
 			if err != nil {
 				t.Fatalf("Bind(%v): %v", tc.argv, err)
 			}
@@ -79,8 +68,37 @@ func TestCatalogBinderPythonOperandBoundary(t *testing.T) {
 		})
 	}
 
-	// Unknown option BEFORE operand boundary is still rejected.
-	if _, err := (commandprogram.CatalogBinder{}).Bind(spec, makeFields("python3", "--not-a-version-1-option")); err == nil {
-		t.Fatal("expected unsupported interpreter option before operand boundary to fail")
+	_, err := (CatalogBinder{}).Bind(spec, argvFields("python3", "--not-a-version-1-option"))
+	var argvErr *ArgvError
+	if !errors.As(err, &argvErr) || argvErr.Code != argvOptionUnsupported {
+		t.Fatalf("unsupported interpreter option returned %v", err)
+	}
+}
+
+func TestCatalogBinderManagedPythonOperands(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		argv       []string
+		want       []string
+		endOptions bool
+	}{
+		{
+			argv: []string{"pytest", "-q", "tests/test_a.py::test_a", "--tb=short"},
+			want: []string{"-q[]", "=tests/test_a.py::test_a", "--tb[short]"},
+		},
+		{
+			argv:       []string{"markdown-it", "-v", "--", "--literal.md"},
+			want:       []string{"-v[]", "=--literal.md"},
+			endOptions: true,
+		},
+	} {
+		spec := catalogCommand(t, tc.argv[0])
+		bound, err := (CatalogBinder{}).Bind(spec, argvFields(tc.argv...))
+		if err != nil {
+			t.Fatalf("Bind(%v): %v", tc.argv, err)
+		}
+		if got := boundShape(bound); !slices.Equal(got, tc.want) || bound.EndOfOptions != tc.endOptions {
+			t.Fatalf("Bind(%v) = %v with end of options %t, want %v with %t", tc.argv, got, bound.EndOfOptions, tc.want, tc.endOptions)
+		}
 	}
 }
