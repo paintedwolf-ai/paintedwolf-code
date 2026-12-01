@@ -72,6 +72,8 @@ class LaneRuleTests(unittest.TestCase):
             self.assertEqual(ci.profile_invocations(ci.lanes()["scripts"], "check"), [["scripts:coverage:changes"]])
             self.assertEqual(ci.profile_invocations(ci.lanes()["scripts"], "integration"),
                              [["test:runner", "--", "--every-suite"]])
+        self.refused(ci=lanes(knip=lane("den:knip:changes"),
+                              scripts=lane("scripts:coverage:changes", profiles=("check", "integration", "nightly"))), **gate)
         # A lane's own arguments would reach the replacement, which takes its own.
         self.refused(ci=lanes(knip=lane("den:knip:changes", arguments=["x"]), scripts=scripts), **gate)
 

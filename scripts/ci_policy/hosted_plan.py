@@ -148,11 +148,11 @@ def lanes():
                    for stage in expand(lane["targets"]))
     expected_fast = Counter(stage['name'] for stage in expand([FAST_GATE])
                             if stage['name'] != 'licenses:notices' and stage['name'] not in STATIC_STAGES)
-    # Hosted admission also measures changed Python lines against the PR base.
-    if "scripts:coverage:changes" in expected:
-        expected_fast["scripts:coverage:changes"] = 1
+    # Hosted PRs judge every base-relative check, including those the shorter local gate omits.
+    for name in CHANGE_GATES.keys() & expected.keys():
+        expected_fast.setdefault(name, 1)
     if fast != expected_fast:
-        raise ValueError(f"CI fast tier must run stages of {FAST_GATE} once each: {dict(fast)}")
+        raise ValueError(f"CI fast tier must run the required {FAST_GATE} stages and change gates once each: {dict(fast)}")
     expected_check = Counter(stage["name"] for stage in expand([GATE]))
     expected = Counter(stage["name"] for stage in stages_of([replacement[0] for name in expected_check.elements()
                                                              for replacement in CHANGE_GATES.get(name, [[name]])])

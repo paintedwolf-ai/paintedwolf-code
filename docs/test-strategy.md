@@ -305,9 +305,10 @@ join the permanent corpus.
 Agents write code and prompt copy fast. These checks shape it through
 feedback an agent meets while it works: a warning as something approaches
 its limit, then a stop for a change that leaves a touched artifact past it.
-Both gates enforce size budgets. `check` and the pull request enforce changed Go
-coverage, which measures a change against its base; exact-landing CI enforces
-changed frontend and script coverage.
+Pull requests and the merge queue both enforce size budgets. The pull request
+and the `check` profile measure changed Go, frontend, and script coverage against
+the change base. On the landing commit, the queue runs the selected frontend
+and script suites without measuring changed-line coverage.
 
 ### Size budgets
 
@@ -974,10 +975,11 @@ else. Otherwise the fast tier runs its other jobs side by side.
 whole-program dead-code analysis needs the whole tree and runs nightly.
 `ready-tests` splits repository contracts, affected short Go tests, and the
 integration-tagged tests of directly edited packages across four shards,
-balanced by measured package durations. `ready` runs size budgets and changed Go
-coverage first, plus the script suites and their changed coverage when a path
-under `scripts/`, `.github/` or `packaging/`, `Taskfile.yml` or `task` changed,
-then compiles the host, and cross-compiles it when Go source or modules changed.
+balanced by measured package durations. `ready` checks size budgets and changed
+Go coverage, builds the host, and cross-compiles it when Go inputs change.
+`runner` independently runs the script suites and measures changed Python lines
+when a path under `scripts/`, `.github/`, or `packaging/` changes, or when
+`Taskfile.yml` or `task` changes. An unscoped fast plan includes `runner`.
 `frontend` runs Den typecheck, lint, unused-export analysis, and the complete Den
 suite with its changed-coverage floor when a path under `lycaon-den/` or
 `docs/openapi/`, `CHANGELOG.md`, or a frontend runtime pin changed.
@@ -996,9 +998,10 @@ once against the checkout, sharing its compiler cache. It also checks the
 migration identities of every stable release tag; release CI adds the published
 preview releases it reads from GitHub.
 
-Each admission job retains the existing three-hour execution allowance. This is a
-conservative ceiling, not a measured duration; broad-change hosted timings are
-required before tightening it or claiming an admission latency improvement.
+The fast matrix allows 60 minutes of verification for `runner`, 90 for
+`frontend`, and 120 for `ready`, `ready-lint`, and each `ready-tests` shard.
+Each job's overall timeout adds 30 minutes to its verification budget for setup
+and reporting.
 
 The real Linux supervisor/native-privilege leg runs early in admission for Go
 or CI changes, preserving required credential, effect and revocation assertions.
