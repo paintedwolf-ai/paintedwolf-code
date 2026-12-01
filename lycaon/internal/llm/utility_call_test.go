@@ -32,7 +32,7 @@ func TestForegroundPreemptsBackgroundWithoutReleasingItsOwnLease(t *testing.T) {
 	}
 	lateRelease()
 	lanes.mu.Lock()
-	busy := lanes.lanes["local"].busy
+	busy := lanes.lanes["local"].active > 0
 	lanes.mu.Unlock()
 	if !busy {
 		t.Fatal("late synthesis released the foreground lease")

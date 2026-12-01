@@ -10240,6 +10240,8 @@ export interface components {
             requires_api_key: boolean;
             /** @description Names the credential chain this kind can authenticate with instead of a stored key (aws-sdk-chain, google-adc). Empty when a stored key is the only way in. Setting requires_api_key false on an instance of such a kind selects the ambient chain — there is no separate credential-mode field. */
             ambient_auth?: string;
+            /** @description Generation concurrency override. An omitted override uses the provider default. */
+            max_concurrent_requests?: number | null;
             /** @description True while this instance is trusted with detected credentials, so a request to it raises no secret card and sends the detected value unchanged. Transcript redaction, managed-secret references, and the credential vault are unaffected. The decision is bound to the resolved destination (kind, endpoint, endpoint style, ambient auth); changing any of those withdraws it. Omitted means false. */
             secret_screen_trusted?: boolean;
             /** @description Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT; the host omits unsupported kinds/instances from list projections. */
@@ -10597,6 +10599,8 @@ export interface components {
             api_key_env?: string;
             /** @description Whether this AI provider needs an API key. Omit to take the kind's default. */
             requires_api_key?: boolean;
+            /** @description Generation concurrency override. An omitted override uses the provider default. */
+            max_concurrent_requests?: number | null;
             /** @description True trusts the destination this instance resolves with detected credentials. */
             secret_screen_trusted?: boolean;
             /** @description Configured models. Omit so live discovery fills the list. */
@@ -10611,6 +10615,8 @@ export interface components {
             api_key_env?: string | null;
             /** @description Whether this AI provider needs an API key. Null inherits the provider kind default. */
             requires_api_key?: boolean | null;
+            /** @description Generation concurrency override. An omitted override uses the provider default. */
+            max_concurrent_requests?: number | null;
             /** @description True trusts the destination this update resolves with detected credentials; false withdraws it. Omit to keep the stored decision, which the host withdraws on its own when the update changes the destination. Null withdraws the stored trust decision. */
             secret_screen_trusted?: boolean | null;
             /** @description Configured model overrides. Null clears stored overrides so live discovery supplies available models. */

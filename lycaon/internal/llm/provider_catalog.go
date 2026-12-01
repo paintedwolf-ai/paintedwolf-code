@@ -20,6 +20,7 @@ import (
 
 // CatalogEntry is a live AI provider instance (from providers.local.yaml).
 type CatalogEntry struct {
+	MaxConcurrentRequests  *int
 	ID                     string
 	Kind                   string
 	Label                  string
@@ -262,6 +263,9 @@ func (c *ProviderCatalog) Reload() error {
 
 // resolveLocalEntry projects one stored instance onto its kind template.
 func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (CatalogEntry, error) {
+	if p.MaxConcurrentRequests != nil && *p.MaxConcurrentRequests < 1 {
+		return CatalogEntry{}, fmt.Errorf("max_concurrent_requests must be positive")
+	}
 	if IsIncludedProvider(p.ID) || IsIncludedProvider(p.Kind) {
 		included := IncludedProviderEntry()
 		if p.Kind == "" {
@@ -450,6 +454,7 @@ func catalogFromEntry(p ProviderEntry) CatalogEntry {
 		RequiresAPIKeyOverride:           p.RequiresAPIKey != nil,
 		AmbientAuth:                      p.AmbientAuth,
 		Models:                           modelinfo.CloneEntries(p.Models),
+		MaxConcurrentRequests:            p.MaxConcurrentRequests,
 		LocalFree:                        p.LocalFree,
 		SecretScreenTrust:                strings.TrimSpace(p.SecretScreenTrust),
 		SecretScreenTrustOperation:       strings.TrimSpace(p.SecretScreenTrustOperation),
