@@ -21,6 +21,10 @@ const (
 // OutputTruncatedOutcome carries structured details when a prompt turn ends on
 // an output token limit after recovery.
 type OutputTruncatedOutcome struct {
+	NoticeMessageID  string `json:"notice_message_id,omitempty"`
+	CompletionTokens int    `json:"completion_tokens,omitempty"`
+	NoCallsReleased  bool   `json:"no_calls_released,omitempty"`
+
 	ProviderID          string `json:"provider_id,omitempty"`
 	Model               string `json:"model,omitempty"`
 	FinishReason        string `json:"finish_reason,omitempty"`
