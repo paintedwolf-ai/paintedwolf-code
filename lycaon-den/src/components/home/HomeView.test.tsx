@@ -74,7 +74,7 @@ it("prepares the selected Home mode when the engine connects", async () => {
   expect(prepareHomeStart).not.toHaveBeenCalled();
   setConnected(true);
   await vi.waitFor(() => expect(prepareHomeStart).toHaveBeenCalledExactlyOnceWith({ mode: "agent" }, expect.any(AbortSignal)));
-  const signal = prepareHomeStart.mock.calls[0][1] as AbortSignal;
+  const signal = prepareHomeStart.mock.calls.at(0)?.[1] as AbortSignal;
   setConnected(false);
   await vi.waitFor(() => expect(signal.aborted).toBe(true));
 });
