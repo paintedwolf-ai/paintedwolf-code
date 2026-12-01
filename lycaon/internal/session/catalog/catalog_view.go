@@ -74,7 +74,7 @@ func unavailableProjectView(err error) *catalogview.View {
 }
 
 func (m *Service) withProjectOARConfig(ctx context.Context, projectID string, view *catalogview.View) *catalogview.View {
-	if m == nil || view == nil || view.Rules == nil || m.projects == nil {
+	if m == nil || view == nil || view.Rules == nil || m.projects == nil || projectID == "" {
 		return view
 	}
 	p, err := m.projects.Get(ctx, projectID)
