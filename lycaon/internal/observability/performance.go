@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"log/slog"
-	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
