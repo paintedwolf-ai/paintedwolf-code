@@ -69,6 +69,7 @@ type Controller struct {
 	healthyHeadroom int
 	spillHealthy    int
 	changed         chan struct{}
+	blocked         int
 	waiters         int
 }
 
@@ -77,7 +78,7 @@ var process = sync.OnceValue(func() *Controller { return newController(nativeSam
 func Process() *Controller { return process() }
 
 func newController(observe func() observation, now func() time.Time) *Controller {
-	return &Controller{observe: observe, now: now, confirm: confirmOpen, known: make(map[uintptr]*Lease), changed: make(chan struct{})}
+	return &Controller{observe: observe, now: now, confirm: confirmOpen, known: make(map[uintptr]*Lease)}
 }
 
 func (c *Controller) refreshLocked() {
@@ -212,8 +213,33 @@ func (c *Controller) tryLocked(class Class, slots int) (*Lease, bool) {
 func (c *Controller) returnLocked(class Class, n int) {
 	c.state.ByClass[class] -= n
 	c.state.Reserved -= n
-	close(c.changed)
-	c.changed = make(chan struct{})
+	if c.changed != nil {
+		close(c.changed)
+		c.changed = nil
+	}
+}
+
+// waitLocked gives the notification the lifetime of the callers waiting for it.
+// It returns with the controller lock reacquired.
+func (c *Controller) waitLocked(ctx context.Context) {
+	if c.changed == nil {
+		c.changed = make(chan struct{})
+	}
+	changed := c.changed
+	c.blocked++
+	c.mu.Unlock()
+	timer := time.NewTimer(sampleInterval)
+	select {
+	case <-ctx.Done():
+	case <-changed:
+	case <-timer.C:
+	}
+	timer.Stop()
+	c.mu.Lock()
+	c.blocked--
+	if c.blocked == 0 {
+		c.changed = nil
+	}
 }
 
 func (c *Controller) TryAcquire(class Class, slots int) (*Lease, bool) {
@@ -240,16 +266,7 @@ func (c *Controller) Acquire(ctx context.Context, class Class, slots int) (*Leas
 		if lease, ok := c.tryLocked(class, slots); ok {
 			return lease, nil
 		}
-		changed := c.changed
-		c.mu.Unlock()
-		timer := time.NewTimer(sampleInterval)
-		select {
-		case <-ctx.Done():
-		case <-changed:
-		case <-timer.C:
-		}
-		timer.Stop()
-		c.mu.Lock()
+		c.waitLocked(ctx)
 	}
 }
 

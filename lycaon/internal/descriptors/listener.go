@@ -5,7 +5,6 @@ import (
 	"net"
 	"sync"
 	"syscall"
-	"time"
 )
 
 type listener struct {
@@ -74,25 +73,20 @@ func (l *listener) Accept() (net.Conn, error) {
 		if !ok {
 			lease, ok = c.tryLocked(Control, 1)
 		}
-		changed := c.changed
+		if !ok {
+			c.waitLocked(l.ctx)
+			c.mu.Unlock()
+			continue
+		}
 		c.mu.Unlock()
-		if ok {
-			conn, err := l.Listener.Accept()
-			if err != nil {
-				lease.Release()
-				c.NoteError(err)
-				return nil, err
-			}
-			attachSocket(lease, conn)
-			return &admittedConn{Conn: conn, lease: lease}, nil
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			lease.Release()
+			c.NoteError(err)
+			return nil, err
 		}
-		timer := time.NewTimer(sampleInterval)
-		select {
-		case <-l.ctx.Done():
-		case <-changed:
-		case <-timer.C:
-		}
-		timer.Stop()
+		attachSocket(lease, conn)
+		return &admittedConn{Conn: conn, lease: lease}, nil
 	}
 }
 

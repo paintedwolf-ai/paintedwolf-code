@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -196,4 +197,51 @@ func TestOptionalWatchesYieldRoomForCatalog(t *testing.T) {
 	}
 	catalog.Release()
 	watch.Release()
+}
+
+func TestUncontendedReleaseAndCanceledWaitEndWithTheirOwner(t *testing.T) {
+	c := newController(func() observation { return observation{limit: 256, count: 6, ok: true} }, time.Now)
+	synctest.Test(t, func(t *testing.T) {
+		l, ok := c.TryAcquire(Backing, 8)
+		if !ok {
+			t.Fatal("could not acquire backing capacity")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { _, err := c.Acquire(ctx, Backing, 1); done <- err }()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		if c.changed != nil {
+			t.Fatal("canceled waiter retained notification")
+		}
+		l.Release()
+	})
+	l, ok := c.TryAcquire(Backing, 1)
+	if !ok {
+		t.Fatal("subsequent native owner could not acquire")
+	}
+	l.Release()
+}
+
+func TestBlockedAdmissionWakesOnRelease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newController(func() observation { return observation{limit: 256, count: 6, ok: true} }, time.Now)
+		l, _ := c.TryAcquire(Backing, 8)
+		done := make(chan *Lease, 1)
+		go func() { next, _ := c.Acquire(t.Context(), Backing, 1); done <- next }()
+		synctest.Wait()
+		started := time.Now()
+		l.Release()
+		next := <-done
+		if next == nil || !time.Now().Equal(started) {
+			t.Fatal("waiter missed immediate release")
+		}
+		next.Release()
+		if c.changed != nil || c.Snapshot().Reserved != 0 {
+			t.Fatal("notification or lease survived its caller")
+		}
+	})
 }
