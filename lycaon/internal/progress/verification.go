@@ -1,8 +1,15 @@
 package progress
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
+	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // VerificationObjective is declared before any check may satisfy it. An item ID
@@ -25,16 +32,18 @@ type VerificationArtifact struct {
 // Selector names the specific transition or suite. For page_count it is empty;
 // page count requires structural measurement. An exit expectation is explicit.
 type VerificationPredicate struct {
-	Kind     string `json:"kind"`
-	Selector string `json:"selector,omitempty"`
-	Expected string `json:"expected,omitempty"`
-	Minimum  int    `json:"minimum,omitempty"`
-	Maximum  int    `json:"maximum,omitempty"`
+	ActionSelector string `json:"action_selector,omitempty"`
+	Kind           string `json:"kind"`
+	Selector       string `json:"selector,omitempty"`
+	Expected       string `json:"expected,omitempty"`
+	Minimum        int    `json:"minimum,omitempty"`
+	Maximum        int    `json:"maximum,omitempty"`
 }
 
 // VerificationObservation is produced by a host-owned adapter. Caller prose
 // and command stdout cannot supply a structural measure or browser assertion.
 type VerificationObservation struct {
+	Mismatch  bool                  `json:"mismatch,omitempty"`
 	ReceiptID string                `json:"receipt_id"`
 	Objective VerificationObjective `json:"objective"`
 	Method    string                `json:"method"`
@@ -105,27 +114,133 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 		}
 		passed = observed.Count >= o.Predicate.Minimum && observed.Count <= o.Predicate.Maximum
 	case "transition":
-		if observed.Method != "browser_transition" || observed.Observed == "" {
+		if observed.Method != "browser_transition" || (!observed.Mismatch && observed.Observed == "") {
 			d.Reason = "no_transition_observed"
 			return d
 		}
-		passed = observed.Observed == o.Predicate.Expected
+		passed = !observed.Mismatch && observed.Observed == o.Predicate.Expected
 	case "suite":
 		if observed.Method != "test_suite" || observed.Count < 1 {
 			d.Reason = "no_tests_executed"
 			return d
 		}
-		passed = observed.Observed == o.Predicate.Expected
+		passed = !observed.Mismatch && observed.Observed == o.Predicate.Expected
 	case "exit_status":
 		if observed.Method != "child_exit" || observed.Observed == "" {
 			d.Reason = "no_child_exit_status"
 			return d
 		}
-		passed = observed.Observed == o.Predicate.Expected
+		passed = !observed.Mismatch && observed.Observed == o.Predicate.Expected
 	}
 	d.Status = "failed"
 	if passed {
 		d.Status = "verified"
 	}
 	return d
+}
+
+// ObjectiveSpec contains only caller-declared subject and expectation.
+type ObjectiveSpec struct {
+	Artifact  VerificationArtifact  `json:"artifact"`
+	Predicate VerificationPredicate `json:"predicate"`
+}
+
+type VerificationRecord struct {
+	Objective VerificationObjective `json:"objective"`
+	Decision  VerificationDecision  `json:"decision"`
+	History   []VerificationAttempt `json:"history,omitempty"`
+}
+
+type VerificationAttempt struct {
+	Observation VerificationObservation `json:"observation"`
+	Decision    VerificationDecision    `json:"decision"`
+}
+
+func decodeObjective(v any) (*ObjectiveSpec, error) {
+	if v == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var spec ObjectiveSpec
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&spec); err != nil {
+		return nil, fmt.Errorf("objective: %w", err)
+	}
+	return &spec, nil
+}
+
+func equalRows(a, b []Row) bool {
+	return slices.EqualFunc(a, b, func(x, y Row) bool {
+		return x.ID == y.ID && x.State == y.State && x.Label == y.Label && reflect.DeepEqual(x.Verification, y.Verification)
+	})
+}
+
+func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit *rowEditOutcome) error {
+	declarations := make(map[string]*ObjectiveSpec)
+	for i, r := range m.Replace {
+		declarations[edit.addedIDs[i]] = r.Objective
+	}
+	for i, r := range m.Add {
+		declarations[edit.addedIDs[i]] = r.Objective
+	}
+	for _, r := range m.Update {
+		declarations[r.ID] = r.Objective
+	}
+	found := false
+	for i := range edit.rows {
+		row := &edit.rows[i]
+		if spec := declarations[row.ID]; spec != nil {
+			objective := VerificationObjective{SessionID: session, TurnID: opts.TurnID, ItemID: row.ID, Artifact: spec.Artifact, Predicate: spec.Predicate}
+			if err := objective.Validate(); err != nil {
+				return err
+			}
+			if row.Verification != nil && row.Verification.Objective != objective {
+				return errors.New("verification objective already bound; create a new objective for a changed subject")
+			}
+			if row.Verification == nil {
+				row.Verification = &VerificationRecord{Objective: objective, Decision: VerificationDecision{Status: "unverified", Reason: "awaiting_receipt"}}
+			}
+		}
+		if observed := opts.Observation; observed != nil && observed.Objective.ItemID == row.ID {
+			if row.Verification == nil || observed.Objective != row.Verification.Objective || observed.ReceiptID == "" {
+				return errors.New("verification receipt does not match the scoped objective")
+			}
+			found = true
+			prior := row.Verification
+			decision := prior.Objective.Evaluate(opts.CurrentArtifact, *observed)
+			duplicate := false
+			for _, h := range prior.History {
+				if h.Observation.ReceiptID == observed.ReceiptID {
+					if h.Observation != *observed {
+						return errors.New("conflicting verification receipt")
+					}
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				next := *prior
+				next.History = append(slices.Clone(prior.History), VerificationAttempt{Observation: *observed, Decision: decision})
+				if decision.Status != "unverified" && decision.Status != "skipped" || prior.Decision.Status != "failed" {
+					next.Decision = decision
+				}
+				row.Verification = &next
+			}
+		}
+	}
+	if opts.Observation != nil && !found {
+		return errors.New("verification item unavailable")
+	}
+	return nil
+}
+
+func (v *VerificationRecord) summary() *api.ProgressVerification {
+	if v == nil {
+		return nil
+	}
+	return &api.ProgressVerification{Status: v.Decision.Status, Reason: v.Decision.Reason, ReceiptID: v.Decision.ReceiptID, Subject: v.Objective.Artifact.Identity, Version: v.Objective.Artifact.Version, Assertion: v.Objective.Predicate.Kind}
 }

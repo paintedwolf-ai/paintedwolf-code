@@ -3,6 +3,7 @@ package page
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/progress"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/browser"
@@ -14,7 +15,7 @@ import (
 
 // ActHandler builds the page_act handler. With record, the drive is also recorded as a
 // timeline the model perceives as its contact sheet.
-func ActHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHandler {
+func ActHandler(pages *pagesession.Registry, live LivePreview, objectives ...progress.Store) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parsePageActArgs(args)
 		if err != nil {
@@ -39,6 +40,13 @@ func ActHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHandler
 				live.PublishAction(ctx, tctx.Identity.SessionID, in.ID, act, raw)
 			}
 		}
+		var objective *pageTransition
+		if id, _ := args["objective_id"].(string); id != "" {
+			objective, err = prepareTransition(ctx, objectives, tctx, entry, id, in.Actions)
+			if err != nil {
+				return "", err
+			}
+		}
 		result := pageActResult{ID: in.ID}
 		if in.Record != nil {
 			rec, err := entry.Held.Record(ctx, in.Actions, *in.Record, onAction)
@@ -60,6 +68,12 @@ func ActHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHandler
 				return "", mapBrowserReject(err)
 			}
 			result.ActionResults, result.PageEvidence, result.RoutesActive = report.Results, report.Evidence, report.RoutesActive
+		}
+		if objective != nil {
+			result.Verification, err = objective.finish(ctx)
+			if err != nil {
+				return "", err
+			}
 		}
 		result.LivePages = pages.List(tctx.Identity.SessionID)
 		payload, _ := surveyjson.Marshal(result)

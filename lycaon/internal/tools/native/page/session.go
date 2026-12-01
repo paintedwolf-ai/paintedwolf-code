@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -65,17 +66,19 @@ type pageCloseArgs struct {
 
 // OpenResult is the page_open tool payload.
 type OpenResult struct {
-	ID           string   `json:"id"`
-	FinalURL     string   `json:"final_url,omitempty"`
-	RoutesActive int      `json:"routes_active,omitempty"`
-	LivePages    []string `json:"live_pages"`
-	MaxPages     int      `json:"max_pages"`
+	DocumentVersion string   `json:"document_version,omitempty"`
+	ID              string   `json:"id"`
+	FinalURL        string   `json:"final_url,omitempty"`
+	RoutesActive    int      `json:"routes_active,omitempty"`
+	LivePages       []string `json:"live_pages"`
+	MaxPages        int      `json:"max_pages"`
 }
 
 // pageActResult reports each action and what the page did while they ran.
 type pageActResult struct {
-	ID            string            `json:"id"`
-	ActionResults []json.RawMessage `json:"action_results,omitempty"`
+	Verification  *progress.VerificationDecision `json:"verification,omitempty"`
+	ID            string                         `json:"id"`
+	ActionResults []json.RawMessage              `json:"action_results,omitempty"`
 	browser.PageEvidence
 	RoutesActive int                     `json:"routes_active,omitempty"`
 	Timeline     *timelinearchive.Report `json:"timeline,omitempty"`
@@ -161,7 +164,7 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 			})
 		}
 		payload, _ := surveyjson.Marshal(OpenResult{
-			ID: entry.ID, FinalURL: entry.TargetURL, RoutesActive: len(in.Routes),
+			ID: entry.ID, DocumentVersion: documentVersion(ctx, entry), FinalURL: entry.TargetURL, RoutesActive: len(in.Routes),
 			LivePages: pages.List(tctx.Identity.SessionID), MaxPages: pages.MaxPages(),
 		})
 		return string(payload), nil

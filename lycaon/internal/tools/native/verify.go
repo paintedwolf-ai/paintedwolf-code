@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/progress"
 	"maps"
 	"strings"
 
@@ -13,11 +14,17 @@ import (
 
 // VerifyTool runs the selected project check through the command program runtime.
 type VerifyTool struct {
+	Progress        progress.Store
+	RootSession     func(context.Context, string) string
+	Inputs          ExecutionRevisions
 	Programs        *command.ProgramRuntime
 	DeclaredCommand command.DeclaredVerifyCommand
 }
 
 func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+	if item, ok := args["objective_id"].(string); ok && item != "" {
+		return t.verifyObjective(ctx, item, args, tc)
+	}
 	declared := ""
 	if t.DeclaredCommand != nil {
 		declared = strings.TrimSpace(t.DeclaredCommand(tc.ActiveRootPath()))

@@ -2918,6 +2918,7 @@ CREATE TABLE IF NOT EXISTS session_progress_items (
     ord INTEGER NOT NULL CHECK (ord >= 0),
     state TEXT NOT NULL CHECK (state IN ('pending', 'done', 'na', 'optional')),
     label TEXT NOT NULL CHECK (length(trim(label)) > 0 AND length(label) <= 8000),
+    verification_json TEXT NOT NULL DEFAULT '' CHECK (verification_json = '' OR json_valid(verification_json)),
     PRIMARY KEY (session_id, item_id),
     UNIQUE (session_id, ord)
 ) STRICT, WITHOUT ROWID;
