@@ -2,6 +2,7 @@ package sourcecatalog
 
 import (
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -36,4 +37,32 @@ func TestRetiringBindingIsScopedToAttachment(t *testing.T) {
 	if replacement == first {
 		t.Fatal("old incarnation reused")
 	}
+}
+
+func TestRetiringBindingLetsSharedProjectRunDuringWriterDrain(t *testing.T) {
+	c := New().Trees
+	c.treeDir = t.TempDir()
+	root := Root{ID: "shared", Path: t.TempDir()}
+	a, err := c.indexStore(t.Context(), "A", root)
+	testutil.FailErr(t, "open A", err)
+	releaseWriter, err := a.writer.Write(t.Context(), a.writable)
+	testutil.FailErr(t, "admit writer A", err)
+	finishWriter := sync.OnceFunc(releaseWriter)
+	defer finishWriter()
+	done := make(chan error, 1)
+	go func() {
+		resume, err := c.FenceBindings(t.Context(), "A", []string{root.Path})
+		if err == nil {
+			resume()
+		}
+		done <- err
+	}()
+	testutil.WaitFor(t, "departing binding is fenced", func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.retired })
+	b, err := c.indexStore(t.Context(), "B", root)
+	testutil.FailErr(t, "open B while A still draining", err)
+	pin, err := b.retainGeneration(0, true)
+	testutil.FailErr(t, "pin B while A still draining", err)
+	pin.Release()
+	finishWriter()
+	testutil.FailErr(t, "finish writer drain", <-done)
 }

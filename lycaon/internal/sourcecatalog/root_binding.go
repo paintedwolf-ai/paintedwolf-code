@@ -2,6 +2,7 @@ package sourcecatalog
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 )
@@ -25,11 +26,9 @@ func (c *TreeStores) FenceBindings(ctx context.Context, project string, paths []
 	for key := range keys {
 		c.fenced[key]++
 	}
-	var err error
+	var drains []rootRetirement
 	for key := range keys {
-		if err = c.retireRootStores(ctx, key.project, key.path); err != nil {
-			break
-		}
+		drains = append(drains, c.beginRootRetirement(key.project, key.path))
 	}
 	c.treeLifecycle.Unlock()
 	release := sync.OnceFunc(func() {
@@ -50,6 +49,10 @@ func (c *TreeStores) FenceBindings(ctx context.Context, project string, paths []
 			}
 		}
 	})
+	var err error
+	for _, drain := range drains {
+		err = errors.Join(err, drain.finish(ctx))
+	}
 	if err != nil {
 		release()
 		return nil, err

@@ -192,12 +192,12 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	c.treeLifecycle.Lock()
 	defer c.treeLifecycle.Unlock()
 
-	return c.retireRootStores(ctx, "", rootPath)
+	return c.beginRootRetirement("", rootPath).finish(ctx)
 }
 
-// retireRootStores runs with the tree lifecycle locked. Physical checkpoint
+// beginRootRetirement runs with the tree lifecycle locked. Physical checkpoint
 // files are shared by projects and are removed only by last-root retirement.
-func (c *TreeStores) retireRootStores(ctx context.Context, projectID, rootPath string) error {
+func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirement {
 
 	var pending []<-chan struct{}
 	var files []string
@@ -254,8 +254,18 @@ func (c *TreeStores) retireRootStores(ctx context.Context, projectID, rootPath s
 		}
 	}
 	c.mu.Unlock()
+	return rootRetirement{pending: pending, files: files, stores: retiredStores}
+}
+
+type rootRetirement struct {
+	pending []<-chan struct{}
+	files   []string
+	stores  []projectionStore
+}
+
+func (r rootRetirement) finish(ctx context.Context) error {
 	var cancelErr error
-	for _, done := range pending {
+	for _, done := range r.pending {
 		if cancelErr == nil {
 			select {
 			case <-ctx.Done():
@@ -268,13 +278,13 @@ func (c *TreeStores) retireRootStores(ctx context.Context, projectID, rootPath s
 	}
 	// Retirement cannot be rolled back. Preserve context values while joining
 	// writers even when the initiating request has been canceled.
-	releaseWriters := lockProjectionWriters(context.WithoutCancel(ctx), retiredStores)
+	releaseWriters := lockProjectionWriters(context.WithoutCancel(ctx), r.stores)
 	defer releaseWriters()
 	if cancelErr != nil {
 		return cancelErr
 	}
 	var errs []error
-	for _, file := range files {
+	for _, file := range r.files {
 		if err := removeTreeStore(file); err != nil {
 			errs = append(errs, err)
 		}
