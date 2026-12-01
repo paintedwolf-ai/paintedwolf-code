@@ -1,7 +1,6 @@
 tags: [process]
 description: >-
-  Run Python in the bundled WASI runtime with the standard library and fixed packages.
-  Subprocess creation is unavailable.
+  Run scripts and process data with bundled Python. Includes the standard library and fixed packages. No subprocesses.
 schema:
   type: object
   properties:
