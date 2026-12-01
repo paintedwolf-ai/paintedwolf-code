@@ -183,7 +183,8 @@ jobs:
           PW_WEA_COVERAGE_STATE: ${{ runner.temp }}/wea-coverage
         run: python3 scripts/coverage_changes.py python --prepare-native-wea
 
-      # Fast uses Knip with a comparison and runs offline on Linux. Check is online, and integration omits the Knip comparison.
+      # Fast compares Knip findings offline on Linux. Check runs online.
+      # Integration omits the Knip comparison.
       - name: Cache Den comparison dependencies before offline verification
         if: matrix.lane == 'frontend' && inputs.profile == 'fast' && runner.os == 'Linux'
         run: python3 scripts/arch_lint_changes.py --prepare-den-base
