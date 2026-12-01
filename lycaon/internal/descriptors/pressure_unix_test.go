@@ -117,9 +117,9 @@ func runConstrained(t *testing.T) {
 		}
 		opens = append(opens, f)
 	}
-	real, ok := Measure()
-	if !ok || real > 128-margin {
-		t.Fatalf("protected opens have no headroom: %d", real)
+	sample := ObserveNative()
+	if !sample.Available || sample.Count > 128-margin {
+		t.Fatalf("protected opens have no headroom: %d", sample.Count)
 	}
 	for _, f := range opens {
 		f.Close()
@@ -144,5 +144,5 @@ func runConstrained(t *testing.T) {
 	for _, f := range external {
 		f.Close()
 	}
-	t.Logf("soft/hard=128 baseline=%d ordinary=%d slots-reserved=%d actual-critical-peak=%d", before.Measured, len(held), initial.Reserved, real)
+	t.Logf("soft/hard=128 baseline=%d ordinary=%d slots-reserved=%d actual-critical-peak=%d", before.Measured, len(held), initial.Reserved, sample.Count)
 }

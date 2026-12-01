@@ -23,7 +23,7 @@ func TestReservationsAndNativeSlots(t *testing.T) {
 		l.Attach(fd)
 		obs.ids[fd] = struct{}{}
 	}
-	obs.count += 50
+	obs.Count += 50
 	clock = clock.Add(sampleInterval)
 	got := c.Snapshot()
 	if got.Measured != 63 || got.Identified != 50 || got.Unmanaged != 13 {
@@ -141,12 +141,12 @@ func TestPolicyPressureDoesNotImplyNativeShortage(t *testing.T) {
 	}
 	obs.limit = 128
 	obs.nativeSoft = 128
-	obs.count = 116
+	obs.Count = 116
 	clock = clock.Add(sampleInterval)
 	if !c.Snapshot().NearLimit {
 		t.Fatal("missed near-native ceiling")
 	}
-	obs.count = 16
+	obs.Count = 16
 	clock = clock.Add(sampleInterval)
 	if !c.Snapshot().NearLimit {
 		t.Fatal("single successful sample cleared the edge")
@@ -254,7 +254,7 @@ func TestOpaqueWatchHandoffAccountsForRetiringNativeHandles(t *testing.T) {
 	if !ok {
 		t.Fatal("native watch unavailable")
 	}
-	obs.count += 22
+	obs.Count += 22
 	watch.Release()
 	next, ok := c.TryAcquire(Scan, 186)
 	if ok {
