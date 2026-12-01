@@ -36,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // countingListener wraps a net.Listener and counts raw TCP accepts so denied
@@ -360,24 +361,11 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 			if out := invoke(`print(open("public-alias.txt").read())`, "cat public-alias.txt"); !strings.Contains(out, "PARITY_SOURCE") {
 				t.Fatalf("read-only authorized alias failed: %s", out)
 			}
-			if out := invoke(`import os; print(sorted(os.listdir("public")))`, "ls public"); !strings.Contains(out, "source.txt") {
-				t.Fatalf("read-only permitted folder listing failed: %s", out)
-			}
-			out := invoke(`import os; print(sorted(os.listdir(".")))`, "ls")
-			if entry == "python" {
-				if !strings.Contains(out, "source.txt") || strings.Contains(out, "private.txt") {
-					t.Fatalf("read-only Python root listing did not preserve path visibility: %s", out)
-				}
-			} else {
-				var listing struct {
-					Stdout   string `json:"stdout"`
-					StopCode string `json:"stop_code"`
-				}
-				testutil.FailErr(t, "decode mixed-root command listing", json.Unmarshal([]byte(out), &listing))
-				if listing.StopCode != "SURVEY_PATH_ESCAPE" || listing.Stdout != "" {
-					t.Fatalf("read-only command must refuse a mixed-root listing before delivery: %s", out)
-				}
-			}
+			folder := invoke(`import os; print("\n".join(sorted(os.listdir("public"))))`, "ls public")
+			requireInstalledReadOnlyListing(t, entry, folder, "source.txt\n")
+			root := invoke(`import os; print("\n".join(sorted(os.listdir("."))))`, "ls")
+			// Scoped listings omit the excluded target and its alias.
+			requireInstalledReadOnlyListing(t, entry, root, "public\npublic-alias.txt\nsource.txt\n")
 			for _, name := range []string{"private.txt", "alias.txt"} {
 				if out := invoke(`print(open("`+name+`").read())`, "cat "+name); strings.Contains(out, "PRIVATE_SOURCE") {
 					t.Fatalf("denied path %s leaked its contents: %s", name, out)
@@ -390,6 +378,24 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 				t.Fatalf("read-only write changed the workspace: %v", err)
 			}
 		})
+	}
+}
+
+func requireInstalledReadOnlyListing(t *testing.T, entry, out, want string) {
+	t.Helper()
+	if entry == "python" {
+		var listing portablepython.ToolResponse
+		testutil.FailErr(t, "decode Python listing", json.Unmarshal([]byte(out), &listing))
+		stderr := strings.TrimPrefix(listing.Stderr, "Could not find platform dependent libraries <exec_prefix>\n")
+		if !listing.CleanCompletion || listing.ExitCode != 0 || listing.Stop != nil || stderr != "" || listing.Stdout != want {
+			t.Fatalf("read-only Python listing = %s, want clean completion with exactly %q", out, want)
+		}
+		return
+	}
+	var listing command.ProgramOutcome
+	testutil.FailErr(t, "decode Command listing", json.Unmarshal([]byte(out), &listing))
+	if listing.State != "completed" || listing.Status != 0 || listing.StopCode != "" || listing.Stderr != "" || listing.Stdout != want {
+		t.Fatalf("read-only Command listing = %s, want clean completion with exactly %q", out, want)
 	}
 }
 

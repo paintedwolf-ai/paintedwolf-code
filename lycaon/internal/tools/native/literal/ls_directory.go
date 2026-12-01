@@ -3,6 +3,7 @@ package literal
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"path"
 
@@ -29,7 +30,8 @@ func (o lsOptions) needsMetadata() bool {
 }
 
 func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visited *int64, maximum int64, operand bool) ([]lsEntry, bool, error) {
-	metadata := inv.name() != "ls" || opts.needsMetadata()
+	scoped := inv.name() == "ls" && inv.paths.HasReadScope(inv.ctx)
+	metadata := inv.name() != "ls" || opts.needsMetadata() || scoped
 	inv.directoryWork.directories++
 	opened, err := dir.OpenDir()
 	var names []string
@@ -95,10 +97,14 @@ func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visi
 		} else {
 			inv.directoryWork.metadata++
 			child, st, err = opened.StatChild(name)
-			if err == nil && opts.deref && typeLetter(st.Mode) == 'l' {
-				inv.directoryWork.metadata++
-				if target, targetErr := opened.StatChildFollowed(child); targetErr == nil {
-					st = target
+			if err == nil && (opts.deref || scoped) && st.Mode&fs.ModeSymlink != 0 {
+				var visible bool
+				st, visible, err = inv.listingLinkStat(opened, child, st, opts.deref, scoped)
+				if err != nil {
+					return nil, false, err
+				}
+				if !visible {
+					continue
 				}
 			}
 		}
@@ -126,4 +132,24 @@ func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visi
 		}
 	}
 	return out, true, nil
+}
+
+func (inv *invocation) listingLinkStat(dir *projectpaths.BoundDir, child projectpaths.BoundPath, entry fseffect.EntryStat, deref, scoped bool) (fseffect.EntryStat, bool, error) {
+	inv.directoryWork.metadata++
+	target, err := dir.StatChildFollowed(child)
+	if err == nil && deref {
+		return target, true, nil
+	}
+	if err == nil || !scoped {
+		return entry, true, nil
+	}
+	var scope *sandbox.ScopeError
+	if errors.As(err, &scope) && scope.Kind == sandbox.ScopeRead ||
+		errors.Is(err, fseffect.ErrSymlink) || errors.Is(err, sandbox.ErrPathEscape) || errors.Is(err, fs.ErrPermission) {
+		return fseffect.EntryStat{}, false, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return entry, true, nil
+	}
+	return fseffect.EntryStat{}, false, err
 }
