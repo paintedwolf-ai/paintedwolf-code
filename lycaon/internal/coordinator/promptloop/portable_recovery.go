@@ -69,13 +69,19 @@ func (l *turnNudges) offerPortableRecovery(ctx context.Context, sess *api.Sessio
 
 // A recovery prompt has a fresh policy projection and history. Only its screened
 // plan is carried to the action round, under model authorship.
-func (r *portableRecovery) compose(req *modelcall.CompletionRequest) {
+func (r *portableRecovery) messages(messages []api.Message) []api.Message {
+	messages = slices.Clone(messages)
+	if r.plan != nil {
+		messages = append(messages, *r.plan)
+	}
+	return append(messages, r.instruction)
+}
+
+func (r *portableRecovery) configure(req *modelcall.CompletionRequest) {
 	limit := 64
 	if r.plan != nil {
 		limit = 1536
-		req.Messages = append(req.Messages, *r.plan)
 	}
-	req.Messages = append(req.Messages, r.instruction)
 	req.MaxTokens = modelcall.CapOutputTokens(limit, req.MaxTokens, r.failure.MaxTokens)
 	req.RecoveryTarget = &r.target
 }
@@ -106,9 +112,18 @@ func (r *portableRecovery) acceptPlan(ctx context.Context, l *modelTurn, sess *a
 	return true
 }
 
+func (r *portableRecovery) acceptsRawBatch(c *modelcall.Completion) bool {
+	if c == nil {
+		return false
+	}
+	if r.plan == nil {
+		return len(c.ToolCalls) == 0
+	}
+	return len(c.ToolCalls) == 1 && portableTool(c.ToolCalls[0].Name) && !c.ToolCalls[0].ArgsMalformed && !c.ToolCalls[0].ArgsTruncated
+}
+
 func (r *portableRecovery) acceptsAction(c *modelcall.Completion) bool {
-	return c != nil && c.ProviderID == r.target.Provider && c.Model == r.target.Model && c.FinishReason == "eos" &&
-		len(c.ToolCalls) == 1 && portableTool(c.ToolCalls[0].Name) && !c.ToolCalls[0].ArgsMalformed && !c.ToolCalls[0].ArgsTruncated
+	return c != nil && c.ProviderID == r.target.Provider && c.Model == r.target.Model && c.FinishReason == "eos" && r.acceptsRawBatch(c)
 }
 
 // recordTerminal preserves a provider stop separately from the host's decision

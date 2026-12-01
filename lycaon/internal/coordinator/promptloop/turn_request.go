@@ -113,6 +113,9 @@ func (l *modelTurn) buildTurnRequest(
 		st.reader = reader
 	}
 	messages = l.appendCompletionCue(ctx, sess, sessionID, profileID, history, messages, callable, toolUse, st)
+	if r := st.portableRecovery(); r != nil {
+		messages = r.messages(messages)
+	}
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentInput, oar.ContentObservation{Segments: oarContentSegments(messages)}, "", nil); blocked {
 		return coordinatorTurnRequest{}, reject
 	}
@@ -154,7 +157,7 @@ func (l *modelTurn) buildTurnRequest(
 	req.ToolUse = toolUse
 	req.AgentToolAttempt = sess.Mode == api.SessionModeAgent && !sess.IsWorkerChild() && req.ToolsCallable()
 	if st != nil && st.output.portable != nil {
-		st.output.portable.compose(&req)
+		st.output.portable.configure(&req)
 	}
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
