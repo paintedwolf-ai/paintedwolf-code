@@ -43,6 +43,7 @@ type Snapshot struct {
 	Spill      SpillSnapshot
 	Capacity   int
 	NativeSoft uint64
+	NativeHard uint64
 	NearLimit  bool
 	Measured   int
 	Unmanaged  int
@@ -63,6 +64,7 @@ type Controller struct {
 	known           map[uintptr]*Lease
 	state           Snapshot
 	next            time.Time
+	sampledReserved int
 	clearSamples    int
 	healthyHeadroom int
 	spillHealthy    int
@@ -80,7 +82,9 @@ func newController(observe func() observation, now func() time.Time) *Controller
 
 func (c *Controller) refreshLocked() {
 	now := c.now()
-	if now.Before(c.next) {
+	sinceSample := now.Sub(c.state.SampleTime)
+	delta := c.state.Reserved - c.sampledReserved
+	if now.Before(c.next) && (sinceSample < 250*time.Millisecond || (delta < 256 && delta > -256)) {
 		return
 	}
 	c.next = now.Add(sampleInterval)
@@ -89,6 +93,8 @@ func (c *Controller) refreshLocked() {
 	s := &c.state
 	s.Capacity = min(policyCeiling, observed.limit)
 	s.NativeSoft = observed.nativeSoft
+	s.NativeHard = observed.nativeHard
+	c.sampledReserved = s.Reserved
 	wasPressure := s.Pressure
 	defer func() {
 		if s.Pressure && !wasPressure && s.Sampled {

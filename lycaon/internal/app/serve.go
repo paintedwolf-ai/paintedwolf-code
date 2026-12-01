@@ -157,6 +157,8 @@ func (a *ServeApp) Run(ctx context.Context) error {
 			return fmt.Errorf("startup protocol: %w", err)
 		}
 	}
+	stopDescriptorSamples := descriptors.Process().Monitor(ctx)
+	defer stopDescriptorSamples()
 	stopPerformance := observability.StartRuntimeSampler(ctx, a.resources.performanceGauges)
 	defer stopPerformance()
 	if err := a.startRunners(ctx); err != nil {

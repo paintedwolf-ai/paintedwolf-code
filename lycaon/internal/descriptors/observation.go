@@ -5,6 +5,7 @@ import "os"
 type observation struct {
 	limit      int
 	nativeSoft uint64
+	nativeHard uint64
 	count      int
 	ok         bool
 	ids        map[uintptr]struct{}
