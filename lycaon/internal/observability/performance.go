@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"log/slog"
 	"os"
 	"runtime"
@@ -238,14 +239,18 @@ func captureRuntimeGauges(in map[string]int64) map[string]int64 {
 	for key, value := range in {
 		out[key] = value
 	}
-	if runtime.GOOS == "linux" {
-		// A protected, nondumpable engine can inspect its own descriptors;
-		// its external performance observer cannot inspect /proc/<pid>/fd.
-		out["process_fds"] = -1
-		if entries, err := os.ReadDir("/proc/self/fd"); err == nil {
-			out["process_fds"] = int64(len(entries))
-		}
+	state := descriptors.Process().Snapshot()
+	gauge := "process_fds"
+	if runtime.GOOS == "windows" {
+		gauge = "process_handles"
 	}
+	out[gauge] = -1
+	if state.Sampled {
+		out[gauge] = int64(state.Measured)
+	}
+	out["descriptor_reserved"] = int64(state.Reserved)
+	out["descriptor_identified"] = int64(state.Identified)
+	out["descriptor_capacity"] = int64(state.Capacity)
 	return out
 }
 
