@@ -27,3 +27,19 @@ func TestProgressSnapshotForTurn(t *testing.T) {
 		})
 	}
 }
+
+func TestProgressReceiptAcrossCommittedTranscriptUpdate(t *testing.T) {
+	const state = `{"rows":[{"id":"p1"}]}`
+	rows := []api.Message{
+		{ID: "assistant", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "action", Name: "update_progress"}}},
+		{Role: api.MessageRoleSystem, Kind: api.MessageKindProgressUpdate},
+		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Content: `{"snapshot":` + state + `}`, Tool: "update_progress", ToolCallID: "action", AssistantMessageID: "assistant", Outcome: api.ToolResultOutcomeCompleted}},
+	}
+	if progressSnapshotForTurn(state, rows) != "" {
+		t.Fatal("committed transcript progress row hid the paired tool receipt")
+	}
+	rows[2].ToolResult.AssistantMessageID = "other"
+	if progressSnapshotForTurn(state, rows) != state {
+		t.Fatal("suppressed state using a different assistant's receipt")
+	}
+}
