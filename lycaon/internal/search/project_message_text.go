@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,7 +34,7 @@ func ProjectMessageText(projectID, sessionID string, msg api.Message) []IndexRow
 		api.IsProgressUpdateMessage(msg) {
 		return nil
 	}
-	content := stripInjectSentinels(msg.Content)
+	content := stripInjectSentinels(messageview.ProjectLegacyTruncation(msg).Content)
 	if content == "" {
 		return nil
 	}

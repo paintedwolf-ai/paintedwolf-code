@@ -81,7 +81,7 @@ var ErrContentNotFound = errors.New("chat content not found")
 
 // RetainedContent uses the same observer mask as the transcript, before previewing.
 func RetainedContent(msg api.Message, field, callID string) (string, []api.RedactedSpan, error) {
-	msg = RedactMessage(projectLegacyTruncation(msg))
+	msg = RedactMessage(ProjectLegacyTruncation(msg))
 	switch field {
 	case "content":
 		if callID != "" {

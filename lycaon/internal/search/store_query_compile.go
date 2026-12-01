@@ -3,6 +3,8 @@ package search
 import (
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 type storeQueryBuilder struct {
@@ -241,7 +243,7 @@ func (b *storeQueryBuilder) addTextTable(match string) string {
 		FROM messages m
 		JOIN messages_fts ON messages_fts.rowid = m.rowid
 		JOIN evidence_index e2 ON e2.message_id = m.id
-		WHERE messages_fts MATCH ?
+		WHERE messages_fts MATCH ? AND NOT (`+db.LegacyNoticePredicate+`)
 	)`)
 	b.cteArgs = append(b.cteArgs, match, match)
 	return "EXISTS (SELECT 1 FROM " + name + " WHERE " + name + ".eid = e.rowid)"
@@ -259,8 +261,8 @@ func (b *storeQueryBuilder) selectSQL() string {
 	messageContent := "'' AS message_content"
 	messageJoin := ""
 	if b.postFilter {
-		messageContent = "COALESCE(search_message.content, '') AS message_content"
-		messageJoin = "\n\tLEFT JOIN messages search_message ON search_message.id = e.message_id"
+		messageContent = "CASE WHEN " + db.LegacyNoticePredicate + " THEN e.snippet ELSE COALESCE(m.content, '') END AS message_content"
+		messageJoin = "\n\tLEFT JOIN messages m ON m.id = e.message_id"
 	}
 	selectCols := storeSelectCols + ", " + messageContent
 	if len(b.textTables) == 0 {
