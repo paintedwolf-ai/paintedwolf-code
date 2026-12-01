@@ -6,12 +6,23 @@ import (
 )
 
 func (kind Class) String() string {
-	names := [classCount]string{"backing", "scan", "watch", "socket", "control", "critical", "catalog", "child", "transient", "outbound", "primary"}
-	index := int(kind)
-	if index >= len(names) {
-		return "unknown"
+	names := map[Class]string{
+		Backing:   "backing",
+		Scan:      "scan",
+		Watch:     "watch",
+		Socket:    "socket",
+		Control:   "control",
+		Critical:  "critical",
+		Catalog:   "catalog",
+		Child:     "child",
+		Transient: "transient",
+		Outbound:  "outbound",
+		Primary:   "primary",
 	}
-	return names[index]
+	if name, ok := names[kind]; ok {
+		return name
+	}
+	return "unknown"
 }
 
 // Monitor maintains the native census while the engine is idle. Its lifetime
