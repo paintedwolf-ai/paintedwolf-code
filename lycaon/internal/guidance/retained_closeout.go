@@ -78,8 +78,8 @@ func AssembleRetainedCloseout(roots evidence.CitationRoots, surface string, ev C
 	report.CitedEvidence, report.CitedURLs, report.ArtifactIDs = AcceptedDraftReferences(draft, resolved)
 	grounding := BuildCloseoutCitationGrounding(roots, surface, report, ev, originalEval)
 	if TypedCitationChannelsEmpty(len(report.CitedEvidence), len(report.CitedURLs)) {
-		report = BindObservedSample(report, ev.Ledger, roots)
-		attached := BuildObservedAutobindGrounding(roots, ev.Ledger, report)
+		var attached *api.CitationGrounding
+		report, attached = ev.BindCurrentSample(report, roots)
 		if grounding != nil {
 			attached.Checks = grounding.Checks
 			attached.Verification = grounding.Verification

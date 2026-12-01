@@ -15,6 +15,8 @@ type CloseoutEvidence struct {
 	// LegObservations marks citable worker evidence from legs dispatched in the
 	// current intent window.
 	LegObservations bool
+	// currentHandles contains host-minted tool observations since the triggering user message.
+	currentHandles map[string]bool
 }
 
 // EvidenceLeg is one worker leg whose ledger a closeout may cite. LegID
@@ -59,6 +61,17 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 		return CloseoutEvidence{}, err
 	}
 	out.LegObservations = CloseoutLedgerHasCitableEvidence(out)
+	out.currentHandles = make(map[string]bool, len(out.Handles))
+	for handle := range out.Handles {
+		out.currentHandles[handle] = true
+	}
+	for _, message := range history[api.UserIntentBoundary(history):] {
+		if message.Role == api.MessageRoleTool {
+			for _, handle := range message.EvidenceHandles {
+				out.currentHandles[handle] = true
+			}
+		}
+	}
 	coordEv, err := reader.LoadLedger(ctx, parentSessionID)
 	if err != nil {
 		return CloseoutEvidence{}, err
