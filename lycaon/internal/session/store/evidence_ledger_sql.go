@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/search"
 )
@@ -112,6 +113,11 @@ func (s *sqlCore) unmarshalEvidenceBody(projectID, sha string, rec *evidence.Rec
 	}
 	if err != nil {
 		rec.Body = nil
+		if !errors.Is(err, contentblob.ErrDamaged) {
+			descriptors.Process().NoteError(err)
+			slog.Warn("evidence body temporarily unavailable", "project_id", projectID, "handle", rec.Handle, "sha256", sha)
+			return true
+		}
 		if _, reported := s.lostBodies.LoadOrStore("damaged:"+sha, struct{}{}); !reported {
 			slog.Error("evidence body blob is damaged; record loaded with unavailable body",
 				"project_id", projectID, "handle", rec.Handle, "sha256", sha, "error", err)
