@@ -2,7 +2,9 @@ package descriptors
 
 import (
 	"errors"
+	"log/slog"
 	"syscall"
+	"time"
 )
 
 type Limit uint8
@@ -29,6 +31,13 @@ func (c *Controller) NoteError(err error) Limit {
 	kind := Classify(err)
 	if kind != NoLimit {
 		c.mu.Lock()
+		if c.state.Cause == NoLimit {
+			c.next = time.Time{}
+			c.refreshLocked()
+			if !c.state.Pressure {
+				slog.Warn("engine open refused by operating system", "kind", kind, "reserved", c.state.Reserved)
+			}
+		}
 		c.state.Pressure = true
 		if c.state.Cause != SystemLimit {
 			c.state.Cause = kind

@@ -250,6 +250,15 @@ func captureRuntimeGauges(in map[string]int64) map[string]int64 {
 	out["descriptor_reserved"] = int64(state.Reserved)
 	out["descriptor_identified"] = int64(state.Identified)
 	out["descriptor_capacity"] = int64(state.Capacity)
+	out["descriptor_unmanaged"] = int64(state.Unmanaged)
+	out["descriptor_sample_unix"] = state.SampleTime.Unix()
+	for class, count := range state.ByClass {
+		out["descriptor_reserved_"+descriptors.Class(class).String()] = int64(count)
+	}
+	out["catalog_spill_allocated_bytes"] = state.Spill.Allocated
+	out["catalog_spill_reserved_bytes"] = state.Spill.Reserved
+	out["catalog_spill_reusable_bytes"] = state.Spill.Reusable
+	out["catalog_spill_capacity_bytes"] = state.Spill.Ceiling
 	return out
 }
 
