@@ -149,6 +149,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 		if !r.acceptsAction(completion) {
 			return api.Message{}, nil, withdrawFailedDraft(r.failure)
 		}
+		st.output.portableReplacement = r.replacement(completion.ToolCalls[0].ID)
 		st.output.portable = nil
 	}
 	if err != nil {

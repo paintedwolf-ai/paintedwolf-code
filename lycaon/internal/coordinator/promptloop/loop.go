@@ -71,6 +71,7 @@ type PromptRunResult struct {
 	TasksDispatchedCount int
 	Outcome              promptresult.Outcome
 	OutputTruncated      *promptresult.OutputTruncatedOutcome
+	PortableReplacement  *promptresult.PortableReplacement
 	CloseoutBlocked      *promptresult.CloseoutBlocked
 }
 

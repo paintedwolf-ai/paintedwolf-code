@@ -127,6 +127,10 @@ func (r *portableRecovery) acceptsAction(c *modelcall.Completion) bool {
 
 // recordTerminal preserves a provider stop separately from the host's decision
 // to reject malformed, unscreened or irrelevant content.
+func (r *portableRecovery) replacement(toolCallID string) *promptresult.PortableReplacement {
+	return &promptresult.PortableReplacement{OriginalCallID: r.failure.CallID, Plan: r.planOutcome, Action: r.actionOutcome, ToolCallID: toolCallID}
+}
+
 func (r *portableRecovery) recordTerminal(callID string, c *modelcall.Completion, err error) {
 	fact := &promptresult.RecoveryStageOutcome{CallID: callID}
 	if c != nil {
