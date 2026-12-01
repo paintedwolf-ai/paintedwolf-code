@@ -163,11 +163,6 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 	})
 }
 
-// ModelScreeningValues waits for current file evidence before a provider sees the request.
-func (b *Runtime) ModelScreeningValues(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
-	return b.ModelScreeningValuesForWait(ctx, tools.CredentialWait{ProjectID: projectID, SessionID: rootSessionID})
-}
-
 // ModelScreeningValuesForWait refreshes the evidence for a provider request with its optional wait observer.
 func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.CredentialWait) ([]secretmatch.Remembered, error) {
 	if b.CredentialFiles != nil {

@@ -302,7 +302,7 @@ func replayProvider(t *testing.T, files *credentialFiles, admission chan<- struc
 	signalAdmission := sync.OnceFunc(func() { close(admission) })
 	screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
 		signalAdmission()
-		return runtime.ModelScreeningValues(ctx, projectID, rootSessionID)
+		return runtime.ModelScreeningValuesForWait(ctx, tools.CredentialWait{ProjectID: projectID, SessionID: rootSessionID})
 	})
 	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
 	testutil.FailErr(t, "open replay provider catalog", err)

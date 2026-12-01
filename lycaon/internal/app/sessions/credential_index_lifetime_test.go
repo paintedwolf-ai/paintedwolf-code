@@ -39,7 +39,7 @@ func TestCredentialEvidenceWaitersCancelWithoutReleasingActiveCapture(t *testing
 		run  func(context.Context) error
 	}{
 		{"provider", func(ctx context.Context) error {
-			_, err := runtime.ModelScreeningValues(ctx, "proj-1", "chat")
+			_, err := runtime.ModelScreeningValuesForWait(ctx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "chat"})
 			return err
 		}},
 		{"tool", func(ctx context.Context) error { return awaitCredentials(ctx, files) }},
