@@ -106,6 +106,11 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		resp, runErr = m.finishTurn(ctx, turnExecution, finalOutputID, resp, runErr, outcome)
 	}()
 
+	if hostTurn {
+		if err := m.Coordinator.CoordinatorLoop().Subscriptions.AdmitWakeTurn(ctx, id, turnExecution.Turn.ID); err != nil {
+			return nil, err
+		}
+	}
 	if err := m.Chats.UnarchiveOnPrompt(ctx, sess); err != nil {
 		return nil, err
 	}

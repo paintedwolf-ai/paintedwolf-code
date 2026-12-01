@@ -95,6 +95,7 @@ func TestQueuedFreshPhaseInterruptsWaitBeforePrompt(t *testing.T) {
 			}
 			f.arm(t)
 			f.deps.RunPrompt = func(ctx context.Context, _ string) (*promptresult.Result, error) {
+				testutil.FailErr(t, "admit host turn", f.loop.Subscriptions.AdmitWakeTurn(ctx, "session", "fresh-phase-turn"))
 				_, active, err := f.store.ForSession(ctx, "session")
 				if active || f.loop.Waits.IsSleeping("session") || waitLeaseOpenForTest(f.loop.Waits, "session") {
 					t.Error("prompt started with an active wait")
