@@ -106,7 +106,7 @@ func (c *descriptorCustody) read(conn *net.UnixConn, data, control []byte) (n, o
 		// Darwin can install a received right even when a short control buffer
 		// truncates its enclosing header. Retain the complete wire buffer and
 		// reserve its entire possible FD count before asking the kernel to read.
-		capacity := min(endpointMessageFDs, (len(control)-unix.CmsgLen(0))/4)
+		capacity := (len(control) - unix.CmsgLen(0)) / 4
 		charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, capacity)
 		if !ok {
 			readErr = descriptors.ErrCapacity

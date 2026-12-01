@@ -48,6 +48,13 @@ func descriptorOpeningOrder() []invariants.Invariant {
 		{"exec", "runPipeline", "exec.pipelineLease", "exec.openStdin"},
 		{"descriptors", "Controller.listen", "descriptors.TryAcquire", "net.Listen"},
 		{"descriptors", "listener.Accept", "descriptors.tryLocked", "net.Accept"},
+		{"descriptors", "ListenUnix", "descriptors.TryAcquire", "descriptors.open"},
+		{"descriptors", "UnixListener.AcceptUnix", "descriptors.Acquire", "net.AcceptUnix"},
+		{"socketref", "Open", "descriptors.TryAcquire", "socketref.openNative"},
+		{"socketref", "startDatagramEndpoint", "descriptors.TryAcquire", "net.ListenUnixgram"},
+		{"socketref", "descriptorCustody.read", "descriptors.TryAcquire", "golang.org/x/sys/unix.Recvmsg"},
+		{"hostpower", "platformInhibitor.Acquire", "descriptors.TryAcquire", "hostpower.acquire"},
+		{"gitexec", "sessionAgentSocket", "descriptors.TryAcquire", "linuxbus.ConnectSession"},
 		{"descriptors", "Controller.Dial", "descriptors.TryAcquire", "descriptors.next"},
 	} {
 		rules = append(rules, door.rule())

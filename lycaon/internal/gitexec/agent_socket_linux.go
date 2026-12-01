@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/linuxbus"
 )
 
@@ -21,6 +22,11 @@ func defaultAgentSocket(ctx context.Context) string {
 func sessionAgentSocket(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, agentSocketLookupTimeout)
 	defer cancel()
+	charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, 2)
+	if !ok {
+		return ""
+	}
+	defer charge.Release()
 	bus, err := linuxbus.ConnectSession(ctx)
 	if err != nil {
 		return ""
