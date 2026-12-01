@@ -181,6 +181,10 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		return nil, err
 	}
 	root = cleaned[0]
+	policy := c.policyFor(ctx, root.Path).forRoot(root)
+	if err := policy.scope.Err(); err != nil {
+		return nil, err
+	}
 	key := "index\x00" + rootKey(projectID, root)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -198,7 +202,7 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	policy := c.policyFor(ctx, root.Path).forRoot(root)
+
 	policyIdentity := root.discoveryIdentity()
 	if policy.scope != nil {
 		policyIdentity += policy.scope.Identity()

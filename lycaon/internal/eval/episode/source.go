@@ -138,6 +138,9 @@ func deliveredFiles(ctx context.Context, root string) (map[string]fileIdentity, 
 		return nil, err
 	}
 	scope := provider.Capture(ctx, root)
+	if err := scope.Err(); err != nil {
+		return nil, err
+	}
 	files, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
