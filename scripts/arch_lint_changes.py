@@ -15,6 +15,7 @@ Policy, including the test-support package rule, is scripts/arch-lint-policy.jso
 """
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -144,14 +145,43 @@ def checks(binary, tree, policy, go=True, den=False, refs=True):
     return found
 
 
-def base_checks(root, base, binary, policy, work, go=True, den=False, refs=True):
-    """Findings at the change base, judged by the same binary and policy in a private worktree."""
+@contextmanager
+def comparison_tree(root, base, work):
     tree = work / "base"
     run(["git", "-C", str(root), "worktree", "add", "-q", "--force", "--detach", str(tree), base])
     try:
-        return checks(binary, tree, policy, go, den, refs)
+        yield tree
     finally:
         run(["git", "-C", str(root), "worktree", "remove", "--force", str(tree)])
+
+
+def base_checks(root, base, binary, policy, work, go=True, den=False, refs=True):
+    """Findings at the change base, judged by the same binary and policy in a private worktree."""
+    with comparison_tree(root, base, work) as tree:
+        return checks(binary, tree, policy, go, den, refs)
+
+
+def prepare_den_dependencies(root, policy, work):
+    """Warm Bun's cache for the exact Den comparison before the lane goes offline."""
+    scope = None
+    if os.environ.get("PW_CI_AFFECTED") == "1":
+        from ci_policy.impact import change
+
+        affected = change()
+        if affected["base"]:
+            scope = change_report.Scope(affected["base"], "hosted change base", affected["paths"])
+    scope = scope or change_report.resolve(root)
+    if scope is None:
+        raise RuntimeError("no main branch to measure the change against; set PW_CHANGE_BASE")
+    directory = policy["den"]["dir"]
+    if not scope.touches([directory]):
+        return
+    with comparison_tree(root, scope.base, work) as tree:
+        den_dir = tree / directory
+        if (den_dir / "bun.lock").read_bytes() == (root / directory / "bun.lock").read_bytes():
+            return
+        run(["bun", "install", "--frozen-lockfile", "--ignore-scripts"], cwd=den_dir)
+        print(f"Cached Den dependencies for comparison {scope.base}")
 
 
 def golangci_lint(root):
@@ -242,11 +272,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--all", action="store_true", help="list every finding at the working tree")
     parser.add_argument("--den", action="store_true", help="judge only the knip findings a Den change adds")
+    parser.add_argument("--prepare-den-base", action="store_true", help="cache the comparison lockfile before offline Den verification")
     args = parser.parse_args(argv)
     policy = json.loads(POLICY.read_text())
     # Each run builds its binary and judges its base in its own directory.
     with tempfile.TemporaryDirectory(prefix="arch-lint-") as directory:
         work = Path(directory)
+        if args.prepare_den_base:
+            prepare_den_dependencies(ROOT, policy, work)
+            return 0
         if args.all:
             header, findings, failed = everything(ROOT, policy, build(ROOT, work))
         else:
