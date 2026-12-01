@@ -1,6 +1,7 @@
 import { observeTranscriptScrollOffset } from "../../chat/transcript/layout/transcript-virtualizer.ts";
 import { Show, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
-import { createVirtualizer, defaultRangeExtractor, observeElementRect, type Range } from "@tanstack/solid-virtual";
+import { defaultRangeExtractor, observeElementRect, type Range } from "@tanstack/virtual-core";
+import { createElementVirtualizer } from "../../layout/element-virtualizer.ts";
 import { KeyedIndex } from "../keyed-index.tsx";
 import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
 import { Scrollport } from "./Scrollport.tsx";
@@ -79,7 +80,7 @@ export function VirtualCardList<T>(props: {
     return (range: Range) => [...new Set([...defaultRangeExtractor(range),...indices])].sort((a,b)=>a-b);
   });
   let deliverScrollOffset: (() => void) | undefined;
-  const virtualizer = createVirtualizer<HTMLElement, Element>({
+  const virtualizer = createElementVirtualizer<HTMLElement, Element>({
     get count() { return large() ? props.items.length : 0; },
     getScrollElement: () => scrollHost() ?? null,
     get scrollMargin() { return origin(); },

@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { createVirtualizer, type VirtualItem } from "@tanstack/solid-virtual";
+import type { VirtualItem } from "@tanstack/virtual-core";
+import { createElementVirtualizer } from "../../layout/element-virtualizer.ts";
 import type { Token } from "marked";
 import { VirtualMarkdownDocument } from "./VirtualMarkdownDocument.tsx";
 import { bindScrollportMotion, unbindScrollportMotion } from "../../platform/scrolling/scrollport-motion.ts";
 
-vi.mock("@tanstack/solid-virtual", () => ({ createVirtualizer: vi.fn() }));
+vi.mock("../../layout/element-virtualizer.ts", () => ({ createElementVirtualizer: vi.fn() }));
 afterEach(() => vi.clearAllMocks());
 
 const row = (index: number): VirtualItem => ({ index, key: index, start: index * 100, size: 100, end: (index + 1) * 100, lane: 0 });
@@ -26,8 +27,8 @@ describe("Markdown preview scroll window", () => {
       getTotalSize: () => 2000,
       itemSizeCache: new Map(),
       measureElement,
-    } as unknown as ReturnType<typeof createVirtualizer>;
-    vi.mocked(createVirtualizer).mockImplementation((options) => {
+    } as unknown as ReturnType<typeof createElementVirtualizer>;
+    vi.mocked(createElementVirtualizer).mockImplementation((options) => {
       options.rangeExtractor?.({ startIndex: 0, endIndex: 1, overscan: 2, count: 20 });
       return instance;
     });
@@ -48,7 +49,7 @@ describe("Markdown preview scroll window", () => {
     Object.defineProperties(scrollport, { clientHeight: { value: 200 }, scrollHeight: { value: 2000 } });
     const motion = bindScrollportMotion(scrollport, scrollport, scrollport);
     instance.scrollElement = scrollport;
-    const stopOffset = vi.mocked(createVirtualizer).mock.calls[0]![0].observeElementOffset!(instance, vi.fn());
+    const stopOffset = vi.mocked(createElementVirtualizer).mock.calls[0]![0].observeElementOffset!(instance, vi.fn());
     receivers.get(0)!(tokens(0));
     receivers.get(1)!(tokens(1));
     await waitFor(() => expect(ready).toHaveBeenCalledOnce());

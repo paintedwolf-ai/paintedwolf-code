@@ -71,7 +71,7 @@ groups:
       solid-js:
         urgency: moderate
         friction: low
-      '@tanstack/solid-virtual':
+      '@tanstack/virtual-core':
         urgency: moderate
         friction: moderate
         notes: |

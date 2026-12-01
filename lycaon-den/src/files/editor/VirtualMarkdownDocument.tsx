@@ -1,4 +1,5 @@
-import { createVirtualizer, type VirtualItem, type Virtualizer } from "@tanstack/solid-virtual";
+import type { VirtualItem, Virtualizer } from "@tanstack/virtual-core";
+import { createElementVirtualizer } from "../../layout/element-virtualizer.ts";
 import { For, batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import type { Token } from "marked";
 import type { MarkdownPreviewBlock } from "../../chat/markdown/markdown-preview-document.ts";
@@ -46,7 +47,7 @@ export function VirtualMarkdownDocument(props: {
     return block ? Math.max(48, Math.max(block.lines, block.chars / 85) * 22) : 48;
   };
   const initialized: { current?: Virtualizer<HTMLDivElement, HTMLDivElement> } = {};
-  const virtualizer: Virtualizer<HTMLDivElement, HTMLDivElement> = createVirtualizer({
+  const virtualizer: Virtualizer<HTMLDivElement, HTMLDivElement> = createElementVirtualizer({
     count: props.document.blocks.length,
     getScrollElement: props.scrollport,
     estimateSize,
