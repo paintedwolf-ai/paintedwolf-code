@@ -2,6 +2,7 @@ package syntaxhealth
 
 import (
 	"bytes"
+
 	"github.com/odvcencio/gotreesitter"
 )
 
@@ -11,7 +12,14 @@ import (
 func normalizeHTMLTextFaults(src []byte, faults []fault, language *gotreesitter.Language) []byte {
 	var repaired []byte
 	for _, f := range faults {
-		if f.kind != DiagnosticError || f.start < 0 || f.start+1 >= len(src) || src[f.start] != '&' {
+		if f.kind != DiagnosticError || f.start < 0 || f.start+1 >= len(src) {
+			continue
+		}
+		first := f.start
+		for first < f.end && htmlSpace(src[first]) {
+			first++
+		}
+		if first >= f.end || first+1 >= len(src) || src[first] != '&' || !htmlSpace(src[first+1]) {
 			continue
 		}
 		parent := f.node.Parent()
@@ -26,16 +34,14 @@ func normalizeHTMLTextFaults(src []byte, faults []fault, language *gotreesitter.
 		default:
 			continue
 		}
-		for i := f.start; i < f.end && i+1 < len(src); i++ {
+		for i := first; i < f.end && i+1 < len(src); i++ {
 			if src[i] == '<' || src[i] == '>' {
 				break
 			}
 			if src[i] != '&' {
 				continue
 			}
-			switch src[i+1] {
-			case ' ', '\t', '\n', '\f', '\r':
-			default:
+			if !htmlSpace(src[i+1]) {
 				continue
 			}
 			if repaired == nil {
@@ -45,4 +51,12 @@ func normalizeHTMLTextFaults(src []byte, faults []fault, language *gotreesitter.
 		}
 	}
 	return repaired
+}
+
+func htmlSpace(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\f', '\r':
+		return true
+	}
+	return false
 }
