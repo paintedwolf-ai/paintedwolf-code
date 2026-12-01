@@ -3,7 +3,9 @@ package scratch
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
@@ -129,5 +131,49 @@ func TestCopyEscrowClaimsReusableArenaPages(t *testing.T) {
 	testutil.FailErr(t, "read unrelated source", err)
 	if buf[0] != 2 || CatalogWorkingSet().Allocated != limit-base.Reserved {
 		t.Fatal("source or high water changed")
+	}
+}
+
+type failedArenaWrite struct {
+	arenaIO
+	fail error
+}
+
+func (f failedArenaWrite) WriteAt(p []byte, off int64) (int, error) {
+	n, err := f.arenaIO.WriteAt(p[:1], off)
+	if err != nil {
+		return n, err
+	}
+	return n, f.fail
+}
+
+func TestFailedArenaAppendReturnsAllProvisionalPages(t *testing.T) {
+	for _, failure := range []error{nil, syscall.ENOSPC, syscall.EIO} {
+		e, err := NewCatalogExtent(t.TempDir(), 4*CatalogPageBytes)
+		testutil.FailErr(t, "open extent", err)
+		_, err = e.Write([]byte("previous"))
+		testutil.FailErr(t, "commit first record", err)
+		base := CatalogWorkingSet()
+		f := e.backing
+		native := f.file
+		f.file = failedArenaWrite{arenaIO: native, fail: failure}
+		_, err = e.Write(make([]byte, 2*CatalogPageBytes))
+		want := failure
+		if want == nil {
+			want = io.ErrShortWrite
+		}
+		if !errors.Is(err, want) || e.Size() != 8 || CatalogWorkingSet() != base {
+			t.Fatalf("failed append left changed state: size=%d err=%v usage=%+v", e.Size(), err, CatalogWorkingSet())
+		}
+		f.file = native
+		_, err = e.Write([]byte("-next"))
+		testutil.FailErr(t, "retry aborted append", err)
+		b := make([]byte, 13)
+		_, err = e.ReadAt(b, 0)
+		testutil.FailErr(t, "read committed payload", err)
+		if string(b) != "previous-next" {
+			t.Fatalf("unexpected payload %q", b)
+		}
+		testutil.FailErr(t, "close extent", e.Close())
 	}
 }

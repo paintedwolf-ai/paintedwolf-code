@@ -1,6 +1,7 @@
 package scratch
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -15,9 +16,16 @@ type backingDomain struct {
 	directory string
 	spool     bool
 }
+type arenaIO interface {
+	io.ReaderAt
+	io.WriterAt
+	io.Closer
+	Truncate(int64) error
+}
+
 type backingFile struct {
 	domain  backingDomain
-	file    *os.File
+	file    arenaIO
 	lease   *descriptors.Lease
 	refs    int
 	pages   int64
