@@ -103,6 +103,15 @@ func (i *Inventory) scan(ctx context.Context, roots []string, maxAge time.Durati
 		}
 		surface := scanSurface(row.ID, roots, indices)
 		if surface.ReadError != nil {
+			var denied *projectroot.CoverageDenied
+			if errors.As(surface.ReadError, &denied) {
+				root := fspath.CanonicalPath(denied.RootPath())
+				i.mu.Lock()
+				if entry := i.roots[root]; entry != nil {
+					entry.denied = denied
+				}
+				i.mu.Unlock()
+			}
 			return Manifest{}, surface.ReadError
 		}
 		for _, file := range surface.Files {

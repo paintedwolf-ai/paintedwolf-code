@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"log/slog"
 	"os"
@@ -320,12 +321,15 @@ func TestCredentialCoverageDeniedAcrossConsumers(t *testing.T) {
 	if calls != 0 || scans.Load() != 1 {
 		t.Fatalf("incomplete coverage dispatched %d tools, performed %d scans", calls, scans.Load())
 	}
-	if _, err := rt.ModelScreeningValues(t.Context(), "other-project", "clean"); err != nil {
-		t.Fatalf("unrelated project affected: %v", err)
+	testutil.FailErr(t, "seed healthy project", files.queries.CreateProject(t.Context(), db.CreateProjectParams{ID: "healthy", CreatedAt: "2026-01-01", LastOpenedAt: "2026-01-01"}))
+	healthy := t.TempDir()
+	testutil.FailErr(t, "attach healthy project", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{ID: "healthy-root", ProjectID: "healthy", Path: healthy, Label: "healthy", IsPrimary: 1, AddedAt: "2026-01-01", Kind: "attached"}))
+	if _, err := rt.ModelScreeningValues(t.Context(), "healthy", "clean"); err != nil {
+		t.Fatalf("healthy attached project affected: %v", err)
 	}
 	testutil.FailErr(t, "restore permission", os.Chmod(hidden, 0700))
 	testutil.FailErr(t, "readmit tool", invoke("restored"))
-	if calls != 1 || scans.Load() != 2 || files.CredentialScreeningIssue("proj-1", "r1", root) != "" {
+	if calls != 1 || scans.Load() != 3 || files.CredentialScreeningIssue("proj-1", "r1", root) != "" {
 		t.Fatalf("revalidated state: calls=%d scans=%d", calls, scans.Load())
 	}
 	if got := files.harvest.FileValues("proj-1"); len(got) != 1 || got[0].Secret() != "sample-restored-3258" {
