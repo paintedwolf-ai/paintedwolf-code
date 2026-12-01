@@ -6299,8 +6299,8 @@ type ReplaceEditorDocumentRequest struct {
 // ReplaceEditorDocumentRetentionRequest
 type ReplaceEditorDocumentRetentionRequest struct {
 	ClientID string `json:"client_id"`
-	// Live client identities from the native window inventory or browser window locks. Must include client_id. Only orphan references in the calling client’s window or browser namespace are swept; omit until the inventory is ready.
-	RetainedClients []string `json:"retained_clients"`
+	// Live client identities from the native window inventory or browser window locks. Must include client_id. Only orphan references in the calling client’s window or browser namespace are swept; omit or send null until the inventory is ready.
+	RetainedClients []string `json:"retained_clients,omitempty"`
 	DocumentIds     []string `json:"document_ids"`
 }
 
