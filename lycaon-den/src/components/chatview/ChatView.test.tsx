@@ -1,3 +1,4 @@
+import { FILMSTRIP_MIME } from "../../chat/visual/filmstrip-zip.ts";
 import { createLycaonClient } from "../../api/client-impl.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
@@ -99,15 +100,16 @@ function mountChat(options: { client?: ClientStubs; session?: Partial<Session>; 
   });
   const onSend = vi.fn(async () => true);
   const [surfaceActive, setSurfaceActive] = createSignal(true);
+  const [destination, setDestination] = createSignal({session: SESSION, project: PROJECT});
   const mounted = render(() => (
-    <ChatTabChromeProvider sessionKey={SESSION}>
+    <ChatTabChromeProvider sessionKey={destination().session}>
       <ChatView
         appStore={appStore}
         recents={createRecentsStore()}
         projects={mockProjectsStore([wireProject("/tmp/p", PROJECT)])}
-        projectId={PROJECT}
+        projectId={destination().project}
         projectDir="/tmp/p"
-        sessionId={SESSION}
+        sessionId={destination().session}
         hasInitialPrompt={false}
         surfaceActive={surfaceActive()}
         servesSessionTabs={options.servesSessionTabs}
@@ -126,7 +128,7 @@ function mountChat(options: { client?: ClientStubs; session?: Partial<Session>; 
       workflowCatalog: input.catalog ?? [],
       blueprints: [],
     });
-  return { appStore, onSend, composer, setSurfaceActive, setWorkflows, unmount: mounted.unmount };
+  return { appStore, onSend, composer, setSurfaceActive, setWorkflows, setDestination, unmount: mounted.unmount };
 }
 
 function seedTranscript(appStore: ReturnType<typeof createAppStore>, options: { reply?: boolean; runId?: string } = {}) {
@@ -527,4 +529,32 @@ it("remounting a deleted chat cannot rehydrate its session chrome", async () => 
    await Promise.resolve();
    expect(calls).toHaveLength(6);
  } finally {vi.unstubAllGlobals()}
+});
+
+
+it("keeps filmstrip and still requests with the owning chat during a delayed destination bootstrap", async () => {
+  const getSessionArtifact = vi.fn((_session:string,_id:string) => new Promise<Blob>(() => {}));
+  const { appStore, setDestination } = mountChat({ client: { getSessionArtifact } });
+  const source = appStore.state.currentSession!;
+  function rows(owner:string, ids:string[]):Message[] {
+    return [message(owner+"-user","user","Show the captures",1),
+      ...ids.map((id,index):Message=>({
+        ...message(owner+"-tool"+index,"assistant","captured",index+2),role:"tool",origin:"tool",trust_tier:"untrusted",
+        tool_result:{content:"captured",tool:"capture",visual:{id,mime:id.endsWith("strip") ? FILMSTRIP_MIME : "image/png",source:"capture"}},
+      })),
+      {...message(owner+"-reply","assistant","Here are the captures",ids.length+2),artifact_ids:ids},
+    ];
+  }
+  appStore.actions.installTranscriptBaseline(SESSION,rows(SESSION,["old-strip","old-still"]),4);
+  await waitFor(()=>expect(getSessionArtifact).toHaveBeenCalledWith(SESSION,"old-still"));
+  setDestination({session:"next", project:"project-next"});
+  await Promise.resolve();
+  await Promise.resolve();
+  const foreignBeforeLoad=getSessionArtifact.mock.calls.filter(call=>call[0]==="next"&&String(call[1]).startsWith("old-"));
+  expect(foreignBeforeLoad).toEqual([]);
+  appStore.actions.setCurrentSession({...source,id:"next",root_session_id:"next",project_id:"project-next"});
+  appStore.actions.installTranscriptBaseline("next",rows("next",["new-still"]),3);
+  await waitFor(()=>expect(getSessionArtifact).toHaveBeenCalledWith("next","new-still"));
+  expect(getSessionArtifact).toHaveBeenCalledWith(SESSION,"old-strip");
+  expect(getSessionArtifact.mock.calls.every(call=>call[0]===(String(call[1]).startsWith("old-")?SESSION:"next"))).toBe(true);
 });
