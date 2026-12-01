@@ -45,7 +45,7 @@ from wea.runner import (
     _wait_pending,
     _wait_tool_result,
 )
-from wea.tb07_approvals import _read_checkpoint_and_decision_ro, _read_pending_checkpoint_for_call, _select_option
+from wea.tb07_approvals import _read_checkpoint_and_decision_ro, _read_pending_checkpoint_for_call, _select_option, warm_batch_failure
 
 # Exact 39-slot TB07 sidecar ledger schedule (matches ledger.md).
 TB07_SIDECAR_SLOT_SPECS: list[dict[str, str]] = [
@@ -1717,7 +1717,7 @@ def run_tb07_sidecar_batch(
                 engine_root=engine_root,
             )
         except Exception as exc:  # noqa: BLE001
-            batch_errors.append(f"warmed_batch:{type(exc).__name__}:{exc}")
+            batch_errors.append(warm_batch_failure(exc))
         receipts.extend(warmed_out)
     if restart_specs:
         restart_out: list[dict[str, Any]] = []

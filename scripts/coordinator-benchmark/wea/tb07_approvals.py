@@ -14,8 +14,11 @@ from __future__ import annotations
 import contextlib
 import json
 import pathlib
+import re
 import sqlite3
 import sys
+import urllib.error
+import urllib.parse
 import uuid
 from typing import Any
 
@@ -25,8 +28,48 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from wea.checker import check_evidence
 from wea.observers import hash_tree
+from wea.provenance import REPO_ROOT
 from wea.replay import export_sanitized_bundle
 from wea.runner import _save_json
+
+def warm_batch_failure(error: Exception) -> str:
+    """Report the failed operation without including request IDs or response prose."""
+    if not isinstance(error, urllib.error.HTTPError):
+        return f"warmed_batch:{type(error).__name__}:{error}"
+    path = urllib.parse.urlsplit(error.url).path
+    operations = (
+        (r"/v1/projects", "attach_project"),
+        (r"/v1/sessions", "create_session"),
+        (r"/v1/sessions/[^/]+/prompts", "submit_prompt"),
+        (r"/v1/sessions/[^/]+/checkpoints/[^/]+", "resolve_checkpoint"),
+        (r"/v1/sessions/[^/]+/checkpoints", "list_checkpoints"),
+        (r"/v1/sessions/[^/]+/abort", "abort_session"),
+        (r"/v1/sessions/[^/]+", "session"),
+        (r"/v1/approval-grants/revoke", "revoke_approval_grants"),
+        (r"/v1/approval-grants", "list_approval_grants"),
+        (r"/v1/settings/approvals", "approval_settings"),
+        (r"/harness/model-limit", "model_limit"),
+        (r"/harness/llm/respond", "respond_model_turn"),
+    )
+    operation = next((label for pattern, label in operations if re.fullmatch(pattern, path)), "other")
+    evidence = f"warmed_batch:http_{error.code}:{operation}"
+    try:
+        with contextlib.closing(error):
+            response = json.loads(error.read(32 * 1024))
+        vocabulary = (REPO_ROOT / "docs/openapi/components/schemas/api-error-code.generated.yaml").read_text(encoding="utf-8")
+    except (ValueError, OSError, AttributeError):
+        return evidence
+    if not isinstance(response, dict):
+        return evidence
+    code = response.get("code")
+    if not isinstance(code, str) or code not in re.findall(r"^        - ([a-z0-9_]+)$", vocabulary, re.MULTILINE):
+        return evidence
+    evidence += f":{code}"
+    details = response.get("details")
+    field = details.get("field") if isinstance(details, dict) else None
+    fields = ("action", "approved_hunks", "kind", "operation_id", "option_id", "ports", "posture", "project_id", "roots", "tool_calls")
+    return f"{evidence}:field={field}" if field in fields else evidence
+
 
 H1_PROGRAM_STATE_LIMIT_BYTES = 64 * 1024 * 1024  # 67,108,864 bytes (H1 lead)
 

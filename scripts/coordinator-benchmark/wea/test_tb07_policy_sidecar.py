@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import io
+import json
 import pathlib
 import tempfile
 import unittest
@@ -49,6 +51,40 @@ class PolicyApplication:
 
 
 class TestTB07PolicySidecar(unittest.TestCase):
+    def test_warm_batch_reports_only_the_typed_http_failure(self) -> None:
+        body = io.BytesIO(json.dumps({
+            "code": "invalid_request",
+            "message": "private message",
+            "details": {"field": "option_id", "value": "private option"},
+        }).encode())
+        error = urllib.error.HTTPError(
+            "http://127.0.0.1/v1/sessions/private-session/checkpoints/private-checkpoint?token=private-token",
+            400, "private reason", {}, body,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(runner, "collect_provenance", return_value={"product_source": {"verified": True}}),
+                patch.object(runner, "_run_warmed_slots", side_effect=error),
+            ):
+                summary = runner.run_tb07_sidecar_batch(directory, families={"A02"})
+            self.assertEqual(summary["failed"], 12)
+            want = ["warmed_batch:http_400:resolve_checkpoint:invalid_request:field=option_id"]
+            for result in summary["failed_slots"]:
+                self.assertEqual(result["failure_reasons"], want)
+        self.assertTrue(body.closed)
+
+    def test_warm_http_diagnostic_discards_unknown_body_values(self) -> None:
+        for code, field, expected in (
+            ("private_value", "option_id", "warmed_batch:http_400:other"),
+            ("invalid_request", "private_field", "warmed_batch:http_400:other:invalid_request"),
+        ):
+            with self.subTest(code=code, field=field):
+                error = urllib.error.HTTPError(
+                    "http://127.0.0.1/private-route", 400, "private reason", {},
+                    io.BytesIO(json.dumps({"code": code, "details": {"field": field}}).encode()),
+                )
+                self.assertEqual(runner.warm_batch_failure(error), expected)
+
     def test_policy_receipts_fail_when_the_server_omits_required_evidence(self) -> None:
         for omit_policy_rows in (False, True):
             with self.subTest(omit_policy_rows=omit_policy_rows), tempfile.TemporaryDirectory() as directory:
