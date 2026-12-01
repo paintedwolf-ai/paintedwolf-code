@@ -18,14 +18,14 @@ const (
 	OutcomeSpendLimit Outcome = "spend_limit"
 )
 
-// OutputTruncatedOutcome carries structured details when a prompt turn ends on
-// an output token limit after recovery.
+// RecoveryStageOutcome records the actual terminal observation for one bounded call.
 type RecoveryStageOutcome struct {
 	CallID           string `json:"call_id,omitempty"`
 	FinishReason     string `json:"finish_reason,omitempty"`
 	CompletionTokens int    `json:"completion_tokens,omitempty"`
 }
 
+// OutputTruncatedOutcome describes a turn that settled at the output ceiling.
 type OutputTruncatedOutcome struct {
 	CallID              string                `json:"call_id,omitempty"`
 	RecoveryPlan        *RecoveryStageOutcome `json:"recovery_plan,omitempty"`

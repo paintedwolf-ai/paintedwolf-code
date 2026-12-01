@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -141,18 +143,62 @@ func groundedRecoveryPlan(body string, history []api.Message) bool {
 		return false
 	}
 	target, operation, ok := strings.Cut(line, "] ")
-	target = strings.ToLower(strings.TrimSpace(target))
-	if !ok || len(target) < 2 || len(target) > 100 || len(strings.Fields(operation)) < 3 {
+	target = strings.TrimSpace(target)
+	if !ok || len(target) < 3 || len(target) > 100 || len(strings.Fields(operation)) < 3 {
 		return false
 	}
 	for i := len(history) - 1; i >= 0; i-- {
 		msg := history[i]
-		if msg.ToolResult != nil && msg.ToolResult.ToolCallID != "" && strings.Contains(strings.ToLower(msg.Content), target) {
+		if provenRecoveryTarget(msg.ToolResult, target) {
 			return true
 		}
 		if msg.Role == api.MessageRoleUser && (msg.Origin == "" || msg.Origin == api.MessageOriginUser) {
-			return strings.Contains(strings.ToLower(msg.Content), target)
+			return humanRecoveryTarget(msg.Content, target)
 		}
+	}
+	return false
+}
+
+func provenRecoveryTarget(result *api.ToolResult, target string) bool {
+	if result == nil || result.Invocation == nil {
+		return false
+	}
+	r := result.Invocation
+	if r.ID == "" || !r.Invoked || r.Status != api.InvocationStatusCompleted || r.Failure != nil || r.ToolCallID == "" || r.ToolCallID != result.ToolCallID || r.Tool != result.Tool {
+		return false
+	}
+	for _, key := range []string{"path", "script", "module"} {
+		if value, ok := result.ToolArgs[key].(string); ok && value == target {
+			return true
+		}
+	}
+	return false
+}
+
+// An ordinary prose target needs a whole task phrase. Single named paths and
+// identifiers can stand on their own. A substring inside an identifier cannot.
+func humanRecoveryTarget(text, target string) bool {
+	if !strings.ContainsAny(target, "/._-") && len(strings.Fields(target)) < 2 && strings.TrimSpace(text) != target {
+		return false
+	}
+	word := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' || r == '/' || r == '-'
+	}
+	for start := 0; start < len(text); {
+		from := strings.Index(text[start:], target)
+		if from < 0 {
+			return false
+		}
+		from += start
+		end := from + len(target)
+		before, _ := utf8.DecodeLastRuneInString(text[:from])
+		after, _ := utf8.DecodeRuneInString(text[end:])
+		suffix := text[end:]
+		extendsName := len(suffix) > 1 && suffix[0] == '.' && word([]rune(suffix[1:])[0])
+		if (from == 0 || !word(before)) && (end == len(text) || !word(after) && !extendsName) {
+			return true
+		}
+		start = end
 	}
 	return false
 }
