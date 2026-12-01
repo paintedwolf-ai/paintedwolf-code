@@ -2,6 +2,7 @@ package scratch
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -175,5 +176,59 @@ func TestFailedArenaAppendReturnsAllProvisionalPages(t *testing.T) {
 			t.Fatalf("unexpected payload %q", b)
 		}
 		testutil.FailErr(t, "close extent", e.Close())
+	}
+}
+
+func TestNinthBackingDomainWaitsForOnePhysicalClose(t *testing.T) {
+	base := CatalogWorkingSet()
+	var held []*Extent
+	defer func() {
+		for _, e := range held {
+			_ = e.Close()
+		}
+	}()
+	for range 8 {
+		e, err := NewCatalogExtent(t.TempDir(), 1<<20)
+		testutil.FailErr(t, "admit backing domain", err)
+		held = append(held, e)
+	}
+	dir := t.TempDir()
+	if _, err := NewCatalogExtent(dir, 1<<20); !errors.Is(err, descriptors.ErrCapacity) {
+		t.Fatalf("ninth domain: %v", err)
+	}
+	files, err := os.ReadDir(dir)
+	testutil.FailErr(t, "inspect denied domain", err)
+	if len(files) != 0 || CatalogWorkingSet().BackingFiles != base.BackingFiles+8 {
+		t.Fatal("denial changed backing ownership")
+	}
+	testutil.FailErr(t, "release one domain", held[0].Close())
+	e, err := NewCatalogExtent(dir, 1<<20)
+	testutil.FailErr(t, "replace released domain", err)
+	held = append(held, e)
+}
+
+type cancelingArenaWrite struct {
+	arenaIO
+	cancel context.CancelFunc
+}
+
+func (f cancelingArenaWrite) WriteAt(p []byte, off int64) (int, error) {
+	n, err := f.arenaIO.WriteAt(p, off)
+	f.cancel()
+	return n, err
+}
+
+func TestCanceledMultiPageAppendCannotPublishItsPrefix(t *testing.T) {
+	e, err := NewCatalogExtent(t.TempDir(), 4*CatalogPageBytes)
+	testutil.FailErr(t, "create cancel fixture", err)
+	defer e.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := e.backing
+	f.file = cancelingArenaWrite{arenaIO: f.file, cancel: cancel}
+	before := CatalogWorkingSet()
+	_, err = e.WriteContext(ctx, make([]byte, 3*CatalogPageBytes))
+	if !errors.Is(err, context.Canceled) || e.Size() != 0 || CatalogWorkingSet() != before {
+		t.Fatalf("canceled prefix visible: %v, %+v", err, CatalogWorkingSet())
 	}
 }

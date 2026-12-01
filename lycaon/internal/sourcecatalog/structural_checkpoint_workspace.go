@@ -63,7 +63,10 @@ CREATE TABLE page_facts (
 		_ = db.Close()
 		return nil, err
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	// Every statement uses the caller's context. This private database has no
+	// competing borrower. Keep rollback owned by Close so a canceled context
+	// cannot release a connection asynchronously after catalog drain returns.
+	tx, err := db.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
