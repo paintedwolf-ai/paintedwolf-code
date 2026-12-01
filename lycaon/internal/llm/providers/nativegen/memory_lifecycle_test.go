@@ -322,17 +322,23 @@ func TestForegroundTurnSeparatesIdleWarningSamples(t *testing.T) {
 	pressure.Store(uint32(inference.PressureWarning))
 	r.checkModelMemory(t.Context())
 	pressure.Store(uint32(inference.PressureNormal))
-	result, err := provider.Complete(t.Context(), modelcall.CompletionRequest{
+	stream, err := provider.Stream(t.Context(), modelcall.CompletionRequest{
 		Model: DefaultModelID, MaxTokens: 2, Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}},
 	})
+	testutil.FailErr(t, "start foreground generation", err)
+	result, _, err := modelcall.CollectStream(stream)
 	testutil.FailErr(t, "finish foreground generation", err)
 	if result.Content != "4" {
 		t.Fatalf("unexpected foreground result %q", result.Content)
 	}
+	// The terminal chunk arrives before the foreground lease is released.
+	if _, open := <-stream; open {
+		t.Fatal("foreground stream emitted a chunk after completion")
+	}
 	pressure.Store(uint32(inference.PressureWarning))
 	r.checkModelMemory(t.Context())
-	if r.loaded == nil {
-		t.Fatal("the first idle warning after a foreground turn evicted the model")
+	if r.loaded == nil || r.pressureSamples != 1 {
+		t.Fatalf("first idle warning after foreground: loaded=%v, samples=%d", r.loaded != nil, r.pressureSamples)
 	}
 	_, err = r.DiscoverModels(t.Context())
 	testutil.FailErr(t, "read the catalog between probes", err)
