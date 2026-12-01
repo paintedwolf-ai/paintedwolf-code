@@ -213,10 +213,10 @@ func (g *group) prune() {
 	for id, e := range g.pins {
 		var stat unix.Stat_t
 		if unix.Fstat(e.fd, &stat) == nil && stat.Nlink == 0 {
-			defer e.charge.Release()
 			delete(e.owner.pins, id)
 			delete(g.pins, id)
 			_ = unix.Close(e.fd)
+			e.charge.Release()
 		}
 	}
 }
@@ -269,9 +269,10 @@ func (r *Registry) release(session sessionKey, owner *launch) {
 		owner.charge.Release()
 	}
 	for id, fd := range owner.pins {
-		defer g.pins[id].charge.Release()
+		charge := g.pins[id].charge
 		delete(g.pins, id)
 		_ = unix.Close(fd)
+		charge.Release()
 	}
 	if len(g.pins) == 0 && g.reservations == 0 {
 		delete(r.groups, session)

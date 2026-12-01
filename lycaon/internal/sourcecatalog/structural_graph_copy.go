@@ -91,7 +91,7 @@ func (copy *structuralGenerationCopy) directory(ctx context.Context, from *struc
 	if err != nil {
 		return 0, err
 	}
-	if err = copy.workspace.finishCopy(ctx, id, result); err != nil {
+	if err := copy.workspace.finishCopy(ctx, id, result); err != nil {
 		return 0, err
 	}
 	return result, nil

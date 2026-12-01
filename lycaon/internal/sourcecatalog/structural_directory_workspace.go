@@ -149,7 +149,7 @@ func (w *structuralDirectoryWorkspace) writeSQL(ctx context.Context, key string,
 			return err
 		}
 	}
-	if err = w.budget.prepare(ctx, w.tx, len(key)+len(value)+len(previous)); err != nil {
+	if err := w.budget.prepare(ctx, w.tx, len(key)+len(value)+len(previous)); err != nil {
 		return err
 	}
 	statement, err := w.statement(ctx, "INSERT INTO directories(path,override,value,flags,previous) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET override=excluded.override,value=excluded.value,flags=excluded.flags,previous=excluded.previous") //nolint:sqlclosecheck // Workspace.Close releases this reusable statement.
@@ -275,7 +275,7 @@ func (w *structuralDirectoryWorkspace) UpdateFlags(ctx context.Context, key stri
 	if w.tx == nil {
 		return w.write(ctx, key, entry)
 	}
-	if err = w.budget.prepare(ctx, w.tx, len(key)+16); err != nil {
+	if err := w.budget.prepare(ctx, w.tx, len(key)+16); err != nil {
 		return err
 	}
 	statement, err := w.statement(ctx, "INSERT INTO directories(path,override,flags) VALUES(?,0,?) ON CONFLICT(path) DO UPDATE SET flags=excluded.flags") //nolint:sqlclosecheck // Workspace.Close releases this reusable statement.
