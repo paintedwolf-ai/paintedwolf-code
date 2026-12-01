@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -53,10 +54,22 @@ func descriptorOpeningOrder() []invariants.Invariant {
 		{"socketref", "Open", "descriptors.TryAcquire", "socketref.openNative"},
 		{"socketref", "startDatagramEndpoint", "descriptors.TryAcquire", "net.ListenUnixgram"},
 		{"socketref", "descriptorCustody.read", "descriptors.TryAcquire", "golang.org/x/sys/unix.Recvmsg"},
+		{"confine/linuxsandbox/sessionipc", "Registry.Channel", "descriptors.TryAcquire", "golang.org/x/sys/unix.Openat2"},
+		{"confine", "socketCommandFiles", "descriptors.TryAcquire", "socketref.Duplicate"},
 		{"hostpower", "platformInhibitor.Acquire", "descriptors.TryAcquire", "hostpower.acquire"},
 		{"gitexec", "sessionAgentSocket", "descriptors.TryAcquire", "linuxbus.ConnectSession"},
 		{"descriptors", "Controller.Dial", "descriptors.TryAcquire", "descriptors.next"},
 	} {
+		switch door.dir {
+		case "hostpower", "gitexec", "confine", "confine/linuxsandbox/sessionipc":
+			if runtime.GOOS != "linux" {
+				continue
+			}
+		case "socketref":
+			if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+				continue
+			}
+		}
 		rules = append(rules, door.rule())
 	}
 	return rules
