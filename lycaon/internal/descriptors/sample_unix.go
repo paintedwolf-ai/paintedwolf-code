@@ -9,17 +9,19 @@ import (
 )
 
 func platformLimit(error) Limit { return NoLimit }
-func nativeSample() observation {
+
+// ObserveNative reads the current process handles from the operating system.
+func ObserveNative() Observation {
 	var limit syscall.Rlimit
 	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit) != nil {
-		return observation{}
+		return Observation{}
 	}
 	ceiling := policyCeiling
 	if limit.Cur < uint64(ceiling) {
 		ceiling = int(limit.Cur)
 	}
 	ids, ok := countNativeFDs()
-	return observation{limit: ceiling, nativeSoft: uint64(limit.Cur), nativeHard: uint64(limit.Max), count: len(ids), ids: ids, ok: ok}
+	return Observation{limit: ceiling, nativeSoft: uint64(limit.Cur), nativeHard: uint64(limit.Max), Count: len(ids), ids: ids, Available: ok}
 }
 
 func countDirectory(path string) (map[uintptr]struct{}, bool) {

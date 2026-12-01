@@ -18,6 +18,13 @@ import (
 const endpointMessageBytes = 16 << 10
 const endpointMessageFDs = 253
 
+type unixMessageConn interface {
+	net.Conn
+	syscall.Conn
+	CloseWrite() error
+	WriteMsgUnix(data, control []byte, address *net.UnixAddr) (int, int, error)
+}
+
 type descriptorCustody struct {
 	sync.Mutex
 	charges  map[int]*descriptors.Lease
@@ -42,7 +49,7 @@ func (c *descriptorCustody) release(fds []int) {
 
 // Go's WriteMsgUnix refuses connected datagrams and can insert a byte for empty
 // ancillary messages. Send the exact datagram through its existing poller.
-func writeUnixDatagram(conn *net.UnixConn, data, control []byte, peer *net.UnixAddr) error {
+func writeUnixDatagram(conn syscall.Conn, data, control []byte, peer *net.UnixAddr) error {
 	raw, err := conn.SyscallConn()
 	if err != nil {
 		return err
@@ -90,7 +97,7 @@ func writeUnixDatagram(conn *net.UnixConn, data, control []byte, peer *net.UnixA
 
 // read serializes descriptor admission and sets close-on-exec before another
 // launch can inherit received rights. Neither lock spans a poll wait.
-func (c *descriptorCustody) read(conn *net.UnixConn, data, control []byte) (n, oobn int, fds []int, sender *unix.SockaddrUnix, err error) {
+func (c *descriptorCustody) read(conn syscall.Conn, data, control []byte) (n, oobn int, fds []int, sender *unix.SockaddrUnix, err error) {
 	raw, err := conn.SyscallConn()
 	if err != nil {
 		return 0, 0, nil, nil, err
@@ -167,7 +174,7 @@ func (c *descriptorCustody) read(conn *net.UnixConn, data, control []byte) (n, o
 	return n, oobn, fds, sender, errors.Join(err, readErr)
 }
 
-func forwardUnixMessages(dst, src *net.UnixConn) error {
+func forwardUnixMessages(dst unixMessageConn, src syscall.Conn) error {
 	data := make([]byte, endpointMessageBytes)
 	control := make([]byte, unix.CmsgSpace(4*endpointMessageFDs))
 	for {
@@ -185,7 +192,7 @@ func forwardUnixMessages(dst, src *net.UnixConn) error {
 	}
 }
 
-func writeUnixMessage(dst *net.UnixConn, data, control []byte) error {
+func writeUnixMessage(dst unixMessageConn, data, control []byte) error {
 	n, oobn, err := dst.WriteMsgUnix(data, control, nil)
 	if err != nil {
 		return err

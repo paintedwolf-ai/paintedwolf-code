@@ -26,9 +26,9 @@ type Budget struct {
 // Run preserves assertion failures and checks successful suites after cleanup settles.
 func Run(m interface{ Run() int }, budget Budget) int {
 	handles := CaptureHandles()
-	before, measured := 0, false
+	var before descriptors.Observation
 	if budget.NativeHandles != nil {
-		before, measured = descriptors.Measure()
+		before = descriptors.ObserveNative()
 	}
 	goroutines := runtime.NumGoroutine()
 	code := m.Run()
@@ -45,11 +45,11 @@ func Run(m interface{ Run() int }, budget Budget) int {
 		var handleErr error
 		if budget.NativeHandles != nil {
 			handleErr = handles.Check()
-			if actual, ok := descriptors.Measure(); handleErr == nil {
-				if !ok || !measured {
+			if actual := descriptors.ObserveNative(); handleErr == nil {
+				if !actual.Available || !before.Available {
 					handleErr = fmt.Errorf("native handle census unavailable")
-				} else if delta := actual - before; delta > *budget.NativeHandles {
-					handleErr = fmt.Errorf("native handle growth %d exceeds %d (before %d, after %d)", delta, *budget.NativeHandles, before, actual)
+				} else if delta := actual.Count - before.Count; delta > *budget.NativeHandles {
+					handleErr = fmt.Errorf("native handle growth %d exceeds %d (before %d, after %d)", delta, *budget.NativeHandles, before.Count, actual.Count)
 				}
 			}
 		}

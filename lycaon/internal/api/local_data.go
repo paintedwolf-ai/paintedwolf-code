@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/localdata"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -22,7 +23,7 @@ func (s *LocalData) localDataRegistry() (*localdata.Registry, error) {
 	reg.SetWebIndexClear(s.clearWebIndex)
 	reg.SetSourceObservationsClear(s.sourceLedger.Snapshots.ClearObservations)
 	reg.SetSourceCatalogClear(sourcecatalog.Process().Trees.ClearTreeStores)
-	reg.SetSourceCatalogSpilled(sourcecatalog.SpilledBytes)
+	reg.SetSourceCatalogSpilled(scratch.CatalogBackingBytes)
 	reg.SetExtensionCacheClear(s.extensionOwner.ClearCache)
 	reg.SetSessionScratchReclaim(s.sessions.Runner.Execution.ReclaimScratch)
 	if s.workerBranchRoot != "" {

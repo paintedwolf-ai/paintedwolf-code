@@ -59,7 +59,7 @@ type Snapshot struct {
 type Controller struct {
 	mu              sync.Mutex
 	now             func() time.Time
-	observe         func() observation
+	observe         func() Observation
 	confirm         func() bool
 	known           map[uintptr]*Lease
 	state           Snapshot
@@ -73,11 +73,11 @@ type Controller struct {
 	waiters         int
 }
 
-var process = sync.OnceValue(func() *Controller { return newController(nativeSample, time.Now) })
+var process = sync.OnceValue(func() *Controller { return newController(ObserveNative, time.Now) })
 
 func Process() *Controller { return process() }
 
-func newController(observe func() observation, now func() time.Time) *Controller {
+func newController(observe func() Observation, now func() time.Time) *Controller {
 	return &Controller{observe: observe, now: now, confirm: confirmOpen, known: make(map[uintptr]*Lease)}
 }
 
@@ -102,13 +102,13 @@ func (c *Controller) refreshLocked() {
 			slog.Warn("engine handle capacity under pressure", "measured", s.Measured, "reserved", s.Reserved, "policy_capacity", s.Capacity)
 		}
 	}()
-	s.Sampled = observed.ok
-	if !observed.ok {
+	s.Sampled = observed.Available
+	if !observed.Available {
 		s.Pressure = true
 		c.clearSamples = 0
 		return
 	}
-	s.Measured = observed.count
+	s.Measured = observed.Count
 	if s.NativeSoft > 0 {
 		occupied := uint64(max(0, s.Measured))
 		if occupied+criticalReserve+margin >= s.NativeSoft {

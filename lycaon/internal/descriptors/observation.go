@@ -2,12 +2,13 @@ package descriptors
 
 import "os"
 
-type observation struct {
+// Observation records the process handle census and capacity at one instant.
+type Observation struct {
 	limit      int
 	nativeSoft uint64
 	nativeHard uint64
-	count      int
-	ok         bool
+	Count      int
+	Available  bool
 	ids        map[uintptr]struct{}
 }
 
@@ -55,6 +56,3 @@ func (l *Lease) forgetLocked() {
 	}
 	l.ids = nil
 }
-
-// Measure returns an independent process census for serial ownership checks.
-func Measure() (int, bool) { o := nativeSample(); return o.count, o.ok }

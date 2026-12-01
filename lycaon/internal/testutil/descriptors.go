@@ -7,9 +7,9 @@ import (
 
 func DescriptorCount(t testing.TB) int {
 	t.Helper()
-	n, ok := descriptors.Measure()
-	if !ok {
+	sample := descriptors.ObserveNative()
+	if !sample.Available {
 		t.Fatal("process handle sample unavailable")
 	}
-	return n
+	return sample.Count
 }

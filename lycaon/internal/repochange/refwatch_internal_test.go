@@ -61,7 +61,7 @@ func TestReferenceRemovalPreservesWorktreeCoverage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
 		t.Fatalf("create HEAD: %v", err)
 	}
-	w, err := newWorktreeWatcher(t.Context(), root, descriptors.MaxWatchDirectories, descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories))
+	w, err := newWorktreeWatcher(root, descriptors.MaxWatchDirectories, descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories))
 	if err != nil {
 		t.Fatalf("new watcher: %v", err)
 	}

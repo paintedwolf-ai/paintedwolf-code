@@ -65,16 +65,6 @@ func (l *UnixListener) AcceptUnix() (*UnixConn, error) {
 	return &UnixConn{raw, charge}, nil
 }
 
-// NativeUnix supplies syscall access while the caller retains and closes the
-// original admitted connection.
-func NativeUnix(conn net.Conn) (*net.UnixConn, bool) {
-	if owned, ok := conn.(*admittedConn); ok {
-		conn = owned.Conn
-	}
-	raw, ok := conn.(*net.UnixConn)
-	return raw, ok
-}
-
 func (l *UnixListener) Accept() (net.Conn, error) {
 	c, err := l.AcceptUnix()
 	if err != nil {
