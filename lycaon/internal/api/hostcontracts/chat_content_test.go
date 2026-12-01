@@ -153,6 +153,10 @@ func TestTrustedTruncationIsProjectedAcrossChatReaders(t *testing.T) {
 		FileEdits: []wire.FileEditSnapshot{{Path: "completed.txt", After: "saved data"}},
 	}}
 	testutil.FailErr(t, "append prior result and old diagnostic", srv.Admin.SessionAdmin.Transcript.TranscriptStore.AppendMessages(t.Context(), sess.ID, prior, msg))
+	stored, err := srv.Admin.SessionAdmin.Transcript.TranscriptStore.GetMessage(t.Context(), sess.ID, msg.ID)
+	testutil.FailErr(t, "read notice position", err)
+	priorPosition, err := srv.Admin.SessionAdmin.Transcript.TranscriptStore.GetMessage(t.Context(), sess.ID, prior.ID)
+	testutil.FailErr(t, "read edit position", err)
 	srv.Admin.SessionAdmin.Lifecycle.Sessions.Runner.Transcript.Streams.CacheReplay(msg.ID, raw, []string{raw})
 	base := "/v1/sessions/" + sess.ID
 	ref := messageview.ContentReference("content", "", clean)
@@ -164,8 +168,8 @@ func TestTrustedTruncationIsProjectedAcrossChatReaders(t *testing.T) {
 		want   string
 	}{
 		{"/messages?limit=1", http.StatusOK, clean},
-		{"/messages?from=oldest&limit=1", http.StatusOK, "completed.txt"},
-		{"/messages?after_ord=1&limit=1", http.StatusOK, clean},
+		{"/messages?before_ord=" + strconv.FormatInt(stored.Ord, 10) + "&limit=1", http.StatusOK, "completed.txt"},
+		{"/messages?after_ord=" + strconv.FormatInt(priorPosition.Ord, 10) + "&limit=1", http.StatusOK, clean},
 		{"/export?format=json", http.StatusOK, "completed.txt"},
 		{"/export?format=md", http.StatusOK, clean},
 		{"/export?format=json", http.StatusOK, clean},
