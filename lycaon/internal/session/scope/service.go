@@ -98,7 +98,11 @@ func (m *Service) CheckReady(ctx context.Context, sessionID string) error {
 }
 
 func (m *Service) project(ctx context.Context, projectID string) *project.Project {
-	if m == nil || m.projects == nil || projectID == "" {
+	if projectID == "" {
+		p, _ := ctx.Value(prospectiveDraftKey{}).(*project.Project)
+		return p
+	}
+	if m == nil || m.projects == nil {
 		return nil
 	}
 	p, err := m.projects.Get(ctx, projectID)

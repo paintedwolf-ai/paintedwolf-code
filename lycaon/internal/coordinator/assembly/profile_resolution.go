@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,10 +19,14 @@ func (e *promptSurface) resolveCoordinatorProfile(
 	turn *TurnAssemblyScratch,
 ) (surface.TurnProfile, surface.ImplementSessionState) {
 	implState := e.implementSessionState(ctx, sess)
-	if turn != nil {
-		if pinned := strings.TrimSpace(turn.SurfaceID); pinned != "" {
-			return surface.ResolveTurnProfileForSurface(pinned, frame.RunContext, sess), implState
-		}
+	var profile surface.TurnProfile
+	if turn != nil && strings.TrimSpace(turn.SurfaceID) != "" {
+		profile = surface.ResolveTurnProfileForSurface(strings.TrimSpace(turn.SurfaceID), frame.RunContext, sess)
+	} else {
+		profile = surface.ResolveTurnProfile(frame.RunContext, sess, history, implState)
 	}
-	return surface.ResolveTurnProfile(frame.RunContext, sess, history, implState), implState
+	if profile.SurfaceID == toolcontract.SurfaceImplementInvestigate && e.deps.CompactNative != nil {
+		profile.CompactNative = e.deps.CompactNative(ctx, sess)
+	}
+	return profile, implState
 }

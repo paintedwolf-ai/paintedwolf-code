@@ -5,6 +5,8 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type Candidate struct {
@@ -12,7 +14,15 @@ type Candidate struct {
 	Run func(context.Context) bool
 }
 
-type Build func(context.Context, string) (Candidate, error)
+// Target identifies the idle surface whose prefix is worth retaining.
+type Target struct {
+	Session, Project string
+	Home             bool
+	Mode             api.SessionMode
+	Provider, Model  string
+}
+
+type Build func(context.Context, Target) (Candidate, error)
 
 // Service retains one focus and serializes preparation behind cancellation.
 type Service struct {
@@ -21,7 +31,9 @@ type Service struct {
 	wake                        chan struct{}
 	done                        chan struct{}
 	started, stopped, suspended bool
-	focus, project, completed   string
+	focus                       Target
+	activeSessions              map[string]bool
+	completed                   string
 	ctx                         context.Context
 	revision                    uint64
 	cancel                      context.CancelFunc
@@ -35,15 +47,31 @@ func (s *Service) Focus(ctx context.Context, session, project string) {
 	if s == nil || session == "" {
 		return
 	}
+	s.focusOn(ctx, Target{Session: session, Project: project})
+}
+
+// FocusHome starts disposable preparation from facts known before submission.
+func (s *Service) FocusHome(ctx context.Context, choices api.HomeStartChoices) {
+	if s == nil {
+		return
+	}
+	mode := api.SessionModeAgent
+	if choices.Mode != nil {
+		mode = *choices.Mode
+	}
+	s.focusOn(ctx, Target{Home: true, Mode: mode, Provider: choices.ProviderID, Model: choices.Model})
+}
+
+func (s *Service) focusOn(ctx context.Context, target Target) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped {
 		return
 	}
-	if s.focus != session || s.project != project {
+	if s.focus != target {
 		s.invalidateLocked()
-		s.focus, s.project = session, project
-		s.suspended = false
+		s.focus = target
+		s.suspended = target.Home && len(s.activeSessions) != 0
 		s.ctx = context.WithoutCancel(ctx)
 	}
 	s.wakeLocked() //nolint:contextcheck // Preparation follows the retained focus lifetime, not the focus request.
@@ -56,7 +84,7 @@ func (s *Service) Changed(session, project string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopped || s.focus == "" || session != "" && session != s.focus || project != "" && project != s.project {
+	if s.stopped || s.focus == (Target{}) || session != "" && session != s.focus.Session || project != "" && project != s.focus.Project {
 		return
 	}
 	s.invalidateLocked()
@@ -70,7 +98,7 @@ func (s *Service) Retry(session string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.stopped && s.focus == session {
+	if !s.stopped && s.focus.Session == session {
 		s.suspended = false
 		s.wakeLocked()
 	}
@@ -85,7 +113,7 @@ func (s *Service) invalidateLocked() {
 }
 
 func (s *Service) wakeLocked() {
-	if s.suspended || s.focus == "" {
+	if s.suspended || s.focus == (Target{}) {
 		return
 	}
 	if !s.started {
@@ -106,7 +134,7 @@ func (s *Service) work() {
 			s.mu.Unlock()
 			return
 		}
-		if s.suspended || s.focus == "" {
+		if s.suspended || s.focus == (Target{}) {
 			s.mu.Unlock()
 			continue
 		}
@@ -116,7 +144,7 @@ func (s *Service) work() {
 		s.mu.Unlock()
 		candidate, err := s.build(ctx, focus)
 		if err != nil {
-			slog.DebugContext(ctx, "context preparation projection skipped", "session_id", focus, "error", err)
+			slog.DebugContext(ctx, "context preparation projection skipped", "session_id", focus.Session, "error", err)
 		}
 		s.mu.Lock()
 		valid := err == nil && ctx.Err() == nil && revision == s.revision && candidate.Key != "" && candidate.Key != s.completed && candidate.Run != nil
@@ -172,12 +200,12 @@ func (s *Service) Suspend(session string, forget bool) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.focus != session || s.stopped {
+	if s.focus.Session != session || s.stopped {
 		return
 	}
 	s.invalidateLocked()
 	s.suspended = true
 	if forget {
-		s.focus, s.project, s.ctx = "", "", nil
+		s.focus, s.ctx = Target{}, nil
 	}
 }

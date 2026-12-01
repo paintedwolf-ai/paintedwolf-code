@@ -60,6 +60,7 @@ type Deps struct {
 	SessionStore   sessionstore.SessionRepository
 	LLMService     *llm.Service
 	FirstTurns     FirstTurns
+	Prepare        func(context.Context, wire.HomeStartChoices)
 }
 
 type Handler struct {
@@ -96,6 +97,26 @@ func (h *Handler) HandleGetCapabilities(w http.ResponseWriter, r *http.Request) 
 	httpio.WriteJSON(w, http.StatusOK, wire.HomeStartCapabilities{
 		ProtocolVersion: ProtocolVersion, StoreID: storeID, PersonID: caller.ID,
 	})
+}
+
+// HandlePrepare focuses idle work on Home without accepting a submission.
+func (h *Handler) HandlePrepare(w http.ResponseWriter, r *http.Request) {
+	if _, ok := people.Caller(r.Context()); !ok {
+		h.responses.Fail(w, wire.ApiErrorCodeForbidden, "no authenticated person")
+		return
+	}
+	var choices wire.HomeStartChoices
+	if err := httpio.DecodeJSON(w, r, &choices); err != nil {
+		h.responses.DecodeError(w, r, err)
+		return
+	}
+	if !h.validChoices(w, r, choices) {
+		return
+	}
+	if h.deps.Prepare != nil {
+		h.deps.Prepare(r.Context(), choices)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) HandlePut(w http.ResponseWriter, r *http.Request) {

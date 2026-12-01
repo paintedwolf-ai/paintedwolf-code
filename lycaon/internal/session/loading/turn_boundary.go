@@ -57,6 +57,19 @@ func (m *Service) nextRoutePolicy(ctx context.Context, sess *api.Session) (provi
 	return sel.ProviderID, sel.Model, policy, ok
 }
 
+// CompactNative reports whether the coordinator will use the local native renderer.
+func (m *Service) CompactNative(ctx context.Context, sess *api.Session) bool {
+	if m == nil || sess == nil || m.models == nil || m.router == nil {
+		return false
+	}
+	sel, err := m.router.WithOverlayRoots(m.Workspace.SettingsRoots(ctx, sess)).ResolveSession(ctx, sess)
+	if err != nil || sel == nil {
+		return false
+	}
+	kind, ok := m.models.ProviderKind(sel.ProviderID)
+	return ok && kind == "nativegen"
+}
+
 // historyEpoch identifies the compaction view the session's prompt history
 // reads; empty when uncompacted. This is receipt provenance, not standing-cache state.
 func (m *Service) HistoryEpoch(ctx context.Context, sess *api.Session) string {
