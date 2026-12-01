@@ -167,6 +167,7 @@ func (s *structuralSegments) startSpillLocked(ctx context.Context) error {
 		}
 	}
 	s.spill, s.spillID, s.chunks = file, structuralSpillSerial.Add(1), nil
+	s.spillOffset = s.bytes
 	structuralResidentBytes.Add(-s.resident)
 	s.resident = 0
 	return nil
@@ -181,10 +182,11 @@ func (s *structuralSegments) appendSpillLocked(ctx context.Context, record []byt
 			s.resident += capacity
 		}
 	}
-	if len(s.spillBuffer)+len(record) > cap(s.spillBuffer) {
+	if len(s.spillBuffer) > 0 && len(s.spillBuffer)+len(record) > cap(s.spillBuffer) {
 		if _, err := s.spill.WriteAtContext(ctx, s.spillBuffer, s.spillOffset); err != nil {
 			return err
 		}
+		s.spillOffset += int64(len(s.spillBuffer))
 		s.spillBuffer = s.spillBuffer[:0]
 	}
 	if len(s.spillBuffer) == 0 {
