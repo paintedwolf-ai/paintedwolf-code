@@ -122,7 +122,9 @@ type ProviderOutputTruncatedError struct {
 	ConfiguredMaxTokens int
 	ProviderMaxTokens   int
 	// NoAutomaticRetry settles the current request when replay cannot recover its output.
-	NoAutomaticRetry  bool
+	NoAutomaticRetry bool
+	// NoCallsReleased records adapter proof that the entire incomplete batch was withheld.
+	NoCallsReleased   bool
 	ToolCallTruncated bool
 	ToolName          string
 	ToolArgsBytes     int
