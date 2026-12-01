@@ -38,6 +38,8 @@ var ErrCapacity = errors.New("engine capacity temporarily unavailable")
 type Snapshot struct {
 	Capacity   int
 	Measured   int
+	Unmanaged  int
+	Identified int
 	Reserved   int
 	ByClass    [classCount]int
 	Sampled    bool
@@ -49,7 +51,9 @@ type Snapshot struct {
 type Controller struct {
 	mu           sync.Mutex
 	now          func() time.Time
-	observe      func() (limit, count int, ok bool)
+	observe      func() observation
+	confirm      func() bool
+	known        map[uintptr]*Lease
 	state        Snapshot
 	next         time.Time
 	clearSamples int
@@ -61,8 +65,8 @@ var process = sync.OnceValue(func() *Controller { return newController(nativeSam
 
 func Process() *Controller { return process() }
 
-func newController(observe func() (int, int, bool), now func() time.Time) *Controller {
-	return &Controller{observe: observe, now: now, changed: make(chan struct{})}
+func newController(observe func() observation, now func() time.Time) *Controller {
+	return &Controller{observe: observe, now: now, confirm: confirmOpen, known: make(map[uintptr]*Lease), changed: make(chan struct{})}
 }
 
 func (c *Controller) refreshLocked() {
@@ -71,27 +75,38 @@ func (c *Controller) refreshLocked() {
 		return
 	}
 	c.next = now.Add(sampleInterval)
-	limit, n, ok := c.observe()
+	observed := c.observe()
 	s := &c.state
-	s.Capacity = min(policyCeiling, limit)
-	s.Sampled = ok
-	if !ok {
+	s.Capacity = min(policyCeiling, observed.limit)
+	s.Sampled = observed.ok
+	if !observed.ok {
 		s.Pressure = true
 		c.clearSamples = 0
 		return
 	}
-	s.Measured = n
+	s.Measured = observed.count
+	s.Identified = 0
+	for id := range c.known {
+		if _, ok := observed.ids[id]; ok {
+			s.Identified++
+		}
+	}
+	s.Unmanaged = max(0, s.Measured-s.Identified)
 	s.SampleTime = now
 	// The OS population includes inherited and opaque native handles. Counting
 	// unidentified managed descriptors twice is conservative during attribution.
-	use := s.Measured + s.Reserved
+	use := s.Unmanaged + s.Reserved
 	switch {
 	case use*100 >= s.Capacity*85:
 		s.Pressure = true
 		c.clearSamples = 0
 	case use*100 < s.Capacity*70:
+		if s.Cause == SystemLimit && !c.confirm() {
+			c.clearSamples = 0
+			return
+		}
 		c.clearSamples++
-		if c.clearSamples >= 2 && s.Cause != SystemLimit {
+		if c.clearSamples >= 2 {
 			s.Pressure = false
 			s.Cause = NoLimit
 		}
@@ -108,30 +123,31 @@ func (c *Controller) Snapshot() Snapshot {
 }
 
 type Lease struct {
-	once  sync.Once
-	owner *Controller
-	class Class
-	slots int
+	once   sync.Once
+	owner  *Controller
+	class  Class
+	slots  int
+	ids    []uintptr
+	closed bool
 }
 
 func (c *Controller) tryLocked(class Class, slots int) (*Lease, bool) {
 	c.refreshLocked()
 	s := &c.state
-	if class >= classCount || slots < 1 || s.ByClass[class]+slots > caps[class] || !s.Sampled {
+	if class >= classCount || slots < 1 || s.ByClass[class]+slots > caps[class] {
 		return nil, false
 	}
-	total := s.Capacity - margin
-	usage := s.Measured + s.Reserved
 	if class != Critical && class != Control {
-		if s.Pressure {
+		ordinaryUsed := s.Reserved - s.ByClass[Critical] - s.ByClass[Control]
+		if !s.Sampled || s.Pressure || s.Unmanaged+ordinaryUsed+slots > s.Capacity-margin-criticalReserve {
 			return nil, false
 		}
-		total -= criticalReserve
-		usage -= s.ByClass[Critical] + s.ByClass[Control]
-	}
-	if usage+slots > total {
+	} else if s.Capacity > 0 && s.Capacity < criticalReserve+margin {
 		return nil, false
 	}
+	// The protected allowance is carved out before ordinary grants. At a real
+	// externally caused shortage permit one bounded attempt: only the open can
+	// settle whether short critical I/O remains possible.
 	s.Reserved += slots
 	s.ByClass[class] += slots
 	return &Lease{owner: c, class: class, slots: slots}, true
@@ -182,6 +198,8 @@ func (l *Lease) Release() {
 		c := l.owner
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		l.forgetLocked()
+		l.closed = true
 		c.state.ByClass[l.class] -= l.slots
 		c.state.Reserved -= l.slots
 		close(c.changed)

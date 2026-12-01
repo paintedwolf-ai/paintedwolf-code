@@ -41,6 +41,7 @@ func newStructuralScanDirectoryCache(root *os.Root, limit int) *structuralScanDi
 		cache.limit = 0
 		return cache
 	}
+	lease.Attach(rootFile.Fd())
 	cache.root = rootFile
 	cache.rootLease = lease
 	return cache
@@ -95,6 +96,7 @@ func (c *structuralScanDirectoryCache) release(entry *structuralScanDirectoryCac
 	defer c.mu.Unlock()
 	entry.users--
 	if entry.users == 0 && entry.evicted {
+		entry.lease.BeforeClose()
 		_ = entry.file.Close()
 		entry.lease.Release()
 	}
@@ -124,6 +126,7 @@ func (c *structuralScanDirectoryCache) remember(dir string, file *os.File) {
 		lease.Release()
 		return
 	}
+	lease.Attach(copyFile.Fd())
 	entry := &structuralScanDirectoryCacheEntry{file: copyFile, lease: lease}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -172,6 +175,7 @@ func (c *structuralScanDirectoryCache) evictLocked(dir string, entry *structural
 	}
 	entry.evicted = true
 	if entry.users == 0 {
+		entry.lease.BeforeClose()
 		_ = entry.file.Close()
 		entry.lease.Release()
 	}
@@ -186,6 +190,7 @@ func (c *structuralScanDirectoryCache) close() {
 	c.entries = nil
 	c.order = nil
 	if c.root != nil {
+		c.rootLease.BeforeClose()
 		_ = c.root.Close()
 		c.root = nil
 		c.rootLease.Release()

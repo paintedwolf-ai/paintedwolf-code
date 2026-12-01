@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -27,12 +28,14 @@ func (c *Controller) Listen(ctx context.Context, network, address string) (net.L
 		c.NoteError(err)
 		return nil, err
 	}
+	attachSocket(standing, ln)
 	ctx, cancel := context.WithCancel(ctx)
 	return &listener{Listener: ln, ctx: ctx, cancel: cancel, lease: standing, controller: c}, nil
 }
 
 func (l *listener) Close() error {
 	l.cancel()
+	l.lease.BeforeClose()
 	err := l.Listener.Close()
 	l.lease.Release()
 	return err
@@ -44,6 +47,7 @@ type admittedConn struct {
 }
 
 func (c *admittedConn) Close() error {
+	c.lease.BeforeClose()
 	err := c.Conn.Close()
 	c.lease.Release()
 	return err
@@ -79,6 +83,7 @@ func (l *listener) Accept() (net.Conn, error) {
 				c.NoteError(err)
 				return nil, err
 			}
+			attachSocket(lease, conn)
 			return &admittedConn{Conn: conn, lease: lease}, nil
 		}
 		timer := time.NewTimer(sampleInterval)
@@ -134,6 +139,19 @@ func (c *Controller) Dial(next func(context.Context, string, string) (net.Conn, 
 			c.NoteError(err)
 			return nil, err
 		}
+		attachSocket(lease, conn)
 		return &admittedConn{Conn: conn, lease: lease}, nil
 	}
+}
+
+func attachSocket(lease *Lease, socket any) {
+	conn, ok := socket.(syscall.Conn)
+	if !ok {
+		return
+	}
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return
+	}
+	_ = raw.Control(lease.Attach)
 }
