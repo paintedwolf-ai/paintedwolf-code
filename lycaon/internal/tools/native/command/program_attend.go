@@ -378,6 +378,10 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	result, evalErr := r.Supervisor.RunProgram(ctx, run.root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
 		var err error
 		evaluated, err = r.Evaluate(ctx, e.plan, e.ports)
+		if err != nil && evaluated.Stop != nil && evaluated.Stop.Kind == commandprogram.StopOwner && evaluated.Stop.Result.StopCode == "" {
+			evaluated.Stop.Result.StopCode = toolrejection.ToolOwnerFailedCode
+			err = toolrejection.OwnerFailure(run.tool, run.tool, errors.New("the host could not complete command evaluation"))
+		}
 		return evaluatedResult(evaluated), err
 	})
 	e.park.settle()
