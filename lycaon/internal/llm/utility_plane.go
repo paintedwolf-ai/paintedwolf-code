@@ -92,14 +92,14 @@ func (p *UtilityPlane) acquireLane(ctx context.Context, provider modelcall.Provi
 	if p == nil || provider == nil {
 		return ctx, func() {}, nil
 	}
-	return p.lanes.acquire(ctx, modelcall.CapacityKey(provider), provider.Profile().UtilitySingleFlight, class)
+	return p.lanes.acquire(ctx, modelcall.CapacityKey(provider), p.limited(provider), class)
 }
 
 func (p *UtilityPlane) acquireForeground(ctx context.Context, provider modelcall.Provider) (func(), error) {
 	if p == nil || provider == nil {
 		return func() {}, nil
 	}
-	return p.lanes.acquireForeground(ctx, modelcall.CapacityKey(provider), provider.Profile().UtilitySingleFlight)
+	return p.lanes.acquireForeground(ctx, modelcall.CapacityKey(provider), p.limited(provider))
 }
 
 // Residency removes load time, not prompt evaluation or generation.
@@ -125,4 +125,24 @@ func (p *UtilityPlane) noteCompactionOutcome(providerID string, err error) {
 	if down && reason != "silent" {
 		p.health.failureAfter(providerID, reason, 3)
 	}
+}
+
+// limited installs the shared group ceiling from the provider registry snapshot.
+func (p *UtilityPlane) limited(provider modelcall.Provider) bool {
+	if provider == nil {
+		return false
+	}
+	limiter, configured := provider.(interface{ generationLimit() int })
+	if !configured {
+		return provider.Profile().UtilitySingleFlight
+	}
+	limit := limiter.generationLimit()
+	if limit > 0 && p != nil && p.lanes != nil {
+		p.lanes.mu.Lock()
+		lane := p.lanes.laneLocked(modelcall.CapacityKey(provider))
+		lane.limit = limit
+		wakeNextLocked(lane)
+		p.lanes.mu.Unlock()
+	}
+	return limit > 0
 }

@@ -11,22 +11,25 @@ const maxResultHandleRunes = 128
 
 // RowSpec defines one row in a replace operation.
 type RowSpec struct {
-	Label string `json:"label"`
-	State string `json:"state"`
+	Objective *ObjectiveSpec `json:"objective,omitempty"`
+	Label     string         `json:"label"`
+	State     string         `json:"state"`
 }
 
 // AddRowSpec defines one row in an add operation.
 type AddRowSpec struct {
-	Label   string `json:"label"`
-	State   string `json:"state"`
-	AfterID string `json:"after_id,omitempty"`
+	Objective *ObjectiveSpec `json:"objective,omitempty"`
+	Label     string         `json:"label"`
+	State     string         `json:"state"`
+	AfterID   string         `json:"after_id,omitempty"`
 }
 
 // UpdateRowSpec patches an existing row by ID.
 type UpdateRowSpec struct {
-	ID    string  `json:"id"`
-	State *string `json:"state,omitempty"`
-	Label *string `json:"label,omitempty"`
+	Objective *ObjectiveSpec `json:"objective,omitempty"`
+	ID        string         `json:"id"`
+	State     *string        `json:"state,omitempty"`
+	Label     *string        `json:"label,omitempty"`
 }
 
 // Mutation represents a validated row-DML and handle-acknowledgement request.
@@ -148,6 +151,23 @@ func PrepareMutation(args map[string]any) (Mutation, error) {
 			return Mutation{}, err
 		}
 	}
+	if raw, ok := args["objective"]; ok && raw != nil {
+		objective, err := decodeObjective(raw)
+		if err != nil {
+			return Mutation{}, err
+		}
+		if len(m.Replace)+len(m.Add)+len(m.Update) != 1 {
+			return Mutation{}, fmt.Errorf("objective requires exactly one added, replaced or updated row")
+		}
+		switch {
+		case len(m.Replace) == 1:
+			m.Replace[0].Objective = objective
+		case len(m.Add) == 1:
+			m.Add[0].Objective = objective
+		default:
+			m.Update[0].Objective = objective
+		}
+	}
 	if err := ValidateMutation(m); err != nil {
 		return Mutation{}, err
 	}
@@ -213,7 +233,7 @@ func ValidateMutation(m Mutation) error {
 				Data: map[string]any{"reason": "update_and_remove_same_id", "id": u.ID},
 			}
 		}
-		if u.State == nil && u.Label == nil {
+		if u.State == nil && u.Label == nil && u.Objective == nil {
 			return &MutationRejection{
 				Code: "PROGRESS_CONFLICTING_OPERATIONS",
 				Data: map[string]any{"reason": "empty_update", "id": u.ID},

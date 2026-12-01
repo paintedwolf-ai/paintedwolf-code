@@ -58,6 +58,7 @@ data: {"type":"message_stop"}`,
 	defer server.Close()
 
 	provider := New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+	t.Cleanup(provider.CloseIdleConnections)
 	ch, err := provider.Stream(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})
@@ -91,6 +92,7 @@ func TestAnthropicStreamRejectsMissingTerminalEvent(t *testing.T) {
 	})
 	defer server.Close()
 	provider := New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+	t.Cleanup(provider.CloseIdleConnections)
 	ch, err := provider.Stream(t.Context(), modelcall.CompletionRequest{})
 	testutil.FailErr(t, "start incomplete stream", err)
 	_, _, err = modelcall.CollectStream(ch)
@@ -132,6 +134,7 @@ func TestAnthropicHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		defer srv.Close()
 
 		p := New("anthropic", srv.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+		t.Cleanup(p.CloseIdleConnections)
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
 		_, _, err = modelcall.CollectStream(ch)
@@ -148,6 +151,7 @@ func TestAnthropicHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		defer srv.Close()
 
 		p := New("anthropic", srv.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+		t.Cleanup(p.CloseIdleConnections)
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
 		_, _, err = modelcall.CollectStream(ch)
@@ -162,6 +166,7 @@ func TestAnthropicHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		defer srv.Close()
 
 		p := New("anthropic", srv.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+		t.Cleanup(p.CloseIdleConnections)
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
 		_, _, err = modelcall.CollectStream(ch)
@@ -178,6 +183,7 @@ func TestAnthropicHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		defer srv.Close()
 
 		p := New("anthropic", srv.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+		t.Cleanup(p.CloseIdleConnections)
 		_, err := p.Complete(t.Context(), req)
 		interrupted, ok := failure.AsProviderResponseInterrupted(err)
 		if !ok || interrupted.ProviderID != "anthropic" || interrupted.Model != "claude-test" {
@@ -193,6 +199,7 @@ func TestAnthropicInterruptedStreamRetainsObservedCacheUsage(t *testing.T) {
 	})
 	defer server.Close()
 	provider := New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+	t.Cleanup(provider.CloseIdleConnections)
 	ch, err := provider.Stream(t.Context(), modelcall.CompletionRequest{})
 	testutil.FailErr(t, "start interrupted stream", err)
 	completion, _, err := modelcall.CollectStream(ch)
@@ -228,6 +235,7 @@ data: {"type":"message_stop"}`,
 	defer server.Close()
 
 	provider := New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+	t.Cleanup(provider.CloseIdleConnections)
 	ch, err := provider.Stream(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "decide"}},
 	})
@@ -263,6 +271,7 @@ data: {"type":"message_stop"}`,
 	defer server.Close()
 
 	provider := New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+	t.Cleanup(provider.CloseIdleConnections)
 	if provider.Profile().ToolCallID != providerprofile.ToolCallIDWireRoundTrip {
 		t.Fatalf("anthropic driver profile ToolCallID = %q, want %q",
 			provider.Profile().ToolCallID, providerprofile.ToolCallIDWireRoundTrip)
@@ -317,6 +326,7 @@ data: {"type":"message_stop"}`,
 	defer server.Close()
 
 	provider := New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+	t.Cleanup(provider.CloseIdleConnections)
 	ch, err := provider.Stream(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "run"}},
 	})
@@ -357,6 +367,7 @@ data: {"type":"message_stop"}`,
 	defer server.Close()
 
 	provider := New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}})
+	t.Cleanup(provider.CloseIdleConnections)
 	ch, err := provider.Stream(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "write"}},
 	})
@@ -391,6 +402,7 @@ func TestAnthropicCompleteSendsAuthHeaders(t *testing.T) {
 	defer server.Close()
 
 	provider := New("test", server.URL, "secret-key", []modelinfo.Entry{{ID: "claude-test"}})
+	t.Cleanup(provider.CloseIdleConnections)
 	completion, err := provider.Complete(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})
@@ -439,6 +451,7 @@ func TestAnthropicRetryAfterThenSuccess(t *testing.T) {
 
 	provider := New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}}).
 		WithHTTPRetry(anthropicTestRetryPolicy(2))
+	t.Cleanup(provider.CloseIdleConnections)
 	completion, err := provider.Complete(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})
@@ -464,6 +477,7 @@ func TestAnthropicRetryExhaustedRateLimitedError(t *testing.T) {
 
 	provider := New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "claude-test"}}).
 		WithHTTPRetry(anthropicTestRetryPolicy(1))
+	t.Cleanup(provider.CloseIdleConnections)
 	_, err := provider.Complete(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Hello"}},
 	})

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -303,8 +304,7 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 	}
 
 	addr := net.JoinHostPort(spec.BindAddress, strconv.Itoa(spec.Port))
-	var listen net.ListenConfig
-	ln, err := listen.Listen(ctx, "tcp", addr)
+	ln, err := descriptors.Process().ListenOrdinary(ctx, "tcp", addr)
 	if err != nil {
 		cfg.Observer.RecordOutcome(ctx, opID, pythonruntime.OperationOutcome{
 			Succeeded: false,

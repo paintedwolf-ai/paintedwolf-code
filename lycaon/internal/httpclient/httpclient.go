@@ -2,6 +2,7 @@
 package httpclient
 
 import (
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"net"
 	"net/http"
 	"time"
@@ -29,10 +30,10 @@ var DefaultResponseHeader = 60 * time.Second
 func baseTransport() *http.Transport {
 	cloned := http.DefaultTransport.(*http.Transport).Clone()
 	cloned.Proxy = hostproxy.ForRequest
-	cloned.DialContext = (&net.Dialer{
+	cloned.DialContext = descriptors.Process().Dial((&net.Dialer{
 		Timeout:   DefaultDial,
 		KeepAlive: 30 * time.Second,
-	}).DialContext
+	}).DialContext)
 	cloned.TLSHandshakeTimeout = DefaultTLSHandshake
 	return cloned
 }

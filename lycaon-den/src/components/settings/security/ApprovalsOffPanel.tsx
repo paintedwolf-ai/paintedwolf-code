@@ -19,15 +19,25 @@ export function ApprovalsOffPanel(props: Props) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | undefined>();
 
+  const [verified, setVerified] = createSignal(false);
+  const unavailable = "Approval settings are unavailable. Refresh before changing this setting.";
+  let generation = 0;
   const reload = async () => {
+    const request = ++generation;
+    setVerified(false);
+    setConfirming(false);
+    setAcknowledged(false);
     const c = props.client;
     if (!c) return;
     try {
       const cfg = await c.getApprovalsSettings();
+      if (request !== generation) return;
       setNeverAsk(cfg.never_ask ?? DEFAULT_NEVER_ASK);
+      setVerified(true);
+      setError(undefined);
     } catch {
-      // A failed read shows never-ask as off.
-      setNeverAsk(DEFAULT_NEVER_ASK);
+      if (request !== generation) return;
+      setError(unavailable);
     }
   };
 
@@ -38,11 +48,23 @@ export function ApprovalsOffPanel(props: Props) {
 
   const apply = async (next: boolean) => {
     const c = props.client;
-    if (!c) return;
+    if (!c || !verified() || busy()) return;
     setBusy(true);
     setError(undefined);
     try {
+      const request = generation;
+      try {
+        const current = await c.getApprovalsSettings();
+        if (generation !== request) return;
+        setNeverAsk(current.never_ask ?? DEFAULT_NEVER_ASK);
+      } catch {
+        if (generation !== request) return;
+        setVerified(false);
+        setError(unavailable);
+        return;
+      }
       const cfg = await c.updateApprovalsSettings({ never_ask: next });
+      if (generation !== request) return;
       setNeverAsk(cfg.never_ask ?? next);
       setConfirming(false);
       setAcknowledged(false);
@@ -70,7 +92,7 @@ export function ApprovalsOffPanel(props: Props) {
             <div class="den-settings-actions">
               <DenButton
                 variant="secondary"
-                disabled={busy()}
+                disabled={busy() || !verified()}
                 data-testid="approvals-off-start"
                 onClick={() => setConfirming(true)}
               >
@@ -90,7 +112,7 @@ export function ApprovalsOffPanel(props: Props) {
 
             <DenCheckbox
               checked={acknowledged()}
-              disabled={busy()}
+              disabled={busy() || !verified()}
               data-testid="approvals-off-acknowledge"
               onChange={(e) => setAcknowledged(e.currentTarget.checked)}
             >
@@ -100,7 +122,7 @@ export function ApprovalsOffPanel(props: Props) {
             <div class="den-settings-actions">
               <DenButton
                 variant="danger"
-                disabled={!acknowledged() || busy()}
+                disabled={!acknowledged() || busy() || !verified()}
                 data-testid="approvals-off-confirm-button"
                 onClick={() => void apply(true)}
               >
@@ -108,7 +130,7 @@ export function ApprovalsOffPanel(props: Props) {
               </DenButton>
               <DenButton
                 variant="secondary"
-                disabled={busy()}
+                disabled={busy() || !verified()}
                 data-testid="approvals-off-cancel"
                 onClick={() => {
                   setConfirming(false);
@@ -131,7 +153,7 @@ export function ApprovalsOffPanel(props: Props) {
           <div class="den-settings-actions">
             <DenButton
               variant="primary"
-              disabled={busy()}
+              disabled={busy() || !verified()}
               data-testid="approvals-off-restore"
               onClick={() => void apply(false)}
             >
@@ -148,6 +170,7 @@ export function ApprovalsOffPanel(props: Props) {
           data-testid="approvals-off-error"
         >
           {error()}
+          <Show when={!verified()}><DenButton variant="secondary" onClick={() => void reload()}>Refresh</DenButton></Show>
         </p>
       </Show>
     </section>

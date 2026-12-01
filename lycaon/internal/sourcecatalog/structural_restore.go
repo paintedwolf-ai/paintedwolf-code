@@ -57,6 +57,9 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 		}
 		return false, nil
 	}
+	if err := s.prepareCopyBudget(ctx, generation); err != nil {
+		return false, nil
+	}
 	releasePublication, err := s.acquireStructurePublication(ctx)
 	if err != nil {
 		return false, nil
@@ -68,8 +71,10 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 		if len(stale) == 0 && repochange.DirWatched(s.root.Path, ".") {
 			generation.verifiedEpoch = verifyEpoch
 		}
-		s.installStructureLocked(generation)
-		retained = true
+		if err := s.copySpace.ReserveCopy(generation.copyPlan, defaultTreeStorePolicy().maxBytes); err == nil {
+			s.installStructureLocked(generation)
+			retained = true
+		}
 	}
 	s.mu.Unlock()
 	if !retained {

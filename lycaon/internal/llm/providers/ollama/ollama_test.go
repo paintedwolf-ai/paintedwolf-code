@@ -78,6 +78,7 @@ func TestOllamaPromptProjectionReservesTokenizerHeadroom(t *testing.T) {
 	p := New("desktop", "http://unused", "", []modelinfo.Entry{{
 		ID: "gemma", ContextLength: 131072, MaxTokens: 1536,
 	}})
+	t.Cleanup(p.CloseIdleConnections)
 	req := modelcall.CompletionRequest{
 		Model: "gemma",
 		Messages: []api.Message{{Role: api.MessageRoleUser,
@@ -115,6 +116,7 @@ func TestOllamaCompleteSurfacesOutputTruncation(t *testing.T) {
 	defer srv.Close()
 
 	p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma", ContextLength: 131072}})
+	t.Cleanup(p.CloseIdleConnections)
 	out, err := p.Complete(t.Context(), modelcall.CompletionRequest{
 		Model: "gemma", MaxTokens: 1536,
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "summarize"}},
@@ -140,6 +142,7 @@ func TestOllamaStreamSurfacesOutputTruncationWithUsage(t *testing.T) {
 	defer srv.Close()
 
 	p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma", ContextLength: 131072}})
+	t.Cleanup(p.CloseIdleConnections)
 	out, _, err := modelcall.CollectStream(mustStream(t, p, modelcall.CompletionRequest{
 		Model: "gemma", MaxTokens: 1536,
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "summarize"}},
@@ -233,6 +236,7 @@ func TestOllamaStreamCompletes(t *testing.T) {
 	defer srv.Close()
 
 	p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "qwen3.5:27b"}})
+	t.Cleanup(p.CloseIdleConnections)
 	ch, err := p.Stream(context.Background(), modelcall.CompletionRequest{
 		Model:    "qwen3.5:27b",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
@@ -276,6 +280,7 @@ func TestOllamaStreamAccumulatesParallelToolCalls(t *testing.T) {
 	defer srv.Close()
 
 	p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "qwen3.5:27b"}})
+	t.Cleanup(p.CloseIdleConnections)
 	completion, _, err := modelcall.CollectStream(mustStream(t, p, modelcall.CompletionRequest{
 		Model:    "qwen3.5:27b",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "build it"}},
@@ -318,6 +323,7 @@ func TestOllamaContextTooSmallSurfaces(t *testing.T) {
 	defer srv.Close()
 
 	p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "tiny"}})
+	t.Cleanup(p.CloseIdleConnections)
 	bigPrompt := strings.Repeat("token ", 40000) // ~60k tokens, far over a 4096 ceiling
 	_, err := p.Stream(context.Background(), modelcall.CompletionRequest{
 		Model:    "tiny",
@@ -342,6 +348,7 @@ func TestOllamaContextLengthOverrideSkipsProbe(t *testing.T) {
 	defer srv.Close()
 
 	p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "pinned", ContextLength: 8192}})
+	t.Cleanup(p.CloseIdleConnections)
 	if got := p.ContextLimit(context.Background(), "pinned"); got != 8192 {
 		t.Fatalf("maxContextForModel = %d, want 8192 (override)", got)
 	}
@@ -363,7 +370,9 @@ func TestOllamaThinkControl(t *testing.T) {
 			io.WriteString(w, `{"message":{"role":"assistant","content":"ok"},"done":true,"prompt_eval_count":10,"eval_count":1}`+"\n")
 		}))
 		t.Cleanup(srv.Close)
-		return New("desktop", srv.URL+"/v1", "", models)
+		provider := New("desktop", srv.URL+"/v1", "", models)
+		t.Cleanup(provider.CloseIdleConnections)
+		return provider
 	}
 	orchReq := func(model string) modelcall.CompletionRequest {
 		return modelcall.CompletionRequest{
@@ -418,6 +427,7 @@ func TestOllamaReasoningCapturedNotInContent(t *testing.T) {
 	}))
 	defer srv.Close()
 	p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "qwen3.5:27b"}})
+	t.Cleanup(p.CloseIdleConnections)
 	completion, _, err := modelcall.CollectStream(mustStream(t, p, modelcall.CompletionRequest{
 		Model:    "qwen3.5:27b",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "decide"}},
@@ -476,6 +486,7 @@ func TestOllamaHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		defer srv.Close()
 
 		p := New("ollama", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "ministral-3:3b", ContextLength: 32768}})
+		t.Cleanup(p.CloseIdleConnections)
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
 		_, _, err = modelcall.CollectStream(ch)
@@ -493,6 +504,7 @@ func TestOllamaHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		defer srv.Close()
 
 		p := New("ollama", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "ministral-3:3b", ContextLength: 32768}})
+		t.Cleanup(p.CloseIdleConnections)
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
 		_, _, err = modelcall.CollectStream(ch)
@@ -510,6 +522,7 @@ func TestOllamaHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		defer srv.Close()
 
 		p := New("ollama", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "ministral-3:3b", ContextLength: 32768}})
+		t.Cleanup(p.CloseIdleConnections)
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
 		_, _, err = modelcall.CollectStream(ch)
@@ -526,6 +539,7 @@ func TestOllamaHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		defer srv.Close()
 
 		p := New("ollama", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "ministral-3:3b", ContextLength: 32768}})
+		t.Cleanup(p.CloseIdleConnections)
 		_, err := p.Complete(t.Context(), req)
 		interrupted, ok := failure.AsProviderResponseInterrupted(err)
 		if !ok || interrupted.ProviderID != "ollama" || interrupted.Model != "ministral-3:3b" {
@@ -564,6 +578,7 @@ func TestOllamaErrorsDoNotManufactureToolCalls(t *testing.T) {
 				}))
 				defer srv.Close()
 				p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "ministral-3:3b", ContextLength: 32768}}).WithToolCallRejections(shippedToolCallRejections(t))
+				t.Cleanup(p.CloseIdleConnections)
 				req := modelcall.CompletionRequest{Model: "ministral-3:3b", Tools: tc.tools, Messages: []api.Message{{Role: api.MessageRoleUser, Content: "write a file"}}}
 				if tc.forbidden {
 					req.ToolUse = modelcall.ToolUseForbidden
@@ -616,6 +631,7 @@ func TestEstimatePromptTokensCountsTools(t *testing.T) {
 // Non-streaming generation needs a longer header wait.
 func TestOllamaCompleteUsesLongerHeaderTimeout(t *testing.T) {
 	p := New("desktop", "http://localhost:11434/v1", "", []modelinfo.Entry{{ID: "m"}})
+	t.Cleanup(p.CloseIdleConnections)
 	streamTO := responseHeaderTimeoutOf(p.streamClient)
 	completeTO := responseHeaderTimeoutOf(p.completeClient)
 	if streamTO != providerprofile.LocalInferenceStreamResponseHeaderTimeout {

@@ -66,7 +66,7 @@ type Props = {
 };
 
 export function ProvidersPanel(props: Props) {
-  const { card, patchCard, onKindChange, addProvider, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders } = createProviderActions({
+  const { card, patchCard, onKindChange, addProvider, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders } = createProviderActions({
     client: () => props.client,
     providers: () => props.providers,
     settingsStore: () => props.settingsStore,
@@ -593,6 +593,7 @@ export function ProvidersPanel(props: Props) {
                     patchCard={patchCard}
                     onRenameLabel={(item, next) => void renameLabel(item, next)}
                     onRemoveProvider={(item) => void removeProvider(item)}
+                    onSaveConcurrency={(item, limit) => void saveConcurrency(item, limit)}
                     onSaveEndpoint={(item) => void saveEndpoint(item)}
                     onSaveModels={(item) => void saveModels(item)}
                     onSetCredentialMode={(item, reqKey) => void setCredentialMode(item, reqKey)}

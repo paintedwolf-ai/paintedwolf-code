@@ -61,6 +61,7 @@ type registryCore struct {
 }
 
 type registryState struct {
+	closed         atomic.Bool
 	thinkingPolicy atomic.Pointer[PolicyStore]
 	rateGate       *providerretry.ProviderRateGate
 	mutationMu     sync.Mutex
@@ -248,6 +249,7 @@ func (r *Registry) decorateProvider(snapshot *providerRegistrySnapshot, p modelc
 	if p == nil {
 		return nil
 	}
+	groupKey := modelcall.CapacityKey(p)
 	capacity := modelcall.ProviderCapacity(p)
 	var entry CatalogEntry
 	var hasEntry bool
@@ -294,7 +296,11 @@ func (r *Registry) decorateProvider(snapshot *providerRegistrySnapshot, p modelc
 		screen:             screen,
 		registry:           r,
 	}
-	return &lifecycleProvider{Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
+	limit := 0
+	if snapshot != nil {
+		limit = snapshot.capacityLimits[groupKey]
+	}
+	return &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
 }
 
 // Catalog exposes the underlying catalog.

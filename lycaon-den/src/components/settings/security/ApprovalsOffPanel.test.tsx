@@ -111,6 +111,28 @@ describe("ApprovalsOffPanel", () => {
     expect(queryByTestId("approvals-off-active")).toBeNull();
   });
 
+  it("withholds changes when the host cannot read approval settings", async () => {
+    const client = clientWith(false);
+    client.getApprovalsSettings.mockRejectedValue(new Error("server read failed"));
+    const { getByTestId }=render(()=><ApprovalsOffPanel client={client as never}/>);
+    await waitFor(()=>expect(getByTestId("approvals-off-error").textContent).toContain("unavailable"));
+    const start=getByTestId("approvals-off-start") as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    fireEvent.click(start);
+    expect(client.updateApprovalsSettings).not.toHaveBeenCalled();
+  });
+
+  it("keeps a previously verified permissive value stale after the next read fails", async () => {
+    const client = clientWith(true);
+    const { getByTestId } = render(() => <ApprovalsOffPanel client={client as never} />);
+    await waitFor(() => expect(getByTestId("approvals-off-active")).toBeTruthy());
+    client.getApprovalsSettings.mockRejectedValue(new Error("server unavailable"));
+    fireEvent.click(getByTestId("approvals-off-restore"));
+    await waitFor(() => expect(getByTestId("approvals-off-error").textContent).toContain("unavailable"));
+    expect((getByTestId("approvals-off-restore") as HTMLButtonElement).disabled).toBe(true);
+    expect(client.updateApprovalsSettings).not.toHaveBeenCalled();
+  });
+
   it("surfaces a save failure and stays on", async () => {
     const client = {
       getApprovalsSettings: vi.fn().mockResolvedValue(approvals()),

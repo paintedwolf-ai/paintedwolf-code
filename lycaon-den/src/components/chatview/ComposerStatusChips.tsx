@@ -201,7 +201,7 @@ export function ComposerStatusChips(props: Props) {
   const posture = () => approvals()?.approval_posture ?? null;
   const approvalsOff = () => approvals()?.never_ask === true;
   const approvalsLabel = () =>
-    approvalsOff() ? "Off" : postureLabel(posture() ?? undefined);
+    approvalsQuery.error() ? "Unavailable" : approvalsOff() ? "Off" : postureLabel(posture() ?? undefined);
   const postureFromProject = () =>
     approvals()?.field_sources?.approval_posture === "override";
   const approvalsRestoredByProject = () =>

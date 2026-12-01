@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"net"
 	"os"
 	"path/filepath"
@@ -146,24 +147,24 @@ func (b *Binding) Verify(ctx context.Context, conn *net.UnixConn, deadline time.
 }
 
 // Listen allocates a private service directory and opens socketName inside it.
-func Listen(ctx context.Context, socketName string) (*net.UnixListener, string, error) {
+func Listen(ctx context.Context, socketName string) (*descriptors.UnixListener, string, error) {
 	directory, err := socketref.ServiceDirectory()
 	if err != nil {
 		return nil, "", err
 	}
 	lc := net.ListenConfig{Control: enableListenerCredentials}
-	ln, err := lc.Listen(ctx, "unix", filepath.Join(directory, socketName))
+	ln, err := descriptors.ListenUnix(func() (*net.UnixListener, error) {
+		listener, err := lc.Listen(ctx, "unix", filepath.Join(directory, socketName))
+		if err != nil {
+			return nil, err
+		}
+		return listener.(*net.UnixListener), nil
+	})
 	if err != nil {
 		_ = os.RemoveAll(directory)
 		return nil, "", err
 	}
-	unixLn, ok := ln.(*net.UnixListener)
-	if !ok {
-		_ = ln.Close()
-		_ = os.RemoveAll(directory)
-		return nil, "", errors.New("unix listener type mismatch")
-	}
-	return unixLn, directory, nil
+	return ln, directory, nil
 }
 
 // ErrRelativeSocket marks a helper socket path that is not rooted.

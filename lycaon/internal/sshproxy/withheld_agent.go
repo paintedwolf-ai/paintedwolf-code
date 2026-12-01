@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"io"
-	"net"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -26,7 +26,7 @@ const (
 // WithheldAgent answers a confined Git SSH client's identity request with an
 // empty list. Its peer check and socket scope match the managed Git launch.
 type WithheldAgent struct {
-	listener  *net.UnixListener
+	listener  *descriptors.UnixListener
 	directory string
 	binding   *githelper.Binding
 	admission confine.HostService
@@ -91,11 +91,11 @@ func (a *WithheldAgent) serve(ctx context.Context) {
 	}
 }
 
-func (a *WithheldAgent) servePeer(ctx context.Context, conn *net.UnixConn) {
+func (a *WithheldAgent) servePeer(ctx context.Context, conn *descriptors.UnixConn) {
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	prefix, err := a.binding.Verify(ctx, conn, time.Now().Add(githelper.SetupDeadline))
+	prefix, err := a.binding.Verify(ctx, conn.UnixConn, time.Now().Add(githelper.SetupDeadline))
 	if err != nil {
 		return
 	}

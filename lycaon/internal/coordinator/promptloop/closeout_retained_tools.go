@@ -20,6 +20,12 @@ const commandToolName = "command"
 func (l *turnCloseout) keepRetainedForObservers(ctx context.Context, sessionID string, st *promptLoopTurnState, calls []api.ToolCall) func([]api.Message, string) {
 	var commands []string
 	for _, call := range calls {
+		// Admission rejects this unoffered call on a citation-only request.
+		// A refused user interaction cannot consume the pinned answer.
+		if st != nil && st.citationRepair && call.Name == "ask_user" {
+			continue
+		}
+
 		contract, known := registryContract(l.Context.Deps.Tools, call.Name)
 		switch {
 		case known && (contract.Lifecycle == toolcontract.LifecycleReadOnly || contract.SurveyNeutral):

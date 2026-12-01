@@ -315,3 +315,8 @@ func vertexExpressHTTPError(status int, body []byte) error {
 }
 
 var _ modelcall.Provider = (*Provider)(nil)
+
+// CloseIdleConnections releases cached connections without interrupting active requests.
+func (p *Provider) CloseIdleConnections() {
+	providerhttp.Retire(p.client)
+}

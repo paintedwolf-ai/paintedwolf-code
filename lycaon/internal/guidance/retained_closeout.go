@@ -11,6 +11,8 @@ import (
 // RetainedCloseout is one closeout cycle's repair state, kept in memory across
 // prompts until a report commits.
 type RetainedCloseout struct {
+	// CitationRepair marks the latest refusal of a retained narrative as citation-only.
+	CitationRepair bool
 	// Active is set once a closeout of the cycle was refused.
 	Active bool
 	// Attempt counts citation refusals; DocumentAttempt counts refusals of the
@@ -76,8 +78,8 @@ func AssembleRetainedCloseout(roots evidence.CitationRoots, surface string, ev C
 	report.CitedEvidence, report.CitedURLs, report.ArtifactIDs = AcceptedDraftReferences(draft, resolved)
 	grounding := BuildCloseoutCitationGrounding(roots, surface, report, ev, originalEval)
 	if TypedCitationChannelsEmpty(len(report.CitedEvidence), len(report.CitedURLs)) {
-		report = BindObservedSample(report, ev.Ledger, roots)
-		attached := BuildObservedAutobindGrounding(roots, ev.Ledger, report)
+		var attached *api.CitationGrounding
+		report, attached = ev.BindCurrentSample(report, roots)
 		if grounding != nil {
 			attached.Checks = grounding.Checks
 			attached.Verification = grounding.Verification
@@ -92,4 +94,12 @@ func AssembleRetainedCloseout(roots evidence.CitationRoots, surface string, ev C
 	grounding.HintCode = code
 	grounding.RetryCount = retries
 	return report, grounding
+}
+
+func IsCitationRepairCode(code string) bool {
+	switch code {
+	case SynthURLNotObservedCode, SynthHandleNotInLegsCode, SynthCitationsRequiredCode, SynthCitationUnverifiableCode, InvestHandleNotObservedCode, InvestURLNotObservedCode, InvestCitationsRequiredCode, InvestCitationUnverifiableCode:
+		return true
+	}
+	return false
 }

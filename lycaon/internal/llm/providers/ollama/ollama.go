@@ -480,3 +480,9 @@ func ollamaCallableTools(req modelcall.CompletionRequest) []ollamaTool {
 	}
 	return toolsToOllama(req.Tools)
 }
+
+// CloseIdleConnections releases cached connections without interrupting active requests.
+func (p *Provider) CloseIdleConnections() {
+	providerhttp.Retire(p.streamClient)
+	providerhttp.Retire(p.completeClient)
+}

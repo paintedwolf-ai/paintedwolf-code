@@ -49,7 +49,7 @@ export function ChatViewTranscript(options: TranscriptOptions) {
   const chatNotices = options.chatNotices;
   const sendWithStreamFollow = options.sendWithStreamFollow;
   const { streamEl, setStreamEl } = options.runtime;
-  const { workers, spanBlocks, presentedMessages, chatLive, activeRun } = options.activity;
+  const { workers, spanBlocks, presentation, chatLive, activeRun } = options.activity;
   const { recovery, turnHasProgress, retryLastAsk, keepGoingLastAsk, rewindAndRetryLastAsk } = options.recoveryState;
   // Block writes a global deny and mirrors it optimistically.
   const [blockedHosts, setBlockedHosts] = createSignal<ReadonlySet<string>>(
@@ -154,57 +154,59 @@ export function ChatViewTranscript(options: TranscriptOptions) {
             >
               <div class={`${DEN_SCROLLPORT_CONTENT_CLASS} den-chat-stream-body`}>
                 <NetworkActionContext.Provider value={networkActions}>
-                  <ChatDestinationScope destination={chatDestinationOf(props.projectId, props.sessionId)}>
-                    <ChatSpanBlocks
-                      blocks={spanBlocks()}
-                      messages={presentedMessages()}
-                      sessionId={props.sessionId}
-                      surfaceActive={surfaceActive}
-                      visibleTurnActive={chatLive()}
-                      workers={workers()}
-                      workerTranscripts={
-                        props.appStore.state.workerTranscripts
-                      }
-                      onOpenWorker={(id, opts) =>
-                        props.onOpenWorker(id, opts)
-                      }
-                      checkpointClient={connectedClient()}
-                      checkpointAppStore={props.appStore}
-                      projectDir={props.projectDir}
-                      projectId={props.projectId}
-                      rootRefs={
-                        (
-                          props.projects.byId(props.projectId) ??
-                          props.projects.state.projects.find(
-                            (p) => p.id === props.projectId,
-                          )
-                        )?.roots ?? []
-                      }
-                      activeRootId={
-                        props.appStore.state.currentSession?.id?.trim() ===
-                          props.sessionId.trim()
-                          ? props.appStore.state.currentSession
-                              ?.workspace_root_id?.trim() || undefined
-                          : undefined
-                      }
-                      onExploreInSearch={(query) => {
-                        void openInSearch(props.projectId, query);
-                      }}
-                      blueprint={blueprint}
-                      onBlueprintRevise={(blueprintPath, text) => {
-                        blueprint.bindBlueprintPath(blueprintPath);
-                        void sendWithStreamFollow({ text });
-                      }}
-                      activePendingPhaseId={
-                        pendingWorkflowFeedback(activeRun())?.phase_id ?? null
-                      }
-                      recovery={recovery}
-                      pendingSends={viewport.presentsLiveTail() ? props.appStore.state.pendingSends[props.sessionId] ?? [] : []}
-                      turnClocks={props.appStore.state.turnClocks}
-                      turnLoads={props.appStore.state.turnLoads}
-                      tail={viewport.presentsLiveTail() ? transcriptTail : []}
-                    />
-                  </ChatDestinationScope>
+                  <Show when={presentation()?.sessionId} keyed>{owner => (
+                    <ChatDestinationScope destination={chatDestinationOf(props.projectId, owner)}>
+                      <ChatSpanBlocks
+                        blocks={spanBlocks()}
+                        messages={presentation()?.messages ?? []}
+                        sessionId={owner}
+                        surfaceActive={surfaceActive}
+                        visibleTurnActive={chatLive()}
+                        workers={workers()}
+                        workerTranscripts={
+                          props.appStore.state.workerTranscripts
+                        }
+                        onOpenWorker={(id, opts) =>
+                          props.onOpenWorker(id, opts)
+                        }
+                        checkpointClient={connectedClient()}
+                        checkpointAppStore={props.appStore}
+                        projectDir={props.projectDir}
+                        projectId={props.projectId}
+                        rootRefs={
+                          (
+                            props.projects.byId(props.projectId) ??
+                            props.projects.state.projects.find(
+                              (p) => p.id === props.projectId,
+                            )
+                          )?.roots ?? []
+                        }
+                        activeRootId={
+                          props.appStore.state.currentSession?.id?.trim() ===
+                            props.sessionId.trim()
+                            ? props.appStore.state.currentSession
+                                ?.workspace_root_id?.trim() || undefined
+                            : undefined
+                        }
+                        onExploreInSearch={(query) => {
+                          void openInSearch(props.projectId, query);
+                        }}
+                        blueprint={blueprint}
+                        onBlueprintRevise={(blueprintPath, text) => {
+                          blueprint.bindBlueprintPath(blueprintPath);
+                          void sendWithStreamFollow({ text });
+                        }}
+                        activePendingPhaseId={
+                          pendingWorkflowFeedback(activeRun())?.phase_id ?? null
+                        }
+                        recovery={recovery}
+                        pendingSends={viewport.presentsLiveTail() ? props.appStore.state.pendingSends[props.sessionId] ?? [] : []}
+                        turnClocks={props.appStore.state.turnClocks}
+                        turnLoads={props.appStore.state.turnLoads}
+                        tail={viewport.presentsLiveTail() ? transcriptTail : []}
+                      />
+                    </ChatDestinationScope>
+                  )}</Show>
                 </NetworkActionContext.Provider>
               </div>
             </div>

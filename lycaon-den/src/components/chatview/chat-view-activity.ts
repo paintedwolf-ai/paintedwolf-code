@@ -140,28 +140,28 @@ export function createChatViewActivity(props: ChatViewProps) {
       props.appStore.state.workflowRuns,
     );
 
-  // Across a tail gap the chat presents only the history that reads contiguously.
-  const presentedMessages = createMemo(() => {
+  // A resident transcript can survive a background switch. Its messages,
+  // derived blocks and artifact owner always move together at activation.
+  type Presentation = { sessionId: string; messages: Message[]; blocks: ReturnType<typeof buildChatTranscriptBlocks> };
+  const presentation = createMemo<Presentation | undefined>((previous) => {
+    const sessionId = props.sessionId;
+    if (props.appStore.state.currentSession?.id !== sessionId) {
+      return previous?.sessionId === sessionId ? previous : undefined;
+    }
     const transcript = props.appStore.state.transcript;
-    return plainMessageRows(
-      transcript.hasTailGap ? contiguousWindowRows(transcript) : props.appStore.state.messages,
-    );
+    const messages = props.appStore.state.transcriptSessionId === sessionId
+      ? plainMessageRows(transcript.hasTailGap ? contiguousWindowRows(transcript) : props.appStore.state.messages)
+      : [];
+    const blocks = buildChatTranscriptBlocks(messages, props.appStore.state.workflowRuns, activeRun(), {
+      sessionId,
+      verboseMode: verboseModePref(),
+      workers: workers(),
+      pendingCheckpoints: props.appStore.state.pendingCheckpoints,
+      turnLoads: props.appStore.state.turnLoads,
+    });
+    return { sessionId, messages, blocks };
   });
-  const spanBlocks = createMemo<ReturnType<typeof buildChatTranscriptBlocks>>((previous) => {
-    if (props.appStore.state.currentSession?.id !== props.sessionId) return previous ?? [];
-    return buildChatTranscriptBlocks(
-      presentedMessages(),
-      props.appStore.state.workflowRuns,
-      activeRun(),
-      {
-        sessionId: props.sessionId,
-        verboseMode: verboseModePref(),
-        workers: workers(),
-        pendingCheckpoints: props.appStore.state.pendingCheckpoints,
-        turnLoads: props.appStore.state.turnLoads,
-      },
-    );
-  }, []);
+  const spanBlocks = () => presentation()?.blocks ?? [];
   const pauseHint = () => {
     const sessionId = props.sessionId;
     if (!sessionId) return null;
@@ -199,5 +199,5 @@ export function createChatViewActivity(props: ChatViewProps) {
       props.appStore.state.currentSession?.untrusted_content === true,
   );
 
-  return { offline, workers, chatLive, stopping, thinkingLabel, activeRun, catalogRun, presentedMessages, spanBlocks, pauseHint, currentProject, launcherTiles, showSessionLauncher, sessionHoldsExternalContent };
+  return { offline, workers, chatLive, stopping, thinkingLabel, activeRun, catalogRun, presentation, spanBlocks, pauseHint, currentProject, launcherTiles, showSessionLauncher, sessionHoldsExternalContent };
 }

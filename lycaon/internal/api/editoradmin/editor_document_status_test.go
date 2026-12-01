@@ -71,7 +71,7 @@ func TestTabRetentionValidatesBeforeAdmission(t *testing.T) {
 		field string
 	}{
 		{name: "malformed", body: "{", code: wire.ApiErrorCodeInvalidJson},
-		{name: "omitted keys", body: `{"client_id":"window"}`, code: wire.ApiErrorCodeInvalidRequest, field: "retained_clients"},
+		{name: "omitted keys", body: `{"client_id":"window"}`, code: wire.ApiErrorCodeInvalidRequest, field: "document_ids"},
 		{name: "blank client", body: `{"client_id":" ","retained_clients":null,"document_ids":[]}`, code: wire.ApiErrorCodeInvalidRequest, field: "client_id"},
 		{name: "too many", body: wire.ReplaceEditorDocumentRetentionRequest{ClientID: "window", DocumentIds: tooMany}, code: wire.ApiErrorCodeInvalidRequest},
 		{name: "invalid identity", body: wire.ReplaceEditorDocumentRetentionRequest{ClientID: "window", DocumentIds: []string{"tab"}}, code: wire.ApiErrorCodeInvalidRequest},
@@ -90,4 +90,55 @@ func holdProjectMutation(t *testing.T, f *editorFixture) {
 	t.Helper()
 	testutil.FailErr(t, "begin project mutation", f.h.MutationGate.BeginMutation(f.project.ID))
 	t.Cleanup(func() { f.h.MutationGate.EndMutation(f.project.ID) })
+}
+
+func TestTabRetentionWaitsForAuthoritativeInventory(t *testing.T) {
+	f := newEditorFixture(t)
+	d := f.open(t, "a.txt", "window")
+	retained := func(client string) int {
+		t.Helper()
+		var n int
+		if err := f.sessions.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM editor_document_retention WHERE client_id=? AND document_id=?", client, d.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	put := func(client, inventory string, docs []string, want int) {
+		t.Helper()
+		body := map[string]any{"client_id": client, "document_ids": docs}
+		switch inventory {
+		case "missing":
+		case "null":
+			body["retained_clients"] = nil
+		default:
+			body["retained_clients"] = []string{inventory}
+		}
+		reply := f.serve(t, http.MethodPut, f.projectPath("/retention"), body)
+		if reply.Code != want {
+			t.Fatalf("retention for %s with %s = %d: %s", client, inventory, reply.Code, reply.Body.String())
+		}
+	}
+	docs := []string{d.ID}
+	for _, id := range []string{"window:old", "window:live", "browser:other"} {
+		put(id, "missing", docs, http.StatusNoContent)
+	}
+	disconnected := f.h.EditorClients.Connected("window:live")
+	defer disconnected()
+	put("window:main", "missing", docs, http.StatusNoContent)
+	put("window:main", "null", docs, http.StatusNoContent)
+	for _, id := range []string{"window:main", "window:old", "window:live", "browser:other"} {
+		if retained(id) != 1 {
+			t.Fatalf("missing reference %s", id)
+		}
+	}
+	put("window:main", "window:other", docs, http.StatusConflict)
+	put("window:main", "window:main", docs, http.StatusNoContent)
+	for _, tc := range []struct {
+		id string
+		n  int
+	}{{"window:old", 0}, {"window:live", 1}, {"window:main", 1}, {"browser:other", 1}} {
+		if got := retained(tc.id); got != tc.n {
+			t.Fatalf("%s reference count=%d want %d", tc.id, got, tc.n)
+		}
+	}
 }

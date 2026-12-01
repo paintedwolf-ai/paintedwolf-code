@@ -184,3 +184,18 @@ describe("CitationEvidenceChicklet under the WebKitGTK AT-SPI workaround", () =>
     });
   });
 });
+
+it("keeps an observed inspection basis visible when citations are optional and after reopen", () => {
+  const grounding = { traced: true, evidence_optional: true, inspection_basis: {} };
+  const first = render(() => <CitationEvidenceChicklet grounding={grounding} />);
+  expect(screen.getByText("No new sources inspected")).toBeTruthy();
+  first.unmount();
+  const reopened = render(() => <CitationEvidenceChicklet grounding={JSON.parse(JSON.stringify({
+    ...grounding, inspection_basis: { inspected: [{ path: "code.go", line: 1, line_end: 151, kind: "read" }] },
+  }))} />);
+  expect(screen.getByText("Sources inspected this turn")).toBeTruthy();
+  expect(screen.getByText("code.go:1–151")).toBeTruthy();
+  reopened.unmount();
+  render(() => <CitationEvidenceChicklet grounding={{ traced:true,evidence_optional:true }} />);
+  expect(screen.queryByText("No new sources inspected")).toBeNull();
+});

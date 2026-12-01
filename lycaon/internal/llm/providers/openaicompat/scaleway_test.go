@@ -67,7 +67,7 @@ func TestScalewayStreamToolCallContinuationAndUsage(t *testing.T) {
 		ID:            "qwen3-235b-a22b-instruct-2507",
 		ContextLength: 128000,
 	}}
-	p := New("scaleway", srv.URL+"/v1", "scw-secret-token", models).
+	p := newFixtureProvider(t, "scaleway", srv.URL+"/v1", "scw-secret-token", models).
 		WithProfile(providerprofile.Scaleway()).
 		WithPromptCache(shippedPromptCache(t, "scaleway"))
 
@@ -160,7 +160,7 @@ func TestScalewayStreamCancellationAndFaultClassification(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("scaleway", srv.URL+"/v1", "scw-secret", nil).WithProfile(providerprofile.Scaleway())
+		p := newFixtureProvider(t, "scaleway", srv.URL+"/v1", "scw-secret", nil).WithProfile(providerprofile.Scaleway())
 		ch, err := p.Stream(ctx, modelcall.CompletionRequest{
 			Model:    "qwen3-235b-a22b-instruct-2507",
 			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
@@ -182,7 +182,7 @@ func TestScalewayStreamCancellationAndFaultClassification(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("scaleway", srv.URL+"/v1", "bad-key", nil).
+		p := newFixtureProvider(t, "scaleway", srv.URL+"/v1", "bad-key", nil).
 			WithProfile(providerprofile.Scaleway()).
 			WithHTTPRetry(testRetryPolicy())
 		_, err := p.Complete(context.Background(), modelcall.CompletionRequest{
@@ -212,7 +212,7 @@ func TestScalewayStreamCancellationAndFaultClassification(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("scaleway", srv.URL+"/v1", "scw-key", nil).
+		p := newFixtureProvider(t, "scaleway", srv.URL+"/v1", "scw-key", nil).
 			WithProfile(providerprofile.Scaleway()).
 			WithHTTPRetry(providerretry.ProviderHTTPRetry{
 				MaxRetries:  1,

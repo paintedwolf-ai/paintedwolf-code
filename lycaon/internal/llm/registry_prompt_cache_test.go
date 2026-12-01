@@ -13,7 +13,7 @@ import (
 )
 
 func TestProviderFeaturesMetaPromptCache(t *testing.T) {
-	reg, err := NewRegistry(t.Context(),
+	reg, err := fixtureRegistry(t,
 		mustTestProviderCatalog(t,
 			CatalogEntry{ID: "anthropic", Kind: "anthropic", BaseURL: "https://api.anthropic.com"},
 			CatalogEntry{ID: "ollama", Kind: "ollama", BaseURL: "http://127.0.0.1:11434"},
@@ -44,7 +44,7 @@ func TestProviderFeaturesMetaPromptCache(t *testing.T) {
 }
 
 func TestRegistryListCachedReusesSnapshot(t *testing.T) {
-	reg, err := NewRegistry(t.Context(),
+	reg, err := fixtureRegistry(t,
 		mustTestProviderCatalog(t,
 			CatalogEntry{ID: "ollama", Kind: "ollama", BaseURL: "http://127.0.0.1:11434"},
 		),
@@ -88,7 +88,7 @@ func TestRegistryListCachedEmptyStaysArray(t *testing.T) {
 }
 
 func TestRegistryListCachedServesStaleWhileRefreshing(t *testing.T) {
-	reg, err := NewRegistry(t.Context(),
+	reg, err := fixtureRegistry(t,
 		mustTestProviderCatalog(t,
 			CatalogEntry{ID: "ollama", Kind: "ollama", BaseURL: "http://127.0.0.1:11434"},
 		),

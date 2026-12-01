@@ -163,6 +163,16 @@ func PrepareCommand(ctx context.Context, name string, args []string, opts ExecOp
 	if argv.ContainsShellMetacharacters(name) {
 		return nil, nil, fmt.Errorf("%w: command name", argv.ErrShellMetacharacters)
 	}
+	lease, err := pipelineLease(nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	owned := true
+	defer func() {
+		if owned {
+			lease.Release()
+		}
+	}()
 	cmd, cleanup, err := prepareNativeCommand(ctx, name, args, opts, nil, false)
 	if err != nil {
 		return nil, nil, err
@@ -171,7 +181,8 @@ func PrepareCommand(ctx context.Context, name string, args []string, opts ExecOp
 		cleanup()
 		return nil, nil, err
 	}
-	return cmd, cleanup, nil
+	owned = false
+	return cmd, func() { cleanup(); lease.Release() }, nil
 }
 
 // overlayProcessEnv replaces duplicate keys before appending overrides.
@@ -487,6 +498,11 @@ func runPipeline(ctx context.Context, stages []Stage, opts ExecOpts, waitDelay t
 		return nil, err
 	}
 
+	lease, err := pipelineLease(stages)
+	if err != nil {
+		return nil, err
+	}
+	defer lease.Release()
 	timeout := opts.Timeout
 	if timeout <= 0 && !opts.NoTimeout {
 		timeout = DefaultGitTimeout

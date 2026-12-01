@@ -63,16 +63,17 @@ func (q *Queries) GetSessionProgressHeader(ctx context.Context, sessionID string
 }
 
 const insertSessionProgressItem = `-- name: InsertSessionProgressItem :exec
-INSERT INTO session_progress_items (session_id, item_id, ord, state, label)
-VALUES (?, ?, ?, ?, ?)
+INSERT INTO session_progress_items (session_id, item_id, ord, state, label, verification_json)
+VALUES (?, ?, ?, ?, ?, ?)
 `
 
 type InsertSessionProgressItemParams struct {
-	SessionID string `json:"session_id"`
-	ItemID    string `json:"item_id"`
-	Ord       int64  `json:"ord"`
-	State     string `json:"state"`
-	Label     string `json:"label"`
+	SessionID        string `json:"session_id"`
+	ItemID           string `json:"item_id"`
+	Ord              int64  `json:"ord"`
+	State            string `json:"state"`
+	Label            string `json:"label"`
+	VerificationJson string `json:"verification_json"`
 }
 
 func (q *Queries) InsertSessionProgressItem(ctx context.Context, arg InsertSessionProgressItemParams) error {
@@ -82,22 +83,24 @@ func (q *Queries) InsertSessionProgressItem(ctx context.Context, arg InsertSessi
 		arg.Ord,
 		arg.State,
 		arg.Label,
+		arg.VerificationJson,
 	)
 	return err
 }
 
 const listSessionProgressItems = `-- name: ListSessionProgressItems :many
-SELECT item_id, ord, state, label
+SELECT item_id, ord, state, label, verification_json
 FROM session_progress_items
 WHERE session_id = ?
 ORDER BY ord
 `
 
 type ListSessionProgressItemsRow struct {
-	ItemID string `json:"item_id"`
-	Ord    int64  `json:"ord"`
-	State  string `json:"state"`
-	Label  string `json:"label"`
+	ItemID           string `json:"item_id"`
+	Ord              int64  `json:"ord"`
+	State            string `json:"state"`
+	Label            string `json:"label"`
+	VerificationJson string `json:"verification_json"`
 }
 
 func (q *Queries) ListSessionProgressItems(ctx context.Context, sessionID string) ([]ListSessionProgressItemsRow, error) {
@@ -114,6 +117,7 @@ func (q *Queries) ListSessionProgressItems(ctx context.Context, sessionID string
 			&i.Ord,
 			&i.State,
 			&i.Label,
+			&i.VerificationJson,
 		); err != nil {
 			return nil, err
 		}

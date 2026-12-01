@@ -187,7 +187,7 @@ func providerEntryOf(e CatalogEntry) ProviderEntry {
 	entry := ProviderEntry{
 		ID: e.ID, Kind: e.Kind, Label: e.Label, BaseURL: e.BaseURL, EndpointStyle: e.EndpointStyle,
 		APIKeyEnv: e.APIKeyEnv, RequiresAPIKey: e.LocalRequiresAPIKey(), AmbientAuth: e.AmbientAuth,
-		Models: append([]modelinfo.Entry(nil), e.Models...), LocalFree: e.LocalFree,
+		Models: append([]modelinfo.Entry(nil), e.Models...), LocalFree: e.LocalFree, MaxConcurrentRequests: e.MaxConcurrentRequests,
 		SecretScreenTrust: e.SecretScreenTrust, SecretScreenTrustOperation: e.SecretScreenTrustOperation,
 		Platforms:                   append([]string(nil), e.Platforms...),
 		RejectionReasons:            e.LocalRejectionReasons(),
@@ -291,7 +291,7 @@ func (s *Service) restoreProvider(id string, entry CatalogEntry, existed bool) e
 		ID: entry.ID, Kind: entry.Kind, Label: entry.Label, BaseURL: entry.BaseURL,
 		EndpointStyle: entry.EndpointStyle, APIKeyEnv: entry.APIKeyEnv,
 		RequiresAPIKey: &requires, AmbientAuth: entry.AmbientAuth,
-		Models: entry.Models, LocalFree: entry.LocalFree,
+		Models: entry.Models, LocalFree: entry.LocalFree, MaxConcurrentRequests: entry.MaxConcurrentRequests,
 		Platforms: entry.Platforms, HTTPRetryOverride: httpRetryOverride,
 		RejectionReasons:            entry.LocalRejectionReasons(),
 		AdaptiveOrchestrationEffort: entry.LocalAdaptiveOrchestrationEffort,

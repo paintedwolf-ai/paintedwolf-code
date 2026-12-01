@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/watchfd"
 )
 
 func TestAdoptCreatedTreeRegistersNestedDirsAndReportsSurvivingChild(t *testing.T) {
@@ -33,7 +33,7 @@ func TestAdoptCreatedTreeRegistersNestedDirsAndReportsSurvivingChild(t *testing.
 	w := &worktreeWatcher{
 		root:    root,
 		watcher: platform,
-		budget:  watchfd.NewBudget(64),
+		budget:  descriptors.NewWatchRegistrations(64),
 		maxDirs: 64,
 		done:    make(chan struct{}),
 		watched: map[string]int{root: 1},
@@ -88,7 +88,7 @@ func TestAdoptCreatedTreeEmitsResyncWhenBudgetExhausted(t *testing.T) {
 	w := &worktreeWatcher{
 		root:    root,
 		watcher: platform,
-		budget:  watchfd.NewBudget(64),
+		budget:  descriptors.NewWatchRegistrations(64),
 		maxDirs: 2, // root + 1 dir only; cannot register nested/a/b/c
 		done:    make(chan struct{}),
 		watched: map[string]int{root: 1},
@@ -128,7 +128,7 @@ func TestAdoptCreatedTreeBoundsInspectedEntriesInWideExcludedDirectory(t *testin
 	w := &worktreeWatcher{
 		root:    root,
 		watcher: platform,
-		budget:  watchfd.NewBudget(64),
+		budget:  descriptors.NewWatchRegistrations(64),
 		maxDirs: 64,
 		done:    make(chan struct{}),
 		watched: map[string]int{root: 1},

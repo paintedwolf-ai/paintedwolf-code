@@ -40,7 +40,9 @@ func trackHost(test string, sa *app.ServeApp) {
 // the hosts they closed stay reachable. Each retained host holds tens of
 // megabytes, so a suite that leaks them grows until it exhausts the runner.
 func runReleasingHosts(m *testing.M) int {
-	code := resourceguard.Run(m, resourceguard.Budget{Goroutines: 16})
+	// Process-global runtime polling and transports may initialize during the first host boot.
+	nativeAllowance := 16
+	code := resourceguard.Run(m, resourceguard.Budget{Goroutines: 16, NativeHandles: &nativeAllowance})
 	if code != 0 {
 		return code
 	}

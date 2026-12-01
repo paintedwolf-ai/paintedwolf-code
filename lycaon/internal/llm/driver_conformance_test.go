@@ -215,7 +215,7 @@ func buildConformanceProvider(t *testing.T, kind, baseURL, apiKey string) modelc
 	policy := shippedPromptCache(t)[kind]
 	switch kind {
 	case "cloudflare-workers-ai":
-		return attachPromptCache(openaicompat.NewCloudflare(entry.ID, entry.BaseURL, entry.Models, apiKey, openaicompat.NewCloudflareUsageCache(), nil), policy)
+		return attachPromptCache(openaicompat.NewCloudflare(entry.ID, entry.BaseURL, entry.Models, apiKey, openaicompat.NewCloudflareUsageCache(), fixtureDiscoveryClient(t)), policy)
 	case "vertex":
 		return attachPromptCache(openaicompat.New(entry.ID, baseURL, apiKey, entry.Models).
 			WithProfile(providerprofile.Vertex()), policy)

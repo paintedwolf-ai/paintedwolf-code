@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -207,14 +208,14 @@ func TestStructuralScanCacheReleasesDescriptors(t *testing.T) {
 	if !structuralScanDirectoryCacheSupported() {
 		t.Skip("structural scan directory cache unsupported on this platform")
 	}
-	before := structuralScanCachedDescriptors.Load()
+	before := descriptors.Process().Snapshot().ByClass[descriptors.Scan]
 	_, root := indexFixture(t)
 	writeIndexFile(t, root.Path, "a/child/file.txt", "source")
 	seen := collectStructuralScan(t, root, structuralScanOptions{workers: 1})
 	if !slices.Contains(seen.paths, "a/child/file.txt") {
 		t.Fatalf("scan missed cached descendant: %v", seen.paths)
 	}
-	if got := structuralScanCachedDescriptors.Load(); got != before {
+	if got := descriptors.Process().Snapshot().ByClass[descriptors.Scan]; got != before {
 		t.Fatalf("cached descriptors after scan=%d, want %d", got, before)
 	}
 }
@@ -227,7 +228,7 @@ func TestStructuralScanDirectoryCacheBoundsAndPinsEvictedEntries(t *testing.T) {
 	writeIndexFile(t, root.Path, "a/child/file.txt", "a")
 	writeIndexFile(t, root.Path, "b/child/file.txt", "b")
 	handle := openRootForScan(t, root)
-	before := structuralScanCachedDescriptors.Load()
+	before := descriptors.Process().Snapshot().ByClass[descriptors.Scan]
 	cache := newStructuralScanDirectoryCache(handle, 1)
 	defer cache.close()
 	rootDirectory, err := openStructuralScanDirectoryUnadmitted(handle, ".", nil)
@@ -245,11 +246,11 @@ func TestStructuralScanDirectoryCacheBoundsAndPinsEvictedEntries(t *testing.T) {
 	if len(cache.entries) != 1 {
 		t.Fatalf("cache entries=%d, want 1", len(cache.entries))
 	}
-	if got, want := structuralScanCachedDescriptors.Load(), before+3; got != want {
+	if got, want := descriptors.Process().Snapshot().ByClass[descriptors.Scan], before+3; got != want {
 		t.Fatalf("cached descriptors while evicted entry is pinned=%d, want %d", got, want)
 	}
 	cache.release(held)
-	if got, want := structuralScanCachedDescriptors.Load(), before+2; got != want {
+	if got, want := descriptors.Process().Snapshot().ByClass[descriptors.Scan], before+2; got != want {
 		t.Fatalf("cached descriptors after releasing evicted entry=%d, want %d", got, want)
 	}
 }
@@ -296,13 +297,18 @@ func TestStructuralScanCacheReplacesEntriesAtProcessCapacity(t *testing.T) {
 	testutil.FailErr(t, "open cached parent", err)
 	defer directory.close()
 	cache.remember(".", directory.handle)
-	reserved := 0
-	for reserveStructuralScanCachedDescriptor() {
-		reserved++
+	var held []*descriptors.Lease
+	for {
+		lease, ok := descriptors.Process().TryAcquire(descriptors.Scan, 1)
+		if !ok {
+			break
+		}
+		held = append(held, lease)
 	}
+	admitted := descriptors.Process().Snapshot().ByClass[descriptors.Scan]
 	defer func() {
-		for range reserved {
-			releaseStructuralScanCachedDescriptor()
+		for _, l := range held {
+			l.Release()
 		}
 	}()
 	next, err := openStructuralScanDirectoryUnadmitted(handle, "next", nil)
@@ -312,7 +318,7 @@ func TestStructuralScanCacheReplacesEntriesAtProcessCapacity(t *testing.T) {
 	if cache.entries["next"] == nil || cache.entries["."] != nil {
 		t.Fatal("process capacity froze the cache instead of replacing an old entry")
 	}
-	if got := structuralScanCachedDescriptors.Load(); got != maxStructuralScanCachedDescriptors {
+	if got := descriptors.Process().Snapshot().ByClass[descriptors.Scan]; got != admitted {
 		t.Fatalf("cached descriptor count = %d at capacity", got)
 	}
 }

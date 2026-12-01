@@ -101,7 +101,12 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	loopLogRunPrompt(sessionID, wake)
 	deps := l.loopDeps()
 	if deps.RunPrompt != nil {
-		_, err := deps.RunPrompt(actionoutcome.WithTicket(ctx, pending.ticket), pending.actionableInput(sessionID))
+		promptCtx, err := l.Subscriptions.withWaitPreemption(ctx, sessionID, pending)
+		if err != nil {
+			pending.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
+			return false
+		}
+		_, err = deps.RunPrompt(actionoutcome.WithTicket(promptCtx, pending.ticket), pending.actionableInput(sessionID))
 		pending.ticket.RefuseBeforeAdmission(preAdmissionReason(err))
 	} else {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonDefect, "", "")

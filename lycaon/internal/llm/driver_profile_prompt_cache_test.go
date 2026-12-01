@@ -130,7 +130,7 @@ func TestNewProviderForEntryAttachesItsPromptCachePolicy(t *testing.T) {
 			if kind == "bedrock" {
 				entry.BaseURL = "us-east-1"
 			}
-			reg, err := NewRegistry(t.Context(),
+			reg, err := fixtureRegistry(t,
 				mustTestProviderCatalog(t, entry),
 				credentialstest.Open(t, t.TempDir()+"/credential-vault.age"), nil,
 			)

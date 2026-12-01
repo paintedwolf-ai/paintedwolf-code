@@ -305,7 +305,7 @@ func TestW13NoSharedMutation(t *testing.T) {
 	}
 }
 
-func TestW14FailureDegradesToDevice(t *testing.T) {
+func TestScopedCatalogFailureWithholdsDeviceAuthority(t *testing.T) {
 	ctx := context.Background()
 	root := configlayout.FindModuleRoot()
 	surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "cs.yaml"))
@@ -318,17 +318,14 @@ func TestW14FailureDegradesToDevice(t *testing.T) {
 	if device == nil {
 		t.Fatal("device view required")
 	}
-	// Missing projects use the device view.
-	got := m.Catalog.ViewForProject(ctx, "missing-project-id")
-	if got == nil || got.Catalog == nil {
-		t.Fatal("expected device fallback view")
-	}
-	if got.Catalog.Revision != device.Catalog.Revision {
-		t.Fatalf("fallback fingerprint %s want %s", got.Catalog.Revision, device.Catalog.Revision)
-	}
-	// Later valid projects still build.
 	reg := projecttest.NewRegistry(t)
 	m.SetProjectRegistry(reg)
+	// Missing project identity cannot authorize a scoped action.
+	got := m.Catalog.ViewForProject(ctx, "missing-project-id")
+	if got == nil || got.Unavailable == nil || got.Catalog != nil {
+		t.Fatal("unverified project served a catalog")
+	}
+	// Later valid projects still build.
 	dir := t.TempDir()
 	writeProjectExtensions(t, dir, "disabled: []\n")
 	p, err := projecttest.CreateWithRoot(ctx, reg, dir)

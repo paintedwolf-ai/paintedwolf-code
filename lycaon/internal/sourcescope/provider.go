@@ -39,7 +39,10 @@ func (p *Provider) Capture(ctx context.Context, root string) *Scope {
 	if p == nil {
 		return New(root, Options{})
 	}
-	declared := p.declared(ctx, root)
+	declared, err := p.declared(ctx, root)
+	if err != nil {
+		return &Scope{unavailable: err, identity: "project-policy-unavailable"}
+	}
 	plane := p.config.Capture
 	plane.Budgets = applyDeclaredBudgets(plane.Budgets, declared.Capture)
 	return New(root, Options{Plane: plane, Floor: p.floor, Declared: declared})
@@ -74,24 +77,27 @@ func (p *Provider) Catalog(ctx context.Context, root string) *Scope {
 	if p == nil {
 		return New(root, Options{})
 	}
-	declared := p.declared(ctx, root)
+	declared, err := p.declared(ctx, root)
+	if err != nil {
+		return &Scope{unavailable: err, identity: "project-policy-unavailable"}
+	}
 	plane := p.config.Catalog
 	plane.IgnoreFiles = false
 	plane.Budgets = applyDeclaredBudgets(plane.Budgets, declared.Catalog)
 	return New(root, Options{Plane: plane})
 }
 
-func (p *Provider) declared(ctx context.Context, root string) Declared {
+func (p *Provider) declared(ctx context.Context, root string) (Declared, error) {
 	root = filepath.Clean(strings.TrimSpace(root))
 	if root == "" || root == "." || p.projectApplies == nil || !p.projectApplies(ctx, root) {
-		return Declared{}
+		return Declared{}, nil
 	}
 	declared, err := p.declare(root)
 	if err != nil {
 		p.warnOnce(ctx, root, err)
-		return Declared{}
+		return Declared{}, err
 	}
-	return declared
+	return declared, nil
 }
 
 // warnOnce logs an unusable overlay once per root rather than per observation.
@@ -103,6 +109,6 @@ func (p *Provider) warnOnce(ctx context.Context, root string, err error) {
 	}
 	p.mu.Unlock()
 	if !seen {
-		slog.WarnContext(ctx, "project source scope not applied", "root", root, "error", err)
+		slog.WarnContext(ctx, "project source scope unavailable", "root", root, "error", err)
 	}
 }

@@ -28,6 +28,8 @@ import (
 
 // View holds registries derived from one EffectiveCatalog.
 type View struct {
+	// Unavailable is set when an applicable project catalog could not be verified.
+	Unavailable     error
 	Catalog         *extpacks.EffectiveCatalog
 	Policy          []hintregistry.Entry
 	Rules           *oar.RuleSet
@@ -68,6 +70,7 @@ func (v *View) WithRules(rules *oar.RuleSet) *View {
 		return v
 	}
 	return &View{
+		Unavailable:     v.Unavailable,
 		Catalog:         v.Catalog,
 		Policy:          v.Policy,
 		Rules:           rules,
@@ -91,6 +94,7 @@ func (v *View) WithToolProfiles(profiles []sandbox.ToolProfile) *View {
 		return nil
 	}
 	return &View{
+		Unavailable:     v.Unavailable,
 		Catalog:         v.Catalog,
 		Policy:          v.Policy,
 		Rules:           v.Rules,

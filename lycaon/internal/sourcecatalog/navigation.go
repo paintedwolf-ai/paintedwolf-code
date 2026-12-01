@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"path"
 	"sync"
 	"sync/atomic"
@@ -293,7 +294,7 @@ func (c *Directories) acquirePresentation(ctx context.Context) (*sql.DB, func(),
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if store.db == nil {
-		db, err := sql.Open("sqlite", "")
+		db, err := catalogdb.OpenCatalog("")
 		if err != nil {
 			return nil, nil, err
 		}

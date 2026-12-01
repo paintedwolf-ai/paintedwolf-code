@@ -63,7 +63,7 @@ func (s *Service) ResetCoordinator(ctx context.Context, id string) {
 	s.Batch.BeginTurn(id)
 	s.Coordinator.Kicks().ClearPending(id)
 	s.Coordinator.CoordinatorLoop().Nudges.ClearPending(id, api.WakeReasonRewound)
-	s.Coordinator.CoordinatorLoop().Waits.InterruptSleep(ctx, id)
+	s.Coordinator.CoordinatorLoop().Waits.RewindSleep(ctx, id)
 }
 
 func (s *Service) ResetTurnLedgers(sessionID, rootID string) {

@@ -18,17 +18,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func vertexExpressTestProvider(models ...modelinfo.Entry) *Provider {
+func vertexExpressTestProvider(t *testing.T, models ...modelinfo.Entry) *Provider {
 	if len(models) == 0 {
 		models = []modelinfo.Entry{{ID: "gemini-2.5-flash"}}
 	}
-	return New("vertex-express", "https://aiplatform.googleapis.com/v1", "k", models)
+	provider := New("vertex-express", "https://aiplatform.googleapis.com/v1", "k", models)
+	t.Cleanup(provider.CloseIdleConnections)
+	return provider
 }
 
 // Express mode addresses models on the global host with no project or location
 // segment.
 func TestVertexExpressModelURLOmitsProjectAndLocation(t *testing.T) {
-	p := vertexExpressTestProvider()
+	p := vertexExpressTestProvider(t)
 
 	got := p.modelURL("gemini-2.5-flash", "generateContent", false)
 	want := "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent"
@@ -48,7 +50,7 @@ func TestVertexExpressModelURLOmitsProjectAndLocation(t *testing.T) {
 }
 
 func TestVertexExpressDriverProfileShape(t *testing.T) {
-	profile := vertexExpressTestProvider().Profile()
+	profile := vertexExpressTestProvider(t).Profile()
 	if profile.Discovery != providerprofile.DiscoveryVertexExpress {
 		t.Errorf("discovery = %q, want vertex_express", profile.Discovery)
 	}
@@ -74,7 +76,7 @@ func TestVertexExpressThinkingUsesBudgetsForGemini25(t *testing.T) {
 
 // Explicit off omits unsupported zero budgets.
 func TestVertexExpressThinkingConfigForEnabledReasoning(t *testing.T) {
-	p := vertexExpressTestProvider()
+	p := vertexExpressTestProvider(t)
 	for _, tc := range []struct {
 		level modelcall.ThinkLevel
 		want  bool
@@ -113,7 +115,7 @@ func TestVertexExpressThinkingConfigForEnabledReasoning(t *testing.T) {
 // responseSchema is an OpenAPI subset, not the JSON Schema dialect the host
 // carries, so the schema is not projected.
 func TestVertexExpressResponseFormatSetsMIMETypeOnly(t *testing.T) {
-	p := vertexExpressTestProvider()
+	p := vertexExpressTestProvider(t)
 	req := modelcall.CompletionRequest{
 		Model:          "gemini-2.5-flash",
 		Messages:       []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
@@ -135,7 +137,7 @@ func TestVertexExpressResponseFormatSetsMIMETypeOnly(t *testing.T) {
 
 // Per-model max_tokens is honored, and an orchestration turn is clamped.
 func TestVertexExpressMaxOutputTokensRespectsCatalogAndTurnClass(t *testing.T) {
-	p := vertexExpressTestProvider(modelinfo.Entry{ID: "gemini-2.5-flash", MaxTokens: 60000})
+	p := vertexExpressTestProvider(t, modelinfo.Entry{ID: "gemini-2.5-flash", MaxTokens: 60000})
 
 	open := p.Prepare(modelcall.CompletionRequest{
 		Model:    "gemini-2.5-flash",
@@ -170,6 +172,7 @@ func TestVertexExpressCompleteMapsResponse(t *testing.T) {
 	defer srv.Close()
 
 	p := New("vertex-express", srv.URL, "k", []modelinfo.Entry{{ID: "gemini-2.5-flash"}})
+	t.Cleanup(p.CloseIdleConnections)
 	got, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model: "gemini-2.5-flash",
 		Messages: []api.Message{
@@ -201,6 +204,7 @@ func TestVertexExpressCompleteSurfacesContentFilterBlock(t *testing.T) {
 	defer srv.Close()
 
 	p := New("vertex-express", srv.URL, "k", []modelinfo.Entry{{ID: "gemini-2.5-flash"}})
+	t.Cleanup(p.CloseIdleConnections)
 	got, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model:    "gemini-2.5-flash",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
@@ -221,6 +225,7 @@ func TestVertexExpressCompleteRejectsNoCandidates(t *testing.T) {
 	defer srv.Close()
 
 	p := New("vertex-express", srv.URL, "k", []modelinfo.Entry{{ID: "gemini-2.5-flash"}})
+	t.Cleanup(p.CloseIdleConnections)
 	_, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model:    "gemini-2.5-flash",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
@@ -238,6 +243,7 @@ func TestVertexExpressCompleteDoesNotRetryPromptBlock(t *testing.T) {
 	defer srv.Close()
 
 	p := New("vertex-express", srv.URL, "k", []modelinfo.Entry{{ID: "gemini-2.5-flash"}})
+	t.Cleanup(p.CloseIdleConnections)
 	_, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model:    "gemini-2.5-flash",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
@@ -256,6 +262,7 @@ func TestVertexExpressCompleteAllowsMaxTokensWithOutput(t *testing.T) {
 	defer srv.Close()
 
 	p := New("vertex-express", srv.URL, "k", []modelinfo.Entry{{ID: "gemini-2.5-flash"}})
+	t.Cleanup(p.CloseIdleConnections)
 	got, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model:    "gemini-2.5-flash",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
@@ -300,6 +307,7 @@ func TestVertexExpressRateLimitedErrorType(t *testing.T) {
 
 	p := New("vertex-express", srv.URL, "k", []modelinfo.Entry{{ID: "gemini-2.5-flash"}}).
 		WithHTTPRetry(providerretry.ProviderHTTPRetry{MaxRetries: 0, Statuses: []int{429}})
+	t.Cleanup(p.CloseIdleConnections)
 	_, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model:    "gemini-2.5-flash",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},

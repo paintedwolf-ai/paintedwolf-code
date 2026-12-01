@@ -23,10 +23,13 @@ type TxReconciler interface {
 
 // ApplyOptions carries optional host context for Store.Apply.
 type ApplyOptions struct {
-	PrincipalID string
-	RunID       string
-	Basis       PreparedProgressBasis
-	Reconciler  TxReconciler
+	TurnID          string
+	Observation     *VerificationObservation
+	CurrentArtifact VerificationArtifact
+	PrincipalID     string
+	RunID           string
+	Basis           PreparedProgressBasis
+	Reconciler      TxReconciler
 }
 
 // Store persists root-session progress rows and workflow run bindings.

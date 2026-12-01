@@ -49,6 +49,9 @@ type summaryWriter struct {
 // reconcile rebuilds the orientation projection in one transaction and
 // publishes a complete generation or none.
 func (s *summaryStore) reconcile(ctx context.Context, epoch repochange.Epoch) error {
+	if err := s.policy.scope.Err(); err != nil {
+		return err
+	}
 	full, changed := s.takeWork()
 	db, err := openTreeDB(ctx, s.file)
 	if err != nil {

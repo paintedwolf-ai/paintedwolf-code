@@ -11,6 +11,8 @@ import (
 // Family is the forbidden-calls rule table.
 var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Concat(
 	testInfrastructure,
+	descriptorAdmission,
+	descriptorOpeningOrder(),
 	memoryContracts,
 	agentDoors,
 	commandDoors,

@@ -1065,6 +1065,12 @@ values:
   - id: coordinator_not_continued
     status: 409
     comment: the host could not continue an accepted workflow action (SSE host_error)
+  - id: turn_settlement_pending
+    status: 503
+    comment: A terminal turn transaction could not finish and requires durable reconciliation.
+  - id: prompt_file_limit
+    status: 503
+    comment: A local open-file limit prevented a prompt operation from finishing.
   - id: prompt_failed
     status: 500
     comment: >-

@@ -5,6 +5,7 @@ package socketref
 import (
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"io"
 	"net"
 	"sync"
@@ -19,6 +20,7 @@ const endpointMessageFDs = 253
 
 type descriptorCustody struct {
 	sync.Mutex
+	charges  map[int]*descriptors.Lease
 	retained int
 	limit    int
 }
@@ -28,6 +30,10 @@ var endpointDescriptors = descriptorCustody{limit: 1024}
 func (c *descriptorCustody) release(fds []int) {
 	c.Lock()
 	defer c.Unlock()
+	if len(fds) > 0 {
+		defer c.charges[fds[0]].Release()
+		delete(c.charges, fds[0])
+	}
 	for _, fd := range fds {
 		_ = unix.Close(fd)
 	}
@@ -97,6 +103,20 @@ func (c *descriptorCustody) read(conn *net.UnixConn, data, control []byte) (n, o
 		defer syscall.ForkLock.RUnlock()
 		var flags int
 		var address unix.Sockaddr
+		// Darwin can install a received right even when a short control buffer
+		// truncates its enclosing header. Retain the complete wire buffer and
+		// reserve its entire possible FD count before asking the kernel to read.
+		capacity := (len(control) - unix.CmsgLen(0)) / 4
+		charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, capacity)
+		if !ok {
+			readErr = descriptors.ErrCapacity
+			return true
+		}
+		defer func() {
+			if charge != nil {
+				charge.Release()
+			}
+		}()
 		n, oobn, flags, address, readErr = unix.Recvmsg(int(fd), data, control, 0)
 		sender, _ = address.(*unix.SockaddrUnix)
 		if errors.Is(readErr, unix.EAGAIN) || errors.Is(readErr, unix.EINTR) {
@@ -125,13 +145,21 @@ func (c *descriptorCustody) read(conn *net.UnixConn, data, control []byte) (n, o
 		if flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 {
 			readErr = errors.Join(readErr, fmt.Errorf("local service message exceeds its forwarding bound"))
 		}
-		if len(fds) > c.limit-c.retained {
+		if readErr != nil || len(fds) > c.limit-c.retained {
 			for _, received := range fds {
 				_ = unix.Close(received)
 			}
 			fds = nil
 			readErr = errors.Join(readErr, fmt.Errorf("local service descriptor custody limit reached"))
 		} else {
+			if len(fds) > 0 {
+				if c.charges == nil {
+					c.charges = make(map[int]*descriptors.Lease)
+				}
+				charge.RetainSlots(len(fds))
+				c.charges[fds[0]] = charge
+				charge = nil
+			}
 			c.retained += len(fds)
 		}
 		return true

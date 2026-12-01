@@ -3,16 +3,18 @@ package repochange
 import (
 	"cmp"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/sourcescope"
-	"github.com/lycaon/lycaon/internal/watchfd"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
 
@@ -32,7 +34,7 @@ type watcherRegistry struct {
 	replacing map[string]*replacementFence
 	maxDirs   int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
-	budget   *watchfd.Budget
+	budget   *descriptors.WatchRegistrations
 	closed   bool
 	work     workscope.Group
 	debounce *debouncer
@@ -43,8 +45,8 @@ func newWatcherRegistry() *watcherRegistry {
 	return &watcherRegistry{
 		byDir:     map[string]*worktreeWatcher{},
 		replacing: map[string]*replacementFence{},
-		maxDirs:   watchfd.MaxDirs,
-		budget:    watchfd.NewProcessBudget(),
+		maxDirs:   descriptors.MaxWatchDirectories,
+		budget:    descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
 		debounce:  newDebouncer(DefaultDebounce),
 	}
 }
@@ -203,7 +205,9 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	w, err := newWorktreeWatcher(ctx, key, r.maxDirs, r.budget)
 	if err != nil {
 		r.mu.Unlock()
-		slog.WarnContext(ctx, "worktree watch could not start", "root", key, "err", err)
+		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
+			slog.WarnContext(ctx, "worktree watch could not start", "root", key, "err", err)
+		}
 		return
 	}
 	w.starting = true
@@ -292,7 +296,7 @@ func (r *watcherRegistry) seedWatcher(ctx context.Context, key string, w *worktr
 		return
 	}
 	for i, directory := range eligible {
-		outcome := w.addDir(directory.path, watchfd.Cost(directory.entryCount))
+		outcome := w.addDir(directory.path, descriptors.DirectoryCost(directory.entryCount))
 		if outcome == addFailed {
 			missing++
 		}
@@ -328,7 +332,7 @@ func watchOrder(root string, directories []WatchDirectory) []seedCandidate {
 			continue
 		}
 		relSlash := filepath.ToSlash(rel)
-		if watchfd.Cost(directory.EntryCount) > watchfd.DirCeiling() {
+		if descriptors.DirectoryCost(directory.EntryCount) > descriptors.DirectoryCostCeiling() {
 			continue
 		}
 		out = append(out, seedCandidate{

@@ -26,6 +26,7 @@ type structuralCheckpoint struct {
 	cancel         context.CancelFunc
 	done           chan struct{}
 	pending        bool
+	urgent         chan struct{}
 	drained        bool
 	lastError      error
 	nextWrite      time.Time
@@ -34,12 +35,28 @@ type structuralCheckpoint struct {
 }
 
 func (s *structuralCheckpoint) Schedule(parent context.Context, write func(context.Context) (bool, error)) {
+	s.schedule(parent, write, false)
+}
+
+func (s *structuralCheckpoint) schedule(parent context.Context, write func(context.Context) (bool, error), immediate bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.drained {
 		return
 	}
 	s.pending = true
+	if s.urgent == nil {
+		s.urgent = make(chan struct{}, 1)
+	}
+	if immediate && s.done != nil {
+		select {
+		case s.urgent <- struct{}{}:
+		default:
+		}
+	}
+	if immediate {
+		s.nextWrite = time.Time{}
+	}
 	if s.done != nil {
 		return
 	}
@@ -68,6 +85,8 @@ func (s *structuralCheckpoint) run(ctx context.Context, write func(context.Conte
 			s.mu.Unlock()
 			return
 		case <-timer.C:
+		case <-s.urgent:
+			timer.Stop()
 		}
 		s.mu.Lock()
 		s.pending = false
@@ -105,10 +124,6 @@ func (s *indexStore) checkpointStructure(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer func() { pin.Release() }()
-	if !pin.value.complete {
-		return false, nil
-	}
-
 	replacement, err := s.compactCheckpointPin(ctx, pin)
 	if err != nil {
 		return false, err
@@ -116,6 +131,9 @@ func (s *indexStore) checkpointStructure(ctx context.Context) (bool, error) {
 	if replacement != nil {
 		pin.Release()
 		pin = replacement
+	}
+	if !pin.value.complete {
+		return false, nil
 	}
 	fingerprint, err := structuralCheckpointFingerprint(ctx, pin.value)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 const (
@@ -14,7 +15,8 @@ const (
 	// Each publication adds a segment its successors inherit, and a spilled one
 	// holds a descriptor while any generation names it. Debt cannot see that:
 	// small deltas stay under the floor while lengthening every page read.
-	structuralCompactionSegments = 128
+	structuralCompactionSegments = 96
+	maxPublishedSegments         = 128
 	// Directories a compaction absorbs after its copy. Past this the root is
 	// moving faster than the copy runs, and the next checkpoint starts fresh.
 	structuralCompactionCatchUp = 8192
@@ -33,7 +35,10 @@ func structuralCompactionDue(g *structuralGeneration) bool {
 // Copying a tree outlasts the interval between publications, so the copy runs
 // unfenced and the publication gate covers only the catch-up and the install.
 func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPin) (*GenerationPin, error) {
-	if !structuralCompactionDue(pin.value) {
+	s.mu.Lock()
+	requested := s.pressureGeneration == pin.Generation && pin.Generation != 0
+	s.mu.Unlock()
+	if !requested && !structuralCompactionDue(pin.value) {
 		return nil, nil
 	}
 	if pin.Generation >= headGeneration-1 {
@@ -42,16 +47,27 @@ func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPi
 	if m := s.structuralMetrics(); m != nil {
 		m.compactionAttempts.Add(1)
 	}
+	var thaw func()
+	var err error
+	if len(pin.value.segments) >= maxPublishedSegments-1 {
+		thaw, err = s.freezeStructurePublication(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer thaw()
+	}
 	work, err := newStructuralCompaction(ctx, s, pin.value)
 	if err != nil {
 		return nil, err
 	}
 	defer work.close()
-	releasePublication, err := s.acquireStructurePublication(ctx)
-	if err != nil {
-		return nil, err
+	if thaw == nil {
+		thaw, err = s.freezeStructurePublication(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer thaw()
 	}
-	defer releasePublication()
 	caught, err := work.catchUp(ctx)
 	if err != nil {
 		return nil, err
@@ -71,6 +87,12 @@ func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPi
 		return nil, err
 	}
 	compacted.id = source.id + 1
+	release, err := s.acquirePublicationGate(ctx)
+	if err != nil {
+		compacted.close()
+		return nil, err
+	}
+	defer release()
 	return s.installCompaction(ctx, source, compacted)
 }
 
@@ -104,6 +126,8 @@ type structuralCompaction struct {
 	store     *indexStore
 	builder   *structuralBuilder
 	workspace *structuralCheckpointWorkspace
+	escrow    *scratch.CatalogReservation
+	borrowed  *structuralGeneration
 	pin       *GenerationPin
 	source    *structuralGeneration
 }
@@ -119,24 +143,31 @@ func newStructuralCompaction(ctx context.Context, store *indexStore, source *str
 			work.close()
 		}
 	}()
+	store.mu.Lock()
+	// Only the published head can lend its guarantee. A foreground candidate
+	// can outlive this work after sealing and before its publication decision.
+	if store.structure == source {
+		work.escrow = store.copySpace.TakeCopy(source.copyPlan)
+		work.borrowed = store.structure
+	}
+	store.mu.Unlock()
 	if work.builder, err = newStructuralBuilder(store, nil); err != nil {
 		return nil, err
 	}
-	if work.workspace, err = newStructuralCheckpointWorkspace(ctx); err != nil {
+	work.builder.writer.escrow = work.escrow
+	work.builder.directories.budget.source = work.escrow
+	if work.workspace, err = openStructuralCheckpointWorkspace(ctx, work.escrow); err != nil {
 		return nil, err
 	}
-	copier := structuralGenerationCopy{builder: work.builder, workspace: work.workspace}
-	err = work.source.directories.Visit(ctx, func(directory structuralDirectory) error {
-		page, err := copier.page(ctx, work.source, directory.page, 0)
-		if err != nil {
-			return err
-		}
-		directory.page = page
-		return work.builder.directories.Set(ctx, directory.observation.Path, directory)
-	})
+	copier := structuralGenerationCopy{writer: work.builder, directoryPages: work.builder.directoryPages, workspace: work.workspace}
+	root, err := copier.directory(ctx, source, source.directories.root, 0)
 	if err != nil {
 		return nil, err
 	}
+	index := structuralDirectoryIndex{root: root, count: source.directories.count, store: work.builder.directoryPages}
+	work.builder.directories.base = index
+	work.builder.directories.count = index.count
+	work.builder.directories.cached, work.builder.directories.cachedValid = index, true
 	ready = true
 	return work, nil
 }
@@ -158,7 +189,7 @@ func (w *structuralCompaction) catchUp(ctx context.Context) (bool, error) {
 	if current.value == w.source {
 		return true, nil
 	}
-	copier := structuralGenerationCopy{builder: w.builder, workspace: w.workspace}
+	copier := structuralGenerationCopy{writer: w.builder, directoryPages: w.builder.directoryPages, workspace: w.workspace}
 	err = visitDirectoryIndexDiff(ctx, w.source.directories, current.value.directories, structuralCompactionCatchUp,
 		func(key string, _ bool, _ structuralDirectory, newFound bool, value structuralDirectory) error {
 			if !newFound {
@@ -189,10 +220,25 @@ func (w *structuralCompaction) catchUp(ctx context.Context) (bool, error) {
 }
 
 func (w *structuralCompaction) seal(ctx context.Context) (*structuralGeneration, error) {
-	return w.builder.seal(ctx, w.source.id)
+	g, err := w.builder.seal(ctx, w.source.id)
+	if err == nil {
+		g.verifiedEpoch = w.source.verifiedEpoch
+	}
+	return g, err
 }
 
 func (w *structuralCompaction) close() {
+	defer func() {
+		if w.escrow != nil {
+			w.store.mu.Lock()
+			if !w.store.pins.drained && w.store.structure == w.borrowed && w.borrowed != nil {
+				w.store.copySpace.RestoreCopy(w.escrow)
+			}
+			w.store.mu.Unlock()
+			w.escrow.Close()
+			w.escrow = nil
+		}
+	}()
 	if w.builder != nil {
 		w.builder.close()
 		w.builder = nil
@@ -205,43 +251,4 @@ func (w *structuralCompaction) close() {
 		w.pin.Release()
 		w.pin = nil
 	}
-}
-
-type structuralGenerationCopy struct {
-	builder   *structuralBuilder
-	workspace *structuralCheckpointWorkspace
-}
-
-func (copy *structuralGenerationCopy) page(ctx context.Context, from *structuralGeneration, id uint64, depth int) (uint64, error) {
-	if id == 0 {
-		return 0, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	result, found, err := copy.workspace.beginCopy(ctx, id)
-	if err != nil || found {
-		return result, err
-	}
-	if depth > 64 {
-		return 0, pagedview.ErrRange
-	}
-	page, err := from.Read(ctx, id)
-	if err != nil {
-		return 0, err
-	}
-	for i := range page.Children {
-		page.Children[i].Page, err = copy.page(ctx, from, page.Children[i].Page, depth+1)
-		if err != nil {
-			return 0, err
-		}
-	}
-	result, err = copy.builder.Write(ctx, 0, page)
-	if err != nil {
-		return 0, err
-	}
-	if err := copy.workspace.finishCopy(ctx, id, result); err != nil {
-		return 0, err
-	}
-	return result, nil
 }

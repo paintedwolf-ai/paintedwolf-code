@@ -76,7 +76,7 @@ func TestCerebrasStreamingToolCallContinuationAndUsage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := New("cerebras", srv.URL+"/v1", "csk-secret", []modelinfo.Entry{
+	p := newFixtureProvider(t, "cerebras", srv.URL+"/v1", "csk-secret", []modelinfo.Entry{
 		{ID: model, Capabilities: modelinfo.ModelCapabilities{
 			Chat:      modelinfo.Evidence(modelinfo.CapabilitySupported, "fixture"),
 			Tools:     modelinfo.Evidence(modelinfo.CapabilitySupported, "fixture"),
@@ -171,7 +171,7 @@ func TestCerebrasStreamCancellation(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("cerebras", srv.URL, "csk-secret", []modelinfo.Entry{{ID: "gpt-oss-120b"}}).
+		p := newFixtureProvider(t, "cerebras", srv.URL, "csk-secret", []modelinfo.Entry{{ID: "gpt-oss-120b"}}).
 			WithProfile(providerprofile.Cerebras())
 
 		ctx, cancel := context.WithCancel(t.Context())
@@ -215,7 +215,7 @@ func TestCerebrasStreamCancellation(t *testing.T) {
 			srv.Close()
 		}()
 
-		p := New("cerebras", srv.URL, "csk-secret", []modelinfo.Entry{{ID: "gpt-oss-120b"}}).
+		p := newFixtureProvider(t, "cerebras", srv.URL, "csk-secret", []modelinfo.Entry{{ID: "gpt-oss-120b"}}).
 			WithProfile(providerprofile.Cerebras()).
 			WithHTTPRetry(providerretry.ProviderHTTPRetry{
 				MaxRetries: 2,
@@ -291,7 +291,7 @@ func TestCerebrasDiscoveryAndErrorRecovery(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("cerebras", srv.URL, "csk-key", []modelinfo.Entry{{ID: "qwen-3-235b-a22b-instruct-2507"}}).
+		p := newFixtureProvider(t, "cerebras", srv.URL, "csk-key", []modelinfo.Entry{{ID: "qwen-3-235b-a22b-instruct-2507"}}).
 			WithProfile(providerprofile.Cerebras())
 		_, err := p.Complete(t.Context(), modelcall.CompletionRequest{
 			Model:    "qwen-3-235b-a22b-instruct-2507",
@@ -311,7 +311,7 @@ func TestCerebrasDiscoveryAndErrorRecovery(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("cerebras", srv.URL, "bad-key", []modelinfo.Entry{{ID: "gpt-oss-120b"}}).
+		p := newFixtureProvider(t, "cerebras", srv.URL, "bad-key", []modelinfo.Entry{{ID: "gpt-oss-120b"}}).
 			WithProfile(providerprofile.Cerebras())
 		_, err := p.Complete(t.Context(), modelcall.CompletionRequest{
 			Model:    "gpt-oss-120b",
@@ -337,7 +337,7 @@ func TestCerebrasDiscoveryAndErrorRecovery(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("cerebras", srv.URL, "csk-key", []modelinfo.Entry{{ID: "gpt-oss-120b"}}).
+		p := newFixtureProvider(t, "cerebras", srv.URL, "csk-key", []modelinfo.Entry{{ID: "gpt-oss-120b"}}).
 			WithProfile(providerprofile.Cerebras()).
 			WithHTTPRetry(providerretry.ProviderHTTPRetry{
 				MaxRetries:  2,
@@ -365,7 +365,7 @@ func TestCerebrasDiscoveryAndErrorRecovery(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("cerebras", srv.URL, "csk-key", []modelinfo.Entry{{ID: "gpt-oss-120b"}}).
+		p := newFixtureProvider(t, "cerebras", srv.URL, "csk-key", []modelinfo.Entry{{ID: "gpt-oss-120b"}}).
 			WithProfile(providerprofile.Cerebras()).
 			WithHTTPRetry(providerretry.ProviderHTTPRetry{
 				MaxRetries: 0,

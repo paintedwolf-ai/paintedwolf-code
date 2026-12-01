@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -303,10 +304,11 @@ func queryDockerContainers(ctx context.Context, sockets []string) []dockerContai
 }
 
 func queryDockerContainersOverSocket(ctx context.Context, socketPath string) ([]dockerContainerInfo, error) {
+	dial := descriptors.Process().Dial((&net.Dialer{}).DialContext)
 	tr := &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
+			return dial(ctx, "unix", socketPath)
 		},
 	}
 	client := &http.Client{Transport: tr, Timeout: 500 * time.Millisecond}

@@ -3,6 +3,7 @@ package progress
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -24,7 +25,13 @@ func querySnapshot(ctx context.Context, queries *db.Queries, key string) (Snapsh
 	}
 	rows := make([]Row, len(items))
 	for i, it := range items {
-		rows[i] = Row{
+		var verification *VerificationRecord
+		if it.VerificationJson != "" {
+			if err := json.Unmarshal([]byte(it.VerificationJson), &verification); err != nil {
+				return Snapshot{}, fmt.Errorf("decode verification for %s: %w", it.ItemID, err)
+			}
+		}
+		rows[i] = Row{Verification: verification,
 			ID:    it.ItemID,
 			State: it.State,
 			Label: it.Label,

@@ -30,7 +30,11 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 	}
 	defer finish()
 	l.Subscriptions.interruptParkedProgram(ctx, sessionID, false)
-	l.Subscriptions.InterruptSession(ctx, sessionID)
+	cause := "session deletion"
+	if stopped {
+		cause = "session stop"
+	}
+	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "canceled", cause)
 	l.Deliveries.closeWinner(ctx, sessionID, api.WakeReasonSessionClosed)
 	l.Turns.cancelAndDrainAsyncTurns(sessionID)
 	l.Waits.ForgetSession(ctx, sessionID)
@@ -47,7 +51,7 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 	}
 }
 func (l *WaitSubscriptions) InterruptSession(ctx context.Context, sessionID string) {
-	l.interruptUnownedLeases(ctx, sessionID, "canceled")
+	l.interruptUnownedLeases(ctx, sessionID, "canceled", "session closed")
 }
 func (l *WaitDeliveries) closeWinner(ctx context.Context, sessionID string, reason api.WakeReason) {
 	if value, ok := l.waitWinners.LoadAndDelete(sessionID); ok {

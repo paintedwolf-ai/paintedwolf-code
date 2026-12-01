@@ -24,10 +24,8 @@ func TestStructuralSegmentsBufferedSpillRoundTrip(t *testing.T) {
 	if store.spill == nil || len(store.spillBuffer) == 0 {
 		t.Fatal("fixture did not retain a buffered spill tail")
 	}
-	info, err := store.spill.Stat()
-	testutil.FailErr(t, "inspect flushed spill prefix", err)
-	if info.Size() != store.spillOffset || info.Size() >= store.Bytes() {
-		t.Fatalf("spill prefix = %d, offset = %d, complete bytes = %d", info.Size(), store.spillOffset, store.Bytes())
+	if size := store.spill.Size(); size != store.spillOffset || size >= store.Bytes() {
+		t.Fatalf("spill prefix=%d offset=%d complete bytes=%d", size, store.spillOffset, store.Bytes())
 	}
 	testutil.FailErr(t, "seal without flushing buffered tail", store.Seal())
 	for id, expected := range want {
@@ -94,10 +92,6 @@ func TestStructuralSegmentsSpillAndCleanup(t *testing.T) {
 	}
 	if store.spill == nil {
 		t.Fatal("spill file was not opened")
-	}
-	spillName := store.spill.Name()
-	if spillName == "" {
-		t.Fatal("spill file name was empty")
 	}
 	for id, want := range map[uint64]string{firstID: "first", secondID: string(bytes.Repeat([]byte("s"), 32))} {
 		got, readErr := store.Read(t.Context(), id)

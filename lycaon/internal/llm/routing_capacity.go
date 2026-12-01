@@ -115,7 +115,7 @@ func (c *RoutingClient) foregroundAdmission(sel *ModelSelection) *callAdmission 
 		return adm
 	}
 	provider, err := c.registry.Get(sel.ProviderID)
-	if err != nil || !provider.Profile().UtilitySingleFlight {
+	if err != nil || !c.plane.limited(provider) {
 		return adm
 	}
 	adm.plane = c.plane

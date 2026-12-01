@@ -80,7 +80,7 @@ func (r *RegistrySummarizer) newUtilityAdmission(p modelcall.Provider, class Uti
 	if r != nil && p != nil {
 		adm.plane = r.Plane
 		adm.capacityKey = modelcall.CapacityKey(p)
-		adm.singleFlight = p.Profile().UtilitySingleFlight
+		adm.singleFlight = r.Plane.limited(p)
 	}
 	return adm
 }

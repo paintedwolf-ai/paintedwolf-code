@@ -84,6 +84,7 @@ type RootSummarySource = {
 };
 
 type RootSummary = {
+  screeningIssue: string | null;
   git: GitSummary | null;
   inventory: InventorySummary | null;
   agentContext: ProjectAgentContext | null;
@@ -91,7 +92,7 @@ type RootSummary = {
 
 type RootFact = keyof RootSummary;
 
-const ALL_FACTS: ReadonlySet<RootFact> = new Set(["git", "inventory", "agentContext"]);
+const ALL_FACTS: ReadonlySet<RootFact> = new Set(["git", "inventory", "agentContext", "screeningIssue"]);
 
 function gitSummaryFromRepo(repo: GitRepoEntry): GitSummary {
   return {
@@ -170,16 +171,23 @@ async function loadRootSummary(
   });
   const agentContext = read("agentContext", async () =>
     client.getProjectAgentContext(projectId, root.id, { sessionId }));
-  const [gitResult, inventoryResult, contextResult] = await Promise.allSettled([
+  const screeningIssue = read("screeningIssue", async () => {
+    const project = await client.getProject(projectId);
+    const current = project.roots.find((candidate) => candidate.id === root.id && candidate.path === root.path);
+    return current?.credential_screening_issue ?? "";
+  });
+  const [gitResult, inventoryResult, contextResult, screeningResult] = await Promise.allSettled([
     git,
     inventory,
     agentContext,
+    screeningIssue,
   ]);
   if (signal.aborted) throw signal.reason;
   // A failed refresh keeps the fact it would have replaced.
   const settled = <T,>(result: PromiseSettledResult<T>, held: T | undefined): T | null =>
     result.status === "fulfilled" ? result.value : held ?? null;
   return {
+    screeningIssue: settled(screeningResult, previous?.screeningIssue),
     git: settled(gitResult, previous?.git),
     inventory: inventoryResult.status === "fulfilled" ? inventoryResult.value : {
       count: previous?.inventory?.count ?? null,
@@ -423,6 +431,10 @@ export function ProjectRootSummary(props: Props) {
           <OpenInButton compact target={{ absolutePath: root().path, projectRoots: props.roots.map((r) => r.path), entryKind: "folder" }} />
         </div>
       </header>
+
+      <Show when={query.value()?.screeningIssue ?? root().credential_screening_issue}>{issue =>
+        <p class="den-settings-warn" role="status">{issue()}</p>
+      }</Show>
 
       <dl
         class="den-files-root-summary__facts"

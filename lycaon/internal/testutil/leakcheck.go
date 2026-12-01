@@ -1,6 +1,9 @@
 package testutil
 
 import (
+	"fmt"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
+	"os"
 	"testing"
 
 	"go.uber.org/goleak"
@@ -34,9 +37,16 @@ type leakCheckedMain struct {
 }
 
 func (l leakCheckedMain) Run() int {
+	handles := resourceguard.CaptureHandles()
 	code := l.m.Run()
 	if l.beforeVerify != nil {
 		l.beforeVerify()
+	}
+	if code == 0 {
+		if err := handles.Check(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 	}
 	return code
 }

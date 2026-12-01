@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 const structuralMemoryLimit = 32 << 20
@@ -38,6 +39,8 @@ type structuralGeneration struct {
 	directories         structuralDirectoryIndex
 	segments            map[uint32]*structuralSegment
 	encodedBytes        int64
+	copyBudget          int64
+	copyPlan            scratch.CatalogCopy
 	compactionDebtBytes int64
 	verifiedEpoch       repochange.Epoch
 }

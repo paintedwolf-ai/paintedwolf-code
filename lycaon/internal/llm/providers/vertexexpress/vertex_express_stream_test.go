@@ -40,7 +40,9 @@ func vertexExpressStreamProvider(t *testing.T, frames []string) *Provider {
 	t.Helper()
 	server := vertexExpressSSEServer(t, frames)
 	t.Cleanup(server.Close)
-	return New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "gemini-2.5-flash"}})
+	provider := New("test", server.URL, "test-key", []modelinfo.Entry{{ID: "gemini-2.5-flash"}})
+	t.Cleanup(provider.CloseIdleConnections)
+	return provider
 }
 
 func TestVertexExpressStreamHappyPath(t *testing.T) {
@@ -268,6 +270,7 @@ func TestVertexExpressHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		defer srv.Close()
 
 		p := New("vertex-express", srv.URL+"/v1", "test-key", []modelinfo.Entry{{ID: "gemini-2.5-pro"}})
+		t.Cleanup(p.CloseIdleConnections)
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
 		_, _, err = modelcall.CollectStream(ch)
@@ -308,6 +311,7 @@ func TestVertexExpressHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		defer srv.Close()
 
 		p := New("vertex-express", srv.URL+"/v1", "test-key", []modelinfo.Entry{{ID: "gemini-2.5-pro"}})
+		t.Cleanup(p.CloseIdleConnections)
 		_, err := p.Complete(t.Context(), req)
 		interrupted, ok := failure.AsProviderResponseInterrupted(err)
 		if !ok || interrupted.ProviderID != "vertex-express" || interrupted.Model != "gemini-2.5-pro" {
