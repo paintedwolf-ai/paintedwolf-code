@@ -63,7 +63,7 @@ export function foldedTreeDepth(depth: number, fold: StickyFold): number {
 }
 
 export const EMPTY_STICKY_SLOTS: readonly StickySlot[] = [];
-export const NO_STICKY_FOLD: StickyFold = { floor: 0, levels: 0 };
+const NO_STICKY_FOLD: StickyFold = { floor: 0, levels: 0 };
 
 const EMPTY_STICKY_STACK: StickyStack = { slots: EMPTY_STICKY_SLOTS, tops: [], height: 0, shift: 0, fold: NO_STICKY_FOLD };
 

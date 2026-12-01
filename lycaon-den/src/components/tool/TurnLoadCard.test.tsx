@@ -1,4 +1,4 @@
-import { clickAndCommit } from "./tool-surface-fixture.ts";
+import { clickAndCommit } from "../../test/tool-surface-fixture.ts";
 import { disclosureToggle, rowSpokenLabel, rowVisibleText } from "../../test/transcript-disclosure-fixture.ts";
 import { describe, expect, it } from "vitest";
 import { render } from "@solidjs/testing-library";

@@ -1,4 +1,4 @@
-import { clickAndCommit } from "./tool-surface-fixture.ts";
+import { clickAndCommit } from "../../test/tool-surface-fixture.ts";
 import { createSignal, flush, untrack } from "solid-js";
 import { expect, it, vi } from "vitest";
 import { render, waitFor, within } from "@solidjs/testing-library";

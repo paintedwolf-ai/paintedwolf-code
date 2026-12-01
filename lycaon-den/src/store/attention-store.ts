@@ -3,7 +3,7 @@ import type { LycaonClient } from "../api/client.ts";
 import type { AttentionRow, AttentionView } from "../api/types.ts";
 import { indexAttention, type AttentionIndex } from "../attention/attention-model.ts";
 
-export type AttentionStoreState = {
+type AttentionStoreState = {
   /** Non-idle sessions across every project, worst class first (host order). */
   readonly rows: readonly AttentionRow[];
   readonly loaded: boolean;

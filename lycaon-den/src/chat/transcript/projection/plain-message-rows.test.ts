@@ -1,4 +1,4 @@
-import { createEffect, createRoot, createStore, flush } from "solid-js";
+import { createEffect, createRoot, createStore, flush, snapshot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type { Message } from "../../../api/types.ts";
 import {
@@ -6,12 +6,14 @@ import {
   emptyTranscriptWindow,
   type TranscriptWindow,
 } from "../layout/transcript-window.ts";
-import { plainMessageRows } from "./plain-message-rows.ts";
+import { createAppStore } from "../../../store/app-state.ts";
+import { transcriptMessageSnapshot } from "./plain-message-rows.ts";
 
 function message(id: string, ord: number): Message {
   return {
     id,
     ord,
+    seq: ord,
     role: "assistant",
     origin: "model",
     authority: "none",
@@ -21,62 +23,43 @@ function message(id: string, ord: number): Message {
   };
 }
 
-describe("plainMessageRows", () => {
-  it("keeps unchanged row identities and subscribes to list length and slots", () => {
+describe("transcript message snapshots", () => {
+  it("keeps unchanged rows stable across edits, appends and session reset", () => {
     const first = message("first", 1);
     const second = message("second", 2);
-    const [rows, setRows] = createStore([first, second]);
+    const store = createAppStore();
+    store.actions.installTranscriptBaseline("session", [first, second], 2);
+    flush();
     const observed = vi.fn<(rows: Message[]) => void>();
     const dispose = createRoot((dispose) => {
-      createEffect(
-        () => plainMessageRows(rows),
-        (current) => {
-          observed(current);
-        },
-      );
+      createEffect(() => transcriptMessageSnapshot(store), observed);
       return dispose;
     });
     try {
       flush();
       expect(observed).toHaveBeenCalledTimes(1);
       const initial = observed.mock.calls[0]![0];
-      expect(initial).not.toBe(rows);
-      expect(initial[0]).toBe(first);
-      expect(initial[1]).toBe(second);
+      expect(initial.map(row => row.id)).toEqual(["first", "second"]);
 
-      const replacement = { ...second, content: "replacement" };
-      setRows((draft) => {
-        draft[1] = replacement;
-      });
+      const replacement = { ...second, content: "replacement", seq: 3 };
+      store.actions.upsertMessage(replacement);
       flush();
       expect(observed).toHaveBeenCalledTimes(2);
       const edited = observed.mock.calls[1]![0];
       expect(edited).not.toBe(initial);
-      expect(edited[0]).toBe(first);
-      expect(edited[1]).toBe(replacement);
-      expect(initial[1]).toBe(second);
+      expect(edited[0]).toBe(initial[0]);
+      expect(edited[1]?.content).toBe("replacement");
+      expect(initial[1]?.content).toBe("second");
 
-      // In-place content edits leave the subscribed row slot unchanged.
-      setRows((draft) => {
-        draft[0]!.content = "in-place edit";
-      });
-      flush();
-      expect(observed).toHaveBeenCalledTimes(2);
-
-      const appended = message("third", 3);
-      setRows((draft) => {
-        draft.push(appended);
-      });
+      store.actions.upsertMessage({ ...message("third", 3), seq: 4 });
       flush();
       expect(observed).toHaveBeenCalledTimes(3);
-      expect(observed.mock.calls[2]![0][2]).toBe(appended);
+      expect(observed.mock.calls[2]![0].map(row => row.id)).toEqual(["first", "second", "third"]);
 
-      setRows((draft) => {
-        draft.length = 1;
-      });
+      store.actions.resetChatForSessionSwitch();
       flush();
       expect(observed).toHaveBeenCalledTimes(4);
-      expect(observed.mock.calls[3]![0]).toHaveLength(1);
+      expect(observed.mock.calls[3]![0]).toEqual([]);
     } finally {
       dispose();
     }
@@ -92,7 +75,7 @@ describe("plainMessageRows", () => {
       hasTailGap: true,
     });
     const gappedRows = contiguousWindowRows(window);
-    const result = plainMessageRows(gappedRows);
+    const result = contiguousWindowRows(snapshot(window));
     expect(gappedRows[0]).not.toBe(first);
     expect(result).not.toBe(gappedRows);
     expect(result).toHaveLength(2);

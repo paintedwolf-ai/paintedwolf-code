@@ -1,4 +1,4 @@
-import { clickAndCommit } from "./tool-surface-fixture.ts";
+import { clickAndCommit } from "../../test/tool-surface-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { disclosureToggle, isDisclosureOpen, expectSameCollapsedFace, rowSpokenLabel, rowVisibleText } from "../../test/transcript-disclosure-fixture.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

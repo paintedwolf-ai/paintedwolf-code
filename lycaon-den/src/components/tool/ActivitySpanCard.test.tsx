@@ -1,4 +1,4 @@
-import { clickAndCommit } from "./tool-surface-fixture.ts";
+import { clickAndCommit } from "../../test/tool-surface-fixture.ts";
 import { disclosureToggle, isDisclosureOpen, expectSameCollapsedFace } from "../../test/transcript-disclosure-fixture.ts";
 
 import { createSignal, flush } from "solid-js";
