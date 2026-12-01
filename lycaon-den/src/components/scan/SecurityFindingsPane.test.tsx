@@ -332,7 +332,7 @@ describe("SecurityFindingsPane", () => {
   });
 
   it("polls a selected run after it leaves the history page and recovers a missed completion event", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       let current: CodeScan = { ...summaryScan, status: "running", findings_count: 0, findings_stored: 0 };
       client.listCodeScans.mockResolvedValueOnce({ scans: [current] })
@@ -407,7 +407,7 @@ describe("SecurityFindingsPane", () => {
   });
 
   it("suspends selected-run polling while inactive and reads completion on return", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       let current: CodeScan = { ...summaryScan, status: "running", findings_count: 0, findings_stored: 0 };
       client.listCodeScans.mockImplementation(async () => ({ scans: [current] }));
@@ -441,6 +441,8 @@ describe("SecurityFindingsPane", () => {
     render(() => <SecurityFindingsPane appStore={appStore} projectId="proj-1" liveScan={event()} />);
     await selectRunsView();
     await screen.findAllByTestId("scans-finding-row");
+    const pane = screen.getByTestId("security-findings-pane");
+    await waitFor(() => expect(pane.getAttribute("data-boot")).toBe("ready"));
     fireEvent.click(screen.getByTestId("scans-full-scan-toggle"));
     const pending: CodeScan = { ...summaryScan, id: "external", status: "pending", findings_count: 0, findings_stored: 0 };
     const pass: SecurityFullPass = {
@@ -767,7 +769,7 @@ describe("SecurityFindingsPane", () => {
   });
 
   it("treats an empty completed findings query as loaded", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runningScan: CodeScan = {
       ...summaryScan,
       id: "scan-running",
