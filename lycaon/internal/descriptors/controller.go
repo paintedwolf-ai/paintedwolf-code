@@ -4,6 +4,7 @@ package descriptors
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -21,22 +22,28 @@ const (
 	Child
 	Transient
 	Outbound
+	Primary
 	classCount
 )
 const (
-	policyCeiling   = 8192
-	margin          = 16
-	CriticalSlots   = 31
-	criticalReserve = 1 + CriticalSlots
-	sampleInterval  = 5 * time.Second
-	maxWaiters      = 128
+	PrimaryConnectionSlots = 8
+	primaryFloor           = 2 * PrimaryConnectionSlots
+	policyCeiling          = 8192
+	margin                 = 16
+	CriticalSlots          = 31
+	criticalReserve        = 1 + CriticalSlots
+	sampleInterval         = 5 * time.Second
+	maxWaiters             = 128
 )
 
-var caps = [classCount]int{Backing: 8, Scan: 512, Watch: 4096, Socket: 128, Control: 1, Critical: CriticalSlots, Catalog: 1024, Child: 1024, Transient: 1024, Outbound: 512}
+var caps = [classCount]int{Backing: 8, Scan: 512, Watch: 4096, Socket: 128, Control: 1, Critical: CriticalSlots, Catalog: 1024, Child: 1024, Transient: 1024, Outbound: 512, Primary: 1024}
 var ErrCapacity = errors.New("engine capacity temporarily unavailable")
 
 type Snapshot struct {
+	Spill      SpillSnapshot
 	Capacity   int
+	NativeSoft uint64
+	NearLimit  bool
 	Measured   int
 	Unmanaged  int
 	Identified int
@@ -49,16 +56,18 @@ type Snapshot struct {
 }
 
 type Controller struct {
-	mu           sync.Mutex
-	now          func() time.Time
-	observe      func() observation
-	confirm      func() bool
-	known        map[uintptr]*Lease
-	state        Snapshot
-	next         time.Time
-	clearSamples int
-	changed      chan struct{}
-	waiters      int
+	mu              sync.Mutex
+	now             func() time.Time
+	observe         func() observation
+	confirm         func() bool
+	known           map[uintptr]*Lease
+	state           Snapshot
+	next            time.Time
+	clearSamples    int
+	healthyHeadroom int
+	spillHealthy    int
+	changed         chan struct{}
+	waiters         int
 }
 
 var process = sync.OnceValue(func() *Controller { return newController(nativeSample, time.Now) })
@@ -75,9 +84,17 @@ func (c *Controller) refreshLocked() {
 		return
 	}
 	c.next = now.Add(sampleInterval)
+	c.sampleSpillLocked()
 	observed := c.observe()
 	s := &c.state
 	s.Capacity = min(policyCeiling, observed.limit)
+	s.NativeSoft = observed.nativeSoft
+	wasPressure := s.Pressure
+	defer func() {
+		if s.Pressure && !wasPressure && s.Sampled {
+			slog.Warn("engine handle capacity under pressure", "measured", s.Measured, "reserved", s.Reserved, "policy_capacity", s.Capacity)
+		}
+	}()
 	s.Sampled = observed.ok
 	if !observed.ok {
 		s.Pressure = true
@@ -85,6 +102,21 @@ func (c *Controller) refreshLocked() {
 		return
 	}
 	s.Measured = observed.count
+	if s.NativeSoft > 0 {
+		occupied := uint64(max(0, s.Measured))
+		if occupied+criticalReserve+margin >= s.NativeSoft {
+			s.NearLimit = true
+			c.healthyHeadroom = 0
+		} else if occupied+criticalReserve+margin+16 < s.NativeSoft {
+			c.healthyHeadroom++
+			if c.healthyHeadroom >= 2 {
+				s.NearLimit = false
+			}
+		} else {
+			c.healthyHeadroom = 0
+		}
+	}
+
 	s.Identified = 0
 	for id := range c.known {
 		if _, ok := observed.ids[id]; ok {
@@ -131,26 +163,40 @@ type Lease struct {
 	closed bool
 }
 
-func (c *Controller) tryLocked(class Class, slots int) (*Lease, bool) {
+func (c *Controller) reserveLocked(class Class, slots int) bool {
 	c.refreshLocked()
 	s := &c.state
 	if class >= classCount || slots < 1 || s.ByClass[class]+slots > caps[class] {
-		return nil, false
+		return false
 	}
-	if class != Critical && class != Control {
-		ordinaryUsed := s.Reserved - s.ByClass[Critical] - s.ByClass[Control]
-		if !s.Sampled || s.Pressure || s.Unmanaged+ordinaryUsed+slots > s.Capacity-margin-criticalReserve {
-			return nil, false
+	protectedPrimary := class == Primary && s.ByClass[Primary]+slots <= primaryFloor
+	if class != Critical && class != Control && !protectedPrimary {
+		ordinaryUsed := s.Reserved - s.ByClass[Critical] - s.ByClass[Control] - min(primaryFloor, s.ByClass[Primary])
+		if !s.Sampled || s.Pressure || s.Unmanaged+ordinaryUsed+slots > s.Capacity-margin-criticalReserve-primaryFloor {
+			return false
 		}
-	} else if s.Capacity > 0 && s.Capacity < criticalReserve+margin {
-		return nil, false
+	} else if s.Capacity > 0 && s.Capacity < criticalReserve+primaryFloor+margin {
+		return false
 	}
 	// The protected allowance is carved out before ordinary grants. At a real
 	// externally caused shortage permit one bounded attempt: only the open can
 	// settle whether short critical I/O remains possible.
 	s.Reserved += slots
 	s.ByClass[class] += slots
+	return true
+}
+
+func (c *Controller) tryLocked(class Class, slots int) (*Lease, bool) {
+	if !c.reserveLocked(class, slots) {
+		return nil, false
+	}
 	return &Lease{owner: c, class: class, slots: slots}, true
+}
+func (c *Controller) returnLocked(class Class, n int) {
+	c.state.ByClass[class] -= n
+	c.state.Reserved -= n
+	close(c.changed)
+	c.changed = make(chan struct{})
 }
 
 func (c *Controller) TryAcquire(class Class, slots int) (*Lease, bool) {
@@ -200,9 +246,6 @@ func (l *Lease) Release() {
 		defer c.mu.Unlock()
 		l.forgetLocked()
 		l.closed = true
-		c.state.ByClass[l.class] -= l.slots
-		c.state.Reserved -= l.slots
-		close(c.changed)
-		c.changed = make(chan struct{})
+		c.returnLocked(l.class, l.slots)
 	})
 }

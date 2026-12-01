@@ -3,10 +3,11 @@ package descriptors
 import "os"
 
 type observation struct {
-	limit int
-	count int
-	ok    bool
-	ids   map[uintptr]struct{}
+	limit      int
+	nativeSoft uint64
+	count      int
+	ok         bool
+	ids        map[uintptr]struct{}
 }
 
 func confirmOpen() bool {
@@ -53,3 +54,6 @@ func (l *Lease) forgetLocked() {
 	}
 	l.ids = nil
 }
+
+// Measure returns an independent process census for serial ownership checks.
+func Measure() (int, bool) { o := nativeSample(); return o.count, o.ok }

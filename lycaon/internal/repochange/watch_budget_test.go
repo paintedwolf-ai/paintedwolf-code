@@ -9,16 +9,16 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/watchfd"
 )
 
 // newBudgetedRegistry returns a registry capped at `descriptors`.
-func newBudgetedRegistry(descriptors int) *watcherRegistry {
+func newBudgetedRegistry(capacity int) *watcherRegistry {
 	return &watcherRegistry{
 		byDir:   map[string]*worktreeWatcher{},
-		maxDirs: watchfd.MaxDirs,
-		budget:  watchfd.NewBudget(descriptors),
+		maxDirs: descriptors.MaxWatchDirectories,
+		budget:  descriptors.NewWatchRegistrations(capacity),
 	}
 }
 
@@ -26,7 +26,7 @@ func newBudgetedRegistry(descriptors int) *watcherRegistry {
 // part of the tree unwatched; a recursive stream has no such shortfall.
 func skipUnlessBudgeted(t *testing.T) {
 	t.Helper()
-	if watchfd.Recursive {
+	if descriptors.RecursiveWatch {
 		t.Skip("a recursive root stream covers the tree without a per-directory budget")
 	}
 }
@@ -85,11 +85,11 @@ func fanoutWatchDirectories(root string, dirs, filesPerDir int) []WatchDirectory
 }
 
 func TestWideRootDoesNotBypassDescriptorCeiling(t *testing.T) {
-	if watchfd.Cost(2) == watchfd.Cost(1) {
+	if descriptors.DirectoryCost(2) == descriptors.DirectoryCost(1) {
 		t.Skip("directory width has no descriptor cost on this platform")
 	}
 	root := t.TempDir()
-	for i := range watchfd.MaxDirEntries + 1 {
+	for i := range descriptors.MaxWatchDirectoryEntries + 1 {
 		name := filepath.Join(root, fmt.Sprintf("f%03d", i))
 		testutil.FailErr(t, "write wide root", os.WriteFile(name, []byte("x"), 0o644))
 	}
@@ -106,7 +106,7 @@ func TestWideRootDoesNotBypassDescriptorCeiling(t *testing.T) {
 	}
 	if w.watchesForTest(root) {
 		t.Fatalf("root with %d entries bypassed the %d-entry descriptor ceiling",
-			watchfd.MaxDirEntries+1, watchfd.MaxDirEntries)
+			descriptors.MaxWatchDirectoryEntries+1, descriptors.MaxWatchDirectoryEntries)
 	}
 	if spent := reg.spentForTest(); spent != 0 {
 		t.Fatalf("wide root spent %d descriptors, want 0", spent)
@@ -117,7 +117,7 @@ func TestWideRootDoesNotBypassDescriptorCeiling(t *testing.T) {
 }
 
 func TestGrowingDirectoryReturnsWatcherBudgetAtCeiling(t *testing.T) {
-	if watchfd.Cost(2) == watchfd.Cost(1) {
+	if descriptors.DirectoryCost(2) == descriptors.DirectoryCost(1) {
 		t.Skip("directory width has no descriptor cost on this platform")
 	}
 	root := t.TempDir()
@@ -134,7 +134,7 @@ func TestGrowingDirectoryReturnsWatcherBudgetAtCeiling(t *testing.T) {
 	if reg.budget.Take(4096) {
 		t.Fatal("watcher did not reserve descriptors")
 	}
-	if w.repriceDir(root, watchfd.Cost(watchfd.MaxDirEntries+1)) {
+	if w.repriceDir(root, descriptors.DirectoryCost(descriptors.MaxWatchDirectoryEntries+1)) {
 		t.Fatal("directory remained watched after growing beyond the entry ceiling")
 	}
 	if w.watchesForTest(root) {
@@ -203,7 +203,7 @@ func TestWatcherDescendsThroughWideDirectories(t *testing.T) {
 
 	wide := filepath.Join(root, "wide")
 	testutil.FailErr(t, "mkdir wide", os.Mkdir(wide, 0o755))
-	for f := range watchfd.MaxDirEntries * 2 {
+	for f := range descriptors.MaxWatchDirectoryEntries * 2 {
 		name := filepath.Join(wide, fmt.Sprintf("f%04d", f))
 		testutil.FailErr(t, "write wide file", os.WriteFile(name, []byte("x"), 0o644))
 	}
@@ -215,7 +215,7 @@ func TestWatcherDescendsThroughWideDirectories(t *testing.T) {
 	reg.Ensure(t.Context(), root)
 	reg.Seed(t.Context(), root, []WatchDirectory{
 		{Path: root, EntryCount: 2},
-		{Path: wide, EntryCount: watchfd.MaxDirEntries*2 + 1},
+		{Path: wide, EntryCount: descriptors.MaxWatchDirectoryEntries*2 + 1},
 		{Path: narrow, EntryCount: 0},
 	})
 
@@ -227,9 +227,9 @@ func TestWatcherDescendsThroughWideDirectories(t *testing.T) {
 	}
 
 	// Per-entry backends skip wide directories; unit-cost backends watch them.
-	if watchfd.Cost(2) != watchfd.Cost(1) && w.watchesForTest(wide) {
+	if descriptors.DirectoryCost(2) != descriptors.DirectoryCost(1) && w.watchesForTest(wide) {
 		t.Fatalf("wide directory is watched: %d entries costs %d descriptors, over the %d ceiling",
-			watchfd.MaxDirEntries*2, watchfd.Cost(watchfd.MaxDirEntries*2), watchfd.Cost(watchfd.MaxDirEntries))
+			descriptors.MaxWatchDirectoryEntries*2, descriptors.DirectoryCost(descriptors.MaxWatchDirectoryEntries*2), descriptors.DirectoryCost(descriptors.MaxWatchDirectoryEntries))
 	}
 	if !w.watchesForTest(narrow) {
 		t.Fatal("directory under a wide directory is unwatched")
@@ -261,7 +261,7 @@ func TestWatcherSpendsShortBudgetOnShallowDirectories(t *testing.T) {
 
 	// The root contains .git, app, lib, and dep. Past that measured root and
 	// the empty .git ref surface, exactly three empty registrations fit.
-	reg := newBudgetedRegistry(watchfd.Cost(4) + watchfd.Cost(0) + 3)
+	reg := newBudgetedRegistry(descriptors.DirectoryCost(4) + descriptors.DirectoryCost(0) + 3)
 	t.Cleanup(reg.CloseAll)
 	reg.Ensure(t.Context(), root)
 	reg.Seed(t.Context(), root, catalog)
@@ -387,7 +387,7 @@ func TestTruncatedCoverageHealsWhenCapacityFrees(t *testing.T) {
 
 	// The crowded root drains the budget, leaving the small root truncated:
 	// exactly the crowded root plus the small root's own directory fits.
-	budget := watchfd.Cost(dirs+1) + dirs*watchfd.Cost(filesPerDir) + watchfd.Cost(3)
+	budget := descriptors.DirectoryCost(dirs+1) + dirs*descriptors.DirectoryCost(filesPerDir) + descriptors.DirectoryCost(3)
 	reg := newBudgetedRegistry(budget)
 	t.Cleanup(reg.CloseAll)
 	reg.Ensure(t.Context(), crowded)
@@ -454,7 +454,7 @@ func TestWatchCoverageSeparatesLazyPolicyFromTruncation(t *testing.T) {
 	}
 }
 
-func assertAvailableWatchBudget(t *testing.T, budget *watchfd.Budget, want int) {
+func assertAvailableWatchBudget(t *testing.T, budget *descriptors.WatchRegistrations, want int) {
 	t.Helper()
 	if !budget.Take(want) {
 		t.Fatalf("cannot reserve %d available descriptors", want)

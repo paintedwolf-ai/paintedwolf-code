@@ -11,7 +11,7 @@ import (
 
 func TestReservationsAndNativeSlots(t *testing.T) {
 	clock := time.Now()
-	obs := observation{limit: 128, ok: true, count: 29, ids: map[uintptr]struct{}{}}
+	obs := observation{limit: 128, ok: true, count: 13, ids: map[uintptr]struct{}{}}
 	c := newController(func() observation { return obs }, func() time.Time { return clock })
 	l, ok := c.TryAcquire(Scan, 50)
 	if !ok {
@@ -25,7 +25,7 @@ func TestReservationsAndNativeSlots(t *testing.T) {
 	obs.count += 50
 	clock = clock.Add(sampleInterval)
 	got := c.Snapshot()
-	if got.Measured != 79 || got.Identified != 50 || got.Unmanaged != 29 {
+	if got.Measured != 63 || got.Identified != 50 || got.Unmanaged != 13 {
 		t.Fatalf("incorrect census: %+v", got)
 	}
 	if _, ok = c.TryAcquire(Scan, 2); ok {
@@ -128,5 +128,50 @@ func TestStreamQuotaUsesPerson(t *testing.T) {
 	}
 	if s.total != 0 || len(s.users) != 0 {
 		t.Fatal("subscription drain")
+	}
+}
+
+func TestPolicyPressureDoesNotImplyNativeShortage(t *testing.T) {
+	clock := time.Now()
+	obs := observation{ok: true, count: 7000, limit: 8192, nativeSoft: 120000}
+	c := newController(func() observation { return obs }, func() time.Time { return clock })
+	if s := c.Snapshot(); !s.Pressure || s.NearLimit {
+		t.Fatalf("high ordinary pressure classified as service outage: %+v", s)
+	}
+	obs.limit = 128
+	obs.nativeSoft = 128
+	obs.count = 116
+	clock = clock.Add(sampleInterval)
+	if !c.Snapshot().NearLimit {
+		t.Fatal("missed near-native ceiling")
+	}
+	obs.count = 16
+	clock = clock.Add(sampleInterval)
+	if !c.Snapshot().NearLimit {
+		t.Fatal("single successful sample cleared the edge")
+	}
+	clock = clock.Add(sampleInterval)
+	if c.Snapshot().NearLimit {
+		t.Fatal("stable headroom did not restore service")
+	}
+}
+
+func TestCatalogPressureDoesNotConsumeDescriptorService(t *testing.T) {
+	now := time.Now()
+	c := newController(func() observation { return observation{limit: 256, count: 9, ok: true} }, func() time.Time { return now })
+	c.ObserveCatalogBytes(60, 25, 40, 100)
+	if s := c.Snapshot(); !s.Spill.Pressure || s.Pressure {
+		t.Fatalf("mixed resource pressure: %+v", s)
+	}
+	c.ObserveCatalogBytes(10, 0, 1, 100)
+	for i := range 2 {
+		now = now.Add(sampleInterval)
+		if got := c.Snapshot().Spill.Pressure; got != (i == 0) {
+			t.Fatalf("sample %d pressure %v", i, got)
+		}
+	}
+	c.NoteCatalogSpaceDenied()
+	if !c.Snapshot().Spill.Pressure {
+		t.Fatal("copy denial did not enter pressure")
 	}
 }

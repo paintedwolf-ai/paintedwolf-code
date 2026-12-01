@@ -16,6 +16,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -24,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/watchfd"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -328,8 +328,8 @@ func TestSourceWorkspaceReportsWatchCoverage(t *testing.T) {
 	if watch.State != wire.SourceWatchLive && watch.State != wire.SourceWatchPartial {
 		t.Fatalf("watch = %+v, want a bound state", watch)
 	}
-	if watch.Recursive != watchfd.Recursive {
-		t.Fatalf("recursive = %v, want the platform's %v", watch.Recursive, watchfd.Recursive)
+	if watch.Recursive != descriptors.RecursiveWatch {
+		t.Fatalf("recursive = %v, want the platform's %v", watch.Recursive, descriptors.RecursiveWatch)
 	}
 }
 
