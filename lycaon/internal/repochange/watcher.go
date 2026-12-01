@@ -161,8 +161,7 @@ func (w *worktreeWatcher) noteRegistrationFailureLocked(path string, err error) 
 		return
 	}
 	w.limitReported = true
-	slog.Warn("worktree watch registration refused: the per-user watch limit is reached; outside edits in unwatched directories surface on the next inventory pass",
-		"root", w.root, "directory", path, "watched_dirs", len(w.watched), "recovery", "raise fs.inotify.max_user_watches")
+	slog.Debug("watch coverage will refresh on the next inventory pass", "watched_dirs", len(w.watched))
 }
 
 // repriceDir keeps the budget aligned with kqueue as entries appear and

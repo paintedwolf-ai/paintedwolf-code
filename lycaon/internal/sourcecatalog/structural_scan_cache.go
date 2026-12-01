@@ -2,43 +2,47 @@ package sourcecatalog
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 )
 
-const maxStructuralScanCachedDescriptors = 512
-
-var structuralScanCachedDescriptors atomic.Int64
-
 type structuralScanDirectoryCache struct {
-	mu      sync.Mutex
-	limit   int
-	root    *os.File
-	entries map[string]*structuralScanDirectoryCacheEntry
-	order   []string
+	mu        sync.Mutex
+	limit     int
+	root      *os.File
+	rootLease *descriptors.Lease
+	entries   map[string]*structuralScanDirectoryCacheEntry
+	order     []string
 }
 
 type structuralScanDirectoryCacheEntry struct {
 	file    *os.File
+	lease   *descriptors.Lease
 	users   int
 	evicted bool
 }
 
 func newStructuralScanDirectoryCache(root *os.Root, limit int) *structuralScanDirectoryCache {
 	cache := &structuralScanDirectoryCache{limit: limit, entries: make(map[string]*structuralScanDirectoryCacheEntry)}
-	if limit <= 0 || !structuralScanDirectoryCacheSupported() || !reserveStructuralScanCachedDescriptor() {
+	if limit <= 0 || !structuralScanDirectoryCacheSupported() {
+		cache.limit = 0
+		return cache
+	}
+	lease, ok := descriptors.Process().TryAcquire(descriptors.Scan, 1)
+	if !ok {
 		cache.limit = 0
 		return cache
 	}
 	rootFile, err := openStructuralScanCacheRootFile(root)
 	if err != nil {
-		releaseStructuralScanCachedDescriptor()
+		lease.Release()
 		cache.limit = 0
 		return cache
 	}
 	cache.root = rootFile
+	cache.rootLease = lease
 	return cache
 }
 
@@ -92,7 +96,7 @@ func (c *structuralScanDirectoryCache) release(entry *structuralScanDirectoryCac
 	entry.users--
 	if entry.users == 0 && entry.evicted {
 		_ = entry.file.Close()
-		releaseStructuralScanCachedDescriptor()
+		entry.lease.Release()
 	}
 }
 
@@ -105,20 +109,22 @@ func (c *structuralScanDirectoryCache) remember(dir string, file *os.File) {
 		c.evictOldestLocked()
 	}
 	c.mu.Unlock()
-	if !reserveStructuralScanCachedDescriptor() {
+	lease, ok := descriptors.Process().TryAcquire(descriptors.Scan, 1)
+	if !ok {
 		c.mu.Lock()
 		c.evictOldestLocked()
 		c.mu.Unlock()
-		if !reserveStructuralScanCachedDescriptor() {
+		lease, ok = descriptors.Process().TryAcquire(descriptors.Scan, 1)
+		if !ok {
 			return
 		}
 	}
 	copyFile, err := duplicateStructuralScanDirectoryFile(file)
 	if err != nil {
-		releaseStructuralScanCachedDescriptor()
+		lease.Release()
 		return
 	}
-	entry := &structuralScanDirectoryCacheEntry{file: copyFile}
+	entry := &structuralScanDirectoryCacheEntry{file: copyFile, lease: lease}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if previous := c.entries[dir]; previous != nil {
@@ -167,7 +173,7 @@ func (c *structuralScanDirectoryCache) evictLocked(dir string, entry *structural
 	entry.evicted = true
 	if entry.users == 0 {
 		_ = entry.file.Close()
-		releaseStructuralScanCachedDescriptor()
+		entry.lease.Release()
 	}
 }
 
@@ -182,20 +188,6 @@ func (c *structuralScanDirectoryCache) close() {
 	if c.root != nil {
 		_ = c.root.Close()
 		c.root = nil
-		releaseStructuralScanCachedDescriptor()
+		c.rootLease.Release()
 	}
 }
-
-func reserveStructuralScanCachedDescriptor() bool {
-	for {
-		used := structuralScanCachedDescriptors.Load()
-		if used >= maxStructuralScanCachedDescriptors {
-			return false
-		}
-		if structuralScanCachedDescriptors.CompareAndSwap(used, used+1) {
-			return true
-		}
-	}
-}
-
-func releaseStructuralScanCachedDescriptor() { structuralScanCachedDescriptors.Add(-1) }

@@ -5,11 +5,11 @@ import (
 	"debug/elf"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/dotversion"
 	"github.com/lycaon/lycaon/internal/gitengine"
@@ -143,7 +143,7 @@ func (configDirProbe) Run(_ context.Context, env Env) Result {
 		}}
 	}
 	if err := os.MkdirAll(env.ConfigDir, 0o700); err != nil {
-		if res, ok := hostFileLimitResult(err); ok {
+		if res, ok := env.fileLimitError(err); ok {
 			return res
 		}
 		return Result{Status: StatusBlocked, Code: CodeConfigDirUnwritable, Detail: map[string]string{
@@ -155,7 +155,7 @@ func (configDirProbe) Run(_ context.Context, env Env) Result {
 	// read-only mount does not show up in the permission bits.
 	probeFile := filepath.Join(env.ConfigDir, ".preflight-write-check")
 	if err := os.WriteFile(probeFile, []byte("ok"), 0o600); err != nil {
-		if res, ok := hostFileLimitResult(err); ok {
+		if res, ok := env.fileLimitError(err); ok {
 			return res
 		}
 		return Result{Status: StatusBlocked, Code: CodeConfigDirUnwritable, Detail: map[string]string{
@@ -167,6 +167,13 @@ func (configDirProbe) Run(_ context.Context, env Env) Result {
 			"reason": "remove",
 		}}
 	}
+	if env.descriptors != nil {
+		env.descriptors.NoteSuccessfulOpen()
+		state := env.descriptors.Snapshot()
+		if state.Pressure && (state.Sampled || state.Cause != descriptors.NoLimit) {
+			return fileLimitVerdict(state.Cause)
+		}
+	}
 	return Result{Status: StatusOK}
 }
 
@@ -174,18 +181,26 @@ func (configDirProbe) Run(_ context.Context, env Env) Result {
 // engine (EMFILE) or the machine (ENFILE) out of descriptors. Every file-opening
 // probe routes its error here first instead of blaming its own subject.
 func hostFileLimitResult(err error) (Result, bool) {
-	var reason string
-	switch {
-	case errors.Is(err, syscall.EMFILE):
-		reason = ReasonFileLimitProcess
-	case errors.Is(err, syscall.ENFILE):
-		reason = ReasonFileLimitSystem
-	default:
+	kind := descriptors.Classify(err)
+	if kind == descriptors.NoLimit {
 		return Result{}, false
 	}
-	return Result{Status: StatusBlocked, Code: CodeHostFileLimitReached, Detail: map[string]string{
-		"reason": reason,
-	}}, true
+	return fileLimitVerdict(kind), true
+}
+
+func (e Env) fileLimitError(err error) (Result, bool) {
+	if e.descriptors != nil {
+		e.descriptors.NoteError(err)
+	}
+	return hostFileLimitResult(err)
+}
+
+func fileLimitVerdict(kind descriptors.Limit) Result {
+	reason := ReasonFileLimitProcess
+	if kind == descriptors.SystemLimit {
+		reason = ReasonFileLimitSystem
+	}
+	return Result{Status: StatusBlocked, Code: CodeHostFileLimitReached, Detail: map[string]string{"reason": reason}}
 }
 
 // ---------------------------------------------------------------------------
@@ -282,7 +297,7 @@ func (scannerEngineProbe) Run(_ context.Context, env Env) Result {
 	if err == nil {
 		return Result{Status: StatusOK}
 	}
-	if res, ok := hostFileLimitResult(err); ok {
+	if res, ok := env.fileLimitError(err); ok {
 		return res
 	}
 	if reason == "" {
