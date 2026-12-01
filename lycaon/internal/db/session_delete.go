@@ -85,6 +85,14 @@ func SessionTreeIDs(ctx context.Context, tx *sql.Tx, rootID string) ([]string, e
 
 // deleteSessionOwnedRows removes one session's rows that outlive it by default.
 func deleteSessionOwnedRows(ctx context.Context, tx *sql.Tx, sessionID string, now time.Time) error {
+	// Job and attempt audit rows outlive a chat. Failed partial results
+	// contain the owner's worklog and accepted report and share its lifetime.
+	if _, err := tx.ExecContext(ctx, `UPDATE worker_results SET result_json=NULL WHERE status='failed' AND result_json IS NOT NULL AND worker_job_id IN (SELECT id FROM worker_jobs WHERE parent_session_id=?)`, sessionID); err != nil {
+		return fmt.Errorf("retire failed round result: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE worker_jobs SET result_json=NULL WHERE parent_session_id=? AND status='failed' AND result_json IS NOT NULL`, sessionID); err != nil {
+		return fmt.Errorf("retire failed worker result: %w", err)
+	}
 	// Tombstone the search projection while preserving stable evidence handles.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE evidence_index

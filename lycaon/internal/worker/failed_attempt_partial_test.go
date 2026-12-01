@@ -105,7 +105,7 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 		t.Fatalf("parent projection lost partial results: %+v", projection.last.Report)
 	}
 	testutil.FailErr(t, "delete live parent", repos.Sessions.Delete(t.Context(), parent.ID))
-	for _, table := range []string{"worker_results", "findings", "messages", "worker_attempts"} {
+	for _, table := range []string{"worker_results WHERE result_json IS NOT NULL", "worker_jobs WHERE result_json IS NOT NULL", "findings", "messages"} {
 		var count int
 		testutil.FailErr(t, "verify deleted owner "+table, repos.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&count))
 		if count != 0 {

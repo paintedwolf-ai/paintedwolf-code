@@ -164,13 +164,20 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
 	completedAt := timelayout.Format(time.Now().UTC())
-	partial, err := failedAttemptResult(ctx, q, claimed.ID)
-	if err != nil {
+	var resultJSON sql.NullString
+	var hasOwner bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM worker_jobs w JOIN sessions s ON s.id=w.parent_session_id WHERE w.id=?)`, claimed.ID).Scan(&hasOwner); err != nil {
 		return false, err
 	}
-	resultJSON, err := db.MarshalJSON(partial)
-	if err != nil {
-		return false, err
+	if hasOwner {
+		partial, err := failedAttemptResult(ctx, q, claimed.ID)
+		if err != nil {
+			return false, err
+		}
+		resultJSON, err = db.MarshalJSON(partial)
+		if err != nil {
+			return false, err
+		}
 	}
 	n, err := q.FailWorkerJob(ctx, db.FailWorkerJobParams{
 		PartialResult:  resultJSON,
