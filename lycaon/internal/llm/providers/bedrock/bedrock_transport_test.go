@@ -167,6 +167,42 @@ func fixtureCredentials(context.Context) (aws.Credentials, error) {
 	return aws.Credentials{AccessKeyID: "fixture", SecretAccessKey: "fixture"}, nil
 }
 
+func TestBedrockEffectiveCatalogReusesTheLiveTransport(t *testing.T) {
+	srv, calls, _ := converseServer(t, func(w http.ResponseWriter) bool {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"output":{"message":{"role":"assistant","content":[{"text":"ready"}]}},"stopReason":"end_turn"}`)
+		return true
+	})
+	policy := noRetries()
+	policy.Statuses = []int{http.StatusServiceUnavailable}
+	const headerTimeout = 2 * time.Second
+	original := transportProvider(t, srv.URL, policy, headerTimeout)
+	if completion, err := original.Complete(t.Context(), converseRequest); err != nil || completion == nil || completion.Content != "ready" {
+		t.Fatalf("original transport completion = %+v, %v", completion, err)
+	}
+	original.loadConfig = func(context.Context, string) (aws.Config, error) {
+		return aws.Config{}, errors.New("catalog replacement attempted to initialize another SDK client")
+	}
+
+	projected := original.WithEffectiveModels([]modelinfo.Entry{{ID: "model-b", MaxTokens: 512}})
+	if _, ok := projected.ModelEntry("model-a"); ok {
+		t.Fatal("projected catalog still offers the original model")
+	}
+	if model, ok := projected.ModelEntry("model-b"); !ok || model.MaxTokens != 512 || projected.ID() != original.ID() {
+		t.Fatalf("projected model = %+v (%v), provider = %s", model, ok, projected.ID())
+	}
+	if projected.Profile().CompleteResponseHeaderTimeout != headerTimeout {
+		t.Fatal("catalog replacement discarded the configured response header timeout")
+	}
+	if completion, err := projected.Complete(t.Context(), modelcall.CompletionRequest{}); err != nil || completion == nil || completion.Content != "ready" || calls.Load() != 2 {
+		t.Fatalf("projected completion = %+v, %v, %d requests", completion, err, calls.Load())
+	}
+	projected.httpRetry.Statuses[0] = http.StatusTooManyRequests
+	if !original.httpRetry.AllowsStatus(http.StatusServiceUnavailable) {
+		t.Fatal("changing the projected retry configuration changed the original provider")
+	}
+}
+
 func TestBedrockPreSendFailureIsNotATransportFault(t *testing.T) {
 	srv, calls, _ := converseServer(t, stall)
 	p := transportProvider(t, srv.URL, noRetries(), time.Minute)
