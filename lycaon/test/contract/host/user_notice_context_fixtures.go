@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -105,6 +106,8 @@ type testingT interface {
 // that declare context_schema.optional in host/user-notices.
 func contextFromPromptErrorFixtures() map[string]map[string]any {
 	return map[string]map[string]any{
+		"prompt_file_limit":       usernotice.ContextFromPromptError(syscall.EMFILE),
+		"turn_settlement_pending": usernotice.ContextFromPromptError(errors.Join(store.ErrSettlementPending, syscall.ENFILE)),
 		"provider_response_interrupted": usernotice.ContextFromPromptError(
 			&failure.ProviderResponseInterruptedError{ProviderID: "fixture", Model: "model", Cause: errors.New("stream interrupted")},
 		),
