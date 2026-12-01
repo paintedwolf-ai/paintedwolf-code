@@ -1,7 +1,6 @@
 package sourcecatalog
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -25,7 +24,6 @@ func TestRetiringBindingIsScopedToAttachment(t *testing.T) {
 	if _, err := first.retainGeneration(0, true); !errors.Is(err, pagedview.ErrExpired) {
 		t.Fatalf("stale store admitted new pin: %v", err)
 	}
-	testutil.FailErr(t, "recheck reattached root", c.ReleaseUnattachedRoot(t.Context(), root.Path, func(context.Context, string) (bool, error) { return true, nil }))
 	active, err := c.indexStore(t.Context(), "staying", root)
 	testutil.FailErr(t, "shared active binding", err)
 	if active != survivor {

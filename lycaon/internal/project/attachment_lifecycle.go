@@ -2,7 +2,9 @@ package project
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -17,7 +19,11 @@ var attachmentLifecycle keylock.Group
 func LockAttachmentPaths(ctx context.Context, paths ...string) (func(), error) {
 	keys := make([]string, 0, len(paths))
 	for _, path := range paths {
-		keys = append(keys, fspath.CanonicalPath(path))
+		abs, err := filepath.Abs(strings.TrimSpace(path))
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, fspath.CanonicalPath(abs))
 	}
 	slices.Sort(keys)
 	var releases []func()
