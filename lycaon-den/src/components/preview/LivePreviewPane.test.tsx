@@ -70,7 +70,7 @@ describe("LivePreviewPane", () => {
         reportVisibility = visible => notify([{ isIntersecting: visible }]);
       }
     });
-    onTestFinished(() => vi.unstubAllGlobals());
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     apply("attach", 1);
     apply("frame", 2);
     const view = render(() => (

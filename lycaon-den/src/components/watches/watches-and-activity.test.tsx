@@ -123,13 +123,15 @@ describe("standing watch run history", () => {
       spend_limit_nano_usd: owner.run_spend_limit_nano_usd, allow_unpriced: false,
     });
     type Page = Awaited<ReturnType<LycaonClient["listWatchRuns"]>>;
-    const oldPage = Promise.withResolvers<Page>();
-    const finalPage = Promise.withResolvers<Page>();
+    let resolveOldPage!: (page: Page) => void;
+    let resolveFinalPage!: (page: Page) => void;
+    const oldPage = new Promise<Page>(resolve => { resolveOldPage = resolve; });
+    const finalPage = new Promise<Page>(resolve => { resolveFinalPage = resolve; });
     const listWatchRuns = vi.fn<LycaonClient["listWatchRuns"]>()
       .mockResolvedValueOnce({ runs: [run(first, "first", "2026-11-10T13:00:00Z")], next_cursor: "first-cursor" })
-      .mockReturnValueOnce(oldPage.promise)
+      .mockReturnValueOnce(oldPage)
       .mockResolvedValueOnce({ runs: [run(second, "latest", "2026-11-09T13:00:00Z")], next_cursor: "second-cursor" })
-      .mockReturnValueOnce(finalPage.promise);
+      .mockReturnValueOnce(finalPage);
     const client = stubClient({ listWatchRuns });
     render(() => <StandingWatchRunHistory projectId={PROJ_ID} watch={watch()} client={() => client} onOpenSession={vi.fn()} />);
 
@@ -144,13 +146,13 @@ describe("standing watch run history", () => {
 
     flush(() => setWatch(second));
     await screen.findByTestId("standing-watch-history-row-latest");
-    oldPage.resolve({ runs: [run(first, "stale", "2026-11-08T13:00:00Z")], next_cursor: "stale-cursor" });
-    await oldPage.promise;
+    resolveOldPage({ runs: [run(first, "stale", "2026-11-08T13:00:00Z")], next_cursor: "stale-cursor" });
+    await oldPage;
     expect(screen.queryByTestId("standing-watch-history-row-stale")).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: "Load older runs" }));
     expect(listWatchRuns).toHaveBeenLastCalledWith(PROJ_ID, second.watch_id, { cursor: "second-cursor", limit: 20 });
-    finalPage.resolve({ runs: [run(second, "older", "2026-11-07T13:00:00Z")] });
+    resolveFinalPage({ runs: [run(second, "older", "2026-11-07T13:00:00Z")] });
     await screen.findByTestId("standing-watch-history-row-older");
     const rows = screen.getByTestId("standing-watch-history-list").querySelectorAll("li");
     expect([...rows].map(row => row.dataset.testid)).toEqual([
