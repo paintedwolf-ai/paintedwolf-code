@@ -1,6 +1,6 @@
 {
   "category": "source_files",
   "artifact": "scripts/coordinator-benchmark/wea/tb03_tb04_sidecar_runner.py",
-  "cap": 2049,
-  "reason": "Worker identity, result delivery, cancellation, decisions, and overlay cases share the live round and restart fixtures. Keep slot routing and evidence collection together so selection and full batches exercise the same paths."
+  "cap": 2088,
+  "reason": "Worker decisions, overlapping reservations, cancellation and restart share live round fixtures and durable witnesses. Keep slot dispatch with the runner so selected cases and full batches use the same authority checks."
 }
