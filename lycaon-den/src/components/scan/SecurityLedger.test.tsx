@@ -312,6 +312,26 @@ describe("Security ledger", () => {
     expect(lastLedgerRequest().cursor).toBeUndefined();
   });
 
+  it("clears applied filters and returns to the Open tab query without changing sort", async () => {
+    renderStage();
+    await screen.findByTestId("ledger-rows");
+    fireEvent.input(screen.getByTestId("ledger-filter-input"), { target: { value: "authz" } });
+    await vi.waitFor(() => expect(lastLedgerRequest().text).toBe("authz"));
+    fireEvent.click(screen.getByTestId("list-sort-last_seen"));
+    await vi.waitFor(() => expect(lastLedgerRequest().sort).toBe("last_seen"));
+    flush(openFilterPanel);
+    fireEvent.click(await screen.findByTestId("ledger-filter-state-reopened"));
+    await vi.waitFor(() => expect(lastLedgerRequest().states).toEqual(["reopened"]));
+
+    fireEvent.click(screen.getByTestId("ledger-filter-clear"));
+    await vi.waitFor(() => {
+      expect(lastLedgerRequest()).toMatchObject({ states: ["open", "reopened"], sort: "last_seen" });
+      expect(lastLedgerRequest().text).toBeUndefined();
+    });
+    expect(screen.getByTestId("ledger-filter-input")).toHaveProperty("value", "");
+    expect(screen.queryByTestId("ledger-filter-clear")).toBeNull();
+  });
+
   it("says what a bounded pass established, which is nothing", async () => {
     client.queryProjectFindings.mockResolvedValue(
       ledgerPage([
