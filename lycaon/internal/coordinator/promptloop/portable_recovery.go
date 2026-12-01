@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -146,35 +145,31 @@ func (r *portableRecovery) recordTerminal(callID string, c *modelcall.Completion
 	}
 }
 
-// The bracketed target must come from the current human request or a subsequent
-// settled tool result. It bounds relevance without interpreting generated code.
+// Require a named resource or task phrase in the proposed operation. Tool prose
+// is never evidence for a path; it must be a completed invocation's argument.
 func groundedRecoveryPlan(body string, history []api.Message) bool {
 	line, check, ok := strings.Cut(body, "\nCheck: ")
-	if !ok || strings.ContainsAny(line, "\r\n") || strings.ContainsAny(check, "\r\n") || len(strings.Fields(check)) < 3 {
+	operation, labeled := strings.CutPrefix(line, "Operation: ")
+	if !ok || !labeled || strings.ContainsAny(operation+check, "\r\n") || len(strings.Fields(check)) < 3 {
 		return false
 	}
-	line, ok = strings.CutPrefix(line, "Operation: [")
-	if !ok {
-		return false
-	}
-	target, operation, ok := strings.Cut(line, "] ")
-	target = strings.TrimSpace(target)
-	if !ok || len(target) < 3 || len(target) > 100 || len(strings.Fields(operation)) < 3 {
+	words := recoveryWords(operation)
+	if len(words) < 3 {
 		return false
 	}
 	for i := len(history) - 1; i >= 0; i-- {
 		msg := history[i]
-		if provenRecoveryTarget(msg.ToolResult, target) {
+		if provenRecoveryTarget(msg.ToolResult, words) {
 			return true
 		}
 		if msg.Role == api.MessageRoleUser && (msg.Origin == "" || msg.Origin == api.MessageOriginUser) {
-			return humanRecoveryTarget(msg.Content, target)
+			return humanRecoveryTarget(msg.Content, words)
 		}
 	}
 	return false
 }
 
-func provenRecoveryTarget(result *api.ToolResult, target string) bool {
+func provenRecoveryTarget(result *api.ToolResult, operation []string) bool {
 	if result == nil || result.Invocation == nil {
 		return false
 	}
@@ -183,40 +178,39 @@ func provenRecoveryTarget(result *api.ToolResult, target string) bool {
 		return false
 	}
 	for _, key := range []string{"path", "script", "module"} {
-		if value, ok := result.ToolArgs[key].(string); ok && value == target {
+		if value, ok := result.ToolArgs[key].(string); ok && slices.Contains(operation, value) {
 			return true
 		}
 	}
 	return false
 }
 
-// An ordinary prose target needs a whole task phrase. Single named paths and
-// identifiers can stand on their own. A substring inside an identifier cannot.
-func humanRecoveryTarget(text, target string) bool {
-	words := func(s string) []string {
-		raw := strings.FieldsFunc(s, func(r rune) bool {
-			return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune("/._-", r)
-		})
-		result := raw[:0]
-		for _, field := range raw {
-			if token := strings.TrimRight(field, "."); token != "" {
-				result = append(result, token)
-			}
+func recoveryWords(text string) []string {
+	raw := strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune("/._-", r)
+	})
+	result := raw[:0]
+	for _, field := range raw {
+		if token := strings.TrimRight(field, "."); token != "" {
+			result = append(result, token)
 		}
-		return result
 	}
-	needle := words(target)
-	if len(needle) == 0 || strings.Join(needle, " ") != target {
-		return false
-	}
-	if !strings.ContainsAny(target, "/._-") && strings.TrimSpace(text) != target &&
-		(len(needle) < 2 || utf8.RuneCountInString(strings.Join(needle, "")) < 6) {
-		return false
-	}
-	haystack := words(text)
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if slices.Equal(haystack[i:i+len(needle)], needle) {
+	return result
+}
+
+func humanRecoveryTarget(content string, operation []string) bool {
+	human := recoveryWords(content)
+	for i, word := range operation {
+		if len(word) >= 3 && strings.ContainsAny(word, "/._-") && slices.Contains(human, word) {
 			return true
+		}
+		if i+1 == len(operation) || len(word) < 3 || len(operation[i+1]) < 3 {
+			continue
+		}
+		for j := 1; j < len(human); j++ {
+			if word == human[j-1] && operation[i+1] == human[j] {
+				return true
+			}
 		}
 	}
 	return false
