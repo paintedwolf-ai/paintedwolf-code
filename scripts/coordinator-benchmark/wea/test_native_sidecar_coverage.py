@@ -35,6 +35,39 @@ def verify_runtime(runtime):
         raise RuntimeError(f"native WEA sidecar must be built from clean source {expected}")
 
 
+
+def read_slot_receipt(path, output):
+    path = Path(path).resolve()
+    if not path.is_relative_to(Path(output).resolve()):
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def failed_family_checks(summary, output):
+    checks = {}
+    for result in summary.get("results", []):
+        if result["passed"]:
+            continue
+        receipt = read_slot_receipt(result["receipt"], output)
+        verdict = receipt.get("verdict", {})
+        names = [failure["name"] for failure in verdict.get("failures", [])]
+        checks[result["slot_id"]] = {"state": result["status"], "failed_checks": names}
+    for result in summary.get("failed_slots", []):
+        slot = result["slot_id"]
+        receipt = read_slot_receipt(Path(output) / "receipts" / f"{slot}.json", output)
+        typed = receipt.get("typed_result", {})
+        checkpoint_states = {
+            name: {key: value[key] for key in ("asked", "timed_out") if key in value}
+            for name, value in typed.items()
+            if isinstance(value, dict) and ("asked" in value or "timed_out" in value)
+        }
+        checks[slot] = {"failed_checks": result["failure_reasons"], "checkpoints": checkpoint_states}
+    return checks
+
+
 def run_family(runner, family, family_flag, binary_flag, output_flag, summary_name, expected_count, runtime):
     with tempfile.TemporaryDirectory(prefix=f"wea-coverage-{family.lower()}-") as output:
         command = [sys.executable, str(Path(__file__).with_name(runner)), family_flag, family,
@@ -54,8 +87,8 @@ def run_family(runner, family, family_flag, binary_flag, output_flag, summary_na
         summary_path = Path(output) / summary_name
         summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
         if process.returncode or summary.get("passed_count", summary.get("passed")) != expected_count:
-            failed_slots = [result["slot_id"] for result in summary.get("results", []) if not result["passed"]]
-            raise AssertionError(f"native WEA {family} failed the {expected_count}-case batch {failed_slots}:"
+            details = json.dumps(failed_family_checks(summary, output), sort_keys=True)
+            raise AssertionError(f"native WEA {family} failed the {expected_count}-case batch: {details}"
                                  f"\n{stdout}\n{stderr}")
 
 
