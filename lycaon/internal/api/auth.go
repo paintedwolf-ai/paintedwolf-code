@@ -82,6 +82,15 @@ func (s *Server) authorizeOperation(operation generatedOperation, next http.Hand
 			s.responses.Fail(w, wire.ApiErrorCodeForbidden, "caller may not invoke "+operation.ID)
 			return
 		}
+		if operation.ID == operationSubscribeEvents.ID || operation.ID == operationStreamSession.ID {
+			release, ok := s.activeStreams.Subscribe(caller.ID)
+			if !ok {
+				w.Header().Set("Retry-After", "1")
+				s.responses.Fail(w, wire.ApiErrorCodeRateLimited, "stream capacity temporarily unavailable")
+				return
+			}
+			defer release()
+		}
 		next(w, r)
 	}
 }

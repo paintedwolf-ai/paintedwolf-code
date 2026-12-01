@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -75,8 +77,9 @@ type routeHandlers struct {
 }
 
 type Server struct {
-	Admin  administrativeHandlers
-	Routes routeHandlers
+	activeStreams descriptors.Streams
+	Admin         administrativeHandlers
+	Routes        routeHandlers
 
 	Sources        sourceapi.Handler
 	router         chi.Router
@@ -160,6 +163,25 @@ func (s *Server) markUserPresence(next http.Handler) http.Handler {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if descriptors.IsControl(r.Context()) {
+		w.Header().Set("Connection", "close")
+		r.Close = true
+		// Only authenticated, bounded reads can spend the provisional slot.
+		// Every other path, including harness and public health routes, must wait
+		// for ordinary capacity. Authenticate before exposing the capacity state.
+		if r.Method != http.MethodGet || (r.URL.Path != operationGetHost.Path && r.URL.Path != operationGetApprovalsSettings.Path) {
+			s.requireClientAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "1")
+				s.responses.Fail(w, wire.ApiErrorCodeRateLimited, "engine capacity temporarily unavailable")
+			})).ServeHTTP(w, r)
+			return
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		ctx, cancel := context.WithDeadline(r.Context(), deadline)
+		defer cancel()
+		r = r.WithContext(ctx)
+		_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+	}
 	if r.URL.Path != "/health" && s.Routes.Storage.failure() != nil {
 		s.responses.Fail(w, wire.ApiErrorCodeStoreIncompatible, "History storage failed its integrity check; the engine is stopping for recovery.")
 		return
