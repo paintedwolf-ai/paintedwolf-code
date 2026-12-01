@@ -175,3 +175,25 @@ func TestCatalogPressureDoesNotConsumeDescriptorService(t *testing.T) {
 		t.Fatal("copy denial did not enter pressure")
 	}
 }
+
+func TestOptionalWatchesYieldRoomForCatalog(t *testing.T) {
+	observed := observation{limit: 256, count: 6, ok: true}
+	c := newController(func() observation { return observed }, time.Now)
+	watch, ok := c.TryAcquire(Watch, 50)
+	if !ok {
+		t.Fatal("first native watcher refused")
+	}
+	observed.count += 22
+	if _, ok = c.TryAcquire(Watch, 50); ok {
+		t.Fatal("second watch would crowd out live catalog fallback")
+	}
+	if got := c.Snapshot().Measured; got != 28 {
+		t.Fatalf("watch admission used stale physical count %d", got)
+	}
+	catalog, ok := c.TryAcquire(Catalog, 16)
+	if !ok {
+		t.Fatal("polling fallback could not open catalog")
+	}
+	catalog.Release()
+	watch.Release()
+}
