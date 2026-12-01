@@ -338,3 +338,18 @@ func TestCatalogSQLiteAdmissionInvariant(t *testing.T) {
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
 	}
 }
+
+func TestPreOpenDescriptorAdmissionOrdering(t *testing.T) {
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "descriptor-open-after-admission-StartPTY")
+	for _, tc := range []struct {
+		body string
+		want invariantstest.Outcome
+	}{
+		{"pipelineLease(); newRunGuard()", invariantstest.Passes},
+		{"newRunGuard(); pipelineLease()", invariantstest.Violates},
+		{"open:=newRunGuard; open(); pipelineLease()", invariantstest.Violates},
+	} {
+		files := map[string]string{"lycaon/internal/exec/pty.go": "package exec\nfunc pipelineLease(){}\nfunc newRunGuard(){}\nfunc StartPTY(){" + tc.body + "}\n"}
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
+	}
+}
