@@ -1,3 +1,4 @@
+import {confirmDeletedSession} from "./session-request-lifetime.ts";
 import { applyActionContinuation, applyContinuationNotice, resetContinuationNotices } from "../notices/continuation-notices.ts";
 import { applyCachedSessionMode } from "../chat/session/session-chat-cache.ts";
 import { rebaseSessionModeIntents } from "../chat/session/session-mode-state.ts";
@@ -425,6 +426,7 @@ export function subscribeEvents(
         if (previous !== undefined && revision < previous) return;
         sessionRevisions.set(session.id, revision);
       }
+      if (session.action === "deleted") confirmDeletedSession(connection, session.id);
       snapshotReads.invalidate(session.id);
     }
     if (envelope.topic === "grounding") {

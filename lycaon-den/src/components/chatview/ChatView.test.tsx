@@ -1,3 +1,4 @@
+import { createLycaonClient } from "../../api/client-impl.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -98,7 +99,7 @@ function mountChat(options: { client?: ClientStubs; session?: Partial<Session>; 
   });
   const onSend = vi.fn(async () => true);
   const [surfaceActive, setSurfaceActive] = createSignal(true);
-  render(() => (
+  const mounted = render(() => (
     <ChatTabChromeProvider sessionKey={SESSION}>
       <ChatView
         appStore={appStore}
@@ -125,7 +126,7 @@ function mountChat(options: { client?: ClientStubs; session?: Partial<Session>; 
       workflowCatalog: input.catalog ?? [],
       blueprints: [],
     });
-  return { appStore, onSend, composer, setSurfaceActive, setWorkflows };
+  return { appStore, onSend, composer, setSurfaceActive, setWorkflows, unmount: mounted.unmount };
 }
 
 function seedTranscript(appStore: ReturnType<typeof createAppStore>, options: { reply?: boolean; runId?: string } = {}) {
@@ -501,4 +502,29 @@ describe("ChatView surface", () => {
     expect(screen.queryByTestId("chat-drop-overlay")).toBeNull();
     expect(uploadAttachment).not.toHaveBeenCalled();
   });
+});
+
+it("remounting a deleted chat cannot rehydrate its session chrome", async () => {
+ const client = createLycaonClient({baseUrl:"http://localhost:2345",apiToken:"synthetic"});
+ const calls:string[]=[];
+ vi.stubGlobal("fetch", vi.fn(async(url:string, init: RequestInit)=>{
+   if(init.method==="DELETE")return new Response(null,{status:204});
+   calls.push(new URL(url).pathname);
+   return new Promise<Response>((_, reject)=>init.signal?.addEventListener("abort",()=>reject(init.signal?.reason),{once:true}));
+ }));
+ const reads = {
+   getSessionProgress:client.getSessionProgress, getSessionFindings:client.getSessionFindings,
+   getSessionQueue:client.getSessionQueue, getCoordinatorContext:client.getCoordinatorContext,
+   listSessionBackgroundProcesses:client.listSessionBackgroundProcesses, listSessionPreviews:client.listSessionPreviews,
+ };
+ try {
+   const first=mountChat({client:reads});
+   await waitFor(()=>expect(calls.length).toBe(6));
+   await client.deleteSession(SESSION);
+   first.unmount();
+   const stale=mountChat({client:reads});
+   stale.setSurfaceActive(false);stale.setSurfaceActive(true);
+   await Promise.resolve();
+   expect(calls).toHaveLength(6);
+ } finally {vi.unstubAllGlobals()}
 });
