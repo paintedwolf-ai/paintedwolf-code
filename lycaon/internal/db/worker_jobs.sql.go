@@ -98,6 +98,15 @@ SET status = 'running', started_at = COALESCE(started_at, ?1), claimed_by = ?2,
     claim_token = ?3, attempt = attempt + 1,
     heartbeat_at = ?4, lease_expires_at = ?5
 WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
+  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(?7 AS INTEGER)
+  AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
+    OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
+                                 ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
+       FROM worker_jobs probe
+       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
+    ), 0) <= CAST(?7 AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
     -- A long-lived producer is ready on its latest round, not the one named.
@@ -109,9 +118,9 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
         OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
   )
-  AND (CAST(?7 AS INTEGER) <= 0 OR
+  AND (CAST(?8 AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
-        WHERE active.status = 'running' AND active.execution_target = worker_jobs.execution_target) < ?7)
+        WHERE active.status = 'running' AND active.execution_target = worker_jobs.execution_target) < ?8)
 RETURNING worker_jobs.id
 `
 
@@ -122,6 +131,7 @@ type ClaimWorkerJobParams struct {
 	HeartbeatAt    sql.NullString `json:"heartbeat_at"`
 	LeaseExpiresAt sql.NullString `json:"lease_expires_at"`
 	ID             string         `json:"id"`
+	EligibleMs     int64          `json:"eligible_ms"`
 	MaxRunning     int64          `json:"max_running"`
 }
 
@@ -134,6 +144,7 @@ func (q *Queries) ClaimWorkerJob(ctx context.Context, arg ClaimWorkerJobParams) 
 		arg.HeartbeatAt,
 		arg.LeaseExpiresAt,
 		arg.ID,
+		arg.EligibleMs,
 		arg.MaxRunning,
 	)
 	var id string
@@ -1755,6 +1766,15 @@ func (q *Queries) MarkWorkerOutcomeDelivered(ctx context.Context, arg MarkWorker
 const nextPendingWorkerJob = `-- name: NextPendingWorkerJob :one
 SELECT id, parent_session_id FROM worker_jobs
 WHERE status = 'pending' AND cancel_requested_at IS NULL
+  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(?1 AS INTEGER)
+  AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
+    OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
+                                 ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
+       FROM worker_jobs probe
+       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
+    ), 0) <= CAST(?1 AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
     -- A long-lived producer is ready on its latest round, not the one named.
@@ -1766,12 +1786,13 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
         OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
   )
-  AND execution_target = ?1
-  AND (?2 = '' OR project_id = ?2)
-ORDER BY created_at, id LIMIT 1
+  AND worker_jobs.execution_target = ?2
+  AND (?3 = '' OR worker_jobs.project_id = ?3)
+ORDER BY worker_jobs.created_at, worker_jobs.id LIMIT 1
 `
 
 type NextPendingWorkerJobParams struct {
+	EligibleMs      int64       `json:"eligible_ms"`
 	ExecutionTarget string      `json:"execution_target"`
 	ProjectID       interface{} `json:"project_id"`
 }
@@ -1782,7 +1803,7 @@ type NextPendingWorkerJobRow struct {
 }
 
 func (q *Queries) NextPendingWorkerJob(ctx context.Context, arg NextPendingWorkerJobParams) (NextPendingWorkerJobRow, error) {
-	row := q.db.QueryRowContext(ctx, nextPendingWorkerJob, arg.ExecutionTarget, arg.ProjectID)
+	row := q.db.QueryRowContext(ctx, nextPendingWorkerJob, arg.EligibleMs, arg.ExecutionTarget, arg.ProjectID)
 	var i NextPendingWorkerJobRow
 	err := row.Scan(&i.ID, &i.ParentSessionID)
 	return i, err

@@ -37,7 +37,7 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 				return nil, ErrMaxWorkers
 			}
 		}
-		next, err := s.queries.NextPendingWorkerJob(ctx, db.NextPendingWorkerJobParams{ExecutionTarget: string(target), ProjectID: req.ProjectID})
+		next, err := s.queries.NextPendingWorkerJob(ctx, db.NextPendingWorkerJobParams{EligibleMs: s.now().UnixMilli(), ExecutionTarget: string(target), ProjectID: req.ProjectID})
 		if db.IsNoRows(err) {
 			return nil, ErrNoPendingJobs
 		}
@@ -68,7 +68,8 @@ func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, ma
 	var task *api.WorkerTask
 	claimErr := s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		claimed, err := q.ClaimWorkerJob(ctx, db.ClaimWorkerJobParams{
-			ID: id, MaxRunning: int64(maxRunning),
+			EligibleMs: s.now().UnixMilli(),
+			ID:         id, MaxRunning: int64(maxRunning),
 			StartedAt:      db.NullString(timelayout.Format(now)),
 			ClaimedBy:      db.NullString(req.ClaimedBy),
 			ClaimToken:     db.NullString(claimToken),

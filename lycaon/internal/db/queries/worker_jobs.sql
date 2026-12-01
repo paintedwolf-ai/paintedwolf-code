@@ -49,6 +49,15 @@ LIMIT 1;
 -- name: NextPendingWorkerJob :one
 SELECT id, parent_session_id FROM worker_jobs
 WHERE status = 'pending' AND cancel_requested_at IS NULL
+  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
+  AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
+    OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
+                                 ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
+       FROM worker_jobs probe
+       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
+    ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
     -- A long-lived producer is ready on its latest round, not the one named.
@@ -60,9 +69,9 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
         OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
   )
-  AND execution_target = sqlc.arg(execution_target)
-  AND (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
-ORDER BY created_at, id LIMIT 1;
+  AND worker_jobs.execution_target = sqlc.arg(execution_target)
+  AND (sqlc.arg(project_id) = '' OR worker_jobs.project_id = sqlc.arg(project_id))
+ORDER BY worker_jobs.created_at, worker_jobs.id LIMIT 1;
 
 -- Admission holds the session gate before the claim transaction starts.
 -- name: ClaimWorkerJob :one
@@ -71,6 +80,15 @@ SET status = 'running', started_at = COALESCE(started_at, sqlc.arg(started_at)),
     claim_token = sqlc.arg(claim_token), attempt = attempt + 1,
     heartbeat_at = sqlc.arg(heartbeat_at), lease_expires_at = sqlc.arg(lease_expires_at)
 WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_at IS NULL
+  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
+  AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
+    OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
+                                 ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
+       FROM worker_jobs probe
+       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
+         AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
+    ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
     -- A long-lived producer is ready on its latest round, not the one named.
