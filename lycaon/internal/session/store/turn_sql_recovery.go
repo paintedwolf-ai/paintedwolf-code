@@ -91,6 +91,9 @@ func recoverTurnsSQL(ctx context.Context, s *sqlCore) ([]Turn, error) {
 	q := s.queries.WithTx(tx)
 	recoveredAt := timelayout.Format(now)
 	timestamp := db.NullString(recoveredAt)
+	if err := interruptUnpublishedAttempts(ctx, q, "", recoveredAt); err != nil {
+		return nil, err
+	}
 	if err := q.CompleteFinalizingTurns(ctx, db.CompleteFinalizingTurnsParams{
 		UpdatedAt: recoveredAt, CompletedAt: timestamp,
 	}); err != nil {
@@ -150,6 +153,9 @@ func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string
 	q := s.queries.WithTx(tx)
 	recoveredAt := timelayout.Format(now)
 	timestamp := db.NullString(recoveredAt)
+	if err := interruptUnpublishedAttempts(ctx, q, sessionID, recoveredAt); err != nil {
+		return nil, err
+	}
 	if err := q.CompleteFinalizingTurnsForSession(ctx, db.CompleteFinalizingTurnsForSessionParams{
 		UpdatedAt: recoveredAt, CompletedAt: timestamp, SessionID: sessionID,
 	}); err != nil {
@@ -242,4 +248,37 @@ func validTurnPhase(phase TurnPhase) bool {
 	default:
 		return false
 	}
+}
+
+// interruptUnpublishedAttempts runs only during boot or after fencing that session.
+func interruptUnpublishedAttempts(ctx context.Context, q *db.Queries, sessionID, stamp string) error {
+	rows, err := q.ListUnpublishedTurnAttempts(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		reason := "Turn interrupted; the model output outcome is unconfirmed."
+		if r.ProviderCompleted != 0 {
+			reason = "The provider completed, but its output was not durably published."
+		}
+		n, err := q.InterruptUnpublishedAttempt(ctx, db.InterruptUnpublishedAttemptParams{Reason: reason, Stamp: stamp, AttemptID: r.AttemptID, TurnID: r.TurnID})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("unpublished attempt claim lost: %s", r.AttemptID)
+		}
+		aid := db.NullString(r.AttemptID)
+		n, err = q.InterruptUnpublishedTurn(ctx, db.InterruptUnpublishedTurnParams{Reason: reason, Stamp: stamp, AttemptID: aid, TurnID: r.TurnID})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("unpublished turn claim lost: %s", r.TurnID)
+		}
+		if err := q.InterruptUnpublishedSubmissions(ctx, db.InterruptUnpublishedSubmissionsParams{Reason: reason, Stamp: db.NullString(stamp), AttemptID: aid, TurnID: r.TurnID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

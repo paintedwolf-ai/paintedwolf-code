@@ -163,6 +163,9 @@ func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]string, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
+	if err := interruptUnpublishedAttempts(ctx, q, "", now); err != nil {
+		return nil, err
+	}
 	if err := q.RequeueRunningUserPromptSubmissions(ctx); err != nil {
 		return nil, fmt.Errorf("requeue interrupted user prompts: %w", err)
 	}
