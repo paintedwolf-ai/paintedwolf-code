@@ -12,6 +12,7 @@ import (
 )
 
 type requestAdmission struct {
+	agentTools     bool
 	exactWindow    bool
 	resampledBegin bool
 	maximum        int
@@ -23,7 +24,7 @@ type requestAdmission struct {
 
 // acquireGeneration waits for transient memory pressure without holding the
 // runtime gate, so a person can cancel the turn or change the selection.
-func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, maximum int, priority inference.Priority, timing *attemptTiming, a *requestAdmission, begin func(context.Context, measuredResult) (*progressCursor, error)) (context.Context, func(), *progressCursor, error) {
+func (p *Runtime) acquireGeneration(ctx context.Context, model string, render renderRequest, priority inference.Priority, timing *attemptTiming, a *requestAdmission, begin func(context.Context, measuredResult) (*progressCursor, error)) (context.Context, func(), *progressCursor, error) {
 	for {
 		work, release, err := a.acquirePrompt(ctx, p, model, render, priority, timing)
 		if err != nil {
@@ -35,8 +36,9 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			timing.measured = time.Now()
 		}
 		prepared := a.prepared
-		minimum := prepared.measurement.InputTokens + maximum
-		if maximum <= 0 || minimum > p.config.ContextLimit {
+		a.maximum = modelcall.CapOutputTokens(a.maximum, attemptCeiling(prepared.artifact, a.agentTools), 0)
+		minimum := prepared.measurement.InputTokens + a.maximum
+		if a.maximum <= 0 || minimum > p.config.ContextLimit {
 			release()
 			return nil, nil, nil, fmt.Errorf("%w: need %d tokens, supported window %d", ErrContextCapacityExceeded, minimum, p.config.ContextLimit)
 		}

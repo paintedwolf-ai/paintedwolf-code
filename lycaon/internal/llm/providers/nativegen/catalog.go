@@ -58,6 +58,21 @@ func (p *Provider) ModelEntry(model string) (modelinfo.Entry, bool) {
 	return entry, ok
 }
 
+func artifactModelEntry(artifact string) modelinfo.Entry {
+	entry := DefaultModelEntry()
+	if artifact == stock12BManifest {
+		entry.AgentToolMaxTokens = 4096
+	}
+	return entry
+}
+
+func attemptCeiling(artifact string, agentTools bool) int {
+	if agentTools {
+		return artifactModelEntry(artifact).AgentToolMaxTokens
+	}
+	return 0
+}
+
 func outputLimit(req modelcall.CompletionRequest) int {
 	if req.MaxTokens == 0 && modelcall.ClassifyTurn(req) == modelcall.TurnClassOpen {
 		return DefaultOutputReserveTokens
@@ -94,7 +109,11 @@ func (p *Runtime) DiscoverModels(ctx context.Context) ([]modelinfo.Entry, error)
 	if state.Active == nil || state.Active.Revision != selection.Revision {
 		return nil, errors.New("native generation: selected model changed during discovery")
 	}
-	entry := DefaultModelEntry()
+	artifact, err := runtimeArtifactID(*state.Active)
+	if err != nil {
+		return nil, err
+	}
+	entry := artifactModelEntry(artifact)
 	entry.ID = selection.Model
 	entry.ContextLength = p.config.ContextLimit
 	entry.ContextLengthSource = "native-configured-limit"

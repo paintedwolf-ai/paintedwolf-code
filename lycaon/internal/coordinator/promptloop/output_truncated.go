@@ -97,11 +97,18 @@ func truncatedCompletionFault(
 	if completion == nil || !failure.IsOutputLimitFinishReason(completion.FinishReason) {
 		return nil
 	}
-	if modelcall.CompletionHasUsablePayload(completion) && !modelcall.HasTruncatedToolCall(completion.ToolCalls) {
+	if modelcall.CompletionHasUsablePayload(completion) && len(completion.ToolCalls) == 0 {
 		return nil
 	}
 	l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, completion)
-	return modelcall.NewOutputTruncatedError(providerID, model, completion.FinishReason, completion.Usage, req.MaxTokens, l.modelEntryForTurn(ctx, providerID, model), completion.ToolCalls)
+	truncated := modelcall.NewOutputTruncatedError(providerID, model, completion.FinishReason, completion.Usage, req.MaxTokens, l.modelEntryForTurn(ctx, providerID, model), completion.ToolCalls)
+	if len(completion.ToolCalls) > 0 && !truncated.ToolCallTruncated {
+		// Some services finalize an open argument as a parsed call on a length stop.
+		// There is no wire proof of its closure or of which call was incomplete.
+		truncated.NoAutomaticRetry = true
+	}
+	completion.ToolCalls = nil
+	return truncated
 }
 
 func (l *turnNudges) handleStreamTurnError(

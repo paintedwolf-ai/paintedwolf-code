@@ -141,6 +141,7 @@ func (l *modelTurn) buildTurnRequest(
 	}
 	req.Tools = turnTools
 	req.ToolUse = toolUse
+	req.AgentToolAttempt = sess.Mode == api.SessionModeAgent && !sess.IsWorkerChild() && req.ToolsCallable()
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
 		var bindErr error
