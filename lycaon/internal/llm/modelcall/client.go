@@ -151,7 +151,7 @@ func (r CompletionRequest) SystemPrompt() string {
 // StreamChunk is one streamed completion delta.
 type StreamChunk struct {
 	// ComposingTokens is the sampled token count while a native tool batch is unreleased.
-	ComposingTokens int
+	ComposingTokens int `json:"-" yaml:"-"`
 	// Reset clears failed-attempt output before an internal retry.
 	Reset bool `json:"-" yaml:"-"`
 	// ResetReasoning drops failed-attempt output before an internal retry.
