@@ -81,9 +81,11 @@ type fsnotifyPlatformWatcher struct {
 	closed      bool
 }
 
-func newPlatformWatcher(string) (platformWatcher, error) { return sharedFsnotify.subscribe() }
+func newPlatformWatcher(string) (platformWatcher, error) {
+	return sharedFsnotify.subscribe(newBackendStream)
+}
 
-func (m *fsnotifyMux) subscribe() (*fsnotifyPlatformWatcher, error) {
+func (m *fsnotifyMux) subscribe(openStream func() (backendStream, error)) (*fsnotifyPlatformWatcher, error) {
 	m.ops.Lock()
 	defer m.ops.Unlock()
 	if m.fw == nil {
@@ -91,7 +93,7 @@ func (m *fsnotifyMux) subscribe() (*fsnotifyPlatformWatcher, error) {
 		if !ok {
 			return nil, descriptors.ErrCapacity
 		}
-		fw, err := newBackendStream()
+		fw, err := openStream()
 		if err != nil {
 			lease.Release()
 			descriptors.Process().NoteError(err)
