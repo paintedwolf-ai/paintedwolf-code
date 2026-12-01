@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -105,7 +106,7 @@ func newPythonPathGuard(authorityCtx context.Context, boundary *sandbox.Boundary
 		scopeRel := filepath.ToSlash(filepath.Join(scopePrefix, rootRel))
 		if write {
 			if boundary != nil {
-				if err := boundary.AssertWriteScope(authorityCtx, scopeRoot, scopeRel, profile); err != nil {
+				if err := native.AssertToolWriteScope(authorityCtx, boundary, tc, scopeRoot, scopeRel, scopeRel, "python"); err != nil {
 					return err
 				}
 			}
