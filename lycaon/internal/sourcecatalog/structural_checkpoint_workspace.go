@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
-	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"math"
 
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 // Checkpoint remapping and graph validation use a private temporary database.
@@ -20,6 +21,10 @@ type structuralCheckpointWorkspace struct {
 }
 
 func newStructuralCheckpointWorkspace(ctx context.Context) (*structuralCheckpointWorkspace, error) {
+	return openStructuralCheckpointWorkspace(ctx, nil)
+}
+
+func openStructuralCheckpointWorkspace(ctx context.Context, escrow *scratch.CatalogReservation) (*structuralCheckpointWorkspace, error) {
 	db, err := catalogdb.OpenCatalog("")
 	if err != nil {
 		return nil, err
@@ -27,6 +32,7 @@ func newStructuralCheckpointWorkspace(ctx context.Context) (*structuralCheckpoin
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	workspace := &structuralCheckpointWorkspace{db: db}
+	workspace.budget.source = escrow
 	success := false
 	defer func() {
 		if !success {

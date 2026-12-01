@@ -41,6 +41,15 @@ func NewCatalogExtent(dir string, byteLimit int64) (*Extent, error) {
 	return privateBacking.open(dir, false, byteLimit)
 }
 
+// NewExtent spends held copy escrow when the arena actually grows.
+func (r *CatalogReservation) NewExtent(dir string, limit int64) (*Extent, error) {
+	e, err := NewCatalogExtent(dir, limit)
+	if err == nil {
+		e.escrow = r
+	}
+	return e, err
+}
+
 func (s *backingStore) open(dir string, spool bool, limit int64) (*Extent, error) {
 	canonical, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -72,14 +81,16 @@ func (s *backingStore) open(dir string, spool bool, limit int64) (*Extent, error
 	return &Extent{store: s, backing: f, limit: limit}, nil
 }
 
-func (s *backingStore) reserve(f *backingFile, n int64, limit int64) ([]int64, error) {
+func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *CatalogReservation) ([]int64, error) {
 	if n == 0 {
 		return nil, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	growth := max(0, n-int64(len(f.free)))
-	if !f.domain.spool && growth > (limit-s.catalogBytes-s.reserved)/backingPageBytes {
+	cost := growth * backingPageBytes
+	transfer := escrow.available(cost)
+	if !f.domain.spool && cost-transfer > limit-s.catalogBytes-s.reserved {
 		return nil, descriptors.ErrCapacity
 	}
 	pages := make([]int64, 0, n)
@@ -95,7 +106,11 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64) ([]int64, e
 		f.pages++
 	}
 	if !f.domain.spool {
-		s.catalogBytes += growth * backingPageBytes
+		s.catalogBytes += cost
+		if escrow != nil {
+			escrow.bytes -= transfer
+			s.reserved -= transfer
+		}
 	}
 	return pages, nil
 }

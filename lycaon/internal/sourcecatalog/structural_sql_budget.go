@@ -16,6 +16,7 @@ type workspaceQuery interface {
 // limits cover the SQLite header, overflow and B-tree pages as well as rows.
 type structuralSQLBudget struct {
 	charge    scratch.CatalogReservation
+	source    *scratch.CatalogReservation
 	pageBytes int64
 	pages     int64
 	credit    int64
@@ -42,9 +43,9 @@ func (b *structuralSQLBudget) prepare(ctx context.Context, db workspaceQuery, pa
 	if need > b.pages {
 		target := need + 16
 		limit := defaultTreeStorePolicy().maxBytes
-		if err := b.charge.Resize(target*b.pageBytes, limit); err != nil {
+		if err := b.charge.ResizeFrom(target*b.pageBytes, limit, b.source); err != nil {
 			target = need
-			if err = b.charge.Resize(target*b.pageBytes, limit); err != nil {
+			if err = b.charge.ResizeFrom(target*b.pageBytes, limit, b.source); err != nil {
 				return err
 			}
 		}

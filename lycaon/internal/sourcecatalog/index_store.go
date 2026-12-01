@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 // indexSchema stores admitted paths for file queries. Secondary indexes use
@@ -73,6 +74,7 @@ CREATE TRIGGER IF NOT EXISTS totals_update AFTER UPDATE OF regular,indexed,hidde
 type indexStore struct {
 	writer          writeAdmission
 	publicationGate chan struct{}
+	copySpace       scratch.CatalogReservation
 	structureFile   string
 	structure       *structuralGeneration
 	completed       *structuralGeneration

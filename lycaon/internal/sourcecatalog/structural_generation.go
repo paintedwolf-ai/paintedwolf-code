@@ -38,6 +38,7 @@ type structuralGeneration struct {
 	directories         structuralDirectoryIndex
 	segments            map[uint32]*structuralSegment
 	encodedBytes        int64
+	copyBudget          int64
 	compactionDebtBytes int64
 	verifiedEpoch       repochange.Epoch
 }

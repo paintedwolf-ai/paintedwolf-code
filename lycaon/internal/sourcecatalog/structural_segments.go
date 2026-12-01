@@ -59,6 +59,8 @@ type structuralSegments struct {
 	chunks      []structuralSegmentChunk
 	spill       *scratch.Extent
 	spillID     uint64
+	records     int64
+	escrow      *scratch.CatalogReservation
 	spillBuffer []byte
 	spillOffset int64
 	bytes       int64
@@ -125,6 +127,7 @@ func (s *structuralSegments) Append(ctx context.Context, body []byte) (uint64, e
 		}
 		structuralSpilledBytes.Add(int64(len(record)))
 	}
+	s.records++
 	s.bytes += int64(len(record))
 	committed = true
 	return id, nil
@@ -157,7 +160,7 @@ func (s *structuralSegments) appendMemoryLocked(record []byte) bool {
 
 // Spilled segments keep independent extent lifetimes within a shared backing file.
 func (s *structuralSegments) startSpillLocked() error {
-	file, err := scratch.NewCatalogExtent(s.dir, defaultTreeStorePolicy().maxBytes)
+	file, err := s.escrow.NewExtent(s.dir, defaultTreeStorePolicy().maxBytes)
 	if err != nil {
 		return err
 	}
@@ -436,6 +439,7 @@ type structuralSegmentWriter struct {
 	memoryLimit int64
 	targetBytes int64
 	segments    map[uint32]*structuralSegment
+	escrow      *scratch.CatalogReservation
 	currentID   uint32
 	current     *structuralSegment
 	total       int64
@@ -513,6 +517,7 @@ func (w *structuralSegmentWriter) openSegmentLocked() error {
 	if err != nil {
 		return err
 	}
+	bytes.escrow = w.escrow
 	segment := &structuralSegment{bytes: bytes}
 	segment.retain()
 	w.currentID, w.current = id, segment

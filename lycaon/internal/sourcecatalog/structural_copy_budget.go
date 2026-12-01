@@ -1,0 +1,78 @@
+package sourcecatalog
+
+import (
+	"context"
+	"math"
+
+	"github.com/lycaon/lycaon/internal/scratch"
+)
+
+// Conservative replacement includes width growth of remapped ids, allocation
+// tail pages of a rolling segment writer, and the SQLite remap B-tree.
+func (g *structuralGeneration) initialCopyBudget() int64 {
+	var encoded, records int64
+	spilled := false
+	for _, segment := range g.segments {
+		b := segment.bytes
+		b.mu.RLock()
+		encoded += b.bytes
+		records += b.records
+		spilled = spilled || b.spill != nil
+		b.mu.RUnlock()
+	}
+	if !spilled {
+		return 0
+	}
+	dest := encoded * 2
+	return dest + (1+dest/(structuralSegmentWriterTarget-maxStructuralSegmentEntry))*scratch.CatalogPageBytes + records*128 + 128<<10
+}
+
+// A sizing traversal writes only the bounded remap table. Maximum-width
+// placeholder ids upper-bound the real copy. Each distinct source record is
+// measured once, with the same rollover and page rounding as the destination.
+type structuralCopySize struct{ current, allocated int64 }
+
+func (s *structuralCopySize) writeRecord(ctx context.Context, body []byte) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	n := int64(len(body)) + structuralRecordHeaderSize
+	if s.current+n > structuralSegmentWriterTarget {
+		s.allocated += catalogPageRound(s.current)
+		s.current = 0
+	}
+	s.current += n
+	return math.MaxUint64, nil
+}
+func catalogPageRound(n int64) int64 {
+	return (n + scratch.CatalogPageBytes - 1) / scratch.CatalogPageBytes * scratch.CatalogPageBytes
+}
+
+func measureStructuralCopy(ctx context.Context, g *structuralGeneration) (int64, error) {
+	w, err := newStructuralCheckpointWorkspace(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer w.close()
+	size := new(structuralCopySize)
+	copy := structuralGenerationCopy{writer: size, directoryPages: newStructuralDirectoryPages(nil, size), workspace: w}
+	if _, err = copy.directory(ctx, g, g.directories.root, 0); err != nil {
+		return 0, err
+	}
+	return size.allocated + catalogPageRound(size.current) + w.budget.pages*w.budget.pageBytes, nil
+}
+
+// Most publications use the inexpensive bound. Only cost a traversal when
+// that bound alone would prevent the replacement from fitting.
+func (s *indexStore) prepareCopyBudget(ctx context.Context, g *structuralGeneration) error {
+	g.copyBudget = g.initialCopyBudget()
+	if s.copySpace.CanResize(g.copyBudget, defaultTreeStorePolicy().maxBytes) {
+		return nil
+	}
+	precise, err := measureStructuralCopy(ctx, g)
+	if err != nil {
+		return err
+	}
+	g.copyBudget = precise
+	return nil
+}

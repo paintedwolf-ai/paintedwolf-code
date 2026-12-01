@@ -17,6 +17,7 @@ type Extent struct {
 	pages   []int64
 	size    int64
 	limit   int64
+	escrow  *CatalogReservation
 }
 
 func (e *Extent) Size() int64 { e.mu.RLock(); defer e.mu.RUnlock(); return e.size }
@@ -69,7 +70,7 @@ func (e *Extent) appendLocked(buf []byte, off int64) (int, error) {
 	}
 	end := off + int64(len(buf))
 	need := (end-1)/backingPageBytes + 1 - int64(len(e.pages))
-	extra, err := e.store.reserve(e.backing, need, e.limit)
+	extra, err := e.store.reserve(e.backing, need, e.limit, e.escrow)
 	if err != nil {
 		return 0, err
 	}

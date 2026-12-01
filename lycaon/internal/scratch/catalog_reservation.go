@@ -10,14 +10,24 @@ type CatalogReservation struct {
 }
 
 func (r *CatalogReservation) Resize(size, limit int64) error {
+	return r.ResizeFrom(size, limit, nil)
+}
+
+// ResizeFrom transfers held capacity to a workspace without an unreserved
+// interval between releasing copy escrow and acquiring physical space.
+func (r *CatalogReservation) ResizeFrom(size, limit int64, source *CatalogReservation) error {
 	s := &privateBacking
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delta := size - r.bytes
-	if size < 0 || delta > 0 && delta > limit-s.catalogBytes-s.reserved {
+	transfer := source.available(delta)
+	if size < 0 || delta > 0 && delta-transfer > limit-s.catalogBytes-s.reserved {
 		return descriptors.ErrCapacity
 	}
-	s.reserved += delta
+	if source != nil {
+		source.bytes -= transfer
+	}
+	s.reserved += delta - transfer
 	r.bytes = size
 	return nil
 }
@@ -41,4 +51,28 @@ func CatalogWorkingSet() CatalogUsage {
 		}
 	}
 	return u
+}
+
+func (r *CatalogReservation) available(n int64) int64 {
+	if r == nil {
+		return 0
+	}
+	return min(r.bytes, max(0, n))
+}
+
+func (r *CatalogReservation) Take() *CatalogReservation {
+	privateBacking.mu.Lock()
+	defer privateBacking.mu.Unlock()
+	out := &CatalogReservation{bytes: r.bytes}
+	r.bytes = 0
+	return out
+}
+
+const CatalogPageBytes = backingPageBytes
+
+func (r *CatalogReservation) CanResize(size, limit int64) bool {
+	s := &privateBacking
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return size <= r.bytes || size-r.bytes <= limit-s.catalogBytes-s.reserved
 }

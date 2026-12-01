@@ -61,6 +61,10 @@ func (s *indexStore) publishStructure(ctx context.Context, builder *structuralBu
 		if err != nil {
 			return err
 		}
+		if err = s.prepareCopyBudget(ctx, next); err != nil {
+			next.close()
+			return err
+		}
 		installed, err := s.installPreparedStructure(ctx, next, expected)
 		if err != nil {
 			return err
@@ -137,6 +141,11 @@ func (s *indexStore) installPreparedStructure(ctx context.Context, next *structu
 	if s.structure.id != expected {
 		s.mu.Unlock()
 		return false, nil
+	}
+	if err := s.copySpace.Resize(next.copyBudget, defaultTreeStorePolicy().maxBytes); err != nil {
+		s.mu.Unlock()
+		next.close()
+		return false, err
 	}
 	// Newer invalidations remain queued; this generation records what was read.
 	s.installStructureLocked(next)

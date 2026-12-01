@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 const (
@@ -105,6 +106,7 @@ type structuralCompaction struct {
 	store     *indexStore
 	builder   *structuralBuilder
 	workspace *structuralCheckpointWorkspace
+	escrow    *scratch.CatalogReservation
 	pin       *GenerationPin
 	source    *structuralGeneration
 }
@@ -120,10 +122,17 @@ func newStructuralCompaction(ctx context.Context, store *indexStore, source *str
 			work.close()
 		}
 	}()
+	store.mu.Lock()
+	if store.structure == source || (store.structure != nil && source.id == store.structure.id+1) {
+		work.escrow = store.copySpace.Take()
+	}
+	store.mu.Unlock()
 	if work.builder, err = newStructuralBuilder(store, nil); err != nil {
 		return nil, err
 	}
-	if work.workspace, err = newStructuralCheckpointWorkspace(ctx); err != nil {
+	work.builder.writer.escrow = work.escrow
+	work.builder.directories.budget.source = work.escrow
+	if work.workspace, err = openStructuralCheckpointWorkspace(ctx, work.escrow); err != nil {
 		return nil, err
 	}
 	copier := structuralGenerationCopy{writer: work.builder, directoryPages: work.builder.directoryPages, workspace: work.workspace}
@@ -195,6 +204,12 @@ func (w *structuralCompaction) seal(ctx context.Context) (*structuralGeneration,
 }
 
 func (w *structuralCompaction) close() {
+	defer func() {
+		if w.escrow != nil {
+			w.escrow.Close()
+			w.escrow = nil
+		}
+	}()
 	if w.builder != nil {
 		w.builder.close()
 		w.builder = nil
