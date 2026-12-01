@@ -40,11 +40,11 @@ func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) er
 	if err != nil || attached {
 		return err
 	}
-	if err = s.ScanCadence.RetireRoot(ctx, path, s.rootStillAttached); err != nil {
+	if err := s.ScanCadence.RetireRoot(ctx, path, s.rootStillAttached); err != nil {
 		return err
 	}
 	repochange.CloseRoot(path)
-	if err = sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path); err != nil {
+	if err := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path); err != nil {
 		return err
 	}
 	if s.sourceWorkspace.SourceLedger == nil || s.sourceWorkspace.SourceLedger.Snapshots == nil {

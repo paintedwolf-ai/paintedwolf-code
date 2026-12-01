@@ -171,7 +171,7 @@ func TestGenerationLaneCeilingAndFit(t *testing.T) {
 	for range 3 {
 		release, err := plane.acquireForeground(t.Context(), g)
 		testutil.FailErr(t, "plane.acquireForeground failed", err)
-		defer release()
+		t.Cleanup(release)
 	}
 	occupied(g)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)

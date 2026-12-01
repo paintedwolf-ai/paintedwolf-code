@@ -78,7 +78,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		if txErr != nil {
 			return nil, txErr
 		}
-		if txErr = applyVerificationEdits(key, mutation, opts, &edited); txErr != nil {
+		if txErr := applyVerificationEdits(key, mutation, opts, &edited); txErr != nil {
 			return nil, txErr
 		}
 		after, txErr = writeRowsTransition(ctx, q, key, before, edited.rows, edited.nextSeq, opts.RunID)

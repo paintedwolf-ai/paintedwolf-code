@@ -49,15 +49,8 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		ctx = llm.WithThinkingPolicy(ctx, policy)
 	}
 
-	if m.grounding != nil && m.grounding.IsEscalated(id) {
-		return nil, guidance.ErrGroundingEscalated
-	}
-
-	if err := m.Spend.Check(ctx, id, sess); err != nil {
-		if errors.Is(err, spendguard.ErrCeiling) {
-			return nil, errors.Join(err, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
-		}
-		slog.WarnContext(ctx, "check spend ceiling", "session_id", id, "error", err)
+	if err := m.checkTurnAdmission(ctx, id, sess, in); err != nil {
+		return nil, err
 	}
 
 	text := in.UserInstruction()
@@ -196,6 +189,20 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}
 	promptFailed = false
 	return execution.Response, nil
+}
+
+func (m *Service) checkTurnAdmission(ctx context.Context, id string, sess *api.Session, in promptinput.Input) error {
+	if m.grounding != nil && m.grounding.IsEscalated(id) {
+		return guidance.ErrGroundingEscalated
+	}
+
+	if err := m.Spend.Check(ctx, id, sess); err != nil {
+		if errors.Is(err, spendguard.ErrCeiling) {
+			return errors.Join(err, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
+		}
+		slog.WarnContext(ctx, "check spend ceiling", "session_id", id, "error", err)
+	}
+	return nil
 }
 
 func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution, outputID string, resp *promptresult.Result, runErr error, outcome *actionoutcome.Turn) (*promptresult.Result, error) {
