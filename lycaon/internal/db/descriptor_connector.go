@@ -17,17 +17,20 @@ func OpenCatalog(dsn string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(catalogConnector{inner}), nil
+	return sql.OpenDB(boundedConnector{inner, descriptors.Catalog}), nil
 }
 
-type catalogConnector struct{ driver.Connector }
-type catalogConn struct {
+type boundedConnector struct {
+	driver.Connector
+	class descriptors.Class
+}
+type boundedSQLiteConn struct {
 	sqliteConn
 	lease *descriptors.Lease
 }
 
-func (c catalogConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	lease, ok := descriptors.Process().TryAcquire(descriptors.Catalog, 8)
+func (c boundedConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	lease, ok := descriptors.Process().TryAcquire(c.class, descriptors.PrimaryConnectionSlots)
 	if !ok {
 		return nil, descriptors.ErrCapacity
 	}
@@ -41,11 +44,11 @@ func (c catalogConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if !ok {
 		_ = raw.Close()
 		lease.Release()
-		return nil, errors.New("unsupported catalog SQLite connection")
+		return nil, errors.New("unsupported SQLite connection")
 	}
-	return &catalogConn{sqliteConn: conn, lease: lease}, nil
+	return &boundedSQLiteConn{sqliteConn: conn, lease: lease}, nil
 }
-func (c *catalogConn) Close() error {
+func (c *boundedSQLiteConn) Close() error {
 	err := c.sqliteConn.Close()
 	c.lease.Release()
 	return err

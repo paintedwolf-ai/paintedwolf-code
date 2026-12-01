@@ -21,18 +21,21 @@ const (
 	Child
 	Transient
 	Outbound
+	Primary
 	classCount
 )
 const (
-	policyCeiling   = 8192
-	margin          = 16
-	CriticalSlots   = 31
-	criticalReserve = 1 + CriticalSlots
-	sampleInterval  = 5 * time.Second
-	maxWaiters      = 128
+	PrimaryConnectionSlots = 8
+	primaryFloor           = 2 * PrimaryConnectionSlots
+	policyCeiling          = 8192
+	margin                 = 16
+	CriticalSlots          = 31
+	criticalReserve        = 1 + CriticalSlots
+	sampleInterval         = 5 * time.Second
+	maxWaiters             = 128
 )
 
-var caps = [classCount]int{Backing: 8, Scan: 512, Watch: 4096, Socket: 128, Control: 1, Critical: CriticalSlots, Catalog: 1024, Child: 1024, Transient: 1024, Outbound: 512}
+var caps = [classCount]int{Backing: 8, Scan: 512, Watch: 4096, Socket: 128, Control: 1, Critical: CriticalSlots, Catalog: 1024, Child: 1024, Transient: 1024, Outbound: 512, Primary: 1024}
 var ErrCapacity = errors.New("engine capacity temporarily unavailable")
 
 type Snapshot struct {
@@ -137,12 +140,13 @@ func (c *Controller) reserveLocked(class Class, slots int) bool {
 	if class >= classCount || slots < 1 || s.ByClass[class]+slots > caps[class] {
 		return false
 	}
-	if class != Critical && class != Control {
-		ordinaryUsed := s.Reserved - s.ByClass[Critical] - s.ByClass[Control]
-		if !s.Sampled || s.Pressure || s.Unmanaged+ordinaryUsed+slots > s.Capacity-margin-criticalReserve {
+	protectedPrimary := class == Primary && s.ByClass[Primary]+slots <= primaryFloor
+	if class != Critical && class != Control && !protectedPrimary {
+		ordinaryUsed := s.Reserved - s.ByClass[Critical] - s.ByClass[Control] - min(primaryFloor, s.ByClass[Primary])
+		if !s.Sampled || s.Pressure || s.Unmanaged+ordinaryUsed+slots > s.Capacity-margin-criticalReserve-primaryFloor {
 			return false
 		}
-	} else if s.Capacity > 0 && s.Capacity < criticalReserve+margin {
+	} else if s.Capacity > 0 && s.Capacity < criticalReserve+primaryFloor+margin {
 		return false
 	}
 	// The protected allowance is carved out before ordinary grants. At a real

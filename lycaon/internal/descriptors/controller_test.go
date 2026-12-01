@@ -11,7 +11,7 @@ import (
 
 func TestReservationsAndNativeSlots(t *testing.T) {
 	clock := time.Now()
-	obs := observation{limit: 128, ok: true, count: 29, ids: map[uintptr]struct{}{}}
+	obs := observation{limit: 128, ok: true, count: 13, ids: map[uintptr]struct{}{}}
 	c := newController(func() observation { return obs }, func() time.Time { return clock })
 	l, ok := c.TryAcquire(Scan, 50)
 	if !ok {
@@ -25,7 +25,7 @@ func TestReservationsAndNativeSlots(t *testing.T) {
 	obs.count += 50
 	clock = clock.Add(sampleInterval)
 	got := c.Snapshot()
-	if got.Measured != 79 || got.Identified != 50 || got.Unmanaged != 29 {
+	if got.Measured != 63 || got.Identified != 50 || got.Unmanaged != 13 {
 		t.Fatalf("incorrect census: %+v", got)
 	}
 	if _, ok = c.TryAcquire(Scan, 2); ok {
