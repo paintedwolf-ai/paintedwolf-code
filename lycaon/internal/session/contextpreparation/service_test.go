@@ -147,7 +147,7 @@ func TestHomeYieldsAndRestartsAfterForeground(t *testing.T) {
 			}
 			return Candidate{Key: "prefix", Run: func(ctx context.Context) bool { runs.Add(1); <-ctx.Done(); canceled.Add(1); return false }}, nil
 		})
-		s.FocusHome(t.Context(), api.HomeStartChoices{})
+		go s.HoldHome(t.Context(), api.HomeStartChoices{})
 		synctest.Wait()
 		observe := func(id string, status api.SessionStatus) {
 			s.Observe(api.EventTopicSession, events.PublishKey{}, api.SessionEvent{ID: id, Status: status})
@@ -166,6 +166,38 @@ func TestHomeYieldsAndRestartsAfterForeground(t *testing.T) {
 		s.Stop()
 		if err := s.Wait(t.Context()); err != nil {
 			t.Fatalf("stop: %v", err)
+		}
+	})
+}
+
+func TestOnlyLastHomeViewerCancelsPreparation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var runs, canceled atomic.Int32
+		s := New(func(context.Context, Target) (Candidate, error) {
+			return Candidate{Key: "home", Run: func(ctx context.Context) bool {
+				runs.Add(1)
+				<-ctx.Done()
+				canceled.Add(1)
+				return false
+			}}, nil
+		})
+		defer s.Stop()
+		first, closeFirst := context.WithCancel(t.Context())
+		second, closeSecond := context.WithCancel(t.Context())
+		go s.HoldHome(first, api.HomeStartChoices{})
+		go s.HoldHome(second, api.HomeStartChoices{})
+		synctest.Wait()
+		closeFirst()
+		synctest.Wait()
+		if runs.Load() != 1 || canceled.Load() != 0 {
+			t.Fatal("another visible Home lost its preparation")
+		}
+		closeSecond()
+		synctest.Wait()
+		s.Changed("", "")
+		synctest.Wait()
+		if runs.Load() != 1 || canceled.Load() != 1 {
+			t.Fatal("hidden Home retained its preparation")
 		}
 	})
 }

@@ -4,7 +4,8 @@ paths:
       tags:
       - home-starts
       operationId: prepareHomeStart
-      summary: Prepare the selected resident model for the first Home chat
+      summary: Prepare the selected resident model while Home is visible
+      description: Keep this request open while presenting Home. Cancel it when the view closes or the selection changes.
       x-person-action: none
       requestBody:
         required: true
@@ -14,7 +15,7 @@ paths:
               $ref: ../components/schemas/home-starts.yaml#/components/schemas/HomeStartChoices
       responses:
         '204':
-          description: Accepted disposable preparation without creating a project or chat
+          description: Home preparation focus ended
         default:
           $ref: ../components/responses.yaml#/components/responses/Error
         '401':

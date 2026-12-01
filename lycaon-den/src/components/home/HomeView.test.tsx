@@ -73,7 +73,10 @@ it("prepares the selected Home mode when the engine connects", async () => {
     preparationClient={connected() ? { prepareHomeStart } : null} {...homeHandlers} />);
   expect(prepareHomeStart).not.toHaveBeenCalled();
   setConnected(true);
-  await vi.waitFor(() => expect(prepareHomeStart).toHaveBeenCalledExactlyOnceWith({ mode: "agent" }));
+  await vi.waitFor(() => expect(prepareHomeStart).toHaveBeenCalledExactlyOnceWith({ mode: "agent" }, expect.any(AbortSignal)));
+  const signal = prepareHomeStart.mock.calls[0][1] as AbortSignal;
+  setConnected(false);
+  await vi.waitFor(() => expect(signal.aborted).toBe(true));
 });
 
 describe("HomeView missing provider config", () => {

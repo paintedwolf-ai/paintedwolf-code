@@ -3,6 +3,8 @@ package nativegen
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/inference"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -178,5 +180,42 @@ func TestPreparationReusesPreHistoryRootGuidanceAndHistoryOnCompletion(t *testin
 	testutil.FailErr(t, "complete after preparation", err)
 	if comp.Usage.CacheReadInputTokens != 8 {
 		t.Fatalf("reused prefix tokens = %d, want 8 (standing + root guidance + prior history)", comp.Usage.CacheReadInputTokens)
+	}
+}
+
+func TestResidentPreparationRetriesAfterWarningWithoutLoading(t *testing.T) {
+	provider, runtime := fixtureProviderBackend(t, "mlx")
+	var warning atomic.Bool
+	rejected := make(chan struct{}, 1)
+	runtime.config.SystemMemory = func() (inference.LiveMemory, error) {
+		sample := inference.LiveMemory{AvailableBytes: 8 << 30}
+		if warning.Load() {
+			sample.Pressure = inference.PressureWarning
+			select {
+			case rejected <- struct{}{}:
+			default:
+			}
+		}
+		return sample, nil
+	}
+	testutil.FailErr(t, "warm model", runtime.Warm(t.Context(), DefaultModelID))
+	resident := runtime.loaded
+	request := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleSystem, Content: "Standing instructions", PromptCacheBreakpoint: api.PromptCacheTierStanding}}}
+	warning.Store(true)
+	type reply struct {
+		result modelcall.ContextPreparation
+		err    error
+	}
+	done := make(chan reply, 1)
+	go func() {
+		result, err := provider.PrepareContext(t.Context(), request)
+		done <- reply{result, err}
+	}()
+	testutil.Receive(t, "preparation observed warning", rejected)
+	warning.Store(false)
+	answer := testutil.Receive(t, "prepare after warning", done)
+	testutil.FailErr(t, "recover resident preparation", answer.err)
+	if answer.result.PreparedTokens != 1 || runtime.loaded != resident {
+		t.Fatalf("recovered preparation: %+v, same resident: %t", answer.result, runtime.loaded == resident)
 	}
 }
