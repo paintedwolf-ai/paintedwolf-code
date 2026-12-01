@@ -1,10 +1,15 @@
 package app
 
 import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -99,4 +104,26 @@ func TestBootRecoveryRunsOnTheSealedApp(t *testing.T) {
 		t.Fatalf("first runner = %s (mode %d), want startup-once boot-recovery", first.name, first.mode)
 	}
 	testutil.FailErr(t, "run serve-phase recovery", first.run(t.Context()))
+}
+
+// A descriptor listener returns net.ErrClosed if shutdown reaches it before
+// the HTTP server's first Accept. A live context still reports a closed listener.
+func TestServeHTTPDistinguishesCanceledAndUnexpectedListenerClose(t *testing.T) {
+	t.Run("canceled before accept", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		listener, err := descriptors.Process().Listen(ctx, "tcp", "127.0.0.1:0")
+		testutil.FailErr(t, "bind listener", err)
+		cancel()
+		testutil.FailErr(t, "serve canceled listener", serveHTTP(ctx, &http.Server{}, listener))
+	})
+	t.Run("unexpected listener close", func(t *testing.T) {
+		ctx := t.Context()
+		listener, err := descriptors.Process().Listen(ctx, "tcp", "127.0.0.1:0")
+		testutil.FailErr(t, "bind listener", err)
+		testutil.FailErr(t, "close listener", listener.Close())
+		if err := serveHTTP(ctx, &http.Server{}, listener); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("serve closed listener with live context = %v, want net.ErrClosed", err)
+		}
+	})
 }

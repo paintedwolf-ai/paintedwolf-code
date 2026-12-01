@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -124,6 +125,15 @@ func (a *ServeApp) Close() error {
 	a.runners.profileWG.Wait()
 	if err == nil {
 		a.DB = nil
+	}
+	return err
+}
+
+// serveHTTP treats the descriptor listener's cancellation as normal shutdown.
+func serveHTTP(ctx context.Context, server *http.Server, listener net.Listener) error {
+	err := server.Serve(listener)
+	if errors.Is(err, http.ErrServerClosed) || (ctx.Err() != nil && errors.Is(err, net.ErrClosed)) {
+		return nil
 	}
 	return err
 }
@@ -239,7 +249,7 @@ func (a *ServeApp) Run(ctx context.Context) error {
 	errChan := make(chan error, 1)
 	go func() {
 		slog.InfoContext(ctx, "server listening", "addr", a.ListenAddr)
-		if err := a.resources.httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
+		if err := serveHTTP(ctx, a.resources.httpServer, listener); err != nil {
 			errChan <- err
 		}
 	}()
