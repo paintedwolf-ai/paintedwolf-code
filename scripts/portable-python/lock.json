@@ -90,7 +90,7 @@
     {
       "name": "pytest",
       "normalized_name": "pytest",
-      "version": "8.4.1",
+      "version": "9.0.3",
       "public": true,
       "imports": [
         "pytest",
@@ -109,9 +109,9 @@
       "has_package_data": false,
       "license": "MIT",
       "source_kind": "wheel",
-      "filename": "pytest-8.4.1-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/29/16/c8a903f4c4dffe7a12843191437d7cd8e32751d5de349d45d3fe69544e87/pytest-8.4.1-py3-none-any.whl",
-      "source_sha256": "539c70ba6fcead8e78eebbf1115e8b589e7565830d7d006a8723f19ac8a0afb7"
+      "filename": "pytest-9.0.3-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/d4/24/a372aaf5c9b7208e7112038812994107bc65a84cd00e0354a88c2c77a617/pytest-9.0.3-py3-none-any.whl",
+      "source_sha256": "2c5efc453d45394fdd706ade797c0a81091eccd1d6e4bccfcd476e2b8e0ab5d9"
     },
     {
       "name": "iniconfig",
@@ -176,7 +176,7 @@
     {
       "name": "Pygments",
       "normalized_name": "pygments",
-      "version": "2.19.2",
+      "version": "2.20.0",
       "public": false,
       "imports": [
         "pygments"
@@ -187,9 +187,9 @@
       "has_package_data": false,
       "license": "BSD-2-Clause",
       "source_kind": "wheel",
-      "filename": "pygments-2.19.2-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/c7/21/705964c7812476f378728bdf590ca4b771ec72385c533964653c68e86bdc/pygments-2.19.2-py3-none-any.whl",
-      "source_sha256": "86540386c03d588bb81d44bc3928634ff26449851e99741617ecb9037ee5ec0b"
+      "filename": "pygments-2.20.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/f4/7e/a72dd26f3b0f4f2bf1dd8923c85f7ceb43172af56d63c7383eb62b332364/pygments-2.20.0-py3-none-any.whl",
+      "source_sha256": "81a9e26dd42fd28a23a2d169d86d7ac03b46e2f8b59ed4698fb4785f946d0176"
     },
     {
       "name": "tomlkit",
@@ -423,7 +423,7 @@
     {
       "name": "soupsieve",
       "normalized_name": "soupsieve",
-      "version": "2.7",
+      "version": "4.0",
       "public": false,
       "imports": [
         "soupsieve"
@@ -436,9 +436,9 @@
       "has_package_data": false,
       "license": "MIT",
       "source_kind": "wheel",
-      "filename": "soupsieve-2.7-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/e7/9c/0e6afc12c269578be5c0c1c9f4b49a8d32770a080260c333ac04cc1c832d/soupsieve-2.7-py3-none-any.whl",
-      "source_sha256": "6e60cc5c1ffaf1cebcc12e8188320b72071e922c2e897f737cadce79ad5d30c4"
+      "filename": "soupsieve-4.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/4f/18/d24df2f733ee0655c58717d51add4118a70e64692d0e47d403b9aac4cf98/soupsieve-4.0-py3-none-any.whl",
+      "source_sha256": "5e7494bfce90e06676cfb4c5c2cf22243e98e5cf24646bb1ecdda46d318550a0"
     },
     {
       "name": "typing-extensions",
@@ -503,7 +503,7 @@
     {
       "name": "requests",
       "normalized_name": "requests",
-      "version": "2.32.5",
+      "version": "2.33.0",
       "public": true,
       "imports": [
         "requests"
@@ -517,9 +517,9 @@
       "has_package_data": false,
       "license": "Apache-2.0",
       "source_kind": "wheel",
-      "filename": "requests-2.32.5-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/1e/db/4254e3eabe8020b458f1a747140d32277ec7a271daf1d235b70dc0b4e6e3/requests-2.32.5-py3-none-any.whl",
-      "source_sha256": "2462f94637a34fd532264295e186976db0f5d453d1cdd31473c85a6a161affb6"
+      "filename": "requests-2.33.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/56/5d/c814546c2333ceea4ba42262d8c4d55763003e767fa169adc693bd524478/requests-2.33.0-py3-none-any.whl",
+      "source_sha256": "3324635456fa185245e24865e810cecec7b4caf933d7eb133dcde67d48cee69b"
     },
     {
       "name": "charset-normalizer",
@@ -542,7 +542,7 @@
     {
       "name": "idna",
       "normalized_name": "idna",
-      "version": "3.10",
+      "version": "3.15",
       "public": false,
       "imports": [
         "idna"
@@ -551,16 +551,16 @@
       "features": [],
       "console_scripts": [],
       "has_package_data": false,
-      "license": "BSD License",
+      "license": "BSD-3-Clause",
       "source_kind": "wheel",
-      "filename": "idna-3.10-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/76/c6/c88e154df9c4e1a2a66ccf0005a88dfb2650c1dffb6f5ce603dfbd452ce3/idna-3.10-py3-none-any.whl",
-      "source_sha256": "946d195a0d259cbba61165e88e65941f16e9b36ea6ddb97f00452bae8b1287d3"
+      "filename": "idna-3.15-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/d2/23/408243171aa9aaba178d3e2559159c24c1171a641aa83b67bdd3394ead8e/idna-3.15-py3-none-any.whl",
+      "source_sha256": "048adeaf8c2d788c40fee287673ccaa74c24ffd8dcf09ffa555a2fbb59f10ac8"
     },
     {
       "name": "urllib3",
       "normalized_name": "urllib3",
-      "version": "2.5.0",
+      "version": "2.8.0",
       "public": false,
       "imports": [
         "urllib3"
@@ -571,14 +571,14 @@
       "has_package_data": false,
       "license": "MIT",
       "source_kind": "wheel",
-      "filename": "urllib3-2.5.0-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/a7/c2/fe1e52489ae3122415c51f387e221dd0773709bad6c6cdaa599e8a2c5185/urllib3-2.5.0-py3-none-any.whl",
-      "source_sha256": "e6b01673c0fa6a13e374b50871808eb3bf7046c4b125b216f6bf1cc604cff0dc"
+      "filename": "urllib3-2.8.0-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl",
+      "source_sha256": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3"
     },
     {
       "name": "certifi",
       "normalized_name": "certifi",
-      "version": "2025.8.3",
+      "version": "2026.10.18",
       "public": false,
       "imports": [
         "certifi"
@@ -591,14 +591,14 @@
       "has_package_data": true,
       "license": "MPL-2.0",
       "source_kind": "wheel",
-      "filename": "certifi-2025.8.3-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/e5/48/1549795ba7742c948d2ad169c1c8cdbae65bc450d6cd753d124b17c8cd32/certifi-2025.8.3-py3-none-any.whl",
-      "source_sha256": "f6c12493cfb1b06ba2ff328595af9350c65d6644968e5d3a2ffd78699af217a5"
+      "filename": "certifi-2026.10.18-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/08/ba/95dd616042484f7c83a06974388b37b837732740ee70bc5dc715b5fcd55a/certifi-2026.10.18-py3-none-any.whl",
+      "source_sha256": "73191c47aaa79da394e8fee2dbc2ec827432cab56311122c9e47abf79e390f62"
     },
     {
       "name": "pypdf",
       "normalized_name": "pypdf",
-      "version": "5.9.0",
+      "version": "6.21.4",
       "public": true,
       "imports": [
         "pypdf"
@@ -614,9 +614,9 @@
       "has_package_data": false,
       "license": "BSD-3-Clause",
       "source_kind": "wheel",
-      "filename": "pypdf-5.9.0-py3-none-any.whl",
-      "source_url": "https://files.pythonhosted.org/packages/48/d9/6cff57c80a6963e7dd183bf09e9f21604a77716644b1e580e97b259f7612/pypdf-5.9.0-py3-none-any.whl",
-      "source_sha256": "be10a4c54202f46d9daceaa8788be07aa8cd5ea8c25c529c50dd509206382c35"
+      "filename": "pypdf-6.21.4-py3-none-any.whl",
+      "source_url": "https://files.pythonhosted.org/packages/3f/4b/77e8ad4ac42c9d93600f40541a50e9feb3a61d2bbee2d76f659346072051/pypdf-6.21.4-py3-none-any.whl",
+      "source_sha256": "33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
     },
     {
       "name": "json5",
