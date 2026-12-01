@@ -34050,6 +34050,16 @@ components:
           type: string
         suggested_action:
           type: string
+        provider_route:
+          type: string
+          description: Configured provider route affected by this failure.
+        upstream_status:
+          type: integer
+          description: HTTP status reported by that provider's gateway, when available.
+        retry_not_before_ms:
+          type: integer
+          format: int64
+          description: Earliest time the worker may retry, in milliseconds since the Unix epoch.
         actions:
           type: array
           items:

@@ -10273,11 +10273,17 @@ type WorkerEvidenceObligation struct {
 
 // WorkerFailure Structured worker execute failure for Den (SSE worker topic and GET /v1/workers). Copy templates live in config/packs/painted-wolf/platform/host/user-notices.
 type WorkerFailure struct {
-	Code            string         `json:"code,omitempty"`
-	Title           string         `json:"title,omitempty"`
-	Message         string         `json:"message,omitempty"`
-	SuggestedAction string         `json:"suggested_action,omitempty"`
-	Actions         []NoticeAction `json:"actions,omitempty"`
+	Code            string `json:"code,omitempty"`
+	Title           string `json:"title,omitempty"`
+	Message         string `json:"message,omitempty"`
+	SuggestedAction string `json:"suggested_action,omitempty"`
+	// Configured provider route affected by this failure.
+	ProviderRoute string `json:"provider_route,omitempty"`
+	// HTTP status reported by that provider's gateway, when available.
+	UpstreamStatus int `json:"upstream_status,omitempty"`
+	// Earliest time the worker may retry, in milliseconds since the Unix epoch.
+	RetryNotBeforeMs int64          `json:"retry_not_before_ms,omitempty"`
+	Actions          []NoticeAction `json:"actions,omitempty"`
 	// Host-declared tier; always `non_catastrophic` on this surface.
 	Tier NoticeTier `json:"tier,omitempty"`
 	// Host-declared scope. A worker failure belongs to the session that spawned it.

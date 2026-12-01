@@ -13034,6 +13034,15 @@ export interface components {
             title?: string;
             message?: string;
             suggested_action?: string;
+            /** @description Configured provider route affected by this failure. */
+            provider_route?: string;
+            /** @description HTTP status reported by that provider's gateway, when available. */
+            upstream_status?: number;
+            /**
+             * Format: int64
+             * @description Earliest time the worker may retry, in milliseconds since the Unix epoch.
+             */
+            retry_not_before_ms?: number;
             actions?: components["schemas"]["NoticeAction"][];
             /** @description Host-declared tier; always `non_catastrophic` on this surface. */
             tier?: components["schemas"]["NoticeTier"];
