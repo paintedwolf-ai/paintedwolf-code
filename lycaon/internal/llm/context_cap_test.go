@@ -31,7 +31,7 @@ func feedOnlyRegistry(t *testing.T, feedWindow int, localModels string) (*Regist
 	catalog := mustCatalogCloneShipToLocal(t, "providers:\n  - id: hosted\n    kind: openai\n    base_url: "+server.URL+"/v1\n    api_key_env: \"\"\n    models: "+localModels+"\n"+MinimalShipHTTPRetryYAML)
 	creds := credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age"))
 	testutil.FailErr(t, "set key", creds.Set("hosted", "test-key"))
-	reg, err := NewRegistry(t.Context(), catalog, creds, nil)
+	reg, err := fixtureRegistry(t, catalog, creds, nil)
 	testutil.FailErr(t, "build registry", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", reg.discovery.Close(context.Background())) })
 	raw, err := json.Marshal(map[string]any{"openai": map[string]any{"id": "openai", "models": map[string]any{feedOnlyModel: map[string]any{

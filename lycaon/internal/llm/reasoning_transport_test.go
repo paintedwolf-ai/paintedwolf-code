@@ -51,6 +51,7 @@ func TestCompatibleTransportPreservesReasoningChannels(t *testing.T) {
 			}))
 			defer server.Close()
 			driver := openaicompat.New("fixture", server.URL+"/v1", "", []modelinfo.Entry{{ID: "fixture-model"}}).WithProfile(providerprofile.OpenAI())
+			t.Cleanup(driver.CloseIdleConnections)
 			snapshot := newProviderRegistrySnapshot(providerRegistrySnapshotInput{Providers: map[string]modelcall.Provider{"fixture": driver}})
 			registry := newTestRegistry()
 			registry.snapshot.Store(snapshot)

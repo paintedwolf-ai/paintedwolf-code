@@ -93,9 +93,15 @@ func New(id, baseURL, apiKey string, models []modelinfo.Entry) *Provider {
 func (p *Provider) WithProfile(profile providerprofile.Profile) *Provider {
 	p.profile = profile
 	if profile.StreamResponseHeaderTimeout > 0 {
+		if p.streamClient != nil {
+			p.streamClient.CloseIdleConnections()
+		}
 		p.streamClient = providerhttp.NewStreamingClient(profile.StreamResponseHeaderTimeout)
 	}
 	if profile.CompleteResponseHeaderTimeout > 0 {
+		if p.completeClient != nil {
+			p.completeClient.CloseIdleConnections()
+		}
 		p.completeClient = providerhttp.NewStreamingClient(profile.CompleteResponseHeaderTimeout)
 	}
 	return p
@@ -328,4 +334,14 @@ func NewVertex(ctx context.Context, id string, models []modelinfo.Entry) modelca
 	return New(id, baseURL, "", models).
 		WithProfile(providerprofile.Vertex()).
 		WithTokenSource(providerauth.NewVertexTokenSource())
+}
+
+// CloseIdleConnections releases cached connections without interrupting active requests.
+func (p *Provider) CloseIdleConnections() {
+	if p.streamClient != nil {
+		p.streamClient.CloseIdleConnections()
+	}
+	if p.completeClient != nil {
+		p.completeClient.CloseIdleConnections()
+	}
 }

@@ -60,7 +60,7 @@ func TestOpenRouterStreamKeepsReasoningAndReplaysIt(t *testing.T) {
 	}, &sent)
 	defer srv.Close()
 
-	p := New("openrouter-1", srv.URL, "key",
+	p := newFixtureProvider(t, "openrouter-1", srv.URL, "key",
 		[]modelinfo.Entry{{ID: openrouterKimi}}).WithProfile(providerprofile.Openrouter()).WithReasoningWire(providerprofile.ReasoningWireDetails)
 
 	req := modelcall.CompletionRequest{
@@ -122,7 +122,7 @@ func TestOpenRouterStreamAcceptsDetailsWithoutFlatReasoning(t *testing.T) {
 	}, &sent)
 	defer srv.Close()
 
-	p := New("openrouter-1", srv.URL, "key",
+	p := newFixtureProvider(t, "openrouter-1", srv.URL, "key",
 		[]modelinfo.Entry{{ID: openrouterKimi}}).WithProfile(providerprofile.Openrouter()).WithReasoningWire(providerprofile.ReasoningWireDetails)
 	ch, err := p.Stream(t.Context(), modelcall.CompletionRequest{
 		Model:    openrouterKimi,
@@ -157,7 +157,7 @@ func TestOpenRouterStreamSendsGatewayControlsOnTheWire(t *testing.T) {
 	}, &sent)
 	defer srv.Close()
 
-	p := New("openrouter-1", srv.URL, "key",
+	p := newFixtureProvider(t, "openrouter-1", srv.URL, "key",
 		[]modelinfo.Entry{{ID: openrouterKimi}}).WithProfile(providerprofile.Openrouter()).WithReasoningWire(providerprofile.ReasoningWireDetails)
 	ch, err := p.Stream(t.Context(), modelcall.CompletionRequest{
 		Model:    openrouterKimi,

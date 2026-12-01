@@ -147,7 +147,7 @@ func TestOpenAIHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
+		p := newFixtureProvider(t, "fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
 		_, _, err = modelcall.CollectStream(ch)
@@ -164,7 +164,7 @@ func TestOpenAIHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
+		p := newFixtureProvider(t, "fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
 		_, _, err = modelcall.CollectStream(ch)
@@ -181,7 +181,7 @@ func TestOpenAIHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
+		p := newFixtureProvider(t, "fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
 		_, _, err = modelcall.CollectStream(ch)
@@ -197,7 +197,7 @@ func TestOpenAIHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
+		p := newFixtureProvider(t, "fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
 		_, err := p.Complete(t.Context(), req)
 		interrupted, ok := failure.AsProviderResponseInterrupted(err)
 		if !ok || interrupted.ProviderID != "fireworks" || interrupted.Model != "gpt-test" {
@@ -211,7 +211,7 @@ func TestOpenAIHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
+		p := newFixtureProvider(t, "fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open json fallback stream", err)
 		_, _, err = modelcall.CollectStream(ch)

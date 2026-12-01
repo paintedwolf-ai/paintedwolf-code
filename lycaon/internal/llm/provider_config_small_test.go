@@ -62,7 +62,7 @@ agent_pool:
 	testutil.FailErr(t, "open catalog", err)
 	_, err = NewPolicyStore()
 	testutil.FailErr(t, "open policy", err)
-	_, err = NewRegistry(t.Context(), catalog, credentialstest.Open(t, filepath.Join(configDir, "credential-vault.age")), nil)
+	_, err = fixtureRegistry(t, catalog, credentialstest.Open(t, filepath.Join(configDir, "credential-vault.age")), nil)
 	testutil.FailErr(t, "open registry", err)
 
 	afterLocal, err := os.ReadFile(localPath)
@@ -116,7 +116,7 @@ func TestCloudflarePlaceholderWithSavedKeyIsNotAssignable(t *testing.T) {
 `+MinimalShipHTTPRetryYAML)
 	creds := credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age"))
 	testutil.FailErr(t, "save credential", creds.Set("cloudflare-workers-ai-1", "test-token"))
-	registry, err := NewRegistry(t.Context(), catalog, creds, nil)
+	registry, err := fixtureRegistry(t, catalog, creds, nil)
 	if err == nil {
 		registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	}

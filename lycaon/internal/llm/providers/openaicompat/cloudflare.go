@@ -28,10 +28,11 @@ import (
 // usage quota.
 type CloudflareProvider struct {
 	*Provider
-	accountID string
-	apiKey    string
-	usage     *CloudflareUsageCache
-	client    *http.Client
+	accountID       string
+	apiKey          string
+	usage           *CloudflareUsageCache
+	client          *http.Client
+	ownsUsageClient bool
 }
 
 func NewCloudflare(
@@ -44,15 +45,17 @@ func NewCloudflare(
 	inner := New(id, baseURL, apiKey, models).
 		WithProfile(providerprofile.CloudflareWorkersAI())
 	accountID, _ := CloudflareAccountIDFromBaseURL(baseURL)
-	if client == nil {
+	ownsUsageClient := client == nil
+	if ownsUsageClient {
 		client = providerhttp.DiscoveryClient(httpclient.DiscoveryTimeout)
 	}
 	return &CloudflareProvider{
-		Provider:  inner,
-		accountID: accountID,
-		apiKey:    apiKey,
-		usage:     usage,
-		client:    client,
+		Provider:        inner,
+		accountID:       accountID,
+		apiKey:          apiKey,
+		usage:           usage,
+		client:          client,
+		ownsUsageClient: ownsUsageClient,
 	}
 }
 
@@ -241,6 +244,7 @@ func fetchCloudflareDailyNeurons(
 ) (float64, error) {
 	if client == nil {
 		client = providerhttp.DiscoveryClient(httpclient.DiscoveryTimeout)
+		defer client.CloseIdleConnections()
 	}
 	now := time.Now().UTC()
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -290,4 +294,11 @@ func fetchCloudflareDailyNeurons(
 		}
 	}
 	return total, nil
+}
+
+func (p *CloudflareProvider) CloseIdleConnections() {
+	p.Provider.CloseIdleConnections()
+	if p.ownsUsageClient {
+		p.client.CloseIdleConnections()
+	}
 }

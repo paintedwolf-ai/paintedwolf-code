@@ -168,7 +168,7 @@ func TestMistralStreamingToolTurnContinuationAndUsage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	provider := New("mistral", srv.URL+"/v1", "mistral-secret", []modelinfo.Entry{
+	provider := newFixtureProvider(t, "mistral", srv.URL+"/v1", "mistral-secret", []modelinfo.Entry{
 		{ID: "mistral-large-latest", ContextLength: 131072, MaxTokens: 32768},
 	}).WithProfile(providerprofile.Mistral())
 
@@ -232,7 +232,7 @@ func TestMistralCancellationAndProviderErrors(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		p := New("mistral", srv.URL+"/v1", "key", []modelinfo.Entry{{ID: "mistral-large-latest"}}).
+		p := newFixtureProvider(t, "mistral", srv.URL+"/v1", "key", []modelinfo.Entry{{ID: "mistral-large-latest"}}).
 			WithProfile(providerprofile.Mistral())
 		_, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 			Model:    "mistral-large-latest",
@@ -247,7 +247,7 @@ func TestMistralCancellationAndProviderErrors(t *testing.T) {
 	t.Run("canceled context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		p := New("mistral", "http://127.0.0.1:1/v1", "key", []modelinfo.Entry{{ID: "mistral-large-latest"}}).
+		p := newFixtureProvider(t, "mistral", "http://127.0.0.1:1/v1", "key", []modelinfo.Entry{{ID: "mistral-large-latest"}}).
 			WithProfile(providerprofile.Mistral())
 		_, err := p.Complete(ctx, modelcall.CompletionRequest{
 			Model:    "mistral-large-latest",
