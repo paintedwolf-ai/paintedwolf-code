@@ -2,6 +2,7 @@ package sourcecatalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 
@@ -54,15 +55,19 @@ func catalogPageRound(n int64) int64 {
 	return (n + scratch.CatalogPageBytes - 1) / scratch.CatalogPageBytes * scratch.CatalogPageBytes
 }
 
-func measureStructuralCopy(ctx context.Context, g *structuralGeneration) (int64, error) {
+func measureStructuralCopy(ctx context.Context, g *structuralGeneration) (budget int64, err error) {
 	w, err := newStructuralCheckpointWorkspace(ctx)
 	if err != nil {
 		return 0, err
 	}
-	defer w.close()
+	defer func() {
+		if closeErr := w.close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
 	size := new(structuralCopySize)
 	copy := structuralGenerationCopy{writer: size, directoryPages: newStructuralDirectoryPages(nil, size), workspace: w}
-	if _, err = copy.directory(ctx, g, g.directories.root, 0); err != nil {
+	if _, err := copy.directory(ctx, g, g.directories.root, 0); err != nil {
 		return 0, err
 	}
 	g.copyPlan.Payload = size.allocated + catalogPageRound(size.current)

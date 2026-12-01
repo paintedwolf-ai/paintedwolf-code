@@ -45,7 +45,7 @@ func (b *structuralSQLBudget) prepare(ctx context.Context, db workspaceQuery, pa
 		limit := defaultTreeStorePolicy().maxBytes
 		if err := b.charge.ResizeFrom(target*b.pageBytes, limit, b.source); err != nil {
 			target = need
-			if err = b.charge.ResizeFrom(target*b.pageBytes, limit, b.source); err != nil {
+			if err := b.charge.ResizeFrom(target*b.pageBytes, limit, b.source); err != nil {
 				return err
 			}
 		}

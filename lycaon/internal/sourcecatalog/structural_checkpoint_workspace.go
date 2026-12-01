@@ -40,7 +40,7 @@ func openStructuralCheckpointWorkspace(ctx context.Context, escrow *scratch.Cata
 			workspace.budget.charge.Close()
 		}
 	}()
-	if err = workspace.budget.prepare(ctx, db, 0); err != nil {
+	if err := workspace.budget.prepare(ctx, db, 0); err != nil {
 		return nil, err
 	}
 	_, err = db.ExecContext(ctx, `
@@ -108,7 +108,7 @@ func (workspace *structuralCheckpointWorkspace) beginEncode(ctx context.Context,
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, false, err
 	}
-	if err = workspace.budget.prepare(ctx, workspace.tx, 64); err != nil {
+	if err := workspace.budget.prepare(ctx, workspace.tx, 64); err != nil {
 		return 0, false, err
 	}
 	_, err = workspace.tx.ExecContext(ctx, "INSERT INTO page_remap(source,local,target,visiting) VALUES(?,0,NULL,1)", structuralCheckpointPageKey(source))
@@ -128,7 +128,7 @@ func (workspace *structuralCheckpointWorkspace) beginCopy(ctx context.Context, s
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, false, err
 	}
-	if err = workspace.budget.prepare(ctx, workspace.tx, 64); err != nil {
+	if err := workspace.budget.prepare(ctx, workspace.tx, 64); err != nil {
 		return 0, false, err
 	}
 	_, err = workspace.tx.ExecContext(ctx, "INSERT INTO page_remap(source,local,target,visiting) VALUES(?,0,NULL,1)", structuralCheckpointPageKey(source))
