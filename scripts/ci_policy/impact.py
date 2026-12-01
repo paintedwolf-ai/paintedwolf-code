@@ -142,16 +142,17 @@ def broad_scope(paths):
 def fast_lanes(scope, lanes):
     """A pull request's lanes. Prose alone leaves the static job, which checks its links, the only check;
     the Den and script suites run when their inputs change. A scope without a base runs every lane."""
-    from ci_policy.hosted_plan import AREAS, lanes_of
+    from ci_policy.hosted_plan import lanes_of
     paths = scope.get("paths", [])
     if docs_only(paths):
         return set()
-    areas = AREAS.copy()
+    selected = set(lanes)
+    always = lanes_of(lanes, {"always"})
     if paths and not frontend_change(paths):
-        areas.remove("den")
+        selected -= lanes_of(lanes, {"den"}) - always
     if paths and not script_change(paths):
-        areas.remove("scripts")
-    return lanes_of(lanes, areas)
+        selected -= lanes_of(lanes, {"scripts"}) - always
+    return selected
 
 
 def selected_lanes(scope, lanes):
