@@ -178,6 +178,13 @@ func (configDirProbe) Run(_ context.Context, env Env) Result {
 		result.Detail["descriptor_policy_capacity"] = strconv.Itoa(state.Capacity)
 		result.Detail["descriptor_reserved"] = strconv.Itoa(state.Reserved)
 		result.Detail["descriptor_pressure"] = strconv.FormatBool(state.Pressure)
+		if spill := state.Spill; spill.Ceiling > 0 {
+			result.Detail["catalog_spill_allocated_bytes"] = strconv.FormatInt(spill.Allocated, 10)
+			result.Detail["catalog_spill_reserved_bytes"] = strconv.FormatInt(spill.Reserved, 10)
+			result.Detail["catalog_spill_reusable_bytes"] = strconv.FormatInt(spill.Reusable, 10)
+			result.Detail["catalog_spill_capacity_bytes"] = strconv.FormatInt(spill.Ceiling, 10)
+			result.Detail["catalog_spill_pressure"] = strconv.FormatBool(spill.Pressure)
+		}
 		if state.Sampled {
 			result.Detail["descriptor_measured"] = strconv.Itoa(state.Measured)
 			result.Detail["descriptor_sample_time"] = state.SampleTime.UTC().Format(time.RFC3339Nano)

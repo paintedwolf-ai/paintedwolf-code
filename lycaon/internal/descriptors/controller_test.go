@@ -155,3 +155,23 @@ func TestPolicyPressureDoesNotImplyNativeShortage(t *testing.T) {
 		t.Fatal("stable headroom did not restore service")
 	}
 }
+
+func TestCatalogPressureDoesNotConsumeDescriptorService(t *testing.T) {
+	now := time.Now()
+	c := newController(func() observation { return observation{limit: 256, count: 9, ok: true} }, func() time.Time { return now })
+	c.ObserveCatalogBytes(60, 25, 40, 100)
+	if s := c.Snapshot(); !s.Spill.Pressure || s.Pressure {
+		t.Fatalf("mixed resource pressure: %+v", s)
+	}
+	c.ObserveCatalogBytes(10, 0, 1, 100)
+	for i := range 2 {
+		now = now.Add(sampleInterval)
+		if got := c.Snapshot().Spill.Pressure; got != (i == 0) {
+			t.Fatalf("sample %d pressure %v", i, got)
+		}
+	}
+	c.NoteCatalogSpaceDenied()
+	if !c.Snapshot().Spill.Pressure {
+		t.Fatal("copy denial did not enter pressure")
+	}
+}

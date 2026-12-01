@@ -40,6 +40,7 @@ var caps = [classCount]int{Backing: 8, Scan: 512, Watch: 4096, Socket: 128, Cont
 var ErrCapacity = errors.New("engine capacity temporarily unavailable")
 
 type Snapshot struct {
+	Spill      SpillSnapshot
 	Capacity   int
 	NativeSoft uint64
 	NearLimit  bool
@@ -64,6 +65,7 @@ type Controller struct {
 	next            time.Time
 	clearSamples    int
 	healthyHeadroom int
+	spillHealthy    int
 	changed         chan struct{}
 	waiters         int
 }
@@ -82,6 +84,7 @@ func (c *Controller) refreshLocked() {
 		return
 	}
 	c.next = now.Add(sampleInterval)
+	c.sampleSpillLocked()
 	observed := c.observe()
 	s := &c.state
 	s.Capacity = min(policyCeiling, observed.limit)
