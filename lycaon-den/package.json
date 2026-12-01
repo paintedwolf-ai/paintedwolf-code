@@ -53,7 +53,7 @@
     "marked": "18.1.2",
     "overlayscrollbars": "^2.16.0",
     "semver": "^7.8.6",
-    "solid-js": "^1.9.18",
+    "solid-js": "^2.0.3",
     "tailwind-merge": "^3.7.0",
     "yjs": "13.6.32"
   },
