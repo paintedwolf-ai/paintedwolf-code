@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   bindScrollportNativeInput,
   requireScrollportMotionForViewport,
@@ -95,6 +95,8 @@ describe("ScrollportMotion native input", () => {
   ])("routes a filmstrip wheel ($deltaX, $deltaY) to the scrolling axis", ({ deltaX, deltaY, railReceivesInput }) => {
     stubAnimationFrames();
     const outer = createScrollportFixture();
+    document.body.append(outer.host);
+    onTestFinished(() => outer.host.remove());
     const rail = document.createElement("div");
     rail.style.overflowY = "hidden";
     rail.style.overscrollBehaviorY = "auto";
