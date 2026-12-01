@@ -3,14 +3,15 @@ package loopwake
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
-	"strings"
-	"testing"
-	"time"
 )
 
 func TestWaitRepairsOwnedWatchConditionAndParks(t *testing.T) {
@@ -26,7 +27,12 @@ func TestWaitRepairsOwnedWatchConditionAndParks(t *testing.T) {
 	handoff, err := watches.HandoffDerivedCommand(ctx, owner, watch.Authority{RootSessionID: owner.SessionID}, "command-1", 0)
 	testutil.FailErr(t, "handoff running command", err)
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: owner.ProjectID, Agent: "coordinator", ToolCallID: "wait-1"}}
-	args := map[string]any{"until_complete": true, "conditions": []any{map[string]any{"kind": "process_done", "handles": []any{handoff.WatchHandle}}}}
+	const reason = "Wait for <stdout> & <stderr>"
+	args := map[string]any{
+		"reason":         reason,
+		"until_complete": true,
+		"conditions":    []any{map[string]any{"kind": "process_done", "handles": []any{handoff.WatchHandle}}},
+	}
 	run := func(tc tools.ToolContext) (string, error) { return reg.Run(ctx, "wait", args, tc) }
 	other := tc
 	other.Identity.SessionID = "foreign"
@@ -40,7 +46,7 @@ func TestWaitRepairsOwnedWatchConditionAndParks(t *testing.T) {
 		t.Fatalf("mismatched wait returned %v", err)
 	}
 	raw, ok := reject.Data["replacement_args_json"].(string)
-	if !ok || !strings.Contains(raw, "watch_match") {
+	if !ok || !strings.Contains(raw, "watch_match") || !strings.Contains(raw, reason) {
 		t.Fatalf("wait recovery %+v", reject)
 	}
 	var repaired map[string]any

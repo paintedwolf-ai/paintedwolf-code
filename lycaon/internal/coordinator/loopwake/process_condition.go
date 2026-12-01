@@ -2,16 +2,16 @@ package loopwake
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"maps"
 	"strings"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
@@ -102,7 +102,7 @@ func completionHandleError(ctx context.Context, loop *WaitSubscriptions, tc tool
 		}
 		repaired := maps.Clone(args)
 		repaired["conditions"] = conditions
-		if body, err := json.Marshal(repaired); err == nil {
+		if body, err := surveyjson.Marshal(repaired); err == nil {
 			data["replacement_args_json"] = string(body)
 		}
 	}
