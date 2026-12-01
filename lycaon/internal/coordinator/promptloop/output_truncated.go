@@ -259,9 +259,10 @@ func buildOutputTruncatedRecoveryMessage(truncated *failure.ProviderOutputTrunca
 }
 
 func buildOutputTruncatedTerminalMessage(truncated *failure.ProviderOutputTruncatedError) api.Message {
-	summary := formatOutputTruncatedTerminalSummary(truncated)
-	data := formatOutputTruncatedHostData(truncated)
-	content := summary + "\n\n" + data
+	content := "I couldn’t finish that reply."
+	if truncated != nil && truncated.ToolCallTruncated {
+		content = "I couldn’t finish that step. Nothing from that attempt ran."
+	}
 	return api.Message{
 		ID:         uuid.NewString(),
 		Role:       api.MessageRoleAssistant,
@@ -271,50 +272,11 @@ func buildOutputTruncatedTerminalMessage(truncated *failure.ProviderOutputTrunca
 		TrustTier:  api.ContentTrustTierTrusted,
 		Visibility: api.MessageVisibilityTranscript,
 		CreatedAt:  time.Now().UTC(),
-		ContentParts: []api.MessageContentPart{
-			{
-				Content:   summary,
-				Origin:    api.MessageOriginHost,
-				Authority: api.ContentAuthoritySystem,
-				TrustTier: api.ContentTrustTierTrusted,
-			},
-			{
-				Content:   data,
-				Origin:    api.MessageOriginHost,
-				Authority: api.ContentAuthorityNone,
-				TrustTier: api.ContentTrustTierTrusted,
-				Source:    "output_truncated",
-			},
-		},
+		ContentParts: []api.MessageContentPart{{
+			Content: content, Origin: api.MessageOriginHost,
+			Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		}},
 	}
-}
-
-func formatOutputTruncatedTerminalSummary(truncated *failure.ProviderOutputTruncatedError) string {
-	var b strings.Builder
-	b.WriteString("The model reply reached the output token limit")
-	if truncated != nil && truncated.Attempts == 2 {
-		b.WriteString(" on both attempts")
-	}
-	b.WriteString(" before the reply was complete")
-	if truncated != nil && truncated.ToolCallTruncated {
-		if tool := strings.TrimSpace(truncated.ToolName); tool != "" {
-			fmt.Fprintf(&b, " (truncated `%s` tool call", tool)
-			if truncated.ToolArgsBytes > 0 {
-				fmt.Fprintf(&b, ", %d bytes of arguments", truncated.ToolArgsBytes)
-			}
-			b.WriteString(")")
-		} else {
-			b.WriteString(" (truncated tool call)")
-		}
-	}
-	if truncated != nil && truncated.MaxTokens > 0 {
-		fmt.Fprintf(&b, " at output limit %d tokens", truncated.MaxTokens)
-	}
-	b.WriteString(".")
-	if truncated != nil && truncated.LowOutputCeiling() {
-		fmt.Fprintf(&b, " The configured model output ceiling (%d tokens) is below what the provider allows (%d tokens); raise max_tokens in the model configuration to allow larger replies.", truncated.ConfiguredMaxTokens, truncated.ProviderMaxTokens)
-	}
-	return b.String()
 }
 
 func formatOutputTruncatedHostData(truncated *failure.ProviderOutputTruncatedError) string {

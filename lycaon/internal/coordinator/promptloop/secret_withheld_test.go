@@ -314,9 +314,7 @@ func TestSecondLengthTruncationEndsTurnWithTypedOutcomeAndVisibleNotice(t *testi
 	if !result.OutputTruncated.LowOutputCeiling || result.OutputTruncated.ConfiguredMaxTokens != 8192 || result.OutputTruncated.ProviderMaxTokens != 64000 {
 		t.Fatalf("unexpected ceiling metadata on OutputTruncated: %+v", result.OutputTruncated)
 	}
-	if !strings.Contains(result.LastAssistantContent, "write") ||
-		!strings.Contains(result.LastAssistantContent, "8192") ||
-		!strings.Contains(result.LastAssistantContent, "64000") {
+	if result.LastAssistantContent != "I couldn’t finish that step. Nothing from that attempt ran." || result.OutputTruncated.Notice != result.LastAssistantContent {
 		t.Fatalf("visible terminal notice missing expected details: %q", result.LastAssistantContent)
 	}
 
@@ -456,7 +454,7 @@ func TestTruncatedVisibleTextRetainsBothAttemptsAndDesktopNotice(t *testing.T) {
 			partial++
 		}
 		if row.ID == result.LastAssistantID && row.Visibility == api.MessageVisibilityTranscript &&
-			strings.Contains(row.Content, "finish_reason: max_tokens") && !strings.Contains(row.Content, "An unfinished sentence") {
+			row.Content == "I couldn’t finish that reply." && len(row.ContentParts) == 1 && row.ContentParts[0].Content == row.Content {
 			notice++
 		}
 	}
@@ -489,7 +487,7 @@ func TestCappedUnnamedNativeToolSettlesOnceAndSessionCanContinue(t *testing.T) {
 			t.Fatal("stopped tool call reached execution history")
 		}
 		if row.ID == result.LastAssistantID {
-			notice = strings.Contains(row.Content, "finish_reason: max_tokens") && strings.Contains(row.Content, "truncated tool call") && !strings.Contains(row.Content, "both attempts")
+			notice = row.Content == "I couldn’t finish that step. Nothing from that attempt ran." && len(row.ContentParts) == 1 && row.ContentParts[0].Content == row.Content
 		}
 	}
 	if !notice {
