@@ -130,3 +130,28 @@ func TestStreamQuotaUsesPerson(t *testing.T) {
 		t.Fatal("subscription drain")
 	}
 }
+
+func TestPolicyPressureDoesNotImplyNativeShortage(t *testing.T) {
+	clock := time.Now()
+	obs := observation{ok: true, count: 7000, limit: 8192, nativeSoft: 120000}
+	c := newController(func() observation { return obs }, func() time.Time { return clock })
+	if s := c.Snapshot(); !s.Pressure || s.NearLimit {
+		t.Fatalf("high ordinary pressure classified as service outage: %+v", s)
+	}
+	obs.limit = 128
+	obs.nativeSoft = 128
+	obs.count = 116
+	clock = clock.Add(sampleInterval)
+	if !c.Snapshot().NearLimit {
+		t.Fatal("missed near-native ceiling")
+	}
+	obs.count = 16
+	clock = clock.Add(sampleInterval)
+	if !c.Snapshot().NearLimit {
+		t.Fatal("single successful sample cleared the edge")
+	}
+	clock = clock.Add(sampleInterval)
+	if c.Snapshot().NearLimit {
+		t.Fatal("stable headroom did not restore service")
+	}
+}

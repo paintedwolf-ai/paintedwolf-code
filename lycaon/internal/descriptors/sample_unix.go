@@ -19,7 +19,7 @@ func nativeSample() observation {
 		ceiling = int(limit.Cur)
 	}
 	ids, ok := countNativeFDs()
-	return observation{limit: ceiling, count: len(ids), ids: ids, ok: ok}
+	return observation{limit: ceiling, nativeSoft: uint64(limit.Cur), count: len(ids), ids: ids, ok: ok}
 }
 
 func countDirectory(path string) (map[uintptr]struct{}, bool) {

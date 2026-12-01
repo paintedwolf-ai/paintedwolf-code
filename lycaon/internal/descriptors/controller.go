@@ -4,6 +4,7 @@ package descriptors
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -40,6 +41,8 @@ var ErrCapacity = errors.New("engine capacity temporarily unavailable")
 
 type Snapshot struct {
 	Capacity   int
+	NativeSoft uint64
+	NearLimit  bool
 	Measured   int
 	Unmanaged  int
 	Identified int
@@ -52,16 +55,17 @@ type Snapshot struct {
 }
 
 type Controller struct {
-	mu           sync.Mutex
-	now          func() time.Time
-	observe      func() observation
-	confirm      func() bool
-	known        map[uintptr]*Lease
-	state        Snapshot
-	next         time.Time
-	clearSamples int
-	changed      chan struct{}
-	waiters      int
+	mu              sync.Mutex
+	now             func() time.Time
+	observe         func() observation
+	confirm         func() bool
+	known           map[uintptr]*Lease
+	state           Snapshot
+	next            time.Time
+	clearSamples    int
+	healthyHeadroom int
+	changed         chan struct{}
+	waiters         int
 }
 
 var process = sync.OnceValue(func() *Controller { return newController(nativeSample, time.Now) })
@@ -81,6 +85,13 @@ func (c *Controller) refreshLocked() {
 	observed := c.observe()
 	s := &c.state
 	s.Capacity = min(policyCeiling, observed.limit)
+	s.NativeSoft = observed.nativeSoft
+	wasPressure := s.Pressure
+	defer func() {
+		if s.Pressure && !wasPressure && s.Sampled {
+			slog.Warn("engine handle capacity under pressure", "measured", s.Measured, "reserved", s.Reserved, "policy_capacity", s.Capacity)
+		}
+	}()
 	s.Sampled = observed.ok
 	if !observed.ok {
 		s.Pressure = true
@@ -88,6 +99,21 @@ func (c *Controller) refreshLocked() {
 		return
 	}
 	s.Measured = observed.count
+	if s.NativeSoft > 0 {
+		occupied := uint64(max(0, s.Measured))
+		if occupied+criticalReserve+margin >= s.NativeSoft {
+			s.NearLimit = true
+			c.healthyHeadroom = 0
+		} else if occupied+criticalReserve+margin+16 < s.NativeSoft {
+			c.healthyHeadroom++
+			if c.healthyHeadroom >= 2 {
+				s.NearLimit = false
+			}
+		} else {
+			c.healthyHeadroom = 0
+		}
+	}
+
 	s.Identified = 0
 	for id := range c.known {
 		if _, ok := observed.ids[id]; ok {

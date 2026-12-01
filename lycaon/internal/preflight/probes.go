@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/dotversion"
 	"github.com/lycaon/lycaon/internal/gitengine"
@@ -153,26 +154,35 @@ func (configDirProbe) Run(_ context.Context, env Env) Result {
 
 	// Writability is proven by writing, not by reading a mode bit: an ACL or a
 	// read-only mount does not show up in the permission bits.
-	probeFile := filepath.Join(env.ConfigDir, ".preflight-write-check")
-	if err := os.WriteFile(probeFile, []byte("ok"), 0o600); err != nil {
-		if res, ok := env.fileLimitError(err); ok {
-			return res
-		}
-		return Result{Status: StatusBlocked, Code: CodeConfigDirUnwritable, Detail: map[string]string{
-			"reason": "write",
-		}}
+	file, err := os.CreateTemp(env.ConfigDir, ".preflight-write-*")
+	if err == nil {
+		_, writeErr := file.WriteString("ok")
+		closeErr := file.Close()
+		removeErr := os.Remove(file.Name())
+		err = errors.Join(writeErr, closeErr, removeErr)
 	}
-	if err := os.Remove(probeFile); err != nil {
-		return Result{Status: StatusBlocked, Code: CodeConfigDirUnwritable, Detail: map[string]string{
-			"reason": "remove",
-		}}
+	if err != nil {
+		if result, ok := env.fileLimitError(err); ok {
+			return result
+		}
+		return Result{Status: StatusBlocked, Code: CodeConfigDirUnwritable, Detail: map[string]string{"reason": "write"}}
 	}
 	if env.descriptors != nil {
 		env.descriptors.NoteSuccessfulOpen()
 		state := env.descriptors.Snapshot()
-		if state.Pressure && (state.Sampled || state.Cause != descriptors.NoLimit) {
-			return fileLimitVerdict(state.Cause)
+		result := Result{Status: StatusOK, Detail: map[string]string{}}
+		if state.NearLimit || state.Cause != descriptors.NoLimit {
+			result = fileLimitVerdict(state.Cause)
 		}
+		result.Detail["descriptor_sample_available"] = strconv.FormatBool(state.Sampled)
+		result.Detail["descriptor_policy_capacity"] = strconv.Itoa(state.Capacity)
+		result.Detail["descriptor_reserved"] = strconv.Itoa(state.Reserved)
+		result.Detail["descriptor_pressure"] = strconv.FormatBool(state.Pressure)
+		if state.Sampled {
+			result.Detail["descriptor_measured"] = strconv.Itoa(state.Measured)
+			result.Detail["descriptor_sample_time"] = state.SampleTime.UTC().Format(time.RFC3339Nano)
+		}
+		return result
 	}
 	return Result{Status: StatusOK}
 }
