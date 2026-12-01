@@ -376,7 +376,5 @@ var _ modelcall.Provider = (*Provider)(nil)
 
 // CloseIdleConnections releases cached connections without interrupting active requests.
 func (p *Provider) CloseIdleConnections() {
-	if p.client != nil {
-		p.client.CloseIdleConnections()
-	}
+	providerhttp.Retire(p.client)
 }

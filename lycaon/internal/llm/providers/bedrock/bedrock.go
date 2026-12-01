@@ -470,8 +470,8 @@ func (p *Provider) CloseIdleConnections() {
 	p.clientMu.Lock()
 	defer p.clientMu.Unlock()
 	if p.client != nil {
-		if closer, ok := p.client.Options().HTTPClient.(interface{ CloseIdleConnections() }); ok {
-			closer.CloseIdleConnections()
+		if client, ok := p.client.Options().HTTPClient.(*http.Client); ok {
+			providerhttp.Retire(client)
 		}
 	}
 }

@@ -130,7 +130,7 @@ func providerMetaByID(t *testing.T, providers []api.ProviderMeta, id string) api
 func fixtureDiscoveryClient(t *testing.T) *http.Client {
 	t.Helper()
 	client := providerhttp.DiscoveryClient(discoverModelsTimeout)
-	transport := client.Transport.(*http.Transport)
+	transport := client.Transport.(*providerhttp.Transport)
 	transport.Proxy = nil
 	dial := transport.DialContext
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
