@@ -8,8 +8,7 @@ import (
 )
 
 // bareLinkPrefixes open a bare URL under the frontend's GFM rule, which is what
-// decides whether text renders as a live link. It applies anywhere in text, even
-// mid-word.
+// decides whether text renders as a live link.
 var bareLinkPrefixes = []string{"https://", "http://", "ftp://", "www."}
 
 // bareLinkRun finds a bare URL opening at the start of rest and returns the extent
