@@ -250,7 +250,9 @@ func validTurnPhase(phase TurnPhase) bool {
 	}
 }
 
-// interruptUnpublishedAttempts runs only during boot or after fencing that session.
+// interruptUnpublishedAttempts fences execution receipts while recovering a
+// session. Recovery announces the session's interrupted-idle transition after
+// commit.
 func interruptUnpublishedAttempts(ctx context.Context, q *db.Queries, sessionID, stamp string) error {
 	rows, err := q.ListUnpublishedTurnAttempts(ctx, sessionID)
 	if err != nil {

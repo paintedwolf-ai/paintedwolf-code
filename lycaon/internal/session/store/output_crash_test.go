@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -53,14 +55,25 @@ func TestOutputCrashBoundary(t *testing.T) {
 			db := testdbfixture.OpenPath(t, filepath.Join(dir, "profile.db"))
 			s := NewSQL(db)
 			s.SetDataDir(dir)
+			s.SetEventOutbox(eventoutbox.New(db, events.NewMemoryHub()))
+			var eventCount int
+			testutil.FailErr(t, "read existing outbox", db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox`).Scan(&eventCount))
 			queued, err := s.Submissions.RecoverPromptSubmissions(ctx)
 			testutil.FailErr(t, "submission recovery", err)
 			if len(queued) != 0 {
 				t.Fatalf("automatic redispatch: %v", queued)
 			}
 			for range 2 {
-				_, err = s.Turns.RecoverTurns(ctx)
+				recovering, err := s.Turns.RecoverTurns(ctx)
 				testutil.FailErr(t, "turn recovery", err)
+				if len(recovering) != 0 {
+					t.Fatalf("unpublished turn offered for recovery: %+v", recovering)
+				}
+			}
+			var eventsAfter int
+			testutil.FailErr(t, "read recovered outbox", db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox`).Scan(&eventsAfter))
+			if eventsAfter != eventCount {
+				t.Fatalf("private recovery changed outbox size: before=%d after=%d", eventCount, eventsAfter)
 			}
 			var head, attempt, submission, reason, attemptReason, submissionReason string
 			var outputs int
