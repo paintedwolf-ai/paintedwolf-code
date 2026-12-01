@@ -145,11 +145,9 @@ func (inv *invocation) listingLinkStat(dir *projectpaths.BoundDir, child project
 	}
 	var scope *sandbox.ScopeError
 	if errors.As(err, &scope) && scope.Kind == sandbox.ScopeRead ||
-		errors.Is(err, fseffect.ErrSymlink) || errors.Is(err, sandbox.ErrPathEscape) || errors.Is(err, fs.ErrPermission) {
+		errors.Is(err, fseffect.ErrSymlink) || errors.Is(err, sandbox.ErrPathEscape) ||
+		errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
 		return fseffect.EntryStat{}, false, nil
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return entry, true, nil
 	}
 	return fseffect.EntryStat{}, false, err
 }

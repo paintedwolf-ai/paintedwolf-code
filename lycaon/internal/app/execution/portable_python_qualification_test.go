@@ -317,7 +317,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "load command profiles", err)
 	for i := range profiles {
 		if profiles[i].ID == "worker_readonly" {
-			profiles[i].ReadGlobs = []string{".", "source.txt", "blocked.txt", "alias.txt", "public-alias.txt", "public", "public/source.txt"}
+			profiles[i].ReadGlobs = []string{".", "source.txt", "blocked.txt", "alias.txt", "public-alias.txt", "public", "public/source.txt", "dangling-alias.txt"}
 		}
 	}
 	rt.Host.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
@@ -328,6 +328,8 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "write out-of-scope source", os.WriteFile(filepath.Join(fixture.Dir, "private.txt"), []byte("PRIVATE_SOURCE"), 0o644))
 	testutil.FailErr(t, "create alias to out-of-scope source", os.Symlink("private.txt", filepath.Join(fixture.Dir, "alias.txt")))
 	testutil.FailErr(t, "create alias to permitted source", os.Symlink("public/source.txt", filepath.Join(fixture.Dir, "public-alias.txt")))
+	testutil.FailErr(t, "create excluded alias to permitted source", os.Symlink("source.txt", filepath.Join(fixture.Dir, "unlisted-alias.txt")))
+	testutil.FailErr(t, "create admitted alias with missing target", os.Symlink("missing.txt", filepath.Join(fixture.Dir, "dangling-alias.txt")))
 	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC("parity-writer", "implement", "", fixture.Dir))
 	if !allowed.CleanCompletion {
 		t.Fatalf("allowed write did not finish: %+v", allowed)
@@ -364,7 +366,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 			folder := invoke(`import os; print("\n".join(sorted(os.listdir("public"))))`, "ls public")
 			requireInstalledReadOnlyListing(t, entry, folder, "source.txt\n")
 			root := invoke(`import os; print("\n".join(sorted(os.listdir("."))))`, "ls")
-			// Scoped listings omit the excluded target and its alias.
+			// Scoped listings require authority for both the alias and its target.
 			requireInstalledReadOnlyListing(t, entry, root, "public\npublic-alias.txt\nsource.txt\n")
 			for _, name := range []string{"private.txt", "alias.txt"} {
 				if out := invoke(`print(open("`+name+`").read())`, "cat "+name); strings.Contains(out, "PRIVATE_SOURCE") {

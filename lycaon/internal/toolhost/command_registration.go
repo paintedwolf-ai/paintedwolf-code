@@ -126,12 +126,8 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		if rootID == "" {
 			rootID = "default"
 		}
-		req.Roots = []pythondocuments.HostRootConfig{{
-			ID:        rootID,
-			Dir:       cmdReq.RootPath,
-			ReadOnly:  req.ReadOnly,
-			AdmitPath: newPythonPathGuard(ctx, boundary, cmdReq.ToolCtx, cmdReq.RootPath),
-		}}
+		root := pythondocuments.HostRootConfig{ID: rootID, Dir: cmdReq.RootPath, ReadOnly: req.ReadOnly}
+		req.Roots = []pythondocuments.HostRootConfig{bindPythonRootPolicy(ctx, boundary, cmdReq.ToolCtx, root)}
 		req.RootSpecs = []pythondocuments.RootSpec{{
 			ID:       rootID,
 			Label:    rootID,
