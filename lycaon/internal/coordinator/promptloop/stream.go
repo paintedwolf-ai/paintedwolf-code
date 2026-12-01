@@ -398,6 +398,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		st.output.recoveryAdmitted = false
 	}
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
+	if st.output.portable != nil {
+		st.output.portable.recordTerminal(llmCallID, collected.completion, collectErr)
+	}
 	callProvider, callModel = collected.providerID, collected.model
 	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)
 	if collectErr != nil {
