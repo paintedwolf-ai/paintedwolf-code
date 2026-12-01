@@ -96,7 +96,7 @@ func (s *indexStore) publishStructure(ctx context.Context, builder *structuralBu
 		if err != nil {
 			return err
 		}
-		if err = s.prepareCopyBudget(ctx, next); err != nil {
+		if err = next.prepareCopyBudget(ctx, &s.copySpace); err != nil {
 			next.close()
 			return err
 		}
