@@ -101,7 +101,7 @@ func (m *Journal) Finish(
 		}
 		resultJSON = string(raw)
 	}
-	_, err := m.store.FinishTurn(
+	err := m.store.SettleTurn(
 		ctx, execution.Turn.ID, execution.Attempt.ID, status,
 		strings.TrimSpace(finalOutputID), resultJSON, failure,
 	)
