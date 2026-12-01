@@ -21,6 +21,7 @@ import { InlineRenameInput } from "../../inline-rename/InlineRenameInput.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenField } from "../../primitives/DenField.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
+import { DenNumberInput } from "../../primitives/DenNumberInput.tsx";
 import { DenRadio } from "../../primitives/DenRadio.tsx";
 import { ProviderSecretTrust } from "./ProviderSecretTrust.tsx";
 import { CloudflareAccountField } from "./CloudflareAccountField.tsx";
@@ -178,8 +179,13 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         props.onSaveConcurrency(provider(), value === "" ? null : Number(value));
       }}>
         <label>Concurrent model requests
-          <input name="concurrency" type="number" min="1" step="1"
-            value={provider().max_concurrent_requests ?? ""} placeholder="Provider default" />
+          <DenNumberInput
+            name="concurrency"
+            min="1"
+            step="1"
+            value={provider().max_concurrent_requests ?? ""}
+            placeholder="Provider default"
+          />
         </label>
         <button type="submit" disabled={props.card(provider().id).savingConcurrency}>Save</button>
       </form>

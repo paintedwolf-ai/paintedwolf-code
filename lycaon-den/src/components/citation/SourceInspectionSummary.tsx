@@ -15,7 +15,10 @@ export function SourceInspectionSummary(props: { basis: SourceInspectionBasis })
   return (
     <Show when={current().length + reused().length} fallback={<small>No new sources inspected</small>}>
       <details class="den-source-inspection">
-        <summary>{current().length ? "Sources inspected this turn" : "Earlier sources reused"}</summary>
+        <summary>
+          <span class="den-disclosure-caret" aria-hidden="true" />
+          {current().length ? "Sources inspected this turn" : "Earlier sources reused"}
+        </summary>
         <ul>
           <For each={current()}>{row => <li>{location(row)} <small>{row.kind}</small></li>}</For>
           <For each={reused()}>{row => <li>{location(row)} <small>reused {row.kind}</small></li>}</For>
