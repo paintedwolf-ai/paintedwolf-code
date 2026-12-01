@@ -3,11 +3,14 @@ package llm
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
@@ -181,4 +184,35 @@ func TestGenerationStoreFailureKeepsExternalProviderAccessible(t *testing.T) {
 		}
 	}
 	t.Fatal("configured external provider missing from Settings")
+}
+
+func TestServiceCloseReleasesIdleDiscoverySocket(t *testing.T) {
+	closed := make(chan struct{}, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "[]")
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	client := fixtureDiscoveryClient(t)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	testutil.FailErr(t, "create discovery request", err)
+	response, err := client.Do(request)
+	testutil.FailErr(t, "open discovery socket", err)
+	_, err = io.Copy(io.Discard, response.Body)
+	testutil.FailErr(t, "drain response", err)
+	testutil.FailErr(t, "release response body", response.Body.Close())
+	registry := &Registry{}
+	registry.discoveryClient = client
+	svc := &Service{Registry: registry}
+	testutil.FailErr(t, "close service", svc.Close(t.Context()))
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("discovery peer still connected after service closed")
+	}
 }
