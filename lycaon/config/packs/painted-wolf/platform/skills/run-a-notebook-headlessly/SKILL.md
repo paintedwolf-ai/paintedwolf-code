@@ -7,7 +7,7 @@ metadata:
 
 # Run a notebook headlessly
 
-Use this workflow to get trustworthy results out of notebooks. On a process start that runs the interpreter, declare the resolved id (`uv` or `python`) in `capability_request.host_resources`.
+Use this workflow to get trustworthy results out of notebooks. On a process start that runs the interpreter, declare the resource ID of the resolved uv or Python interpreter in `capability_request.host_resources`.
 
 ## Workflow
 

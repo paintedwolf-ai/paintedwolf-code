@@ -2,7 +2,8 @@
 
 `go` measures each changed package with its own short tests, then measures a
 package that falls short again with the short tests that transitively reach it,
-crediting coverage across them. `den` runs the Vitest tests related to the
+crediting coverage across them. Portable Python can add evidence from tests
+that require its pinned engine and guest image. `den` runs the Vitest tests related to the
 changed files and measures those files. `python` runs each declared Python
 suite whose tree holds a changed script under coverage.py, subprocesses
 included. A unit (a Go package, a Den or Python file) fails when more than `grace` of its changed statements are uncovered and fewer
@@ -12,6 +13,7 @@ notice for the packages a change touches.
 """
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -174,7 +176,7 @@ def merge_go_blocks(first, second):
     return {path: [(*key, covered) for key, covered in blocks.items()] for path, blocks in merged.items()}
 
 
-def measure_go(name, coverpkg, tested, module):
+def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None):
     """Run short tests with coverage across packages; None when tests fail.
 
     go test points GOCOVERDIR at a directory of its own that it never merges,
@@ -191,8 +193,9 @@ def measure_go(name, coverpkg, tested, module):
         children.mkdir()
         code = subprocess.call(["bash", str(ROOT / "scripts" / "go-test-digest.sh"), "--name", "coverage:changes", "--",
                                 "-count=1", "-covermode=atomic", f"-coverpkg={','.join(sorted(coverpkg))}",
-                                f"-coverprofile={profile}", *sorted(tested)],
-                               cwd=GO_DIR, env={**os.environ, "PW_GO_CHILD_COVERDIR": str(children)})
+                                f"-coverprofile={profile}", *selection, *sorted(tested)],
+                               cwd=GO_DIR, env={**os.environ, **(extra_env or {}),
+                                                "PW_GO_CHILD_COVERDIR": str(children)})
         if code != 0 or not profile.exists():
             return None
         blocks = read_go_profile(profile, module)
@@ -200,6 +203,96 @@ def measure_go(name, coverpkg, tested, module):
         return merge_go_blocks(blocks, read_go_profile(child_profile, module)) if child_profile else blocks
     finally:
         shutil.rmtree(directory, ignore_errors=True)
+
+
+PORTABLE_PYTHON_COVERAGE_PACKAGES = {
+    "cmd/portable-python-artifact",
+    "internal/portablepython",
+    "internal/pythonadmission",
+    "internal/pythoncatalog",
+    "internal/pythondocuments",
+    "internal/pythonevidence",
+    "internal/pythonnative",
+    "internal/pythonruntime",
+}
+PORTABLE_PYTHON_COVERAGE_ROOT = "PW_PORTABLE_PYTHON_COVERAGE_ROOT"
+PORTABLE_PYTHON_MANIFEST = GO_DIR / "config/runtime/portable-python/bundled-manifest.yaml"
+PORTABLE_PYTHON_IMAGE_ENV = "PW_PORTABLE_PYTHON_IMAGE_DIR"
+PORTABLE_PYTHON_ENGINE_ENV = "PW_PORTABLE_PYTHON_ENGINE_DIR"
+
+
+def portable_python_coverage_runs(packages, targets, module):
+    recipes = [
+        ("artifact-cli", ("cmd/portable-python-artifact",), "^TestPortablePythonArtifactInstalledBundle$"),
+        ("runtime", ("internal/pythonruntime", "internal/portablepython"),
+         "^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation)"),
+        ("installed", ("internal/app/execution", "test/contract/portablepython"),
+         "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13|14))"),
+    ]
+    for name, paths, tests in recipes:
+        binaries = {f"{module}/{path}" for path in paths} & packages.keys()
+        covered = go_linked(packages, binaries) & targets
+        if covered:
+            yield name, binaries, covered, tests
+
+
+def stage_portable_python_coverage(root, needs_git):
+    env = {**os.environ, PORTABLE_PYTHON_IMAGE_ENV: "", PORTABLE_PYTHON_ENGINE_ENV: ""}
+    stage = ["bash", str(ROOT / "scripts/portable-python/stage-bundled.sh"),
+             "--manifest", str(PORTABLE_PYTHON_MANIFEST), "--root", str(root)]
+    if subprocess.run(stage, cwd=ROOT, env=env).returncode:
+        return False
+    if not needs_git:
+        return True
+    git = ["bash", str(ROOT / "scripts/gitengine-fetch.sh")]
+    return subprocess.run(git, cwd=ROOT, env={**env, "GITENGINE_DEST": str(root / "gitengine")}).returncode == 0
+
+
+def provision_go(scope):
+    names = {Path(path).parent.as_posix().removeprefix("lycaon/") for path in go_changed_files(scope)}
+    if not PORTABLE_PYTHON_COVERAGE_PACKAGES & names:
+        return 0
+    prepared = os.environ.get(PORTABLE_PYTHON_COVERAGE_ROOT)
+    if not prepared:
+        print(f"set {PORTABLE_PYTHON_COVERAGE_ROOT} to the prepared bundle directory", file=sys.stderr)
+        return 2
+    return int(not stage_portable_python_coverage(Path(prepared), needs_git=True))
+
+
+def measure_portable_python_go(packages, targets, module):
+    """Measure the existing native and installed witnesses with the release-pinned pair."""
+    if not PORTABLE_PYTHON_COVERAGE_PACKAGES & {package.removeprefix(module + "/") for package in targets}:
+        return {}
+    runs = list(portable_python_coverage_runs(packages, targets, module))
+    if not runs:
+        return {}
+    prepared = os.environ.get(PORTABLE_PYTHON_COVERAGE_ROOT)
+    stage = nullcontext(prepared) if prepared else tempfile.TemporaryDirectory(
+        prefix="portable-python-coverage-", dir=artifact_root(ROOT))
+    with stage as directory:
+        root = Path(directory)
+        if prepared:
+            verify = ["go", "-C", str(GO_DIR), "run", "./cmd/portable-python-artifact", "-mode", "verify-bundle",
+                      "-manifest", str(PORTABLE_PYTHON_MANIFEST), "-root", str(root)]
+            if subprocess.run(verify, cwd=ROOT).returncode:
+                return None
+        elif not stage_portable_python_coverage(root, any(name == "installed" for name, *_ in runs)):
+            return None
+        env = {"LYCAON_ENGINE_ROOT": directory, "PW_QUAL_ENGINE_ROOT": directory, "PW_REQUIRE_NATIVE_QUAL": "1",
+               PORTABLE_PYTHON_IMAGE_ENV: "", PORTABLE_PYTHON_ENGINE_ENV: ""}
+        blocks = {}
+        for name, binaries, covered, tests in runs:
+            if name == "runtime":
+                runtime_env = {PORTABLE_PYTHON_IMAGE_ENV: str(root / "portable-python/image"),
+                               PORTABLE_PYTHON_ENGINE_ENV: str(root / "portable-python/engine")}
+            else:
+                runtime_env = {}
+            native = measure_go(f"changes-go-portable-python-{name}", covered, binaries, module,
+                                selection=("-run", tests), extra_env={**env, **runtime_env})
+            if native is None:
+                return None
+            blocks = merge_go_blocks(blocks, native)
+        return blocks
 
 
 def children_profile(directory, out):
@@ -286,6 +379,12 @@ def run_go(scope):
             return [Finding("error", "go", "tests failed, so changed coverage was not measured; fix the tests above")], True, measured
         blocks = merge_go_blocks(blocks, wider)
         units = go_units(touched, blocks, lines, module)
+    short = {p for p, unit in units.items() if unit.uncovered > floor["grace"] and unit.percent() < floor["percent"]}
+    native = measure_portable_python_go(packages, short, module)
+    if native is None:
+        return [Finding("error", "go", "Portable Python coverage could not stage the pinned pair or run its tests")], True, measured
+    blocks = merge_go_blocks(blocks, native)
+    units = go_units(touched, blocks, lines, module)
     for package in sorted(touched):
         rows = [row for path, file_rows in blocks.items() if Path(path).parent.as_posix() == packages[package]["dir"]
                 for row in file_rows]
@@ -381,11 +480,11 @@ def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("language", choices=sorted(LANGUAGES))
     parser.add_argument("--provision", action="store_true",
-                        help="install the pinned Python coverage tools for this interpreter, then exit")
+                        help="prepare pinned dependencies for the Go or Python coverage gate, then exit")
     options = parser.parse_args(arguments)
-    if options.provision:
-        if options.language != "python":
-            parser.error("--provision applies to python")
+    if options.provision and options.language == "den":
+        parser.error("--provision applies to go and python")
+    if options.provision and options.language == "python":
         for requirements in python_coverage.requirement_files(ROOT, coverage_policy.python_suites()):
             python_tools.provision(requirements)
         return 0
@@ -394,6 +493,8 @@ def main(arguments):
     if scope is None:
         change_report.emit(ROOT, title, "no main branch is reachable, so there is no change to measure", [], False)
         return 2 if os.environ.get("GITHUB_ACTIONS") == "true" else 0
+    if options.provision:
+        return provision_go(scope)
     findings, failed, measured = run(scope)
     change_report.emit(ROOT, title, f"{scope.describe()}; {measured}", findings, failed)
     return 1 if failed else 0

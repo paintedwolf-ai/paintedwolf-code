@@ -215,6 +215,101 @@ class ChangedCoverageTests(unittest.TestCase):
         self.assertEqual(runs["changes-go-importers"], ({"m/q"}, {"m/b"}))
         self.assertEqual(runs["changes-go"][0] | runs["changes-go-importers"][0], {"m/a", "m/p", "m/q"})
 
+    def test_portable_python_coverage_stages_and_selects_real_native_witnesses(self):
+        module = "example.com/project"
+        runtime = f"{module}/internal/pythonruntime"
+        app = f"{module}/internal/app/execution"
+        unrelated = f"{module}/internal/unrelated"
+        packages = {
+            runtime: {"imports": set(), "test_imports": set()},
+            app: {"imports": {runtime}, "test_imports": set()},
+            unrelated: {"imports": set(), "test_imports": set()},
+        }
+        path = "lycaon/internal/pythonruntime/runtime.go"
+        first = ("1.1", "2.1", 1, True)
+        second = ("3.1", "4.1", 1, True)
+        with patch.dict(os.environ, {coverage_changes.PORTABLE_PYTHON_COVERAGE_ROOT: ""}), \
+                tempfile.TemporaryDirectory() as directory, \
+                patch.object(coverage_changes, "artifact_root", return_value=Path(directory)), \
+                patch.object(coverage_changes.subprocess, "run",
+                             return_value=subprocess.CompletedProcess([], 0)) as stage, \
+                patch.object(coverage_changes, "measure_go", side_effect=[{path: [first]}, {path: [second]}]) as measure:
+            self.assertEqual(coverage_changes.measure_portable_python_go(packages, {runtime, unrelated}, module),
+                             {path: [first, second]})
+            self.assertEqual(list(Path(directory).iterdir()), [])
+        stage_engine, stage_git = stage.call_args_list
+        self.assertTrue(stage_engine.args[0][1].endswith("portable-python/stage-bundled.sh"))
+        self.assertEqual(stage_engine.args[0][2], "--manifest")
+        self.assertTrue(stage_engine.args[0][3].endswith("lycaon/config/runtime/portable-python/bundled-manifest.yaml"))
+        self.assertTrue(stage_git.args[0][1].endswith("gitengine-fetch.sh"))
+        runtime_test, installed_test = measure.call_args_list
+        self.assertEqual(runtime_test.args[1:3], ({runtime}, {runtime}))
+        self.assertEqual(installed_test.args[1:3], ({runtime}, {app}))
+        self.assertRegex("TestPY14_ImportSurfaceSymbolChangeControl", installed_test.kwargs["selection"][1])
+        runtime_env = runtime_test.kwargs["extra_env"]
+        installed_env = installed_test.kwargs["extra_env"]
+        self.assertTrue(runtime_env["PW_PORTABLE_PYTHON_IMAGE_DIR"].endswith("/portable-python/image"))
+        self.assertTrue(runtime_env["PW_PORTABLE_PYTHON_ENGINE_DIR"].endswith("/portable-python/engine"))
+        self.assertEqual(installed_env["PW_PORTABLE_PYTHON_IMAGE_DIR"], "")
+        self.assertEqual(installed_env["PW_PORTABLE_PYTHON_ENGINE_DIR"], "")
+        self.assertEqual(installed_env["LYCAON_ENGINE_ROOT"], runtime_env["LYCAON_ENGINE_ROOT"])
+        self.assertEqual(installed_env["PW_REQUIRE_NATIVE_QUAL"], "1")
+
+    def test_portable_python_coverage_preserves_provisioning_and_native_failures(self):
+        module = "example.com/project"
+        runtime = f"{module}/internal/pythonruntime"
+        packages = {runtime: {"imports": set(), "test_imports": set()}}
+        for stage_status in (0, 1):
+            with self.subTest(stage_status=stage_status), \
+                    patch.dict(os.environ, {coverage_changes.PORTABLE_PYTHON_COVERAGE_ROOT: ""}), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    patch.object(coverage_changes, "artifact_root", return_value=Path(directory)), \
+                    patch.object(coverage_changes.subprocess, "run",
+                                 return_value=subprocess.CompletedProcess([], stage_status)), \
+                    patch.object(coverage_changes, "measure_go", return_value=None) as measure:
+                self.assertEqual(coverage_changes.measure_portable_python_go(packages, set(), module), {})
+                self.assertEqual(coverage_changes.measure_portable_python_go({}, {runtime}, module), {})
+                self.assertIsNone(coverage_changes.measure_portable_python_go(packages, {runtime}, module))
+                self.assertEqual(measure.call_count, int(stage_status == 0))
+
+    def test_go_provision_prepares_only_relevant_changes(self):
+        scope = change_report.Scope("product", "fixture", ["lycaon/internal/pythonruntime/backend.go"])
+        with patch.dict(os.environ, {coverage_changes.PORTABLE_PYTHON_COVERAGE_ROOT: "/prepare/python"}), \
+                patch.object(coverage_changes.change_report, "resolve", return_value=scope), \
+                patch.object(coverage_changes, "stage_portable_python_coverage", side_effect=[True, False]) as stage:
+            self.assertEqual(coverage_changes.main(["go", "--provision"]), 0)
+            self.assertEqual(coverage_changes.main(["go", "--provision"]), 1)
+            stage.assert_called_with(Path("/prepare/python"), needs_git=True)
+            scope.paths = ["lycaon/internal/prompts/errors.go"]
+            self.assertEqual(coverage_changes.main(["go", "--provision"]), 0)
+            self.assertEqual(stage.call_count, 2)
+        scope.paths = ["lycaon/internal/pythonruntime/backend.go"]
+        with patch.dict(os.environ, {coverage_changes.PORTABLE_PYTHON_COVERAGE_ROOT: ""}), \
+                patch.object(coverage_changes.change_report, "resolve", return_value=scope):
+            self.assertEqual(coverage_changes.main(["go", "--provision"]), 2)
+
+    def test_portable_python_coverage_uses_verified_prepared_root_without_staging(self):
+        module = "example.com/project"
+        runtime = f"{module}/internal/pythonruntime"
+        packages = {runtime: {"imports": set(), "test_imports": set()}}
+        for status in (0, 1):
+            with self.subTest(status=status), \
+                    patch.dict(os.environ, {coverage_changes.PORTABLE_PYTHON_COVERAGE_ROOT: "/prepare/python"}), \
+                    patch.object(coverage_changes.subprocess, "run",
+                                 return_value=subprocess.CompletedProcess([], status)) as verify, \
+                    patch.object(coverage_changes, "stage_portable_python_coverage") as stage, \
+                    patch.object(coverage_changes, "measure_go", return_value={}) as measure:
+                result = coverage_changes.measure_portable_python_go(packages, {runtime}, module)
+                self.assertEqual(result, {} if status == 0 else None)
+                stage.assert_not_called()
+                arguments = verify.call_args.args[0]
+                self.assertIn("verify-bundle", arguments)
+                self.assertEqual(arguments[-2:], ["-root", "/prepare/python"])
+                if status == 0:
+                    self.assertEqual(measure.call_args.kwargs["extra_env"]["LYCAON_ENGINE_ROOT"], "/prepare/python")
+                else:
+                    measure.assert_not_called()
+
     def test_go_run_collects_child_counters_and_runs_uncached(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

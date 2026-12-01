@@ -41,6 +41,28 @@ func TestSequenceLoadsADeferredTargetFirst(t *testing.T) {
 	}
 }
 
+func TestDeferredReachFollowsTheProjectedLoader(t *testing.T) {
+	plan := toolsurface.Compile([]string{LoaderTool}, []string{"ask_user", "command", "python"})
+	projected := map[string]map[string]any{
+		LoaderTool: {"properties": map[string]any{
+			"need": map[string]any{"type": "string", "enum": []string{"python"}},
+		}},
+	}
+	request := Freeze([]string{LoaderTool}, plan).WithSchemas(projected)
+	for _, tool := range []string{"ask_user", "command", "python"} {
+		want := Absent
+		if tool == "python" {
+			want = Loadable
+		}
+		if got := request.Status(tool); got != want {
+			t.Errorf("Status(%q) = %v, want %v", tool, got, want)
+		}
+		if _, ok := request.Sequence(t.Context(), Load(tool)); ok != (want == Loadable) {
+			t.Errorf("Sequence(%q) admitted = %v, want %v", tool, ok, want == Loadable)
+		}
+	}
+}
+
 func TestCallTextShowsNestedArgumentsAndPartialCalls(t *testing.T) {
 	call := Call{Tool: "command", Partial: true, Args: map[string]any{
 		"capability_request": map[string]any{"read_path": "/supplied"},
@@ -165,5 +187,21 @@ func TestProgramInvocationSeparatesMultiModeAndGitSubcommands(t *testing.T) {
 	}
 	if fullModes.ProgramMode("sed", "unknown-mode") {
 		t.Fatal("unknown mode on full table must still fail closed")
+	}
+}
+
+func TestProgramInvocationReflectsReadOnlyPythonAdmission(t *testing.T) {
+	readOnly := Offered([]string{"command"}).WithProgramTable(NewProgramTable(
+		map[string]bool{"python": true, "pytest": true},
+		map[string]map[string]bool{"python": {"read-only": true}, "pytest": {"read-only": true}},
+	))
+	ctx := t.Context()
+	if !readOnly.ProgramInvocation(ctx, "python", "-c", "print(42)") ||
+		!readOnly.ProgramInvocation(ctx, "pytest", "-q", "tests") {
+		t.Fatal("read-only Python programs were absent from the command floor")
+	}
+	if readOnly.ProgramMode("pytest", "default") ||
+		readOnly.ProgramInvocation(ctx, "pytest", "--not-a-version-1-option") {
+		t.Fatal("read-only availability admitted a writable mode or unsupported invocation")
 	}
 }

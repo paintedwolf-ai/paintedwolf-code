@@ -36,6 +36,11 @@ func TestShippedGoBinariesLinkNoRuntimeCodeGenerator(t *testing.T) {
 			t.Fatalf("%s: none of the staged commands %v build here", goos, staged)
 		}
 		for pkg := range strings.SplitSeq(strings.TrimSpace(goList(t, root, goos, append([]string{"-deps"}, present...)...)), "\n") {
+			// The native WASI bridge uses these packages for filesystem interfaces
+			// and exit codes. The executor packages remain subject to the check.
+			if pkg == "github.com/tetratelabs/wazero/experimental/sys" || pkg == "github.com/tetratelabs/wazero/sys" {
+				continue
+			}
 			for _, generator := range runtimeCodeGenerators {
 				if strings.HasPrefix(pkg, generator) {
 					t.Errorf("%s release build links %s, which generates machine code at run time and is killed under the "+

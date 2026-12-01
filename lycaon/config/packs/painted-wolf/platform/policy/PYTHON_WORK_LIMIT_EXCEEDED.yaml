@@ -1,0 +1,17 @@
+spec_version: "1.0"
+id: PYTHON_WORK_LIMIT_EXCEEDED
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "PYTHON_WORK_LIMIT_EXCEEDED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:python_runtime_stop
+message: Python reached its work limit
+what: The Python execution stopped at its work limit.
+fix: Reduce the amount of work in the next run or split it into smaller steps.
+x-paintedwolf-scenarios:
+  - id: python-runtime-stop
+    vars:
+      tool: python

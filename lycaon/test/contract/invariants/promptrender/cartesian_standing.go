@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -53,6 +54,9 @@ func runCoordinatorPromptAndProcedureMatrix(
 	for idx, cp := range pairs {
 		st, auth := cp.state, cp.auth
 		sum.markCase("coordinator:" + st.ID)
+		if st.PackOverlayID == "stock" {
+			checkPythonFloor("coordinator:"+st.ID, auth, sum)
+		}
 		if st.SessionMode == api.SessionModeAgent && st.RootCount == 0 && st.WorkflowState == hoststate.WorkflowWorkersInFlight {
 			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["pack_board"] {
 				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q pack_board=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["pack_board"]))
@@ -448,22 +452,25 @@ func runCoordinatorStandingBoundaryVariants(
 		{ExecutionModePrevious: "wrapup", ExecutionModeEntered: "investigate", ExecutionModeLeft: "wrapup"},
 	}
 	var sample hoststate.CoordinatorState
-	found := false
+	var auth hoststate.TurnAuthority
 	for _, st := range states {
 		if !st.Excluded && st.PackOverlayID == "stock" && st.SessionMode == api.SessionModeAgent &&
 			st.Posture == api.SessionPostureBuild && st.TurnProfile.SurfaceID == "implement_investigate" &&
-			st.Loading == hoststate.LoadingAllLoaded && st.RootCount == 1 {
+			st.RootCount == 1 {
+			candidate, err := hoststate.FreezeTurnAuthority(ctx, st)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(candidate.Offered, "task") || !slices.Contains(candidate.Offered, "instruct_worker") {
+				continue
+			}
 			sample = st
-			found = true
+			auth = candidate
 			break
 		}
 	}
-	if !found {
-		return nil
-	}
-	auth, err := hoststate.FreezeTurnAuthority(ctx, sample)
-	if err != nil {
-		return err
+	if !auth.Reader.Valid() {
+		return fmt.Errorf("standing boundary variants need a stock investigate coordinator with task and worker messaging")
 	}
 	engine := s.Engine()
 	unitCat, err := prompts.UnitCatalogForEngine(engine)
@@ -517,6 +524,33 @@ func runCoordinatorStandingBoundaryVariants(
 		viols := checkClaimsOnce(s, "standing-boundary/"+tr.ExecutionModeEntered, text, auth, sample.SessionMode, sample.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 		sum.Violations = append(sum.Violations, viols...)
 	}
+
+	sum.markCase("investigate delegation with read-only roster and without worker messaging")
+	offered := slices.DeleteFunc(slices.Clone(auth.Offered), func(name string) bool { return name == "instruct_worker" })
+	reader, err := auth.Reader.Restricted(offered)
+	if err != nil {
+		return err
+	}
+	sample.SpawnAllowlist = prompts.ReadOnlyAgents(sample.SpawnAllowlist)
+	vars, err := buildCoordinatorStandingVars(sample, reader, skillsList, prompts.ExecutionModePromptTransition{}, true)
+	if err != nil {
+		return err
+	}
+	text, err := renderStandingFromVars(ctx, engine, unitCat, sample.TurnProfile, reader.Selection(), vars)
+	if err != nil {
+		return err
+	}
+	sum.CoordinatorPromptCount++
+	if reads, _ := vars["spawn_read_agent_ids"].([]string); len(reads) == 0 {
+		sum.Violations = append(sum.Violations, "investigate delegation needs a read worker in the constrained roster")
+	}
+	if writes, _ := vars["spawn_write_agent_ids"].([]string); len(writes) != 0 {
+		sum.Violations = append(sum.Violations, "investigate delegation admitted write workers to a read-only roster")
+	}
+	if !strings.Contains(text, "Use `task()` for substantial research") ||
+		strings.Contains(text, "send related follow-up work to an idle worker") {
+		sum.Violations = append(sum.Violations, "investigate delegation did not preserve task guidance while omitting unavailable worker messaging")
+	}
 	return nil
 }
 
@@ -536,6 +570,9 @@ func runWorkerPersonaAndInjectMatrix(
 	for idx, wp := range pairs {
 		ws, auth := wp.ws, wp.auth
 		sum.markCase("worker:" + ws.ID)
+		if ws.Overlay.ID == "stock" {
+			checkPythonFloor("worker:"+ws.ID, auth, sum)
+		}
 		mutInAsk := ws.ParentSessionMode == api.SessionModeAsk && ws.MutationCapable
 		wEngine := engineForOverlay(s, ws.Overlay)
 		wRev := s.Catalog.Revision

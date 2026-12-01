@@ -54,6 +54,8 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 		}
 	}
 
+	coverPythonForms(t, catalog.Commands, coveredCommands, coveredForms)
+
 	var missingCommands, missingForms []string
 	for _, spec := range catalog.Commands {
 		if !coveredCommands[spec.Name] {

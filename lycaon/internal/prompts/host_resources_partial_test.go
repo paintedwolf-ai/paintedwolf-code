@@ -17,6 +17,7 @@ func TestHostResourcesPartialGroupsPresenceAndCap(t *testing.T) {
 			{ID: "aws-cli", Label: "AWS CLI", Category: "Cloud", Status: "available", Access: "allow", Guidance: "avoid"},
 			{ID: "docker", Label: "Docker", Category: "Containers", Status: "available", Access: "allow", Guidance: "omit"},
 			{ID: "kubectl", Label: "kubectl", Category: "Kubernetes", Status: "available", Access: "ask", Guidance: "omit"},
+			{ID: "python", Label: "Python", Category: "Runtimes", Status: "available", Access: "allow", Guidance: "omit"},
 		},
 		HostResourcesOmitted: 2,
 	})
@@ -43,8 +44,11 @@ func TestHostResourcesPartialGroupsPresenceAndCap(t *testing.T) {
 	if cloud < 0 || containers < 0 || cloud > containers {
 		t.Fatalf("categories not grouped: %q", excerpt(got, "Host resources"))
 	}
-	if !strings.Contains(got, "- Containers: `docker`\n") {
+	if !strings.Contains(got, "- Containers: docker\n") {
 		t.Fatal("missing docker presence line, unmarked because it is allowed")
+	}
+	if !strings.Contains(got, "- Runtimes: python\n") || strings.Contains(got, "`python`") {
+		t.Fatal("the host Python runtime must read as inventory when the turn does not offer the Python tool")
 	}
 	if !strings.Contains(got, "(ask)") || !strings.Contains(got, "(avoid unless the user opts in)") {
 		t.Fatal("missing ask/avoid annotations")

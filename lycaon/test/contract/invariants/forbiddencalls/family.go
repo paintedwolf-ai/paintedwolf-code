@@ -57,6 +57,8 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	confineHelper,
 	writeDoor,
 	platform,
+	portablePython,
+	pythonConstruction,
 	processLaunch,
 	processLifetime,
 	processSignals,

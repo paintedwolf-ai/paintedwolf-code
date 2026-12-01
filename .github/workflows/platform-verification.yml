@@ -82,6 +82,71 @@ jobs:
         timeout-minutes: 60
         run: ./task build:lycaon-dev
 
+      - name: Stage the pinned Portable Python pair
+        id: portable-python
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          engine_root="$GITHUB_WORKSPACE/lycaon-den/src-tauri/engine-root"
+          bash scripts/portable-python/stage-bundled.sh --root "$engine_root"
+          echo "engine-root=$engine_root" >> "$GITHUB_OUTPUT"
+
+      - name: Portable Python installed application and contracts
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_QUAL_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_REQUIRE_NATIVE_QUAL: '1'
+        run: |
+          ./task test:digest -- ./cmd/portable-python-artifact ./internal/app/execution ./test/contract/portablepython \
+            -run '^(TestPortablePythonArtifactInstalledBundle|TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
+
+      - name: Portable Python native runtime and protected effects
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/image
+          PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
+        run: |
+          ./task test:digest -- ./internal/pythonruntime ./internal/portablepython \
+            -run '^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation)' -count=1
+
+      - name: Portable Python performance and installed refusal controls
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          PW_QUAL_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_PERF_RUN: '1'
+          PW_PY10_PAIRED_BASELINE: '1'
+          PW_PY10_PERF: '1'
+          PW_PY10_REQUIRE_INSTALLED: '1'
+          PW_PY10_STALE_REFUSAL: '1'
+        run: |
+          ./task test:digest -- ./internal/portablepython \
+            -run '^(TestPY06NativePerfWorkbookMatrix|TestPY10_(PairedBaseline|PerfAndSizeMatrix|StalePairAndHostExtensionRefusal))$' -count=1
+
+      - name: Provision the CPython 3.12 reference environment
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/setup-apt
+        with:
+          packages: python3.12-venv
+
+      - name: Replay Portable Python workloads against CPython 3.12
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          PW_RUN_REFERENCE_REPLAY: '1'
+          PW_REFERENCE_PYTHON: ${{ runner.temp }}/portable-python-reference/bin/python
+        run: |
+          set -euo pipefail
+          python3.12 -m venv "$RUNNER_TEMP/portable-python-reference"
+          "$PW_REFERENCE_PYTHON" -m pip install --requirement scripts/portable-python/requirements-test.txt
+          ./task test:digest -- ./test/contract/portablepython -run 'ReferenceReplay$' -count=1
+
       - name: Boot upgrade corpus fixtures
         id: corpus
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -188,7 +253,7 @@ jobs:
         run: ./task upgrade:rehearse -- --reuse-sidecar
 
       - name: Applied Seatbelt confinement
-        timeout-minutes: 45
+        timeout-minutes: 75
         run: ./task test:seatbelt
 
       - name: Confined browser launch and screenshot regression

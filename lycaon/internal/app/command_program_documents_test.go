@@ -111,7 +111,7 @@ func TestProgramPublishesOwnAgentDraftBeforeNativeAndExternalReads(t *testing.T)
 		t.Fatalf("edit=%+v", applied)
 	}
 	testutil.FailErr(t, "permit save", os.Chmod(dir, 0o755))
-	result := callDocumentProgram(t, f, `cat pkg/value.go; python3 -c 'import sys; sys.exit("Value=42" not in open("pkg/value.go").read())'`)
+	result := callDocumentProgram(t, f, `cat pkg/value.go; external -- python3 -c 'import sys; sys.exit("Value=42" not in open("pkg/value.go").read())'`)
 	if result.Status != 0 || result.Stdout != accepted || result.Stderr != "" {
 		t.Fatalf("program=%+v", result)
 	}

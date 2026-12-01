@@ -1,0 +1,17 @@
+spec_version: "1.0"
+id: PYTHON_CANCELLED
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "PYTHON_CANCELLED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:python_runtime_stop
+message: Python execution was cancelled
+what: The Python execution was cancelled.
+fix: Review the recorded results before starting another run.
+x-paintedwolf-scenarios:
+  - id: python-runtime-stop
+    vars:
+      tool: python

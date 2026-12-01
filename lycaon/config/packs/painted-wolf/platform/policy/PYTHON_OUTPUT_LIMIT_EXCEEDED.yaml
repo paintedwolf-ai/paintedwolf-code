@@ -1,0 +1,17 @@
+spec_version: "1.0"
+id: PYTHON_OUTPUT_LIMIT_EXCEEDED
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "PYTHON_OUTPUT_LIMIT_EXCEEDED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:python_runtime_stop
+message: Python reached its output limit
+what: The Python execution stopped at its output limit.
+fix: Reduce printed output or emit a compact summary.
+x-paintedwolf-scenarios:
+  - id: python-runtime-stop
+    vars:
+      tool: python

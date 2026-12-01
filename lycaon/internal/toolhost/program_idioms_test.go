@@ -140,27 +140,20 @@ func TestComposedProgramProcessSubstitutionWithExternalAndEarlyExit(t *testing.T
 			t.Fatalf("head <(yes) outcome: %+v", outcome)
 		}
 	}
-	if _, err := exec.LookPath("python3"); err == nil {
-		outcome := callComposedProgram(t, f, `python3 -c 'import sys; print(open(sys.argv[1]).read().strip())' <(printf 'fifo-in\n')`)
-		if outcome.Stdout != "fifo-in\n" || outcome.Stderr != "" || outcome.Status != 0 || outcome.Refusal != nil {
-			t.Fatalf("python3 <(...) outcome: %+v", outcome)
-		}
-		outcome = callComposedProgram(t, f, `python3 -c 'import sys; print(sys.argv[1], sys.argv[2], open(sys.argv[3]).read().strip())' /dev/fd/63 /dev/fd/6 <(printf 'fifo-in\n')`)
-		if outcome.Stdout != "/dev/fd/63 /dev/fd/6 fifo-in\n" || outcome.Stderr != "" || outcome.Status != 0 || outcome.Refusal != nil {
-			t.Fatalf("python3 literal /dev/fd/63 and /dev/fd/6 next to <(...) outcome: %+v", outcome)
-		}
-		outcome = callComposedProgram(t, f, `python3 -c 'import sys; k, p = sys.argv[1].split("=", 1); print(k, open(p).read().strip())' --file=<(printf 'embedded-fifo\n')`)
-		if outcome.Stdout != "--file embedded-fifo\n" || outcome.Stderr != "" || outcome.Status != 0 || outcome.Refusal != nil {
-			t.Fatalf("python3 --file=<(...) outcome: %+v", outcome)
-		}
-		outcome = callComposedProgram(t, f, `python3 -c 'import sys; a, b, c = sys.argv[1].split(":", 2); print(a, b, open(c).read().strip())' --spec=/dev/fd/63:/dev/fd/6:<(printf 'real-part\n')`)
-		if outcome.Stdout != "--spec=/dev/fd/63 /dev/fd/6 real-part\n" || outcome.Stderr != "" || outcome.Status != 0 || outcome.Refusal != nil {
-			t.Fatalf("python3 --spec=/dev/fd/63:/dev/fd/6:<(...) outcome: %+v", outcome)
-		}
-		outcome = callComposedProgram(t, f, `python3 -c 'import sys; f = open(sys.argv[1], "w"); f.write("fifo-out\n"); f.close()' >(tr a-z A-Z > ext_upper.txt); cat ext_upper.txt`)
-		if outcome.Stdout != "FIFO-OUT\n" || outcome.Stderr != "" || outcome.Status != 0 || outcome.Refusal != nil {
-			t.Fatalf("python3 >(...) outcome: %+v", outcome)
-		}
+	cases := []struct{ name, source, stdout string }{
+		{"input descriptor", `external -- /bin/sh -c 'read -r v < "$1"; printf "%s\n" "$v"' fixture <(printf 'fifo-in\n')`, "fifo-in\n"},
+		{"literal descriptor paths", `external -- /bin/sh -c 'read -r v < "$3"; printf "%s %s %s\n" "$1" "$2" "$v"' fixture /dev/fd/63 /dev/fd/6 <(printf 'fifo-in\n')`, "/dev/fd/63 /dev/fd/6 fifo-in\n"},
+		{"embedded descriptor", `external -- /bin/sh -c 'read -r v < "${1#*=}"; printf "%s %s\n" "${1%%=*}" "$v"' fixture --file=<(printf 'embedded-fifo\n')`, "--file embedded-fifo\n"},
+		{"embedded descriptor with literal paths", `external -- /bin/sh -c 'a=${1%%:*}; rest=${1#*:}; read -r v < "${rest#*:}"; printf "%s %s %s\n" "$a" "${rest%%:*}" "$v"' fixture --spec=/dev/fd/63:/dev/fd/6:<(printf 'real-part\n')`, "--spec=/dev/fd/63 /dev/fd/6 real-part\n"},
+		{"output descriptor", `external -- /bin/sh -c 'printf "fifo-out\n" > "$1"' fixture >(tr a-z A-Z > ext_upper.txt); cat ext_upper.txt`, "FIFO-OUT\n"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			outcome := callComposedProgram(t, f, test.source)
+			if outcome.Stdout != test.stdout || outcome.Stderr != "" || outcome.Status != 0 || outcome.Refusal != nil {
+				t.Fatalf("descriptor outcome %+v, want stdout %q", outcome, test.stdout)
+			}
+		})
 	}
 }
 

@@ -18,7 +18,8 @@
       "./..."
     ],
     "product": [
-      "./cmd/lycaon"
+      "./cmd/lycaon",
+      "./cmd/portable-python-artifact"
     ],
     "config_fields": true
   },

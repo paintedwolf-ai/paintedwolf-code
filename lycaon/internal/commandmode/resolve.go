@@ -111,5 +111,6 @@ func resolveSpec(ctx context.Context, spec toolcontract.CommandSpecification, fi
 	if !ok || !KnownMode(spec.Name, mode) {
 		return BoundInvocation{}, false
 	}
-	return BoundInvocation{Command: spec.Name, Mode: mode}, true
+	readOnlyMode, _ := SelectPythonMode(spec, true)
+	return BoundInvocation{Command: spec.Name, Mode: mode, ReadOnlyMode: readOnlyMode}, true
 }

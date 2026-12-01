@@ -104,6 +104,9 @@ func (b *serveBuilder) wireServer() error {
 		Video: videoDecoder(b)}, Extensions: api.ExtensionsDependencies{
 		ExtensionViews: b.catalog.ViewCache, ExtensionJournal: extensionJournal}, External: api.ExternalDependencies{
 		MCP: b.server.MCP, WebResearch: b.boards.WebRuntime, WebDiscoverer: b.boards.WebDiscoverer, WebIndex: b.storage.WebIndex}, Harness: api.HarnessDependencies{ManualLLM: b.providers.Manual, HarnessWorkers: b.worker.harnessWorkers}}
+	if commands := b.execution.Host.Commands; commands.PortablePython() != nil {
+		deps.Core.PythonEvidence = commands
+	}
 	if b.security.Authority != nil {
 		deps.Approvals.Authority.AuthzRecorder = b.security.Authority.Recorder
 		deps.Approvals.Authority.ApprovalDecisions = b.security.Authority.Store

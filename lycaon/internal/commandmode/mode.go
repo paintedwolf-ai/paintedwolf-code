@@ -10,8 +10,9 @@ import (
 
 // BoundInvocation names the catalog command and effect mode a command invocation selects.
 type BoundInvocation struct {
-	Command string
-	Mode    string
+	Command      string
+	Mode         string
+	ReadOnlyMode string
 }
 
 // SelectMultiMode returns the effect mode a bound multi-mode command selects, or false when unknown.
@@ -86,9 +87,28 @@ func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogra
 		return "mutation", true
 	case "curl":
 		return curlModeFromBound(bound), true
+	case "python", "pytest":
+		return SelectPythonMode(spec, false)
 	default:
 		return "", false
 	}
+}
+
+// SelectPythonMode resolves authority-selected Python modes from the declared contract.
+func SelectPythonMode(spec toolcontract.CommandSpecification, readOnly bool) (string, bool) {
+	if spec.Name != "python" && spec.Name != "pytest" {
+		return "", false
+	}
+	mode := "default"
+	if readOnly {
+		mode = "read-only"
+	}
+	for _, effect := range spec.Effects {
+		if effect.Mode == mode {
+			return mode, true
+		}
+	}
+	return "", false
 }
 
 // FindMode returns the effect mode a bound find invocation selects.

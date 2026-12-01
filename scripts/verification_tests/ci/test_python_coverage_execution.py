@@ -207,10 +207,11 @@ class ProvisionTests(unittest.TestCase):
                                      coverage_changes.ROOT / "scripts/workflow_lint/requirements.txt",
                                      ROOT / "scripts/generation/requirements-test.txt",
                                      ROOT / "scripts/generation/requirements-conversion-test.txt",
+                                     ROOT / "scripts/portable-python/requirements-test.txt",
                                      ROOT / "scripts/coordinator-benchmark/requirements.txt",
                                      ROOT / "scripts/bialy/custom_model/requirements-test.txt"])
         with patch("sys.stderr"), self.assertRaises(SystemExit):
-            coverage_changes.main(["go", "--provision"])
+            coverage_changes.main(["den", "--provision"])
 
 
 class DeclaredSuiteTests(unittest.TestCase):

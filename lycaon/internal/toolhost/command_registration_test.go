@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -30,7 +31,7 @@ func TestProcessOperationsAreNotCallableTools(t *testing.T) {
 }
 
 func TestCommandRegistrationRefusesUndeclaredToolAtCatalogBoundary(t *testing.T) {
-	names := []string{"command", "verify", "command_output", "command_stop"}
+	names := []string{"command", "python", "verify", "command_output", "command_stop"}
 	for missing, name := range names {
 		t.Run(name, func(t *testing.T) {
 			entries := map[string]toolschema.Entry{}
@@ -88,4 +89,17 @@ printf 'hello\n' > >(tr 'a-z' 'A-Z')
 			t.Fatalf("stdout %q missing %q", outcome.Stdout, want)
 		}
 	}
+}
+
+func registerCommandTools(
+	reg *tools.DefaultRegistry,
+	runner *hostcmd.Runner,
+	boundary *sandbox.Boundary,
+	commandTool **command.CommandTool,
+	verifyTool **native.VerifyTool,
+	commandOutputTool **command.CommandOutputTool,
+	commandStopTool **command.CommandStopTool,
+) error {
+	var pyRunner *portablePythonRunner
+	return registerCommandToolsWithPython(reg, runner, boundary, nil, commandTool, verifyTool, commandOutputTool, commandStopTool, &pyRunner)
 }

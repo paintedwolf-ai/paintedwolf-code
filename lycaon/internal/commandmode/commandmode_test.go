@@ -91,3 +91,22 @@ func TestSedSharedArgumentInterpretationModes(t *testing.T) {
 		t.Fatalf("working memory leaked after Program.Close: %+v", mem.InUse())
 	}
 }
+
+func TestPythonEffectModeUsesDeclaredAuthority(t *testing.T) {
+	for _, command := range []string{"python", "pytest"} {
+		spec := loadCatalogLookup().specs[command]
+		for _, readOnly := range []bool{false, true} {
+			want := "default"
+			if readOnly {
+				want = "read-only"
+			}
+			if mode, ok := SelectPythonMode(spec, readOnly); !ok || mode != want {
+				t.Errorf("%s readOnly=%t: got (%q, %t), want %q", command, readOnly, mode, ok, want)
+			}
+		}
+		spec.Effects = []toolcontract.EffectRequirement{{Mode: "unexpected"}}
+		if mode, ok := SelectPythonMode(spec, true); ok || mode != "" {
+			t.Errorf("%s admitted undeclared read-only mode: (%q, %t)", command, mode, ok)
+		}
+	}
+}

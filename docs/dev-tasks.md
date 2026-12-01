@@ -19,6 +19,9 @@ Linux ARM64 also needs a compatible system `glslc` for the native generation run
 
 `./task setup-dev` checks each of these. Current pins and upstream versions are linked from the [dependency inventory](operations/dependency-inventory.md).
 
+For native Python engine selection and staged, restart, or comparison evidence, see
+[Portable Python qualification](operations/portable-python-qualification.md).
+
 ## First-time setup
 
 ```bash

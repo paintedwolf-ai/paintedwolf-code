@@ -195,7 +195,12 @@ func (s Store) RemoveAtBefore(rel string, cutoff time.Time) (bool, error) {
 
 // Put streams r into the content-addressed layout and returns its wire path.
 func (s Store) Put(name string, r io.Reader, limit bytebound.Materialization) (Blob, error) {
-	return s.put(context.Background(), name, r, limit, nil)
+	return s.PutContext(context.Background(), name, r, limit)
+}
+
+// PutContext stores content under its digest using the caller's lifetime.
+func (s Store) PutContext(ctx context.Context, name string, r io.Reader, limit bytebound.Materialization) (Blob, error) {
+	return s.put(ctx, name, r, limit, nil)
 }
 
 func (s Store) put(ctx context.Context, name string, r io.Reader, limit bytebound.Materialization, memory StreamMemoryAdmission) (Blob, error) {
