@@ -1,6 +1,7 @@
 package scratch
 
 import (
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -49,22 +50,29 @@ func (e *Extent) ReadAt(buf []byte, off int64) (int, error) {
 	}
 	return n, nil
 }
-func (e *Extent) Write(buf []byte) (int, error) {
+func (e *Extent) Write(buf []byte) (int, error) { return e.WriteContext(context.Background(), buf) }
+func (e *Extent) WriteContext(ctx context.Context, buf []byte) (int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.appendLocked(buf, e.size)
+	return e.appendLocked(ctx, buf, e.size)
 }
 func (e *Extent) WriteAt(buf []byte, off int64) (int, error) {
+	return e.WriteAtContext(context.Background(), buf, off)
+}
+func (e *Extent) WriteAtContext(ctx context.Context, buf []byte, off int64) (int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.appendLocked(buf, off)
+	return e.appendLocked(ctx, buf, off)
 }
-func (e *Extent) appendLocked(buf []byte, off int64) (int, error) {
+func (e *Extent) appendLocked(ctx context.Context, buf []byte, off int64) (int, error) {
 	if e.backing == nil {
 		return 0, os.ErrClosed
 	}
 	if off != e.size || off < 0 || int64(len(buf)) > math.MaxInt64-off {
 		return 0, os.ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	if len(buf) == 0 {
 		return 0, nil
@@ -81,6 +89,9 @@ func (e *Extent) appendLocked(buf []byte, off int64) (int, error) {
 		take := min(int64(len(buf)), backingPageBytes-off%backingPageBytes)
 		start := e.pages[off/backingPageBytes]*backingPageBytes + off%backingPageBytes
 		written, err := e.backing.file.WriteAt(buf[:take], start)
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil || int64(written) != take {
 			if err == nil {
 				err = io.ErrShortWrite
