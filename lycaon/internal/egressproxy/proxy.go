@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 // BlockedMarker identifies a denied proxy request.
@@ -122,6 +124,7 @@ type Broker struct {
 	server                *http.Server
 	serveCtx              context.Context
 	cancel                context.CancelFunc
+	httpAdmissionMu       sync.Mutex
 	serveWG               sync.WaitGroup
 	connWG                sync.WaitGroup
 }
@@ -192,7 +195,9 @@ func (b *Broker) Start(opts ...Options) (Addrs, error) {
 	}
 	listenHTTP := o.ListenHTTP
 	if listenHTTP == nil {
-		listenHTTP = net.Listen
+		listenHTTP = func(network, address string) (net.Listener, error) {
+			return descriptors.Process().ListenOrdinary(context.Background(), network, address)
+		}
 	}
 	listenSOCKS := o.ListenSOCKS
 	if listenSOCKS == nil {
@@ -214,6 +219,7 @@ func (b *Broker) Start(opts ...Options) (Addrs, error) {
 	b.serveCtx, b.cancel = context.WithCancel(context.Background())
 	b.server = &http.Server{
 		Handler:           http.HandlerFunc(b.handle),
+		BaseContext:       func(net.Listener) context.Context { return b.serveCtx },
 		ReadHeaderTimeout: 30 * time.Second,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return context.WithValue(ctx, connKey{}, c)
@@ -245,9 +251,11 @@ func listenPreferred(listen ListenFunc, port uint16) (net.Listener, error) {
 
 // Close stops both listeners and waits for active connections and serve loops.
 func (b *Broker) Close() error {
+	b.httpAdmissionMu.Lock()
 	if b.cancel != nil {
 		b.cancel()
 	}
+	b.httpAdmissionMu.Unlock()
 	var err error
 	if b.server != nil {
 		err = b.server.Close()
@@ -324,6 +332,15 @@ func refusalMessage(peer Peer, refusal Refusal) string {
 }
 
 func (b *Broker) handle(w http.ResponseWriter, r *http.Request) {
+	b.httpAdmissionMu.Lock()
+	if b.serveCtx != nil && b.serveCtx.Err() != nil {
+		b.httpAdmissionMu.Unlock()
+		http.Error(w, "proxy closing", http.StatusServiceUnavailable)
+		return
+	}
+	b.connWG.Add(1)
+	b.httpAdmissionMu.Unlock()
+	defer b.connWG.Done()
 	conn, _ := r.Context().Value(connKey{}).(net.Conn)
 	peer, refusal := b.identify(conn)
 	r.Header.Del("Proxy-Authorization")
@@ -410,6 +427,8 @@ func (b *Broker) handleConnect(w http.ResponseWriter, r *http.Request, peer Peer
 		_ = upstream.Close()
 		return
 	}
+	defer client.Close()
+	defer upstream.Close()
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
 	relayCtx, cancel := b.relayContext(r.Context())
 	defer cancel()

@@ -9,13 +9,23 @@ import (
 
 type listener struct {
 	net.Listener
-	ctx        context.Context
-	cancel     context.CancelFunc
-	lease      *Lease
-	controller *Controller
+	ctx          context.Context
+	cancel       context.CancelFunc
+	lease        *Lease
+	controller   *Controller
+	allowControl bool
 }
 
 func (c *Controller) Listen(ctx context.Context, network, address string) (net.Listener, error) {
+	return c.listen(ctx, network, address, true)
+}
+
+// ListenOrdinary admits tool connections without borrowing the API control slot.
+func (c *Controller) ListenOrdinary(ctx context.Context, network, address string) (net.Listener, error) {
+	return c.listen(ctx, network, address, false)
+}
+
+func (c *Controller) listen(ctx context.Context, network, address string, allowControl bool) (net.Listener, error) {
 	standing, ok := c.TryAcquire(Transient, 1)
 	if !ok {
 		return nil, ErrCapacity
@@ -29,7 +39,7 @@ func (c *Controller) Listen(ctx context.Context, network, address string) (net.L
 	}
 	attachSocket(standing, ln)
 	ctx, cancel := context.WithCancel(ctx)
-	return &listener{Listener: ln, ctx: ctx, cancel: cancel, lease: standing, controller: c}, nil
+	return &listener{Listener: ln, ctx: ctx, cancel: cancel, lease: standing, controller: c, allowControl: allowControl}, nil
 }
 
 func (l *listener) Close() error {
@@ -52,6 +62,15 @@ func (c *admittedConn) Close() error {
 	return err
 }
 
+// CloseWrite preserves TCP half-close for full-duplex protocol relays. The
+// descriptor remains owned until the entire connection closes.
+func (c *admittedConn) CloseWrite() error {
+	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return nil
+}
+
 type controlKey struct{}
 
 func ConnectionContext(ctx context.Context, conn net.Conn) context.Context {
@@ -70,7 +89,7 @@ func (l *listener) Accept() (net.Conn, error) {
 		}
 		c.mu.Lock()
 		lease, ok := c.tryLocked(Socket, 1)
-		if !ok {
+		if !ok && l.allowControl {
 			lease, ok = c.tryLocked(Control, 1)
 		}
 		if !ok {
