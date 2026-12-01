@@ -2,8 +2,11 @@ package resourceguard
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 type suiteFunc func() int
@@ -64,5 +67,34 @@ func TestRunRejectsUntrackedNativeHandle(t *testing.T) {
 	}), Budget{Goroutines: 16, NativeHandles: &zero, Settle: time.Millisecond})
 	if code != 1 {
 		t.Fatal("untracked open file escaped native barrier")
+	}
+}
+
+func TestRunRejectsUnreleasedManagedReservation(t *testing.T) {
+	beforeNative := DescriptorCount(t)
+	beforeManaged := CaptureHandles()
+	var lease *descriptors.Lease
+	t.Cleanup(func() { lease.Release() })
+	zero := 0
+	suite := suiteFunc(func() int {
+		var ok bool
+		lease, ok = descriptors.Process().TryAcquire(descriptors.Transient, 1)
+		if !ok {
+			t.Fatal("could not reserve a descriptor slot for the fixture")
+		}
+		return 0
+	})
+	if got := Run(suite, Budget{Goroutines: 16, NativeHandles: &zero, Settle: time.Millisecond}); got != 1 {
+		t.Fatalf("suite with an unreleased reservation exit = %d, want 1", got)
+	}
+	if got := DescriptorCount(t); got != beforeNative {
+		t.Fatalf("fixture opened a physical descriptor: before %d, after %d", beforeNative, got)
+	}
+	if err := beforeManaged.Check(); err == nil || !strings.Contains(err.Error(), "descriptor lease imbalance") {
+		t.Fatalf("error for the unreleased managed reservation = %v", err)
+	}
+	lease.Release()
+	if err := beforeManaged.Check(); err != nil {
+		t.Fatalf("managed reservation remained after release: %v", err)
 	}
 }

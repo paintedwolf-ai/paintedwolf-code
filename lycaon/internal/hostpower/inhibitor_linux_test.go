@@ -20,6 +20,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/linuxbus"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
@@ -200,6 +201,56 @@ func layersOn(path string) sleepLayers {
 	return sleepLayers{
 		system:  login1Provider{connect: connectTo(path), semantics: &lockSemantics{}},
 		session: portalProvider{connect: connectTo(path), appID: testAppID, unitAppID: inOwnUnit},
+	}
+}
+
+func TestPlatformInhibitorReservesCapacityForTheNativeLease(t *testing.T) {
+	path := fixtureBus(t)
+	previous := linuxLayers
+	linuxLayers = layersOn(path)
+	t.Cleanup(func() { linuxLayers = previous })
+	controller := descriptors.Process()
+	reserved := func() int { return controller.Snapshot().ByClass[descriptors.Transient] }
+	baseline := reserved()
+	adapter := platformInhibitor{}
+
+	var unavailable *UnavailableError
+	held, err := adapter.Acquire()
+	if held != nil || !errors.As(err, &unavailable) || reserved() != baseline {
+		t.Fatalf("unavailable provider yielded lease %v, error %v and %d reserved slots, want none and %d", held, err, reserved(), baseline)
+	}
+	fixture, _ := serveLogind(t, path, false)
+	testutil.FailErr(t, "discover login manager through the platform adapter", adapter.Availability())
+	if got := reserved(); got != baseline {
+		t.Fatalf("availability retained %d slots, want %d", got, baseline)
+	}
+	held, err = adapter.Acquire()
+	testutil.FailErr(t, "acquire the platform inhibitor", err)
+	t.Cleanup(func() { _ = held.Release() })
+	if got := reserved(); got != baseline+inhibitorSlots || held.Provider() != "login1" {
+		t.Fatalf("provider %s holds %d slots, want login1 and %d", held.Provider(), got, baseline+inhibitorSlots)
+	}
+	testutil.FailErr(t, "release the platform inhibitor", held.Release())
+	if got := reserved(); got != baseline {
+		t.Fatalf("release retained %d slots, want %d", got, baseline)
+	}
+
+	for {
+		charge, ok := controller.TryAcquire(descriptors.Transient, inhibitorSlots)
+		if !ok {
+			break
+		}
+		t.Cleanup(charge.Release)
+	}
+	calls := len(fixture.recorded())
+	if err := adapter.Availability(); !errors.Is(err, descriptors.ErrCapacity) {
+		t.Fatalf("availability at descriptor capacity = %v", err)
+	}
+	if held, err := adapter.Acquire(); held != nil || !errors.Is(err, descriptors.ErrCapacity) {
+		t.Fatalf("acquisition at descriptor capacity = %v, %v", held, err)
+	}
+	if got := len(fixture.recorded()); got != calls {
+		t.Fatalf("capacity denial sent %d login manager calls, want %d", got, calls)
 	}
 }
 
