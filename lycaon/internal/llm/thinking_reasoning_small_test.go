@@ -163,7 +163,7 @@ func TestReasoningFallbackReachesExplicitOffOnTheWire(t *testing.T) {
 			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": "ok"}}},
 		})
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	built, err := driverFactories.Build(context.Background(), "openai", providerBuild{
 		entry: CatalogEntry{
@@ -175,13 +175,15 @@ func TestReasoningFallbackReachesExplicitOffOnTheWire(t *testing.T) {
 		apiKey: "k",
 	})
 	testutil.FailErr(t, "build provider", err)
+	provider := built.(*openaicompat.Provider)
+	t.Cleanup(provider.CloseIdleConnections)
 
 	req := modelcall.CompletionRequest{
 		Model: "m",
 		Think: modelcall.ThinkHigh,
 		Tools: []tools.ToolMeta{{Name: "task"}},
 	}
-	out, err := built.(*openaicompat.Provider).Complete(context.Background(), req)
+	out, err := provider.Complete(context.Background(), req)
 	testutil.FailErr(t, "complete", err)
 	if out.Content != "ok" {
 		t.Fatalf("content = %q, want the answer from the retry", out.Content)
@@ -192,7 +194,7 @@ func TestReasoningFallbackReachesExplicitOffOnTheWire(t *testing.T) {
 
 	// Reuse the accepted reasoning setting.
 	efforts = nil
-	_, err = built.(*openaicompat.Provider).Complete(context.Background(), req)
+	_, err = provider.Complete(context.Background(), req)
 	testutil.FailErr(t, "second complete", err)
 	if len(efforts) != 1 || efforts[0] != providerprofile.OpenAIReasoningEffortOff {
 		t.Fatalf("second turn efforts = %q, want [none] from the probe cache", efforts)

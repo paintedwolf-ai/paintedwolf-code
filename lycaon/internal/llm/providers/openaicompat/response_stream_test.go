@@ -140,17 +140,24 @@ func TestOpenAIHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		Model:    "gpt-test",
 		Messages: []wire.Message{{Role: wire.MessageRoleUser, Content: "hello"}},
 	}
+	collectFailure := func(ch <-chan modelcall.StreamChunk) error {
+		_, _, err := modelcall.CollectStream(ch)
+		// The collector returns on the terminal chunk, before the producer closes its body.
+		for range ch {
+		}
+		return err
+	}
 
 	t.Run("mid-stream connection reset", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			abortResponseMidBody(t, w, "text/event-stream", "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n")
 		}))
-		defer srv.Close()
+		t.Cleanup(srv.Close)
 
 		p := newFixtureProvider(t, "fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
-		_, _, err = modelcall.CollectStream(ch)
+		err = collectFailure(ch)
 		interrupted, ok := failure.AsProviderResponseInterrupted(err)
 		if !ok || interrupted.ProviderID != "fireworks" || interrupted.Model != "gpt-test" {
 			t.Fatalf("err = %v, want ProviderResponseInterruptedError", err)
@@ -162,12 +169,12 @@ func TestOpenAIHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n"))
 		}))
-		defer srv.Close()
+		t.Cleanup(srv.Close)
 
 		p := newFixtureProvider(t, "fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
-		_, _, err = modelcall.CollectStream(ch)
+		err = collectFailure(ch)
 		interrupted, ok := failure.AsProviderResponseInterrupted(err)
 		if !ok || !errors.Is(err, io.ErrUnexpectedEOF) || interrupted.ProviderID != "fireworks" {
 			t.Fatalf("err = %v, want ProviderResponseInterruptedError wrapping unexpected EOF", err)
@@ -179,12 +186,12 @@ func TestOpenAIHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 		}))
-		defer srv.Close()
+		t.Cleanup(srv.Close)
 
 		p := newFixtureProvider(t, "fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open stream", err)
-		_, _, err = modelcall.CollectStream(ch)
+		err = collectFailure(ch)
 		empty, ok := failure.AsProviderEmptyCompletion(err)
 		if !ok || !empty.Retryable || empty.ProviderID != "fireworks" {
 			t.Fatalf("err = %v, want retryable ProviderEmptyCompletionError", err)
@@ -195,7 +202,7 @@ func TestOpenAIHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			abortResponseMidBody(t, w, "application/json", `{"choices":[{"message":{"content":"half`)
 		}))
-		defer srv.Close()
+		t.Cleanup(srv.Close)
 
 		p := newFixtureProvider(t, "fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
 		_, err := p.Complete(t.Context(), req)
@@ -209,12 +216,12 @@ func TestOpenAIHTTPServerInterruptedAndEmptyResponses(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			abortResponseMidBody(t, w, "application/json", `{"choices":[{"message":{"content":"half`)
 		}))
-		defer srv.Close()
+		t.Cleanup(srv.Close)
 
 		p := newFixtureProvider(t, "fireworks", srv.URL, "key", []modelinfo.Entry{{ID: "gpt-test"}})
 		ch, err := p.Stream(t.Context(), req)
 		testutil.FailErr(t, "open json fallback stream", err)
-		_, _, err = modelcall.CollectStream(ch)
+		err = collectFailure(ch)
 		interrupted, ok := failure.AsProviderResponseInterrupted(err)
 		if !ok || interrupted.ProviderID != "fireworks" || interrupted.Model != "gpt-test" {
 			t.Fatalf("err = %v, want ProviderResponseInterruptedError", err)
