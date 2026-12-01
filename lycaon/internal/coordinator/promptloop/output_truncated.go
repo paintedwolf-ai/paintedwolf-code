@@ -102,6 +102,7 @@ func truncatedCompletionFault(
 	}
 	l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, completion)
 	truncated := modelcall.NewOutputTruncatedError(providerID, model, completion.FinishReason, completion.Usage, req.MaxTokens, l.modelEntryForTurn(ctx, providerID, model), completion.ToolCalls)
+	truncated.CallID = llmCallID
 	if len(completion.ToolCalls) > 0 && !truncated.ToolCallTruncated {
 		// Some services finalize an open argument as a parsed call on a length stop.
 		// There is no wire proof of its closure or of which call was incomplete.

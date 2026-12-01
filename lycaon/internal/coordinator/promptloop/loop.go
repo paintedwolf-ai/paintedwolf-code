@@ -135,6 +135,10 @@ loop:
 		if err != nil {
 			return nil, err
 		}
+		if sentBeforeCall && st.output.portable != nil {
+			// A new human instruction supersedes the pending model-authored plan.
+			st.output.portable = nil
+		}
 		if err := l.Inbox.takePolicyFeedback(ctx, id, st); err != nil {
 			return nil, err
 		}

@@ -260,7 +260,9 @@ func interruptUnpublishedAttempts(ctx context.Context, q *db.Queries, sessionID,
 	}
 	for _, r := range rows {
 		reason := "Turn interrupted; the model output outcome is unconfirmed."
-		if r.ProviderCompleted != 0 {
+		if r.RecoveryClaimed != 0 {
+			reason = "The host stopped during a reserved tool recovery. Check saved results before continuing."
+		} else if r.ProviderCompleted != 0 {
 			reason = "The provider completed, but its output was not durably published."
 		}
 		n, err := q.InterruptUnpublishedAttempt(ctx, db.InterruptUnpublishedAttemptParams{Reason: reason, Stamp: stamp, AttemptID: r.AttemptID, TurnID: r.TurnID})

@@ -276,6 +276,8 @@ func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID s
 
 const listUnpublishedTurnAttempts = `-- name: ListUnpublishedTurnAttempts :many
 SELECT t.id AS turn_id, a.id AS attempt_id,
+       CASE WHEN json_extract(NULLIF(t.result_json, ''), '$.portable_recovery_call') IS NOT NULL
+            THEN 1 ELSE 0 END AS recovery_claimed,
        CASE WHEN json_extract(a.checkpoint_json, '$.provider_completed_attempt_id') = a.id
                  AND length(json_extract(a.checkpoint_json, '$.provider_completed_output_id')) > 0
             THEN 1 ELSE 0 END AS provider_completed
@@ -297,6 +299,7 @@ WHERE (?1 = '' OR t.session_id = ?1)
 type ListUnpublishedTurnAttemptsRow struct {
 	TurnID            string `json:"turn_id"`
 	AttemptID         string `json:"attempt_id"`
+	RecoveryClaimed   int64  `json:"recovery_claimed"`
 	ProviderCompleted int64  `json:"provider_completed"`
 }
 
@@ -310,7 +313,12 @@ func (q *Queries) ListUnpublishedTurnAttempts(ctx context.Context, sessionFilter
 	var items []ListUnpublishedTurnAttemptsRow
 	for rows.Next() {
 		var i ListUnpublishedTurnAttemptsRow
-		if err := rows.Scan(&i.TurnID, &i.AttemptID, &i.ProviderCompleted); err != nil {
+		if err := rows.Scan(
+			&i.TurnID,
+			&i.AttemptID,
+			&i.RecoveryClaimed,
+			&i.ProviderCompleted,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
