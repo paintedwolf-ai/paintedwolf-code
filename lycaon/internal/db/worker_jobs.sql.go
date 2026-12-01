@@ -2293,6 +2293,21 @@ func (q *Queries) SuspendWorkerJobForDecision(ctx context.Context, arg SuspendWo
 	return result.RowsAffected()
 }
 
+const workerJobHasParentSession = `-- name: WorkerJobHasParentSession :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_jobs job
+    JOIN sessions parent ON parent.id = job.parent_session_id
+    WHERE job.id = ?1
+)
+`
+
+func (q *Queries) WorkerJobHasParentSession(ctx context.Context, jobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, workerJobHasParentSession, jobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const workerPrerequisiteStates = `-- name: WorkerPrerequisiteStates :many
 SELECT dependency.prerequisite_id AS id, upstream.status, upstream.scope_json, upstream.result_json, upstream.merge_status
 FROM worker_prerequisites dependency

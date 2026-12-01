@@ -23,6 +23,13 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
 FROM worker_jobs
 WHERE id = ?;
 
+-- name: WorkerJobHasParentSession :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_jobs job
+    JOIN sessions parent ON parent.id = job.parent_session_id
+    WHERE job.id = sqlc.arg(job_id)
+);
+
 -- name: GetWorkerJobBySourceToolCall :one
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
        execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,

@@ -165,11 +165,11 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	q := s.queries.WithTx(tx)
 	completedAt := timelayout.Format(time.Now().UTC())
 	var resultJSON sql.NullString
-	var hasOwner bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM worker_jobs w JOIN sessions s ON s.id=w.parent_session_id WHERE w.id=?)`, claimed.ID).Scan(&hasOwner); err != nil {
+	ownerExists, err := q.WorkerJobHasParentSession(ctx, claimed.ID)
+	if err != nil {
 		return false, err
 	}
-	if hasOwner {
+	if ownerExists != 0 {
 		partial, err := failedAttemptResult(ctx, q, claimed.ID)
 		if err != nil {
 			return false, err
