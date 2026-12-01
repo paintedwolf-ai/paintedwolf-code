@@ -75,12 +75,12 @@ describe("applyTextScale", () => {
 
 describe("setupAccessibilityTextSize", () => {
   afterEach(() => {
+    resetTextScaleForTests();
     document.documentElement.style.removeProperty("--den-text-scale");
     invokeMock.mockReset();
     listenMock.mockReset();
     isTauriRuntimeMock.mockReset();
     isTauriRuntimeMock.mockReturnValue(false);
-    vi.resetModules();
   });
 
   it("no-ops outside Tauri runtime", async () => {
