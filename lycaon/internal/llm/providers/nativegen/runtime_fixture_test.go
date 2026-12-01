@@ -42,14 +42,7 @@ func fixtureCommonPrefix(a, b []uint32) int {
 
 func runtimeFixture() {
 	if len(os.Args) > 1 && os.Args[1] == "--measure-only" {
-		if marker := os.Getenv("PW_NATIVEGEN_MEASUREMENT_GATE"); marker != "" {
-			waitForMeasurementRelease(marker)
-		}
-		var render renderRequest
-		if json.NewDecoder(os.Stdin).Decode(&render) != nil {
-			os.Exit(4)
-		}
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"input_tokens": 3, "prompt_tokens": []uint32{2, 7, 8}, "checkpoint_tokens": 1})
+		runtimeFixtureMeasure()
 		return
 	}
 	artifact := ""
@@ -206,6 +199,17 @@ func runtimeFixture() {
 			return
 		}
 	}
+}
+
+func runtimeFixtureMeasure() {
+	if marker := os.Getenv("PW_NATIVEGEN_MEASUREMENT_GATE"); marker != "" {
+		waitForMeasurementRelease(marker)
+	}
+	var render renderRequest
+	if json.NewDecoder(os.Stdin).Decode(&render) != nil {
+		os.Exit(4)
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"input_tokens": 3, "prompt_tokens": []uint32{2, 7, 8}, "checkpoint_tokens": 1})
 }
 
 func runtimeFixtureProgress(active beginRequest, method string, generated, reused int) (map[string]any, int, bool) {
