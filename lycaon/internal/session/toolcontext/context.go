@@ -15,6 +15,9 @@ import (
 )
 
 func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine) (tools.ToolContext, error) {
+	if err := m.profiles.CheckProjectCatalog(ctx, sess); err != nil {
+		return tools.ToolContext{}, err
+	}
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "",
 		SessionID: "",
 		Agent:     profileID}, Source: tools.InvocationSource{ActiveRootID: "",
