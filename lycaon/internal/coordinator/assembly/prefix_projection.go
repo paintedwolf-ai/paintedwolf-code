@@ -58,6 +58,8 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	turn := &TurnAssemblyScratch{}
 	coordinator := surface.IsCoordinatorSession(sess) && !sess.IsWorkerChild()
 	if coordinator {
+		profile, _ := prompt.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+		turn.SurfaceID = profile.SurfaceID
 		frame.Roster = prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
 	}
 	rendered, err := prompt.renderSystemPrefix(ctx, sess, frame, history, turn, deps.ModelVision)
@@ -81,7 +83,5 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	// Pending scan guidance is delivered only by a real turn.
 	out = llm.AppendHostSecretRedactionNotice(append(out, messages...))
 	markPromptCacheBreakpoints(out, standing, len(out)-1)
-	// The known prefix projects before a turn pins its surface, so it uses the
-	// same unpinned-surface audience the completion path starts from.
-	return transcript.ProjectFor(contentAudience(sess, ""), deduplicateProjectGuidance(out)), nil
+	return transcript.ProjectFor(contentAudience(sess, turn.SurfaceID), deduplicateProjectGuidance(out)), nil
 }

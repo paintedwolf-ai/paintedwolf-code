@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"reflect"
 	"testing"
 
@@ -21,6 +22,7 @@ func TestKnownPrefixMatchesCompletionBeforeDynamicContext(t *testing.T) {
 	known, err := engine.BuildKnownPrefix(t.Context(), sess, history, frame)
 	testutil.FailErr(t, "project known prefix", err)
 	engine.BeginPromptTurn(sess.ID)
+	engine.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, history).SurfaceID)
 	full, err := engine.BuildCompletionMessages(t.Context(), sess, history, &frame)
 	testutil.FailErr(t, "assemble completion", err)
 	if len(known) < 3 || len(full) < len(known) || !reflect.DeepEqual(known, full[:len(known)]) {
@@ -112,6 +114,7 @@ func TestKnownPrefixMatchesCompletionWithRootPolicyEnabled(t *testing.T) {
 	known, err := engine.BuildKnownPrefix(t.Context(), sess, history, frame)
 	testutil.FailErr(t, "project known prefix", err)
 	engine.BeginPromptTurn(sess.ID)
+	engine.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, history).SurfaceID)
 	full, err := engine.BuildCompletionMessages(t.Context(), sess, history, &frame)
 	testutil.FailErr(t, "assemble completion", err)
 

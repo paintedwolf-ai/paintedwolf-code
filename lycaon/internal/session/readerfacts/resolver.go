@@ -164,7 +164,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		IsRepo:                isRepo,
 	}
 	// A child the spawn has not created yet has no scratch folder.
-	if strings.TrimSpace(sess.ID) != "" {
+	if !sess.IsWorkerChild() || strings.TrimSpace(sess.ID) != "" {
 		obs.SessionScratchDir = src.ToolContext.ScratchDir(ctx, sess)
 	}
 	if !sess.IsWorkerChild() {
