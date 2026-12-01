@@ -7,12 +7,12 @@ import {
   type TranscriptUnloadedOrds,
 } from "../history/transcript-runway.ts";
 import {
-  createVirtualizer,
   type Range,
   type VirtualItem,
   type Virtualizer,
   type VirtualizerOptions,
-} from "@tanstack/solid-virtual";
+} from "@tanstack/virtual-core";
+import { createElementVirtualizer } from "../../../layout/element-virtualizer.ts";
 import { batch, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { observeSharedContentBox } from "../../../layout/shared-resize-observer.ts";
 import { bufferedVirtualRange } from "../../../layout/virtual-runway.ts";
@@ -588,7 +588,7 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
     const keys = itemKeys();
     return (index: number) => keys[index] ?? index;
   });
-  const virtualizer = createVirtualizer({
+  const virtualizer = createElementVirtualizer({
     get count() {
       return opts.items().length;
     },

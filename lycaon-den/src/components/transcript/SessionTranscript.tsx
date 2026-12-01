@@ -34,7 +34,7 @@ import {
   transcriptUnmountedSpace,
 } from "../../chat/transcript/layout/transcript-virtualizer.ts";
 import { isTranscriptTimeItem } from "../../chat/transcript/presentation/transcript-time-rows.ts";
-import type { VirtualItem } from "@tanstack/solid-virtual";
+import type { VirtualItem } from "@tanstack/virtual-core";
 import { useTranscriptViewport } from "../../chat/stream/transcript-viewport.tsx";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
 import {

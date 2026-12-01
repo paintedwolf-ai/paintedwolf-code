@@ -432,7 +432,9 @@
   flex-direction: column;
   min-width: 0;
 }
-.project-context-zone__row--sorting {
+.project-context-zone__row--sorting:not(.project-context-zone__row--dragging)
+  > .project-context-zone__row-main {
+  transform: translateY(var(--context-reorder-offset));
   transition: transform 150ms var(--den-ease);
 }
 .project-context-zone__row-main {
@@ -441,11 +443,9 @@
   gap: 2px;
   min-width: 0;
 }
-.project-context-zone__row--dragging {
+.project-context-zone__row--dragging > .project-context-zone__row-main {
   opacity: 0.55;
   z-index: 1;
-  transition: none;
-  position: relative;
 }
 .project-context-zone__grip {
   flex-shrink: 0;
