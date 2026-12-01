@@ -1,6 +1,5 @@
 description: >-
-  Manage progress rows by ID (replace, add, update, remove) and acknowledge
-  settled worker handles (acknowledge_results).
+  Edit progress rows by ID and acknowledge settled worker results.
 schema:
   type: object
   minProperties: 1
@@ -13,27 +12,27 @@ schema:
       required: [artifact, predicate]
       properties:
         artifact:
-          description: Subject of the check.
+          description: Artifact to verify.
           type: object
           additionalProperties: false
           required: [kind, identity, version]
           properties:
-            kind: {type: string, enum: [file, source_tree, deployment], description: Subject kind.}
-            identity: {type: string, minLength: 1, maxLength: 512, description: Stable subject identity.}
-            version: {type: string, minLength: 1, maxLength: 128, description: Exact subject version.}
+            kind: {type: string, enum: [file, source_tree, deployment], description: Artifact kind.}
+            identity: {type: string, minLength: 1, maxLength: 512, description: Stable artifact ID.}
+            version: {type: string, minLength: 1, maxLength: 128, description: Exact artifact version.}
         predicate:
-          description: Evidence required to pass.
+          description: Passing condition.
           type: object
           additionalProperties: false
           required: [kind]
           properties:
             kind: {type: string, enum: [page_count, transition, suite, exit_status], description: Check kind.}
-            checker: {type: string, maxLength: 512, description: Command declared before verification.}
-            action_selector: {type: string, maxLength: 512, description: Browser action to perform.}
-            selector: {type: string, maxLength: 512, description: Exact result to inspect.}
+            checker: {type: string, maxLength: 512, description: Predeclared command.}
+            action_selector: {type: string, maxLength: 512, description: Browser action.}
+            selector: {type: string, maxLength: 512, description: Exact result selector.}
             expected: {type: string, maxLength: 512, description: Expected result.}
-            minimum: {type: integer, minimum: 1, description: Lowest accepted page count.}
-            maximum: {type: integer, minimum: 1, description: Highest accepted page count.}
+            minimum: {type: integer, minimum: 1, description: Minimum accepted pages.}
+            maximum: {type: integer, minimum: 1, description: Maximum accepted pages.}
     replace:
       type: array
       minItems: 1
@@ -97,7 +96,7 @@ schema:
           state:
             type: string
             enum: [pending, done, na, optional]
-            description: Updated deliverable state. Verification is recorded separately.
+            description: Row state. Record verification separately.
           label:
             type: string
             minLength: 1
