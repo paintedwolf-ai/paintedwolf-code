@@ -10,6 +10,32 @@ import (
 	"time"
 )
 
+func TestClassNamesMatchCapacityDiagnostics(t *testing.T) {
+	cases := []struct {
+		kind Class
+		name string
+	}{
+		{Backing, "backing"},
+		{Scan, "scan"},
+		{Watch, "watch"},
+		{Socket, "socket"},
+		{Control, "control"},
+		{Critical, "critical"},
+		{Catalog, "catalog"},
+		{Child, "child"},
+		{Transient, "transient"},
+		{Outbound, "outbound"},
+		{Primary, "primary"},
+		{classCount, "unknown"},
+		{Class(255), "unknown"},
+	}
+	for _, tc := range cases {
+		if got := tc.kind.String(); got != tc.name {
+			t.Errorf("class %d string = %q, want %q", tc.kind, got, tc.name)
+		}
+	}
+}
+
 func TestReservationsAndNativeSlots(t *testing.T) {
 	clock := time.Now()
 	obs := Observation{limit: 128, Available: true, Count: 13, ids: map[uintptr]struct{}{}}
