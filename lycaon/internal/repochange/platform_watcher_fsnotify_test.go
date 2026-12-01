@@ -17,7 +17,7 @@ import (
 
 func subscribeForTest(t *testing.T, m *fsnotifyMux) *fsnotifyPlatformWatcher {
 	t.Helper()
-	w, err := m.subscribe(newBackendStream)
+	w, err := m.subscribe()
 	testutil.FailErr(t, "subscribe", err)
 	t.Cleanup(func() { _ = w.Close() })
 	return w
@@ -58,27 +58,6 @@ func TestWatchAdmissionRecoversAfterDescriptorCapacityReturns(t *testing.T) {
 	}
 }
 
-func TestStreamOpenFailureReturnsItsDescriptorReservation(t *testing.T) {
-	m := &fsnotifyMux{}
-	controller := descriptors.Process()
-	before := controller.Snapshot().ByClass[descriptors.Watch]
-	openErr := errors.New("watch stream could not start")
-	watcher, err := m.subscribe(func() (backendStream, error) {
-		if got := controller.Snapshot().ByClass[descriptors.Watch]; got != before+4 {
-			t.Errorf("reservation during open = %d, want %d", got, before+4)
-		}
-		return nil, openErr
-	})
-	if watcher != nil || !errors.Is(err, openErr) {
-		t.Fatalf("subscribe returned watcher %v and error %v, want open failure", watcher, err)
-	}
-	if got := controller.Snapshot().ByClass[descriptors.Watch]; got != before {
-		t.Fatalf("reservation after failed open = %d, want %d", got, before)
-	}
-	root := subscribeForTest(t, m)
-	testutil.FailErr(t, "subscribe to real stream after failed open", root.Add(t.TempDir()))
-}
-
 // awaitEventNamed drains w until an event names want.
 func awaitEventNamed(t *testing.T, w *fsnotifyPlatformWatcher, want string) {
 	t.Helper()
@@ -114,8 +93,14 @@ func awaitNoEventNamed(t *testing.T, w *fsnotifyPlatformWatcher, unwanted string
 func TestRootsShareOneStreamAndKeepTheirOwnRegistrations(t *testing.T) {
 	m := &fsnotifyMux{}
 	dir := t.TempDir()
+	controller := descriptors.Process()
+	watchLease := func() int { return controller.Snapshot().ByClass[descriptors.Watch] }
+	baseline := watchLease()
 	first := subscribeForTest(t, m)
 	second := subscribeForTest(t, m)
+	if got := watchLease(); got != baseline+4 {
+		t.Fatalf("watch descriptors for two roots = %d, want %d", got, baseline+4)
+	}
 	stream := m.fw
 	testutil.FailErr(t, "first add", first.Add(dir))
 	testutil.FailErr(t, "second add", second.Add(dir))
@@ -144,6 +129,9 @@ func TestRootsShareOneStreamAndKeepTheirOwnRegistrations(t *testing.T) {
 	if m.fw != stream {
 		t.Fatal("closing one root replaced the shared stream")
 	}
+	if got := watchLease(); got != baseline+4 {
+		t.Fatalf("watch descriptors after first close = %d, want %d", got, baseline+4)
+	}
 	testutil.FailErr(t, "write three", os.WriteFile(filepath.Join(dir, "three"), nil, 0o644))
 	awaitEventNamed(t, second, filepath.Join(dir, "three"))
 
@@ -156,6 +144,9 @@ func TestRootsShareOneStreamAndKeepTheirOwnRegistrations(t *testing.T) {
 		t.Fatal("a root after the last close did not open a fresh stream")
 	}
 	testutil.FailErr(t, "close fresh root", again.Close())
+	if got := watchLease(); got != baseline {
+		t.Fatalf("watch descriptors after all roots close = %d, want %d", got, baseline)
+	}
 }
 
 // Closing a root returns its registrations to the stream, so a directory only
