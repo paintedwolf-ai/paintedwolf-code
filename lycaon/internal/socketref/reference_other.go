@@ -12,7 +12,7 @@ func implicitBindingMode() Enforcement { return NoRealization }
 
 func ControlPlanePathPattern() string { return "" }
 
-func Open(string) (*Reference, error) { return nil, ErrUnsupported }
+func openNative(string) (*Reference, error) { return nil, ErrUnsupported }
 
 func newReferenceEndpoint(*Reference, string) (serviceEndpoint, error) { return nil, ErrUnsupported }
 

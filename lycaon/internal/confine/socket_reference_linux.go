@@ -4,6 +4,7 @@ package confine
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"os"
 	"path/filepath"
 
@@ -70,8 +71,17 @@ func sessionSocketRoot(c Confinement) string {
 
 func socketCommandFiles(c Confinement) ([]*os.File, func(), error) {
 	grants := c.SocketGrants
+	var duplicateCharge *descriptors.Lease
+	if len(grants) > 0 {
+		var ok bool
+		duplicateCharge, ok = descriptors.Process().TryAcquire(descriptors.Transient, len(grants))
+		if !ok {
+			return nil, func() {}, descriptors.ErrCapacity
+		}
+	}
 	files := make([]*os.File, 0, len(grants))
 	closeFiles := func() {
+		defer duplicateCharge.Release()
 		for _, file := range files {
 			_ = file.Close()
 		}

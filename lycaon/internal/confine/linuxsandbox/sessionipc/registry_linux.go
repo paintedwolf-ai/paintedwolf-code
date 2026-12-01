@@ -3,6 +3,7 @@ package sessionipc
 
 import (
 	"encoding/binary"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"net"
 	"os"
 	"sync"
@@ -48,6 +49,18 @@ func (r *Registry) Channel(chat ChatScope, root string) (*os.File, error) {
 	if chat.ProjectID == "" || chat.ChatID == "" {
 		return nil, unix.EINVAL
 	}
+	// The socket pair, retained directory, net.FileConn duplication and two
+	// received rights belong to this launch, through the final serve cleanup.
+	charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, 6)
+	if !ok {
+		return nil, descriptors.ErrCapacity
+	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			charge.Release()
+		}
+	}()
 	dir, err := unix.Openat2(unix.AT_FDCWD, root, &unix.OpenHow{
 		Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS,
 	})
@@ -72,7 +85,9 @@ func (r *Registry) Channel(chat ChatScope, root string) (*os.File, error) {
 		_ = unix.Close(pair[1])
 		return nil, err
 	}
+	transferred = true
 	go func() {
+		defer charge.Release()
 		defer func() { _ = unix.Close(dir) }()
 		defer func() { _ = channel.Close() }()
 		r.serve(channel.(*net.UnixConn), sessionKey{chat: chat, root: rootID})
@@ -154,12 +169,14 @@ type group struct {
 	reservations int
 }
 type launch struct {
+	charge   *descriptors.Lease
 	pins     map[object]int
 	reserved bool
 }
 type endpoint struct {
-	fd    int
-	owner *launch
+	charge *descriptors.Lease
+	fd     int
+	owner  *launch
 }
 
 func (r *Registry) reserve(session sessionKey, owner *launch) unix.Errno {
@@ -182,6 +199,11 @@ func (r *Registry) reserve(session sessionKey, owner *launch) unix.Errno {
 			return unix.ENOSPC
 		}
 	}
+	charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, 1)
+	if !ok {
+		return unix.ENOSPC
+	}
+	owner.charge = charge
 	g.reservations++
 	owner.reserved = true
 	return 0
@@ -191,6 +213,7 @@ func (g *group) prune() {
 	for id, e := range g.pins {
 		var stat unix.Stat_t
 		if unix.Fstat(e.fd, &stat) == nil && stat.Nlink == 0 {
+			defer e.charge.Release()
 			delete(e.owner.pins, id)
 			delete(g.pins, id)
 			_ = unix.Close(e.fd)
@@ -203,6 +226,8 @@ func (r *Registry) cancel(session sessionKey, owner *launch) {
 	defer r.mu.Unlock()
 	if owner.reserved {
 		r.groups[session].reservations--
+		owner.charge.Release()
+		owner.charge = nil
 		owner.reserved = false
 	}
 }
@@ -226,7 +251,8 @@ func (r *Registry) retain(session sessionKey, owner *launch, fd int) unix.Errno 
 	}
 	g.reservations--
 	owner.reserved = false
-	g.pins[id] = endpoint{fd: fd, owner: owner}
+	g.pins[id] = endpoint{fd: fd, owner: owner, charge: owner.charge}
+	owner.charge = nil
 	owner.pins[id] = fd
 	return 0
 }
@@ -240,8 +266,10 @@ func (r *Registry) release(session sessionKey, owner *launch) {
 	}
 	if owner.reserved {
 		g.reservations--
+		owner.charge.Release()
 	}
 	for id, fd := range owner.pins {
+		defer g.pins[id].charge.Release()
 		delete(g.pins, id)
 		_ = unix.Close(fd)
 	}

@@ -2,6 +2,7 @@ package sshproxy
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"io"
 	"net"
 	"os"
@@ -69,7 +70,7 @@ type ServeOptions struct {
 // Service mediates SSH TCP streams for one launched Git invocation over a private Unix socket.
 type Service struct {
 	cancel    context.CancelFunc
-	listener  *net.UnixListener
+	listener  *descriptors.UnixListener
 	directory string
 	binding   *githelper.Binding
 	dial      DialFunc
@@ -256,10 +257,10 @@ func (s *Service) accept(ctx context.Context) {
 		}
 		if !admitted {
 			s.wg.Add(1)
-			go func(c *net.UnixConn) {
+			go func(c *descriptors.UnixConn) {
 				defer s.wg.Done()
 				defer s.untrackConn(c, false)
-				_ = writeReply(c, ReplyServiceBusy)
+				_ = writeReply(c.UnixConn, ReplyServiceBusy)
 				_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
 				var discard [headerBytes + MaxHostBytes]byte
 				_, _ = c.Read(discard[:])
@@ -268,16 +269,16 @@ func (s *Service) accept(ctx context.Context) {
 			continue
 		}
 		s.wg.Add(1)
-		go func(c *net.UnixConn) {
+		go func(c *descriptors.UnixConn) {
 			defer s.wg.Done()
 			defer s.untrackConn(c, true)
 			defer func() { _ = c.Close() }()
-			s.handle(ctx, c)
+			s.handle(ctx, c.UnixConn)
 		}(conn)
 	}
 }
 
-func (s *Service) admitConn(conn *net.UnixConn) (admitted, closed bool) {
+func (s *Service) admitConn(conn io.Closer) (admitted, closed bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
