@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -53,9 +54,7 @@ func TestPublishedNoChangeWindowSurvivesSettlementAndRestart(t *testing.T) {
 	var path string
 	testutil.FailErr(t, "locate database", f.Database.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path))
 	testutil.FailErr(t, "close database", f.Database.Close())
-	reopened, err := db.Open(path)
-	testutil.FailErr(t, "restart database", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close reopened database", reopened.Close()) })
+	reopened := testdbfixture.OpenPath(t, path)
 	fresh := sourceledger.New(reopened, t.TempDir(), sourceledger.Timing{})
 	testutil.FailErr(t, "recover settled windows", fresh.Commands.RecoverInterruptedWindows(ctx))
 	chat := store.NewSQL(reopened)

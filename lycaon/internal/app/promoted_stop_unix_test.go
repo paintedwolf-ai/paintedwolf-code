@@ -20,13 +20,13 @@ import (
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -108,9 +108,7 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 	}
 	var filename string
 	testutil.FailErr(t, "locate disposable database", f.Database.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&filename))
-	reopened, err := db.Open(filename)
-	testutil.FailErr(t, "reopen database", err)
-	defer reopened.Close()
+	reopened := testdbfixture.OpenPath(t, filename)
 	view, err := watch.NewStore(reopened, nil).Inspect(ctx, owner, running.WatchHandle)
 	testutil.FailErr(t, "reopened watch", err)
 	var state, leaseStatus string

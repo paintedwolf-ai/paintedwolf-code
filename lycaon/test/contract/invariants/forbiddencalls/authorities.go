@@ -185,15 +185,12 @@ func bodyDecidesLoopback(body *ast.BlockStmt) bool {
 // confinementProducers name every file that builds a confinement, with the
 // provenance of its roots.
 var confinementProducers = []invariants.Exemption{
-	{Key: "internal/tools/native/command/program_external.go", Reason: "programEnvironment: DefaultConfinement from ActionConfineInputsForContext; host-derived roots and grants for the shared launch environment"},
 	{Key: "internal/tools/native/command/command_exec.go", Reason: "commandConfineRoots(tctx, extraWriteRoots): host-selected root, attached roots and the approved chat write-root overlay"},
 	{Key: "internal/tools/native/terminal/session_open.go", Reason: "tools.ConfineRootsForAction(tctx): host provenance only"},
 	{Key: "internal/tools/safecmd/safecmd.go", Reason: "Confine(roots) wrapper; callers supply session roots"},
 	{Key: "internal/mcp/connector.go", Reason: "stdioConfinement(roots): server spawn roots from the session, never from tool arguments"},
 	{Key: "internal/scan/bundled_confinement.go", Reason: "bundled OpenGrep: project read-only plus the exact host output root, network denied, mandatory application"},
 	{Key: "internal/confine/confine.go", Reason: "DefaultConfinement and the profile builders themselves"},
-	{Key: "internal/hitl/contained.go", Reason: "ContainedForRequest projection: reads the same union the executor applies"},
-	{Key: "internal/toolexecution/command_operand_expansion.go", Reason: "globReadable(confReq): read boundaries before a grant, for glob expansion"},
 	{Key: "internal/documentcore/process.go", Reason: "native document core: only its own scratch root, network denied, mandatory application"},
 	{Key: "internal/visualscreen/ocr_tesseract.go", Reason: "bundled OCR engine: only its own per-image scratch root, network denied, mandatory application"},
 	{Key: "internal/layeredfs/adapter/viewconfine/viewconfine.go", Reason: "workerBox(view roots): a worker's shape, to prove denial; host-derived roots only, network denied"},
