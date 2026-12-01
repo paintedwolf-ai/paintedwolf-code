@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -60,9 +61,7 @@ func TestRoutingSharesDeliveredRetryBudget(t *testing.T) {
 					for range stream {
 					}
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				testutil.FailErr(t, "open provider with the shared delivery budget", err)
 				return
 			}
 			e, ok := failure.AsProviderSilent(err)
