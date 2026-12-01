@@ -169,7 +169,12 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 	if waitErr != nil {
 		err = waitErr
 	}
-	return e.outcome(root), err
+	outcome := e.outcome(root)
+	if err != nil && outcome.Stop == nil {
+		failure := failedEntry(ports.Invocation, err)
+		outcome.Status, outcome.Stop = failure.Status, failure.Stop
+	}
+	return outcome, err
 }
 
 func (p EvaluationPorts) validate(plan commandsurface.ProgramSnapshot) error {

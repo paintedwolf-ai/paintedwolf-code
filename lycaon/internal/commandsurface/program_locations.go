@@ -40,6 +40,9 @@ func ExecutionLocations(statements []Statement) []SyntaxLocation {
 		for _, redirect := range s.Redirects {
 			out = append(out, redirect.SyntaxLocation)
 			words([]DeferredWord{redirect.Target})
+			if redirect.HereDocument != nil {
+				parts(redirect.HereDocument.Parts)
+			}
 		}
 		switch node := s.Command.(type) {
 		case SimpleCommand:
