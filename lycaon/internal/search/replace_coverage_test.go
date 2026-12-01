@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -29,8 +28,8 @@ func TestReplacePreviewWaitsForRefreshOfReadableGeneration(t *testing.T) {
 	req := ReplacePreviewRequest{Query: TextExpr{Text: "old"}, Replacement: "new", Roots: []CodeRoot{root}}
 	_, err := awaitReplacePreview(t.Context(), catalog, req)
 	testutil.FailErr(t, "settle original discovery", err)
-	release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
-	testutil.FailErr(t, "hold refresh metadata", err)
+	release, err := holdSearchDirectoryLane(t.Context(), root.Path)
+	testutil.FailErr(t, "hold refresh directory reads", err)
 	defer release()
 	testutil.FailErr(t, "write late match", os.WriteFile(filepath.Join(root.Path, "late.txt"), []byte("old"), 0600))
 	catalog.InvalidateRoot(root.Path, "late.txt")
@@ -73,7 +72,7 @@ func TestReplacePreviewCancellationDoesNotCancelSharedDiscovery(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	root := CodeRoot{ProjectID: "p", RootID: "r", Path: t.TempDir()}
 	testutil.FailErr(t, "write match", os.WriteFile(filepath.Join(root.Path, "match.txt"), []byte("old"), 0600))
-	release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
+	release, err := holdSearchDirectoryLane(t.Context(), root.Path)
 	testutil.FailErr(t, "hold shared discovery", err)
 	defer release()
 	req := ReplacePreviewRequest{Query: TextExpr{Text: "old"}, Replacement: "new", Roots: []CodeRoot{root}}
@@ -146,8 +145,8 @@ func TestReplacePreviewPreparesWithoutPublishingPartialFiles(t *testing.T) {
 	testutil.FailErr(t, "write match", os.WriteFile(filepath.Join(root, "match.txt"), []byte("old"), 0600))
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-	release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{Lane: root, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
-	testutil.FailErr(t, "hold metadata preparation", err)
+	release, err := holdSearchDirectoryLane(t.Context(), root)
+	testutil.FailErr(t, "hold directory preparation", err)
 	req := ReplacePreviewRequest{Query: TextExpr{Text: "old"}, Replacement: "new", Roots: []CodeRoot{{ProjectID: "p", RootID: "r", Path: root}}}
 	result, err := previewReplace(t.Context(), catalog, req)
 	release()
