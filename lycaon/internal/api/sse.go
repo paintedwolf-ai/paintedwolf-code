@@ -76,6 +76,12 @@ func (s *Conversation) replayStream(w http.ResponseWriter, r *http.Request, flus
 		}
 		return
 	}
+	if msg.Role == wire.MessageRoleAssistant && msg.Origin == wire.MessageOriginHost {
+		if writePromptChunk(w, flusher, wire.PromptStreamChunk{Token: content, Reset: true}) {
+			writePromptChunk(w, flusher, wire.PromptStreamChunk{Done: true})
+		}
+		return
+	}
 	tokens, found := s.sessions.Runner.Transcript.Streams.Tokens(messageID)
 	if !found {
 		if cached, cachedOK := s.sessions.Runner.Transcript.Streams.Content(messageID); cachedOK && cached != "" {
@@ -120,9 +126,10 @@ func (s *Conversation) followLiveStream(r *http.Request, w http.ResponseWriter, 
 				return
 			}
 			chunk := wire.PromptStreamChunk{
-				Token:     frame.Content,
-				Reset:     true,
-				ToolCalls: frame.ToolCalls,
+				ComposingTokens: frame.ComposingTokens,
+				Token:           frame.Content,
+				Reset:           true,
+				ToolCalls:       frame.ToolCalls,
 			}
 			if !writePromptChunk(w, flusher, chunk) {
 				return

@@ -1,3 +1,4 @@
+import { composingStepLabel } from "../transcript/projection/generating-tokens.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { describe, expect, it } from "vitest";
 import {
@@ -213,4 +214,14 @@ describe("session-live-stream", () => {
 
     expect(bodyCancelled).toBe(true);
   });
+});
+
+it("resumes composing progress without publishing source or a running tool", () => {
+  const msg = { role: "assistant", content: "", status: "streaming" } as Message;
+  const resumed = applyLiveStreamChunkToMessage(msg, { reset: true, token: "", composing_tokens: 1056 });
+  expect(composingStepLabel([resumed])).toBe(`Writing a step · ${(1056).toLocaleString()} tokens`);
+  expect(resumed.content).toBe("");
+  expect(resumed.tool_calls).toBeUndefined();
+  expect(composingStepLabel([applyLiveStreamChunkToMessage(resumed, { done: true })])).toBeUndefined();
+  expect(composingStepLabel([applyLiveStreamChunkToMessage(resumed, { reset: true })])).toBeUndefined();
 });

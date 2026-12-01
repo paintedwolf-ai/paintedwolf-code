@@ -314,7 +314,7 @@ func TestSecondLengthTruncationEndsTurnWithTypedOutcomeAndVisibleNotice(t *testi
 	if !result.OutputTruncated.LowOutputCeiling || result.OutputTruncated.ConfiguredMaxTokens != 8192 || result.OutputTruncated.ProviderMaxTokens != 64000 {
 		t.Fatalf("unexpected ceiling metadata on OutputTruncated: %+v", result.OutputTruncated)
 	}
-	if result.LastAssistantContent != "I couldn’t finish that step. Nothing from that attempt ran." || result.OutputTruncated.Notice != result.LastAssistantContent {
+	if result.LastAssistantContent != "I couldn’t confirm the result of that step." || result.OutputTruncated.Notice != result.LastAssistantContent {
 		t.Fatalf("visible terminal notice missing expected details: %q", result.LastAssistantContent)
 	}
 
@@ -423,7 +423,7 @@ func (s *truncatedTextClient) Stream(_ context.Context, req modelcall.Completion
 	}
 	ch <- modelcall.StreamChunk{
 		FinishReason: "max_tokens", Done: true,
-		Err: &failure.ProviderOutputTruncatedError{ProviderID: "local", Model: "fixture", FinishReason: "max_tokens", MaxTokens: 4, ToolCallTruncated: s.pendingTool, NoAutomaticRetry: s.pendingTool},
+		Err: &failure.ProviderOutputTruncatedError{ProviderID: "local", Model: "fixture", FinishReason: "max_tokens", MaxTokens: 4, ToolCallTruncated: s.pendingTool, NoCallsReleased: s.pendingTool, NoAutomaticRetry: s.pendingTool},
 	}
 	close(ch)
 	return ch, nil

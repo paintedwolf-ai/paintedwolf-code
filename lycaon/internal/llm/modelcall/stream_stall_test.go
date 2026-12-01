@@ -84,3 +84,21 @@ func TestGuardStreamStallDisabledPassthrough(t *testing.T) {
 		t.Fatal("stall 0 must return the input channel unchanged")
 	}
 }
+
+func TestCollectStreamPreservesPrivateComposingCounts(t *testing.T) {
+	ch := make(chan StreamChunk, 3)
+	ch <- StreamChunk{ComposingTokens: 1}
+	ch <- StreamChunk{ComposingTokens: 1024}
+	ch <- StreamChunk{Done: true}
+	close(ch)
+	var counts []int
+	_, _, err := CollectStreamWithProgress(ch, func(c *Completion) {
+		if c.Content != "" || len(c.ToolCalls) > 0 {
+			t.Fatalf("private source escaped: %+v", c)
+		}
+		counts = append(counts, c.ComposingTokens)
+	})
+	if err != nil || len(counts) < 3 || counts[0] != 1 || counts[1] != 1024 || counts[len(counts)-1] != 0 {
+		t.Fatalf("counts %v: %v", counts, err)
+	}
+}
