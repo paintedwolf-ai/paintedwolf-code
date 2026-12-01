@@ -119,20 +119,16 @@ func (s *Conversation) followLiveStream(r *http.Request, w http.ResponseWriter, 
 			return
 		case frame, ok := <-ch:
 			if !ok {
-				writePromptChunk(w, flusher, wire.PromptStreamChunk{Done: true})
-				return
-			}
-			if frame.Done {
-				writePromptChunk(w, flusher, wire.PromptStreamChunk{Done: true})
-				return
+				frame.Done = true
 			}
 			chunk := wire.PromptStreamChunk{
+				Done:            frame.Done,
 				ComposingTokens: frame.ComposingTokens,
 				Token:           frame.Content,
-				Reset:           true,
+				Reset:           !frame.Done,
 				ToolCalls:       frame.ToolCalls,
 			}
-			if !writePromptChunk(w, flusher, chunk) {
+			if !writePromptChunk(w, flusher, chunk) || chunk.Done {
 				return
 			}
 		}

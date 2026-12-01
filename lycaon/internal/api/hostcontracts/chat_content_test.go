@@ -148,7 +148,11 @@ func TestTrustedTruncationIsProjectedAcrossChatReaders(t *testing.T) {
 	const raw = "private-output-diagnostic"
 	const clean = "I couldn’t confirm the result of that step."
 	msg := wire.Message{ID: "old-host-notice", Role: wire.MessageRoleAssistant, Origin: wire.MessageOriginHost, Authority: wire.ContentAuthoritySystem, TrustTier: wire.ContentTrustTierTrusted, Visibility: wire.MessageVisibilityTranscript, Content: raw, ContentParts: []wire.MessageContentPart{{Content: raw, Source: "output_truncated", Origin: wire.MessageOriginHost, Authority: wire.ContentAuthorityNone, TrustTier: wire.ContentTrustTierTrusted}}}
-	testutil.FailErr(t, "append old diagnostic", srv.Admin.SessionAdmin.Transcript.TranscriptStore.AppendMessages(t.Context(), sess.ID, msg))
+	prior := wire.Message{ID: "completed-file-write", Role: wire.MessageRoleTool, ToolResult: &wire.ToolResult{
+		ToolCallID: "earlier-write", Tool: "write", Content: "Wrote completed.txt",
+		FileEdits: []wire.FileEditSnapshot{{Path: "completed.txt", After: "saved data"}},
+	}}
+	testutil.FailErr(t, "append prior result and old diagnostic", srv.Admin.SessionAdmin.Transcript.TranscriptStore.AppendMessages(t.Context(), sess.ID, prior, msg))
 	srv.Admin.SessionAdmin.Lifecycle.Sessions.Runner.Transcript.Streams.CacheReplay(msg.ID, raw, []string{raw})
 	base := "/v1/sessions/" + sess.ID
 	ref := messageview.ContentReference("content", "", clean)
@@ -160,6 +164,9 @@ func TestTrustedTruncationIsProjectedAcrossChatReaders(t *testing.T) {
 		want   string
 	}{
 		{"/messages?limit=1", http.StatusOK, clean},
+		{"/messages?from=oldest&limit=1", http.StatusOK, "completed.txt"},
+		{"/messages?after_ord=1&limit=1", http.StatusOK, clean},
+		{"/export?format=json", http.StatusOK, "completed.txt"},
 		{"/export?format=md", http.StatusOK, clean},
 		{"/export?format=json", http.StatusOK, clean},
 		{"/stream?message=" + msg.ID, http.StatusOK, clean},
