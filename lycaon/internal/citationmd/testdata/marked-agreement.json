@@ -335,6 +335,7 @@
     "name": "escaped-looking www",
     "source": "\\www.x.test\n",
     "links": [],
+    "host_links": ["http://www.x.test"],
     "code": []
   },
   {
@@ -349,12 +350,14 @@
     "name": "www inside a word",
     "source": "txtwww.x.test\n",
     "links": [],
+    "host_links": ["http://www.x.test"],
     "code": []
   },
   {
     "name": "www after comma without spacing",
     "source": "txt,www.x.test\n",
     "links": [],
+    "host_links": ["http://www.x.test"],
     "code": []
   },
   {

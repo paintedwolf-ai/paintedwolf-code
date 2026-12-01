@@ -22,8 +22,8 @@ function summarize(source: string): { links: string[]; code: string[] } {
   return { links, code };
 }
 
-// The host's citation grammar is checked against these same rows, so the two
-// Markdown parsers cannot drift apart unnoticed.
+// The host checks its candidate links against the same rows. Marked's rendered
+// links can differ where the host must also validate text exposed by projection.
 describe("marked agrees with the host citation grammar's fixtures", () => {
   it.each(fixtures)("$name", ({ source, links, code }) => {
     expect(summarize(source)).toEqual({ links, code });

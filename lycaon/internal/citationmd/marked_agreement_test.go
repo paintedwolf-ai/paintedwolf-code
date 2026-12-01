@@ -10,13 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// markedFixture records what the frontend's Markdown parser does with a source.
-// The frontend's own suite runs marked over the same file, so a parser upgrade that
-// changes any of them fails there.
+// markedFixture records rendered links and the host's candidate links. The host
+// also recognizes some bare www forms because removing a control marker can
+// expose a link that Marked would leave as text in the original source.
 type markedFixture struct {
 	Name            string   `json:"name"`
 	Source          string   `json:"source"`
 	Links           []string `json:"links"`
+	HostLinks       []string `json:"host_links"`
 	Code            []string `json:"code"`
 	KnownDivergence string   `json:"known_divergence"`
 }
@@ -39,8 +40,12 @@ func TestMarkedAgreement(t *testing.T) {
 			}
 			// A bracket closing a bare URL renders inside marked's link; the host
 			// validates the URL meant and rewrites the display to match.
+			expected := fixture.Links
+			if fixture.HostLinks != nil {
+				expected = fixture.HostLinks
+			}
 			want := []string{}
-			for _, link := range fixture.Links {
+			for _, link := range expected {
 				// Any open bracket on the line before the URL counts.
 				if strings.Contains(fixture.Source, "[") && strings.HasSuffix(link, "]") && !strings.Contains(link, "[") {
 					link = strings.TrimSuffix(link, "]")
@@ -48,7 +53,7 @@ func TestMarkedAgreement(t *testing.T) {
 				want = append(want, link)
 			}
 			if !reflect.DeepEqual(links, want) {
-				t.Fatalf("links = %q, marked = %q", links, want)
+				t.Fatalf("candidate links = %q, want %q", links, want)
 			}
 			if fixture.KnownDivergence != "" {
 				return
