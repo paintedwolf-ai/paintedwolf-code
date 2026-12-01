@@ -106,7 +106,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
     });
   });
 
-  it("saves a provider request limit and restores the default", async () => {
+  it("validates provider request limits and reports a failed reset", async () => {
     const provider = { ...providers[0]!, max_concurrent_requests: 3 };
     let complete!: () => void;
     const updating = new Promise<void>((resolve) => { complete = resolve; });
@@ -120,7 +120,8 @@ describe("ProvidersPanel provider endpoint semantics", () => {
       updateProvider,
     };
     render(() => <ProvidersPanel client={client as never} settingsStore={settingsStore} providers={[provider]} onRemoveProvider={() => undefined} />);
-    fireEvent.click(await screen.findByTestId("providers-row-openai"));
+    await waitFor(() => expect(settingsStore.state.providerKinds).toHaveLength(kinds.length));
+    fireEvent.click(screen.getByTestId("providers-row-openai"));
 
     const limit = await screen.findByRole<HTMLInputElement>("spinbutton", { name: "Concurrent model requests" });
     const form = limit.form!;
