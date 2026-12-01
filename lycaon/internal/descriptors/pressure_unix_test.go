@@ -11,8 +11,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Lower the hard limit in a disposable parent before exec, so Go's startup
@@ -30,7 +28,9 @@ func TestConstrainedProcess(t *testing.T) {
 		}
 	case "prepare":
 		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 128, Max: 128}); err != nil {
-			testutil.FailErr(t, "syscall.Setrlimit failed", err)
+			if err != nil {
+				t.Fatalf("set the subprocess descriptor limit: %v", err)
+			}
 		}
 		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestConstrainedProcess$", "-test.v")
 		// Replace the key using Setenv only in this disposable intermediate child.
@@ -66,7 +66,9 @@ func runConstrained(t *testing.T) {
 			break
 		}
 		f, err := os.Open(os.DevNull)
-		testutil.FailErr(t, "os.Open failed", err)
+		if err != nil {
+			t.Fatalf("open a probe descriptor: %v", err)
+		}
 		held = append(held, f)
 		leases = append(leases, l)
 		l.Attach(f.Fd())
@@ -76,7 +78,9 @@ func runConstrained(t *testing.T) {
 	}
 	initial := c.Snapshot()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	testutil.FailErr(t, "net.Listen failed", err)
+	if err != nil {
+		t.Fatalf("listen for the probe connection: %v", err)
+	}
 	accepted := make(chan error, 1)
 	go func() {
 		conn, e := listener.Accept()
@@ -90,7 +94,9 @@ func runConstrained(t *testing.T) {
 		t.Fatal("no control slot at ordinary saturation")
 	}
 	conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
-	testutil.FailErr(t, "net.DialTimeout failed", err)
+	if err != nil {
+		t.Fatalf("dial the probe listener: %v", err)
+	}
 	conn.Close()
 	if err := <-accepted; err != nil {
 		t.Fatalf("accept the probe connection: %v", err)
@@ -100,7 +106,9 @@ func runConstrained(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	critical, err := c.Acquire(ctx, Critical, CriticalSlots)
-	testutil.FailErr(t, "c.Acquire failed", err)
+	if err != nil {
+		t.Fatalf("acquire descriptor capacity: %v", err)
+	}
 	var opens []*os.File
 	for range CriticalSlots {
 		f, e := os.Open(os.DevNull)
