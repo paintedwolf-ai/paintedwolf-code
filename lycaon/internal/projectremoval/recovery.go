@@ -3,6 +3,7 @@ package projectremoval
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -41,6 +42,12 @@ func (o *Owner) recoverOperation(ctx context.Context, id string) error {
 
 func (o *Owner) replay(ctx context.Context, row record) (wire.ProjectRemovalResult, error) {
 	if row.Settled {
+		if row.Result.ManagedFilesState == "pending" {
+			o.settleManagedFiles(ctx, &row.Result)
+			if row.Result.ManagedFilesState != "pending" {
+				return row.Result, o.Store.save(ctx, row.Result, true)
+			}
+		}
 		return row.Result, nil
 	}
 	_, err := project.GetForRemoval(ctx, o.Projects, row.ProjectID)
@@ -52,6 +59,7 @@ func (o *Owner) replay(ctx context.Context, row record) (wire.ProjectRemovalResu
 	default:
 		row.Result.ProjectState = "retained"
 	}
+	o.settleManagedFiles(ctx, &row.Result)
 	row.Result.Progress = nil
 	row.Result.CleanupState = "interrupted"
 	row.Result.FailureCode = "removal_interrupted"
@@ -60,7 +68,7 @@ func (o *Owner) replay(ctx context.Context, row record) (wire.ProjectRemovalResu
 }
 
 func (s *Store) unsettled(ctx context.Context, after string) ([]string, error) {
-	rows, err := s.database.QueryContext(ctx, `SELECT operation_id FROM project_removals WHERE settled=0 AND operation_id>? ORDER BY operation_id LIMIT 128`, after)
+	rows, err := s.database.QueryContext(ctx, `SELECT operation_id FROM project_removals WHERE (settled=0 OR json_extract(result_json, '$.managed_files_state')='pending') AND operation_id>? ORDER BY operation_id LIMIT 128`, after)
 	if err != nil {
 		return nil, err
 	}
@@ -74,4 +82,21 @@ func (s *Store) unsettled(ctx context.Context, after string) ([]string, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+func (o *Owner) settleManagedFiles(ctx context.Context, result *wire.ProjectRemovalResult) {
+	if o.Managed == nil || result.ManagedFilesState != "pending" {
+		return
+	}
+	_, err := project.GetForRemoval(ctx, o.Projects, result.ProjectID)
+	projectDeleted := errors.Is(err, project.ErrNotFound)
+	if err != nil && !projectDeleted {
+		return
+	}
+	state, err := o.Managed.Remove(ctx, result.ProjectID, result.OperationID, projectDeleted)
+	if err != nil {
+		slog.WarnContext(ctx, "managed project files await cleanup", "operation_id", result.OperationID, "error", err)
+		return
+	}
+	result.ManagedFilesState = state
 }

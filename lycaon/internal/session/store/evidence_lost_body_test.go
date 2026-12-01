@@ -27,7 +27,7 @@ func lostBodyFixture(t *testing.T) (store *Repositories, sessionID, bodyPath str
 	testutil.FailErr(t, "Create", err)
 	testutil.FailErr(t, "UpsertEvidenceRecord", store.Evidence.UpsertEvidenceRecord(ctx, sess.ID, evidence.Record{
 		Handle: "read#1", Kind: "read", Shape: "file_region", Fidelity: "structured", SourceTool: "read",
-		Path: "src/foo.go", LineRanges: []evidence.LineRange{{Start: 42, End: 42}}, Body: []string{"line 42: token check"},
+		Path: "src/foo.go", LineRanges: []evidence.LineRange{{Start: 42, End: 42}}, Body: []string{"42| token check"},
 	}))
 	var sha string
 	testutil.FailErr(t, "read body digest", sqlDB.QueryRowContext(ctx,
@@ -122,5 +122,30 @@ func TestLoadLedgerMarksDamagedBodyUnavailableAndRecovers(t *testing.T) {
 	testutil.FailErr(t, "read damaged blob after load", err)
 	if string(raw) != string(damagedBytes) {
 		t.Fatalf("damaged blob mutated: got %q want %q", raw, damagedBytes)
+	}
+}
+
+func TestLedgerReadErrorDoesNotConsumeDamageDiagnostic(t *testing.T) {
+	store, sessionID, path := lostBodyFixture(t)
+	ctx := context.Background()
+	testutil.FailErr(t, "hold body", os.Rename(path, path+".held"))
+	testutil.FailErr(t, "deny read as a file", os.Mkdir(path, 0700))
+	ledger, err := store.Evidence.LoadLedger(ctx, sessionID)
+	testutil.FailErr(t, "load unavailable", err)
+	if !ledger.BodyUnavailable("read#1") || store.core.lostBodies.Len() != 0 {
+		t.Fatal("read failure did not preserve temporary unavailability")
+	}
+	testutil.FailErr(t, "restore path", os.Remove(path))
+	testutil.FailErr(t, "restore body", os.Rename(path+".held", path))
+	ledger, err = store.Evidence.LoadLedger(ctx, sessionID)
+	testutil.FailErr(t, "reload", err)
+	if ledger.BodyUnavailable("read#1") || !evidence.ExcerptMatchesHandle(ledger, "read#1", "src/foo.go", 42, "token check") {
+		t.Fatal("restored evidence was unavailable")
+	}
+	testutil.FailErr(t, "damage body", os.WriteFile(path, []byte("bad zstd"), 0600))
+	ledger, err = store.Evidence.LoadLedger(ctx, sessionID)
+	testutil.FailErr(t, "load damaged", err)
+	if !ledger.BodyUnavailable("read#1") || store.core.lostBodies.Len() != 1 {
+		t.Fatal("damage diagnostic lost")
 	}
 }

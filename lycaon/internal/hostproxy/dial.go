@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 // Failure reports transport state without retaining proxy credentials or diagnostics.
@@ -43,7 +45,7 @@ func (r resolver) dialPinned(ctx context.Context, target *url.URL, network strin
 	// connection is never proxied, and a loopback name pinned elsewhere is
 	// decided as the address it reaches.
 	if address.Addr().Unmap().IsLoopback() {
-		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, address.String())
+		return dialSocket(ctx, network, address.String())
 	}
 	policyTarget := target
 	if loopbackDestination(target) {
@@ -56,9 +58,14 @@ func (r resolver) dialPinned(ctx context.Context, target *url.URL, network strin
 		return nil, PolicyUnavailable
 	}
 	if selected == nil {
-		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, address.String())
+		return dialSocket(ctx, network, address.String())
 	}
 	return tunnel(ctx, selected, network, address)
+}
+
+func dialSocket(ctx context.Context, network, address string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	return descriptors.Process().Dial(dialer.DialContext)(ctx, network, address)
 }
 
 func tunnel(ctx context.Context, selected *url.URL, network string, address netip.AddrPort) (net.Conn, error) {
@@ -68,7 +75,10 @@ func tunnel(ctx context.Context, selected *url.URL, network string, address neti
 	}
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	connection, err := (&net.Dialer{}).DialContext(setup, network, endpoint)
+	connection, err := dialSocket(setup, network, endpoint)
+	if errors.Is(err, descriptors.ErrCapacity) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, ProxyUnavailable
 	}
@@ -141,6 +151,13 @@ func proxyAddress(selected *url.URL) (string, error) {
 type bufferedConnection struct {
 	net.Conn
 	reader *bufio.Reader
+}
+
+func (connection *bufferedConnection) CloseWrite() error {
+	if half, ok := connection.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return nil
 }
 
 func (connection *bufferedConnection) Read(value []byte) (int, error) {

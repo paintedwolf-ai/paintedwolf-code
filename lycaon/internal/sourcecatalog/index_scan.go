@@ -25,6 +25,9 @@ const (
 
 // reconcile resumes a breadth-first frontier with incremental publication.
 func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) error {
+	if err := s.policy.scope.Err(); err != nil {
+		return err
+	}
 	full, changed := s.takeWork()
 	db, root, releaseResources, err := s.acquireIndex(ctx)
 	if err != nil {

@@ -430,7 +430,7 @@ func registerCommandToolsWithPython(
 		},
 	}
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
-	*verifyTool = &native.VerifyTool{Programs: programs}
+	*verifyTool = &native.VerifyTool{Programs: programs, Inputs: native.ExecutionRevisions{Boundary: boundary}}
 	*commandOutputTool = &command.CommandOutputTool{}
 	*commandStopTool = &command.CommandStopTool{}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {

@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -47,6 +48,14 @@ const maxPromptFailureDetailRunes = 240
 func ContextFromPromptError(err error) map[string]any {
 	if err == nil {
 		return nil
+	}
+	if limit := descriptors.Classify(err); limit != descriptors.NoLimit {
+		scope := "process"
+		if limit == descriptors.SystemLimit {
+			scope = "system"
+		}
+		var stage interface{ UnpublishedModelOutput() bool }
+		return map[string]any{"file_limit_scope": scope, "unpublished_output": errors.As(err, &stage) && stage.UnpublishedModelOutput()}
 	}
 	var thinking *llm.ThinkingOverrideError
 	if errors.As(err, &thinking) {

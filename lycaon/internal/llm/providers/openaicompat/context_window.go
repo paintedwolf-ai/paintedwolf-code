@@ -2,6 +2,8 @@ package openaicompat
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -22,9 +24,11 @@ type servingContextFact struct {
 }
 
 type servingContextState struct {
-	mu       sync.Mutex
-	identity string
-	byModel  map[string]servingContextFact
+	mu         sync.Mutex
+	identity   string
+	byModel    map[string]servingContextFact
+	flights    map[string]*contextFlight
+	retryAfter map[string]time.Time
 }
 
 func newServingContextState() *servingContextState {
@@ -50,7 +54,7 @@ func (p *Provider) endpointIdentity() string {
 	if p == nil {
 		return ""
 	}
-	return strings.TrimRight(strings.TrimSpace(p.baseURL), "/") + "\x00" + strings.TrimSpace(p.apiKey)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimRight(strings.TrimSpace(p.baseURL), "/")+"\x00"+p.apiKey)))
 }
 
 func (p *Provider) ensureContextStateLocked() *servingContextState {
@@ -60,6 +64,11 @@ func (p *Provider) ensureContextStateLocked() *servingContextState {
 	id := p.endpointIdentity()
 	if p.contextState.identity != id {
 		p.contextState.identity = id
+		for _, f := range p.contextState.flights {
+			f.cancel()
+		}
+		p.contextState.flights = make(map[string]*contextFlight)
+		p.contextState.retryAfter = make(map[string]time.Time)
 		p.contextState.byModel = make(map[string]servingContextFact)
 	}
 	return p.contextState
@@ -68,12 +77,14 @@ func (p *Provider) ensureContextStateLocked() *servingContextState {
 // WithEndpoint updates the provider's base URL and API key, refreshing any
 // cached serving context window when the endpoint identity changes.
 func (p *Provider) WithEndpoint(baseURL, apiKey string) *Provider {
+	if p.contextState != nil {
+		p.contextState.mu.Lock()
+		defer p.contextState.mu.Unlock()
+	}
 	p.baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	p.apiKey = apiKey
 	if p.contextState != nil {
-		p.contextState.mu.Lock()
-		_ = p.ensureContextStateLocked()
-		p.contextState.mu.Unlock()
+		p.ensureContextStateLocked()
 	}
 	return p
 }
@@ -166,28 +177,92 @@ func (p *Provider) ContextLimit(ctx context.Context, model string) int {
 	if fact, ok := p.lookupContextFact(model); ok && fact.Probed {
 		return fact.ContextLength
 	}
-	window, source := p.fetchServingContext(ctx, model)
-	if ctx.Err() != nil {
+	return p.discoverContextLimit(ctx, model)
+}
+
+type contextFlight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	window  int
+}
+
+func (p *Provider) discoverContextLimit(ctx context.Context, model string) int {
+	if ctx.Err() != nil || p.contextState == nil {
 		return 0
 	}
-	if p.contextState == nil {
-		p.contextState = newServingContextState()
+	st := p.contextState
+	st.mu.Lock()
+	p.ensureContextStateLocked()
+	if fact := st.byModel[model]; fact.Probed {
+		st.mu.Unlock()
+		return fact.ContextLength
 	}
-	p.contextState.mu.Lock()
-	st := p.ensureContextStateLocked()
-	fact := servingContextFact{
-		ContextLength: window,
-		Source:        source,
-		Probed:        true,
+	if time.Now().Before(st.retryAfter[model]) {
+		st.mu.Unlock()
+		return 0
 	}
-	if model != "" {
-		st.byModel[model] = fact
+	flight := st.flights[model]
+	if flight == nil {
+		// Freeze endpoint and credential for this revision before issuing the probe.
+		snapshot := *p
+		work, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		flight = &contextFlight{done: make(chan struct{}), cancel: cancel}
+		st.flights[model] = flight
+		go snapshot.finishContextDiscovery(work, st, model, flight)
 	}
-	if source == discovery.LlamaCppSource && window > 0 {
+	flight.waiters++
+	st.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		st.mu.Lock()
+		flight.waiters--
+		if flight.waiters == 0 && st.flights[model] == flight {
+			delete(st.flights, model)
+			flight.cancel()
+		}
+		st.mu.Unlock()
+		return 0
+	case <-flight.done:
+		if ctx.Err() != nil {
+			return 0
+		}
+		return flight.window
+	}
+}
+
+func (p *Provider) finishContextDiscovery(ctx context.Context, st *servingContextState, model string, f *contextFlight) {
+	defer f.cancel()
+	window, source, entries := p.fetchServingContext(ctx, model)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	defer close(f.done)
+	if st.flights[model] != f {
+		return
+	}
+	delete(st.flights, model)
+	if ctx.Err() != nil {
+		return
+	}
+	for _, d := range entries {
+		if d.ID != "" && d.ContextLength > 0 && !st.byModel[d.ID].Overflow {
+			st.byModel[d.ID] = servingContextFact{ContextLength: d.ContextLength, Source: d.ContextLengthSource, Probed: true}
+		}
+	}
+	if observed := st.byModel[model]; observed.Overflow {
+		f.window = observed.ContextLength
+		return
+	}
+	if window <= 0 {
+		st.retryAfter[model] = time.Now().Add(5 * time.Second)
+		return
+	}
+	fact := servingContextFact{ContextLength: window, Source: source, Probed: true}
+	st.byModel[model] = fact
+	if source == discovery.LlamaCppSource && !st.byModel["*"].Overflow {
 		st.byModel["*"] = fact
 	}
-	p.contextState.mu.Unlock()
-	return window
+	f.window = window
 }
 
 // ContextLength implements llm.ContextLengthLookup for direct provider queries.
@@ -206,9 +281,9 @@ func (p *Provider) IsLocalProvider(_ string) bool {
 	return p != nil && p.profile.Local
 }
 
-func (p *Provider) fetchServingContext(ctx context.Context, model string) (int, string) {
+func (p *Provider) fetchServingContext(ctx context.Context, model string) (int, string, []modelinfo.Entry) {
 	if p == nil || strings.TrimSpace(p.baseURL) == "" {
-		return 0, ""
+		return 0, "", nil
 	}
 	probeCtx, cancel := providerwire.ProbeContext(ctx, localContextProbeTimeout)
 	defer cancel()
@@ -229,31 +304,17 @@ func (p *Provider) fetchServingContext(ctx context.Context, model string) (int, 
 		prof.ProbeProps = true
 		discovered, err = discovery.FromProfile(probeCtx, p.baseURL, p.apiKey, p.streamClient, prof)
 	default:
-		return 0, ""
+		return 0, "", nil
 	}
 	if err == nil && len(discovered) > 0 {
-		if p.contextState != nil {
-			p.contextState.mu.Lock()
-			st := p.ensureContextStateLocked()
-			for _, d := range discovered {
-				if d.ContextLength > 0 && strings.TrimSpace(d.ID) != "" {
-					st.byModel[strings.TrimSpace(d.ID)] = servingContextFact{
-						ContextLength: d.ContextLength,
-						Source:        d.ContextLengthSource,
-						Probed:        true,
-					}
-				}
-			}
-			p.contextState.mu.Unlock()
-		}
 		for _, d := range discovered {
 			if d.ContextLength > 0 && (model == "" || d.ID == "*" || modelinfo.EquivalentID("", d.ID, model)) {
-				return d.ContextLength, d.ContextLengthSource
+				return d.ContextLength, d.ContextLengthSource, discovered
 			}
 		}
 	}
 	if nCtx := discovery.ProbeLlamaCppProps(probeCtx, p.baseURL, p.apiKey, p.streamClient); nCtx > 0 {
-		return nCtx, discovery.LlamaCppSource
+		return nCtx, discovery.LlamaCppSource, discovered
 	}
-	return 0, ""
+	return 0, "", nil
 }

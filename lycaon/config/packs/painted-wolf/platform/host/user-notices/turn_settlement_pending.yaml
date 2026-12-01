@@ -1,0 +1,16 @@
+surfaces:
+  - host_error
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - file_limit_scope
+title: Turn settlement pending
+message: >-
+  {% if file_limit_scope == "system" %}The system reached its open-file limit.
+  {% elif file_limit_scope == "process" %}Painted Wolf reached its open-file limit.
+  {% endif %}The host could not commit the final turn status. Earlier actions may already have finished.
+suggested_action: >-
+  Wait until host storage is available, then reopen this chat and review the recorded actions.
+scenarios:
+  - id: default
+    vars: {}

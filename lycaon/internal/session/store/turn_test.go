@@ -80,7 +80,7 @@ func TestRecoverTurnsForSessionLeavesOtherSessionsAlone(t *testing.T) {
 	// attempt — CheckpointTurn only succeeds against a 'running' attempt,
 	// so this fails if the scoped call fenced it to interrupted/recovering.
 	testutil.FailErr(t, "checkpoint still-running turn b",
-		st.Turns.CheckpointTurn(ctx, turnB.Turn.ID, turnB.Attempt.ID, TurnPhaseModel, `{}`))
+		st.Turns.CheckpointTurn(ctx, turnB.Turn.ID, turnB.Attempt.ID, TurnPhasePreparing, `{}`))
 
 	// The global sweep still finds the other session; recovering rows may also include a.
 	globallyRecovered, err := st.Turns.RecoverTurns(ctx)

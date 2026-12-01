@@ -40,7 +40,7 @@ func writeModelOutputBlob(ctx context.Context, s *sqlCore, q *db.Queries, projec
 	blobStore := contentblob.StoreFor(s.dataDir, projectID)
 	sha, byteSize, storedSize, err := contentblob.Write(ctx, blobStore, raw)
 	if err != nil {
-		return "", fmt.Errorf("write model output blob: %w", err)
+		return "", &outputStagingError{err: err}
 	}
 	if err := q.UpsertContentBlobObject(ctx, db.UpsertContentBlobObjectParams{
 		ProjectID: projectID, Sha256: sha, ByteSize: byteSize, StoredSize: storedSize,

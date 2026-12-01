@@ -37,9 +37,11 @@ func CompleteLegHandler(decode CompleteLegDecoder) tools.ToolHandler {
 		}
 
 		raw, err := surveyjson.Marshal(map[string]any{
-			"recorded":          true,
-			"leg_status":        accepted.Report.LegStatus,
-			"findings_recorded": len(accepted.Report.Findings),
+			"recorded":             true,
+			"leg_status":           accepted.Report.LegStatus,
+			"findings_recorded":    len(accepted.Report.Findings),
+			"findings_verified":    len(accepted.Grounding.Findings),
+			"finding_dispositions": accepted.Report.FindingDispositions,
 		})
 		if err != nil {
 			return "", fmt.Errorf("encode complete_leg ack: %w", err)

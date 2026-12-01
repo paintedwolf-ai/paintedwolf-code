@@ -84,6 +84,7 @@ var configRootRegistry = []ConfigRootEntry{
 	// Durable directories
 	{Name: appStateDirName, IsDir: true, Class: ClassDurableDir, IncludeInBackup: true, Reason: "application preferences and persisted client states"},
 	{Name: editoroutbox.Directory(), IsDir: true, Class: ClassDurableDir, StoreCoupled: true, IncludeInBackup: true, Reason: "uncommitted editor outbox transactions and recovery frames"},
+	{Name: "pending-project-removals", IsDir: true, Class: ClassArchiveExcluded, StoreCoupled: true, Reason: "operation-owned project trees pending durable removal"},
 	{Name: "projects", IsDir: true, Class: ClassDurableDir, StoreCoupled: true, IncludeInBackup: true, Reason: "per-project durable state and metadata"},
 	{Name: enginepaths.SourceContentDirName, IsDir: true, Class: ClassDurableDir, StoreCoupled: true, IncludeInBackup: true, Reason: "content-addressed source blob storage"},
 	{Name: enginepaths.WorkerBaselinesDirName, IsDir: true, Class: ClassDurableDir, StoreCoupled: true, IncludeInBackup: true, Reason: "worker baseline source snapshots"},

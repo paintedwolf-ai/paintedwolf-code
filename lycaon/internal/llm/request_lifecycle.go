@@ -52,9 +52,12 @@ func CredentialRootWaitRecorder(ctx context.Context) func(tools.CredentialRootWa
 
 // lifecycleProvider measures preparation as well as transport, without logging payloads.
 type lifecycleProvider struct {
+	limit int
 	modelcall.Provider
 	capacity *modelcall.CapacityGroup
 }
+
+func (p *lifecycleProvider) generationLimit() int { return p.limit }
 
 func (p *lifecycleProvider) CapacityGroup() *modelcall.CapacityGroup { return p.capacity }
 

@@ -72,3 +72,43 @@ FROM turns
 WHERE status = 'recovering' AND session_id = ?
 ORDER BY created_at, id
 LIMIT 256;
+
+-- name: ListUnpublishedTurnAttempts :many
+-- Boot and explicitly fenced single-session repair share this query.
+SELECT t.id AS turn_id, a.id AS attempt_id,
+       CASE WHEN json_extract(a.checkpoint_json, '$.provider_completed_attempt_id') = a.id
+                 AND length(json_extract(a.checkpoint_json, '$.provider_completed_output_id')) > 0
+            THEN 1 ELSE 0 END AS provider_completed
+FROM turns t JOIN turn_attempts a ON a.turn_id = t.id AND a.id = t.active_attempt_id
+WHERE (sqlc.arg(session_filter) = '' OR t.session_id = sqlc.arg(session_filter))
+  AND t.origin = 'user' AND a.phase = 'model'
+  AND ((t.status = 'running' AND a.status = 'running')
+       OR (t.status = 'recovering' AND a.status = 'interrupted'
+           AND t.error = 'host stopped during turn execution'))
+  AND NOT EXISTS (
+      SELECT 1 FROM model_outputs m
+      WHERE m.turn_attempt_id = a.id AND m.session_id = t.session_id
+        AND (json_extract(a.checkpoint_json, '$.provider_completed_output_id') IS NULL
+             OR m.id = json_extract(a.checkpoint_json, '$.provider_completed_output_id'))
+  );
+
+-- name: InterruptUnpublishedAttempt :execrows
+UPDATE turn_attempts SET status = 'interrupted', error = sqlc.arg(reason),
+    updated_at = sqlc.arg(stamp), completed_at = sqlc.arg(stamp)
+WHERE id = sqlc.arg(attempt_id) AND turn_id = sqlc.arg(turn_id)
+  AND phase = 'model' AND status IN ('running', 'interrupted');
+
+-- name: InterruptUnpublishedTurn :execrows
+UPDATE turns SET status = 'interrupted', error = sqlc.arg(reason), revision = revision + 1,
+    updated_at = sqlc.arg(stamp), completed_at = sqlc.arg(stamp)
+WHERE id = sqlc.arg(turn_id) AND active_attempt_id = sqlc.arg(attempt_id)
+  AND status IN ('running', 'recovering');
+
+-- name: InterruptUnpublishedSubmissions :exec
+UPDATE prompt_submissions SET status = 'interrupted', error = sqlc.arg(reason),
+    completed_at = sqlc.arg(stamp)
+WHERE status IN ('running', 'queued') AND EXISTS (
+    SELECT 1 FROM turn_submissions ts JOIN turns t ON t.id = ts.turn_id
+    WHERE ts.submission_id = prompt_submissions.id AND t.session_id = prompt_submissions.session_id
+      AND t.id = sqlc.arg(turn_id) AND t.active_attempt_id = sqlc.arg(attempt_id)
+);

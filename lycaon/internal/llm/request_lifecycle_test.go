@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -125,5 +126,33 @@ func TestRequestLifecycleScreensBeforeTransportAndRecordsSafeTimings(t *testing.
 	}
 	if !slices.Equal(phases["first"], []string{"preparing", "root_readiness_wait", "screened", "finished"}) {
 		t.Fatalf("refused phases = %v", phases["first"])
+	}
+}
+
+func TestCredentialCoverageDenialStopsTwoProviderTransports(t *testing.T) {
+	issue := &projectroot.CoverageIssue{Message: "Part of project root \"example\" cannot be read. Credential screening is incomplete."}
+	var writes, dispatches atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writes.Add(1)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	t.Cleanup(server.Close)
+	screen := NewModelSecretScreen(modelScreenMatcher(t), nil)
+	screen.SetManagedSecretEvidence(func(context.Context, string, string) ([]secretmatch.Remembered, error) { return nil, issue })
+	ctx := WithDispatchObserver(t.Context(), func() { dispatches.Add(1) })
+	for _, id := range []string{"foreground-provider", "auxiliary-provider"} {
+		driver := openaicompat.New(id, server.URL, "", []modelinfo.Entry{{ID: "model"}})
+		p := &lifecycleProvider{Provider: &secretScreenedProvider{inner: &dispatchProvider{Provider: driver}, screen: screen, destination: ScreenDestination{ID: id}}}
+		for _, text := range []string{"hello", "sample-restored-3258", "earlier synthetic protected tool output"} {
+			req := modelSecretRequest()
+			req.Model = "model"
+			req.Messages[0].Content = text
+			if _, err := p.Complete(ctx, req); !errors.Is(err, issue) || err.Error() != issue.Error() {
+				t.Fatalf("%s admission: %v", id, err)
+			}
+		}
+	}
+	if writes.Load() != 0 || dispatches.Load() != 0 {
+		t.Fatalf("incomplete coverage reached dispatch=%d HTTP=%d", dispatches.Load(), writes.Load())
 	}
 }

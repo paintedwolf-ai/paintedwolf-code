@@ -1,0 +1,108 @@
+package projectremoval
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+)
+
+type limitedRemoval struct {
+	ManagedFiles
+	attempts int
+	failed   bool
+}
+
+func (m *limitedRemoval) Remove(ctx context.Context, id, operation string, projectDeleted bool) (string, error) {
+	m.attempts++
+	if m.failed {
+		original, staged, err := m.paths(id, operation)
+		if err != nil {
+			return "pending", err
+		}
+		if _, err = os.Lstat(staged); errors.Is(err, os.ErrNotExist) {
+			if err = os.MkdirAll(filepath.Dir(staged), 0700); err != nil {
+				return "pending", err
+			}
+			if err = os.Rename(original, staged); err != nil {
+				return "pending", err
+			}
+			if err = os.Remove(filepath.Join(staged, "first")); err != nil {
+				return "pending", err
+			}
+		}
+		return "pending", fmt.Errorf("clean remaining leaves: %w", syscall.EMFILE)
+	}
+	return m.ManagedFiles.Remove(ctx, id, operation, projectDeleted)
+}
+func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
+	o, _, id := fixture(t)
+	m := &limitedRemoval{ManagedFiles: ManagedFiles{DataDir: t.TempDir()}, failed: true}
+	o.Managed = m
+	req := review(t, o, id)
+	original, staged, err := m.paths(id, req.OperationID)
+	testutil.FailErr(t, "identity", err)
+	testutil.FailErr(t, "mkdir", os.MkdirAll(original, 0700))
+	for _, file := range []string{"first", "second"} {
+		testutil.FailErr(t, "seed leaf", os.WriteFile(filepath.Join(original, file), nil, 0600))
+	}
+	del := o.Delete
+	o.Delete = func(ctx context.Context, id string, force bool, progress func(wire.ProjectRemovalProgress)) error {
+		r, found, err := o.Store.read(ctx, req.OperationID)
+		if err != nil || !found || r.Result.ManagedFilesState != "pending" {
+			t.Fatalf("missing durable cleanup before delete: %+v %v", r, err)
+		}
+		return del(ctx, id, force, progress)
+	}
+	result, err := o.Remove(t.Context(), id, req)
+	testutil.FailErr(t, "remove", err)
+	if result.ProjectState != "deleted" || result.ManagedFilesState != "pending" || result.CleanupState != "not_requested" {
+		t.Fatalf("partial receipt: %+v", result)
+	}
+	testutil.FailErr(t, "verify remaining leaf", func() error { _, err := os.Stat(filepath.Join(staged, "second")); return err }())
+	m.failed = false
+	testutil.FailErr(t, "recover cleanup", o.Recover(t.Context()))
+	after := m.attempts
+	testutil.FailErr(t, "repeat recovery", o.Recover(t.Context()))
+	result, err = o.Result(t.Context(), id, req.OperationID)
+	testutil.FailErr(t, "receipt", err)
+	if result.ManagedFilesState != "removed" || after != m.attempts {
+		t.Fatalf("replayed cleanup: %+v calls=%d/%d", result, after, m.attempts)
+	}
+	if _, err = os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staged directory: %v", err)
+	}
+}
+
+func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
+	m := ManagedFiles{DataDir: t.TempDir()}
+	o, _, id := fixture(t)
+	req := review(t, o, id)
+	original, _, err := m.paths(id, req.OperationID)
+	testutil.FailErr(t, "paths", err)
+	testutil.FailErr(t, "original", os.MkdirAll(original, 0700))
+	testutil.FailErr(t, "mark", m.Prepare(t.Context(), id, req.OperationID))
+	testutil.FailErr(t, "move original", os.Rename(original, original+".old"))
+	testutil.FailErr(t, "create replacement", os.Mkdir(original, 0700))
+	state, err := m.Remove(t.Context(), id, req.OperationID, true)
+	testutil.FailErr(t, "refuse replacement", err)
+	if state != "retained" {
+		t.Fatalf("replacement state: %s", state)
+	}
+	testutil.FailErr(t, "remove empty replacement", os.Remove(original))
+	outside := t.TempDir()
+	testutil.FailErr(t, "symlink replacement", os.Symlink(outside, original))
+	state, err = m.Remove(t.Context(), id, req.OperationID, true)
+	testutil.FailErr(t, "refuse outside", err)
+	if state != "retained" {
+		t.Fatalf("symlink state: %s", state)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("outside changed: %v", err)
+	}
+}

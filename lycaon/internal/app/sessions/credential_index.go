@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/keylock"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workscope"
@@ -181,6 +182,7 @@ func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*crede
 			repochange.EnsureRoot(ctx, row.Path)
 		}
 	}
+	i.revalidateDenied(admitted)
 	return i.reconcileRoots(ctx, projectID, admitted), nil
 }
 
@@ -249,6 +251,12 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 			return false, nil
 		}
 		if !root.running {
+			var denied *projectroot.CoverageDenied
+			if errors.As(root.err, &denied) {
+				message := credentialCoverageMessage(denied, root.label)
+				i.mu.Unlock()
+				return false, &projectroot.CoverageIssue{Message: message}
+			}
 			if root.err != nil && kicked {
 				err := root.err
 				i.mu.Unlock()
@@ -289,6 +297,10 @@ func (r *credentialRoot) coverageExpired(coverage repochange.WatchCoverage, now 
 // kick clears a failed pass and schedules a stale root. It requires i.mu.
 func (i *credentialIndex) kick(ctx context.Context, root *credentialRoot) {
 	if root.running || root.withdrawn || i.current(root) {
+		return
+	}
+	var denied *projectroot.CoverageDenied
+	if errors.As(root.err, &denied) {
 		return
 	}
 	root.err = nil
@@ -404,6 +416,9 @@ func (i *credentialIndex) next(root *credentialRoot) (credentialStep, bool) {
 func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, err error) {
 	root.applying = false
 	if err != nil {
+		if denied := projectroot.DeniedCoverage(root.path, err); denied != nil {
+			err = denied
+		}
 		root.err, root.ready = err, false
 	} else {
 		root.epoch = step.epoch

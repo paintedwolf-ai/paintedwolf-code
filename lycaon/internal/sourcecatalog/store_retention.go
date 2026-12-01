@@ -192,13 +192,20 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	c.treeLifecycle.Lock()
 	defer c.treeLifecycle.Unlock()
 
+	return c.beginRootRetirement("", rootPath).finish(ctx)
+}
+
+// beginRootRetirement runs with the tree lifecycle locked. Physical checkpoint
+// files are shared by projects and are removed only by last-root retirement.
+func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirement {
+
 	var pending []<-chan struct{}
 	var files []string
 	var retiredStores []projectionStore
 	c.mu.Lock()
 	for key, store := range c.trees {
 		core := store.core()
-		if filepath.Clean(core.root.Path) != rootPath {
+		if filepath.Clean(core.root.Path) != rootPath || (projectID != "" && core.projectID != projectID) {
 			continue
 		}
 		core.mu.Lock()
@@ -225,7 +232,9 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 			if idle := index.navigation.Drain(); idle != nil {
 				pending = append(pending, idle)
 			}
-			files = append(files, index.structureFile)
+			if projectID == "" {
+				files = append(files, index.structureFile)
+			}
 		}
 		if core.building {
 			core.cancel()
@@ -235,14 +244,28 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 			build.cancel()
 			pending = append(pending, build.done)
 		}
-		files = append(files, core.file)
+		if projectID == "" {
+			files = append(files, core.file)
+		}
 		retiredStores = append(retiredStores, store)
 		core.mu.Unlock()
-		delete(c.trees, key)
+		if projectID == "" {
+			delete(c.trees, key)
+		}
 	}
 	c.mu.Unlock()
+	return rootRetirement{pending: pending, files: files, stores: retiredStores}
+}
+
+type rootRetirement struct {
+	pending []<-chan struct{}
+	files   []string
+	stores  []projectionStore
+}
+
+func (r rootRetirement) finish(ctx context.Context) error {
 	var cancelErr error
-	for _, done := range pending {
+	for _, done := range r.pending {
 		if cancelErr == nil {
 			select {
 			case <-ctx.Done():
@@ -255,13 +278,13 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	}
 	// Retirement cannot be rolled back. Preserve context values while joining
 	// writers even when the initiating request has been canceled.
-	releaseWriters := lockProjectionWriters(context.WithoutCancel(ctx), retiredStores)
+	releaseWriters := lockProjectionWriters(context.WithoutCancel(ctx), r.stores)
 	defer releaseWriters()
 	if cancelErr != nil {
 		return cancelErr
 	}
 	var errs []error
-	for _, file := range files {
+	for _, file := range r.files {
 		if err := removeTreeStore(file); err != nil {
 			errs = append(errs, err)
 		}
@@ -482,6 +505,7 @@ type TreeStores struct {
 	limit           int
 	treeDir         string
 	treeLifecycle   sync.RWMutex
+	fenced          map[rootBinding]int
 	broker          *backgroundwork.Broker
 	Directories     *Directories
 	scopesMu        sync.RWMutex

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"reflect"
 	"sync/atomic"
 
@@ -120,7 +121,7 @@ func openCounted(dsn string, observe CommitObserver) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(workConnector{inner: inner, observe: observe}), nil
+	return sql.OpenDB(workConnector{inner: boundedConnector{inner, descriptors.Primary}, observe: observe}), nil
 }
 
 type workConnector struct {

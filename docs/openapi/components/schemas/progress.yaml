@@ -1,10 +1,25 @@
 components:
   schemas:
+    ProgressVerification:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: {type: string}
+        reason: {type: string}
+        receipt_id: {type: string}
+        subject: {type: string}
+        version: {type: string}
+        assertion: {type: string}
     ProgressStep:
       x-go-generate: true
       type: object
       additionalProperties: false
       properties:
+        verification:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ProgressVerification'
         state:
           x-go-type: "string"
           $ref: progress-state.generated.yaml#/components/schemas/ProgressState
@@ -132,6 +147,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        verification:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ProgressVerification'
         kind:
           $ref: '#/components/schemas/ProgressChangeKind'
         label:

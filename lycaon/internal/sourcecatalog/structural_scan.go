@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"io"
 	"math"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
@@ -151,7 +153,7 @@ func scanStructure(ctx context.Context, root *os.Root, start string, options str
 		select {
 		case result := <-results:
 			if result.err != nil {
-				if result.dir == start || ctx.Err() != nil || errors.Is(result.err, errStructuralScanControl) {
+				if result.dir == start || ctx.Err() != nil || errors.Is(result.err, errStructuralScanControl) || errors.Is(result.err, descriptors.ErrCapacity) {
 					fail(result.err)
 				} else if scanErr == nil {
 					if err := emit(structuralScanFailure(result.failure, result.err)); err != nil {
@@ -451,7 +453,7 @@ func (q *structuralScanQueue) writeSpool(rel string) error {
 		if err := os.MkdirAll(q.dir, 0o700); err != nil { // #nosec G703 -- dir is a host-owned catalog or temporary directory.
 			return err
 		}
-		file, err := createStructuralTempFile(q.dir, "structural-scan-*.tmp")
+		file, err := scratch.OpenAnonymous(q.dir, "structural-scan-*.tmp")
 		if err != nil {
 			return err
 		}

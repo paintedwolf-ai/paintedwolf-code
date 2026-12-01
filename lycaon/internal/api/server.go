@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -30,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
 	"github.com/lycaon/lycaon/internal/api/workflowadmin"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/filebriefing"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -75,8 +77,9 @@ type routeHandlers struct {
 }
 
 type Server struct {
-	Admin  administrativeHandlers
-	Routes routeHandlers
+	activeStreams descriptors.Streams
+	Admin         administrativeHandlers
+	Routes        routeHandlers
 
 	Sources        sourceapi.Handler
 	router         chi.Router
@@ -159,7 +162,38 @@ func (s *Server) markUserPresence(next http.Handler) http.Handler {
 	})
 }
 
+func (s *Server) boundedControlRead(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	route := s.router.Find(chi.NewRouteContext(), r.Method, r.URL.Path)
+	switch route {
+	case operationGetHost.Path, operationGetApprovalsSettings.Path, operationGetChatVault.Path:
+		return true
+	default:
+		return false
+	}
+}
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if descriptors.IsControl(r.Context()) {
+		w.Header().Set("Connection", "close")
+		r.Close = true
+		// Only authenticated, bounded reads can spend the provisional slot.
+		// Every other path, including harness and public health routes, must wait
+		// for ordinary capacity. Authenticate before exposing the capacity state.
+		if !s.boundedControlRead(r) {
+			s.requireClientAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "1")
+				s.responses.Fail(w, wire.ApiErrorCodeRateLimited, "engine capacity temporarily unavailable")
+			})).ServeHTTP(w, r)
+			return
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		ctx, cancel := context.WithDeadline(r.Context(), deadline)
+		defer cancel()
+		r = r.WithContext(ctx)
+		_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+	}
 	if r.URL.Path != "/health" && s.Routes.Storage.failure() != nil {
 		s.responses.Fail(w, wire.ApiErrorCodeStoreIncompatible, "History storage failed its integrity check; the engine is stopping for recovery.")
 		return

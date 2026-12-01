@@ -14,6 +14,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -641,4 +643,92 @@ func TestProgramRuntimeOutputWindowFollowsActorSedAdmission(t *testing.T) {
 			t.Fatalf("command-unoffered runtime leaked sed continuation:\n%s", res.Stdout)
 		}
 	})
+}
+
+func TestHeredocSubstitutionProgramReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name, delimiter, body, want string
+		registered                  bool
+	}{
+		{"backtick", "END", "`external -- /bin/echo sentinel`", "sentinel\n", true},
+		{"nested", "END", "$(external -- /bin/echo $(external -- /bin/echo sentinel))", "sentinel\n", true},
+		{"literal", "'END'", "$(external -- /bin/echo sentinel)", "$(external -- /bin/echo sentinel)\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProgramFixture(t)
+			source := "\n\ntee result <<" + tc.delimiter + "\n" + tc.body + "\nEND\n"
+			out, err := f.call(t, t.Context(), source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outcome := decodeOutcome(t, out)
+			data, err := os.ReadFile(filepath.Join(f.Dir, "result"))
+			if err != nil || string(data) != tc.want || outcome.State != "completed" || outcome.Status != 0 {
+				t.Fatalf("output=%q receipt=%+v err=%v", data, outcome, err)
+			}
+			start := strings.Index(source, "external -- /bin/echo sentinel")
+			var nodes int
+			if err := f.Database.QueryRowContext(t.Context(), "SELECT count(*) FROM invocation_program_nodes WHERE program_id=? AND start_byte=? AND line=4", outcome.ProgramID, start).Scan(&nodes); err != nil {
+				t.Fatal(err)
+			}
+			if (nodes > 0) != tc.registered {
+				t.Fatalf("substitution location count %d", nodes)
+			}
+		})
+	}
+}
+
+func TestMissingHeredocLocationPreservesSettledChildren(t *testing.T) {
+	f := newProgramFixture(t)
+	source := "external -- /bin/echo first | tee first.txt\ntee next <<END\n$(external -- /bin/echo second)\nEND\n"
+	evaluate := f.Runtime.Evaluate
+	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+		result, err := f.Database.ExecContext(ctx, "DELETE FROM invocation_program_nodes WHERE program_id=? AND start_byte=?", ports.Invocation.Identity.ProgramID, strings.Index(source, "$(external -- /bin/echo second"))
+		if err != nil {
+			return commandprogram.ProgramOutcome{}, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil || n != 1 {
+			return commandprogram.ProgramOutcome{}, fmt.Errorf("fault fixture removed %d rows: %v", n, err)
+		}
+		return evaluate(ctx, plan, ports)
+	}
+	out, err := f.call(t, t.Context(), source)
+	if err == nil {
+		live := decodeOutcome(t, out)
+		if live.Refusal == nil || live.Refusal.Code != toolrejection.ToolOwnerFailedCode || live.State != "failed" || live.Status == 0 || strings.Contains(out, "sql:") {
+			t.Fatalf("incorrect live result: %+v", live)
+		}
+	} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != toolrejection.ToolOwnerFailedCode {
+		t.Fatalf("incorrect tool failure: %v", err)
+	}
+	var id, state, code string
+	var status int
+	if err := f.Database.QueryRowContext(t.Context(), "SELECT id,state,status_code,stop_code FROM invocation_programs").Scan(&id, &state, &status, &code); err != nil {
+		t.Fatal(err)
+	}
+	var databasePath string
+	if err := f.Database.QueryRowContext(t.Context(), "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&databasePath); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := db.OpenReadOnly(t.Context(), databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	cold := &command.ProgramRuntime{Recorder: invocation.NewSQLRecorder(reader)}
+	reopened, err := cold.ReceiptResult(t.Context(), f.Session, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := decodeOutcome(t, reopened)
+	if state != "failed" || code != toolrejection.ToolOwnerFailedCode || status == 0 || receipt.StopCode != code || receipt.Status != status || receipt.State != state {
+		t.Fatalf("program=%s %s %d, reopened=%+v", state, code, status, receipt)
+	}
+	if data, err := os.ReadFile(filepath.Join(f.Dir, "first.txt")); err != nil || string(data) != "first\n" {
+		t.Fatalf("earlier effect=%q err=%v", data, err)
+	}
+	if got := f.executions(t); got["write"] != "completed;" {
+		t.Fatalf("once-only completed write: %v", got)
+	}
 }

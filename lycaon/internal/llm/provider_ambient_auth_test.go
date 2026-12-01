@@ -163,7 +163,7 @@ func TestRegistryConfiguredFollowsCredentialMode(t *testing.T) {
     models: []
 `)
 	creds := credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age"))
-	registry, err := NewRegistry(t.Context(), catalog, creds, nil)
+	registry, err := fixtureRegistry(t, catalog, creds, nil)
 	if err == nil {
 		registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	}

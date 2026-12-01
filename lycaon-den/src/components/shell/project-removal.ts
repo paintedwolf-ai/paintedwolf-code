@@ -253,12 +253,17 @@ export function createProjectRemoval(options: {
           options.report(error);
         }
       }
-      if (result.reason || result.project_state !== "deleted") {
+      const managedFilesMessage = result.managed_files_state === "pending"
+        ? "The project was removed. Cleanup of its managed files is pending."
+        : result.managed_files_state === "retained" && result.project_state === "deleted"
+          ? "The project was removed. Its managed files could not be identified for cleanup."
+          : "";
+      if (result.reason || managedFilesMessage || result.project_state !== "deleted") {
         const copy = CLIENT_NOTICES.project_removal_incomplete;
         options.notify({
           code: "project_removal_incomplete",
           title: copy.title,
-          message: result.reason || copy.message,
+          message: [result.reason, managedFilesMessage].filter(Boolean).join(" ") || copy.message,
           severity: result.project_state === "deleted" ? "warning" : "error",
         });
       }

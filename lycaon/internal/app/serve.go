@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -25,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -157,6 +157,8 @@ func (a *ServeApp) Run(ctx context.Context) error {
 			return fmt.Errorf("startup protocol: %w", err)
 		}
 	}
+	stopDescriptorSamples := descriptors.Process().Monitor(ctx)
+	defer stopDescriptorSamples()
 	stopPerformance := observability.StartRuntimeSampler(ctx, a.resources.performanceGauges)
 	defer stopPerformance()
 	if err := a.startRunners(ctx); err != nil {
@@ -186,8 +188,7 @@ func (a *ServeApp) Run(ctx context.Context) error {
 			return fmt.Errorf("startup protocol: %w", err)
 		}
 	}
-	var lc net.ListenConfig
-	listener, err := lc.Listen(ctx, "tcp", a.ListenAddr)
+	listener, err := descriptors.Process().Listen(ctx, "tcp", a.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", a.ListenAddr, err)
 	}
@@ -230,6 +231,8 @@ func (a *ServeApp) Run(ctx context.Context) error {
 
 	a.resources.setHTTPServer(&http.Server{
 		Handler:           a.Server,
+		ConnContext:       descriptors.ConnectionContext,
+		IdleTimeout:       60 * time.Second,
 		ReadHeaderTimeout: 10 * time.Second,
 	})
 

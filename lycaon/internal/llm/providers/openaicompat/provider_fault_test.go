@@ -69,7 +69,7 @@ func TestSilentProviderIsReissuedAndRecovers(t *testing.T) {
 	const completion = `{"id":"c","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`
 	srv, calls := silentThenServing(t, 1, completion)
 
-	p := New("together-test", srv.URL, "k", nil)
+	p := newFixtureProvider(t, "together-test", srv.URL, "k", nil)
 	p.WithHTTPRetry(transportTestPolicy(1))
 
 	resp, err := p.postChatWithHTTPRetry(context.Background(), "m", []byte(`{}`), shortHeaderClient(), nil)
@@ -89,7 +89,7 @@ func TestSilentProviderIsReissuedAndRecovers(t *testing.T) {
 func TestSilentProviderExhaustsIntoATypedFault(t *testing.T) {
 	srv, calls := silentThenServing(t, 99, "")
 
-	p := New("together-test", srv.URL, "k", nil)
+	p := newFixtureProvider(t, "together-test", srv.URL, "k", nil)
 	p.WithHTTPRetry(transportTestPolicy(1))
 
 	//nolint:bodyclose // No response is returned on this path.
@@ -130,7 +130,7 @@ func TestUnreachableProviderIsTypedSeparately(t *testing.T) {
 	url := srv.URL
 	srv.Close() // Nothing is listening now.
 
-	p := New("dead-test", url, "k", nil)
+	p := newFixtureProvider(t, "dead-test", url, "k", nil)
 	p.WithHTTPRetry(transportTestPolicy(1))
 
 	//nolint:bodyclose // No response is returned on this path.
@@ -158,7 +158,7 @@ func TestUnreachableProviderIsTypedSeparately(t *testing.T) {
 func TestCanceledContextIsNotRetried(t *testing.T) {
 	srv, calls := silentThenServing(t, 99, "")
 
-	p := New("together-test", srv.URL, "k", nil)
+	p := newFixtureProvider(t, "together-test", srv.URL, "k", nil)
 	p.WithHTTPRetry(transportTestPolicy(3))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
@@ -179,7 +179,7 @@ func TestCanceledContextIsNotRetried(t *testing.T) {
 func TestSilentRetryIsReportedToTheObserver(t *testing.T) {
 	srv, _ := silentThenServing(t, 99, "")
 
-	p := New("together-test", srv.URL, "k", nil)
+	p := newFixtureProvider(t, "together-test", srv.URL, "k", nil)
 	p.WithHTTPRetry(transportTestPolicy(1))
 
 	var seen []providerretry.RetryAttempt
@@ -208,7 +208,7 @@ func TestSilentRetryIsReportedToTheObserver(t *testing.T) {
 func TestTransportRetriesCanBeTurnedOff(t *testing.T) {
 	srv, calls := silentThenServing(t, 99, "")
 
-	p := New("together-test", srv.URL, "k", nil)
+	p := newFixtureProvider(t, "together-test", srv.URL, "k", nil)
 	policy := transportTestPolicy(0)
 	p.WithHTTPRetry(policy)
 

@@ -111,6 +111,20 @@ func Analyze(ctx context.Context, langName, filename string, src []byte, purpose
 	}
 	defer tree.Release()
 	faults := collectLeafFaults(tree.RootNode())
+	if report.Language == "html" && len(faults) > 0 {
+		if repaired := normalizeHTMLTextFaults(src, faults, entry.Language()); repaired != nil {
+			normalized, err := tsparse.Parse(ctx, entry.Language(), repaired, purpose)
+			if err != nil {
+				report.Status = StatusFailed
+				if errors.As(err, &report.Failure) && report.Failure.Incomplete() {
+					report.Status = StatusIncomplete
+				}
+				return report
+			}
+			defer normalized.Release()
+			faults = collectLeafFaults(normalized.RootNode())
+		}
+	}
 	if report.Language == "python" {
 		faults = append(faults, pythonStructuralFaults(tree.RootNode(), entry.Language(), src)...)
 	}

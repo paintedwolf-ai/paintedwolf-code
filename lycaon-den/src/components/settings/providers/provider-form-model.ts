@@ -25,6 +25,7 @@ export type ProviderCardDraft = {
   testing: boolean;
   refreshing: boolean;
   savingEndpoint: boolean;
+  savingConcurrency: boolean;
   savingModels: boolean;
   savingSecretTrust: boolean;
   testMessage?: string;
@@ -71,6 +72,7 @@ export function emptyCardUI(): ProviderCardDraft {
     testing: false,
     refreshing: false,
     savingEndpoint: false,
+    savingConcurrency: false,
     savingModels: false,
     savingSecretTrust: false,
   };

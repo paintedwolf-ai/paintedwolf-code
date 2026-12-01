@@ -11,6 +11,7 @@ components:
         - model_refused
         - project_mutation_in_progress
         - prompt_failed
+        - prompt_file_limit
         - provider_context_too_small
         - provider_empty_completion
         - provider_not_configured
@@ -27,6 +28,7 @@ components:
         - session_spend_ceiling_reached
         - thinking_override_unavailable
         - turn_closeout_tool_call
+        - turn_settlement_pending
         - user_image_not_visible
         - workflow_active
         - workflow_not_runnable

@@ -148,9 +148,7 @@ func assembleGroundedLedgerCloseout(
 
 	report.CitedEvidence = nil
 	report.CitedURLs = nil
-	report = guidance.BindObservedSample(report, ev.Ledger, roots)
-	report.Normalize()
-	grounding := guidance.BuildObservedAutobindGrounding(roots, ev.Ledger, report)
+	report, grounding := ev.BindCurrentSample(report, roots)
 	grounding.HintCode = firstForcedByCode(forcedBy)
 	grounding.RetryCount = retryCount
 	return report, grounding

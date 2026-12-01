@@ -7,6 +7,7 @@ description: >-
 schema:
   type: object
   properties:
+    bind_source: {type: boolean, description: "Bind this load to its project snapshot."}
     project_dir:
       type: string
       description: "Folder to serve: bare = the session folder, `@label/path` = any attached folder, absolute accepted (same as capture_page). Mount the site root, not a leaf page."

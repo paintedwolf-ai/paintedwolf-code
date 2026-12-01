@@ -1,10 +1,11 @@
 //go:build darwin || linux
 
-package sourcecatalog
+package scratch
 
 import "os"
 
-func createStructuralTempFile(dir, pattern string) (*os.File, error) {
+// OpenAnonymous creates a private scratch file with no reopenable payload name.
+func OpenAnonymous(dir, pattern string) (*os.File, error) {
 	file, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return nil, err

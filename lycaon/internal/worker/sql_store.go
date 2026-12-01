@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
@@ -10,6 +11,7 @@ import (
 
 // SQLStore persists worker jobs.
 type SQLStore struct {
+	now     func() time.Time
 	db      db.Handle
 	queries *db.Queries
 	jobs    jobstate.Reader
@@ -23,7 +25,7 @@ func NewSQLStore(database db.Handle) *SQLStore {
 
 // NewSQLStoreIn creates a job store over a handle that does not name its directory, such as a read-only copy.
 func NewSQLStoreIn(database db.Handle, dataDir string) *SQLStore {
-	return &SQLStore{db: database, queries: db.New(database), jobs: jobstate.NewReader(dataDir)}
+	return &SQLStore{now: time.Now, db: database, queries: db.New(database), jobs: jobstate.NewReader(dataDir)}
 }
 
 // SetEventOutbox makes a job transition and its wire event one commit.

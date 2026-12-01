@@ -62,6 +62,11 @@ func (r *SQLRegistry) create(
 	if params.Draft && len(params.Roots) > 0 {
 		return nil, ErrDraftRootImmutable
 	}
+	unlock, err := lockCreationRoots(ctx, id, params)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	now := time.Now().UTC()
 	name := sql.NullString{}
 	if trimmed := DefaultNameForCreate(params); trimmed != "" {

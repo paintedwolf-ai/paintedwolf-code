@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,7 +34,7 @@ func (a *ServeApp) startProfileServer(ctx context.Context) error {
 	if err != nil || !ip.IsLoopback() {
 		return fmt.Errorf("%s must use a loopback IP address", profileAddrEnv)
 	}
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	listener, err := descriptors.Process().ListenOrdinary(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listen for profiling on %s: %w", addr, err)
 	}

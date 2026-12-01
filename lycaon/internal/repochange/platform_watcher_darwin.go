@@ -4,6 +4,7 @@ package repochange
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,17 +51,18 @@ type fseventsPlatformWatcher struct {
 	once             sync.Once
 	addMu            sync.Mutex
 
-	mu          sync.Mutex
-	streams     []*fsevents.EventStream
-	pumps       []fseventsStreamPump
-	watched     map[string]struct{}
-	roots       []fseventsWatchRoot
-	queue       []fseventsDelivery
-	barriers    []chan struct{}
-	sentinels   map[string]chan struct{}
-	sentinelSeq uint64
-	collapsed   bool
-	closed      bool
+	mu           sync.Mutex
+	streamLeases []*descriptors.Lease
+	streams      []*fsevents.EventStream
+	pumps        []fseventsStreamPump
+	watched      map[string]struct{}
+	roots        []fseventsWatchRoot
+	queue        []fseventsDelivery
+	barriers     []chan struct{}
+	sentinels    map[string]chan struct{}
+	sentinelSeq  uint64
+	collapsed    bool
+	closed       bool
 }
 
 func newPlatformWatcher(root string) (platformWatcher, error) {
@@ -83,7 +85,7 @@ func newPlatformWatcher(root string) (platformWatcher, error) {
 		watched:   make(map[string]struct{}),
 		sentinels: make(map[string]chan struct{}),
 	}
-	stream, err := startFSEventStreamPaths(watchPaths, (*fsevents.EventStream).Start)
+	stream, lease, err := admitFSEventStream(watchPaths)
 	if err != nil {
 		if sentinelDir != "" {
 			_ = os.RemoveAll(sentinelDir)
@@ -92,6 +94,7 @@ func newPlatformWatcher(root string) (platformWatcher, error) {
 	}
 	sp := fseventsStreamPump{stream: stream, sync: make(chan chan struct{})}
 	w.streams = []*fsevents.EventStream{stream}
+	w.streamLeases = []*descriptors.Lease{lease}
 	w.pumps = []fseventsStreamPump{sp}
 	w.roots = []fseventsWatchRoot{{logical: root, resolved: resolved}}
 	w.wg.Add(2)
@@ -144,7 +147,7 @@ func (w *fseventsPlatformWatcher) Add(path string) error {
 	}
 	w.mu.Unlock()
 
-	stream, err := startFSEventStream(resolved, (*fsevents.EventStream).Start)
+	stream, lease, err := admitFSEventStream([]string{resolved})
 	if err != nil {
 		return fmt.Errorf("extend FSEvents stream: %w", err)
 	}
@@ -152,12 +155,14 @@ func (w *fseventsPlatformWatcher) Add(path string) error {
 	if w.closed {
 		w.mu.Unlock()
 		stream.Stop()
+		lease.Release()
 		return fmt.Errorf("FSEvents watcher is closed")
 	}
 	sp := fseventsStreamPump{stream: stream, sync: make(chan chan struct{})}
 	w.watched[path] = struct{}{}
 	w.roots = append(w.roots, fseventsWatchRoot{logical: path, resolved: resolved})
 	w.streams = append(w.streams, stream)
+	w.streamLeases = append(w.streamLeases, lease)
 	w.pumps = append(w.pumps, sp)
 	w.wg.Add(1)
 	w.mu.Unlock()
@@ -210,6 +215,9 @@ func (w *fseventsPlatformWatcher) Close() error {
 		close(w.done)
 		w.addMu.Unlock()
 		w.wg.Wait()
+		for _, lease := range w.streamLeases {
+			lease.Release()
+		}
 		close(w.events)
 		close(w.resync)
 		close(w.errors)
@@ -382,4 +390,22 @@ func appendWatchAlias(roots []fseventsWatchRoot, candidate fseventsWatchRoot) []
 func relativeToRoot(root, path string) (string, bool) {
 	rel, err := filepath.Rel(root, path)
 	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func admitFSEventStream(paths []string) (*fsevents.EventStream, *descriptors.Lease, error) {
+	cost := 32
+	for _, path := range paths {
+		cost += len(strings.Split(filepath.Clean(path), string(os.PathSeparator)))
+	}
+	lease, ok := descriptors.Process().TryAcquire(descriptors.Watch, cost)
+	if !ok {
+		return nil, nil, descriptors.ErrCapacity
+	}
+	stream, err := startFSEventStreamPaths(paths, (*fsevents.EventStream).Start)
+	if err != nil {
+		lease.Release()
+		descriptors.Process().NoteError(err)
+		return nil, nil, err
+	}
+	return stream, lease, nil
 }

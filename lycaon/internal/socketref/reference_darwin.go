@@ -34,7 +34,7 @@ func ControlPlanePathPattern() string {
 
 // Open retains a hard link behind the engine's terminal control-plane floor.
 // A service on another volume gets an OS-selected temporary reference there.
-func Open(path string) (*Reference, error) {
+func openNative(path string) (*Reference, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return nil, err

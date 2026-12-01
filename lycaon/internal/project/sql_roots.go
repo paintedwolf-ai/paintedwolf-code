@@ -33,6 +33,11 @@ func (r *SQLRegistry) AttachRoot(ctx context.Context, id string, params AttachRo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	unlock, err := LockAttachmentPaths(ctx, params.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err

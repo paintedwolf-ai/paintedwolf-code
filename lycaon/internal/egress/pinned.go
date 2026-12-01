@@ -3,6 +3,7 @@ package egress
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/hostproxy"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"net"
@@ -69,5 +70,6 @@ func UnixSocketTransport(binding socketref.Binding) *http.Transport {
 		defer cancel()
 		return lease.DialContext(dialCtx)
 	}
+	t.DialContext = descriptors.Process().Dial(t.DialContext)
 	return t
 }

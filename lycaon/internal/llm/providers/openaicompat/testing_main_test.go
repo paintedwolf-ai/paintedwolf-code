@@ -1,6 +1,7 @@
 package openaicompat
 
 import (
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"testing"
 
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
@@ -8,3 +9,10 @@ import (
 )
 
 func TestMain(m *testing.M) { guidancetestsetup.Install(); testutil.VerifyNoLeaks(m, nil) }
+
+func newFixtureProvider(t *testing.T, id, baseURL, key string, models []modelinfo.Entry) *Provider {
+	t.Helper()
+	p := New(id, baseURL, key, models)
+	t.Cleanup(p.CloseIdleConnections)
+	return p
+}

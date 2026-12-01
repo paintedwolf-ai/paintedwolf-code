@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/watchfd"
 	"github.com/lycaon/lycaon/internal/workscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -89,7 +89,7 @@ func TestWatchNeedsSeedFollowsPlatformCoverage(t *testing.T) {
 	if !coverage.Watching {
 		t.Fatal("binding did not start the root watcher")
 	}
-	want := !watchfd.Recursive || coverage.Truncated > 0
+	want := !descriptors.RecursiveWatch || coverage.Truncated > 0
 	if got := WatchNeedsSeed(root); got != want {
 		t.Fatalf("WatchNeedsSeed = %v, want %v for coverage %+v", got, want, coverage)
 	}

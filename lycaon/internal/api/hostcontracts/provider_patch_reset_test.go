@@ -76,3 +76,21 @@ func TestProviderPatchNullRestoresDefaultsAndOmissionPreservesValues(t *testing.
 		})
 	}
 }
+
+func TestProviderConcurrencyRoundTrip(t *testing.T) {
+	discovery := contractfixture.NewProvADiscoveryServer(t)
+	ship := contractfixture.FakeProvidersYAML(discovery.URL)
+	_, base := contractfixture.NewProviderTestServerWithCatalogs(t, ship, ship)
+	got := contractfixture.CreateProviderJSON(t, base, `{"id":"concurrent-route","kind":"prov-a","max_concurrent_requests":3}`)
+	if got.MaxConcurrentRequests == nil || *got.MaxConcurrentRequests != 3 {
+		t.Fatalf("create: %+v", got.MaxConcurrentRequests)
+	}
+	got = contractfixture.PutProviderJSON(t, base, "concurrent-route", `{"label":"Renamed"}`)
+	if got.MaxConcurrentRequests == nil || *got.MaxConcurrentRequests != 3 {
+		t.Fatal("partial update dropped concurrency")
+	}
+	got = contractfixture.PutProviderJSON(t, base, "concurrent-route", `{"max_concurrent_requests":null}`)
+	if got.MaxConcurrentRequests != nil {
+		t.Fatal("explicit reset did not restore default")
+	}
+}

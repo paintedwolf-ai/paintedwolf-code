@@ -35,6 +35,16 @@ func StartPipelineAsync(
 	if err := validatePipelineStages(stages); err != nil {
 		return nil, err
 	}
+	lease, err := pipelineLease(stages)
+	if err != nil {
+		return nil, err
+	}
+	owned := true
+	defer func() {
+		if owned {
+			lease.Release()
+		}
+	}()
 	if stdout == nil {
 		stdout = io.Discard
 	}
@@ -79,7 +89,8 @@ func StartPipelineAsync(
 	if opts.Started != nil {
 		opts.Started(async.PID())
 	}
-	go async.wait(runCtx, opts, stdinReader, redirect)
+	owned = false
+	go func() { defer lease.Release(); async.wait(runCtx, opts, stdinReader, redirect) }()
 	return async, nil
 }
 

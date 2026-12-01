@@ -1,7 +1,4 @@
 surfaces: [preflight]
-# One code, two resolved conditions, and both take the window: with no
-# descriptors left the engine cannot open its store, so nothing the user does
-# next can succeed. They differ only in whether reopening this app is enough.
 notification:
   discriminator: reason
   resolutions:
@@ -12,26 +9,20 @@ context_schema:
     - reason
 title: >-
   {% if reason == "system" -%}
-  This Mac has no free file handles
+  System file access is temporarily limited
   {%- else -%}
-  The engine ran out of file handles
+  Engine file access is temporarily limited
   {%- endif %}
 message: >-
   {% if reason == "system" -%}
-  The whole system has reached its limit on open files, so the engine cannot
-  open its settings, its history, or the files you are working on. This is not
-  a problem with your folders or your installation.
+  The operating system could not open another file. Settings and history may
+  be unavailable until system resources recover.
   {%- else -%}
-  The engine is holding every file it is allowed to open at once, so it cannot
-  read its settings, its history, or the files you are working on. This is not
-  a problem with your folders or your installation.
+  The engine has limited capacity to open files. Settings and history may
+  be unavailable while active operations finish.
   {%- endif %}
 suggested_action: >-
-  {% if reason == "system" -%}
-  Quit other apps and try again. If that does not clear it, restart the Mac.
-  {%- else -%}
-  Quit and reopen the app.
-  {%- endif %}
+  Wait for active operations to finish, then try again.
 scenarios:
   - id: process
     resolution: process

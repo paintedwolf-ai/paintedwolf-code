@@ -21,6 +21,7 @@ func (s *Removal) InitProjectRemoval() {
 	s.Owner = &projectremoval.Owner{
 		Run: s.background.Go, Projects: s.Registry, Store: projectremoval.NewStore(s.Database), Delete: s.deleteProject,
 		Extensions: s.Extensions.Owner,
+		Managed:    projectremoval.ManagedFiles{DataDir: s.DataDir},
 		SuggestionsApply: func(p project.Project) bool {
 			return s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionSuggestions, p)
 		},

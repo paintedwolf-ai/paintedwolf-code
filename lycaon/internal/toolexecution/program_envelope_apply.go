@@ -153,7 +153,7 @@ func (e *Executor) ApplyProgramProgress(
 		return result, fmt.Errorf("progress root changed before owner application")
 	}
 	result.OwnerInvoked = true
-	result.Outcome, err = store.Apply(ctx, current.RootSessionID, mutation, progress.ApplyOptions{
+	result.Outcome, err = store.Apply(ctx, current.RootSessionID, mutation, progress.ApplyOptions{TurnID: tc.Turn.UserIntentID,
 		PrincipalID: current.RootSessionID,
 		Basis:       p.basis,
 		Reconciler:  reconciler,

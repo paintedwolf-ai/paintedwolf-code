@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 
@@ -47,11 +48,11 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 	registry.thinkingPolicy.Store(policy)
 	feed, feedErr := modelfeed.New(modelfeed.Options{})
 	if feedErr != nil {
-		return nil, errors.Join(fmt.Errorf("modelfeed: %w", feedErr), registry.discovery.Close(context.WithoutCancel(ctx)))
+		return nil, errors.Join(fmt.Errorf("modelfeed: %w", feedErr), registry.Close(context.WithoutCancel(ctx)))
 	}
 	registry.SetModelFeed(ctx, feed)
 	if err := ctx.Err(); err != nil {
-		return nil, errors.Join(err, registry.discovery.Close(context.WithoutCancel(ctx)))
+		return nil, errors.Join(err, registry.Close(context.WithoutCancel(ctx)))
 	}
 	var refreshCancel context.CancelFunc
 	var refreshDone <-chan struct{}
@@ -106,10 +107,8 @@ func (s *Service) Close(ctx context.Context) error {
 	if s.modelFeedRefreshCancel != nil {
 		s.modelFeedRefreshCancel()
 	}
-	if s.Registry != nil && s.Registry.discovery != nil {
-		if err := s.Registry.discovery.Close(ctx); err != nil {
-			return err
-		}
+	if err := s.Registry.Close(ctx); err != nil {
+		return err
 	}
 	if s.modelFeedRefreshDone == nil {
 		return nil
@@ -124,6 +123,10 @@ func (s *Service) Close(ctx context.Context) error {
 
 // NewRegistry builds providers from catalog and stored credentials.
 func NewRegistry(ctx context.Context, catalog *ProviderCatalog, credentials *providercredentials.Store, local *nativegen.Availability) (*Registry, error) {
+	return newRegistryWithDiscoveryClient(ctx, catalog, credentials, local, providerhttp.DiscoveryClient(discoverModelsTimeout))
+}
+
+func newRegistryWithDiscoveryClient(ctx context.Context, catalog *ProviderCatalog, credentials *providercredentials.Store, local *nativegen.Availability, client *http.Client) (*Registry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -147,17 +150,35 @@ func NewRegistry(ctx context.Context, catalog *ProviderCatalog, credentials *pro
 	r.credentials = credentials
 	r.discovery = discovery.NewCache(nil)
 	r.cloudflareUsage = openaicompat.NewCloudflareUsageCache()
-	r.discoveryClient = providerhttp.DiscoveryClient(discoverModelsTimeout)
+	r.discoveryClient = client
 	r.roleExclusions = roleExclusions
 	r.listCache = catalogruntime.NewSnapshotCache(providerListCacheTTL, cloneProviderMetaList)
 	// Initial discovery belongs to the allocating startup.
 	if err := r.rebuild(ctx); err != nil {
-		return nil, errors.Join(err, r.discovery.Close(context.WithoutCancel(ctx)))
+		return nil, errors.Join(err, r.Close(context.WithoutCancel(ctx)))
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, errors.Join(err, r.discovery.Close(context.WithoutCancel(ctx)))
+		return nil, errors.Join(err, r.Close(context.WithoutCancel(ctx)))
 	}
 	return r, nil
+}
+
+// Close stops in-flight discovery and releases pooled discovery connections.
+func (r *Registry) Close(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	var err error
+	if r.discovery != nil {
+		err = r.discovery.Close(ctx)
+	}
+	r.closed.Store(true)
+	r.modelFeed.Store(nil)
+	r.snapshot.Load().closeProviderConnections()
+	if r.discoveryClient != nil {
+		providerhttp.Retire(r.discoveryClient)
+	}
+	return err
 }
 
 // SetModelFeed sets the shared model feed.

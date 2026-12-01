@@ -91,3 +91,5 @@ func (p *loggingProvider) RequestBudget(ctx context.Context, req modelcall.Compl
 	}
 	return modelcall.RequestBudget{Input: modelcall.EstimateRequestInput(req), Output: modelcall.CompletionTokenLimit(req, 0, modelcall.OrchestrationMaxTokens, req.Think, false), Headroom: 1024}
 }
+
+func (p *loggingProvider) CloseIdleConnections() { closeProviderIdleConnections(p.inner) }

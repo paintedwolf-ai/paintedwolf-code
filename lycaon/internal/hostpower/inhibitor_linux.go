@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"math"
 	"os"
 	"sync"
@@ -37,9 +38,42 @@ var linuxLayers = sleepLayers{
 
 type platformInhibitor struct{}
 
-func (platformInhibitor) Availability() error { return linuxLayers.availability() }
+// One bounded operation can use both buses, a portal response and logind's
+// inhibitor descriptor while obtaining the layered assertion.
+const inhibitorSlots = 6
 
-func (platformInhibitor) Acquire() (lease, error) { return linuxLayers.acquire() }
+func (platformInhibitor) Availability() error {
+	charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, inhibitorSlots)
+	if !ok {
+		return descriptors.ErrCapacity
+	}
+	defer charge.Release()
+	return linuxLayers.availability()
+}
+
+func (platformInhibitor) Acquire() (lease, error) {
+	charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, inhibitorSlots)
+	if !ok {
+		return nil, descriptors.ErrCapacity
+	}
+	held, err := linuxLayers.acquire()
+	if err != nil {
+		charge.Release()
+		return nil, err
+	}
+	return &chargedInhibitor{held, charge}, nil
+}
+
+type chargedInhibitor struct {
+	lease
+	charge *descriptors.Lease
+}
+
+func (l *chargedInhibitor) Release() error {
+	err := l.lease.Release()
+	l.charge.Release()
+	return err
+}
 
 // sleepLayers are the two places Linux decides automatic suspend. The login
 // manager runs its own idle action and carries out every suspend request.
@@ -215,6 +249,7 @@ func acquireLogindLease(ctx context.Context, bus *dbus.Conn) (lease, error) {
 	}
 	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
 	if err != nil {
+		_ = unix.Close(fd)
 		return nil, fmt.Errorf("inspect sleep inhibitor descriptor: %w", err)
 	}
 	if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFD, flags|unix.FD_CLOEXEC); err != nil {

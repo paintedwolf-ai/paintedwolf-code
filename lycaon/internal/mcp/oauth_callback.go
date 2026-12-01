@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"net"
 	"net/http"
 	"strings"
@@ -39,7 +40,7 @@ type callbackResult struct {
 func startCallbackListener(ctx context.Context, handle func(callbackResult) error) (*callbackListener, error) {
 	// Explicitly IPv4 loopback: some authorization servers reject "localhost" and
 	// registering both families would advertise a redirect we might not answer on.
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	ln, err := descriptors.Process().ListenOrdinary(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("oauth callback listener: %w", err)
 	}

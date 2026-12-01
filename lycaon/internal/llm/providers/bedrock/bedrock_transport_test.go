@@ -149,8 +149,9 @@ func stall(http.ResponseWriter) bool { return false }
 // transportProvider builds the production SDK client against endpoint, so the
 // host transport, header bound, and disabled SDK retryer all run. SigV4
 // credentials sign over plain HTTP; a bearer key refuses to.
-func transportProvider(endpoint string, policy providerretry.ProviderHTTPRetry, headerTimeout time.Duration) *Provider {
+func transportProvider(t *testing.T, endpoint string, policy providerretry.ProviderHTTPRetry, headerTimeout time.Duration) *Provider {
 	p := New("bedrock-1", "us-east-1", "", []modelinfo.Entry{{ID: "model-a"}}).WithHTTPRetry(policy)
+	t.Cleanup(p.CloseIdleConnections)
 	p.profile.CompleteResponseHeaderTimeout = headerTimeout
 	p.loadConfig = func(context.Context, string) (aws.Config, error) {
 		return aws.Config{
@@ -168,7 +169,7 @@ func fixtureCredentials(context.Context) (aws.Credentials, error) {
 
 func TestBedrockPreSendFailureIsNotATransportFault(t *testing.T) {
 	srv, calls, _ := converseServer(t, stall)
-	p := transportProvider(srv.URL, noRetries(), time.Minute)
+	p := transportProvider(t, srv.URL, noRetries(), time.Minute)
 	p.apiKey = "fixture-token" // bearer signing refuses plain HTTP before sending
 
 	_, err := p.Complete(t.Context(), converseRequest)
@@ -197,7 +198,7 @@ func TestBedrockUnreachableEndpointIsATypedFault(t *testing.T) {
 	endpoint := srv.URL
 	stop()
 
-	_, err := transportProvider(endpoint, noRetries(), time.Minute).Complete(t.Context(), converseRequest)
+	_, err := transportProvider(t, endpoint, noRetries(), time.Minute).Complete(t.Context(), converseRequest)
 	unreachable, ok := failure.AsProviderUnreachable(err)
 	if !ok {
 		t.Fatalf("err = %v want ProviderUnreachableError", err)
@@ -210,7 +211,7 @@ func TestBedrockUnreachableEndpointIsATypedFault(t *testing.T) {
 func TestBedrockSilentEndpointIsATypedFault(t *testing.T) {
 	srv, calls, _ := converseServer(t, stall)
 
-	_, err := transportProvider(srv.URL, noRetries(), 100*time.Millisecond).Complete(t.Context(), converseRequest)
+	_, err := transportProvider(t, srv.URL, noRetries(), 100*time.Millisecond).Complete(t.Context(), converseRequest)
 	silent, ok := failure.AsProviderSilent(err)
 	if !ok {
 		t.Fatalf("err = %v want ProviderSilentError", err)
@@ -224,7 +225,7 @@ func TestBedrockSilentEndpointFollowsTheTransportRetrySchedule(t *testing.T) {
 	srv, calls, _ := converseServer(t, stall)
 	policy := providerretry.ProviderHTTPRetry{Transport: &providerretry.ProviderTransportRetry{MaxRetries: 1, BackoffMs: []int{1}}}
 
-	_, err := transportProvider(srv.URL, policy, 100*time.Millisecond).Complete(t.Context(), converseRequest)
+	_, err := transportProvider(t, srv.URL, policy, 100*time.Millisecond).Complete(t.Context(), converseRequest)
 	silent, ok := failure.AsProviderSilent(err)
 	if !ok || silent.Attempts != 2 || calls.Load() != 2 {
 		t.Fatalf("err = %v, %d server calls; want a silent fault after 2 attempts", err, calls.Load())
@@ -236,7 +237,7 @@ func TestBedrockCallerDeadlineOutranksTransportFaults(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 
-	_, err := transportProvider(srv.URL, noRetries(), time.Minute).Complete(ctx, converseRequest)
+	_, err := transportProvider(t, srv.URL, noRetries(), time.Minute).Complete(ctx, converseRequest)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v want the caller's deadline", err)
 	}
@@ -251,7 +252,7 @@ func TestBedrockCallerDeadlineOutranksTransportFaults(t *testing.T) {
 func TestBedrockExhaustedUnavailableIsOverloadedWithoutSDKRetries(t *testing.T) {
 	srv, calls, _ := converseServer(t, serviceFault(http.StatusServiceUnavailable, "ServiceUnavailableException"))
 
-	_, err := transportProvider(srv.URL, noRetries(), time.Minute).Complete(t.Context(), converseRequest)
+	_, err := transportProvider(t, srv.URL, noRetries(), time.Minute).Complete(t.Context(), converseRequest)
 	overloaded, ok := failure.AsProviderOverloaded(err)
 	if !ok {
 		t.Fatalf("err = %v want ProviderOverloadedError", err)
@@ -265,7 +266,7 @@ func TestBedrockValidationIsARejectionNotATransportFault(t *testing.T) {
 	srv, calls, _ := converseServer(t, serviceFault(http.StatusBadRequest, "ValidationException"))
 	policy := providerretry.ProviderHTTPRetry{Transport: &providerretry.ProviderTransportRetry{MaxRetries: 3, BackoffMs: []int{1}}}
 
-	_, err := transportProvider(srv.URL, policy, time.Minute).Complete(t.Context(), converseRequest)
+	_, err := transportProvider(t, srv.URL, policy, time.Minute).Complete(t.Context(), converseRequest)
 	rejected, ok := providerretry.AsProviderRequestRejected(err)
 	if !ok || rejected.Status != http.StatusBadRequest {
 		t.Fatalf("err = %v want a 400 request rejection", err)
@@ -295,7 +296,7 @@ func TestBedrockInterruptedConverseResponseIsTypedFault(t *testing.T) {
 		return true
 	})
 	policy := providerretry.ProviderHTTPRetry{Transport: &providerretry.ProviderTransportRetry{MaxRetries: 3, BackoffMs: []int{1}}}
-	p := transportProvider(srv.URL, policy, time.Minute)
+	p := transportProvider(t, srv.URL, policy, time.Minute)
 
 	_, err := p.Complete(t.Context(), converseRequest)
 	interrupted, ok := failure.AsProviderResponseInterrupted(err)

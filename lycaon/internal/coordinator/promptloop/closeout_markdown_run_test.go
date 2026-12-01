@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonshape"
@@ -490,4 +491,123 @@ func (f failingStream) Complete(context.Context, modelcall.CompletionRequest) (*
 
 func (f failingStream) Stream(context.Context, modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	return nil, f.err
+}
+
+func TestReviewReportsRecordOnlyTheirInspectionWindow(t *testing.T) {
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	record := func(handle, path string, count int) evidence.Record {
+		body := make([]string, count)
+		for i := range body {
+			body[i] = fmt.Sprintf("%d|source line %d", i+1, i+1)
+		}
+		return evidence.Record{Handle: handle, Kind: "read", SourceTool: "read", Shape: evidence.ShapeFileRegion, Path: path, Body: body, LineRanges: []evidence.LineRange{{Start: 1, End: count}}}
+	}
+	user := api.Message{ID: "ask", Role: api.MessageRoleUser, Content: "Inspect the implementation."}
+	older := api.Message{ID: "older", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#1"}, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Tool: "read"}}
+	latest := api.Message{ID: "newer", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#2"}, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Tool: "read"}}
+	for _, tc := range []struct {
+		name, response                   string
+		lines                            int
+		fresh, reused, conceptual, force bool
+	}{
+		{name: "unsupported reinspection", response: "I re-inspected the implementation."},
+		{name: "second no-tool report", response: "The original conclusion stands."},
+		{name: "current complete read", response: "The implementation is in [read#2:1].", lines: 151, fresh: true},
+		{name: "walkthrough fallback excludes old lockfile", response: "The walkthrough is here [read#99:1].", lines: 1145, fresh: true, force: true},
+		{name: "reuse an earlier observation", response: "The prior file is [read#1:1].", reused: true},
+		{name: "conceptual", response: "A triangle has three sides.", conceptual: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := newMarkdownRun(t, &modelcall.Completion{Content: tc.response})
+			records := []evidence.Record{record("read#1", "deps.lock", 7)}
+			history := []api.Message{older, user}
+			if tc.fresh {
+				records = append(records, record("read#2", "logic.go", tc.lines))
+				history = append(history, latest)
+			}
+			if tc.conceptual {
+				records = nil
+				history = []api.Message{user}
+			}
+			source := markdownRunLedger{evidence.AssembleLedger(records)}
+			run.deps.Closeout.EvidenceLedger = source
+			if tc.force {
+				run.deps.Context.Limits = loopTestLimits(1)
+				run.deps.Closeout.AssembleLedgerCloseout = func(ctx context.Context, id, surface string, codes []string, draft guidance.CloseoutDraft, retries int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
+					ev, err := guidance.UnionCloseoutEvidence(ctx, source, id, history)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return guidance.AssembleRetainedCloseout(evidence.CitationRoots{}, surface, ev, draft, nil, codes[0], retries)
+				}
+			}
+			_, msg := run.run(t, history)
+			requests := run.deps.Model.LLM.(*sequentialLLMClient).requests
+			if got := len(requests); got != 1 {
+				t.Fatalf("provider requests %d", got)
+			}
+			delivered := false
+			for _, m := range requests[0].Messages {
+				if m.Role == api.MessageRoleUser && strings.Contains(m.Content, user.Content) {
+					delivered = true
+				}
+			}
+			if !delivered {
+				t.Fatal("provider did not receive triggering user request")
+			}
+			var seq int
+			var name, path string
+			if err := run.store.DB().QueryRowContext(t.Context(), "pragma database_list").Scan(&seq, &name, &path); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := db.OpenReadOnly(t.Context(), path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			reopenedMessages, err := store.ReadMessages(t.Context(), db.New(reopened), run.session.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var grounded *api.CitationGrounding
+			for _, m := range reopenedMessages {
+				if m.ID == msg.ID {
+					grounded = m.Grounding
+				}
+			}
+			if grounded == nil {
+				t.Fatal("reopened answer missing grounding")
+			}
+			basis := grounded.InspectionBasis
+			if tc.conceptual {
+				if basis != nil {
+					t.Fatal("conceptual answer acquired a source basis")
+				}
+				return
+			}
+			if basis == nil {
+				t.Fatal("source context lost at reopen")
+			}
+			if tc.fresh {
+				if len(basis.Inspected) != 1 || basis.Inspected[0].Line != 1 || basis.Inspected[0].LineEnd != tc.lines || basis.Inspected[0].Path != "logic.go" {
+					t.Fatalf("fresh basis %+v", basis)
+				}
+			} else if len(basis.Inspected) != 0 {
+				t.Fatalf("invented fresh observation: %+v", basis)
+			}
+			if tc.reused != (len(basis.Reused) == 1) {
+				t.Fatalf("reused basis %+v, citations %+v, checks %+v, text %s", basis, grounded.CitedEvidence, grounded.Checks, msg.Content)
+			}
+			if tc.force {
+				if !grounded.HostAssembled || len(grounded.CitedEvidence) == 0 {
+					t.Fatal("fallback did not deliver scoped references")
+				}
+				for _, ref := range grounded.CitedEvidence {
+					if ref.Path != "logic.go" {
+						t.Fatalf("unrelated reference: %+v", ref)
+					}
+				}
+			}
+		})
+	}
 }

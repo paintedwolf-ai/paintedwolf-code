@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"io"
 	"net"
 	"os"
@@ -36,7 +37,7 @@ type ServeOptions struct {
 type Service struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
-	listener  *net.UnixListener
+	listener  *descriptors.UnixListener
 	directory string
 	store     Backend
 	binding   *githelper.Binding
@@ -121,7 +122,7 @@ func (s *Service) accept() {
 		go func() {
 			defer s.wg.Done()
 			defer func() { _ = conn.Close() }()
-			_ = s.handle(conn)
+			_ = s.handle(conn.UnixConn)
 		}()
 	}
 }

@@ -2,6 +2,8 @@ package loopwake
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -95,6 +97,7 @@ func TestQueuedFreshPhaseInterruptsWaitBeforePrompt(t *testing.T) {
 			}
 			f.arm(t)
 			f.deps.RunPrompt = func(ctx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
+				testutil.FailErr(t, "admit host turn", f.loop.Subscriptions.AdmitWakeTurn(ctx, "session", "fresh-phase-turn"))
 				_, active, err := f.store.ForSession(ctx, "session")
 				if active || f.loop.Waits.IsSleeping("session") || waitLeaseOpenForTest(f.loop.Waits, "session") {
 					t.Error("prompt started with an active wait")
@@ -104,6 +107,13 @@ func TestQueuedFreshPhaseInterruptsWaitBeforePrompt(t *testing.T) {
 			}
 			f.loop.SetDeps(f.deps)
 			f.drain(t, finish)
+			var winner awaitstore.Condition
+			var encoded string
+			testutil.FailErr(t, "read durable superseding wake", f.store.DB.QueryRowContext(t.Context(), "SELECT winner_json FROM wait_leases WHERE id=? AND status='interrupted'", f.lease.ID).Scan(&encoded))
+			testutil.FailErr(t, "decode superseding wake", json.Unmarshal([]byte(encoded), &winner))
+			if winner.Handle != "fresh-phase-turn" || winner.Code != string(anchor.PhaseAdvanced) {
+				t.Fatalf("superseding turn cause: %+v", winner)
+			}
 			if f.prompts.Load() != 1 {
 				t.Fatalf("fresh phase prompts=%d, want 1", f.prompts.Load())
 			}
@@ -260,5 +270,22 @@ func TestMatchingWaitResultBypassesStaleBatchFilter(t *testing.T) {
 	f.loop.Turns.WaitForAsyncTurns(t.Context())
 	if resumes.Load() != 1 || f.prompts.Load() != 0 || f.loop.Waits.IsSleeping("session") {
 		t.Fatalf("stale-batch result: resumes=%d prompts=%d sleeping=%v", resumes.Load(), f.prompts.Load(), f.loop.Waits.IsSleeping("session"))
+	}
+}
+
+func TestRefusedFreshPhaseLeavesParkedDeadline(t *testing.T) {
+	f := newQueuedWaitFixture(t)
+	finish := f.loop.Admission.BeginPromptExecution(t.Context(), "session")
+	f.loop.Nudges.Nudge(t.Context(), "session", anchor.PhaseAdvanced, "", "", anchor.Envelope{})
+	f.arm(t)
+	f.deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
+		f.prompts.Add(1)
+		return nil, errors.New("synthetic pre-admission refusal")
+	}
+	f.loop.SetDeps(f.deps)
+	f.drain(t, finish)
+	current, active, err := f.store.ForSession(t.Context(), "session")
+	if f.prompts.Load() != 1 || err != nil || !active || current.ID != f.lease.ID || !current.Deadline.Equal(f.lease.Deadline) || !f.loop.Waits.IsSleeping("session") {
+		t.Fatalf("refused wake lost deadline: active=%v calls=%d err=%v", active, f.prompts.Load(), err)
 	}
 }

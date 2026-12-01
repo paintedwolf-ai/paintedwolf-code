@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 const endpointDatagramBytes = 64 << 10
 
 type datagramPeer struct {
+	owner  net.Conn
 	conn   *net.UnixConn
 	local  string
 	client *net.UnixAddr
@@ -25,27 +27,34 @@ type datagramPeer struct {
 
 // Datagram associations have bounded membership and no queued payloads.
 type datagramEndpoint struct {
-	conn     *net.UnixConn
-	dial     func(context.Context, string) (net.Conn, error)
-	ctx      context.Context
-	cancel   context.CancelFunc
-	mu       sync.Mutex
-	peers    map[string]*datagramPeer
-	closed   bool
-	sequence uint64
-	wg       sync.WaitGroup
-	once     sync.Once
-	remove   func() error
-	closeErr error
+	ownership *descriptors.Lease
+	conn      *net.UnixConn
+	dial      func(context.Context, string) (net.Conn, error)
+	ctx       context.Context
+	cancel    context.CancelFunc
+	mu        sync.Mutex
+	peers     map[string]*datagramPeer
+	closed    bool
+	sequence  uint64
+	wg        sync.WaitGroup
+	once      sync.Once
+	remove    func() error
+	closeErr  error
 }
 
 func startDatagramEndpoint(path string, dial func(context.Context, string) (net.Conn, error)) (*datagramEndpoint, error) {
+	charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, 1)
+	if !ok {
+		return nil, descriptors.ErrCapacity
+	}
 	conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Net: "unixgram", Name: path})
 	if err != nil {
+		charge.Release()
+		descriptors.Process().NoteError(err)
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &datagramEndpoint{conn: conn, dial: dial, ctx: ctx, cancel: cancel, peers: make(map[string]*datagramPeer)}
+	e := &datagramEndpoint{ownership: charge, conn: conn, dial: dial, ctx: ctx, cancel: cancel, peers: make(map[string]*datagramPeer)}
 	e.wg.Add(1)
 	go e.receive()
 	return e, nil
@@ -59,6 +68,7 @@ func (e *datagramEndpoint) Close() error {
 		e.closed = true
 		e.cancel()
 		_ = e.conn.Close()
+		e.ownership.Release()
 		for _, peer := range e.peers {
 			_ = peer.conn.Close()
 		}
@@ -93,6 +103,15 @@ func (e *datagramEndpoint) receive() {
 			}
 		}
 		endpointDescriptors.release(fds)
+		if errors.Is(err, descriptors.ErrCapacity) {
+			timer := time.NewTimer(time.Second)
+			select {
+			case <-e.ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
 		if err != nil && errors.Is(err, net.ErrClosed) {
 			return
 		}
@@ -126,20 +145,20 @@ func (e *datagramEndpoint) peer(key string) (*datagramPeer, error) {
 		_ = os.Remove(local)
 		return nil, err
 	}
-	conn, ok := upstream.(*net.UnixConn)
+	conn, ok := descriptors.NativeUnix(upstream)
 	if !ok {
 		_ = upstream.Close()
 		_ = os.Remove(local)
 		return nil, ErrUnsupported
 	}
-	peer := &datagramPeer{conn: conn, local: local}
+	peer := &datagramPeer{owner: upstream, conn: conn, local: local}
 	if key != "" {
 		peer.client = &net.UnixAddr{Net: "unixgram", Name: key}
 	}
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
-		_ = conn.Close()
+		_ = upstream.Close()
 		_ = os.Remove(local)
 		return nil, net.ErrClosed
 	}
@@ -153,7 +172,7 @@ func (e *datagramEndpoint) peer(key string) (*datagramPeer, error) {
 func (e *datagramEndpoint) respond(key string, peer *datagramPeer) {
 	defer e.wg.Done()
 	defer func() {
-		_ = peer.conn.Close()
+		_ = peer.owner.Close()
 		_ = os.Remove(peer.local)
 		e.mu.Lock()
 		delete(e.peers, key)

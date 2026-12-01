@@ -1,3 +1,4 @@
+import { confirmDeletedSession, sessionRequest } from "./session-request-lifetime.ts";
 import { probeHealth, type BackendConnection } from "../platform/connection/backend.ts";
 import {
   BackendTransportError,
@@ -113,6 +114,10 @@ export async function lycaonFetch(
   const method = init.method ?? "GET";
   if (import.meta.env.DEV) assertOperationQuery(path, method);
   else assertOperationRequest(path, method);
+  const session = sessionRequest(connection, path, method);
+  if (session && !session.deleting) {
+    init = { ...init, signal: init.signal ? AbortSignal.any([init.signal, session.signal]) : session.signal };
+  }
   const token = requireToken(connection);
   const headers = new Headers(init.headers);
   if (!headers.has("Authorization")) {
@@ -125,7 +130,10 @@ export async function lycaonFetch(
   const probe = (signal: AbortSignal) => probeHealth(connection.baseUrl, signal);
   const send = async (): Promise<Response> => {
     try {
-      return await fetch(url, { ...init, headers });
+      init.signal?.throwIfAborted();
+      const response = await fetch(url, { ...init, headers });
+      init.signal?.throwIfAborted();
+      return response;
     } catch (err) {
       if (init.signal?.aborted) throw init.signal.reason ?? err;
       const reachability = await confirmBackendReachability(probe);
@@ -151,6 +159,7 @@ export async function lycaonFetch(
   } else {
     noteBackendReachable();
   }
+  if (session?.deleting && response.status === 204) confirmDeletedSession(connection, session.id);
   return response;
 }
 
@@ -282,7 +291,9 @@ async function fetchJson<T>(
     return undefined as T;
   }
   try {
-    return (await res.json()) as T;
+    const value = (await res.json()) as T;
+    sessionRequest(connection, path, init.method ?? "GET");
+    return value;
   } catch (error) {
     // Body reads can fail after headers arrive; preserve cancellation reasons.
     if (init.signal?.aborted) throw init.signal.reason ?? error;
@@ -294,17 +305,16 @@ async function fetchJson<T>(
   }
 }
 
-const inFlightJson = new Map<string, Promise<unknown>>();
+const sharedReads = new WeakMap<BackendConnection, Map<string, Promise<unknown>>>();
 
 /** Caller-provided abort signals require independent requests. */
 function jsonShareKey(
-  connection: BackendConnection,
   path: string,
   init: RequestInit,
 ): string | undefined {
   const method = (init.method ?? "GET").toUpperCase();
   if (method !== "GET" || init.signal) return undefined;
-  return `${connection.baseUrl} ${path}`;
+  return path;
 }
 
 /** Shares concurrent GET parsing without caching settled responses. */
@@ -313,9 +323,14 @@ export async function lycaonJson<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const key = jsonShareKey(connection, path, init);
+  const key = jsonShareKey(path, init);
   if (key === undefined) return fetchJson<T>(connection, path, init);
 
+  let inFlightJson = sharedReads.get(connection);
+  if (!inFlightJson) {
+    inFlightJson = new Map();
+    sharedReads.set(connection, inFlightJson);
+  }
   const pending = inFlightJson.get(key);
   if (pending) return structuredClone(await pending) as T;
 

@@ -466,9 +466,9 @@ export async function sendChatPrompt(
       accepted.status === "canceled"
     ) {
       const retryHint: Record<typeof accepted.status, string> = {
-        failed: "This prompt already ran and failed. Send it again to retry.",
+        failed: "This prompt failed. Review its recorded actions and recovery options in the chat.",
         interrupted:
-          "This prompt already ran and was interrupted. Send it again to retry.",
+          "This prompt was interrupted. Review its recorded actions before continuing.",
         canceled: "This prompt was canceled. Send it again to retry.",
       };
       throw new Error(retryHint[accepted.status]);

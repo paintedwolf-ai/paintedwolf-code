@@ -58,6 +58,7 @@ function progressChangesToSteps(
   return changes.map((change) => ({
     label: progressChangeLabel(change),
     state: progressChangeDisplayState(change),
+    ...(change.verification ? { verification: change.verification } : {}),
   }));
 }
 

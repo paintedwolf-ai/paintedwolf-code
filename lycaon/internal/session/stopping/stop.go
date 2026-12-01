@@ -210,7 +210,7 @@ func (m *Service) cancelTreeTurns(ctx context.Context, tree []store.SessionTreeM
 		}
 		rt.CoordinatorLoop().Nudges.ClearPending(sess.ID, api.WakeReasonUserStopped)
 		rt.Kicks().ClearPending(sess.ID)
-		rt.CoordinatorLoop().Waits.InterruptSleep(ctx, sess.ID)
+		rt.CoordinatorLoop().Waits.StopSleep(ctx, sess.ID)
 	}
 }
 

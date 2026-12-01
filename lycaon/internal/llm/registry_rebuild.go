@@ -33,6 +33,9 @@ func (r *registryRouting) ensureConfigured(ctx context.Context, providerID strin
 
 	r.mutationMu.Lock()
 	defer r.mutationMu.Unlock()
+	if r.closed.Load() {
+		return false, context.Canceled
+	}
 	current := r.snapshot.Load()
 	if current == nil {
 		return false, &failure.ProviderNotConfiguredError{ProviderID: providerID}
@@ -57,6 +60,7 @@ func (r *registryRouting) ensureConfigured(ctx context.Context, providerID strin
 
 	providers := current.cloneProviders()
 	if provider != nil {
+		closeProviderIdleConnections(providers[providerID])
 		providers[providerID] = wrapProviderIfDebug(provider)
 	}
 	credentials := current.cloneCredentialValues()
@@ -71,7 +75,7 @@ func (r *registryRouting) ensureConfigured(ctx context.Context, providerID strin
 	if ready && !configured[defaultID] {
 		defaultID = providerID
 	}
-	r.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: providers, Entries: current.cloneEntries(), CredentialValues: credentials,
 		CredentialStored: stored, DefaultID: defaultID, Configured: configured, Readiness: readiness,
 		Observations: current.cloneObservations(),
@@ -87,6 +91,9 @@ func (r *registryRouting) rebuild(ctx context.Context, invalidateObservations ..
 }
 
 func (r *registryRouting) rebuildLocked(ctx context.Context, invalidateObservations ...string) error {
+	if r.closed.Load() {
+		return context.Canceled
+	}
 	next := make(map[string]modelcall.Provider)
 	entries := make(map[string]CatalogEntry)
 	credentialValues := make(map[string]string)
@@ -132,11 +139,12 @@ func (r *registryRouting) rebuildLocked(ctx context.Context, invalidateObservati
 	observations := map[string]providerObservation{}
 	if current := r.snapshot.Load(); current != nil {
 		observations = current.cloneObservations()
+		current.closeProviderConnections()
 	}
 	for _, id := range invalidateObservations {
 		delete(observations, strings.TrimSpace(id))
 	}
-	r.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: entries, CredentialValues: credentialValues,
 		CredentialStored: credentialStored,
 		DefaultID:        defaultID, Configured: configured, Readiness: readiness, Observations: observations,
@@ -192,6 +200,7 @@ func (r *registryCatalog) Register(p modelcall.Provider) error {
 			defaultID = p.ID()
 		}
 	}
+	closeProviderIdleConnections(next[p.ID()])
 	next[p.ID()] = wrapProviderIfDebug(p)
 	configured := map[string]bool{p.ID(): true}
 	readiness := map[string]providerReadiness{p.ID(): {Configuration: "valid", Authentication: "not_applicable"}}
@@ -209,7 +218,7 @@ func (r *registryCatalog) Register(p modelcall.Provider) error {
 		credentialValues = current.cloneCredentialValues()
 		credentialStored = current.cloneCredentialStored()
 	}
-	r.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: entries, CredentialValues: credentialValues,
 		CredentialStored: credentialStored,
 		DefaultID:        defaultID, Configured: configured, Readiness: readiness, Observations: observations,
@@ -236,7 +245,7 @@ func (r *registryCore) publishHydratedProviders(
 		}
 		next[providerID] = wrapProviderIfDebug(hydrateProviderModels(p, models))
 	}
-	r.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
 		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
@@ -261,7 +270,7 @@ func (r *registryCore) publishConnectivityResult(
 	}
 	observations := current.cloneObservations()
 	observations[providerID] = providerObservation{AcceptedAt: time.Now().UTC()}
-	r.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
 		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
@@ -285,4 +294,27 @@ func (r *registryCore) providerRetryPolicy(entry CatalogEntry) providerretry.Pro
 	}
 	policy = policy.BindRateGate(r.rateGate, strings.ToLower(endpoint.Scheme+"://"+endpoint.Hostname())+":"+port)
 	return policy
+}
+
+func (r *registryCore) publishSnapshot(next *providerRegistrySnapshot) {
+	r.snapshot.Store(next)
+	// Shutdown may have observed the preceding generation during a rebuild.
+	if r.closed.Load() {
+		next.closeProviderConnections()
+	}
+}
+
+func closeProviderIdleConnections(p modelcall.Provider) {
+	if owner, ok := p.(interface{ CloseIdleConnections() }); ok {
+		owner.CloseIdleConnections()
+	}
+}
+
+func (s *providerRegistrySnapshot) closeProviderConnections() {
+	if s == nil {
+		return
+	}
+	for _, p := range s.providers {
+		closeProviderIdleConnections(p)
+	}
 }

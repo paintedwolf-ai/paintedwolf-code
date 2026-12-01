@@ -37,6 +37,7 @@ func TestAnthropicDriverConformance(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	provider := New("anthropic", srv.URL, apiKey, []modelinfo.Entry{{ID: "claude-test"}})
+	t.Cleanup(provider.CloseIdleConnections)
 	completion, err := provider.Complete(context.Background(), modelcall.CompletionRequest{
 		Model: "claude-test",
 		Messages: []api.Message{{

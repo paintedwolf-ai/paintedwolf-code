@@ -30,8 +30,14 @@ func assertResolvedProfileWriteScope(ctx context.Context, boundary *sandbox.Boun
 	if boundary == nil {
 		return nil
 	}
-	profile := tctx.ProfileID()
 	projectDir, scopeRel := workerWriteScopeDir(tctx, resolved)
+	return AssertToolWriteScope(ctx, boundary, tctx, projectDir, scopeRel, path, tool)
+}
+
+// AssertToolWriteScope checks an already resolved path against the active
+// profile and surface, including the coordinator's protected progress paths.
+func AssertToolWriteScope(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, projectDir, scopeRel, path, tool string) error {
+	profile := tctx.ProfileID()
 	if profile == coordinatorProfileID && tctx.Turn.TurnSurfaceID == toolcontract.SurfaceImplementInvestigate {
 		if progress.IsShadowBoardPath(path) {
 			return &toolrejection.ToolReject{

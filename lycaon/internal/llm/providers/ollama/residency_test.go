@@ -109,6 +109,7 @@ func TestOllamaRequestKeepsResidentRunnerContext(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv, sent := residencyServer(t, tc.ps, tc.psStatus)
 			p := New("ollama-1", srv.URL+"/v1", "", []modelinfo.Entry{{ID: tc.model, ContextLength: 131072}})
+			t.Cleanup(p.CloseIdleConnections)
 			_, err := p.Complete(t.Context(), smallRequest(tc.model))
 			testutil.FailErr(t, "complete", err)
 			if len(*sent) != 1 || (*sent)[0] != tc.want {
@@ -121,6 +122,7 @@ func TestOllamaRequestKeepsResidentRunnerContext(t *testing.T) {
 func TestOllamaRequestGrowsPastSmallerResidentRunner(t *testing.T) {
 	srv, sent := residencyServer(t, `{"models":[{"name":"gemma4:e2b","model":"gemma4:e2b","context_length":8192}]}`, http.StatusOK)
 	p := New("ollama-1", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma4:e2b", ContextLength: 131072}})
+	t.Cleanup(p.CloseIdleConnections)
 	req := smallRequest("gemma4:e2b")
 	req.Messages[0].Content = strings.Repeat("a", 32000) // generic estimate: 8000
 	_, err := p.Complete(t.Context(), req)

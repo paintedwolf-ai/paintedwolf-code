@@ -733,6 +733,12 @@ const (
 	// ApiErrorCodeCoordinatorNotContinued the host could not continue an accepted
 	// workflow action (SSE host_error)
 	ApiErrorCodeCoordinatorNotContinued ApiErrorCode = "coordinator_not_continued"
+	// ApiErrorCodeTurnSettlementPending A terminal turn transaction could not
+	// finish and requires durable reconciliation.
+	ApiErrorCodeTurnSettlementPending ApiErrorCode = "turn_settlement_pending"
+	// ApiErrorCodePromptFileLimit A local open-file limit prevented a prompt
+	// operation from finishing.
+	ApiErrorCodePromptFileLimit ApiErrorCode = "prompt_file_limit"
 	// ApiErrorCodePromptFailed generic async prompt turn failure (SSE host_error)
 	ApiErrorCodePromptFailed ApiErrorCode = "prompt_failed"
 	// ApiErrorCodeTurnCloseoutToolCall the model answered its final, tool-less
@@ -1273,6 +1279,8 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeGroundingEscalated,
 	ApiErrorCodeSessionSpendCeilingReached,
 	ApiErrorCodeCoordinatorNotContinued,
+	ApiErrorCodeTurnSettlementPending,
+	ApiErrorCodePromptFileLimit,
 	ApiErrorCodePromptFailed,
 	ApiErrorCodeTurnCloseoutToolCall,
 	ApiErrorCodeHostFault,
@@ -1763,6 +1771,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeModelCatalogUnreachable,
 		ApiErrorCodeMcpProviderUnreachable,
 		ApiErrorCodeMcpOauthUnavailable,
+		ApiErrorCodeTurnSettlementPending,
+		ApiErrorCodePromptFileLimit,
 		ApiErrorCodeWorkerWorkspaceUnavailable,
 		ApiErrorCodeSessionModeUnavailable,
 		ApiErrorCodePresenceUnavailable,

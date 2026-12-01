@@ -244,6 +244,15 @@ func TestListenTakesOverASocketLeftByADeadEngine(t *testing.T) {
 	unixListener.SetUnlinkOnClose(false)
 	testutil.FailErr(t, "close stale socket", unixListener.Close())
 
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := clearStaleSocket(ctx, stale); err == nil {
+		t.Fatal("canceled probe unexpectedly succeeded")
+	}
+	if _, err := os.Lstat(stale); err != nil {
+		t.Fatalf("canceled probe removed socket: %v", err)
+	}
+
 	srv, err := Listen(context.Background(), fakeProjects{}, &fakePublisher{}, nil)
 	testutil.FailErr(t, "listen over stale socket", err)
 	t.Cleanup(func() { _ = srv.Close() })

@@ -6,7 +6,7 @@ FROM session_progress
 WHERE session_id = ?;
 
 -- name: ListSessionProgressItems :many
-SELECT item_id, ord, state, label
+SELECT item_id, ord, state, label, verification_json
 FROM session_progress_items
 WHERE session_id = ?
 ORDER BY ord;
@@ -25,8 +25,8 @@ DELETE FROM session_progress_items
 WHERE session_id = ?;
 
 -- name: InsertSessionProgressItem :exec
-INSERT INTO session_progress_items (session_id, item_id, ord, state, label)
-VALUES (?, ?, ?, ?, ?);
+INSERT INTO session_progress_items (session_id, item_id, ord, state, label, verification_json)
+VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: BumpSessionProgressOnClear :exec
 UPDATE session_progress
