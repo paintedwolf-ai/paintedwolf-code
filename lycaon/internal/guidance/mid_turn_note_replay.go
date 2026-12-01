@@ -44,7 +44,7 @@ func ReplayNoteHandles(note, carrier api.Message) string {
 				return note.Content
 			}
 			c := note.Grounding.CitedEvidence[i]
-			r.Resolution = evidence.Resolution{Handle: c.Handle, Path: c.Path, Line: c.Line, EndLine: c.EndLine}
+			r.Resolution = evidence.Resolution{Handle: c.Handle, Path: c.Path, Line: c.Line, EndLine: c.EndLine, Excerpt: c.Excerpt}
 		case citationmd.KindWebLink:
 			if !slices.Contains(note.Grounding.CitedURLs, o.Link.Destination) {
 				return note.Content

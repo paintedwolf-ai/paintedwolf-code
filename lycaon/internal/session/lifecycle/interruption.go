@@ -18,16 +18,22 @@ func (i Interruption) Error() string {
 }
 func (i Interruption) Unwrap() error     { return i.Cause }
 func (i Interruption) Is(err error) bool { return err == ErrStopping }
+func (i Interruption) cancellationSource() api.TurnCancellationSource {
+	return i.Source
+}
 
 // CancellationSource classifies only wholly interrupted executions. An independent
 // failure joined to a cancellation remains a failed turn.
 func CancellationSource(err error) api.TurnCancellationSource {
-	switch e := err.(type) {
-	case Interruption:
-		return e.Source
-	case interface{ Unwrap() []error }:
+	// Inspect one node at a time so an attributed child cannot mask a sibling failure.
+	if attributed, ok := err.(interface {
+		cancellationSource() api.TurnCancellationSource
+	}); ok {
+		return attributed.cancellationSource()
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		var source api.TurnCancellationSource
-		for _, cause := range e.Unwrap() {
+		for _, cause := range joined.Unwrap() {
 			child := CancellationSource(cause)
 			if child == "" {
 				return ""
@@ -37,8 +43,9 @@ func CancellationSource(err error) api.TurnCancellationSource {
 			}
 		}
 		return source
-	case interface{ Unwrap() error }:
-		return CancellationSource(e.Unwrap())
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		return CancellationSource(wrapped.Unwrap())
 	}
 	if errors.Is(err, ErrUserStopped) {
 		return api.TurnCancellationSourceUser
