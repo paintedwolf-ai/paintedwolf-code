@@ -430,7 +430,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		return completion, nil, truncErr
 	}
 
-	if r := st.portableRecovery(); r != nil && r.plan != nil && (len(completion.ToolCalls) != 1 || !portableTool(completion.ToolCalls[0].Name) || completion.ToolCalls[0].ArgsMalformed || completion.ToolCalls[0].ArgsTruncated) {
+	if r := st.portableRecovery(); r != nil && !r.acceptsRawBatch(completion) {
 		l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, completion)
 		return nil, nil, r.failure
 	}
