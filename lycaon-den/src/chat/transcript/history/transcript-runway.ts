@@ -3,6 +3,31 @@ import type { TranscriptOrdSpan } from "../layout/transcript-window.ts";
 /** Fallback pixels per message ordinal before any resident rows have sizes. */
 export const DEFAULT_TRANSCRIPT_ORD_DENSITY_PX = 84;
 
+export type TranscriptUnmountedSpace = {
+  beforePx: number;
+  afterPx: number;
+};
+
+function nonNegativeFinite(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+/** Unmounted space keeps the end sentinel at the full transcript height. */
+export function transcriptUnmountedSpace(
+  rows: readonly { start: number; end: number }[],
+  totalSize: number,
+  originPx = 0,
+): TranscriptUnmountedSpace {
+  const total = nonNegativeFinite(totalSize);
+  const first = rows[0];
+  const last = rows[rows.length - 1];
+  if (!first || !last) return { beforePx: 0, afterPx: total };
+  return {
+    beforePx: nonNegativeFinite(first.start - originPx),
+    afterPx: nonNegativeFinite(total - nonNegativeFinite(last.end - originPx)),
+  };
+}
+
 const MIN_ORD_DENSITY_PX = 16;
 const MAX_ORD_DENSITY_PX = 2_400;
 

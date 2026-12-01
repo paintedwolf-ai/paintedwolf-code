@@ -1,7 +1,7 @@
 import { createEffect, createSignal } from "solid-js";
 import type { ArtifactEvent } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import { invalidateVisualArtifactSrc } from "./visual-artifact-src.ts";
+import { invalidateVisualArtifactSrc } from "./visual-artifact-cache.ts";
 import { invalidateFrameArchive } from "./frame-archive-cache.ts";
 
 export type ArtifactChangeDetail =

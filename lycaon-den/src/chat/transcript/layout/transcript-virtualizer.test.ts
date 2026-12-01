@@ -4,6 +4,7 @@ import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TranscriptItem } from "../projection/transcript-item-model.ts";
 
+import { transcriptUnmountedSpace } from "../history/transcript-runway.ts";
 import { bufferedVirtualRange } from "../../../layout/virtual-runway.ts";
 import { flushScrollportFrameForTests, scheduleScrollportFrame } from "../../../platform/scrolling/scrollport-frame.ts";
 import { bindScrollportMotion, unbindScrollportMotion } from "../../../platform/scrolling/scrollport-motion.ts";
@@ -20,7 +21,6 @@ import {
   transcriptReadingPosition,
   transcriptOffsetForPosition,
   transcriptRowEstimatedHeight,
-  transcriptUnmountedSpace,
   transcriptViewportRect,
 } from "./transcript-virtualizer.ts";
 import { fileEditPreviewFixture, singleFileEditFold } from "../../../test/file-edit-fixture.ts";

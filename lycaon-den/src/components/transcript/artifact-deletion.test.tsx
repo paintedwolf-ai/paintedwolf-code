@@ -6,7 +6,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { clearArtifactDeletionMemory, notifyArtifactChanged } from "../../chat/visual/artifact-change-store.ts";
 import { clearVisualArtifactSessionMemory } from "../../chat/visual/visual-artifact-reveal.ts";
-import { visualArtifactSrcSync } from "../../chat/visual/visual-artifact-src.ts";
+import { visualArtifactSrcSync } from "../../chat/visual/visual-artifact-cache.ts";
 import { FILMSTRIP_MIME } from "../../chat/visual/filmstrip-zip.ts";
 import { buildTestFilmstripZip, zipAsBlob } from "../../chat/visual/filmstrip-zip.fixture.ts";
 import { TranscriptVisualArtifact } from "./TranscriptVisualArtifact.tsx";

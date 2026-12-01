@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TRANSCRIPT_ORD_DENSITY_PX } from "./transcript-runway.ts";
+import { DEFAULT_TRANSCRIPT_ORD_DENSITY_PX, transcriptUnmountedSpace } from "./transcript-runway.ts";
 import {
   createTranscriptVirtualizer,
-  transcriptUnmountedSpace,
 } from "../layout/transcript-virtualizer.ts";
 import type { TranscriptItem } from "../projection/transcript-item-model.ts";
 

@@ -2,7 +2,7 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { Errored } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearVisualArtifactSrcs } from "../../chat/visual/visual-artifact-src.ts";
+import { clearVisualArtifactSrcs } from "../../chat/visual/visual-artifact-cache.ts";
 import { LiveToolRecordingPlayer } from "./LiveToolRecordingPlayer.tsx";
 
 describe("LiveToolRecordingPlayer", () => {
