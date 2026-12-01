@@ -190,11 +190,6 @@ func contentOrEmpty(msgs []api.Message) string {
 	return msgs[0].Content
 }
 
-func drainMessageEvents(t *testing.T, ch <-chan api.EventEnvelope) {
-	t.Helper()
-	_ = collectMessageOps(t, ch)
-}
-
 func collectMessageOps(t *testing.T, ch <-chan api.EventEnvelope) map[api.MessageChangeOp]int {
 	t.Helper()
 	got := map[api.MessageChangeOp]int{}
