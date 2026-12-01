@@ -182,14 +182,22 @@ describe("createResidentActivity", () => {
   it("repairs focus lost to the document during the activating turn", async () => {
     const target = document.createElement("button");
     document.body.append(target);
+    const afterBlur = new Promise<Element | null>((resolve) => {
+      target.addEventListener("focus", () => {
+        // Lose focus before the pending paint confirmation, even on a busy host.
+        queueMicrotask(() => {
+          target.blur();
+          resolve(document.activeElement);
+        });
+      }, { once: true });
+    });
     render(() => (
       <ResidentPresenceProvider presence="active">
         <FocusProbe target={() => target} />
       </ResidentPresenceProvider>
     ));
 
-    await waitFor(() => expect(document.activeElement).toBe(target));
-    target.blur();
+    expect(await afterBlur).toBe(document.body);
     await waitFor(() => expect(document.activeElement).toBe(target));
     target.remove();
   });
