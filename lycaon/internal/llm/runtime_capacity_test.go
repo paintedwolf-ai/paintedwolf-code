@@ -153,9 +153,7 @@ func TestGenerationLaneCeilingAndFit(t *testing.T) {
 	c, _ := r.Get("native")
 	g, _ := r.Get("gateway")
 	hold, err := plane.acquireForeground(t.Context(), a)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "plane.acquireForeground failed", err)
 	defer hold()
 	occupied := func(p modelcall.Provider) {
 		t.Helper()
@@ -172,9 +170,7 @@ func TestGenerationLaneCeilingAndFit(t *testing.T) {
 	occupied(c)
 	for range 3 {
 		release, err := plane.acquireForeground(t.Context(), g)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "plane.acquireForeground failed", err)
 		defer release()
 	}
 	occupied(g)

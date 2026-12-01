@@ -97,7 +97,7 @@ func TestCanceledLeaseDoesNotConsumeCapacity(t *testing.T) {
 	cancel()
 	_, err := c.Acquire(ctx, Backing, 1)
 	if !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
+		t.Fatalf("acquire with canceled context returned %v, want context cancellation", err)
 	}
 	l.Release()
 	if c.Snapshot().Reserved != 0 {
@@ -212,7 +212,7 @@ func TestUncontendedReleaseAndCanceledWaitEndWithTheirOwner(t *testing.T) {
 		synctest.Wait()
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
-			t.Fatal(err)
+			t.Fatalf("acquire with canceled context returned %v, want context cancellation", err)
 		}
 		if c.changed != nil {
 			t.Fatal("canceled waiter retained notification")

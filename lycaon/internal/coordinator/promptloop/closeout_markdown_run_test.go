@@ -535,9 +535,7 @@ func TestReviewReportsRecordOnlyTheirInspectionWindow(t *testing.T) {
 				run.deps.Context.Limits = loopTestLimits(1)
 				run.deps.Closeout.AssembleLedgerCloseout = func(ctx context.Context, id, surface string, codes []string, draft guidance.CloseoutDraft, retries int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 					ev, err := guidance.UnionCloseoutEvidence(ctx, source, id, history)
-					if err != nil {
-						t.Fatal(err)
-					}
+					testutil.FailErr(t, "guidance.UnionCloseoutEvidence failed", err)
 					return guidance.AssembleRetainedCloseout(evidence.CitationRoots{}, surface, ev, draft, nil, codes[0], retries)
 				}
 			}
@@ -558,17 +556,13 @@ func TestReviewReportsRecordOnlyTheirInspectionWindow(t *testing.T) {
 			var seq int
 			var name, path string
 			if err := run.store.DB().QueryRowContext(t.Context(), "pragma database_list").Scan(&seq, &name, &path); err != nil {
-				t.Fatal(err)
+				testutil.FailErr(t, "run.store.DB failed", err)
 			}
 			reopened, err := db.OpenReadOnly(t.Context(), path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "db.OpenReadOnly failed", err)
 			defer reopened.Close()
 			reopenedMessages, err := store.ReadMessages(t.Context(), db.New(reopened), run.session.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "store.ReadMessages failed", err)
 			var grounded *api.CitationGrounding
 			for _, m := range reopenedMessages {
 				if m.ID == msg.ID {

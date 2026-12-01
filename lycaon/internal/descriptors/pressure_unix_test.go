@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Lower the hard limit in a disposable parent before exec, so Go's startup
@@ -24,11 +26,11 @@ func TestConstrainedProcess(t *testing.T) {
 		out, err := child.CombinedOutput()
 		t.Logf("%s", out)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("bounded descriptor subprocess failed: %v", err)
 		}
 	case "prepare":
 		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 128, Max: 128}); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "syscall.Setrlimit failed", err)
 		}
 		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestConstrainedProcess$", "-test.v")
 		// Replace the key using Setenv only in this disposable intermediate child.
@@ -36,7 +38,7 @@ func TestConstrainedProcess(t *testing.T) {
 		out, err := child.CombinedOutput()
 		t.Logf("%s", out)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("descriptor pressure subprocess failed: %v", err)
 		}
 	case "bounded":
 		runConstrained(t)
@@ -64,9 +66,7 @@ func runConstrained(t *testing.T) {
 			break
 		}
 		f, err := os.Open(os.DevNull)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "os.Open failed", err)
 		held = append(held, f)
 		leases = append(leases, l)
 		l.Attach(f.Fd())
@@ -76,9 +76,7 @@ func runConstrained(t *testing.T) {
 	}
 	initial := c.Snapshot()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "net.Listen failed", err)
 	accepted := make(chan error, 1)
 	go func() {
 		conn, e := listener.Accept()
@@ -92,21 +90,17 @@ func runConstrained(t *testing.T) {
 		t.Fatal("no control slot at ordinary saturation")
 	}
 	conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "net.DialTimeout failed", err)
 	conn.Close()
 	if err := <-accepted; err != nil {
-		t.Fatal(err)
+		t.Fatalf("accept the probe connection: %v", err)
 	}
 	listener.Close()
 	ctl.Release()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	critical, err := c.Acquire(ctx, Critical, CriticalSlots)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "c.Acquire failed", err)
 	var opens []*os.File
 	for range CriticalSlots {
 		f, e := os.Open(os.DevNull)

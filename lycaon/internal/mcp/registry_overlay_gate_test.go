@@ -330,7 +330,7 @@ func TestUnusableProjectPolicyDoesNotAuthorizeInheritedProviders(t *testing.T) {
 	}
 	refused("restricted")
 	if _, err := f.reg.Calls.CallTool(ctx, f.scope(), "sibling", "query", nil); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "f.reg.Calls.CallTool failed", err)
 	}
 	path := filepath.Join(f.projectDir, settingsoverlay.DirName(), "mcp.yaml")
 	testutil.FailErr(t, "make policy unreadable", os.WriteFile(path, []byte("{broken yaml"), 0600))
@@ -341,6 +341,6 @@ func TestUnusableProjectPolicyDoesNotAuthorizeInheritedProviders(t *testing.T) {
 	}
 	testutil.FailErr(t, "remove optional overlay", os.Remove(path))
 	if _, err := f.reg.Calls.CallTool(ctx, f.scope(), "restricted", "query", nil); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "f.reg.Calls.CallTool failed", err)
 	}
 }
