@@ -11,15 +11,72 @@ import (
 	"testing"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func subscribeForTest(t *testing.T, m *fsnotifyMux) *fsnotifyPlatformWatcher {
 	t.Helper()
-	w, err := m.subscribe()
+	w, err := m.subscribe(newBackendStream)
 	testutil.FailErr(t, "subscribe", err)
 	t.Cleanup(func() { _ = w.Close() })
 	return w
+}
+
+func TestWatchAdmissionRecoversAfterDescriptorCapacityReturns(t *testing.T) {
+	controller := descriptors.Process()
+	var leases []*descriptors.Lease
+	release := func() {
+		for _, lease := range leases {
+			lease.Release()
+		}
+		leases = nil
+	}
+	defer release()
+	for {
+		lease, ok := controller.TryAcquire(descriptors.Watch, 4)
+		if !ok {
+			break
+		}
+		leases = append(leases, lease)
+	}
+	if len(leases) == 0 {
+		t.Fatal("watch controller had no capacity to reserve")
+	}
+	reg := newBudgetedRegistry(16)
+	t.Cleanup(reg.CloseAll)
+	root := t.TempDir()
+	reg.Ensure(t.Context(), root)
+	if got := reg.Coverage(root); got.Complete || got.Watched != 0 {
+		t.Fatalf("coverage during saturation = %+v, want no watch", got)
+	}
+
+	release()
+	reg.Ensure(t.Context(), root)
+	if got := reg.Coverage(root); got.Watched == 0 {
+		t.Fatalf("coverage after releasing capacity = %+v, want root watch", got)
+	}
+}
+
+func TestStreamOpenFailureReturnsItsDescriptorReservation(t *testing.T) {
+	m := &fsnotifyMux{}
+	controller := descriptors.Process()
+	before := controller.Snapshot().ByClass[descriptors.Watch]
+	openErr := errors.New("watch stream could not start")
+	watcher, err := m.subscribe(func() (backendStream, error) {
+		if got := controller.Snapshot().ByClass[descriptors.Watch]; got != before+4 {
+			t.Errorf("reservation during open = %d, want %d", got, before+4)
+		}
+		return nil, openErr
+	})
+	if watcher != nil || !errors.Is(err, openErr) {
+		t.Fatalf("subscribe returned watcher %v and error %v, want open failure", watcher, err)
+	}
+	if got := controller.Snapshot().ByClass[descriptors.Watch]; got != before {
+		t.Fatalf("reservation after failed open = %d, want %d", got, before)
+	}
+	root := subscribeForTest(t, m)
+	testutil.FailErr(t, "subscribe to real stream after failed open", root.Add(t.TempDir()))
 }
 
 // awaitEventNamed drains w until an event names want.
