@@ -2,7 +2,7 @@ import { createEffect, onCleanup, snapshot } from "solid-js";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { canEditLoadedSource } from "../../components/source/editor/source-editor-model.ts";
-import { editorReplica, evictEditorDocument, observeEditorDocument, resolveEditorDocument, type EditorDocumentState } from "./editor-document.ts";
+import { configureEditorDocuments, editorReplica, evictEditorDocument, observeEditorDocument, resolveEditorDocument, type EditorDocumentState } from "./editor-document.ts";
 import { FileDocumentOpeningController, type DocumentOpeningTarget } from "./file-document-opening.ts";
 import { applyFilesBufferEditorDocument, setFilesBufferDocumentOpening } from "./project-files-buffer-io.ts";
 import { projectFilesState, type FileBuffer } from "./files-buffer-state.ts";
@@ -23,6 +23,16 @@ function supportsDocument(buffer: FileBuffer): boolean {
 function identity(buffer: FileBuffer, workspaceId: string): string {
   const linked = Boolean(buffer.worktreeId || (buffer.branchId && buffer.branchId !== "") || buffer.checkoutUnavailable);
   return [linked ? (buffer.workspaceId || workspaceId) : workspaceId, buffer.branchId ?? "", buffer.rootId, buffer.path, buffer.fileId, buffer.encoding, buffer.baseSha256, buffer.editRevision].join("\0");
+}
+
+export function connectFilesEditorDocuments(
+  projectId: string, client: () => LycaonClient | null,
+  sessionId: () => string | undefined, workspaceId?: () => string,
+): () => void {
+  return configureEditorDocuments(projectId, client, sessionId, {
+    get: (key) => projectFilesState(projectId).byKey[key],
+    all: () => Object.values(projectFilesState(projectId).byKey),
+  }, workspaceId);
 }
 
 export function createFilesDocumentOpening(options: {

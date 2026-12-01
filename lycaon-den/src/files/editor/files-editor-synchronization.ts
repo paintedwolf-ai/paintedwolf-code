@@ -1,15 +1,13 @@
 import { createFileDocumentMetadata } from "../documents/files-document-metadata.ts";
 import { createEffect, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import { connectFilesEditorDocuments, evictEditorDocument, subscribeEditorDocuments } from "../documents/editor-document.ts";
+import { evictEditorDocument, subscribeEditorDocuments } from "../documents/editor-document.ts";
 import { dropFilesEditorHandlers } from "./files-editor-host.ts";
-import { createFilesDocumentOpening } from "../documents/files-document-opening.ts";
+import { connectFilesEditorDocuments, createFilesDocumentOpening } from "../documents/files-document-opening.ts";
 import { setFilesEditorSecretScreen } from "./files-editor-secret-screen.ts";
 import { applyFilesBufferEditorDocument, markFilesBufferLoading } from "../documents/project-files-buffer-io.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { fileBufferKey } from "../components/project-files-model.ts";
-
-export { connectFilesEditorDocuments };
 
 export function createFilesEditorSynchronization(options: {
   projectId: string; client: () => LycaonClient | null; sessionId: () => string | undefined; workspaceId?: () => string; workspaceSettled?: () => boolean; reachable?: () => boolean; onUpdated: () => void;

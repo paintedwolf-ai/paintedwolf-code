@@ -119,16 +119,6 @@ export function configureEditorDocuments(projectId: string, client: () => Lycaon
   };
 }
 
-export function connectFilesEditorDocuments(
-  projectId: string, client: () => LycaonClient | null,
-  sessionId: () => string | undefined, workspaceId?: () => string,
-): () => void {
-  return configureEditorDocuments(projectId, client, sessionId, {
-    get: (key) => projectFilesState(projectId).byKey[key],
-    all: () => Object.values(projectFilesState(projectId).byKey),
-  }, workspaceId);
-}
-
 function fromWire(wire: EditorDocument, replica?: DocumentReplica): EditorDocumentState {
   return {
     projectId: wire.project_id, workspaceId: wire.workspace_id, branchId: wire.branch_id, checkoutUnavailable: wire.checkout_unavailable,

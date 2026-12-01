@@ -18,7 +18,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("../documents/files-document-metadata.ts", () => ({ createFileDocumentMetadata: () => {}, ensureFileDocumentRetention: async () => {} }));
 vi.mock("../documents/editor-document.ts", () => ({
-  connectFilesEditorDocuments: () => () => {},
+  configureEditorDocuments: () => () => {},
   editorReplica: () => undefined,
   resolveEditorDocument: (...args: unknown[]) => fixture.open(...args),
   evictEditorDocument: (id: string) => fixture.evict(id),

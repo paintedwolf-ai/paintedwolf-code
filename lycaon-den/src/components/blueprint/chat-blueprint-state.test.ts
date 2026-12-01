@@ -1,6 +1,6 @@
 import "../../test/document-outbox-fixture.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
-import { connectFilesEditorDocuments } from "../../files/editor/files-editor-synchronization.ts";
+import { connectFilesEditorDocuments } from "../../files/documents/files-document-opening.ts";
 import { editorReplica, resolveEditorDocument, resetEditorDocumentsForTests } from "../../files/documents/editor-document.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { createRoot, createSignal, flush } from "solid-js";
