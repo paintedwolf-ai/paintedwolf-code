@@ -96,9 +96,13 @@ func (l *modelTurn) buildTurnRequest(
 		}
 		if r.plan == nil {
 			turnTools = nil
-			callable = nil
 			toolUse = modelcall.ToolUseForbidden
+		} else {
+			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return !portableTool(t.Name) })
 		}
+		callable = turnTools
+		toolPlan = toolsurface.Compile(offeredToolNames(turnTools), nil)
+		projection.Plan, projection.DeferredSchemas = toolPlan, nil
 	}
 	reader, readerErr := l.Context.requestReader(ctx, sess, projection, callable)
 	if readerErr != nil {

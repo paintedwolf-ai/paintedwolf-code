@@ -85,6 +85,10 @@ func TestPortableRecoveryExecution(t *testing.T) {
 				executions++
 				return "done", nil
 			}))
+			testutil.FailErr(t, "register ordinary progress tool", registry.Register("update_progress", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				t.Fatal("non-portable recovery tool executed")
+				return "", nil
+			}))
 			deps := promptloop.StoreDeps(st)
 			deps.Model.LLM = client
 			deps.Context.Tools = registry
@@ -109,7 +113,7 @@ func TestPortableRecoveryExecution(t *testing.T) {
 			}
 			if len(client.requests) >= 3 {
 				r := client.requests[2]
-				if !r.ToolsCallable() || r.MaxTokens != 1536 {
+				if !r.ToolsCallable() || r.MaxTokens != 1536 || len(r.Tools) != 1 || r.Tools[0].Name != tc.tool {
 					t.Fatal("action request not callable and bounded")
 				}
 				found := false
