@@ -12,8 +12,8 @@ import (
 
 func TestReservationsAndNativeSlots(t *testing.T) {
 	clock := time.Now()
-	obs := observation{limit: 128, ok: true, count: 13, ids: map[uintptr]struct{}{}}
-	c := newController(func() observation { return obs }, func() time.Time { return clock })
+	obs := Observation{limit: 128, Available: true, Count: 13, ids: map[uintptr]struct{}{}}
+	c := newController(func() Observation { return obs }, func() time.Time { return clock })
 	l, ok := c.TryAcquire(Scan, 50)
 	if !ok {
 		t.Fatal("warm ordinary budget unavailable")
@@ -57,7 +57,7 @@ func TestLimitRecovery(t *testing.T) {
 	now := time.Now()
 	ok := true
 	confirmed := false
-	c := newController(func() observation { return observation{limit: 256, count: 20, ok: ok} }, func() time.Time { return now })
+	c := newController(func() Observation { return Observation{limit: 256, Count: 20, Available: ok} }, func() time.Time { return now })
 	c.confirm = func() bool { return confirmed }
 	c.NoteError(fmt.Errorf("journal: %w", syscall.ENFILE))
 	for range 3 {
@@ -91,7 +91,7 @@ func TestLimitRecovery(t *testing.T) {
 	}
 }
 func TestCanceledLeaseDoesNotConsumeCapacity(t *testing.T) {
-	c := newController(func() observation { return observation{limit: 128, count: 10, ok: true} }, time.Now)
+	c := newController(func() Observation { return Observation{limit: 128, Count: 10, Available: true} }, time.Now)
 	l, _ := c.TryAcquire(Backing, 8)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -134,8 +134,8 @@ func TestStreamQuotaUsesPerson(t *testing.T) {
 
 func TestPolicyPressureDoesNotImplyNativeShortage(t *testing.T) {
 	clock := time.Now()
-	obs := observation{ok: true, count: 7000, limit: 8192, nativeSoft: 120000}
-	c := newController(func() observation { return obs }, func() time.Time { return clock })
+	obs := Observation{Available: true, Count: 7000, limit: 8192, nativeSoft: 120000}
+	c := newController(func() Observation { return obs }, func() time.Time { return clock })
 	if s := c.Snapshot(); !s.Pressure || s.NearLimit {
 		t.Fatalf("high ordinary pressure classified as service outage: %+v", s)
 	}
@@ -159,7 +159,7 @@ func TestPolicyPressureDoesNotImplyNativeShortage(t *testing.T) {
 
 func TestCatalogPressureDoesNotConsumeDescriptorService(t *testing.T) {
 	now := time.Now()
-	c := newController(func() observation { return observation{limit: 256, count: 9, ok: true} }, func() time.Time { return now })
+	c := newController(func() Observation { return Observation{limit: 256, Count: 9, Available: true} }, func() time.Time { return now })
 	c.ObserveCatalogBytes(60, 25, 40, 100)
 	if s := c.Snapshot(); !s.Spill.Pressure || s.Pressure {
 		t.Fatalf("mixed resource pressure: %+v", s)
@@ -178,13 +178,13 @@ func TestCatalogPressureDoesNotConsumeDescriptorService(t *testing.T) {
 }
 
 func TestOptionalWatchesYieldRoomForCatalog(t *testing.T) {
-	observed := observation{limit: 256, count: 6, ok: true}
-	c := newController(func() observation { return observed }, time.Now)
+	observed := Observation{limit: 256, Count: 6, Available: true}
+	c := newController(func() Observation { return observed }, time.Now)
 	watch, ok := c.TryAcquire(Watch, 50)
 	if !ok {
 		t.Fatal("first native watcher refused")
 	}
-	observed.count += 22
+	observed.Count += 22
 	if _, ok = c.TryAcquire(Watch, 50); ok {
 		t.Fatal("second watch would crowd out live catalog fallback")
 	}
@@ -200,7 +200,7 @@ func TestOptionalWatchesYieldRoomForCatalog(t *testing.T) {
 }
 
 func TestUncontendedReleaseAndCanceledWaitEndWithTheirOwner(t *testing.T) {
-	c := newController(func() observation { return observation{limit: 256, count: 6, ok: true} }, time.Now)
+	c := newController(func() Observation { return Observation{limit: 256, Count: 6, Available: true} }, time.Now)
 	synctest.Test(t, func(t *testing.T) {
 		l, ok := c.TryAcquire(Backing, 8)
 		if !ok {
@@ -228,7 +228,7 @@ func TestUncontendedReleaseAndCanceledWaitEndWithTheirOwner(t *testing.T) {
 
 func TestBlockedAdmissionWakesOnRelease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c := newController(func() observation { return observation{limit: 256, count: 6, ok: true} }, time.Now)
+		c := newController(func() Observation { return Observation{limit: 256, Count: 6, Available: true} }, time.Now)
 		l, _ := c.TryAcquire(Backing, 8)
 		done := make(chan *Lease, 1)
 		go func() { next, _ := c.Acquire(t.Context(), Backing, 1); done <- next }()
@@ -248,8 +248,8 @@ func TestBlockedAdmissionWakesOnRelease(t *testing.T) {
 
 func TestOpaqueWatchHandoffAccountsForRetiringNativeHandles(t *testing.T) {
 	now := time.Now()
-	obs := observation{limit: 256, count: 6, ok: true}
-	c := newController(func() observation { return obs }, func() time.Time { return now })
+	obs := Observation{limit: 256, Count: 6, Available: true}
+	c := newController(func() Observation { return obs }, func() time.Time { return now })
 	watch, ok := c.TryAcquire(Watch, 48)
 	if !ok {
 		t.Fatal("native watch unavailable")

@@ -61,7 +61,7 @@ type worktreeWatcher struct {
 	syncCh       chan chan SettleStatus
 }
 
-func newWorktreeWatcher(ctx context.Context, root string, maxDirs int, budget *descriptors.WatchRegistrations) (*worktreeWatcher, error) {
+func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegistrations) (*worktreeWatcher, error) {
 	cfg, err := sourcescope.DefaultConfig()
 	if err != nil {
 		return nil, err

@@ -113,7 +113,7 @@ func (e *unixEndpoint) forward(client *descriptors.UnixConn) {
 	if err != nil {
 		return
 	}
-	service, ok := descriptors.NativeUnix(upstream)
+	service, ok := upstream.(unixMessageConn)
 	if !ok {
 		_ = upstream.Close()
 		return
@@ -124,8 +124,8 @@ func (e *unixEndpoint) forward(client *descriptors.UnixConn) {
 	defer e.release(upstream)
 	// dial has attested the destination before either direction can cross.
 	finished := make(chan error, 2)
-	go func() { finished <- forwardUnixMessages(service, client.UnixConn) }()
-	go func() { finished <- forwardUnixMessages(client.UnixConn, service) }()
+	go func() { finished <- forwardUnixMessages(service, client) }()
+	go func() { finished <- forwardUnixMessages(client, service) }()
 	if err := <-finished; err != nil && !errors.Is(err, net.ErrClosed) {
 		_ = client.Close()
 		_ = upstream.Close()

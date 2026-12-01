@@ -31,10 +31,6 @@ var structuralEncodedBytes atomic.Int64
 // A spill has no path, so the block cache keys on this serial instead.
 var structuralSpillSerial atomic.Uint64
 
-// SpilledBytes reports disk held by spill files. They have no directory entry,
-// so a size walk of the cache tree misses them.
-func SpilledBytes() int64 { return scratch.CatalogBackingBytes() }
-
 var (
 	errStructuralSegmentsClosed = errors.New("structural segments are closed")
 	errStructuralSegmentsSealed = errors.New("structural segments are sealed")

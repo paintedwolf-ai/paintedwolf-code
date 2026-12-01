@@ -157,6 +157,9 @@ func (c *Controller) Dial(next func(context.Context, string, string) (net.Conn, 
 			return nil, err
 		}
 		attachSocket(lease, conn)
+		if unix, ok := conn.(*net.UnixConn); ok {
+			return &UnixConn{UnixConn: unix, charge: lease}, nil
+		}
 		return &admittedConn{Conn: conn, lease: lease}, nil
 	}
 }

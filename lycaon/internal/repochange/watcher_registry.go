@@ -202,7 +202,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 			return
 		}
 	}
-	w, err := newWorktreeWatcher(ctx, key, r.maxDirs, r.budget)
+	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget)
 	if err != nil {
 		r.mu.Unlock()
 		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {

@@ -19,8 +19,7 @@ import (
 const endpointDatagramBytes = 64 << 10
 
 type datagramPeer struct {
-	owner  net.Conn
-	conn   *net.UnixConn
+	conn   unixMessageConn
 	local  string
 	client *net.UnixAddr
 }
@@ -145,13 +144,13 @@ func (e *datagramEndpoint) peer(key string) (*datagramPeer, error) {
 		_ = os.Remove(local)
 		return nil, err
 	}
-	conn, ok := descriptors.NativeUnix(upstream)
+	conn, ok := upstream.(unixMessageConn)
 	if !ok {
 		_ = upstream.Close()
 		_ = os.Remove(local)
 		return nil, ErrUnsupported
 	}
-	peer := &datagramPeer{owner: upstream, conn: conn, local: local}
+	peer := &datagramPeer{conn: conn, local: local}
 	if key != "" {
 		peer.client = &net.UnixAddr{Net: "unixgram", Name: key}
 	}
@@ -172,7 +171,7 @@ func (e *datagramEndpoint) peer(key string) (*datagramPeer, error) {
 func (e *datagramEndpoint) respond(key string, peer *datagramPeer) {
 	defer e.wg.Done()
 	defer func() {
-		_ = peer.owner.Close()
+		_ = peer.conn.Close()
 		_ = os.Remove(peer.local)
 		e.mu.Lock()
 		delete(e.peers, key)
