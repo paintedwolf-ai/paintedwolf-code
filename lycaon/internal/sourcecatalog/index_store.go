@@ -74,6 +74,7 @@ CREATE TRIGGER IF NOT EXISTS totals_update AFTER UPDATE OF regular,indexed,hidde
 type indexStore struct {
 	writer          writeAdmission
 	publicationGate chan struct{}
+	copyFreeze      chan struct{}
 	copySpace       scratch.CatalogReservation
 	structureFile   string
 	structure       *structuralGeneration

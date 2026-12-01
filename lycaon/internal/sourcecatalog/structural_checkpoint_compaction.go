@@ -44,16 +44,27 @@ func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPi
 	if m := s.structuralMetrics(); m != nil {
 		m.compactionAttempts.Add(1)
 	}
+	var thaw func()
+	var err error
+	if len(pin.value.segments) >= maxPublishedSegments-1 {
+		thaw, err = s.freezeStructurePublication(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer thaw()
+	}
 	work, err := newStructuralCompaction(ctx, s, pin.value)
 	if err != nil {
 		return nil, err
 	}
 	defer work.close()
-	releasePublication, err := s.acquireStructurePublication(ctx)
-	if err != nil {
-		return nil, err
+	if thaw == nil {
+		thaw, err = s.freezeStructurePublication(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer thaw()
 	}
-	defer releasePublication()
 	caught, err := work.catchUp(ctx)
 	if err != nil {
 		return nil, err
@@ -73,6 +84,12 @@ func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPi
 		return nil, err
 	}
 	compacted.id = source.id + 1
+	release, err := s.acquirePublicationGate(ctx)
+	if err != nil {
+		compacted.close()
+		return nil, err
+	}
+	defer release()
 	return s.installCompaction(ctx, source, compacted)
 }
 
