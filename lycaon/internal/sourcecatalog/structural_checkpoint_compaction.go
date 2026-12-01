@@ -35,7 +35,10 @@ func structuralCompactionDue(g *structuralGeneration) bool {
 // Copying a tree outlasts the interval between publications, so the copy runs
 // unfenced and the publication gate covers only the catch-up and the install.
 func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPin) (*GenerationPin, error) {
-	if !structuralCompactionDue(pin.value) {
+	s.mu.Lock()
+	requested := s.pressureGeneration == pin.Generation && pin.Generation != 0
+	s.mu.Unlock()
+	if !requested && !structuralCompactionDue(pin.value) {
 		return nil, nil
 	}
 	if pin.Generation >= headGeneration-1 {
