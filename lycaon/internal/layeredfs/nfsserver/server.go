@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -64,7 +65,7 @@ func New(core *layeredfs.Core, cfg Config) (*Server, error) {
 	if _, err := rand.Read(secret[:]); err != nil {
 		return nil, fmt.Errorf("layeredfs/nfsserver: generate handle secret: %w", err)
 	}
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", cfg.ListenAddr)
+	ln, err := descriptors.Process().ListenOrdinary(context.Background(), "tcp", cfg.ListenAddr)
 	if err != nil {
 		return nil, err
 	}

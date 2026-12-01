@@ -38,6 +38,10 @@ func (c *Controller) listen(ctx context.Context, network, address string, allowC
 		return nil, err
 	}
 	attachSocket(standing, ln)
+	if !allowControl {
+		// Long-lived tool servers may outlive the request that bound the listener.
+		ctx = context.WithoutCancel(ctx)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	return &listener{Listener: ln, ctx: ctx, cancel: cancel, lease: standing, controller: c, allowControl: allowControl}, nil
 }
