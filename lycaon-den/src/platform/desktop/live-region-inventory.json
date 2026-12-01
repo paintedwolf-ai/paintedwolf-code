@@ -37,7 +37,7 @@
   "components/project/ProjectBlueprintsView.tsx": 1,
   "components/project/ProjectCostComposition.tsx": 1,
   "components/project/ProjectCostView.tsx": 3,
-  "components/project/ProjectRootSummary.tsx": 2,
+  "components/project/ProjectRootSummary.tsx": 3,
   "components/project/SidebarScopePicker.tsx": 2,
   "components/ProjectNoticeGroup.tsx": 1,
   "components/scan/LedgerFindingDetail.tsx": 1,
