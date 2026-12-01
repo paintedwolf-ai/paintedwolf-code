@@ -155,7 +155,7 @@ func (p *profileCaseProducer) render(ctx context.Context, site, recipient, id st
 	fork.SetCase(id)
 	engine := p.s.Engine()
 	p.runs++
-	restore := fork.Install()
+	ctx, restore := fork.ScopeTemplateRecording(ctx)
 	if recipient == interactions.RecipientCoordinator {
 		err = p.renderCoordinator(ctx, engine, site, reader, c.roots, skillsList)
 	} else if _, rErr := prompts.RenderPersona(ctx, engine, "implementer", reader, workerPersonaOccurrence(reader, skillsList)); rErr != nil {

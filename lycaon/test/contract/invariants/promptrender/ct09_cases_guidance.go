@@ -23,10 +23,11 @@ import (
 // one recipient, with the typed producer inputs that move its guards. Knob
 // facts name the guard atoms each input drives.
 type guidanceCase struct {
-	unit      string
-	recipient string
-	knobs     []casegen.Knob
-	render    func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error)
+	unit                  string
+	recipient             string
+	knobs                 []casegen.Knob
+	needsUnscopedRecorder bool
+	render                func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error)
 }
 
 // guidanceRender is one production render and the authority its claims are
@@ -148,28 +149,58 @@ func sweepSettings(knobs []casegen.Knob) []casegen.Setting {
 
 // runGuidanceCaseSweep renders every guidance case over sweepSettings and
 // checks each render's claims against the recipient's authority.
-func runGuidanceCaseSweep(ctx context.Context, s *Stock, sum *CartesianSummary) error {
+func runGuidanceCaseSweep(ctx context.Context, s *Stock, tracker *hoststate.CoverageTracker, sum *CartesianSummary) error {
 	e, err := newGuidanceCaseEnv(ctx, s)
 	if err != nil {
 		return err
 	}
-	for _, c := range e.cases {
-		for _, set := range sweepSettings(c.knobs) {
-			id := "guidance case " + c.recipient + ":" + c.unit + casegen.Label(c.knobs, set)
-			sum.markCase(id)
-			r, err := c.render(ctx, e, set)
-			if err != nil {
-				return fmt.Errorf("%s: %w", id, err)
-			}
-			if strings.TrimSpace(r.text) == "" {
-				continue
-			}
-			sum.InjectAndGuidanceCount++
-			if r.recipientless {
-				continue
-			}
-			sum.Violations = append(sum.Violations, checkClaimsOnce(s, id, r.text, r.auth, r.mode, r.posture, toolvocabtest.SubjectSelfNow(), nil, nil, r.resolveNamed, r.backticks)...)
+	return e.sweep(ctx, tracker, sum)
+}
+
+func (e *guidanceCaseEnv) sweep(ctx context.Context, tracker *hoststate.CoverageTracker, sum *CartesianSummary) error {
+	sweeps := make([]templateSweep, 0, len(e.cases))
+	flush := func() error {
+		parts, err := runTemplateSweeps(ctx, tracker, sweeps)
+		if err != nil {
+			return err
 		}
+		mergeInjectSummaries(sum, parts)
+		sweeps = sweeps[:0]
+		return nil
+	}
+	for _, c := range e.cases {
+		if c.needsUnscopedRecorder {
+			if err := flush(); err != nil {
+				return err
+			}
+			if err := runGuidanceSettings(tracker.TemplateRecordingContext(ctx), e, c, sum); err != nil {
+				return err
+			}
+			continue
+		}
+		sweeps = append(sweeps, func(ctx context.Context, part *CartesianSummary) error {
+			return runGuidanceSettings(ctx, e, c, part)
+		})
+	}
+	return flush()
+}
+
+func runGuidanceSettings(ctx context.Context, e *guidanceCaseEnv, c guidanceCase, sum *CartesianSummary) error {
+	for _, set := range sweepSettings(c.knobs) {
+		id := "guidance case " + c.recipient + ":" + c.unit + casegen.Label(c.knobs, set)
+		sum.markCase(id)
+		r, err := c.render(ctx, e, set)
+		if err != nil {
+			return fmt.Errorf("%s: %w", id, err)
+		}
+		if strings.TrimSpace(r.text) == "" {
+			continue
+		}
+		sum.InjectAndGuidanceCount++
+		if r.recipientless {
+			continue
+		}
+		sum.Violations = append(sum.Violations, checkClaimsOnce(e.s, id, r.text, r.auth, r.mode, r.posture, toolvocabtest.SubjectSelfNow(), nil, nil, r.resolveNamed, r.backticks)...)
 	}
 	return nil
 }
@@ -238,7 +269,7 @@ func (p *guidanceCaseProducer) Run(ctx context.Context, site, recipient, id stri
 	tracker.ObserveConditions(renderRecipient, occurrenceRecipient)
 	tracker.SetCase(id)
 	restore := tracker.Install()
-	_, err := c.render(ctx, p.e, set)
+	_, err := c.render(tracker.TemplateRecordingContext(ctx), p.e, set)
 	restore()
 	p.runs++
 	if err != nil {
@@ -265,17 +296,11 @@ func (p *guidanceCaseProducer) Run(ctx context.Context, site, recipient, id stri
 	return out, nil
 }
 
-// guidanceGeneration is what targeted guidance generation added to a ledger.
-type guidanceGeneration struct {
-	targets, found, runs int
-}
-
-// generateGuidanceCases searches the guidance gaps of first with the guidance
-// producers and joins what they observed, and why a search failed, into in.
-func generateGuidanceCases(ctx context.Context, s *Stock, first *interactions.ConditionLedger, in *interactions.LedgerInput) (guidanceGeneration, error) {
+// generateGuidanceCases searches gaps reachable through production guidance.
+func generateGuidanceCases(ctx context.Context, s *Stock, first *interactions.ConditionLedger) (witnessSearch, error) {
 	p, err := newGuidanceCaseProducer(ctx, s)
 	if err != nil {
-		return guidanceGeneration{}, err
+		return witnessSearch{}, err
 	}
 	byID := map[string]interactions.ConditionSite{}
 	for _, site := range first.Sites {
@@ -311,29 +336,12 @@ func generateGuidanceCases(ctx context.Context, s *Stock, first *interactions.Co
 	}
 	outcomes, err := casegen.Generate(ctx, p, targets, guidanceCaseBudget)
 	if err != nil {
-		return guidanceGeneration{}, err
+		return witnessSearch{}, err
 	}
-	in.Observed = interactions.MergeObservations(in.Observed, p.observed)
-	if in.Searches == nil {
-		in.Searches = map[string]string{}
-	}
-	maps.Copy(in.Searches, searchesOf(outcomes, gapRecipients))
-	g := guidanceGeneration{targets: len(targets), runs: p.runs}
-	for _, o := range outcomes {
-		if o.Found {
-			g.found++
-		}
-	}
-	return g, nil
+	return witnessSearch{p.observed, outcomes, gapRecipients, p.runs}, nil
 }
 
 var guidanceCaseBudget = casegen.Budget{PerTarget: 60, Total: 2000}
-
-func addGuidanceGeneration(sum *interactions.GenerationSummary, g guidanceGeneration) {
-	sum.Targets += g.targets
-	sum.Found += g.found
-	sum.Runs += g.runs
-}
 
 // coordinatorRepsBy keeps the first stock coordinator recipient of each
 // distinct key, in recipient order.
