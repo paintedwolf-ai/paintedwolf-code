@@ -99,11 +99,6 @@ export async function publishNativeAppMenu(sections: AppMenuSpec[]): Promise<voi
   return pushing;
 }
 
-export async function syncAppMenu(overrides: Record<string, string> | null): Promise<void> {
-  const projection = nativeAppMenuProjection(overrides);
-  if (projection) await publishNativeAppMenu(projection);
-}
-
 /** Drains coalesced menu projections. */
 async function drainAppMenu(): Promise<void> {
   try {

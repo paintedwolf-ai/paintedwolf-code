@@ -155,11 +155,6 @@ export function createLayoutBandRef(scale: BandScale): (element: HTMLElement) =>
   };
 }
 
-/** Ref-callback form: binds for the lifetime of the owning component. */
-export function bindLayoutBand(el: HTMLElement, scale: BandScale): void {
-  onCleanup(observeLayoutBand(el, scale));
-}
-
 /** Reset band state between tests. */
 export function resetLayoutBandsForTests(): void {
   bindings.clear();
