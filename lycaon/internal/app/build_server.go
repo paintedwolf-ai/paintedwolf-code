@@ -80,7 +80,7 @@ func (b *serveBuilder) wireServer() error {
 	extensionJournal := extensionstate.NewSQLJournal(b.storage.Database)
 	deps := api.Dependencies{Core: api.CoreDependencies{
 		Database: b.storage.Database, Store: b.storage.Sessions, PersonActions: personactions.New(b.storage.Database), Projects: b.storage.Projects, Sessions: b.sessions.Manager, Settings: b.settings.Service,
-		Invocations: b.sessions.Invocations, MutationGate: project.NewMutationGate(), Watches: b.watchStore(), PythonEvidence: b.execution.Host.Commands}, Providers: api.ProvidersDependencies{LLM: b.providers.Service, CostTracker: b.providers.Costs, Rerank: b.decisions.Rerank}, Host: api.HostDependencies{
+		Invocations: b.sessions.Invocations, MutationGate: project.NewMutationGate(), Watches: b.watchStore()}, Providers: api.ProvidersDependencies{LLM: b.providers.Service, CostTracker: b.providers.Costs, Rerank: b.decisions.Rerank}, Host: api.HostDependencies{
 		Events: b.events.Hub, EventPublisher: b.events.Publisher, EventOutbox: b.events.Outbox, Presence: b.events.Presence, HostIdentity: b.identity.Host,
 		HostResources: b.settings.HostResources, HostPower: b.settings.Power, Pricing: b.providers.Pricing, Preview: b.interactions.Preview,
 		PreflightEnv: readiness.New(b.providers.Service, b.decisions.Decider, b.processes.Path).Environment()}, Storage: api.StorageDependencies{
@@ -104,6 +104,9 @@ func (b *serveBuilder) wireServer() error {
 		Video: videoDecoder(b)}, Extensions: api.ExtensionsDependencies{
 		ExtensionViews: b.catalog.ViewCache, ExtensionJournal: extensionJournal}, External: api.ExternalDependencies{
 		MCP: b.server.MCP, WebResearch: b.boards.WebRuntime, WebDiscoverer: b.boards.WebDiscoverer, WebIndex: b.storage.WebIndex}, Harness: api.HarnessDependencies{ManualLLM: b.providers.Manual, HarnessWorkers: b.worker.harnessWorkers}}
+	if commands := b.execution.Host.Commands; commands.PortablePython() != nil {
+		deps.Core.PythonEvidence = commands
+	}
 	if b.security.Authority != nil {
 		deps.Approvals.Authority.AuthzRecorder = b.security.Authority.Recorder
 		deps.Approvals.Authority.ApprovalDecisions = b.security.Authority.Store
