@@ -417,6 +417,7 @@ func TestCommandTunnelOwnsSocketsUntilHalfClosedResponseFinishes(t *testing.T) {
 	reader := bufio.NewReader(client)
 	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
 	testutil.FailErr(t, "read CONNECT response", err)
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("CONNECT status %d", response.StatusCode)
 	}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -49,7 +50,8 @@ func TestOutputCrashBoundary(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOutputCrashBoundary$")
 			cmd.Env = append(os.Environ(), "LYCAON_TEST_OUTPUT_CRASH_DIR="+dir, "LYCAON_TEST_OUTPUT_MARKER="+tc.marker)
 			raw, err := cmd.CombinedOutput()
-			if ec, ok := err.(*exec.ExitError); !ok || ec.ExitCode() != 72 {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 72 {
 				t.Fatalf("helper: %v %s", err, raw)
 			}
 			db := testdbfixture.OpenPath(t, filepath.Join(dir, "profile.db"))

@@ -22,7 +22,7 @@ func (i *credentialIndex) revalidateDenied(rows []db.ProjectRoots) {
 			continue
 		}
 		i.mu.Lock()
-		if root.err == denied && !root.withdrawn {
+		if errors.Is(root.err, denied) && !root.withdrawn {
 			root.err, root.ready, root.full = nil, false, true
 		}
 		i.mu.Unlock()
