@@ -209,6 +209,9 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 	st.output.id = ""
 	st.proseFinishDelivered = true
 	st.output.truncatedOutcome = &promptresult.OutputTruncatedOutcome{
+		NoticeMessageID:     msg.ID,
+		CompletionTokens:    truncated.CompletionTokens,
+		NoCallsReleased:     truncated.NoCallsReleased,
 		ProviderID:          strings.TrimSpace(truncated.ProviderID),
 		Model:               strings.TrimSpace(truncated.Model),
 		FinishReason:        strings.TrimSpace(truncated.FinishReason),

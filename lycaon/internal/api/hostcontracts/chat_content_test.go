@@ -141,3 +141,36 @@ func TestChatContentRowsReachExactEndAndLocateUnicode(t *testing.T) {
 		t.Fatalf("locate did not return the last natural line: %+v", last.Rows)
 	}
 }
+
+func TestTrustedTruncationIsProjectedAcrossChatReaders(t *testing.T) {
+	srv := contractfixture.NewTestServer(t)
+	sess := contractfixture.CreateSessionAtPathOnServer(t, srv, t.TempDir(), wire.SessionPostureBuild)
+	const raw = "private-output-diagnostic"
+	const clean = "I couldn’t confirm the result of that step."
+	msg := wire.Message{ID: "old-host-notice", Role: wire.MessageRoleAssistant, Origin: wire.MessageOriginHost, Authority: wire.ContentAuthoritySystem, TrustTier: wire.ContentTrustTierTrusted, Visibility: wire.MessageVisibilityTranscript, Content: raw, ContentParts: []wire.MessageContentPart{{Content: raw, Source: "output_truncated", Origin: wire.MessageOriginHost, Authority: wire.ContentAuthorityNone, TrustTier: wire.ContentTrustTierTrusted}}}
+	testutil.FailErr(t, "append old diagnostic", srv.Admin.SessionAdmin.Transcript.TranscriptStore.AppendMessages(t.Context(), sess.ID, msg))
+	srv.Admin.SessionAdmin.Lifecycle.Sessions.Runner.Transcript.Streams.CacheReplay(msg.ID, raw, []string{raw})
+	base := "/v1/sessions/" + sess.ID
+	ref := messageview.ContentReference("content", "", clean)
+	field := "/messages/" + msg.ID + "/content"
+	query := "?field=content&sha256=" + ref.SHA256
+	for _, c := range []struct {
+		suffix string
+		status int
+		want   string
+	}{
+		{"/messages?limit=1", http.StatusOK, clean},
+		{"/export?format=md", http.StatusOK, clean},
+		{"/export?format=json", http.StatusOK, clean},
+		{"/stream?message=" + msg.ID, http.StatusOK, clean},
+		{field + query, http.StatusOK, clean},
+		{field + "/search" + query + "&q=confirm", http.StatusOK, "confirm"},
+		{field + "?field=content&sha256=" + messageview.ContentReference("content", "", raw).SHA256, http.StatusConflict, ""},
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, base+c.suffix, nil))
+		if rec.Code != c.status || strings.Contains(rec.Body.String(), raw) || !strings.Contains(rec.Body.String(), c.want) {
+			t.Errorf("%s: status %d, body %s", c.suffix, rec.Code, rec.Body)
+		}
+	}
+}
