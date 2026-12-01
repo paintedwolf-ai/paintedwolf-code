@@ -26,6 +26,13 @@ type portableRecovery struct {
 	plan                       *api.Message
 }
 
+func (st *promptLoopTurnState) portableRecovery() *portableRecovery {
+	if st == nil {
+		return nil
+	}
+	return st.output.portable
+}
+
 func portableTool(name string) bool { return name == "command" || name == "python" }
 
 func (r *portableRecovery) feedback(ctx context.Context, l *modelTurn, sess *api.Session, stage string) (api.Message, bool) {
@@ -76,14 +83,12 @@ func (r *portableRecovery) acceptsOffer(sess *api.Session, toolUse modelcall.Too
 		slices.ContainsFunc(offered, func(t tools.ToolMeta) bool { return t.Name == r.failure.ToolName })
 }
 
-func (r *portableRecovery) acceptPlan(ctx context.Context, l *modelTurn, sess *api.Session, c *modelcall.Completion) bool {
+func (r *portableRecovery) acceptPlan(ctx context.Context, l *modelTurn, sess *api.Session, history []api.Message, c *modelcall.Completion) bool {
 	if c == nil || c.FinishReason != "eos" || len(c.ToolCalls) != 0 || c.ProviderID != r.target.Provider || c.Model != r.target.Model {
 		return false
 	}
 	body := strings.TrimSpace(c.Content)
-	op, check, found := strings.Cut(body, "\n")
-	if !found || strings.Contains(check, "\n") || !strings.HasPrefix(op, "Operation: ") || !strings.HasPrefix(check, "Check: ") ||
-		len(strings.Fields(strings.TrimPrefix(op, "Operation: "))) < 3 || len(strings.Fields(strings.TrimPrefix(check, "Check: "))) < 3 {
+	if !groundedRecoveryPlan(body, history) {
 		return false
 	}
 	msg := api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, Origin: api.MessageOriginModel, Authority: api.ContentAuthorityNone, Visibility: api.MessageVisibilityInternal, Content: body, CreatedAt: time.Now().UTC()}
@@ -122,4 +127,32 @@ func (r *portableRecovery) recordTerminal(callID string, c *modelcall.Completion
 	} else {
 		r.actionOutcome = fact
 	}
+}
+
+// The bracketed target must come from the current human request or a subsequent
+// settled tool result. It bounds relevance without interpreting generated code.
+func groundedRecoveryPlan(body string, history []api.Message) bool {
+	line, check, ok := strings.Cut(body, "\nCheck: ")
+	if !ok || strings.ContainsAny(line, "\r\n") || strings.ContainsAny(check, "\r\n") || len(strings.Fields(check)) < 3 {
+		return false
+	}
+	line, ok = strings.CutPrefix(line, "Operation: [")
+	if !ok {
+		return false
+	}
+	target, operation, ok := strings.Cut(line, "] ")
+	target = strings.ToLower(strings.TrimSpace(target))
+	if !ok || len(target) < 2 || len(target) > 100 || len(strings.Fields(operation)) < 3 {
+		return false
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		msg := history[i]
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID != "" && strings.Contains(strings.ToLower(msg.Content), target) {
+			return true
+		}
+		if msg.Role == api.MessageRoleUser && (msg.Origin == "" || msg.Origin == api.MessageOriginUser) {
+			return strings.Contains(strings.ToLower(msg.Content), target)
+		}
+	}
+	return false
 }

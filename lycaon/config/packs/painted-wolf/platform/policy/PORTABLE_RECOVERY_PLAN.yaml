@@ -12,7 +12,7 @@ message: A portable tool request ended before dispatch
 what: The incomplete batch was withheld.
 cause: An argument remained open when generation ended.
 why: Earlier settled tool results still describe the workspace.
-fix: 'Return two short lines of plain text. Start the first with Operation: and name one smaller action on a specific project target. Start the second with Check: and name the observable result you will inspect. End there.'
+fix: 'Return two short lines of plain text. Write Operation: [target] followed by one smaller action. Copy a specific target from the current user request or a settled tool result into the brackets. Start the second with Check: and name the observable result you will inspect. End there.'
 instead: Use the current project state and the existing authorization.
 x-paintedwolf-scenarios:
   - id: plan_withheld_command
