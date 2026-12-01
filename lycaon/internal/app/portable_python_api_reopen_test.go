@@ -60,6 +60,7 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, cfgDir)
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "py-api-reopen-token")
+	stagePythonFixtureWritePaths(t, "out.txt", "out2.txt")
 	configtest.Overlay(t, map[config.Rel]string{
 		config.DistroMCP: "providers:\n  - id: svca\n    command: \"true\"\n    args: []\n    enabled: false\n",
 	})
@@ -91,8 +92,8 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	// 1. Create project, owning coordinator session, unrelated coordinator session,
 	// and two sibling child worker sessions under the same root with the SAME AgentType.
 	proj := mustCreateProjectHTTP(t, ts1.URL, wsDir)
-	ownerSess := mustCreateSessionHTTP(t, ts1.URL, proj.ID)
-	otherSess := mustCreateSessionHTTP(t, ts1.URL, proj.ID)
+	ownerSess := mustCreateBuildSessionHTTP(t, ts1.URL, proj.ID)
+	otherSess := mustCreateBuildSessionHTTP(t, ts1.URL, proj.ID)
 	workerA, err := app1.Server.Admin.SessionAdmin.Transcript.SessionStore.CreateChild(ctx, &ownerSess, wire.SpawnChildRequest{
 		AgentType: "implement",
 		Prompt:    "worker A",
@@ -107,13 +108,13 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	// 2. Execute Python read + workspace write + >65536B overflow stdout, and a
 	// denied protected write through the real registered `python` tool.
 	rootID := proj.Roots[0].ID
-	mkTCFor := func(appInst *ServeApp, sessionID, rootSessionID, agent, callID string) tools.ToolContext {
+	mkTCFor := func(appInst *ServeApp, session *wire.Session, rootSessionID, callID string) tools.ToolContext {
 		return tools.ToolContext{
 			Identity: tools.InvocationIdentity{
 				ProjectID:     proj.ID,
-				SessionID:     sessionID,
+				SessionID:     session.ID,
 				RootSessionID: rootSessionID,
-				Agent:         agent,
+				Agent:         session.AgentType,
 				ToolCallID:    callID,
 			},
 			Source: tools.InvocationSource{
@@ -131,14 +132,14 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 
 	writeResp := runPythonToolHTTPTest(t, app1, map[string]any{
 		"code": `txt = open("input.txt").read().strip(); open("out.txt", "w").write(txt + "-published\n"); print("R" * 80000)`,
-	}, mkTCFor(app1, ownerSess.ID, ownerSess.ID, "implement", "call-api-write"))
+	}, mkTCFor(app1, &ownerSess, ownerSess.ID, "call-api-write"))
 	if !writeResp.CleanCompletion || !writeResp.StdoutTruncated || writeResp.RetainedStdoutArtifactID == "" {
-		t.Fatalf("write+overflow run failed: %+v", writeResp)
+		t.Fatalf("write+overflow run failed: exit=%d clean=%v truncated=%v stop=%+v diagnostics=%v", writeResp.ExitCode, writeResp.CleanCompletion, writeResp.StdoutTruncated, writeResp.Stop, writeResp.RuntimeDiagnostics)
 	}
 
 	denyResp := runPythonToolHTTPTest(t, app1, map[string]any{
 		"code": `open(".git/config", "w").write("bad")`,
-	}, mkTCFor(app1, ownerSess.ID, ownerSess.ID, "implement", "call-api-deny"))
+	}, mkTCFor(app1, &ownerSess, ownerSess.ID, "call-api-deny"))
 	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}
@@ -146,9 +147,9 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	// Execute a Python call as Worker A (same AgentType "implement" as sibling Worker B).
 	workerAResp := runPythonToolHTTPTest(t, app1, map[string]any{
 		"code": `open("worker_a.txt", "w").write("from-worker-a\n"); print("W" * 80000)`,
-	}, mkTCFor(app1, workerA.ID, ownerSess.ID, "implement", "call-worker-a"))
+	}, mkTCFor(app1, workerA, ownerSess.ID, "call-worker-a"))
 	if !workerAResp.CleanCompletion || !workerAResp.StdoutTruncated || workerAResp.RetainedStdoutArtifactID == "" {
-		t.Fatalf("worker A run failed: %+v", workerAResp)
+		t.Fatalf("worker A run failed: exit=%d clean=%v truncated=%v stop=%+v diagnostics=%v", workerAResp.ExitCode, workerAResp.CleanCompletion, workerAResp.StdoutTruncated, workerAResp.Stop, workerAResp.RuntimeDiagnostics)
 	}
 
 	// 3. Verify live HTTP/API access before reopen:
@@ -176,9 +177,9 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	// and retained outputs.
 	writeResp2 := runPythonToolHTTPTest(t, app2, map[string]any{
 		"code": `open("out2.txt", "w").write("reopened-call-2\n"); print("S" * 80000)`,
-	}, mkTCFor(app2, ownerSess.ID, ownerSess.ID, "implement", "call-api-write-2"))
+	}, mkTCFor(app2, &ownerSess, ownerSess.ID, "call-api-write-2"))
 	if !writeResp2.CleanCompletion || !writeResp2.StdoutTruncated || writeResp2.RetainedStdoutArtifactID == "" {
-		t.Fatalf("post-reopen write+overflow run #2 failed: %+v", writeResp2)
+		t.Fatalf("post-reopen write+overflow run #2 failed: exit=%d clean=%v truncated=%v stop=%+v diagnostics=%v", writeResp2.ExitCode, writeResp2.CleanCompletion, writeResp2.StdoutTruncated, writeResp2.Stop, writeResp2.RuntimeDiagnostics)
 	}
 	if writeResp2.ExecutionID == writeResp.ExecutionID {
 		t.Fatalf("post-reopen ExecutionID collided with pre-reopen ExecutionID %q", writeResp.ExecutionID)
@@ -324,11 +325,37 @@ func mustCreateProjectHTTP(t *testing.T, baseURL, wsDir string) wire.Project {
 	return proj
 }
 
-func mustCreateSessionHTTP(t *testing.T, baseURL, projectID string) wire.Session {
+// stagePythonFixtureWritePaths grants the coordinator only the additional
+// fixture paths this test publishes through the production write boundary.
+func stagePythonFixtureWritePaths(t *testing.T, paths ...string) {
 	t.Helper()
-	payload, err := json.Marshal(map[string]any{
-		"project_id": projectID,
-		"posture":    "spec",
+	data, err := config.Read(config.PathScopes)
+	testutil.FailErr(t, "read path scope catalog", err)
+	var registry struct {
+		Scopes map[string]map[string]any `json:"scopes" yaml:"scopes"`
+	}
+	testutil.FailErr(t, "decode path scope catalog", config.DecodeYAML(data, &registry))
+	scope := registry.Scopes["coordinator_orchestration"]
+	allowed, ok := scope["write"].([]any)
+	if !ok {
+		t.Fatal("missing coordinator fixture write scope")
+	}
+	for _, path := range paths {
+		allowed = append(allowed, path)
+	}
+	scope["write"] = allowed
+	policy, err := json.Marshal(registry)
+	testutil.FailErr(t, "encode fixture path scopes", err)
+	configtest.Overlay(t, map[config.Rel]string{config.PathScopes: string(policy)})
+}
+
+func mustCreateBuildSessionHTTP(t *testing.T, baseURL, projectID string) wire.Session {
+	t.Helper()
+	mode := wire.SessionModeAgent
+	payload, err := json.Marshal(wire.CreateSessionRequest{
+		ProjectID: projectID,
+		Posture:   wire.SessionPostureBuild,
+		Mode:      &mode,
 	})
 	testutil.FailErr(t, "marshal create session", err)
 	status, body := doAuthedHTTP(t, http.MethodPost, baseURL+"/v1/sessions", payload)
@@ -337,6 +364,9 @@ func mustCreateSessionHTTP(t *testing.T, baseURL, projectID string) wire.Session
 	}
 	var sess wire.Session
 	testutil.FailErr(t, "decode created session", json.Unmarshal(body, &sess))
+	if sess.Posture != wire.SessionPostureBuild || sess.Mode != mode {
+		t.Fatalf("created session posture=%q mode=%q, want Build posture and Agent mode", sess.Posture, sess.Mode)
+	}
 	return sess
 }
 

@@ -55,6 +55,7 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, cfgDir)
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "py-api-reopen-token")
+	stagePythonFixtureWritePaths(t, "inventory.csv", "src/calc.py")
 	configtest.Overlay(t, map[config.Rel]string{
 		config.DistroMCP: "providers:\n  - id: svca\n    command: \"true\"\n    args: []\n    enabled: false\n",
 	})
@@ -85,7 +86,7 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 	defer ts.Close()
 
 	proj := mustCreateProjectHTTP(t, ts.URL, wsDir)
-	sess := mustCreateSessionHTTP(t, ts.URL, proj.ID)
+	sess := mustCreateBuildSessionHTTP(t, ts.URL, proj.ID)
 	rootID := proj.Roots[0].ID
 
 	if _, binErr := documentcore.Binary(); binErr != nil {
