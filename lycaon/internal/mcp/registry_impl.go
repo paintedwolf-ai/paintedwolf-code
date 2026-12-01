@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -426,7 +427,8 @@ func (r *ProviderCatalog) projectView(ctx context.Context, projectDir string) pr
 		project, err = LoadUserMCPConfigLocked(ctx, r.statePath, projectPath)
 	}
 	if err != nil {
-		slog.WarnContext(ctx, "mcp project overlay unusable; dropping layer",
+		view.catalog = nil
+		slog.WarnContext(ctx, "MCP project policy unavailable",
 			"path", projectMCPPath(dir), "error", err)
 		view.rejected = append(view.rejected, RejectedRow{
 			Layer:  CatalogLayerProject,
@@ -437,6 +439,7 @@ func (r *ProviderCatalog) projectView(ctx context.Context, projectDir string) pr
 	}
 	catalog, rejected, err := MergeMCPCatalog(distro, user, project)
 	if err != nil {
+		view.catalog = nil
 		view.rejected = append(view.rejected, RejectedRow{
 			Layer:  CatalogLayerProject,
 			Reason: RejectInvalidEntry,
@@ -449,6 +452,12 @@ func (r *ProviderCatalog) projectView(ctx context.Context, projectDir string) pr
 	for _, row := range rejected {
 		if row.Layer == CatalogLayerProject {
 			view.rejected = append(view.rejected, row)
+			// An unresolved project rule cannot authorize an inherited provider.
+			if row.ID == "" {
+				view.catalog = nil
+			} else {
+				view.catalog = slices.DeleteFunc(view.catalog, func(entry MergedMCPProviderEntry) bool { return entry.ID == row.ID })
+			}
 		}
 	}
 	view.overrides = OverrideIDs(project)
@@ -472,6 +481,15 @@ func (v projectCatalogView) entry(id string) (MergedMCPProviderEntry, bool) {
 		}
 	}
 	return MergedMCPProviderEntry{}, false
+}
+
+func (v projectCatalogView) projectPolicyUnavailable(id string) bool {
+	for _, row := range v.rejected {
+		if row.Layer == CatalogLayerProject && (row.ID == "" || row.ID == id) {
+			return true
+		}
+	}
+	return false
 }
 
 // ToolLoadingModes resolves provider loading modes for one project view.

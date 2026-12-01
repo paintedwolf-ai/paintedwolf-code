@@ -35,6 +35,9 @@ func (r *ProviderCatalog) resolveRunnable(ctx context.Context, scope CallScope, 
 	view := r.projectView(ctx, strings.TrimSpace(scope.ProjectDir))
 	merged, ok := view.entry(providerID)
 	if !ok {
+		if view.projectPolicyUnavailable(providerID) {
+			return MCPProviderEntry{}, fmt.Errorf("MCP policy for provider %q is unavailable in this project", providerID)
+		}
 		return MCPProviderEntry{}, fmt.Errorf("unknown mcp provider: %s", providerID)
 	}
 	if !merged.Enabled {
@@ -51,6 +54,9 @@ func (r *ProviderCatalog) resolveForInspection(ctx context.Context, scope CallSc
 	view := r.projectView(ctx, scope.ProjectDir)
 	merged, ok := view.entry(providerID)
 	if !ok {
+		if view.projectPolicyUnavailable(providerID) {
+			return MCPProviderEntry{}, fmt.Errorf("MCP policy for provider %q is unavailable in this project", providerID)
+		}
 		return MCPProviderEntry{}, fmt.Errorf("unknown mcp provider: %s", providerID)
 	}
 	if !merged.Enabled {
