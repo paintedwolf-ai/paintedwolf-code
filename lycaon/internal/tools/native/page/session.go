@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -66,12 +68,13 @@ type pageCloseArgs struct {
 
 // OpenResult is the page_open tool payload.
 type OpenResult struct {
-	DocumentVersion string   `json:"document_version,omitempty"`
-	ID              string   `json:"id"`
-	FinalURL        string   `json:"final_url,omitempty"`
-	RoutesActive    int      `json:"routes_active,omitempty"`
-	LivePages       []string `json:"live_pages"`
-	MaxPages        int      `json:"max_pages"`
+	SourceArtifact  *progress.VerificationArtifact `json:"source_artifact,omitempty"`
+	DocumentVersion string                         `json:"document_version,omitempty"`
+	ID              string                         `json:"id"`
+	FinalURL        string                         `json:"final_url,omitempty"`
+	RoutesActive    int                            `json:"routes_active,omitempty"`
+	LivePages       []string                       `json:"live_pages"`
+	MaxPages        int                            `json:"max_pages"`
 }
 
 // pageActResult reports each action and what the page did while they ran.
@@ -135,6 +138,14 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 		if in.Viewport != nil {
 			width, height = in.Viewport.Width, in.Viewport.Height
 		}
+		var openingRevision, openingRoot string
+		bindSource, _ := args["bind_source"].(bool)
+		if bindSource {
+			if in.ProjectDir == "" || len(in.Routes) > 0 || in.URL != "" {
+				return "", fmt.Errorf("source verification requires an unmodified project-folder mount")
+			}
+			openingRevision, openingRoot = sourceledger.VerificationState(ctx, tctx.Source.Observations, in.ProjectDir)
+		}
 		entry, err := reopenHeld(ctx, pages, tctx, in, width, height)
 		if err != nil {
 			return "", err
@@ -163,8 +174,17 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 				Held:               entry.Held,
 			})
 		}
-		payload, _ := surveyjson.Marshal(OpenResult{
-			ID: entry.ID, DocumentVersion: documentVersion(ctx, entry), FinalURL: entry.TargetURL, RoutesActive: len(in.Routes),
+		loader := documentVersion(ctx, entry)
+		var artifact *progress.VerificationArtifact
+		if bindSource && openingRevision != "" && openingRoot != "" {
+			rev, root := sourceledger.VerificationState(ctx, tctx.Source.Observations, in.ProjectDir)
+			if rev == openingRevision && root == openingRoot && loader != "" {
+				pages.BindDocumentSource(tctx.Identity.SessionID, entry.ID, loader, rev, root, in.ProjectDir)
+				artifact = &progress.VerificationArtifact{Kind: "source_tree", Identity: root, Version: rev}
+			}
+		}
+		payload, _ := surveyjson.Marshal(OpenResult{SourceArtifact: artifact,
+			ID: entry.ID, DocumentVersion: loader, FinalURL: entry.TargetURL, RoutesActive: len(in.Routes),
 			LivePages: pages.List(tctx.Identity.SessionID), MaxPages: pages.MaxPages(),
 		})
 		return string(payload), nil

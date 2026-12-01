@@ -41,12 +41,16 @@ func DefaultConfig() Config {
 
 // Entry is one held page in the registry.
 type Entry struct {
-	ID        string
-	SessionID string
-	Held      *browser.HeldPage
-	TargetURL string
-	OpenedAt  time.Time
-	LastUsed  time.Time
+	sourcePath     string
+	sourceDocument string
+	sourceRevision string
+	sourceRoot     string
+	ID             string
+	SessionID      string
+	Held           *browser.HeldPage
+	TargetURL      string
+	OpenedAt       time.Time
+	LastUsed       time.Time
 }
 
 // Registry tracks session-scoped live browser pages (cookies/auth persist across acts).
@@ -357,4 +361,24 @@ func (r *Registry) MaxPages() int {
 		return DefaultMaxPages
 	}
 	return r.cfg.MaxPages
+}
+
+// BindDocumentSource associates an exact project snapshot with this load of a held page.
+func (r *Registry) BindDocumentSource(session, id, loader, revision, root, path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.sessions[session][id]; e != nil {
+		e.sourceDocument = loader
+		e.sourceRevision = revision
+		e.sourceRoot = root
+		e.sourcePath = path
+	}
+}
+func (r *Registry) DocumentSource(session, id, loader string) (string, string, string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.sessions[session][id]; loader != "" && e != nil && e.sourceDocument == loader {
+		return e.sourceRevision, e.sourceRoot, e.sourcePath
+	}
+	return "", "", ""
 }

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +35,7 @@ type VerificationArtifact struct {
 // Selector names the specific transition or suite. For page_count it is empty;
 // page count requires structural measurement. An exit expectation is explicit.
 type VerificationPredicate struct {
+	Checker        string `json:"checker,omitempty"`
 	ActionSelector string `json:"action_selector,omitempty"`
 	Kind           string `json:"kind"`
 	Selector       string `json:"selector,omitempty"`
@@ -44,15 +47,16 @@ type VerificationPredicate struct {
 // VerificationObservation is produced by a host-owned adapter. Caller prose
 // and command stdout cannot supply a structural measure or browser assertion.
 type VerificationObservation struct {
-	Mismatch  bool                  `json:"mismatch,omitempty"`
-	ReceiptID string                `json:"receipt_id"`
-	Objective VerificationObjective `json:"objective"`
-	Method    string                `json:"method"`
-	Selector  string                `json:"selector,omitempty"`
-	Observed  string                `json:"observed,omitempty"`
-	Count     int                   `json:"count,omitempty"`
-	Executed  bool                  `json:"executed,omitempty"`
-	Skipped   bool                  `json:"skipped,omitempty"`
+	InspectionNote string                `json:"inspection_note,omitempty"`
+	Mismatch       bool                  `json:"mismatch,omitempty"`
+	ReceiptID      string                `json:"receipt_id"`
+	Objective      VerificationObjective `json:"objective"`
+	Method         string                `json:"method"`
+	Selector       string                `json:"selector,omitempty"`
+	Observed       string                `json:"observed,omitempty"`
+	Count          int                   `json:"count,omitempty"`
+	Executed       bool                  `json:"executed,omitempty"`
+	Skipped        bool                  `json:"skipped,omitempty"`
 }
 
 // VerificationDecision records the outcome for the exact requested subject.
@@ -72,6 +76,18 @@ func (o VerificationObjective) Validate() error {
 		return errors.New("unknown verification artifact kind")
 	}
 	p := o.Predicate
+	if len(o.Artifact.Identity) > 2048 || len(o.Artifact.Version) > 512 || len(p.Expected) > 2048 || len(p.Selector) > 2048 || len(p.ActionSelector) > 2048 {
+		return errors.New("verification subject or assertion exceeds its limit")
+	}
+	if p.Kind == "exit_status" {
+		n, err := strconv.Atoi(p.Expected)
+		if err != nil || n < 0 || n > 255 || strconv.Itoa(n) != p.Expected {
+			return errors.New("exit_status expects an integer from 0 through 255")
+		}
+	}
+	if p.Kind == "suite" && p.Expected != "pass" && p.Expected != "fail" {
+		return errors.New("a suite expects pass or fail")
+	}
 	switch p.Kind {
 	case "page_count":
 		if o.Artifact.Kind != "file" || p.Minimum < 1 || p.Maximum < p.Minimum || p.Selector != "" || p.Expected != "" {
@@ -98,12 +114,25 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 		return d
 	}
 	d.ReceiptID = observed.ReceiptID
+	if observed.Method == "manual_inspection" {
+		d.Reason = "manual_inspection"
+		return d
+	}
 	if observed.Skipped {
 		d.Status = "skipped"
 		return d
 	}
 	if !observed.Executed || observed.Selector != o.Predicate.Selector {
 		d.Reason = "assertion_not_executed"
+		return d
+	}
+	if observed.Method == "child_exit" && o.Predicate.Kind != "exit_status" && observed.Executed {
+		if observed.Observed != "0" {
+			d.Status = "failed"
+			d.Reason = "checker_failed"
+		} else {
+			d.Reason = "exit_without_assertion"
+		}
 		return d
 	}
 	passed := false
@@ -192,11 +221,20 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 	for _, r := range m.Update {
 		declarations[r.ID] = r.Objective
 	}
+	skip := make(map[string]bool)
+	for _, u := range m.Update {
+		if u.State != nil && *u.State == ProgressStateNA {
+			skip[u.ID] = true
+		}
+	}
 	found := false
 	for i := range edit.rows {
 		row := &edit.rows[i]
 		if spec := declarations[row.ID]; spec != nil {
 			objective := VerificationObjective{SessionID: session, TurnID: opts.TurnID, ItemID: row.ID, Artifact: spec.Artifact, Predicate: spec.Predicate}
+			if objective.Predicate.Checker != "" {
+				objective.Predicate.Checker = textfile.StringSHA256(objective.Predicate.Checker)
+			}
 			if err := objective.Validate(); err != nil {
 				return err
 			}
@@ -206,6 +244,11 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 			if row.Verification == nil {
 				row.Verification = &VerificationRecord{DeclaredAt: time.Now().UTC(), Objective: objective, Decision: VerificationDecision{Status: "unverified", Reason: "awaiting_receipt"}}
 			}
+		}
+		if skip[row.ID] && row.Verification != nil && row.Verification.Decision.Status == "unverified" {
+			next := *row.Verification
+			next.Decision = VerificationDecision{Status: "skipped", Reason: "item_skipped"}
+			row.Verification = &next
 		}
 		if observed := opts.Observation; observed != nil && observed.Objective.ItemID == row.ID {
 			if row.Verification == nil || observed.Objective != row.Verification.Objective || observed.ReceiptID == "" {
