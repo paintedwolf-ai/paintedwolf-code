@@ -483,7 +483,7 @@ func (h *Harness) ObserveRejectedTool(ctx context.Context, cell AuthCell, tool s
 // h.Rules and exercises real BlockPlane.RejectObservation and doom-loop
 // escalation producers across cells without rule-ID switches.
 func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell) ([]FiredOutcome, error) {
-	restore := h.installNextStepObserver()
+	ctx, restore := h.observeNextSteps(ctx)
 	defer restore()
 	var outcomes []FiredOutcome
 	if len(cells) == 0 {

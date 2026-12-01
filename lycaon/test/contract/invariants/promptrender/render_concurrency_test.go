@@ -13,11 +13,13 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/contract/internal/casegen"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -67,6 +69,92 @@ func TestRenderMachineryIsRaceFree(t *testing.T) {
 	contractcheck.FailErr(t, "parallel coordinator kicks", err)
 	if sweep.rendered != len(representativeKicks) {
 		t.Fatalf("parallel coordinator kick renders = %d, want %d", sweep.rendered, len(representativeKicks))
+	}
+	t.Run("ordered-template-sweeps", checkTemplateSweepOrder)
+	t.Run("static-reject-recording", func(t *testing.T) {
+		checkStaticRejectRecording(t, stock)
+	})
+}
+
+func checkStaticRejectRecording(t *testing.T, stock *Stock) {
+	t.Helper()
+	ctx := t.Context()
+	tracker, err := NewConditionTracker(stock)
+	contractcheck.FailErr(t, "create reject condition tracker", err)
+	defer tracker.Install()()
+
+	cases, err := rejectCases(ctx, nil)
+	contractcheck.FailErr(t, "load static reject cases", err)
+	env := &guidanceCaseEnv{cases: cases}
+	sum := &CartesianSummary{setCase: tracker.SetCase}
+	sum.markCase("earlier sweep")
+	contractcheck.FailErr(t, "run reject sweep", env.sweep(ctx, tracker, sum))
+
+	labels := map[string]bool{}
+	for _, c := range cases {
+		for _, set := range sweepSettings(c.knobs) {
+			id := "guidance case " + c.recipient + ":" + c.unit + casegen.Label(c.knobs, set)
+			labels[id] = true
+		}
+	}
+	var sawTrue, sawFalse bool
+	for _, condition := range tracker.Conditions() {
+		for _, vector := range condition.Vectors {
+			if !labels[vector.Case] {
+				t.Fatalf("reject condition %s recorded for %q outside its sweep", condition.Site, vector.Case)
+			}
+			sawTrue = sawTrue || vector.Decision
+			sawFalse = sawFalse || !vector.Decision
+		}
+	}
+	if !sawTrue || !sawFalse {
+		t.Fatalf("reject condition decisions: true=%t false=%t", sawTrue, sawFalse)
+	}
+}
+
+func checkTemplateSweepOrder(t *testing.T) {
+	const source = "{% if allowed and enabled %}yes{% else %}no{% endif %}"
+	template, err := pongoplain.Compile(source)
+	contractcheck.FailErr(t, "compile condition template", err)
+	tracker := hoststate.NewCoverageTracker()
+	contractcheck.FailErr(t, "register condition template", tracker.RegisterTemplate("sweep.md", source, pongoplain.Isolated))
+	tracker.ObserveConditions(nil, nil)
+	defer tracker.Install()()
+
+	cases := []struct {
+		label   string
+		enabled bool
+	}{
+		{label: "first", enabled: true},
+		{label: "second", enabled: false},
+		{label: "third", enabled: true},
+	}
+	var sweeps []templateSweep
+	for _, c := range cases {
+		sweeps = append(sweeps, func(ctx context.Context, summary *CartesianSummary) error {
+			summary.markCase(c.label)
+			_, err := pongoplain.Execute(ctx, template, map[string]any{"allowed": true, "enabled": c.enabled})
+			return err
+		})
+	}
+	_, err = runTemplateSweeps(t.Context(), tracker, sweeps)
+	contractcheck.FailErr(t, "run parallel template sweeps", err)
+	conditions := tracker.Conditions()
+	if len(conditions) != 1 {
+		t.Fatalf("sweep conditions = %d, want 1", len(conditions))
+	}
+	type observation struct {
+		decision bool
+		label    string
+		count    int
+	}
+	var got []observation
+	for _, vector := range conditions[0].Vectors {
+		got = append(got, observation{decision: vector.Decision, label: vector.Case, count: vector.Count})
+	}
+	want := []observation{{decision: true, label: "first", count: 2}, {decision: false, label: "second", count: 1}}
+	if len(got) != len(want) || !slices.Contains(got, want[0]) || !slices.Contains(got, want[1]) {
+		t.Fatalf("sweep observations = %+v, want %+v", got, want)
 	}
 }
 
