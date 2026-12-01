@@ -34,9 +34,7 @@ func TestStressStructuralSpillConvergence(t *testing.T) {
 	limit.Cur = min(limit.Cur, 128)
 	testutil.FailErr(t, "lower child limit", unix.Setrlimit(unix.RLIMIT_NOFILE, &limit))
 	descriptors := func() int {
-		entries, err := os.ReadDir("/dev/fd")
-		testutil.FailErr(t, "sample descriptor table", err)
-		return len(entries)
+		return testutil.DescriptorCount(t)
 	}
 	start := descriptors()
 	if start > 48 {
