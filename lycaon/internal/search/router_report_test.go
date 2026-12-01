@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -248,15 +247,9 @@ func TestExportReportsTruncatedWhileSourceRootWarms(t *testing.T) {
 // broker, so no cold root can finish discovery until the release runs.
 func holdDirectoryAdmission(t *testing.T) func() {
 	t.Helper()
-	broker := backgroundwork.Process()
 	var releases []func()
 	for _, lane := range []string{"export-hold-a", "export-hold-b"} {
-		release, err := broker.Acquire(t.Context(), backgroundwork.Request{
-			Priority:  backgroundwork.PriorityInteractive,
-			Lane:      lane,
-			Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory},
-			Units:     map[backgroundwork.Resource]int{backgroundwork.ResourceDirectory: 4},
-		})
+		release, err := holdSearchDirectoryLane(t.Context(), lane)
 		testutil.FailErr(t, "hold directory admission", err)
 		releases = append(releases, release)
 	}
