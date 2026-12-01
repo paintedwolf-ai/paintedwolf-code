@@ -28,7 +28,7 @@ tokenizers = { version = "0.23", default-features = false, features = ["fancy-re
 burn = { version = "0.22.0", default-features = false, features = ["std", "vulkan", "fusion", "autotune", "cubecl", "persistence"], optional = true }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-mlx-rs = { version = "0.32", optional = true }
+mlx-rs = { version = "0.34", optional = true }
 
 [features]
 default = []
@@ -48,7 +48,7 @@ strip = true
 strip = "none"
 
 [patch.crates-io]
-mlx-sys = { path = "vendor/mlx-sys" }
+mlx-sys = { path = "vendor/mlx-sys-0.7" }
 
 wgpu = { path = "vendor/wgpu" }
 wgpu-core = { path = "vendor/wgpu-core" }
