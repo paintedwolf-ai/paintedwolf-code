@@ -57,7 +57,7 @@ func (s *indexStore) publishStructure(ctx context.Context, builder *structuralBu
 		} else {
 			current.Release()
 		}
-		next, err := builder.preparePublication(ctx, expected)
+		next, err := s.prepareBoundedPublication(ctx, builder, expected)
 		if err != nil {
 			return err
 		}

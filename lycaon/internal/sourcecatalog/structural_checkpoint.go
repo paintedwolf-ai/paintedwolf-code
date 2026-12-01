@@ -105,10 +105,6 @@ func (s *indexStore) checkpointStructure(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer func() { pin.Release() }()
-	if !pin.value.complete {
-		return false, nil
-	}
-
 	replacement, err := s.compactCheckpointPin(ctx, pin)
 	if err != nil {
 		return false, err
@@ -116,6 +112,9 @@ func (s *indexStore) checkpointStructure(ctx context.Context) (bool, error) {
 	if replacement != nil {
 		pin.Release()
 		pin = replacement
+	}
+	if !pin.value.complete {
+		return false, nil
 	}
 	fingerprint, err := structuralCheckpointFingerprint(ctx, pin.value)
 	if err != nil {

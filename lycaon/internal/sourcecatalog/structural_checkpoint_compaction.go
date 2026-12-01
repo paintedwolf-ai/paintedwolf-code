@@ -14,7 +14,8 @@ const (
 	// Each publication adds a segment its successors inherit, and a spilled one
 	// holds a descriptor while any generation names it. Debt cannot see that:
 	// small deltas stay under the floor while lengthening every page read.
-	structuralCompactionSegments = 128
+	structuralCompactionSegments = 96
+	maxPublishedSegments         = 128
 	// Directories a compaction absorbs after its copy. Past this the root is
 	// moving faster than the copy runs, and the next checkpoint starts fresh.
 	structuralCompactionCatchUp = 8192
@@ -189,7 +190,11 @@ func (w *structuralCompaction) catchUp(ctx context.Context) (bool, error) {
 }
 
 func (w *structuralCompaction) seal(ctx context.Context) (*structuralGeneration, error) {
-	return w.builder.seal(ctx, w.source.id)
+	g, err := w.builder.seal(ctx, w.source.id)
+	if err == nil {
+		g.verifiedEpoch = w.source.verifiedEpoch
+	}
+	return g, err
 }
 
 func (w *structuralCompaction) close() {
