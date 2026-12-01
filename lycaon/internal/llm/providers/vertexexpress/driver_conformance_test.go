@@ -36,6 +36,7 @@ func TestVertexExpressDriverConformance(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	provider := New("vertex-express", srv.URL, apiKey, []modelinfo.Entry{{ID: "gemini-2.5-flash"}})
+	t.Cleanup(provider.CloseIdleConnections)
 	completion, err := provider.Complete(context.Background(), modelcall.CompletionRequest{
 		Model: "gemini-2.5-flash",
 		Messages: []api.Message{{

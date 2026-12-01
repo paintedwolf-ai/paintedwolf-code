@@ -28,6 +28,7 @@ func TestOllamaEstimatePromptTokensCountsImages(t *testing.T) {
 
 func TestOllamaReservesReasoningAndOutputWithinContext(t *testing.T) {
 	p := New("local-fixture", "http://unused", "", []modelinfo.Entry{{ID: "fixture", ContextLength: 8192, ThinkStyle: "boolean_think"}})
+	t.Cleanup(p.CloseIdleConnections)
 	req := modelcall.CompletionRequest{Model: "fixture", Tools: []tools.ToolMeta{{Name: "read"}}, AttemptBudget: &modelcall.CompletionBudget{}}
 	out, prompt, err := p.Prepare(t.Context(), req, false)
 	if err != nil {
@@ -56,6 +57,7 @@ func TestOllamaToolContinuationReplaysReasoning(t *testing.T) {
 	}))
 	defer srv.Close()
 	p := New("local", srv.URL, "", []modelinfo.Entry{{ID: "model", ContextLength: 131072}})
+	t.Cleanup(p.CloseIdleConnections)
 	req := modelcall.CompletionRequest{Model: "model", Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fix the file."}}}
 	ch, err := p.Stream(t.Context(), req)
 	testutil.FailErr(t, "open reasoning stream", err)
@@ -109,6 +111,7 @@ func TestOllamaReasoningProjectionRespectsProvenanceAndTurn(t *testing.T) {
 
 func TestOllamaContextAdmissionCountsReplayedReasoning(t *testing.T) {
 	p := New("local", "http://unused.invalid", "", []modelinfo.Entry{{ID: "model", ContextLength: 8192}})
+	t.Cleanup(p.CloseIdleConnections)
 	req := modelcall.CompletionRequest{Model: "model", MaxTokens: 1024, Messages: []api.Message{
 		{Role: api.MessageRoleUser, Content: "Continue."},
 		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{Name: "read"}}, ModelReasoning: &api.ModelReasoning{ProviderID: "local", Model: "model", Text: strings.Repeat("reasoning ", 10000)}},
@@ -128,6 +131,7 @@ func TestOllamaContextAdmissionCountsReplayedReasoning(t *testing.T) {
 
 func TestOllamaReasoningRecoveryRetryClampsFittedOutputAfterCalibration(t *testing.T) {
 	p := New("local", "http://unused.invalid", "", []modelinfo.Entry{{ID: "model", ContextLength: 16384}})
+	t.Cleanup(p.CloseIdleConnections)
 	req := modelcall.CompletionRequest{Model: "model", MaxTokens: 2163, ReasoningRecovery: true, Messages: []api.Message{
 		{Role: api.MessageRoleUser, Content: strings.Repeat("observation ", 3500)},
 	}}

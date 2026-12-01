@@ -154,6 +154,7 @@ func TestOllamaTypesDroppedToolCall(t *testing.T) {
 					}))
 					defer srv.Close()
 					p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "ministral-3:3b", ContextLength: 32768}}).WithToolCallRejections(policy)
+					t.Cleanup(p.CloseIdleConnections)
 					req := modelcall.CompletionRequest{Model: "ministral-3:3b", Tools: tc.tools, Messages: []api.Message{{Role: api.MessageRoleUser, Content: "build a page"}}}
 					if tc.forbidden {
 						req.ToolUse = modelcall.ToolUseForbidden
