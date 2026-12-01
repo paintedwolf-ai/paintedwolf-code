@@ -57,5 +57,12 @@
     "commit": "9c2fd72e172babb1e3719327a723717d98ccbe97",
     "source_url": "https://github.com/oxiglade/mlx-rs",
     "directory": "lycaon/internal/decide/native/vendor/mlx-sys"
+  },
+  "bialy_mlx_sys_crate": {
+    "version": "0.7.0",
+    "crate_sha256": "da965f83ce211b80f9b681d9bbd6fa625fe6bb2e659ba7bc55dd95eea8d3b028",
+    "commit": "01595fc4e05648175e4b52a5c209955ecdfb7638",
+    "source_url": "https://github.com/oxiglade/mlx-rs",
+    "directory": "lycaon/internal/decide/native/vendor/mlx-sys-0.7"
   }
 }

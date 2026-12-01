@@ -51,12 +51,14 @@ class MLXOfflineSource(unittest.TestCase):
                                '  endif()\n'
                                'endif()\n')
 
-    def run_cmake(self, apple=True):
+    def run_cmake(self, apple=True, sys_variant=None):
         (self.vendor / "pin.json").write_text(json.dumps(self.pin))
-        return subprocess.run(["cmake", f"-DPW_TEST_APPLE={'ON' if apple else 'OFF'}",
-                               f"-DCMAKE_CURRENT_SOURCE_DIR={self.source}",
-                               f"-DCMAKE_BINARY_DIR={self.root / 'build'}", "-P", str(self.script)],
-                              text=True, capture_output=True)
+        args = ["cmake", f"-DPW_TEST_APPLE={'ON' if apple else 'OFF'}",
+                f"-DCMAKE_CURRENT_SOURCE_DIR={self.source}",
+                f"-DCMAKE_BINARY_DIR={self.root / 'build'}"]
+        if sys_variant is not None:
+            args.append(f"-DPW_MLX_SYS_VARIANT={sys_variant}")
+        return subprocess.run([*args, "-P", str(self.script)], text=True, capture_output=True)
 
     def test_verified_source_is_selected_with_fetching_disconnected(self):
         result = self.run_cmake()
@@ -115,11 +117,17 @@ class MLXOfflineSource(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("MLX_SOURCE_MISSING", result.stderr)
 
-    def test_crate_upgrade_requires_reviewing_pin(self):
-        (self.crate / "Cargo.toml").write_text('name = "mlx-sys"\nversion = "0.7.0"\n')
-        result = self.run_cmake()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("MLX_SOURCE_PIN_MISMATCH", result.stderr)
+    def test_bialy_and_native_generation_require_their_separately_pinned_crate(self):
+        self.pin["bialy_mlx_sys_crate"] = {"version": "0.7.0"}
+        manifest = self.crate / "Cargo.toml"
+        for version, variant in (("0.6.0", None), ("0.7.0", "bialy")):
+            manifest.write_text(f'[package]\nname = "mlx-sys"\nversion = "{version}"\n')
+            accepted = self.run_cmake(sys_variant=variant)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            mismatch = "bialy" if variant is None else None
+            rejected = self.run_cmake(sys_variant=mismatch)
+            self.assertNotEqual(rejected.returncode, 0, rejected.stderr)
+            self.assertIn("MLX_SOURCE_PIN_MISMATCH", rejected.stderr)
 
     def test_upstream_cpp_tag_change_requires_reviewing_pin(self):
         self.pin["sources"][0]["tag"] = "v0.33.0"

@@ -374,24 +374,22 @@ package's jq goldens were recorded from jq 1.8.1 and its differential test
 re-runs them through any installed jq.
 ## MLX build inputs
 
-`mlx/` holds checksummed MLX C++ dependency archives. The complete locked
-`mlx-sys` 0.6.0 crate source (about 1 MiB) lives in the decision engine workspace
-at `lycaon/internal/decide/native/vendor/mlx-sys`, keeping Cargo dependency
-identity relative to that workspace. Its original crates.io archive SHA-256
-is `1848b6f1686114039e6e0adcf1578911e2e4d7707b9768ad61da074132319e1c`,
-matching the pre-replacement Cargo lock entry. Source commit and archive pins are
-recorded in `mlx/pin.json`; upstream source notices and both Rust crate licences
-remain in its directory.
+`mlx/` holds the checksummed MLX 0.32.4 archives and Metal patch. Bialy
+uses the complete `mlx-sys` 0.7.0 crate in
+`lycaon/internal/decide/native/vendor/mlx-sys-0.7`. Native generation uses
+`mlx-sys` 0.6.0 in the adjacent `mlx-sys` directory. The source commits and
+crates.io archive hashes are recorded in `mlx/pin.json`. Upstream notices
+and both Rust crate licenses remain beside each fork.
 
-`mlx/mlx-sys.patch` records the build and native binding changes. Cargo tracks repository
-inputs, and CMake source/toolchain files live in the crate's persistent output
-directory. Unchanged files retain their timestamps; stale entries are removed
-only inside that owned staging tree. The shared CMake policy verifies the
-current archives and version before FetchContent can run. The gather binding
-supplies an absent optional global scale to MLX 0.32.4. The Rust crate API and
-version stay fixed. Update the crate copy, patch, pin, notices and its Cargo lockfile
-together; verify offline builds, fresh-snapshot object reuse and warmed-cache
-mismatched-pin refusal through the existing task targets.
+`mlx/mlx-sys.patch` records the native generation fork's changes. The
+Bialy fork keeps its corresponding changes in `paintedwolf.patch`.
+Cargo tracks the repository inputs and stages the CMake source and
+toolchain in the crate's persistent output directory. The shared
+CMake toolchain checks the selected crate version and the pinned archives
+before FetchContent can run. Both gather bindings supply an absent optional
+global scale to MLX 0.32.4. Update the affected crate copy, patch, pin,
+notices and its Cargo lockfile together. Verify the offline build and
+mismatched-pin refusal for the affected crate through the existing checks.
 
 ## NFSv3 protocol dependency
 

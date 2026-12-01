@@ -1,0 +1,173 @@
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,13 @@
++# Painted Wolf Code mlx-sys 0.7.0
++
++This fork serves the Bialy decision runner. Its crates.io source digest and
++the shared MLX 0.32.4 archives and Metal patch are pinned in
++`third_party/mlx/pin.json`. The local build uses those disconnected inputs.
++The C wrapper supplies the new optional gather argument with its default
++value to preserve the behavior of the Rust binding. Native generation uses
++the separate 0.6 fork. Vendored documentation has minor whitespace and
++heading-format adjustments.
++
+ # mlx-sys
+
+ Rust bindings to the mlx-c API. Generated using bindgen.
+--- a/build.rs
++++ b/build.rs
+@@ -1,6 +1,5 @@
+ extern crate cmake;
+
+-use cmake::Config;
+ use std::{
+     env, fs,
+     path::{Path, PathBuf},
+@@ -12,6 +11,9 @@
+
+ #[path = "src/native_link.rs"]
+ mod native_link;
++
++#[path = "../mlx-sys/paintedwolf_inputs.rs"]
++mod paintedwolf_inputs;
+
+ #[cfg(feature = "metal")]
+ fn mlx_c_key(mlx_c_root: &Path) -> String {
+@@ -72,7 +74,8 @@
+
+ fn build_and_link_mlx_c() {
+     let mlx_c_root = Path::new("src/mlx-c");
+-    let mut config = Config::new(mlx_c_root);
++    let mut config = paintedwolf_inputs::configure(mlx_c_root);
++    config.define("PW_MLX_SYS_VARIANT", "bialy");
+     config.very_verbose(true);
+     config.define("CMAKE_INSTALL_PREFIX", ".");
+
+@@ -155,21 +158,23 @@
+     // This is needed on macOS 26+ where the bundled LLVM runtime may be outdated
+     // See: https://github.com/conda-forge/llvmdev-feedstock/issues/244
+     if let Some(clang_rt_path) = native_link::find_clang_rt_path() {
+-        println!("cargo:rustc-link-search={}", clang_rt_path);
++        println!("cargo:rustc-link-search=native={}", clang_rt_path.display());
+         println!("cargo:rustc-link-lib=static=clang_rt.osx");
+     }
+ }
+
+ /// Dependents read this metadata as `DEP_MLX_*`; the README documents the contract.
+ fn publish_native_sources(dst: &Path, mlx_c_root: &Path) {
+-    let deps = dst.join("build").join("_deps");
+-    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+-    let include = [
+-        Some(deps.join("mlx-src")),
+-        cfg!(feature = "metal").then(|| deps.join("metal_cpp-src")),
+-        Some(manifest.join(mlx_c_root)),
++    let cache = fs::read_to_string(dst.join("build/CMakeCache.txt"))
++        .expect("read the configured MLX source paths");
++    let mut include = vec![
++        pinned_include(&cache, "FETCHCONTENT_SOURCE_DIR_MLX"),
++        PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join(mlx_c_root),
+     ];
+-    let include = env::join_paths(include.into_iter().flatten())
++    if cfg!(feature = "metal") {
++        include.push(pinned_include(&cache, "FETCHCONTENT_SOURCE_DIR_METAL_CPP"));
++    }
++    let include = env::join_paths(include)
+         .expect("MLX include directories must not contain the path-list separator");
+     println!("cargo::metadata=include={}", include.display());
+     println!("cargo::metadata=defines=MLX_STATIC");
+@@ -188,10 +193,21 @@
+     }
+ }
+
++fn pinned_include(cache: &str, name: &str) -> PathBuf {
++    let entry = format!("{name}:PATH=");
++    let path = cache.lines()
++        .find_map(|line| line.strip_prefix(&entry))
++        .map(PathBuf::from)
++        .unwrap_or_else(|| panic!("missing pinned MLX include directory {name}"));
++    assert!(path.is_dir(), "missing pinned MLX include at {}", path.display());
++    path
++}
++
+ fn main() {
+     println!("cargo:rerun-if-env-changed=MLX_RS_METAL_PATH");
+     println!("cargo:rerun-if-changed=native-libraries.txt");
+     println!("cargo:rerun-if-changed=src/native_link.rs");
++    println!("cargo:rerun-if-changed=../mlx-sys/paintedwolf_inputs.rs");
+     build_and_link_mlx_c();
+
+     let mlx_c_root = PathBuf::from("src/mlx-c");
+--- a/src/native_link.rs
++++ b/src/native_link.rs
+@@ -1,4 +1,4 @@
+-use std::{path::Path, process::Command};
++use std::{path::{Path, PathBuf}, process::Command};
+
+ pub const LIBRARIES: &str = include_str!("../native-libraries.txt");
+
+@@ -8,39 +8,18 @@
+         .filter(|&name| name != "jaccl" || build.join("jaccl/libjaccl.a").is_file())
+ }
+
+-pub fn find_clang_rt_path() -> Option<String> {
++pub fn find_clang_rt_path() -> Option<PathBuf> {
+     let output = Command::new("xcrun")
+-        .args(["--show-sdk-platform-path"])
++        .args(["clang", "--print-file-name=libclang_rt.osx.a"])
+         .output()
+         .ok()?;
+-
+     if !output.status.success() {
+         return None;
+     }
+
+-    let output = Command::new("xcode-select")
+-        .args(["--print-path"])
+-        .output()
+-        .ok()?;
+-
+-    if !output.status.success() {
+-        return None;
++    let library = PathBuf::from(std::str::from_utf8(&output.stdout).ok()?.trim());
++    if library.is_absolute() && library.is_file() {
++        return library.parent().map(Path::to_path_buf);
+     }
+-
+-    let developer_dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
+-    let toolchain_base = format!(
+-        "{}/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang",
+-        developer_dir
+-    );
+-
+-    let clang_dir = std::fs::read_dir(&toolchain_base).ok()?;
+-    for entry in clang_dir.flatten() {
+-        let darwin_path = entry.path().join("lib/darwin");
+-        let clang_rt_lib = darwin_path.join("libclang_rt.osx.a");
+-        if clang_rt_lib.exists() {
+-            return Some(darwin_path.to_string_lossy().to_string());
+-        }
+-    }
+-
+     None
+ }
+--- a/src/mlx-c/CMakeLists.txt
++++ b/src/mlx-c/CMakeLists.txt
+@@ -35,7 +35,7 @@
+   FetchContent_Declare(
+     mlx
+     GIT_REPOSITORY "https://github.com/ml-explore/mlx.git"
+-    GIT_TAG v0.32.2)
++    GIT_TAG v0.32.4)
+   FetchContent_MakeAvailable(mlx)
+ endif()
+
+--- a/src/mlx-c/mlx/c/ops.cpp
++++ b/src/mlx-c/mlx/c/ops.cpp
+@@ -1708,6 +1708,7 @@
+             (bits.has_value ? std::make_optional<int>(bits.value)
+                             : std::nullopt),
+             std::string(mode),
++            std::nullopt,
+             sorted_indices,
+             mlx_stream_get_(s)));
+   } catch (std::exception& e) {

@@ -98,7 +98,7 @@ Held packages, restricted update policies, and high-friction upgrades, even when
 | `ureq` | `2.12.1` | `3.4.2` | **Low** | **High** | No majors | Blocking localhost calls to the sidecar (attachment import, secret reveal). Version 3 rewrites the API. |
 | `candle-core` | `0.11.1` | `0.11.0` | **Moderate** | **High** |  | Update with candle-nn. Validate CPU and the shipped GPU backends with `./task decide:test` and the decision-engine evaluation procedure before release. |
 | `candle-nn` | `0.11.1` | `0.11.0` | **Moderate** | **High** |  | Keep aligned with candle-core; numerical changes can affect the trained heads. |
-| `mlx-rs` · cfg(all(target_os = "macos", target_arch = "aarch64")) | `0.32.0` | current | **Moderate** | **High** |  | Apple silicon backend. Review its compiled MLX version and bundled notices, rebuild the metallib, and verify inference on Apple silicon. |
+| `mlx-rs` · cfg(all(target_os = "macos", target_arch = "aarch64")) | `0.34.0` | `0.32.0` | **Moderate** | **High** |  | Apple silicon backend. Review its compiled MLX version and bundled notices, rebuild the metallib, and verify inference on Apple silicon. |
 | `tokenizers` | `0.23.2` | current | **High** | **High** |  | Tokenization must agree with the pinned checkpoint and trained heads. Treat 0.x minor upgrades as breaking and compare token IDs and ranking results before adoption. |
 | `yrs` | `0.27.4` | `0.28.0` | **High** | **High** | Held | Exact pin; see the document core engine row. Bump together with Den's `yjs`. |
 
