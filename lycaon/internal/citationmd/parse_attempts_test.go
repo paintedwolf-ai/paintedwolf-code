@@ -101,7 +101,7 @@ func TestCitationAttempts(t *testing.T) {
 		{"N3 line fragment needs its L", "[a](a.go#42)", nil, nil},
 		{"web scheme with no slashes", "[x](https:unobs.test)", []string{"[x](https:unobs.test)"}, nil},
 		{"B3 escaped-looking URL", `\https://unobs.test/a`, []string{"https://unobs.test/a"}, nil},
-		{"B3 escaped-looking www", `\www.unobs.test`, []string{"www.unobs.test"}, nil},
+		{"B3 escaped-looking www", `\www.unobs.test`, nil, nil},
 		{"N1 URL closing a worded bracket", "[see https://seen.test/a]", []string{"https://seen.test/a"}, nil},
 		{"N1 URL closing a labelled bracket", "[docs: https://seen.test/a]", []string{"https://seen.test/a"}, nil},
 		{"closed bracket earlier leaves it in the URL", "[a] https://seen.test/a]", []string{"https://seen.test/a]"}, nil},

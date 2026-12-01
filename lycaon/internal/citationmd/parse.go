@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -128,7 +130,11 @@ func (s *bodyScan) enterZone(at int) {
 // surrounding bracket on the line rather than belonging to the URL. A URL past the
 // node cap is one rejected unit: validating a prefix would vouch for the whole.
 func (s *bodyScan) enterBareLink(at int) bool {
-	run := bareLinkRun(s.source[at:s.end], func() int { return s.urlTailEnd(at) - at })
+	rest := s.source[at:s.end]
+	if len(rest) > 4 && strings.EqualFold(rest[:4], "www.") && !s.wwwLinkStart(at) {
+		return false
+	}
+	run := bareLinkRun(rest, func() int { return s.urlTailEnd(at) - at })
 	if run == 0 {
 		return false
 	}
@@ -154,6 +160,19 @@ func (s *bodyScan) enterBareLink(at int) bool {
 	s.builder.addZone(Zone{Kind: ZoneAutolink, Span: span}, link)
 	s.machine.skipTo(span.End)
 	return true
+}
+
+// Marked recognizes www. after whitespace, certain delimiters or a completed
+// inline token. Other bare URL schemes also start inside ordinary text.
+func (s *bodyScan) wwwLinkStart(at int) bool {
+	if at == 0 || (s.next > 0 && s.zones[s.next-1].Span.End == at) {
+		return true
+	}
+	previous, _ := utf8.DecodeLastRuneInString(s.source[:at])
+	if previous == '\\' {
+		return !s.machine.escaped
+	}
+	return previous == 0xFEFF || unicode.IsSpace(previous) || strings.ContainsRune("*_~([", previous)
 }
 
 // documentBuilder assembles a Document from zones and machine events.
