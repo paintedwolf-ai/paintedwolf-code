@@ -17,6 +17,7 @@ import (
 )
 
 func TestNewProviderForEntryDispatch(t *testing.T) {
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "fixture-project")
 	cases := []struct {
 		name      string
 		kind      string

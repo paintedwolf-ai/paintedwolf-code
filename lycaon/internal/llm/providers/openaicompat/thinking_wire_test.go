@@ -40,8 +40,10 @@ func TestFixedNativeEffortWinsEveryRequestControl(t *testing.T) {
 		}
 	}
 	local := ollama.New("p", "http://localhost:11434", "", []modelinfo.Entry{{ID: model, ContextLength: 8192}})
-	prepared, _, err := local.Prepare(t.Context(), modelcall.CompletionRequest{Model: model, ThinkingOverride: &o, Think: modelcall.ThinkOff}, false)
-	testutil.FailErr(t, "prepare Ollama thinking override", err)
+	raw, err := local.RenderRequest(t.Context(), modelcall.CompletionRequest{Model: model, ThinkingOverride: &o, Think: modelcall.ThinkOff})
+	testutil.FailErr(t, "render Ollama thinking override", err)
+	var prepared ollama.Request
+	testutil.FailErr(t, "decode Ollama request", json.Unmarshal(raw, &prepared))
 	if got := prepared.Think; got != "high" {
 		t.Fatalf("Ollama override lost: %v", got)
 	}

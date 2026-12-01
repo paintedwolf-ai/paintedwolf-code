@@ -66,17 +66,13 @@ func TestResponseFormatDriverParity(t *testing.T) {
 			encode: func(t *testing.T, rf *modelcall.ResponseFormat) (string, string) {
 				p := ollamaprovider.New("ollama", "http://127.0.0.1:11434", "",
 					[]modelinfo.Entry{{ID: "small", ContextLength: 8192}})
-				built, _, err := p.Prepare(t.Context(), modelcall.CompletionRequest{
+				raw, err := p.RenderRequest(t.Context(), modelcall.CompletionRequest{
 					Model:          "small",
 					Messages:       []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
 					ResponseFormat: rf,
-				}, false)
+				})
 				if err != nil {
 					t.Fatalf("ollama buildRequest: %v", err)
-				}
-				raw, err := json.Marshal(built)
-				if err != nil {
-					t.Fatalf("ollama marshal: %v", err)
 				}
 				return string(raw), "format"
 			},

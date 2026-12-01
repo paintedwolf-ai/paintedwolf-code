@@ -48,9 +48,10 @@ func TestReasoningRecoveryKeepsRunAlive(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": content, "reasoning_content": reasoning}, "finish_reason": reason}}, "usage": map[string]int{"prompt_tokens": 100, "completion_tokens": tokens}})
 				}
 			}))
-			defer server.Close()
+			t.Cleanup(server.Close)
 			model := "@cf/zai-org/glm-5.3-flash"
 			inner := openaicompat.New("fixture", server.URL, "fixture", []modelinfo.Entry{{ID: model, MaxTokens: 131072}})
+			t.Cleanup(inner.CloseIdleConnections)
 			provider := &responseRetryProvider{inner: inner}
 			req := modelcall.CompletionRequest{Model: model, Think: modelcall.ThinkHigh, Tools: []tools.ToolMeta{{Name: "read_file"}}, Debug: modelcall.RequestDebug{SessionID: sessionID}, Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Continue the work"}}}
 			var got *modelcall.Completion
