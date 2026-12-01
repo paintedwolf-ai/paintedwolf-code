@@ -40,6 +40,37 @@ func TestCappedToolArgumentExposesOnlyRegisteredNameAndSize(t *testing.T) {
 	}
 }
 
+func TestNativeArgumentProgressContainsOnlyItsSampleCount(t *testing.T) {
+	t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", "capped_quoted_arg")
+	provider, runtime := fixtureProvider(t)
+	runtime.config.ContextLimit = 4096
+	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, Tools: []tools.ToolMeta{{Name: "read"}}, MaxTokens: 1025}
+	stream, err := provider.Stream(t.Context(), req)
+	testutil.FailErr(t, "start stream", err)
+	last := 0
+	for chunk := range stream {
+		if chunk.Content != "" || chunk.Reasoning != "" || len(chunk.ToolCalls) != 0 {
+			t.Fatal("private tool argument reached the stream")
+		}
+		if chunk.Done {
+			var truncated *failure.ProviderOutputTruncatedError
+			if !errors.As(chunk.Err, &truncated) || !truncated.NoCallsReleased || chunk.ComposingTokens != 0 {
+				t.Fatalf("terminal state = %+v", chunk)
+			}
+			continue
+		}
+		if chunk.ComposingTokens > 0 {
+			if chunk.ComposingTokens != last+1 {
+				t.Fatalf("count advanced from %d to %d", last, chunk.ComposingTokens)
+			}
+			last = chunk.ComposingTokens
+		}
+	}
+	if last != req.MaxTokens-1 {
+		t.Fatalf("last live count = %d", last)
+	}
+}
+
 func TestThinkingOffRejectsFirstGeneratedThoughtOpener(t *testing.T) {
 	t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", "capped_channel")
 	provider, _ := fixtureProvider(t)
