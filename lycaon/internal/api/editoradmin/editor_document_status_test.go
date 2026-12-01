@@ -99,7 +99,7 @@ func TestTabRetentionWaitsForAuthoritativeInventory(t *testing.T) {
 		t.Helper()
 		var n int
 		if err := f.sessions.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM editor_document_retention WHERE client_id=? AND document_id=?", client, d.ID).Scan(&n); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "f.sessions.DB failed", err)
 		}
 		return n
 	}

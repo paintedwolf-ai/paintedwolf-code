@@ -658,9 +658,7 @@ func TestHeredocSubstitutionProgramReceipt(t *testing.T) {
 			f := newProgramFixture(t)
 			source := "\n\ntee result <<" + tc.delimiter + "\n" + tc.body + "\nEND\n"
 			out, err := f.call(t, t.Context(), source)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "f.call failed", err)
 			outcome := decodeOutcome(t, out)
 			data, err := os.ReadFile(filepath.Join(f.Dir, "result"))
 			if err != nil || string(data) != tc.want || outcome.State != "completed" || outcome.Status != 0 {
@@ -669,7 +667,7 @@ func TestHeredocSubstitutionProgramReceipt(t *testing.T) {
 			start := strings.Index(source, "external -- /bin/echo sentinel")
 			var nodes int
 			if err := f.Database.QueryRowContext(t.Context(), "SELECT count(*) FROM invocation_program_nodes WHERE program_id=? AND start_byte=? AND line=4", outcome.ProgramID, start).Scan(&nodes); err != nil {
-				t.Fatal(err)
+				testutil.FailErr(t, "f.Database.QueryRowContext failed", err)
 			}
 			if (nodes > 0) != tc.registered {
 				t.Fatalf("substitution location count %d", nodes)
@@ -705,22 +703,18 @@ func TestMissingHeredocLocationPreservesSettledChildren(t *testing.T) {
 	var id, state, code string
 	var status int
 	if err := f.Database.QueryRowContext(t.Context(), "SELECT id,state,status_code,stop_code FROM invocation_programs").Scan(&id, &state, &status, &code); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "f.Database.QueryRowContext failed", err)
 	}
 	var databasePath string
 	if err := f.Database.QueryRowContext(t.Context(), "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&databasePath); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "f.Database.QueryRowContext failed", err)
 	}
 	reader, err := db.OpenReadOnly(t.Context(), databasePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "db.OpenReadOnly failed", err)
 	defer reader.Close()
 	cold := &command.ProgramRuntime{Recorder: invocation.NewSQLRecorder(reader)}
 	reopened, err := cold.ReceiptResult(t.Context(), f.Session, id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "cold.ReceiptResult failed", err)
 	receipt := decodeOutcome(t, reopened)
 	if state != "failed" || code != toolrejection.ToolOwnerFailedCode || status == 0 || receipt.StopCode != code || receipt.Status != status || receipt.State != state {
 		t.Fatalf("program=%s %s %d, reopened=%+v", state, code, status, receipt)

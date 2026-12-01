@@ -338,7 +338,7 @@ func TestInventoryCoverageDeniedCoalescesUntilPermissionChanges(t *testing.T) {
 	root := t.TempDir()
 	hidden := filepath.Join(root, "private-trust-fixture")
 	if err := os.Mkdir(hidden, 0); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "os.Mkdir failed", err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(hidden, 0700) })
 	if _, err := os.ReadDir(hidden); !errors.Is(err, os.ErrPermission) {
@@ -368,10 +368,10 @@ func TestInventoryCoverageDeniedCoalescesUntilPermissionChanges(t *testing.T) {
 		t.Fatalf("17 unavailable reads performed %d scans", scans.Load())
 	}
 	if err := os.Chmod(hidden, 0700); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "os.Chmod failed", err)
 	}
 	if _, err := i.Scan(t.Context(), []string{root}); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "i.Scan failed", err)
 	}
 	if scans.Load() != 2 {
 		t.Fatalf("restoration performed %d total scans", scans.Load())

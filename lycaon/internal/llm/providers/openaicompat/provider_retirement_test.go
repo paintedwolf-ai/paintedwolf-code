@@ -79,7 +79,7 @@ func TestProviderRetiresActiveHTTP2Connection(t *testing.T) {
 		select {
 		case err := <-done:
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("provider request failed while closing idle connections: %v", err)
 			}
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
