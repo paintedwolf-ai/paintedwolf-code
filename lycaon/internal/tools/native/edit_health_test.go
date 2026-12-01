@@ -199,3 +199,35 @@ func TestWritePythonShortStringRejectsBeforeMutation(t *testing.T) {
 		})
 	}
 }
+
+func TestHTMLTextAmpersandWriteGate(t *testing.T) {
+	root := t.TempDir()
+	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
+	name := "index.html"
+	body := func(text string) string { return "<!doctype html><html><body><p>" + text + "</p></body></html>\n" }
+	var previous string
+	for _, tc := range []struct {
+		content string
+		valid   bool
+	}{
+		{body("Fish & chips"), true}, {body("One &amp; two"), true}, {body("One & two & three"), true},
+		{body("One & two") + "<p class=\"broken>", false},
+	} {
+		_, err := tool.Run(t.Context(), map[string]any{"path": name, "content": tc.content}, nativefixture.Context(root))
+		if tc.valid {
+			if err != nil {
+				t.Fatalf("valid write: %v", err)
+			}
+			previous = tc.content
+		} else {
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Code != "MUTATION_BROKE_PARSE" {
+				t.Fatalf("malformed write: %v", err)
+			}
+		}
+		got, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil || string(got) != previous {
+			t.Fatalf("stored bytes %q, err=%v", got, err)
+		}
+	}
+}
