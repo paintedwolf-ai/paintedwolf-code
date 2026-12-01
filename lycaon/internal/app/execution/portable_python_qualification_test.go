@@ -934,3 +934,20 @@ next(r.iter_content(chunk_size=64))`,
 		t.Fatalf("expected reopened partial-stream Den projection CleanCompletion=false, got %+v", streamProj)
 	}
 }
+
+func TestInstalledPythonCoordinatorSurfaceEdit(t *testing.T) {
+	rt, _ := buildInstalledExecutionRuntime(t)
+	fixture := bindInstalledCommandFixture(t, rt)
+	out, err := fixture.Invoke(t, t.Context(), "python", map[string]any{"code": "open('allowed.txt','w').write('edited')"}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Identity.Agent = "coordinator"
+		tc.Turn.TurnSurfaceID = "implement_investigate"
+		tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
+		return rt.Host.Registry.Run(ctx, "python", args, tc)
+	})
+	testutil.FailErr(t, "run authorized bundled Python", err)
+	got, err := os.ReadFile(filepath.Join(fixture.Dir, "allowed.txt"))
+	if err != nil || string(got) != "edited" {
+		t.Fatalf("authorized surface edit did not publish: %v, receipt=%s", err, out)
+	}
+}
