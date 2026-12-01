@@ -32,6 +32,7 @@ type structuralDirectoryWork struct {
 }
 
 type structuralDirectoryWorkspace struct {
+	budget             structuralSQLBudget
 	dir                string
 	base               structuralDirectoryIndex
 	memory             map[string]structuralDirectoryWork
@@ -52,6 +53,7 @@ func newStructuralDirectoryWorkspace(dir string, base structuralDirectoryIndex) 
 }
 func (w *structuralDirectoryWorkspace) Len() int { return w.count }
 func (w *structuralDirectoryWorkspace) Close() error {
+	defer w.budget.charge.Close()
 	var failures []error
 	for _, statement := range w.statements {
 		failures = append(failures, statement.Close())
@@ -147,6 +149,9 @@ func (w *structuralDirectoryWorkspace) writeSQL(ctx context.Context, key string,
 			return err
 		}
 	}
+	if err = w.budget.prepare(ctx, w.tx, len(key)+len(value)+len(previous)); err != nil {
+		return err
+	}
 	statement, err := w.statement(ctx, "INSERT INTO directories(path,override,value,flags,previous) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET override=excluded.override,value=excluded.value,flags=excluded.flags,previous=excluded.previous") //nolint:sqlclosecheck // Workspace.Close releases this reusable statement.
 	if err != nil {
 		return err
@@ -165,6 +170,9 @@ func (w *structuralDirectoryWorkspace) spill(ctx context.Context) error {
 		return err
 	}
 	w.db.SetMaxOpenConns(1)
+	if err := w.budget.prepare(ctx, w.db, 0); err != nil {
+		return err
+	}
 	for _, statement := range []string{"PRAGMA journal_mode=OFF", "PRAGMA synchronous=OFF", "PRAGMA temp_store=FILE", "PRAGMA cache_size=-4096", "CREATE TABLE directories(path BLOB PRIMARY KEY,override INTEGER NOT NULL,value BLOB,flags INTEGER NOT NULL,previous BLOB) WITHOUT ROWID"} {
 		if _, err = w.db.ExecContext(ctx, statement); err != nil {
 			return err
@@ -263,6 +271,9 @@ func (w *structuralDirectoryWorkspace) UpdateFlags(ctx context.Context, key stri
 	entry.flags = flags
 	if w.tx == nil {
 		return w.write(ctx, key, entry)
+	}
+	if err = w.budget.prepare(ctx, w.tx, len(key)+16); err != nil {
+		return err
 	}
 	statement, err := w.statement(ctx, "INSERT INTO directories(path,override,flags) VALUES(?,0,?) ON CONFLICT(path) DO UPDATE SET flags=excluded.flags") //nolint:sqlclosecheck // Workspace.Close releases this reusable statement.
 	if err != nil {

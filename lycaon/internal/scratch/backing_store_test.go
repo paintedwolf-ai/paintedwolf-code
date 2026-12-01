@@ -72,3 +72,25 @@ func TestSpoolCloseRevokesSnapshotAcrossReuse(t *testing.T) {
 		t.Fatalf("revoked reader returned %d bytes and %v", n, err)
 	}
 }
+
+func TestWorkspaceReservationAndCatalogPagesShareCeiling(t *testing.T) {
+	initial := CatalogWorkingSet()
+	limit := initial.Allocated + initial.Reserved + 2*backingPageBytes
+	var remap CatalogReservation
+	t.Cleanup(remap.Close)
+	testutil.FailErr(t, "reserve remap pages", remap.Resize(backingPageBytes, limit))
+	e, err := NewCatalogExtent(t.TempDir(), limit)
+	testutil.FailErr(t, "create logical catalog", err)
+	t.Cleanup(func() { _ = e.Close() })
+	_, err = e.Write(make([]byte, backingPageBytes))
+	testutil.FailErr(t, "allocate source page", err)
+	if err := remap.Resize(2*backingPageBytes, limit); !errors.Is(err, descriptors.ErrCapacity) {
+		t.Fatalf("workspace growth: %v", err)
+	}
+	if _, err := e.Write([]byte{1}); !errors.Is(err, descriptors.ErrCapacity) {
+		t.Fatalf("arena growth: %v", err)
+	}
+	remap.Close()
+	_, err = e.Write([]byte{1})
+	testutil.FailErr(t, "use released workspace capacity", err)
+}

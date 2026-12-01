@@ -28,6 +28,7 @@ type backingStore struct {
 	mu           sync.Mutex
 	files        map[backingDomain]*backingFile
 	catalogBytes int64
+	reserved     int64
 }
 
 var privateBacking = backingStore{files: make(map[backingDomain]*backingFile)}
@@ -77,7 +78,7 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64) ([]int64, e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	growth := max(0, n-int64(len(f.free)))
-	if !f.domain.spool && growth > (limit-s.catalogBytes)/backingPageBytes {
+	if !f.domain.spool && growth > (limit-s.catalogBytes-s.reserved)/backingPageBytes {
 		return nil, descriptors.ErrCapacity
 	}
 	pages := make([]int64, 0, n)
