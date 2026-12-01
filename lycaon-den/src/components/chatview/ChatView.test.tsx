@@ -512,7 +512,7 @@ it("remounting a deleted chat cannot rehydrate its session chrome", async () => 
  vi.stubGlobal("fetch", vi.fn(async(url:string, init: RequestInit)=>{
    if(init.method==="DELETE")return new Response(null,{status:204});
    calls.push(new URL(url).pathname);
-   return new Promise<Response>((_, reject)=>init.signal?.addEventListener("abort",()=>reject(init.signal?.reason),{once:true}));
+   return new Promise<Response>((_, reject)=>init.signal?.addEventListener("abort",()=>reject(new DOMException("Canceled", "AbortError")),{once:true}));
  }));
  const reads = {
    getSessionProgress:client.getSessionProgress, getSessionFindings:client.getSessionFindings,
