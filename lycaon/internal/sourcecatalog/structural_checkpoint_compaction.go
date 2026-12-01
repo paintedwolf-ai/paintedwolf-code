@@ -144,8 +144,10 @@ func newStructuralCompaction(ctx context.Context, store *indexStore, source *str
 		}
 	}()
 	store.mu.Lock()
-	if store.structure == source || (store.structure != nil && source.id == store.structure.id+1) {
-		work.escrow = store.copySpace.Take()
+	// Only the published head can lend its guarantee. A foreground candidate
+	// can outlive this work after sealing and before its publication decision.
+	if store.structure == source {
+		work.escrow = store.copySpace.TakeCopy(source.copyPlan)
 		work.borrowed = store.structure
 	}
 	store.mu.Unlock()
@@ -230,7 +232,7 @@ func (w *structuralCompaction) close() {
 		if w.escrow != nil {
 			w.store.mu.Lock()
 			if !w.store.pins.drained && w.store.structure == w.borrowed && w.borrowed != nil {
-				_ = w.store.copySpace.RestoreCopy(w.borrowed.copyPlan, defaultTreeStorePolicy().maxBytes, w.escrow)
+				w.store.copySpace.RestoreCopy(w.escrow)
 			}
 			w.store.mu.Unlock()
 			w.escrow.Close()

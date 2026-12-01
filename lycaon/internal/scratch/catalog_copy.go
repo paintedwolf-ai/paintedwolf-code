@@ -68,20 +68,17 @@ func (r *CatalogReservation) ReserveCopy(copy CatalogCopy, limit int64) error {
 	return nil
 }
 
-// RestoreCopy rejoins any unspent escrow and recycled pages after an
-// uninstalled candidate is closed. The previous head still owns this claim.
-func (r *CatalogReservation) RestoreCopy(copy CatalogCopy, limit int64, loan *CatalogReservation) error {
+// RestoreCopy transfers funds that remained reserved throughout the copy and
+// cancellation. It does not compete with unrelated roots to reacquire space.
+func (r *CatalogReservation) RestoreCopy(loan *CatalogReservation) {
 	s := &privateBacking
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	r.bytes += loan.bytes
 	loan.bytes = 0
-	if r.file == nil || r.file == loan.file {
-		if r.file == nil {
-			r.file = loan.file
-		}
+	if loan.claims > 0 {
+		r.file = loan.file
 		r.claims += loan.claims
-		loan.claims, loan.file = 0, nil
 	}
-	s.mu.Unlock()
-	return r.ReserveCopy(copy, limit)
+	loan.file, loan.claims, loan.loan = nil, 0, false
 }

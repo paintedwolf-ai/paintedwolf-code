@@ -232,3 +232,61 @@ func TestCanceledMultiPageAppendCannotPublishItsPrefix(t *testing.T) {
 		t.Fatalf("canceled prefix visible: %v, %+v", err, CatalogWorkingSet())
 	}
 }
+
+// Schedule the competing root between resource cleanup and returning the loan.
+// The old head must retain usable arena pages and cash for its SQLite workspace.
+func TestCanceledCopyReturnsCapacityBeforeOtherRootsCanClaimIt(t *testing.T) {
+	const page = CatalogPageBytes
+	const ceiling = 4 * page
+	dir := t.TempDir()
+	open := func(lender *CatalogReservation) *Extent {
+		t.Helper()
+		e, err := lender.NewExtent(dir, ceiling)
+		testutil.FailErr(t, "open catalog extent", err)
+		t.Cleanup(func() { _ = e.Close() })
+		return e
+	}
+	var head, workspace, competitor CatalogReservation
+	t.Cleanup(head.Close)
+	t.Cleanup(workspace.Close)
+	t.Cleanup(competitor.Close)
+	source := open(nil)
+	_, err := source.Write([]byte("old head"))
+	testutil.FailErr(t, "allocate old head", err)
+	plan := CatalogCopy{Extent: source, Payload: 2 * page, Total: 3 * page}
+	testutil.FailErr(t, "reserve initial copy", head.ReserveCopy(plan, ceiling))
+	loan := head.TakeCopy(plan)
+	t.Cleanup(loan.Close)
+	dst := open(loan)
+	if _, err = dst.Write(make([]byte, 3*page)); !errors.Is(err, ErrCatalogCapacity) {
+		t.Fatalf("arena growth spent reserved workspace cash: %v", err)
+	}
+	if err = workspace.ResizeFrom(2*page, ceiling, loan); !errors.Is(err, ErrCatalogCapacity) {
+		t.Fatalf("workspace spent reserved arena cash: %v", err)
+	}
+	_, err = dst.Write(make([]byte, 2*page))
+	testutil.FailErr(t, "materialize payload", err)
+	testutil.FailErr(t, "materialize workspace", workspace.ResizeFrom(page, ceiling, loan))
+	testutil.FailErr(t, "release candidate payload", dst.Close())
+	intruder := open(nil)
+	if _, err = intruder.Write([]byte{1}); !errors.Is(err, ErrCatalogCapacity) {
+		t.Fatalf("another root acquired canceled candidate pages: %v", err)
+	}
+	workspace.Close()
+	if err = competitor.Resize(page, ceiling); !errors.Is(err, ErrCatalogCapacity) {
+		t.Fatalf("another root acquired canceled workspace cash: %v", err)
+	}
+	head.RestoreCopy(loan)
+	loan.Close()
+	retry := head.TakeCopy(plan)
+	t.Cleanup(retry.Close)
+	replacement := open(retry)
+	_, err = replacement.Write(make([]byte, 2*page))
+	testutil.FailErr(t, "copy the original head again", err)
+	testutil.FailErr(t, "reopen workspace with original guarantee", workspace.ResizeFrom(page, ceiling, retry))
+	testutil.FailErr(t, "close replacement", replacement.Close())
+	workspace.Close()
+	head.RestoreCopy(retry)
+	head.Close()
+	testutil.FailErr(t, "admit unrelated root after old head relinquishes guarantee", competitor.Resize(page, ceiling))
+}

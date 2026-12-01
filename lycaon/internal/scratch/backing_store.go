@@ -92,9 +92,9 @@ func (s *backingStore) open(dir string, spool bool, limit int64) (*Extent, error
 	return &Extent{store: s, backing: f, domain: domain, limit: limit}, nil
 }
 
-func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *CatalogReservation) ([]int64, error) {
+func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *CatalogReservation) ([]int64, int64, error) {
 	if n == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -106,11 +106,14 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *Cat
 	growth := n - reuse
 	cost := growth * backingPageBytes
 	transfer := escrow.available(cost)
+	if escrow != nil && escrow.loan {
+		transfer = min(transfer, escrow.payloadCash)
+	}
 	if !f.domain.spool && cost-transfer > limit-s.catalogBytes-s.reserved {
 		if s == &privateBacking {
 			descriptors.Process().NoteCatalogSpaceDenied()
 		}
-		return nil, ErrCatalogCapacity
+		return nil, 0, ErrCatalogCapacity
 	}
 	if claims > 0 {
 		escrow.claims -= claims
@@ -135,16 +138,25 @@ func (s *backingStore) reserve(f *backingFile, n int64, limit int64, escrow *Cat
 		s.catalogBytes += cost
 		if escrow != nil {
 			escrow.bytes -= transfer
+			if escrow.loan {
+				escrow.payloadCash -= transfer
+			}
 			s.reserved -= transfer
 		}
 		s.observeLocked(limit)
 	}
-	return pages, nil
+	return pages, claims + transfer/backingPageBytes, nil
 }
 
-func (s *backingStore) release(f *backingFile, pages []int64, closing bool) error {
+func (s *backingStore) release(f *backingFile, pages []int64, closing bool, escrow *CatalogReservation, charged int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if escrow != nil && escrow.loan && charged > 0 {
+		// Claim the candidate pages before they become reusable or truncatable.
+		escrow.file = f
+		escrow.claims += charged
+		f.claimed += charged
+	}
 	return s.releaseLocked(f, pages, closing)
 }
 func (s *backingStore) releaseLocked(f *backingFile, pages []int64, closing bool) error {

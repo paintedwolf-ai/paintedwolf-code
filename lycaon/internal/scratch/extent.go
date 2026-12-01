@@ -20,6 +20,7 @@ type Extent struct {
 	size    int64
 	limit   int64
 	escrow  *CatalogReservation
+	charged int64
 }
 
 func (e *Extent) Size() int64 { e.mu.RLock(); defer e.mu.RUnlock(); return e.size }
@@ -79,7 +80,7 @@ func (e *Extent) appendLocked(ctx context.Context, buf []byte, off int64) (int, 
 	}
 	end := off + int64(len(buf))
 	need := (end-1)/backingPageBytes + 1 - int64(len(e.pages))
-	extra, err := e.store.reserve(e.backing, need, e.limit, e.escrow)
+	extra, charged, err := e.store.reserve(e.backing, need, e.limit, e.escrow)
 	if err != nil {
 		return 0, err
 	}
@@ -97,12 +98,13 @@ func (e *Extent) appendLocked(ctx context.Context, buf []byte, off int64) (int, 
 				err = io.ErrShortWrite
 			}
 			e.pages = e.pages[:len(e.pages)-len(extra)]
-			return 0, errors.Join(err, e.store.release(e.backing, extra, false))
+			return 0, errors.Join(err, e.store.release(e.backing, extra, false, e.escrow, charged))
 		}
 		n += written
 		off += take
 		buf = buf[take:]
 	}
+	e.charged += charged
 	e.size = end
 	return n, nil
 }
@@ -112,7 +114,7 @@ func (e *Extent) Close() error {
 	if e.backing == nil {
 		return nil
 	}
-	err := e.store.release(e.backing, e.pages, true)
+	err := e.store.release(e.backing, e.pages, true, e.escrow, e.charged)
 	e.backing = nil
 	e.pages = nil
 	e.size = 0
